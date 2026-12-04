@@ -1,8 +1,8 @@
 //! Time the core steps of 添加文件夹 on a big folder (docs/PERFORMANCE.md, "Adding a code folder"):
-//!   TMPDIR=<dir's parent> cargo run --release -p fdl_core --example add_folder_bench -- <dir> [rounds]
+//!   TMPDIR=<dir's parent> cargo run --release -p delu_doc --example add_folder_bench -- <dir> [rounds]
 //! The folder must be under `$TMPDIR`, so what this computer keeps about it goes there too.
 use std::time::Instant;
-use fdl_core::store::{FolderShape, Store};
+use delu_doc::store::{FolderShape, Store};
 
 fn rss_mb() -> f64 {
     let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap();

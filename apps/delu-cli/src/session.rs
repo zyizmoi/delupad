@@ -14,10 +14,10 @@
 
 use std::path::{Path, PathBuf};
 
-use fdl_core::editor::core::{Core, DropPlace};
-use fdl_core::model::{Align, Block, BlockId, BlockKind, ColorName, Document, RichText};
-use fdl_core::store::{DocKind, Entry, Store};
-use fdl_core::top_folders::{TopFolderEntry, TopFolders};
+use delu_doc::editor::core::{Core, DropPlace};
+use delu_doc::model::{Align, Block, BlockId, BlockKind, ColorName, Document, RichText};
+use delu_doc::store::{DocKind, Entry, Store};
+use delu_doc::top_folders::{TopFolderEntry, TopFolders};
 use serde_json::{Value, json};
 
 use crate::blocks;
@@ -88,7 +88,7 @@ pub(crate) enum Pending {
     /// 清理未使用的资源 of `top`: these files out of its `.assets/`.
     CleanAssets { top: String, names: Vec<String> },
     /// What the index keeps of a document's look: 页宽, 阅读模式, 引用列表, 目录, 文档信息 row.
-    Props { id: String, width: Option<fdl_core::store::PageWidth>, reading: Option<bool>, refs: Option<bool>, outline: Option<bool>, info: Option<fdl_core::store::InfoRow> },
+    Props { id: String, width: Option<delu_doc::store::PageWidth>, reading: Option<bool>, refs: Option<bool>, outline: Option<bool>, info: Option<delu_doc::store::InfoRow> },
     /// 转换为 Markdown (`markdown`) / 转换为 Delu Pad 文档.
     Convert { id: String, markdown: bool },
 }
@@ -100,7 +100,7 @@ pub(crate) fn date_ms(ms: u64) -> String { date(ms / 1000) }
 
 pub fn rev_of(bytes: &[u8]) -> String { sha1_smol::Sha1::from(bytes).digest().to_string()[..12].to_string() }
 
-pub(crate) fn date(secs: u64) -> String { let (y, m, d, h, mi) = fdl_core::time::civil(secs); format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}") }
+pub(crate) fn date(secs: u64) -> String { let (y, m, d, h, mi) = delu_doc::time::civil(secs); format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}") }
 
 pub(crate) fn kind_of(e: &Entry) -> &'static str {
     if e.meta.folder.is_some() { return "folder"; }
@@ -169,7 +169,7 @@ impl Session {
                 // began and never wrote into (an earlier version stopped at its
                 // first-launch pages): the app opens it, so does the CLI. A plain
                 // folder is no library, and the CLI never makes one of it.
-                if !Store::is_library(&dir) && !dir.join(fdl_core::store::INTERNAL).is_dir() {
+                if !Store::is_library(&dir) && !dir.join(delu_doc::store::INTERNAL).is_dir() {
                     return Err(fail("no_library", format!("{} is not a Delu Pad library", dir.display())).hint("pass a folder Delu Pad has open, or leave out --library to use every folder it has open"));
                 }
                 if Store::flat_at(&dir) {
@@ -213,7 +213,7 @@ impl Session {
         let s = raw.trim_start_matches("./").trim_matches('/');
         let (first, rest) = s.split_once('/').unwrap_or((s, ""));
         if first.is_empty() { return Ok(None); }
-        let mut hits: Vec<&fdl_core::top_folders::TopFolder> = self.tops.folders.iter().filter(|r| r.key == first).collect();
+        let mut hits: Vec<&delu_doc::top_folders::TopFolder> = self.tops.folders.iter().filter(|r| r.key == first).collect();
         if hits.is_empty() { hits = self.tops.folders.iter().filter(|r| r.name().to_lowercase() == first.to_lowercase()).collect(); }
         match hits.as_slice() {
             [] => Ok(None),
@@ -224,7 +224,7 @@ impl Session {
     }
 
     /// `r`'s key, when it opens.
-    fn usable(&self, r: &fdl_core::top_folders::TopFolder) -> R<String> {
+    fn usable(&self, r: &delu_doc::top_folders::TopFolder) -> R<String> {
         if let Some(e) = &r.error { return Err(fail("unavailable", format!("{} ({}) cannot be opened: {e}", r.name(), r.path.display())).hint("`delu ls` shows every top-level folder and whether it opens")); }
         Ok(r.key.clone())
     }
@@ -530,7 +530,7 @@ impl Session {
             "trash_purge" => self.trash_purge(a),
             "settings" => self.settings(a),
             "version_save" | "version_label" | "version_delete" | "version_copy" => self.version_op(op, a),
-            "assets" => { let l = self.unused_assets()?; Ok(json!({ "unused": l.iter().map(|(k, n, size)| json!({ "path": self.full_path(k, &format!("{}/{n}", fdl_core::store::ASSETS)), "name": n, "size": size })).collect::<Vec<_>>() })) }
+            "assets" => { let l = self.unused_assets()?; Ok(json!({ "unused": l.iter().map(|(k, n, size)| json!({ "path": self.full_path(k, &format!("{}/{n}", delu_doc::store::ASSETS)), "name": n, "size": size })).collect::<Vec<_>>() })) }
             "assets_clean" => self.assets_clean(a),
             "info" => self.doc_info(a),
             "props" => self.props(a),
@@ -631,7 +631,7 @@ impl Session {
             }
             "modified" => out.sort_by(|a, b| b.meta.modified.cmp(&a.meta.modified).then_with(|| a.meta.rel.cmp(&b.meta.rel))),
             "created" => out.sort_by(|a, b| b.meta.created.cmp(&a.meta.created).then_with(|| a.meta.rel.cmp(&b.meta.rel))),
-            "title" => out.sort_by(|a, b| fdl_core::natural::cmp(&a.title, &b.title).then_with(|| a.meta.rel.cmp(&b.meta.rel))),
+            "title" => out.sort_by(|a, b| delu_doc::natural::cmp(&a.title, &b.title).then_with(|| a.meta.rel.cmp(&b.meta.rel))),
             _ => out.sort_by(|a, b| (order(a), a.meta.folder.is_none(), &a.meta.rel).cmp(&(order(b), b.meta.folder.is_none(), &b.meta.rel))),
         }
         let mut list = tops;
@@ -724,7 +724,7 @@ impl Session {
         }
         let text = match as_ {
             // The body only: the title is the document's name, not a line of it.
-            "md" | "markdown" => blocks::wiki_back(&fdl_core::markdown::clipboard(None, &chosen, &self.top_dir(&d.top)), &names),
+            "md" | "markdown" => blocks::wiki_back(&delu_doc::markdown::clipboard(None, &chosen, &self.top_dir(&d.top)), &names),
             "text" => chosen.iter().map(sub_text).collect::<Vec<_>>().join("\n"),
             "xml" => {
                 if picked.is_some() { return Err(fail("bad_args", "--as xml reads whole documents only")); }
@@ -853,7 +853,7 @@ impl Session {
         let (q, with, regex) = (need(a, "find")?.to_string(), arg(a, "with").unwrap_or("").to_string(), flag(a, "regex"));
         if q.is_empty() { return Err(fail("bad_args", "nothing to find")); }
         if self.docs[i].kind == "board" || self.docs[i].kind == "table" { return Err(fail("bad_kind", format!("{} is a {}: replace text in a document", self.docs[i].path, self.docs[i].kind))); }
-        let n = self.edit(i, |core| fdl_core::find::replace_all(core, &q, &with, regex).map_err(|e| fail("bad_args", format!("{q:?} is no regular expression: {e}"))))?;
+        let n = self.edit(i, |core| delu_doc::find::replace_all(core, &q, &with, regex).map_err(|e| fail("bad_args", format!("{q:?} is no regular expression: {e}"))))?;
         Ok(json!({ "path": self.docs[i].path, "replaced": n }))
     }
 
@@ -881,8 +881,8 @@ impl Session {
                 Some(c) => Err(fail("bad_args", format!("{k} {c:?}: one of none, {}", from.iter().flatten().copied().collect::<Vec<_>>().join(", ")))),
             }
         };
-        let fonts: Vec<Option<&str>> = fdl_core::palette::FONT_COLORS.iter().map(|(n, _)| *n).collect();
-        let (bg, fg, mark) = (color("bg", &fdl_core::palette::CELL_BG_COLORS)?, color("color", &fonts)?, color("highlight", &fdl_core::palette::BG_COLORS)?);
+        let fonts: Vec<Option<&str>> = delu_doc::palette::FONT_COLORS.iter().map(|(n, _)| *n).collect();
+        let (bg, fg, mark) = (color("bg", &delu_doc::palette::CELL_BG_COLORS)?, color("color", &fonts)?, color("highlight", &delu_doc::palette::BG_COLORS)?);
         let looks = align.is_some() || bg.is_some() || fg.is_some() || mark.is_some();
         if looks && self.docs[i].kind == "md" { return Err(fail("bad_kind", "a Markdown file keeps no colors or alignment").hint("convert it first: delu convert DOC --to doc")); }
         if text.is_none() && done.is_none() && kind.is_none() && seq_auto.is_none() && !looks { return Err(fail("bad_args", "set needs text, done, kind, seq_auto, align, bg, color or highlight")); }
@@ -953,7 +953,7 @@ impl Session {
             (None, None) => { let (top, f) = self.landing(folder.as_deref())?; let base = self.folder_rel(f.as_deref()); (top, base) }
         };
         let ext = match kind { "md" => "md", "board" => "excalidraw", "table" => "sqlite", _ => "xml" };
-        let path = self.full_path(&top, &join(&base, &format!("{}.{ext}", fdl_core::store::file_name_for(&title))));
+        let path = self.full_path(&top, &join(&base, &format!("{}.{ext}", delu_doc::store::file_name_for(&title))));
         let folder = Some(base).filter(|b| !b.is_empty());
         if kind == "table" {
             // Columns from a CSV (its first row names them), or just their names.
@@ -966,7 +966,7 @@ impl Session {
             self.pending.push(Pending::CreateTable { top, title, folder, csv });
             return Ok(json!({ "path": path, "kind": "table", "new": true }));
         }
-        let doc = if kind == "board" { fdl_core::whiteboard::file_doc(fdl_core::whiteboard::Board::default(), &title) } else {
+        let doc = if kind == "board" { delu_doc::whiteboard::file_doc(delu_doc::whiteboard::Board::default(), &title) } else {
             let mut doc = Document { title: RichText::plain(&title), ..Default::default() };
             if let Some(md) = arg(a, "md") { let mut b = blocks::from_markdown(md); self.link(&mut b, kind == "md", &top)?; if !b.is_empty() { doc.blocks = b; } }
             doc
@@ -980,7 +980,7 @@ impl Session {
     fn mkdir(&mut self, a: &Value) -> R<Value> {
         let name = need(a, "name")?.trim().to_string();
         let (top, f) = self.landing(arg(a, "folder"))?;
-        let path = self.full_path(&top, &join(&self.folder_rel(f.as_deref()), &fdl_core::store::file_name_for(&name)));
+        let path = self.full_path(&top, &join(&self.folder_rel(f.as_deref()), &delu_doc::store::file_name_for(&name)));
         self.pending.push(Pending::Mkdir { top, name, folder: f });
         Ok(json!({ "path": path, "mkdir": true }))
     }
@@ -1050,7 +1050,7 @@ impl Session {
         // Each top-level folder's assets against its own documents.
         let tops: Vec<String> = self.tops.folders.iter().filter(|r| r.store.is_some()).map(|r| r.key.clone()).collect();
         for top in tops {
-            let assets = self.full_path(&top, fdl_core::store::ASSETS);
+            let assets = self.full_path(&top, delu_doc::store::ASSETS);
             match Store::unused_assets_at(self.top_dir(&top), live.remove(&top).unwrap_or_default(), vec![]) {
                 Ok(list) => for (name, size) in list { issues.push(json!({ "path": format!("{assets}/{name}"), "code": "unused_asset", "message": format!("not used by any document ({size} bytes)") })); },
                 Err(e) => issues.push(json!({ "path": assets, "code": "assets_unchecked", "message": format!("{e:#}") })),
@@ -1110,7 +1110,7 @@ impl Session {
                     let id = match (d.kind, &child_of) {
                         (_, Some(p)) => store.create_child(p, &d.doc),
                         ("md", _) => store.create_markdown_in(&d.doc, "", parent.as_deref()),
-                        ("board", _) => store.create_board_in(&d.title, fdl_core::whiteboard::board_of(&d.doc).unwrap_or(&Default::default()), parent.as_deref()),
+                        ("board", _) => store.create_board_in(&d.title, delu_doc::whiteboard::board_of(&d.doc).unwrap_or(&Default::default()), parent.as_deref()),
                         _ => store.create_from_in(&d.doc, parent.as_deref()),
                     }.map_err(|e| fail("io", format!("{e:#}")))?;
                     let disk = store.file_path(&id).and_then(|f| std::fs::read(f).ok()).unwrap_or_default();
@@ -1124,8 +1124,8 @@ impl Session {
                 }
                 Pending::CreateTable { top, title, folder, csv } => {
                     let parent = self.folder_in(&top, folder.as_deref().unwrap_or(""))?;
-                    let mut base = fdl_core::table::Base::default();
-                    let t = fdl_core::table::csv::import(&mut base, &title, &csv);
+                    let mut base = delu_doc::table::Base::default();
+                    let t = delu_doc::table::csv::import(&mut base, &title, &csv);
                     base.tables.push(t);
                     let id = self.lib(&top)?.create_table_in(&title, &base, parent.as_deref()).map_err(|e| fail("io", format!("{e:#}")))?;
                     self.refresh();
@@ -1148,7 +1148,7 @@ impl Session {
                     let src = self.top_of(&id)?;
                     if src == top { self.lib(&top)?.move_in_tree(&id, folder.as_deref(), before.as_deref())?; } else {
                         let (a, b) = self.tops.pair(&src, &top).ok_or_else(|| fail("unavailable", "one of the two top-level folders cannot be opened"))?;
-                        a.move_across(b, &id, folder.as_deref(), fdl_core::store::Place::Before(before))?;
+                        a.move_across(b, &id, folder.as_deref(), delu_doc::store::Place::Before(before))?;
                         self.tops.forget_owners();
                     }
                     self.refresh();
@@ -1165,8 +1165,8 @@ impl Session {
                 }
                 Pending::Pin { id, on } => {
                     let path = self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default();
-                    // on top of 置顶, as the app pins (`fdl_core::pins`)
-                    let pin = on.then(|| Some(fdl_core::pins::top_key(&fdl_core::pins::sorted(&self.entries))));
+                    // on top of 置顶, as the app pins (`delu_doc::pins`)
+                    let pin = on.then(|| Some(delu_doc::pins::top_key(&delu_doc::pins::sorted(&self.entries))));
                     self.lib_of(&id)?.set_pin(&id, pin).map_err(|e| fail("io", format!("{e:#}")))?;
                     self.refresh();
                     report.push(json!({ "path": path, "action": if on { "pinned" } else { "unpinned" } }));
@@ -1193,8 +1193,8 @@ impl Session {
                     report.push(r);
                 }
                 Pending::ImportGuides { top, chinese } => {
-                    let files: Vec<_> = fdl_core::guides::files(chinese).into_iter().map(|(n, b)| (n, std::borrow::Cow::Borrowed(b))).collect();
-                    let id = self.lib(&top)?.import_guides(&files, fdl_core::guides::folder_name(chinese)).map_err(|e| fail("io", format!("{e:#}")))?;
+                    let files: Vec<_> = delu_doc::guides::files(chinese).into_iter().map(|(n, b)| (n, std::borrow::Cow::Borrowed(b))).collect();
+                    let id = self.lib(&top)?.import_guides(&files, delu_doc::guides::folder_name(chinese)).map_err(|e| fail("io", format!("{e:#}")))?;
                     self.refresh();
                     report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": "imported the guide" }));
                 }
@@ -1242,7 +1242,7 @@ impl Session {
                     let still = Store::unused_assets_at(self.top_dir(&top), live, vec![]).map_err(|e| fail("io", format!("{e:#}")))?;
                     let names: Vec<String> = names.into_iter().filter(|n| still.iter().any(|(s, _)| s == n)).collect();
                     let moved = Store::remove_unused_assets(&self.top_dir(&top), &names);
-                    report.push(json!({ "path": self.full_path(&top, fdl_core::store::ASSETS), "action": format!("moved {moved} unused file(s) out") }));
+                    report.push(json!({ "path": self.full_path(&top, delu_doc::store::ASSETS), "action": format!("moved {moved} unused file(s) out") }));
                 }
                 Pending::Props { id, width, reading, refs, outline, info } => {
                     let path = self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default();
@@ -1299,7 +1299,7 @@ impl Session {
             Pending::Pin { id, on } => json!({ "path": rel(id), "action": if *on { "would pin" } else { "would unpin" } }),
             Pending::Duplicate { id, title } => json!({ "path": rel(id), "action": "would duplicate", "to": title }),
             Pending::Import { top, path, folder } => json!({ "path": path.display().to_string(), "action": "would import", "to": self.full_path(top, folder.as_deref().unwrap_or("")) }),
-            Pending::ImportGuides { top, chinese } => json!({ "path": self.full_path(top, fdl_core::guides::folder_name(*chinese)), "action": "would import the guide" }),
+            Pending::ImportGuides { top, chinese } => json!({ "path": self.full_path(top, delu_doc::guides::folder_name(*chinese)), "action": "would import the guide" }),
             Pending::RestoreTable { id, version } => json!({ "path": rel(id), "action": "would restore version", "to": version }),
             Pending::Purge { top, title, .. } => json!({ "path": self.full_path(top, title), "action": "would delete for good" }),
             Pending::Settings { top, trash_days, history_limit } => json!({ "path": self.top_name(top), "action": "would save settings", "changes": ([trash_days.map(|d| format!("trash days {d}")), history_limit.map(|n| format!("versions kept {n}"))].into_iter().flatten().collect::<Vec<_>>()) }),
@@ -1311,7 +1311,7 @@ impl Session {
             },
             Pending::Props { id, .. } => json!({ "path": rel(id), "action": "would save settings" }),
             Pending::Convert { id, markdown } => json!({ "path": rel(id), "action": if *markdown { "would convert to Markdown" } else { "would convert to a Delu Pad document" } }),
-            Pending::CleanAssets { top, names } => json!({ "path": self.full_path(top, fdl_core::store::ASSETS), "action": format!("would move {} unused file(s) out", names.len()), "changes": names }),
+            Pending::CleanAssets { top, names } => json!({ "path": self.full_path(top, delu_doc::store::ASSETS), "action": format!("would move {} unused file(s) out", names.len()), "changes": names }),
         })
     }
 }
@@ -1344,13 +1344,13 @@ fn sub_chars(b: &Block) -> usize { sub_text(b).chars().count() }
 
 /// What a save would change, as Markdown lines added and removed.
 pub(crate) fn diff(old: &Document, new: &Document, top: &Path) -> Vec<String> {
-    let md = |d: &Document| fdl_core::markdown::clipboard(Some(&d.title.text), &d.blocks, top);
-    diff_lines(&fdl_core::diff::diff(&md(old), &md(new), true))
+    let md = |d: &Document| delu_doc::markdown::clipboard(Some(&d.title.text), &d.blocks, top);
+    diff_lines(&delu_doc::diff::diff(&md(old), &md(new), true))
 }
 
 /// Changed lines as `+ added` / `- removed`, at most 200.
-pub(crate) fn diff_lines(lines: &[fdl_core::diff::Line]) -> Vec<String> {
-    let mut out: Vec<String> = lines.iter().filter(|l| l.kind != fdl_core::diff::Kind::Same).map(|l| format!("{} {}", if l.kind == fdl_core::diff::Kind::Added { "+" } else { "-" }, l.text)).collect();
+pub(crate) fn diff_lines(lines: &[delu_doc::diff::Line]) -> Vec<String> {
+    let mut out: Vec<String> = lines.iter().filter(|l| l.kind != delu_doc::diff::Kind::Same).map(|l| format!("{} {}", if l.kind == delu_doc::diff::Kind::Added { "+" } else { "-" }, l.text)).collect();
     if out.len() > 200 { let n = out.len() - 200; out.truncate(200); out.push(format!("… {n} more lines")); }
     out
 }

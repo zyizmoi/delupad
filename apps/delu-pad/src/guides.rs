@@ -1,15 +1,15 @@
 //! Bundled first-launch library; existing libraries are never reseeded.
 #[cfg(not(target_family = "wasm"))]
-use fdl_core::vfs::PathExt as _;
+use delu_doc::vfs::PathExt as _;
 #[cfg(not(target_family = "wasm"))]
 use std::path::Path;
 #[cfg(not(target_family = "wasm"))]
-use fdl_core::vfs as fs;
+use delu_doc::vfs as fs;
 
 // The bundle is core's (`delu guide import` brings it too).
-use fdl_core::guides::files;
+use delu_doc::guides::files;
 #[cfg(test)]
-use fdl_core::guides::FILES;
+use delu_doc::guides::FILES;
 
 /// Any entry but the lock file means an existing library, even if all
 /// documents were deleted (`.delu/library/` keeps its index); a pending directory is
@@ -31,7 +31,7 @@ const BUNDLED_DEVICE: &str = "guides";
 fn is_doc(name: &str) -> bool { !name.starts_with('.') && name.ends_with(".xml") }
 /// A page of the guides: a document, the Markdown example, the 画板 or the 数据库.
 #[cfg(test)]
-fn is_page(name: &str) -> bool { !name.starts_with('.') && fdl_core::store::DocKind::of_name(name).is_some() }
+fn is_page(name: &str) -> bool { !name.starts_with('.') && delu_doc::store::DocKind::of_name(name).is_some() }
 
 /// Mac-only passages of the guides and what Windows reads instead; key
 /// combinations go through `shortcuts::windows_keys` afterwards.
@@ -179,13 +179,13 @@ fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use fdl_core::vfs::PathExt as _;
+    use delu_doc::vfs::PathExt as _;
     /// Guides go only into an empty folder: an existing library, even one whose
     /// documents were all deleted, is never refilled or overwritten.
     /// The guide documents under `root`, folders included.
     fn docs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
         let mut out = vec![];
-        for e in fdl_core::vfs::read_dir(root).unwrap() {
+        for e in delu_doc::vfs::read_dir(root).unwrap() {
             let p = e.unwrap().path();
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
             if name.starts_with('.') { continue; }
@@ -196,22 +196,22 @@ mod tests {
 
     #[test]
     fn existing_library_is_never_reseeded() {
-        let root = fdl_core::vfs::temp_dir().join(format!("qmd-guides-{}", uuid::Uuid::new_v4()));
+        let root = delu_doc::vfs::temp_dir().join(format!("qmd-guides-{}", uuid::Uuid::new_v4()));
         super::initialize(&root, false).unwrap();
         let all = docs(&root);
         let first = all[0].clone();
-        fdl_core::vfs::write(&first, "<title>mine</title>").unwrap();
+        delu_doc::vfs::write(&first, "<title>mine</title>").unwrap();
         super::initialize(&root, false).unwrap();
-        assert_eq!(fdl_core::vfs::read_to_string(&first).unwrap(), "<title>mine</title>");
+        assert_eq!(delu_doc::vfs::read_to_string(&first).unwrap(), "<title>mine</title>");
         // Every note and folder deleted: `.delu/library/` still says it is a library.
-        for e in fdl_core::vfs::read_dir(&root).unwrap() {
+        for e in delu_doc::vfs::read_dir(&root).unwrap() {
             let p = e.unwrap().path();
             if p.file_name().unwrap().to_string_lossy().starts_with('.') { continue; }
-            if p.fs_is_dir() { fdl_core::vfs::remove_dir_all(p).unwrap(); } else { fdl_core::vfs::remove_file(p).unwrap(); }
+            if p.fs_is_dir() { delu_doc::vfs::remove_dir_all(p).unwrap(); } else { delu_doc::vfs::remove_file(p).unwrap(); }
         }
         super::initialize(&root, false).unwrap();
         assert_eq!(docs(&root).len(), 0);
-        fdl_core::vfs::remove_dir_all(&root).unwrap();
+        delu_doc::vfs::remove_dir_all(&root).unwrap();
     }
 
     /// build.py packs the guides in the format the store writes, their
@@ -222,7 +222,7 @@ mod tests {
             let files = super::FILES;
             let (_, marker) = files.iter().find(|(n, _)| *n == ".delu/library/format.json").unwrap();
             let marker: serde_json::Value = serde_json::from_slice(marker).unwrap();
-            assert_eq!(marker["format"], fdl_core::store::FORMAT, "rebuild the guides with shared-mock/guides/build.py");
+            assert_eq!(marker["format"], delu_doc::store::FORMAT, "rebuild the guides with shared-mock/guides/build.py");
             assert!(marker.get("id").is_none(), "each library gets its own id when seeded");
             let meta: Vec<&str> = files.iter().map(|(n, _)| *n).filter(|n| n.starts_with(".delu/library/") && *n != ".delu/library/format.json").collect();
             assert!(meta.iter().all(|n| n.starts_with(&format!(".delu/library/meta/{}/", super::BUNDLED_DEVICE))), "{meta:?}");
@@ -239,12 +239,12 @@ mod tests {
     }
 
     fn seeded_library_opens(chinese: bool) {
-        let root = fdl_core::vfs::temp_dir().join(format!("qmd-guides-open-{}", uuid::Uuid::new_v4()));
+        let root = delu_doc::vfs::temp_dir().join(format!("qmd-guides-open-{}", uuid::Uuid::new_v4()));
         super::seed(&root, chinese).unwrap();
         let calm = root.join(crate::store::INTERNAL);
         let me = crate::store::device().id;
-        assert_eq!(fdl_core::vfs::read_dir(calm.join("meta")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect::<Vec<_>>(), std::slice::from_ref(&me));
-        let shared = || (tree(&calm.join("meta")), fdl_core::vfs::read(calm.join("format.json")).unwrap());
+        assert_eq!(delu_doc::vfs::read_dir(calm.join("meta")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect::<Vec<_>>(), std::slice::from_ref(&me));
+        let shared = || (tree(&calm.join("meta")), delu_doc::vfs::read(calm.join("format.json")).unwrap());
         let before = shared();
         let mut store = crate::store::Store::open_at(root.clone()).unwrap();
         let list = store.list();
@@ -270,15 +270,15 @@ mod tests {
             assert_eq!(name, crate::store::file_name_for(&e.title), "build.py names {} differently", e.title);
         }
         assert!(!root.join("docs").fs_exists() && !root.join("index.json").fs_exists());
-        fdl_core::vfs::remove_dir_all(&root).unwrap();
+        delu_doc::vfs::remove_dir_all(&root).unwrap();
     }
 
     /// Every file under `dir` with its contents.
     fn tree(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
         let mut out = std::collections::BTreeMap::new();
-        for e in fdl_core::vfs::read_dir(dir).unwrap() {
+        for e in delu_doc::vfs::read_dir(dir).unwrap() {
             let p = e.unwrap().path();
-            if p.fs_is_dir() { out.extend(tree(&p)); } else if p.file_name().unwrap() != ".lock" { out.insert(p.clone(), fdl_core::vfs::read(&p).unwrap()); }
+            if p.fs_is_dir() { out.extend(tree(&p)); } else if p.file_name().unwrap() != ".lock" { out.insert(p.clone(), delu_doc::vfs::read(&p).unwrap()); }
         }
         out
     }
@@ -307,7 +307,7 @@ mod tests {
     /// Copies launched together on a new library: one seeds it, none fails.
     #[test]
     fn simultaneous_first_launches() {
-        let root = fdl_core::vfs::temp_dir().join(format!("fdl-guides-{}", uuid::Uuid::new_v4()));
+        let root = delu_doc::vfs::temp_dir().join(format!("fdl-guides-{}", uuid::Uuid::new_v4()));
         let runs: Vec<_> = (0..4).map(|_| { let root = root.clone(); std::thread::spawn(move || super::initialize(&root, false)) }).collect();
         for r in runs { r.join().unwrap().unwrap(); }
         let count = super::FILES.iter().filter(|(n, _)| super::is_doc(n)).count();
@@ -315,9 +315,9 @@ mod tests {
         assert_eq!(docs(&root).len(), count);
         assert!(!root.join(".guides-pending").fs_exists());
         // A library with content is never reseeded.
-        for p in docs(&root) { fdl_core::vfs::remove_file(p).unwrap(); }
+        for p in docs(&root) { delu_doc::vfs::remove_file(p).unwrap(); }
         super::initialize(&root, false).unwrap();
         assert_eq!(docs(&root).len(), 0);
-        let _ = fdl_core::vfs::remove_dir_all(&root);
+        let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 }

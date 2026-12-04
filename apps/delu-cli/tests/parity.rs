@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use fdl_core::model::{Document, RichText};
-use fdl_core::store::Store;
+use delu_doc::model::{Document, RichText};
+use delu_doc::store::Store;
 use serde_json::Value;
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -22,7 +22,7 @@ fn library(docs: &[(&str, &str)]) -> PathBuf {
     let dir = temp("lib");
     let mut store = Store::open_at(dir.clone()).unwrap();
     for (title, md) in docs {
-        let blocks = fdl_core::paste::markdown_to_blocks(md, fdl_core::paste::Off { file: true, ..Default::default() });
+        let blocks = delu_doc::paste::markdown_to_blocks(md, delu_doc::paste::Off { file: true, ..Default::default() });
         store.create_from(&Document { title: RichText::plain(*title), blocks, ..Default::default() }).unwrap();
     }
     dir

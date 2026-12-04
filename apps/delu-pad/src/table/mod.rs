@@ -1,7 +1,7 @@
 //! 数据库 (多维表格) view, after 飞书's: tabs for the file's tables and the
 //! table's views, a toolbar (字段配置 / 筛选 / 分组 / 排序 / 行高 / 填色), and
 //! the view itself (`grid`, one 表格 per file), with 记录详情 beside it.
-//! The engine is `fdl_core::table` (re-exported here); this module is the
+//! The engine is `delu_doc::table` (re-exported here); this module is the
 //! GPUI side.
 //!
 //! `BaseState` is one open file: its `Doc` (data + undo), shared by every
@@ -25,11 +25,11 @@ mod panels;
 mod record;
 pub mod still;
 
-pub use fdl_core::table::*;
+pub use delu_doc::table::*;
 
 /// A new file's one blank table, it and its columns named in the interface language.
 pub fn blank_base() -> Base { Base::blank_named(field::now(), crate::settings::text("未命名数据库"), crate::settings::text("文本")) }
-pub use fdl_core::table::View;
+pub use delu_doc::table::View;
 /// 记录详情's open notes, one document with the windows showing them as pages (#488).
 pub(crate) use notes::editors as note_editors;
 
@@ -367,7 +367,7 @@ impl TableView {
         });
         let (table, view) = {
             let base = &state.read(cx).doc.base;
-            fdl_core::table::shown(base, shown).map(|(t, v)| (t.id, v.id)).unwrap_or((0, 0))
+            delu_doc::table::shown(base, shown).map(|(t, v)| (t.id, v.id)).unwrap_or((0, 0))
         };
         TableView {
             state, focus: cx.focus_handle(), table, view, full, standalone, height: shown.height,

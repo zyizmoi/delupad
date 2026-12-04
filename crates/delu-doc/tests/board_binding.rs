@@ -48,19 +48,19 @@
 //!   later gestures drag from spots the earlier moves left empty.
 
 mod board {
-    use fdl_core::board::arrow_text::*;
-    use fdl_core::board::binding::*;
-    use fdl_core::board::bounds::get_point_at_index_global_coordinates;
-    use fdl_core::board::deconstruct::get_all_midpoints;
-    use fdl_core::board::history::{ElementMap, HistoryHooks, NoHooks};
-    use fdl_core::board::math::*;
-    use fdl_core::board::mutate::fix_timestamp;
-    use fdl_core::board::new_element::*;
-    use fdl_core::board::random::reseed;
-    use fdl_core::board::restore::{RestoreOpts, restore_elements};
-    use fdl_core::board::scene::Scene;
-    use fdl_core::board::types::*;
-    use fdl_core::board::utils::{ElementsMap, get_size_from_points};
+    use delu_doc::board::arrow_text::*;
+    use delu_doc::board::binding::*;
+    use delu_doc::board::bounds::get_point_at_index_global_coordinates;
+    use delu_doc::board::deconstruct::get_all_midpoints;
+    use delu_doc::board::history::{ElementMap, HistoryHooks, NoHooks};
+    use delu_doc::board::math::*;
+    use delu_doc::board::mutate::fix_timestamp;
+    use delu_doc::board::new_element::*;
+    use delu_doc::board::random::reseed;
+    use delu_doc::board::restore::{RestoreOpts, restore_elements};
+    use delu_doc::board::scene::Scene;
+    use delu_doc::board::types::*;
+    use delu_doc::board::utils::{ElementsMap, get_size_from_points};
     use rustc_hash::{FxHashMap, FxHashSet};
     use serde_json::json;
 

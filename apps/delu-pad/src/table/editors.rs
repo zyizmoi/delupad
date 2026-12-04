@@ -274,7 +274,7 @@ pub(crate) fn links_popup(v: &TableView, base: &Base, t: &Table, rec: RecId, fid
 /// Attachment `rel` as a file in library `dir`, if it is one there: a relative path
 /// with no `..`, not leading out through a link either.
 fn attachment_in(dir: &std::path::Path, rel: &str) -> Option<std::path::PathBuf> {
-    use fdl_core::vfs::PathExt as _;
+    use delu_doc::vfs::PathExt as _;
     if rel.is_empty() || !std::path::Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_))) { return None; }
     let abs = dir.join(rel).fs_canonicalize().ok()?;
     abs.starts_with(dir.fs_canonicalize().ok()?).then_some(abs)
@@ -333,7 +333,7 @@ fn add_files(_v: &mut TableView, rec: RecId, fid: FieldId, window: &mut Window, 
             for p in paths {
                 let Some(name) = p.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
                 let dir = crate::store::Store::assets_dir().join("files").join(uuid::Uuid::new_v4().to_string());
-                if fdl_core::vfs::create_dir_all(&dir).is_err() || fdl_core::vfs::copy(&p, dir.join(&name)).is_err() { continue; }
+                if delu_doc::vfs::create_dir_all(&dir).is_err() || delu_doc::vfs::copy(&p, dir.join(&name)).is_err() { continue; }
                 let rel = dir.join(&name).strip_prefix(&root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| dir.join(&name).to_string_lossy().to_string());
                 added.push(Attachment { path: rel, name });
             }

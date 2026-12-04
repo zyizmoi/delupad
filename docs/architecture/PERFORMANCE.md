@@ -294,13 +294,13 @@ python3 tools/harness/run.py tools/harness/examples/big-library.txt /tmp/delu-bi
 grep -a bench /tmp/delu-big/run/log
 # list and save: on a copy, opened once by the app or by the first run
 cp -R /tmp/delu-big/vault /tmp/delu-big/store
-DELU_HOME=/tmp/delu-big/store cargo run --release -p fdl_core --example store_bench /tmp/delu-big/store
+DELU_HOME=/tmp/delu-big/store cargo run --release -p delu-doc --example store_bench /tmp/delu-big/store
 # first open: a fresh copy under $TMPDIR (its parse cache goes there too), recorded from the first frame
 FDL_RECORD_START=/tmp/delu-big/launch.mp4 python3 tools/harness/run.py <script> /tmp/delu-big/vault $TMPDIR/delu-big-run
 grep -a 'library:' $TMPDIR/delu-big-run/log
 # adding a code folder: the tree under $TMPDIR, so what this computer keeps about it goes there too
 python3 tools/perf/gen_code_tree.py $TMPDIR/codetree        # --project-files for the usual case
-TMPDIR=$TMPDIR cargo run --release -p fdl_core --example add_folder_bench -- $TMPDIR/codetree 3
+TMPDIR=$TMPDIR cargo run --release -p delu-doc --example add_folder_bench -- $TMPDIR/codetree 3
 ```
 
 ## Folder pages: hover, card previews and opening

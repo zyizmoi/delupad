@@ -4,7 +4,7 @@ Delu Pad is a single-process GPUI application with roughly 90,000 lines of Rust,
 
 The Cargo workspace contains three crates:
 
-- **`crates/core` (`fdl_core`, about 36,000 lines, including 20,000 for whiteboards)** contains the document model, DocxXML, editing and undo, the on-disk library, Markdown and HTML import, Markdown export, and whiteboard models and algorithms. It builds and tests independently of GPUI with `cargo test -p fdl_core`. The fuzzer lives here too.
+- **`crates/core` (`delu-doc`, about 36,000 lines, including 20,000 for whiteboards)** contains the document model, DocxXML, editing and undo, the on-disk library, Markdown and HTML import, Markdown export, and whiteboard models and algorithms. It builds and tests independently of GPUI with `cargo test -p delu-doc`. The fuzzer lives here too.
 - **The root crate (`delu-pad`)** owns windows, views, rendering, menus and overlays. `main.rs` re-exports the core modules at the crate root, and `editor/mod.rs` re-exports `editor::core` and `editor::table_ops`. The application can therefore use paths such as `crate::model` and `super::core`.
 - **`crates/cli` (`delu_cli`, the `delu` binary)** is the library from the command line, for people and agents. Each command is one operation of `Session` (`session.rs`) with JSON in and out: documents and blocks there, 数据库 rows in `tables.rs`, boards in `boards.rs`, versions, the trash and import in `library.rs`. `delu run` gives the same operations to a JavaScript script in an embedded QuickJS (`js.rs`, `prelude.js`) with no files or network; `delu mcp` (`mcp.rs`) serves them as two MCP tools. Changes stay in memory until the command or script ends, then are written in one commit through `Store` (its write lock, versions and link rewriting); a file changed on disk in the meantime stops the commit. Edits go through `editor::Core`, as in the app. Block refs carry a fingerprint of the block (`#3~k7f2`) so a ref from an earlier read finds its block or fails. The agent skill lives at the top of the repository in `skills/delu-pad/` ; its `references/guide.md` is compiled in and printed by `delu guide`; `help.rs` holds each command's help.
 
@@ -26,7 +26,7 @@ main.rs — window
 |---|---|---|
 | Model | `model.rs` | Plain data: `Document`, `Block`, `BlockKind`, `RichText` (text and style runs), and `Inline { kind, xml }`. `BlockKind::nests()` controls nesting. |
 | Format | `docxml.rs` | Converts between DocxXML and `Document`. Keeps unknown elements as `Raw`, retains inline XML, parses its type once on read and produces stable output. See FORMAT.md. |
-| Editing engine | `editor/core.rs`, `editor/table_ops.rs` | Typing, deletion, merging, indentation, conversion, dragging, tables, folding, inline objects and undo. Lives in `fdl_core` for unit testing and fuzzing without GPUI. |
+| Editing engine | `editor/core.rs`, `editor/table_ops.rs` | Typing, deletion, merging, indentation, conversion, dragging, tables, folding, inline objects and undo. Lives in `delu-doc` for unit testing and fuzzing without GPUI. |
 | Editor view | `editor/view.rs` and other `editor/*` modules | Translates keyboard and pointer events into Core calls and handles overlays, menus and block interactions. |
 | Rendering | `editor/render.rs`, `editor/text.rs` | Reads blocks and creates GPUI elements. `text.rs` draws rich text. |
 | Application | `app.rs` and other top-level modules | Sidebar, folder pages, search, trash, document tree, import, export and printing. Uses `Store` for disk I/O. |

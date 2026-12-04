@@ -1,4 +1,5 @@
 //! The system pasteboard beyond what GPUI reads.
+#![allow(unsafe_code, reason = "the macOS pasteboard through Objective-C messages")]
 
 /// Devtools stand-in for the pasteboard: scripted tests
 /// must not touch the shared system clipboard.
@@ -44,7 +45,7 @@ pub fn clipboard_html(item: Option<&gpui::ClipboardItem>) -> Option<String> {
         gpui::ClipboardEntry::String(s) => s.html.as_deref(),
         _ => None,
     })?;
-    Some(fdl_core::clip_html::cf_html_page(html)).filter(|h| !h.trim().is_empty())
+    Some(delu_doc::clip_html::cf_html_page(html)).filter(|h| !h.trim().is_empty())
 }
 
 /// Our copy for the clipboard: the text, the blocks as DocxXML for pasting
@@ -54,11 +55,11 @@ pub fn clipboard_html(item: Option<&gpui::ClipboardItem>) -> Option<String> {
 /// HTML: chat inputs (豆包, WorkBuddy) paste images, not HTML, and Feishu's
 /// chat input takes an HTML picture as nothing. Not with text: WeChat would
 /// send the picture and drop the text.
-pub fn copied(text: String, xml: String, blocks: &[fdl_core::model::Block]) -> gpui::ClipboardItem {
-    use fdl_core::clip_html::{blocks_to_html, cf_html, html_page};
+pub fn copied(text: String, xml: String, blocks: &[delu_doc::model::Block]) -> gpui::ClipboardItem {
+    use delu_doc::clip_html::{blocks_to_html, cf_html, html_page};
     let dir = crate::store::Store::active_dir();
     let s = gpui::ClipboardString::new(text).with_json_metadata(xml);
-    if let Some((bytes, mime)) = fdl_core::clip_html::picture_only(blocks, &dir) {
+    if let Some((bytes, mime)) = delu_doc::clip_html::picture_only(blocks, &dir) {
         let format = match mime { "image/png" => gpui::ImageFormat::Png, "image/jpeg" => gpui::ImageFormat::Jpeg, "image/gif" => gpui::ImageFormat::Gif, "image/webp" => gpui::ImageFormat::Webp, _ => gpui::ImageFormat::Bmp };
         let entries = vec![gpui::ClipboardEntry::String(s), gpui::ClipboardEntry::Image(gpui::Image::from_bytes(format, bytes))];
         return gpui::ClipboardItem { entries };

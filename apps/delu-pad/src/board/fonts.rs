@@ -20,9 +20,9 @@
 //! fetched (`crate::font_downloads`), then unpacked and registered; until then (and
 //! in the web build, which never fetches) boards draw CJK with the fallbacks.
 
-use fdl_core::board::consts::font_family as ff;
-use fdl_core::board::font_subset::mapped_chars;
-use fdl_core::board::text_measure::{XIAOLAI_FALLBACK, set_font_source};
+use delu_doc::board::consts::font_family as ff;
+use delu_doc::board::font_subset::mapped_chars;
+use delu_doc::board::text_measure::{XIAOLAI_FALLBACK, set_font_source};
 use gpui::{App, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, TextSystem};
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
@@ -184,7 +184,7 @@ mod tests {
         ts.add_fonts(BUNDLED.iter().map(|b| Cow::Borrowed(bytes(b.0).unwrap())).collect()).unwrap();
         XIAOLAI_ADDED.with(|a| a.set(true));
         let m = super::super::render::GpuiMeasure(ts.clone());
-        use fdl_core::board::text_measure::{Font as BFont, Measure};
+        use delu_doc::board::text_measure::{Font as BFont, Measure};
         let w = |s: &str, f: u32| m.line_width(s, BFont::new(20., f));
         // the fonts' hmtx advances sum to 219.54 and 223.16 (Excalifont kerns, Virgil has no GPOS)
         let (ex, vi) = (w("Sphinx of black quartz", ff::EXCALIFONT), w("Sphinx of black quartz", ff::VIRGIL));

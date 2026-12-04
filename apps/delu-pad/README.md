@@ -63,7 +63,7 @@ scripts/check-native.sh    # cargo build in app/, then the root workspace tests
 | Path | Contents |
 |---|---|
 | `src/` | The app (crate `delu-pad`): windows, editor, sidebar, settings, Delu (`src/delu_reader/`) and the web entry point (`src/web/`) |
-| `crates/core` | `fdl_core`, the document engine. It does not depend on GPUI and must build for wasm32 |
+| `crates/core` | `delu-doc`, the document engine. It does not depend on GPUI and must build for wasm32 |
 | `crates/cli` | `delu_cli`, the `delu` command line for scripts and agents |
 | `web/` | Web build script, index page, fonts and the sample library |
 | `vendor/` | A pinned snapshot of Zed's GPUI with our patches |

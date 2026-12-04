@@ -40,15 +40,15 @@
 //!   are covered by the bidirectional binding and remote rebinding cases.
 
 mod board {
-    use fdl_core::board::app_state::*;
-    use fdl_core::board::fractional_index::sync_moved_indices;
-    use fdl_core::board::history::*;
-    use fdl_core::board::mutate::{bump_version, fix_timestamp, new_element_with};
-    use fdl_core::board::new_element::*;
-    use fdl_core::board::random::reseed;
-    use fdl_core::board::scene::Scene;
-    use fdl_core::board::types::*;
-    use fdl_core::board::viewport::*;
+    use delu_doc::board::app_state::*;
+    use delu_doc::board::fractional_index::sync_moved_indices;
+    use delu_doc::board::history::*;
+    use delu_doc::board::mutate::{bump_version, fix_timestamp, new_element_with};
+    use delu_doc::board::new_element::*;
+    use delu_doc::board::random::reseed;
+    use delu_doc::board::scene::Scene;
+    use delu_doc::board::types::*;
+    use delu_doc::board::viewport::*;
     use rustc_hash::FxHashSet;
     use serde_json::{Value, json};
     use std::collections::{BTreeMap, BTreeSet};
@@ -758,7 +758,7 @@ mod board {
     fn binding_scene() -> (Ed, [String; 4]) {
         let mut ed = Ed::new();
         let rect1 = api_rect(|o| { o.x = -100.; o.y = -50.; });
-        let text = text_el(&fdl_core::board::random::random_id(), "a0", None, "ola");
+        let text = text_el(&delu_doc::board::random::random_id(), "a0", None, "ola");
         let rect2 = api_rect(|o| { o.x = 100.; o.y = -50.; });
         let (r1, t, r2) = (rect1.id.clone(), text.id.clone(), rect2.id.clone());
         ed.update(Some(vec![rect1, text, rect2]), |_| {}, Some(CaptureUpdateAction::Immediately));

@@ -2079,7 +2079,7 @@ impl Editor {
     /// 版本历史 显示改动: the fill behind a block this snapshot added or
     /// rewrote. None while the toggle is off (the map itself is dropped).
     pub(super) fn mark_fill(&self, id: BlockId) -> Option<Hsla> {
-        use fdl_core::changes::Change;
+        use delu_doc::changes::Change;
         Some(match self.diff_marks.as_ref()?.get(&id)? {
             Change::Added => crate::theme::ca(crate::theme::craft::old::G500, 0.10),
             Change::Changed => crate::theme::ca(crate::theme::craft::old::O500, 0.12),
@@ -2185,7 +2185,7 @@ fn spec_for_feishu(&self, b: &Block, env: Env) -> TextSpec {
 
 /// A Markdown footnote's `[^id]: …` line: as footnotes are set, smaller (.875em) and in the caption colour.
 fn footnote_def_style(b: &Block, spec: &mut TextSpec, caption: Hsla) {
-    if b.kind != BlockKind::Text || fdl_core::paste::footnote_def(&b.text.text).is_none() { return }
+    if b.kind != BlockKind::Text || delu_doc::paste::footnote_def(&b.text.text).is_none() { return }
     spec.size *= 0.875;
     spec.line_height *= 0.875;
     spec.color = caption;

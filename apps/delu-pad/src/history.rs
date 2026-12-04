@@ -12,9 +12,9 @@ use crate::input::{TextField, TextFieldEvent};
 use crate::theme::{self, Theme};
 use crate::ui::{format_date, format_time};
 use crate::design::{Button, ButtonSize, Popover, Segment, Segmented, menu as dmenu};
-use fdl_core::changes::Change;
-use fdl_core::model::BlockId;
-use fdl_core::versions::Version;
+use delu_doc::changes::Change;
+use delu_doc::model::BlockId;
+use delu_doc::versions::Version;
 use gpui::{prelude::FluentBuilder, *};
 use std::collections::HashMap;
 
@@ -93,7 +93,7 @@ impl Workspace {
         for (i, v) in versions.iter().enumerate() {
             let Some(older) = versions.get(i + 1) else { continue };
             if let Ok(lines) = self.store.version_diff(id, &v.name, Some(&older.name)) {
-                delta.insert(v.name.clone(), fdl_core::diff::counts(&lines));
+                delta.insert(v.name.clone(), delu_doc::diff::counts(&lines));
             }
         }
         let first = versions.first().map(|v| v.name.clone());
@@ -137,7 +137,7 @@ impl Workspace {
         // so a separately parsed copy would tint nothing.
         let marks: HashMap<BlockId, Change> = match previous.filter(|_| marks_on) {
             Some(prev) => self.store.version_document(&id, &prev).ok()
-                .map(|older| fdl_core::changes::block_changes(&older, &doc))
+                .map(|older| delu_doc::changes::block_changes(&older, &doc))
                 .unwrap_or_default().into_iter().collect(),
             None => HashMap::new(),
         };
@@ -216,7 +216,7 @@ impl Workspace {
         let shown = self.editor.as_ref().map(|ed| ed.read(cx).core.doc.clone());
         let marks: HashMap<BlockId, Change> = match (previous.filter(|_| on), shown) {
             (Some(prev), Some(shown)) => self.store.version_document(&id, &prev).ok()
-                .map(|older| fdl_core::changes::block_changes(&older, &shown))
+                .map(|older| delu_doc::changes::block_changes(&older, &shown))
                 .unwrap_or_default().into_iter().collect(),
             _ => HashMap::new(),
         };
@@ -259,7 +259,7 @@ impl Workspace {
         for (i, v) in versions.iter().enumerate() {
             let Some(older) = versions.get(i + 1) else { continue };
             if let Ok(lines) = self.store.version_diff(&id, &v.name, Some(&older.name)) {
-                delta.insert(v.name.clone(), fdl_core::diff::counts(&lines));
+                delta.insert(v.name.clone(), delu_doc::diff::counts(&lines));
             }
         }
         // Only follow a version if the page was already showing one: 保存当前

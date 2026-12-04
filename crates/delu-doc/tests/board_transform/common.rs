@@ -1,12 +1,12 @@
 //! Shared setup for the transform tests.
 #![allow(dead_code)]
 
-use fdl_core::board::math::Point;
-use fdl_core::board::mutate::fix_timestamp;
-use fdl_core::board::new_element::*;
-use fdl_core::board::random::reseed;
-use fdl_core::board::types::*;
-use fdl_core::board::utils::get_size_from_points;
+use delu_doc::board::math::Point;
+use delu_doc::board::mutate::fix_timestamp;
+use delu_doc::board::new_element::*;
+use delu_doc::board::random::reseed;
+use delu_doc::board::types::*;
+use delu_doc::board::utils::get_size_from_points;
 
 pub fn setup() { reseed(1); fix_timestamp(Some(1)); }
 pub fn close(a: f64, e: f64, digits: i32) { assert!((a - e).abs() < 10f64.powi(-digits) / 2., "{a} not close to {e} ({digits} digits)"); }

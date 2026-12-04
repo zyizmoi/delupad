@@ -4,8 +4,8 @@
 //! as it was; an edit to every block leaves the file as `expected/` says
 //! (each difference there is listed in the matrix). `FDL_BLESS=1` rewrites `expected/`.
 
-use fdl_core::model::*;
-use fdl_core::store::Store;
+use delu_doc::model::*;
+use delu_doc::store::Store;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fdl_core::store::Store;
+use delu_doc::store::Store;
 use serde_json::{Value, json};
 
 use crate::fail::{R, fail};
@@ -15,7 +15,7 @@ const IMPORT_LIMIT: u64 = 32 * 1024 * 1024;
 impl Session {
     /// The version `spec` names among `id`'s: its file name, or `1` for the
     /// newest, `2` the one before…
-    fn version(&mut self, id: &str, spec: &str) -> R<fdl_core::versions::Version> {
+    fn version(&mut self, id: &str, spec: &str) -> R<delu_doc::versions::Version> {
         let list = self.lib_of(id)?.versions(id);
         let s = spec.trim().trim_start_matches('@');
         let hit = match s.parse::<usize>() {
@@ -41,7 +41,7 @@ impl Session {
         let list: Vec<Value> = all.iter().enumerate().map(|(n, v)| {
             let newer = n.checked_sub(1).map(|k| all[k].name.as_str());
             let lines = store.version_diff(&id, &v.name, newer).unwrap_or_default();
-            let (add, del) = lines.iter().fold((0, 0), |(a, d), l| match l.kind { fdl_core::diff::Kind::Added => (a + 1, d), fdl_core::diff::Kind::Removed => (a, d + 1), _ => (a, d) });
+            let (add, del) = lines.iter().fold((0, 0), |(a, d), l| match l.kind { delu_doc::diff::Kind::Added => (a + 1, d), delu_doc::diff::Kind::Removed => (a, d + 1), _ => (a, d) });
             json!({ "n": n + 1, "version": v.name, "time": date_ms(v.ms), "size": v.size, "label": v.label, "then": format!("+{add} -{del}") })
         }).collect();
         Ok(json!({ "path": path, "versions": list }))
@@ -63,14 +63,14 @@ impl Session {
     }
 
     /// Every top-level folder's 回收站 (each top-level folder keeps its own), as (top-level folder key, entry).
-    fn all_trash(&mut self) -> Vec<(String, fdl_core::store::TrashEntry)> {
+    fn all_trash(&mut self) -> Vec<(String, delu_doc::store::TrashEntry)> {
         self.tops.folders.iter_mut().filter_map(|r| Some((r.key.clone(), r.store.as_mut()?)))
             .flat_map(|(k, s)| s.list_trash().into_iter().map(move |t| (k.clone(), t))).collect()
     }
 
     pub(crate) fn trash_list(&mut self) -> R<Value> {
         let list: Vec<Value> = self.all_trash().iter().map(|(k, t)| json!({ "id": t.id, "title": t.title, "folder": self.top_name(k), "deleted": date_ms(t.deleted * 1000) })).collect();
-        let days = self.tops.folders.iter().find_map(|r| r.store.as_ref()).map_or(fdl_core::store::TRASH_DAYS, |s| s.settings().trash_days());
+        let days = self.tops.folders.iter().find_map(|r| r.store.as_ref()).map_or(delu_doc::store::TRASH_DAYS, |s| s.settings().trash_days());
         Ok(json!({ "days": days, "items": list }))
     }
 
@@ -83,7 +83,7 @@ impl Session {
     }
 
     /// The 回收站's items `spec` names (title or id; a part of a title when nothing else matches).
-    fn trashed(&mut self, spec: &str) -> R<(String, fdl_core::store::TrashEntry)> {
+    fn trashed(&mut self, spec: &str) -> R<(String, delu_doc::store::TrashEntry)> {
         let spec = spec.trim();
         let list = self.all_trash();
         let hits: Vec<_> = list.iter().filter(|(_, t)| t.id == spec || t.title == spec).collect();
@@ -97,7 +97,7 @@ impl Session {
 
     /// 彻底删除 (`name`) or 清空回收站 (`all`): gone for good at commit, so `force` must say so.
     pub(crate) fn trash_purge(&mut self, a: &Value) -> R<Value> {
-        let items: Vec<(String, fdl_core::store::TrashEntry)> = if flag(a, "all") { self.all_trash() } else { vec![self.trashed(need(a, "name")?)?] };
+        let items: Vec<(String, delu_doc::store::TrashEntry)> = if flag(a, "all") { self.all_trash() } else { vec![self.trashed(need(a, "name")?)?] };
         if !flag(a, "force") && !flag(a, "dry_run") {
             return Err(fail("confirm", format!("this deletes {} item(s) for good: {}", items.len(), items.iter().map(|(_, t)| t.title.as_str()).take(10).collect::<Vec<_>>().join(", "))).hint("add --force to delete them, or --dry-run to see what would go"));
         }
@@ -112,8 +112,8 @@ impl Session {
         let only = match arg(a, "folder") { Some(f) => match self.landing(Some(f))? { (k, None) => Some(k), _ => return Err(fail("usage", "settings belong to a top-level folder")).map_err(|f| f.hint("--in one of the folders `delu ls` lists")) }, None => None };
         let days = a.get("trash_days").and_then(Value::as_u64);
         let keep = a.get("history_limit").and_then(Value::as_u64);
-        if let Some(d) = days && !(1..=fdl_core::store::TRASH_DAYS).contains(&d) { return Err(fail("bad_args", format!("trash days: 1 to {}", fdl_core::store::TRASH_DAYS))); }
-        let (lo, hi) = (fdl_core::versions::clamp_limit(0), fdl_core::versions::clamp_limit(u32::MAX));
+        if let Some(d) = days && !(1..=delu_doc::store::TRASH_DAYS).contains(&d) { return Err(fail("bad_args", format!("trash days: 1 to {}", delu_doc::store::TRASH_DAYS))); }
+        let (lo, hi) = (delu_doc::versions::clamp_limit(0), delu_doc::versions::clamp_limit(u32::MAX));
         if let Some(n) = keep && !(lo as u64..=hi as u64).contains(&n) { return Err(fail("bad_args", format!("history limit: {lo} to {hi} versions"))); }
         let keys: Vec<String> = self.tops.folders.iter().filter(|r| r.store.is_some() && only.as_ref().is_none_or(|k| *k == r.key)).map(|r| r.key.clone()).collect();
         let mut list = vec![];
@@ -122,7 +122,7 @@ impl Session {
             list.push(json!({ "folder": self.top_name(k), "key": k, "trash_days": st.trash_days(), "history_limit": st.history_limit() }));
             if days.is_some() || keep.is_some() { self.pending.push(Pending::Settings { top: k.clone(), trash_days: days, history_limit: keep.map(|n| n as u32) }); }
         }
-        let quick = fdl_core::store::Store::settings_dir().join("preferences.json");
+        let quick = delu_doc::store::Store::settings_dir().join("preferences.json");
         let quick = std::fs::read(quick).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|p| p.get("quick_note_folder").and_then(Value::as_str).map(str::to_string)).filter(|k| !k.is_empty());
         let quick = self.tops.quick_note_folder(quick.as_deref().unwrap_or("")).map(|r| r.name());
         Ok(json!({ "folders": list, "quick_note_folder": quick }))
@@ -166,7 +166,7 @@ impl Session {
         let mut out = vec![];
         let mut by_top: Vec<(String, Vec<String>)> = vec![];
         for (k, name, size) in unused.into_iter().filter(|(_, n, _)| want.as_ref().is_none_or(|w| w.contains(&n.as_str()))) {
-            out.push(json!({ "path": self.full_path(&k, &format!("{}/{name}", fdl_core::store::ASSETS)), "size": size }));
+            out.push(json!({ "path": self.full_path(&k, &format!("{}/{name}", delu_doc::store::ASSETS)), "size": size }));
             match by_top.iter_mut().find(|(t, _)| *t == k) { Some((_, l)) => l.push(name), None => by_top.push((k, vec![name])) }
         }
         for (top, names) in by_top { self.pending.push(Pending::CleanAssets { top, names }); }
@@ -179,7 +179,7 @@ impl Session {
         let path = std::path::absolute(need(a, "path")?).map_err(|e| fail("bad_args", e.to_string()))?;
         if !path.exists() { return Err(fail("not_found", format!("no file or folder {}", path.display()))); }
         // A 思源笔记 workspace, notebook or `.sy.zip`; a folder of notes (Obsidian, Typora, …); one file.
-        let how = if fdl_core::siyuan::recognizes(&path) { "siyuan" } else if path.is_dir() { "folder" } else { kind_of_file(&path)?; "file" };
+        let how = if delu_doc::siyuan::recognizes(&path) { "siyuan" } else if path.is_dir() { "folder" } else { kind_of_file(&path)?; "file" };
         if how == "folder" && scan(&path, 0).is_none_or(|t| t.files == 0) { return Err(fail("not_found", format!("no Markdown or DocxXML files in {}", path.display()))); }
         let (top, folder) = self.landing(arg(a, "folder"))?;
         let to = self.folder_rel(folder.as_deref());
@@ -190,14 +190,14 @@ impl Session {
 }
 
 /// What `delu import` brings in at commit: a file, a folder of notes as a folder (its
-/// sub-folders kept, each file's times kept), or 思源笔记 through `fdl_core::siyuan`.
+/// sub-folders kept, each file's times kept), or 思源笔记 through `delu_doc::siyuan`.
 /// The new item's id and what to report besides.
 pub(crate) fn import_any(store: &mut Store, top: &Path, path: &Path, parent: Option<&str>) -> R<(String, Value)> {
-    if fdl_core::siyuan::recognizes(path) {
-        let src = fdl_core::siyuan::open(path).map_err(|e| fail("parse", format!("{}: {e:#}", path.display())))?;
+    if delu_doc::siyuan::recognizes(path) {
+        let src = delu_doc::siyuan::open(path).map_err(|e| fail("parse", format!("{}: {e:#}", path.display())))?;
         let zh = app_language_is_chinese();
         let tr = |z: &str, e: &str| if zh { z.to_string() } else { e.to_string() };
-        let labels = fdl_core::siyuan::Labels { attributes: tr("思源笔记属性", "SiYuan attributes"), block: tr("块", "Block"), name: tr("属性", "Attribute"), value: tr("值", "Value"),
+        let labels = delu_doc::siyuan::Labels { attributes: tr("思源笔记属性", "SiYuan attributes"), block: tr("块", "Block"), name: tr("属性", "Attribute"), value: tr("值", "Value"),
             document: tr("文档", "Document"), query: tr("思源笔记嵌入块（查询结果没有导入）：", "SiYuan embed (its query results were not imported):") };
         let io = |e: anyhow::Error| fail("io", format!("{}: {e:#}", path.display()));
         // Several notebooks go inside one folder, as the app does.
@@ -206,9 +206,9 @@ pub(crate) fn import_any(store: &mut Store, top: &Path, path: &Path, parent: Opt
             if parent.is_some() { let _ = store.set_parent(&id, parent); }
             Some(id)
         } else { None };
-        let r = fdl_core::siyuan::import(store, &src, wrap.as_deref().or(parent), &labels, &mut fdl_core::siyuan::StaticTables).map_err(io)?;
+        let r = delu_doc::siyuan::import(store, &src, wrap.as_deref().or(parent), &labels, &mut delu_doc::siyuan::StaticTables).map_err(io)?;
         let id = wrap.or_else(|| r.folders.first().cloned()).ok_or_else(|| fail("not_found", format!("no notebook in {}", path.display())))?;
-        let refs = |l: &[fdl_core::siyuan::Ref]| l.iter().map(|x| json!({ "doc": x.doc, "text": x.text })).collect::<Vec<_>>();
+        let refs = |l: &[delu_doc::siyuan::Ref]| l.iter().map(|x| json!({ "doc": x.doc, "text": x.text })).collect::<Vec<_>>();
         let report = json!({ "notebooks": r.notebooks, "documents": r.docs, "failed": r.failed, "degraded": r.degraded, "block_refs": refs(&r.block_refs), "broken_refs": refs(&r.broken_refs),
             "embeds": r.embeds, "queries": r.queries, "databases": r.databases, "missing_assets": r.missing_assets, "attributes": r.attributes });
         return Ok((id, json!({ "siyuan": report })));
@@ -259,8 +259,8 @@ fn import_tree(store: &mut Store, top: &Path, t: &Scanned, root: &Path, parent: 
         Err(e) => { failed.push(format!("{}: {e:#}", t.dir.display())); return None; }
     };
     if parent.is_some() { let _ = store.set_parent(&id, parent); }
-    let first = t.docs.iter().filter_map(|p| fdl_core::vfs::file_times(p).map(|(m, _)| m)).min();
-    if let Some(made) = fdl_core::vfs::made_time(&t.dir).or(first) { let _ = store.update_meta(&id, |m| m.created = made); }
+    let first = t.docs.iter().filter_map(|p| delu_doc::vfs::file_times(p).map(|(m, _)| m)).min();
+    if let Some(made) = delu_doc::vfs::made_time(&t.dir).or(first) { let _ = store.update_meta(&id, |m| m.created = made); }
     for sub in &t.dirs { import_tree(store, top, sub, root, Some(&id), failed); }
     for p in &t.docs {
         match import_file(store, top, p, Some(&id), Some(root)) {
@@ -275,16 +275,16 @@ fn import_tree(store: &mut Store, top: &Path, t: &Scanned, root: &Path, parent: 
 /// in its attribute list), else the file's; made never after changed. As the app's import.
 fn keep_times(store: &mut Store, id: &str, src: &Path) {
     let md = matches!(kind_of_file(src), Ok(FileKind::Markdown));
-    let mut front = if store.is_markdown(id) { fdl_core::markdown::front_matter_times(&store.front_matter_of(id)) } else { (None, None) };
-    if front == (None, None) && md { front = fdl_core::store::read_bounded(src, IMPORT_LIMIT).map(|b| fdl_core::siyuan::markdown_times(&String::from_utf8_lossy(&b))).unwrap_or_default(); }
-    let file = fdl_core::vfs::file_times(src);
+    let mut front = if store.is_markdown(id) { delu_doc::markdown::front_matter_times(&store.front_matter_of(id)) } else { (None, None) };
+    if front == (None, None) && md { front = delu_doc::store::read_bounded(src, IMPORT_LIMIT).map(|b| delu_doc::siyuan::markdown_times(&String::from_utf8_lossy(&b))).unwrap_or_default(); }
+    let file = delu_doc::vfs::file_times(src);
     if file.is_none() && front == (None, None) { return; }
-    let now = fdl_core::time::now();
+    let now = delu_doc::time::now();
     let (file_made, file_changed) = file.unwrap_or((now, now));
     let changed = front.1.unwrap_or(file_changed);
     let made = front.0.unwrap_or(file_made.min(changed));
     let changed = changed.max(made);
-    if let Some(p) = store.file_path(id) { let _ = fdl_core::vfs::set_modified(&p, changed); }
+    if let Some(p) = store.file_path(id) { let _ = delu_doc::vfs::set_modified(&p, changed); }
     let _ = store.update_meta(id, |m| { m.created = made; m.modified = changed; });
 }
 
@@ -306,7 +306,7 @@ impl Session {
             Some(l) => return Err(fail("usage", format!("no guide in {l:?}")).hint("--lang zh or --lang en")),
             None => app_language_is_chinese(),
         };
-        let name = fdl_core::guides::folder_name(chinese);
+        let name = delu_doc::guides::folder_name(chinese);
         self.pending.push(Pending::ImportGuides { top: top.clone(), chinese });
         Ok(json!({ "path": self.full_path(&top, name), "guide": if chinese { "zh" } else { "en" } }))
     }
@@ -336,23 +336,23 @@ fn kind_of_file(p: &Path) -> R<FileKind> {
 /// `path` as a new document in folder `parent` (as the app's 导入): Markdown
 /// stays Markdown with its pictures copied in, CSV becomes a 数据表.
 pub(crate) fn import_file(store: &mut Store, top: &Path, path: &Path, parent: Option<&str>, root: Option<&Path>) -> R<String> {
-    let bytes = fdl_core::store::read_bounded(path, IMPORT_LIMIT)?;
+    let bytes = delu_doc::store::read_bounded(path, IMPORT_LIMIT)?;
     let text = String::from_utf8_lossy(&bytes);
     let text = text.trim_start_matches('\u{feff}');
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().trim().to_string();
     let made = match kind_of_file(path)? {
         FileKind::Markdown => {
             // Markdown 思源 exported: its attribute lists, references and embeds as plain Markdown.
-            let siyuan = fdl_core::siyuan::markdown_text(text);
+            let siyuan = delu_doc::siyuan::markdown_text(text);
             let text = siyuan.as_deref().unwrap_or(text);
-            let mut doc = fdl_core::markdown::parse_file(text, &stem, path.parent());
-            if let Some(dir) = path.parent() { fdl_core::markdown::wiki_images(&mut doc.blocks, dir, root); }
+            let mut doc = delu_doc::markdown::parse_file(text, &stem, path.parent());
+            if let Some(dir) = path.parent() { delu_doc::markdown::wiki_images(&mut doc.blocks, dir, root); }
             // Its pictures copied in, as the app's 导入 does.
             let assets = Store::assets_in(top);
             let mut n = 0;
             let mut failed = None;
             crate::blocks::each_block(&mut doc.blocks, &mut |b| {
-                let fdl_core::model::BlockKind::Image { src, .. } = &mut b.kind else { return };
+                let delu_doc::model::BlockKind::Image { src, .. } = &mut b.kind else { return };
                 let Some((from, to)) = picture_copy(top, &assets, src, n) else { return };
                 n += 1;
                 match to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::copy(&from, &to)) {
@@ -361,17 +361,17 @@ pub(crate) fn import_file(store: &mut Store, top: &Path, path: &Path, parent: Op
                 }
             });
             if let Some(e) = failed { return Err(fail("io", e)); }
-            store.create_markdown_in(&doc, fdl_core::markdown::front_matter(text).0, parent)
+            store.create_markdown_in(&doc, delu_doc::markdown::front_matter(text).0, parent)
         }
         FileKind::DocxXml => store.import_into(path, parent),
         FileKind::Csv => {
-            let mut base = fdl_core::table::Base::default();
-            let t = fdl_core::table::csv::import(&mut base, &stem, text);
+            let mut base = delu_doc::table::Base::default();
+            let t = delu_doc::table::csv::import(&mut base, &stem, text);
             base.tables.push(t);
             store.create_table_in(&stem, &base, parent)
         }
         FileKind::Board => {
-            let board = fdl_core::whiteboard::Board::from_file(text).map_err(|e| fail("parse", format!("{}: {e:#}", path.display())))?;
+            let board = delu_doc::whiteboard::Board::from_file(text).map_err(|e| fail("parse", format!("{}: {e:#}", path.display())))?;
             store.create_board_in(&stem, &board, parent)
         }
     };
@@ -382,13 +382,13 @@ pub(crate) fn import_file(store: &mut Store, top: &Path, path: &Path, parent: Op
 /// or `file://` URL to an image that exists), and where its copy goes in
 /// `assets`: `<8 hex>-<name>.<ext>`, as the app names them. `n` tells copies apart.
 pub(crate) fn picture_copy(top: &Path, assets: &Path, src: &str, n: usize) -> Option<(PathBuf, PathBuf)> {
-    let from = PathBuf::from(fdl_core::markdown::percent_decode(src.strip_prefix("file://").unwrap_or(src)));
+    let from = PathBuf::from(delu_doc::markdown::percent_decode(src.strip_prefix("file://").unwrap_or(src)));
     if !from.is_absolute() || from.starts_with(top) { return None; }
     let ext = from.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if !["jpeg", "jpg", "png", "gif", "webp", "bmp"].contains(&ext.as_str()) || !from.is_file() { return None; }
     if from.metadata().map(|m| m.len()).unwrap_or(0) > IMPORT_LIMIT { return None; }
     let stem: String = from.file_stem().and_then(|s| s.to_str()).unwrap_or("image").chars().map(|c| if matches!(c, '/' | '\\' | ':') || c.is_control() { '_' } else { c }).take(80).collect();
     let stem = stem.trim().trim_start_matches('.');
-    let tag = sha1_smol::Sha1::from(format!("{}\0{n}\0{}", from.display(), fdl_core::time::now_ms())).digest().to_string();
+    let tag = sha1_smol::Sha1::from(format!("{}\0{n}\0{}", from.display(), delu_doc::time::now_ms())).digest().to_string();
     Some((from.clone(), assets.join(format!("{}-{}.{ext}", &tag[..8], if stem.is_empty() { "image" } else { stem }))))
 }

@@ -1,6 +1,8 @@
 //! A log file installed before anything else starts, so a failed launch still
 //! leaves a trace: the Windows build has no console for `eprintln!`. Paths stay
 //! `PathBuf` end to end (wide APIs on Windows), never UTF-8 or ANSI strings.
+#![allow(unsafe_code, reason = "backtrace capture and message boxes: libc and Win32 calls with no safe wrapper")]
+
 use std::fs::File;
 use std::io::Write;
 #[cfg(not(target_family = "wasm"))]
@@ -20,7 +22,7 @@ pub fn dir() -> PathBuf {
     let base = dirs::home_dir().map(|h| h.join("Library").join("Logs").join("delu-pad"));
     #[cfg(not(target_os = "macos"))]
     let base = dirs::data_local_dir().map(|d| d.join("delu-pad").join("logs"));
-    base.unwrap_or_else(|| fdl_core::vfs::temp_dir().join("delu-pad-logs"))
+    base.unwrap_or_else(|| delu_doc::vfs::temp_dir().join("delu-pad-logs"))
 }
 
 /// The file actually written (the temp fallback included).
@@ -53,7 +55,7 @@ pub fn init() {
         let _ = OPENED.set(p);
         Ok(f)
     };
-    if let Ok(f) = open(dir()).or_else(|_| open(fdl_core::vfs::temp_dir().join("delu-pad-logs"))) { let _ = FILE.set(Mutex::new(f)); }
+    if let Ok(f) = open(dir()).or_else(|_| open(delu_doc::vfs::temp_dir().join("delu-pad-logs"))) { let _ = FILE.set(Mutex::new(f)); }
     let _ = log::set_logger(&Logger).map(|()| log::set_max_level(log::LevelFilter::Info));
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

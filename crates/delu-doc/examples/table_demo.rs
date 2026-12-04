@@ -1,7 +1,7 @@
-//! Writes a sample 数据表 file: `cargo run -p fdl_core --example table_demo -- <file.sqlite> [rows]`.
+//! Writes a sample 数据表 file: `cargo run -p delu_doc --example table_demo -- <file.sqlite> [rows]`.
 //! With `rows`, the large table of `sample::large` (性能测试); else the demo base.
 
-use fdl_core::table::{field, sample, sqlite};
+use delu_doc::table::{field, sample, sqlite};
 
 fn main() {
     let mut args = std::env::args().skip(1);

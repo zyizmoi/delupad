@@ -1,32 +1,34 @@
 # The document engine: model, DocxXML, the editing core, the library on
 # disk, import and export. No GPUI, so it builds and tests on its own.
 [package]
-name = "fdl_core"
-version = "0.1.0"
-edition = "2024"
+name = "delu-doc"
 description = "The document engine behind Delu Pad: model, DocxXML, editing core, library"
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
 readme = "../../README.md"
-authors = ["s1dashu"]
 
 [dependencies]
-anyhow = "1.0.104"
-base64 = "0.22"
-dirs = "7.0.0"
-quick-xml = "0.37"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
-regex = "1.13"
-unicode-normalization = "0.1.26"
-unicode-segmentation = "1.13.3"
-unicode-width = "0.2.2"
-uuid = { version = "1.28.0", features = ["v4"] }
-rustc-hash = "2.1"
-web-time = { version = "1", features = ["serde"] }
-html5ever = "0.27"
-markup5ever_rcdom = "0.3"
-miniz_oxide = "0.9"
-sha1_smol = "1.0"
+anyhow.workspace = true
+base64 = { workspace = true, features = ["std"] }
+dirs.workspace = true
+quick-xml.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+regex.workspace = true
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+uuid.workspace = true
+rustc-hash.workspace = true
+web-time.workspace = true
+html5ever.workspace = true
+markup5ever_rcdom.workspace = true
+miniz_oxide.workspace = true
+sha1_smol.workspace = true
 
 # The 数据表 file (`table::sqlite`); bundled, so the three platforms carry the same SQLite.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
@@ -37,11 +39,30 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-uuid = { version = "1.28.0", features = ["v4", "js"] }
+uuid = { workspace = true, features = ["js"] }
 js-sys = "0.3"
 
-[lints]
-workspace = true
-
 [dev-dependencies]
-delu-md = { path = "../../../crates/delu-md" }
+delu-md.workspace = true
+
+# The document engine: unsafe is denied; the two platform calls (F_BARRIERFSYNC, the NTFS file index)
+# opt in with a scoped allow. Style lints are relaxed as in the app tier (see the
+# workspace lint note in the root Cargo.toml).
+[lints.rust]
+unsafe_code = "deny"
+# `objc`'s msg_send! checks `feature = "cargo-clippy"`, which rustc no longer knows about.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }
+
+[lints.clippy]
+# Style lints that fight the code's deliberate shape (GPUI closures with long types, pixel tables
+# indexed by column, enums of laid-out lines).
+type_complexity = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+large_enum_variant = "allow"
+field_reassign_with_default = "allow"
+wrong_self_convention = "allow"
+unusual_byte_groupings = "allow"
+# clippy.toml lists std calls that panic in a browser; only the wasm32 build denies them
+# (lib.rs and main.rs), since natively web_time is std.
+disallowed_methods = "allow"

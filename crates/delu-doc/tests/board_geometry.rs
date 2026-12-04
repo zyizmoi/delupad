@@ -14,21 +14,21 @@
 //!   `@excalidraw/laser-pointer` (see shape.rs); its tests pass with it.
 
 mod board {
-    use fdl_core::board::bounds::*;
-    use fdl_core::board::collision::*;
-    use fdl_core::board::deconstruct::get_all_midpoints;
-    use fdl_core::board::display::*;
-    use fdl_core::board::export_svg::*;
-    use fdl_core::board::math::*;
-    use fdl_core::board::mutate::fix_timestamp;
-    use fdl_core::board::new_element::*;
-    use fdl_core::board::random::reseed;
-    use fdl_core::board::restore::{RestoreOpts, load_file};
-    use fdl_core::board::shape::*;
-    use fdl_core::board::size_helpers::*;
-    use fdl_core::board::text_measure::TestMeasure;
-    use fdl_core::board::types::*;
-    use fdl_core::board::utils::get_size_from_points;
+    use delu_doc::board::bounds::*;
+    use delu_doc::board::collision::*;
+    use delu_doc::board::deconstruct::get_all_midpoints;
+    use delu_doc::board::display::*;
+    use delu_doc::board::export_svg::*;
+    use delu_doc::board::math::*;
+    use delu_doc::board::mutate::fix_timestamp;
+    use delu_doc::board::new_element::*;
+    use delu_doc::board::random::reseed;
+    use delu_doc::board::restore::{RestoreOpts, load_file};
+    use delu_doc::board::shape::*;
+    use delu_doc::board::size_helpers::*;
+    use delu_doc::board::text_measure::TestMeasure;
+    use delu_doc::board::types::*;
+    use delu_doc::board::utils::get_size_from_points;
 
     fn setup() { reseed(7); fix_timestamp(Some(1)); }
 

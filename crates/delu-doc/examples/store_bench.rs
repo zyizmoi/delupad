@@ -2,8 +2,8 @@
 //! docs/PERFORMANCE.md ("Large libraries"), and the bytes of device
 //! metadata (`.delu/library/meta/`) each save writes. Give it a copy: it writes there.
 //!
-//!     DELU_HOME=<lib> cargo run --release -p fdl_core --example store_bench <lib> [n]
-use fdl_core::store::Store;
+//!     DELU_HOME=<lib> cargo run --release -p delu_doc --example store_bench <lib> [n]
+use delu_doc::store::Store;
 use std::time::Instant;
 
 fn ms(t: Instant) -> f64 { t.elapsed().as_secs_f64() * 1000. }
@@ -37,7 +37,7 @@ fn main() {
     let mut doc = s.load(&id).unwrap();
     let mut bytes = vec![];
     let save: Vec<f64> = (0..n).map(|i| {
-        doc.blocks.push(fdl_core::model::Block::text(&format!("typed {i}")));
+        doc.blocks.push(delu_doc::model::Block::text(&format!("typed {i}")));
         let before = meta_files(&root);
         let t = Instant::now(); s.save_editor(&id, &doc).unwrap(); let t = ms(t);
         // Files new or rewritten (backups included).

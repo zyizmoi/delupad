@@ -116,10 +116,10 @@ steps:
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo clippy --locked --target wasm32-unknown-unknown --bin delu-pad -- -D warnings'
 
   - name: app-test-fdl
-    description: fdl_core tests in app/
+    description: delu-doc tests in app/
     depends: app-build
     working_dir: app
-    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test -p fdl_core --locked'
+    run: 'PATH=$HOME/.cargo/bin:$PATH cargo test -p delu-doc --locked'
 
   - name: app-test
     description: the whole delu-pad suite, every test not only the "delu" ones

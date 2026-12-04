@@ -6,7 +6,7 @@
 pub use crate::design::icon;
 use crate::design::{Button, ButtonSize, Checkbox, Field, FieldSize, Label, MenuItem, MenuLabel, MenuSeparator, Segment, Segmented, Switch, Badge, chip, color, geo, shadow};
 use crate::table::FieldType;
-use fdl_core::table::RowHeight;
+use delu_doc::table::RowHeight;
 use gpui::*;
 
 /// The 数据库's palette under the names its code uses (the app's `Theme` methods), drawn from the

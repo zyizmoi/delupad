@@ -13,7 +13,7 @@ The root `CLAUDE.md` (one level up) is authoritative; read it and `docs/BRIEF.md
 ## Code
 
 - **Formatting.** `cargo fmt` applies to all code. We do not track upstream, so there is no need to keep merge diffs small or match the old compact style.
-- **The document engine lives in `crates/core` (`fdl_core`) and is independent of GPUI.** Keep the model, format, editing engine, library, import and Markdown export there. Core modules may reference only other core modules. UI code belongs in the root crate. See docs/ARCHITECTURE.md.
+- **The document engine lives in `crates/core` (`delu-doc`) and is independent of GPUI.** Keep the model, format, editing engine, library, import and Markdown export there. Core modules may reference only other core modules. UI code belongs in the root crate. See docs/ARCHITECTURE.md.
 - **Change document structure through `editor::Core`.** Call `checkpoint`, invoke the Core method, then call `Editor::changed()`. Add each new structural operation to the random choices in `step` in `fuzz_tests.rs`.
 - Only blocks for which `BlockKind::nests()` is true and containers (quotes, callouts, column groups and columns) can have children. Code blocks contain neither styles nor inline objects.
 - **Keep DocxXML output stable.** After reader or writer changes, `crates/core/tests/fixtures/all-blocks.xml` must still round-trip byte for byte.

@@ -363,7 +363,7 @@ pub struct Editor {
     /// handler never sees Esc — the editor's key binding takes it first).
     pub history_drawer: bool,
     /// Blocks this snapshot added or rewrote, tinted while 显示改动 is on.
-    pub diff_marks: Option<std::collections::HashMap<BlockId, fdl_core::changes::Change>>,
+    pub diff_marks: Option<std::collections::HashMap<BlockId, delu_doc::changes::Change>>,
     /// The 文档信息 row under the title.
     pub info: crate::store::InfoRow,
     /// Chips and edit time under the title (`delu_shell`).
@@ -372,7 +372,7 @@ pub struct Editor {
     /// (item index, offset in item). Applied by the next render, then dropped.
     pub restore_top: Option<(usize, f32)>,
     /// Vim 编辑模式 (设置 › 通用): its mode, pending keys and register (src/editor/vim.rs).
-    pub(super) vim: fdl_core::editor::vim::VimState,
+    pub(super) vim: delu_doc::editor::vim::VimState,
     /// Vim's which-key card is up: a pending key held past `vim::WHICH_KEY_DELAY` (the timer);
     /// and whether the window was active at the last frame (a window going to the back takes the card).
     pub(super) which_key: (bool, Option<Task<()>>, bool),
@@ -1211,7 +1211,7 @@ impl Editor {
             {
                 let _ = this.update_in(cx, |e, window, cx| {
                     let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("png").to_string();
-                    if let Ok(bytes) = fdl_core::vfs::read(&p) {
+                    if let Ok(bytes) = delu_doc::vfs::read(&p) {
                         e.insert_image_bytes(&bytes, &ext, window, cx);
                     }
                 });
@@ -1881,7 +1881,7 @@ impl Editor {
         } else {
             self.core.backspace_to_title = crate::settings::prefs().backspace_to_title;
             self.core.backspace();
-            self.vim.note_inserted_key(fdl_core::editor::vim::InsertKey::Backspace);
+            self.vim.note_inserted_key(delu_doc::editor::vim::InsertKey::Backspace);
         }
         self.toolbar_hidden = true;
         self.changed(window, cx);
@@ -1992,7 +1992,7 @@ impl Editor {
             self.core.break_coalescing();
         } else {
             if !self.core.markdown_enter_shortcut() { self.core.enter(); }
-            self.vim.note_inserted_key(fdl_core::editor::vim::InsertKey::Enter);
+            self.vim.note_inserted_key(delu_doc::editor::vim::InsertKey::Enter);
         }
         self.changed(window, cx);
     }
@@ -3359,7 +3359,7 @@ fn new_table_file() -> Option<String> {
     let name = format!("{}.sqlite", uuid::Uuid::new_v4());
     let path = crate::store::Store::assets_dir().join(&name);
     crate::table::sqlite::create(&path, &crate::table::blank_base()).ok()?;
-    fdl_core::paths::portable_in(&path, &crate::store::Store::active_dir())
+    delu_doc::paths::portable_in(&path, &crate::store::Store::active_dir())
 }
 #[cfg(target_family = "wasm")]
 fn new_table_file() -> Option<String> { None }

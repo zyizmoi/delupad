@@ -14,13 +14,13 @@ DELU_HOME=/tmp/lib ./target/release/delu-pad   # uses another library
 
 While developing, point `DELU_HOME` at a scratch directory; don't test against your real library.
 
-The repository is a Cargo workspace: `crates/core` is the document engine (`fdl_core`), which does not depend on GPUI, and the root crate is the app. GPUI is vendored from the Zed repository in `vendor/zed`: a snapshot of one upstream commit plus a series of local patches, kept in sync by `tools/vendor-sync`; [vendor/PATCHES.md](vendor/PATCHES.md) lists the patches and the workflow. `target/debug` can grow past 10 GB; if you only build release, `cargo clean --profile dev` clears it.
+The repository is a Cargo workspace: `crates/core` is the document engine (`delu-doc`), which does not depend on GPUI, and the root crate is the app. GPUI is vendored from the Zed repository in `vendor/zed`: a snapshot of one upstream commit plus a series of local patches, kept in sync by `tools/vendor-sync`; [vendor/PATCHES.md](vendor/PATCHES.md) lists the patches and the workflow. `target/debug` can grow past 10 GB; if you only build release, `cargo clean --profile dev` clears it.
 
 ## Testing
 
 ```sh
 scripts/check.sh                                        # tests + clippy with zero warnings; run before committing
-cargo test --release -p fdl_core                        # the document engine only, without building GPUI
+cargo test --release -p delu-doc                        # the document engine only, without building GPUI
 FDL_FUZZ_SEEDS=2000 cargo test --release random_edits   # more random edits, for the editing core
 ```
 

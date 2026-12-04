@@ -385,7 +385,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | WEB-06 | Zip import/export for browsers without folder access | BRIEF §3.3 | Web | missing | Not found. |
 | WEB-07 | Warn that Safari may evict stored data; offer export | BRIEF §3.3, §9 | Web | missing | Not started. |
 | WEB-08 | Search index rebuilt in memory on load; no SQLite | BRIEF §3.3 | Web | done-unverified | Matches design; load time unmeasured. |
-| WEB-09 | `delu-ports` Vault adapter over OPFS / File System Access | BRIEF §3.3 table | Web | partial | App uses Quiet `fdl_core::vfs` plus a `MemoryVault` mirror for the reader; no delu-ports web adapter. |
+| WEB-09 | `delu-ports` Vault adapter over OPFS / File System Access | BRIEF §3.3 table | Web | partial | App uses Quiet `delu_doc::vfs` plus a `MemoryVault` mirror for the reader; no delu-ports web adapter. |
 | WEB-10 | Browser `fetch` HttpClient and AI calls from the page | BRIEF §3.3 | Web | missing | See AI-19. |
 | WEB-11 | Browser limits accepted and documented: one canvas for screen readers, no spellcheck, big download | BRIEF §3.3, §9 | Web | done-unverified | Stated in the brief; app welcome note wording checked (commit 1216f42e). |
 | WEB-12 | Orca browser is the only visual check; macOS build-only | CLAUDE.md | Web | done-verified | docs/screenshots from Orca; app/DELU.md |

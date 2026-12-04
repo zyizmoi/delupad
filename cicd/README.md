@@ -66,7 +66,7 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 | `app-build` (after clippy, in `app/`) | `cargo build --locked`: compiles the app, never launches it |
 | `app-clippy` (after app-build, in `app/`) | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
 | `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin delu-pad -- -D warnings` |
-| `app-test-fdl` (after app-build, in `app/`) | `cargo test -p fdl_core --locked` |
+| `app-test-fdl` (after app-build, in `app/`) | `cargo test -p delu-doc --locked` |
 | `app-test` (after app-build, in `app/`) | `cargo test -p delu-pad --locked`: the whole suite |
 | `token-report` (after evals) | `delu-evals --usage-out`, then `scripts/token-report.py` against `evals/results/token-baseline.json`: fails when tokens or cost per run (median or p95) rise by more than 5 % or the cache hit rate falls |
 | `web-release` and `size-gate-web` (after clippy) | The release web build into `app/target/web-size`, then `scripts/size-gate.py web`: fails over the web download budgets. Slow (a profile-changing build is about 4.5 minutes of compile and more cold) |

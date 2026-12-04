@@ -11,7 +11,7 @@ Reading order: the facts today (section 1), the rules (2 to 8), the release mach
 | Where | Version today | Notes |
 |---|---|---|
 | Root workspace `Cargo.toml` | `0.1.0` in `[workspace.package]` | All 13 crates in `crates/` use `version.workspace = true`. Already lockstep. `delu-dev-proxy` and `delu-llm` have `publish = false`; none is on a registry. |
-| `app/Cargo.toml` (its own workspace, excluded from the root) | `0.2.1` | Inherited from upstream Quiet. `app/crates/core` (`fdl_core`) and `app/crates/cli` carry the same `0.2.1`, typed by hand. Cargo cannot inherit across two workspaces. |
+| `app/Cargo.toml` (its own workspace, excluded from the root) | `0.2.1` | Inherited from upstream Quiet. `app/crates/core` (`delu-doc`) and `app/crates/cli` carry the same `0.2.1`, typed by hand. Cargo cannot inherit across two workspaces. |
 | About box | `Version {CARGO_PKG_VERSION}` (`app/src/settings.rs`) | Shows 0.2.1 today. Also read by `logging.rs`, `selftest.rs` and `update.rs`. |
 | macOS bundle | `app/scripts/release.sh` writes `CFBundleShortVersionString` and `CFBundleVersion` from the first `version =` line of `app/Cargo.toml` | One source, good. But both keys hold the same string, so a beta has no distinct build number. Artifacts are still named `quiet-md-$version-macos-<arch>`. |
 | Homebrew cask | `app/scripts/update-cask.sh <version>` | Rewrites `version` and two sha256 lines from `s1dashu/quiet-md` releases (upstream's URL). Accepts only dotted integers, so it rejects `0.2.0-beta.1`. |

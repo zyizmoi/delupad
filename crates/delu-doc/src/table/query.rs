@@ -1253,7 +1253,7 @@ mod tests {
         assert_eq!(run(&b, &Table::default(), &view(|o| o.groups = vec![asc(1)])), ViewResult::default());
     }
 
-    /// `cargo test --release -p fdl_core table::query -- --ignored --nocapture`
+    /// `cargo test --release -p delu_doc table::query -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn hundred_thousand_rows() {

@@ -1,10 +1,11 @@
 //! 从其他应用导入: the apps notes come in from and the folders of theirs found on this
 //! computer. The 从其他应用导入… panel (`transfer`) lists from here; each source
 //! says what to pick and which import brings it in.
+#![allow(unsafe_code, reason = "the ubiquitous-item URL key of Foundation, read through Objective-C messages")]
 
 use crate::settings::tr;
 use crate::transfer::ImportKind;
-use fdl_core::vfs::{KindExt as _, PathExt as _};
+use delu_doc::vfs::{KindExt as _, PathExt as _};
 use std::path::{Path, PathBuf};
 
 /// An app the panel offers, in its order. Notion is not one yet: its export's
@@ -64,7 +65,7 @@ impl Found {
 
 /// Markdown files under `dir`, without hidden folders, up to a budget of entries.
 fn count_md(dir: &Path, depth: usize, budget: &mut usize) -> usize {
-    let Ok(rd) = fdl_core::vfs::read_dir(dir) else { return 0 };
+    let Ok(rd) = delu_doc::vfs::read_dir(dir) else { return 0 };
     let mut n = 0;
     for e in rd.flatten() {
         if *budget == 0 { break }
@@ -80,7 +81,7 @@ fn count_md(dir: &Path, depth: usize, budget: &mut usize) -> usize {
 }
 
 fn subdirs(dir: &Path) -> Vec<PathBuf> {
-    fdl_core::vfs::read_dir(dir).map(|rd| rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.fs_is_dir()) && !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.path()).collect()).unwrap_or_default()
+    delu_doc::vfs::read_dir(dir).map(|rd| rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.fs_is_dir()) && !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.path()).collect()).unwrap_or_default()
 }
 
 /// Notes other apps keep on this computer, read only and off the main
@@ -95,7 +96,7 @@ pub(crate) fn discover(skip: &[PathBuf]) -> Vec<Found> {
     let mobile = home.join("Library/Mobile Documents");
     let mut candidates: Vec<(&'static str, PathBuf)> = vec![];
     // Obsidian lists its vaults in obsidian.json (macOS, Windows and Linux alike), and keeps iCloud vaults in its container.
-    if let Some(cfg) = dirs::config_dir().and_then(|d| fdl_core::vfs::read(d.join("obsidian/obsidian.json")).ok())
+    if let Some(cfg) = dirs::config_dir().and_then(|d| delu_doc::vfs::read(d.join("obsidian/obsidian.json")).ok())
         && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&cfg)
         && let Some(vaults) = v.get("vaults").and_then(|v| v.as_object()) {
         for vault in vaults.values() {
@@ -104,7 +105,7 @@ pub(crate) fn discover(skip: &[PathBuf]) -> Vec<Found> {
     }
     for d in subdirs(&mobile.join("iCloud~md~obsidian/Documents")) { candidates.push(("Obsidian", d)); }
     // Logseq names each graph's folder in ~/.logseq/graphs: `logseq_local_++Users++me++notes.transit`.
-    for g in fdl_core::vfs::read_dir(home.join(".logseq/graphs")).into_iter().flatten().flatten() {
+    for g in delu_doc::vfs::read_dir(home.join(".logseq/graphs")).into_iter().flatten().flatten() {
         let name = g.file_name().to_string_lossy().into_owned();
         if let Some(p) = name.strip_prefix("logseq_local_").and_then(|n| n.strip_suffix(".transit")) { candidates.push(("Logseq", PathBuf::from(p.replace("++", "/")))); }
     }
@@ -113,16 +114,16 @@ pub(crate) fn discover(skip: &[PathBuf]) -> Vec<Found> {
     candidates.push(("Typora", mobile.join("iCloud~abnerworks~Typora/Documents")));
     // 思源笔记's workspaces: the default one, and those its workspace.json lists. Not Markdown: always imported as copies.
     candidates.push((SIYUAN, home.join("SiYuan")));
-    if let Ok(list) = fdl_core::vfs::read(home.join(".config/siyuan/workspace.json")) && let Ok(v) = serde_json::from_slice::<Vec<String>>(&list) {
+    if let Ok(list) = delu_doc::vfs::read(home.join(".config/siyuan/workspace.json")) && let Ok(v) = serde_json::from_slice::<Vec<String>>(&list) {
         for p in v { candidates.push((SIYUAN, PathBuf::from(p))); }
     }
     let mut out: Vec<Found> = vec![];
     for (app, path) in candidates {
         if !path.fs_is_dir() || skip.iter().any(|s| path.starts_with(s) || s.starts_with(&path)) { continue }
-        let key = fdl_core::vfs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        if out.iter().any(|f| fdl_core::vfs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone()) == key) { continue }
+        let key = delu_doc::vfs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if out.iter().any(|f| delu_doc::vfs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone()) == key) { continue }
         let mut budget = 20_000;
-        let count = if app == SIYUAN { if fdl_core::siyuan::recognizes(&path) { fdl_core::siyuan::count_docs(&path, budget) } else { 0 } } else { count_md(&path, 6, &mut budget) };
+        let count = if app == SIYUAN { if delu_doc::siyuan::recognizes(&path) { delu_doc::siyuan::count_docs(&path, budget) } else { 0 } } else { count_md(&path, 6, &mut budget) };
         if count == 0 { continue }
         let name = found_name(app, &path, &mobile);
         out.push(Found { app, name, path, count });
@@ -152,7 +153,7 @@ fn where_short(p: &Path) -> String {
 /// in iCloud; this also covers Documents with 桌面与文稿 syncing on.
 #[cfg(target_os = "macos")]
 pub(crate) fn ubiquitous(path: &Path) -> bool {
-    use fdl_core::vfs::PathExt as _;
+    use delu_doc::vfs::PathExt as _;
     use objc::runtime::{BOOL, NO, Object};
     use objc::{class, msg_send, sel, sel_impl};
     #[link(name = "Foundation", kind = "framework")]

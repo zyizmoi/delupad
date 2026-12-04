@@ -9,7 +9,7 @@
 //! another while the front leans back; a dragged card turns into a paper,
 //! the folder opens its mouth under it, and a drop slides it in behind the
 //! glass while the folder dips.
-use fdl_core::vfs::PathExt as _;
+use delu_doc::vfs::PathExt as _;
 use crate::app::{RowMenu, Workspace};
 use crate::settings::display_title;
 use crate::sidebar_drag::{Fade, Spring};

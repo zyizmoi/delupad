@@ -26,13 +26,13 @@ pub(crate) fn on_library(view: View) -> bool {
 
 /// "2 min ago", "yesterday" or "28 Nov" for a library row.
 fn when(entry: &Entry) -> String {
-    let now = fdl_core::time::now();
+    let now = delu_doc::time::now();
     let m = entry.meta.modified;
     if m == 0 {
         return String::new();
     }
     let day = |s: u64| {
-        let (y, mo, d, ..) = fdl_core::time::civil(s);
+        let (y, mo, d, ..) = delu_doc::time::civil(s);
         (y, mo, d)
     };
     let age = now.saturating_sub(m);
@@ -42,7 +42,7 @@ fn when(entry: &Entry) -> String {
     if age < 3600 * 48 && now.saturating_sub(86_400) / 86_400 == m / 86_400 {
         return "yesterday".into();
     }
-    let (_, mo, d, ..) = fdl_core::time::civil(m);
+    let (_, mo, d, ..) = delu_doc::time::civil(m);
     const MON: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];

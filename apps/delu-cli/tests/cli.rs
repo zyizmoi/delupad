@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use fdl_core::model::{Document, RichText};
-use fdl_core::store::Store;
+use delu_doc::model::{Document, RichText};
+use delu_doc::store::Store;
 
 static N: AtomicU32 = AtomicU32::new(0);
 
@@ -15,7 +15,7 @@ fn library(docs: &[(&str, &str)]) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     let mut store = Store::open_at(dir.clone()).unwrap();
     for (title, md) in docs {
-        let blocks = fdl_core::paste::markdown_to_blocks(md, fdl_core::paste::Off { file: true, ..Default::default() });
+        let blocks = delu_doc::paste::markdown_to_blocks(md, delu_doc::paste::Off { file: true, ..Default::default() });
         store.create_from(&Document { title: RichText::plain(*title), blocks, ..Default::default() }).unwrap();
     }
     dir
@@ -216,7 +216,7 @@ fn the_sandbox_has_no_files_or_network() {
 fn reads_a_data_table() {
     let lib = library(&[]);
     let mut store = Store::open_at(lib.clone()).unwrap();
-    store.create_table_in("Books", &fdl_core::table::Base::blank_named(0, "Shelf", "Column"), None).unwrap();
+    store.create_table_in("Books", &delu_doc::table::Base::blank_named(0, "Shelf", "Column"), None).unwrap();
     drop(store);
     let t = json(&lib, &["table", "Books"]);
     assert_eq!(t["table"], "Shelf");
@@ -530,10 +530,10 @@ fn titles_may_hold_a_hash() {
 #[test]
 fn the_guide_is_the_skills_reference() {
     let lib = library(&[]);
-    let repo = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/delu-pad/references/guide.md")).unwrap();
+    let repo = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../delu-pad/skills/delu-pad/references/guide.md")).unwrap();
     assert_eq!(ok(&lib, &["guide"]).replace("\r\n", "\n"), repo.replace("\r\n", "\n"));
     assert!(!delu(&lib, &["skill", "install"]).stdout.is_empty(), "delu skill is the guide too; nothing installs");
-    let skill = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/delu-pad/SKILL.md")).unwrap().replace("\r\n", "\n");
+    let skill = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../delu-pad/skills/delu-pad/SKILL.md")).unwrap().replace("\r\n", "\n");
     assert!(skill.starts_with("---\nname: delu-pad\ndescription: "), "the frontmatter comes first");
 }
 
@@ -553,7 +553,7 @@ fn top_folders(list: &[(&str, &[(&str, &str)])]) -> (Vec<PathBuf>, PathBuf) {
         let dir = base.join(name);
         let mut store = Store::open_at(dir.clone()).unwrap();
         for (title, md) in *docs {
-            let blocks = fdl_core::paste::markdown_to_blocks(md, fdl_core::paste::Off { file: true, ..Default::default() });
+            let blocks = delu_doc::paste::markdown_to_blocks(md, delu_doc::paste::Off { file: true, ..Default::default() });
             store.create_from(&Document { title: RichText::plain(*title), blocks, ..Default::default() }).unwrap();
         }
         dirs.push(dir);
@@ -803,17 +803,17 @@ fn open_hands_over_a_link() {
     let caught = file.with_file_name("links.txt");
     let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_delu")).env_remove("DELU_HOME").env("DELU_FOLDERS", &file).env("DELU_OPEN_LOG", &caught).args(args).output().unwrap();
     let ok = |args: &[&str]| { let o = run(args); assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr)); serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap() };
-    let parse = |v: &serde_json::Value| fdl_core::app_url::Target::parse(v["url"].as_str().unwrap()).unwrap();
+    let parse = |v: &serde_json::Value| delu_doc::app_url::Target::parse(v["url"].as_str().unwrap()).unwrap();
     let to_doc = ok(&["--json", "open", "Work/Plan#Tasks", "--dry-run"]);
     assert_eq!(to_doc["launched"], false);
-    let fdl_core::app_url::Target::Doc { top, block, .. } = parse(&to_doc) else { panic!("{to_doc}") };
+    let delu_doc::app_url::Target::Doc { top, block, .. } = parse(&to_doc) else { panic!("{to_doc}") };
     assert_eq!((top.as_deref(), block.as_deref().map(|b| b.split('~').next().unwrap())), (Some("k0"), Some("#3")));
     assert!(!caught.exists(), "a dry run hands nothing over");
     let launched = ok(&["--json", "open", "Plan#3"]);
     assert_eq!(launched["launched"], true);
     assert_eq!(std::fs::read_to_string(&caught).unwrap().trim(), launched["url"].as_str().unwrap());
-    assert_eq!(parse(&ok(&["--json", "open", "Work", "--dry-run"])), fdl_core::app_url::Target::Folder { top: "k0".into(), folder: None });
-    assert_eq!(parse(&ok(&["--json", "open", "--trash", "--dry-run"])), fdl_core::app_url::Target::Trash);
+    assert_eq!(parse(&ok(&["--json", "open", "Work", "--dry-run"])), delu_doc::app_url::Target::Folder { top: "k0".into(), folder: None });
+    assert_eq!(parse(&ok(&["--json", "open", "--trash", "--dry-run"])), delu_doc::app_url::Target::Trash);
     // Clear refusals.
     for (args, code) in [(&["open", "Nope"][..], "not_found"), (&["open", "Plan#no such heading"][..], "bad_ref"), (&["open"][..], "usage")] {
         let o = run(args);
@@ -824,7 +824,7 @@ fn open_hands_over_a_link() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let links = std::fs::read_to_string(&caught).unwrap();
     assert_eq!(links.lines().count(), 2);
-    assert!(matches!(fdl_core::app_url::Target::parse(links.lines().last().unwrap()), Ok(fdl_core::app_url::Target::Doc { .. })));
+    assert!(matches!(delu_doc::app_url::Target::parse(links.lines().last().unwrap()), Ok(delu_doc::app_url::Target::Doc { .. })));
 }
 
 /// `load` is the operation lib.doc uses; `open`, its old name, still works for now and says so.

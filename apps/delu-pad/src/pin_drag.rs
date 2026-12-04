@@ -1,4 +1,4 @@
-//! 置顶's rows dragged into an order of their own (`fdl_core::pins`), as the tree's rows are
+//! 置顶's rows dragged into an order of their own (`delu_doc::pins`), as the tree's rows are
 //! (`sidebar_drag`): a press opens the page unless it moves, the row lifts and follows the
 //! pointer up and down, the others make room, and the drop writes the moved pin's key alone
 //! (the first among pins from before 置顶 had an order places them all). One ⌘Z puts it back.
@@ -53,7 +53,7 @@ fn aside(i: usize, from: usize, to: usize) -> f32 {
 impl Workspace {
     /// A press on a 置顶 row: a click opens it (`finish_pin_click`), a drag moves it.
     pub(crate) fn arm_pin_drag(&mut self, id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let order: Vec<String> = fdl_core::pins::sorted(self.entries.iter()).into_iter().map(|e| e.id.clone()).collect();
+        let order: Vec<String> = delu_doc::pins::sorted(self.entries.iter()).into_iter().map(|e| e.id.clone()).collect();
         let Some(from) = order.iter().position(|x| x == id) else { return };
         let Some(b) = self.folder_drag.pins.laid.borrow().get(id).copied() else { return };
         self.folder_drag.pins.active = Some(PinDrag { id: id.to_string(), order, start: at, at, offset: at - b.origin, left: b.left(), width: b.size.width,
@@ -106,7 +106,7 @@ impl Workspace {
             let keys: Vec<(String, Option<String>)> = order.iter().map(|x| (x.clone(), self.entries.iter().find(|e| &e.id == x).and_then(|e| e.meta.pin_order.clone()))).collect();
             let shown: Vec<(&str, Option<&str>)> = keys.iter().map(|(x, k)| (x.as_str(), k.as_deref())).collect();
             let mut pins = vec![];
-            for (x, k) in fdl_core::pins::keys_for(&shown) {
+            for (x, k) in delu_doc::pins::keys_for(&shown) {
                 let was = keys.iter().find(|y| y.0 == x).and_then(|y| y.1.clone());
                 if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == x) { e.meta.pin_order = Some(k.clone()); }
                 if let Err(err) = self.store.set_pin(&x, Some(Some(k.clone()))) { self.show_toast_kind(crate::ui::ToastKind::Error, &err.to_string(), cx); }

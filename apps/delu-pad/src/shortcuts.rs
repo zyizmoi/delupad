@@ -14,7 +14,7 @@ pub const LAST_ID: &str = "global-last";
 pub const LAST_DEFAULT: &str = "cmd-alt-space";
 pub fn last_key() -> String { saved(LAST_ID).unwrap_or_else(|| LAST_DEFAULT.into()) }
 fn saved(id: &str) -> Option<String> {
-    fdl_core::vfs::read(path()).ok().and_then(|b| serde_json::from_slice::<BTreeMap<String,String>>(&b).ok()).and_then(|m| m.get(id).cloned())
+    delu_doc::vfs::read(path()).ok().and_then(|b| serde_json::from_slice::<BTreeMap<String,String>>(&b).ok()).and_then(|m| m.get(id).cloned())
 }
 /// The system-wide hotkeys: one stroke, kept apart from the app's.
 fn is_global(id: &str) -> bool { id == "global" || id == LAST_ID }
@@ -44,7 +44,7 @@ pub fn init(cx: &mut App) {
     let base = match cx.try_global::<Shortcuts>() { Some(s) => s.base.clone(), None => cx.key_bindings().borrow().bindings().cloned().collect::<Vec<_>>() };
     #[cfg(not(target_os = "macos"))]
     let base = if mac() || again { base } else { base.into_iter().filter_map(pc_binding).collect() };
-    let mut custom = fdl_core::vfs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut custom = delu_doc::vfs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     // Older builds' 快速新建笔记 switch, left off: its key cleared instead, once.
     let mut p = crate::settings::prefs();
     if migrate_quick_switch(&mut custom, p.quick_hotkey) && write(&custom).is_ok() { p.quick_hotkey = true; let _ = crate::settings::save(&p); }
@@ -543,10 +543,10 @@ fn change(id: &str, key: Option<String>, cx: &mut App) -> anyhow::Result<()> {
 fn write(custom: &BTreeMap<String, String>) -> anyhow::Result<()> {
     use std::io::Write;
     let tmp = path().with_extension("json.tmp");
-    let mut f = fdl_core::vfs::File::create(&tmp)?;
+    let mut f = delu_doc::vfs::File::create(&tmp)?;
     f.write_all(&serde_json::to_vec_pretty(custom)?)?;
     f.sync_all()?;
-    fdl_core::vfs::rename(tmp, path())?;
+    delu_doc::vfs::rename(tmp, path())?;
     Ok(())
 }
 impl Workspace {

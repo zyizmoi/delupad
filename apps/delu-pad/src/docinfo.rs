@@ -20,8 +20,8 @@ pub struct DocInfo {
     pub place: String,
 }
 
-/// 字数, 字符数 and the text they run over: `fdl_core::doc_stats`, which `delu info` counts with too.
-pub use fdl_core::doc_stats::{char_count, doc_text, word_count};
+/// 字数, 字符数 and the text they run over: `delu_doc::doc_stats`, which `delu info` counts with too.
+pub use delu_doc::doc_stats::{char_count, doc_text, word_count};
 
 pub fn format_size(n: u64) -> String {
     const K: f64 = 1024.;

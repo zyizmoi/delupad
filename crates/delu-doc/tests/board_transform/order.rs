@@ -22,17 +22,17 @@
 //! - zindex.test.tsx: all translated.
 
 use super::common::*;
-use fdl_core::board::actions::*;
-use fdl_core::board::align::*;
-use fdl_core::board::app_state::AppState;
-use fdl_core::board::binding::{BindingHooks, NO_BINDING_HOOKS};
-use fdl_core::board::duplicate::*;
-use fdl_core::board::fractional_index::sync_invalid_indices;
-use fdl_core::board::groups::select_groups_for_selected_elements;
-use fdl_core::board::new_element::*;
-use fdl_core::board::selection::{SelectedOpts, get_selected_elements};
-use fdl_core::board::text_measure::TestMeasure;
-use fdl_core::board::types::*;
+use delu_doc::board::actions::*;
+use delu_doc::board::align::*;
+use delu_doc::board::app_state::AppState;
+use delu_doc::board::binding::{BindingHooks, NO_BINDING_HOOKS};
+use delu_doc::board::duplicate::*;
+use delu_doc::board::fractional_index::sync_invalid_indices;
+use delu_doc::board::groups::select_groups_for_selected_elements;
+use delu_doc::board::new_element::*;
+use delu_doc::board::selection::{SelectedOpts, get_selected_elements};
+use delu_doc::board::text_measure::TestMeasure;
+use delu_doc::board::types::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -336,7 +336,7 @@ fn everything(els: &[Element]) -> Duplication { duplicate_elements(els, Duplicat
 fn duplicate_preserves_created_on_a_deep_copy_and_resets_it_for_a_new_instance() {
     for created in [Some(123), Some(0), None] {
         setup();
-        fdl_core::board::mutate::fix_timestamp(Some(5));
+        delu_doc::board::mutate::fix_timestamp(Some(5));
         let e = new_element(ElementType::Rectangle, ElementOpts { created: Some(created), ..Default::default() });
         let cloned = e.clone();
         let d = duplicate_element(None, &mut FxHashMap::default(), &e, false);
@@ -352,7 +352,7 @@ fn duplicate_clones_arrow_element() {
     setup();
     let mut e = new_arrow_element(ElementOpts { stroke_color: "#000000".into(), background_color: "transparent".into(), fill_style: FillStyle::Hachure, stroke_width: 1.,
         roundness: Some(Roundness { kind: roundness::PROPORTIONAL_RADIUS, value: None }), roughness: 1., opacity: 100., ..Default::default() }, vec![[0., 0.]], None, Some(Arrowhead::Arrow), false, None);
-    fdl_core::board::mutate::mutate_element(&mut e, |e| *e.points_mut().unwrap() = vec![[1., 2.], [3., 4.]]);
+    delu_doc::board::mutate::mutate_element(&mut e, |e| *e.points_mut().unwrap() = vec![[1., 2.], [3., 4.]]);
     let copy = duplicate_element(None, &mut FxHashMap::default(), &e, true);
     assert_ne!(copy.id, e.id);
     assert_ne!(copy.seed, e.seed);

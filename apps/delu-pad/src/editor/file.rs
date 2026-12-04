@@ -1,8 +1,9 @@
 //! 视频或文件 (`<figure><source/></figure>`): the file card, the preview
 //! (the first page or frame from Quick Look's thumbnailer, the inline audio
 //! player), its toolbar, and inserting picked or dropped files.
+#![allow(unsafe_code, reason = "AVFoundation audio and video playback through Objective-C messages")]
 
-use fdl_core::vfs::{PathExt as _, KindExt as _};
+use delu_doc::vfs::{PathExt as _, KindExt as _};
 use super::core::{DropPlace, Pos, Selection, TITLE};
 use super::overlays::{Probe, at};
 use super::render::{Env, R};
@@ -199,7 +200,7 @@ impl FileUi {
         if let Some(s) = self.sizes.borrow().get(p) {
             return *s;
         }
-        let s = fdl_core::vfs::metadata(p).ok().filter(|m| m.fs_is_file()).map(|m| m.len());
+        let s = delu_doc::vfs::metadata(p).ok().filter(|m| m.fs_is_file()).map(|m| m.len());
         self.sizes.borrow_mut().insert(p.to_path_buf(), s);
         s
     }
@@ -243,7 +244,7 @@ impl FileUi {
 fn thumb_dir(p: &Path) -> PathBuf {
     let mut h = rustc_hash::FxHasher::default();
     p.hash(&mut h);
-    if let Ok(m) = fdl_core::vfs::metadata(p) {
+    if let Ok(m) = delu_doc::vfs::metadata(p) {
         m.len().hash(&mut h);
         m.modified().ok().hash(&mut h);
     }
@@ -251,12 +252,12 @@ fn thumb_dir(p: &Path) -> PathBuf {
 }
 
 fn first_png(dir: &Path) -> Option<PathBuf> {
-    fdl_core::vfs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "png"))
+    delu_doc::vfs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "png"))
 }
 
 fn make_thumb(p: &Path) -> Option<PathBuf> {
     let dir = thumb_dir(p);
-    let _ = fdl_core::vfs::create_dir_all(&dir);
+    let _ = delu_doc::vfs::create_dir_all(&dir);
     let _ = std::process::Command::new("qlmanage")
         .args(["-t", "-s", "1200", "-o"])
         .arg(&dir)
@@ -284,11 +285,11 @@ pub fn quick_look(p: &Path) {
 /// A new attachment for `p`, copied into `assets/files/<uuid>/<name>`.
 fn file_block_from_path(p: &Path) -> Option<Block> {
     let name = p.file_name()?.to_string_lossy().to_string();
-    let size = fdl_core::vfs::metadata(p).ok().filter(|m| m.fs_is_file())?.len();
+    let size = delu_doc::vfs::metadata(p).ok().filter(|m| m.fs_is_file())?.len();
     let dir = Store::assets_dir().join("files").join(uuid::Uuid::new_v4().to_string());
-    fdl_core::vfs::create_dir_all(&dir).ok()?;
+    delu_doc::vfs::create_dir_all(&dir).ok()?;
     let dest = dir.join(&name);
-    fdl_core::vfs::copy(p, &dest).ok()?;
+    delu_doc::vfs::copy(p, &dest).ok()?;
     let view = match preview_of(&name) {
         Some(Kind::Audio) => FileView::Preview,
         Some(Kind::Video) if size < VIDEO_PREVIEW_MAX => FileView::Preview,
@@ -686,7 +687,7 @@ impl Editor {
             };
             let Some(dest) = dest else { return };
             bg.spawn(async move {
-                let _ = fdl_core::vfs::copy(&src, &dest);
+                let _ = delu_doc::vfs::copy(&src, &dest);
             })
             .await;
         })

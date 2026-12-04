@@ -14,9 +14,10 @@ publish = false
 [dependencies]
 encoding_rs = "0.8.28"
 
+[lints.rust]
+unsafe_code = "forbid"
+
 [features]
 default = ["std"]
 std = []
 
-[lints]
-workspace = true

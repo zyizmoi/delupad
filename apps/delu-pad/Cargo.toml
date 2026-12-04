@@ -1,16 +1,16 @@
 [package]
 name = "delu-pad"
-version = "0.1.0"
-edition = "2024"
-description = "A writing app with an AI that questions your drafts but never writes a word."
-license = "MIT"
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
 readme = "README.md"
-authors = ["s1dashu"]
 keywords = ["writing", "markdown", "editor", "gpui", "local-first"]
 categories = ["text-editors"]
 
-# `devtools`: the FDL_SCRIPT driver for tools/harness (`cargo build --release
-# --features devtools`). Off in release builds: shipped apps cannot be scripted.
 # The Android build: GameActivity loads this cdylib (src/android_lib.rs includes the binary's
 # body; it is empty on every other target). scripts/android-build.sh builds it.
 [lib]
@@ -24,10 +24,14 @@ doctest = false
 name = "delu-pad"
 path = "src/main.rs"
 
+# Feature table. None of these is on by default, so the default graph is the shipped graph.
+# cargo xtask guard asserts that dev-keys, dev-proxy, dev-seed, hotpatch and devtools never reach a
+# release or web graph, and that hotpatch is never default. The dev recipes (just dev, scripts/mac-dev.sh)
+# pass --features dev-keys.
 [features]
+default = []
 # Debug native builds read API keys added with scripts/keys.sh from the OS keychain when the app's
-# own store has none. On by default; compiled out of every release build (it needs debug_assertions).
-default = ["dev-keys"]
+# own store has none. Compiled out of every release build (it needs debug_assertions).
 dev-keys = ["delu-native/dev-keys"]
 # The web build's "<Provider> via dev proxy" entries (scripts/dev-proxy). Only the quick web builds
 # (FAST=1: scripts/web-dev.sh and CI's check build) turn it on; the release web build
@@ -49,41 +53,33 @@ embed-xiaolai = []
 # a release build; scripts/check-no-hotpatch.sh keeps it out of CI and release scripts.
 hotpatch = ["gpui/hot-reload", "dep:subsecond", "dep:dioxus-devtools-types", "dep:dioxus-cli-config", "web-sys/WebSocket", "web-sys/MessageEvent"]
 
-# `fdl_core` is the GPUI-free document engine; plain `cargo test` covers both.
-[workspace]
-members = ["crates/core", "crates/cli", "vendor/xim-ctext"]
-# vendor/zed holds path dependencies with self-contained manifests, not members.
-# vendor/xim-ctext is a member so its tests run (vendor/xim-ctext/README.md).
-exclude = ["vendor", "tools/vendor-sync"]
-default-members = [".", "crates/core", "crates/cli"]
-
 [dependencies]
-fdl_core = { path = "crates/core" }
-anyhow = "1.0.104"
+delu-doc.workspace = true
+anyhow.workspace = true
 async-lock = "3.4"
-dirs = "7.0.0"
-gpui = { path = "vendor/zed/crates/gpui" }
-quick-xml = "0.37"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-unicode-segmentation = "1.13.3"
-uuid = { version = "1.28.0", features = ["v4"] }
+dirs.workspace = true
+gpui = { path = "../../vendor/zed/crates/gpui" }
+quick-xml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+uuid.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "tiff"] }
 raw-window-handle = "0.6"
-rustc-hash = "2.1"
-web-time = { version = "1", features = ["serde"] }
+rustc-hash.workspace = true
+web-time.workspace = true
 katex-rs = { version = "0.3", default-features = false }
-regex = "1"
-html5ever = "0.27"
-markup5ever_rcdom = "0.3"
-base64 = "0.22"
+regex.workspace = true
+html5ever.workspace = true
+markup5ever_rcdom.workspace = true
+base64 = { workspace = true, features = ["std"] }
 # the board's 复制为 PNG rasterizes its SVG (the same resvg GPUI draws SVGs with)
 resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 # the board's Xiaolai font is stored deflated (src/board/fonts.rs)
-miniz_oxide = "0.9"
+miniz_oxide.workspace = true
 # 设置's font lists read what each installed family is (src/font_classes.rs)
 ttf-parser = "0.25"
-sha2 = "0.10.9"
+sha2 = { workspace = true, features = ["std"] }
 log = "0.4"
 jpeg-decoder = { version = "0.3", default-features = false }
 png = "0.18"
@@ -92,36 +88,36 @@ png = "0.18"
 vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "u8_pipeline", "multithreading"] }
 # Mermaid code blocks drawn as diagrams (src/mermaid.rs), vendored (vendor/pele-rs/README.md):
 # the 13 diagram types Delu Pad drew before 0.2.0, each a feature of its own.
-pele-rs = { path = "vendor/pele-rs", default-features = false, features = ["flowchart", "sequence", "class", "state", "er", "gantt", "pie", "mindmap", "journey", "timeline", "git", "quadrantchart", "xychart"] }
+pele-rs = { path = "../../vendor/pele-rs", default-features = false, features = ["flowchart", "sequence", "class", "state", "er", "gantt", "pie", "mindmap", "journey", "timeline", "git", "quadrantchart", "xychart"] }
 
 # Delu: UI-free crates of the root workspace (see src/delu_reader/).
-delu-reader = { path = "../crates/delu-reader" }
-delu-ai = { path = "../crates/delu-ai" }
+delu-reader.workspace = true
+delu-ai.workspace = true
 # The provider layer (rig-core) on every platform; over the browser's fetch on wasm32.
-delu-llm = { path = "../crates/delu-llm" }
-delu-annot = { path = "../crates/delu-annot" }
+delu-llm.workspace = true
+delu-annot.workspace = true
 # The idea graph (src/delu_graph/): typed relations between notes, areas, layout, no UI.
-delu-graph = { path = "../crates/delu-graph" }
-delu-core = { path = "../crates/delu-core" }
-delu-md = { path = "../crates/delu-md" }
+delu-graph.workspace = true
+delu-core.workspace = true
+delu-md.workspace = true
 # `testing` brings MemoryVault, the in-memory mirror of the library's Markdown.
-delu-ports = { path = "../crates/delu-ports", features = ["testing"] }
-futures = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+delu-ports = { workspace = true, features = ["testing"] }
+futures.workspace = true
 # Sync and earlier-note search (src/delu_sync/): the pure parts build for the web too.
-delu-embed = { path = "../crates/delu-embed" }
-delu-sync = { path = "../crates/delu-sync" }
+delu-embed.workspace = true
+delu-sync.workspace = true
 
 # Hot-patching (feature `hotpatch`): the same pinned version as GPUI's hot-reload feature and dx 0.7.10.
 subsecond = { version = "=0.7.10", optional = true }
 
 # The web build (wasm32, a live demo for the site) runs single-threaded on stable.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
+gpui_platform = { path = "../../vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
 # Delu's providers on desktop: the OS keychain for keys, rig (delu-llm) for the
 # providers, and the battery state for the "not on battery" gate. Also built-in git sync, the
 # folder watcher and the local embedding model.
-delu-git = { path = "../crates/delu-git" }
-delu-native = { path = "../crates/delu-native" }
+delu-git.workspace = true
+delu-native.workspace = true
 # Runs the ChatGPT sign-in's token request (reqwest needs a tokio runtime).
 tokio = { version = "1", default-features = false, features = ["rt"] }
 
@@ -130,9 +126,9 @@ tokio = { version = "1", default-features = false, features = ["rt"] }
 starship-battery = { version = "0.12", default-features = false }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gpui_platform = { path = "vendor/zed/crates/gpui_platform", default-features = false }
-gpui_web = { path = "vendor/zed/crates/gpui_web", default-features = false }
-uuid = { version = "1.28.0", features = ["v4", "js"] }
+gpui_platform = { path = "../../vendor/zed/crates/gpui_platform", default-features = false }
+gpui_web = { path = "../../vendor/zed/crates/gpui_web", default-features = false }
+uuid = { workspace = true, features = ["js"] }
 wasm-bindgen = "0.2"
 # `hotpatch` on the web: joins the dx dev server's websocket, as dioxus-web does (GPUI's own hot reload is desktop only).
 dioxus-devtools-types = { version = "=0.7.10", optional = true }
@@ -143,9 +139,9 @@ wasm-bindgen-futures = "0.4"
 
 # Android (app/android, scripts/android-build.sh): the platform backend and its logger.
 [target.'cfg(target_os = "android")'.dependencies]
-gpui_android = { path = "vendor/zed/crates/gpui_android" }
+gpui_android = { path = "../../vendor/zed/crates/gpui_android" }
 # libgit2's TLS: OpenSSL built from source for the NDK (there is no system OpenSSL to link).
-delu-git = { path = "../crates/delu-git", features = ["vendored-openssl"] }
+delu-git = { workspace = true, features = ["vendored-openssl"] }
 android_logger = "0.14"
 # The JNI bridges (power state, shared folders); the same version gpui_android builds with.
 jni = "0.22"
@@ -166,13 +162,13 @@ objc = "0.2"
 git2 = { version = "0.21", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_apple = { path = "vendor/zed/crates/gpui_apple", features = ["font-kit"] }
+gpui_apple = { path = "../../vendor/zed/crates/gpui_apple", features = ["font-kit"] }
 
 # A window-less text system for the bundled emoji font test (src/editor/emoji.rs)
 # and the system font test (src/theme.rs).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_wgpu = { path = "vendor/zed/crates/gpui_wgpu" }
-gpui_linux = { path = "vendor/zed/crates/gpui_linux" }
+gpui_wgpu = { path = "../../vendor/zed/crates/gpui_wgpu" }
+gpui_linux = { path = "../../vendor/zed/crates/gpui_linux" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-registry = "0.5"
@@ -180,71 +176,17 @@ windows-registry = "0.5"
 webview2-com = "0.38"
 windows = { version = "0.61", features = ["Networking_Connectivity", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Memory", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
 
-# GPUI is vendored from the Zed repository: an upstream snapshot plus our
-# patch series, kept in sync by tools/vendor-sync (vendor/PATCHES.md).
-
-# zed-xim (GPUI's X11 input method client) crashed on any compound text but
-# UTF-8 and JIS, such as Rime's GB2312 through IBus (#465): our copy decodes
-# all of it and never fails (vendor/xim-ctext/README.md).
-[patch.crates-io]
-xim-ctext = { path = "vendor/xim-ctext" }
-
-# Shipped packages (scripts/release.sh and the other packaging scripts) build
-# with `--profile dist` into target/dist: whole-program LTO and no symbol table,
-# a third smaller than `release`. `release` stays the quick everyday build that
-# tests, the harness and the preview use. Line tables go to a separate file
-# (delu-pad.dSYM, .pdb, .dwp) that release.sh keeps beside the package, so
-# the raw addresses a panic logs can still be resolved (src/logging.rs).
-[profile.dist]
-inherits = "release"
-lto = "fat"
-codegen-units = 1
-strip = "symbols"
-debug = "line-tables-only"
-split-debuginfo = "packed"
-
-# The Android build (scripts/android-build.sh): optimized enough to scroll smoothly on an
-# emulator, no debug info, parallel codegen so it links in about a minute.
-[profile.android]
-inherits = "release"
-opt-level = 2
-lto = "off"
-codegen-units = 16
-strip = "symbols"
-debug = false
-
-# The Android release variant (VARIANT=release scripts/android-build.sh): smaller code than the
-# debug-install profile above, at the price of a fat-LTO link (about 10 minutes). opt-level s, not z:
-# the phone has to scroll smoothly. Symbols and debug info stripped. The 60 MB APK budget is in
-# CONSTITUTION.md, Article 1.
-[profile.android-release]
-inherits = "release"
-opt-level = "s"
-lto = "fat"
-codegen-units = 1
-strip = "symbols"
-debug = false
-panic = "abort"
-
-# The web demo (web/build.sh): smallest code (opt-level z: 11% smaller wasm than s, see
-# DELU.md), then wasm-opt -Oz.
-[profile.web]
-inherits = "release"
-opt-level = "z"
-lto = "fat"
-codegen-units = 1
-strip = "symbols"
-debug = false
-panic = "abort"
-
-# `objc`'s msg_send! checks `feature = "cargo-clippy"`, which rustc no longer
-# knows about.
-[workspace.lints.rust]
+# The app tier: Delu Pad's own relaxed table (cargo cannot merge a member table with
+# [workspace.lints]). unsafe is denied crate-wide; each module that needs it (windowing, printing,
+# the allocator, JNI, the devtools driver) opts in with a scoped allow and a reason.
+[lints.rust]
+unsafe_code = "deny"
+# `objc`'s msg_send! checks `feature = "cargo-clippy"`, which rustc no longer knows about.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }
 
-# Style lints that fight the code's deliberate shape (GPUI closures with
-# long types, pixel tables indexed by column, enums of laid-out lines).
-[workspace.lints.clippy]
+[lints.clippy]
+# Style lints that fight the code's deliberate shape (GPUI closures with long types, pixel tables
+# indexed by column, enums of laid-out lines).
 type_complexity = "allow"
 too_many_arguments = "allow"
 needless_range_loop = "allow"
@@ -252,9 +194,6 @@ large_enum_variant = "allow"
 field_reassign_with_default = "allow"
 wrong_self_convention = "allow"
 unusual_byte_groupings = "allow"
-# clippy.toml lists std calls that panic in a browser; only the wasm32 build
-# denies them (core's lib.rs and main.rs), since natively web_time is std.
+# clippy.toml lists std calls that panic in a browser; only the wasm32 build denies them
+# (lib.rs and main.rs), since natively web_time is std.
 disallowed_methods = "allow"
-
-[lints]
-workspace = true

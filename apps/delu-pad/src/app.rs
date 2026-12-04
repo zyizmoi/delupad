@@ -348,7 +348,7 @@ pub enum Confirm {
     /// Dropped on the sidebar from outside: import it into the library there?
     Import { what: DropImport, target: crate::sidebar_drop::SidebarDropAt },
     /// 添加文件夹… on a code project or a very big folder: add it? The first one is asked about.
-    AddFolder(Vec<(std::path::PathBuf, fdl_core::shown::Survey)>),
+    AddFolder(Vec<(std::path::PathBuf, delu_doc::shown::Survey)>),
 }
 
 /// What a sidebar drop would import: files and folders from the Finder.
@@ -754,7 +754,7 @@ impl Workspace {
                     .and_then(|id| w.store.file_path(id))) else { break };
                 let file = bg.spawn(async move {
                     let path = path?;
-                    let meta = fdl_core::vfs::metadata(&path).ok()?;
+                    let meta = delu_doc::vfs::metadata(&path).ok()?;
                     Some((path, meta.modified().ok()?, meta.len()))
                 }).await;
                 if file != last_file {
@@ -1491,7 +1491,7 @@ impl Workspace {
                 }
                 let token = w.remember_file_changes(done.changes, crate::settings::tr("删除", "Delete"));
                 // One whose folder could not go stays on the sidebar.
-                let (stayed, taken): (Vec<_>, Vec<_>) = taken.into_iter().partition(|t| fdl_core::vfs::PathExt::fs_is_dir(t.path.as_path()));
+                let (stayed, taken): (Vec<_>, Vec<_>) = taken.into_iter().partition(|t| delu_doc::vfs::PathExt::fs_is_dir(t.path.as_path()));
                 if !stayed.is_empty() { w.store.put_back(stayed); w.tops_changed(cx); }
                 if !taken.is_empty() { w.file_change_took_tops(token, taken); }
                 w.sync_sub_pages(cx);
@@ -1510,8 +1510,8 @@ impl Workspace {
 
     pub fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
         let mut on = false;
-        // A new pin goes on top of 置顶 (`fdl_core::pins`).
-        let key = fdl_core::pins::top_key(&fdl_core::pins::sorted(self.entries.iter()));
+        // A new pin goes on top of 置顶 (`delu_doc::pins`).
+        let key = delu_doc::pins::top_key(&delu_doc::pins::sorted(self.entries.iter()));
         if let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id) {
             e.meta.pinned = !e.meta.pinned;
             on = e.meta.pinned;
@@ -2754,7 +2754,7 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
                 ws.unsaved = true;
             }).unwrap();
             if name != "C" {
-                fdl_core::vfs::write(store.file_path(&id).unwrap(), crate::docxml::serialize(&doc(&format!("disk-{name}")))).unwrap();
+                delu_doc::vfs::write(store.file_path(&id).unwrap(), crate::docxml::serialize(&doc(&format!("disk-{name}")))).unwrap();
             }
             windows.push((handle, id));
         }

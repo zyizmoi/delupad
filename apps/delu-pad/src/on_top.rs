@@ -2,6 +2,8 @@
 //! windows, like a sticky note, until it is turned off or the window closes;
 //! on macOS and Windows alike, the menu only. Not remembered: a window left above
 //! everything is easy to forget, so it is turned on each time.
+#![allow(unsafe_code, reason = "AppKit window level through Objective-C messages")]
+
 use crate::app::Workspace;
 use gpui::*;
 

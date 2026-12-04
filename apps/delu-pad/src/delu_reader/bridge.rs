@@ -512,8 +512,8 @@ mod tests {
 
     #[test]
     fn the_seed_library_has_a_contradiction_that_names_the_march_note() {
-        let cars = include_str!("../../web/delu-library/Cities and cars.md");
-        let march = include_str!("../../web/delu-library/Parking, March notes.md");
+        let cars = include_str!("../../../../platforms/web/delu-library/Cities and cars.md");
+        let march = include_str!("../../../../platforms/web/delu-library/Parking, March notes.md");
         let mut b = Bridge::open(&[("Cities and cars.md".into(), cars.into()), ("Parking, March notes.md".into(), march.into())], None, ReaderSettings::default()).unwrap();
         let run = b.check_me("Cities and cars.md").unwrap();
         assert!(run.earlier().count() >= 1, "the March note is passed as an earlier block");

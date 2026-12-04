@@ -3,6 +3,7 @@
 //! allocators here keep freed large blocks dirty for reuse: a decoded photo,
 //! or a decode's scratch rows, stayed in the footprint long after its image
 //! was gone (docs/MEMORY.md).
+#![allow(unsafe_code, reason = "the global allocator: mmap and munmap for large blocks, GlobalAlloc is an unsafe trait")]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::c_void;

@@ -2,8 +2,9 @@
 //! toolbar, the lightbox viewer, dropped / pasted files, remote sources
 //! (downloaded to a local cache) and the error toasts (image-spec,
 //! crop-spec).
+#![allow(unsafe_code, reason = "malloc_zone_pressure_relief, a libc call with no safe wrapper")]
 
-use fdl_core::vfs::PathExt as _;
+use delu_doc::vfs::PathExt as _;
 use super::core::{DropPlace, EditKind, Pos, Selection, TITLE};
 use super::overlays::{Probe, at};
 use super::render::{Env, R};
@@ -356,16 +357,16 @@ pub(crate) fn turns(o: image::metadata::Orientation) -> bool {
 /// `path`'s size as shown, its EXIF orientation applied (a header and the Exif segment read, not
 /// the pixels).
 pub(crate) fn shown_dims(path: &Path) -> Option<(u32, u32)> {
-    let f = fdl_core::vfs::File::open(path).ok()?;
+    let f = delu_doc::vfs::File::open(path).ok()?;
     let (w, h) = image::ImageReader::new(std::io::BufReader::new(f)).with_guessed_format().ok()?.into_dimensions().ok()?;
     let mut head = vec![];
-    if let Ok(f) = fdl_core::vfs::File::open(path) { let _ = std::io::Read::read_to_end(&mut std::io::Read::take(f, 256 * 1024), &mut head); }
+    if let Ok(f) = delu_doc::vfs::File::open(path) { let _ = std::io::Read::read_to_end(&mut std::io::Read::take(f, 256 * 1024), &mut head); }
     Some(if turns(orientation_of(&head)) { (h, w) } else { (w, h) })
 }
 
 /// `path` decoded whole and turned as its EXIF says.
 pub(crate) fn decode_shown(path: &Path) -> Option<image::DynamicImage> {
-    let bytes = fdl_core::vfs::read(path).ok()?;
+    let bytes = delu_doc::vfs::read(path).ok()?;
     let mut im = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok()?.decode().ok()?;
     im.apply_orientation(orientation_of(&bytes));
     Some(im)
@@ -378,7 +379,7 @@ fn shrunk(path: &Path, cap: u32) -> Result<(image::DynamicImage, u32, u32), Imag
     let (im, w, h) = match if cap > 0 { decode_png(path, cap) } else { None } {
         Some(p) => p,
         None => {
-            let bytes = fdl_core::vfs::read(path)?;
+            let bytes = delu_doc::vfs::read(path)?;
             let format = image::guess_format(&bytes)?;
             let jpeg = if format == image::ImageFormat::Jpeg && cap > 0 {
                 std::panic::catch_unwind(|| decode_jpeg(&bytes, cap)).ok().flatten()
@@ -408,7 +409,7 @@ fn shrunk(path: &Path, cap: u32) -> Result<(image::DynamicImage, u32, u32), Imag
 /// With the file's own size; None for what is left to `image` (interlaced,
 /// or not larger than `cap`).
 fn decode_png(path: &Path, cap: u32) -> Option<(image::DynamicImage, u32, u32)> {
-    let mut d = png::Decoder::new(std::io::BufReader::new(fdl_core::vfs::File::open(path).ok()?));
+    let mut d = png::Decoder::new(std::io::BufReader::new(delu_doc::vfs::File::open(path).ok()?));
     d.set_transformations(png::Transformations::normalize_to_color8());
     let mut r = d.read_info().ok()?;
     let info = r.info();
@@ -673,7 +674,7 @@ impl ImageUi {
         match image_path(src) {
             Some(p) if self.dims.borrow().contains_key(&p) || p.fs_exists() => Src::Local(p),
             // The web demo fetches pictures on first use.
-            Some(p) if fdl_core::vfs::pending(&p) => Src::Pending,
+            Some(p) if delu_doc::vfs::pending(&p) => Src::Pending,
             Some(_) => Src::Missing,
             None => Src::Failed,
         }
@@ -1754,7 +1755,7 @@ impl Editor {
             let Ok(Ok(Some(dest))) = rx.await else { return };
             bg.spawn(async move {
                 if crop == FULL {
-                    let _ = fdl_core::vfs::copy(&path, &dest);
+                    let _ = delu_doc::vfs::copy(&path, &dest);
                 } else if let Some(im) = decode_shown(&path) {
                     let (w, h) = (im.width() as f32, im.height() as f32);
                     let (x, y) = ((crop[0] * w).round() as u32, (crop[1] * h).round() as u32);
@@ -2270,7 +2271,7 @@ fn remote_srcs(blocks: &[Block], out: &mut Vec<String>) {
 
 /// A downloaded remote image (no extension in the cache) as a new asset.
 fn adopt_file(cached: &Path) -> Option<PathBuf> {
-    let bytes = fdl_core::vfs::read(cached).ok()?;
+    let bytes = delu_doc::vfs::read(cached).ok()?;
     let ext = match image::guess_format(&bytes).ok()? {
         image::ImageFormat::Png => "png",
         image::ImageFormat::Jpeg => "jpg",
@@ -2291,7 +2292,7 @@ fn download(url: &str, dest: &Path) -> bool {
     let Some(dir) = dest.parent() else { return false };
     let Some(assets) = dir.parent() else { return false };
     if !assets.fs_symlink_metadata().is_ok_and(|m| m.is_dir())
-        || fdl_core::vfs::create_dir_all(dir).is_err() || !dir.fs_symlink_metadata().is_ok_and(|m| m.is_dir()) { return false; }
+        || delu_doc::vfs::create_dir_all(dir).is_err() || !dir.fs_symlink_metadata().is_ok_and(|m| m.is_dir()) { return false; }
     let tmp = dest.with_extension(format!("{}.part", uuid::Uuid::new_v4()));
     let Ok(file) = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) else { return false };
     let mut curl = std::process::Command::new("curl");
@@ -2307,9 +2308,9 @@ fn download(url: &str, dest: &Path) -> bool {
     drop(curl);
     let ok = fetched
         && image::ImageReader::open(&tmp).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_dimensions().ok()).is_some()
-        && fdl_core::vfs::rename(&tmp, dest).is_ok();
+        && delu_doc::vfs::rename(&tmp, dest).is_ok();
     if !ok {
-        let _ = fdl_core::vfs::remove_file(&tmp);
+        let _ = delu_doc::vfs::remove_file(&tmp);
     }
     ok
 }
@@ -2401,9 +2402,9 @@ fn store_image_in(assets: &Path, bytes: &[u8], ext: &str, name: Option<&str>) ->
     let name: Option<String> = name.map(|n| n.chars().map(|c| if matches!(c, '/' | '\\' | ':') || c.is_control() { '_' } else { c }).take(80).collect::<String>())
         .map(|n| n.trim().trim_start_matches('.').to_string()).filter(|n| !n.is_empty());
     let file = match name { Some(n) => format!("{}-{n}.{ext}", &id[..8]), None => format!("{id}.{ext}") };
-    let _ = fdl_core::vfs::create_dir_all(assets);
+    let _ = delu_doc::vfs::create_dir_all(assets);
     let path = assets.join(file);
-    fdl_core::vfs::write(&path, bytes).map_err(|_| BAD_DIMS)?;
+    delu_doc::vfs::write(&path, bytes).map_err(|_| BAD_DIMS)?;
     Ok(path)
 }
 
@@ -2415,13 +2416,13 @@ pub(crate) fn image_block_from_file_in(assets: &Path, p: &Path) -> Result<Block,
     if !p.fs_is_file() || !FORMATS.contains(&ext.as_str()) {
         return Err(BAD_FORMAT);
     }
-    if fdl_core::vfs::metadata(p).map(|m| m.len()).unwrap_or(0) > MAX_BYTES {
+    if delu_doc::vfs::metadata(p).map(|m| m.len()).unwrap_or(0) > MAX_BYTES {
         return Err(TOO_BIG);
     }
-    let bytes = fdl_core::vfs::read(p).map_err(|_| BAD_DIMS)?;
+    let bytes = delu_doc::vfs::read(p).map_err(|_| BAD_DIMS)?;
     let b = image_block_named(assets, &bytes, &ext, p.file_stem().and_then(|s| s.to_str()))?;
     // The copy in the assets keeps the picture's change time, as a copy in the Finder does.
-    if let (BlockKind::Image { src, .. }, Some((_, changed))) = (&b.kind, fdl_core::vfs::file_times(p)) { let _ = fdl_core::vfs::set_modified(Path::new(src), changed); }
+    if let (BlockKind::Image { src, .. }, Some((_, changed))) = (&b.kind, delu_doc::vfs::file_times(p)) { let _ = delu_doc::vfs::set_modified(Path::new(src), changed); }
     Ok(b)
 }
 
@@ -2563,9 +2564,9 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn downloads_go_out_with_a_browser_user_agent() {
-        use fdl_core::vfs::PathExt as _;
+        use delu_doc::vfs::PathExt as _;
         use std::io::{Read, Write};
-        let dir = std::env::temp_dir().join(format!("qmd-img-dl-{}", fdl_core::vfs::process_id()));
+        let dir = std::env::temp_dir().join(format!("qmd-img-dl-{}", delu_doc::vfs::process_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let body = std::fs::read(photo(&dir, 8, 8)).unwrap();
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2598,8 +2599,8 @@ mod tests {
     /// the hollow copy keeps id and size.
     #[test]
     fn pictures_decode_at_their_shown_size() {
-        let dir = fdl_core::vfs::temp_dir().join(format!("qmd-pic-{}", fdl_core::vfs::process_id()));
-        fdl_core::vfs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::vfs::temp_dir().join(format!("qmd-pic-{}", delu_doc::vfs::process_id()));
+        delu_doc::vfs::create_dir_all(&dir).unwrap();
         let p = photo(&dir, 4032, 3024);
         for (c, long) in [(2048, 2016), (512, 504), (384, 384)] {
             let im = decode(&p, c).unwrap();
@@ -2614,7 +2615,7 @@ mod tests {
         let png = dir.join("wide.png");
         image::RgbaImage::new(3000, 1000).save(&png).unwrap();
         assert_eq!(decode(&png, 1024).unwrap().size(0).width.0, 1024);
-        let _ = fdl_core::vfs::remove_dir_all(&dir);
+        let _ = delu_doc::vfs::remove_dir_all(&dir);
     }
 
     /// PNGs shrink row by row to the same size as `thumbnail_exact`, and close
@@ -2622,8 +2623,8 @@ mod tests {
     /// left to `image`.
     #[test]
     fn pngs_shrink_while_streaming() {
-        let dir = fdl_core::vfs::temp_dir().join(format!("qmd-png-{}", fdl_core::vfs::process_id()));
-        fdl_core::vfs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::vfs::temp_dir().join(format!("qmd-png-{}", delu_doc::vfs::process_id()));
+        delu_doc::vfs::create_dir_all(&dir).unwrap();
         let px = |x: u32, y: u32| image::Rgba([(x * 255 / 2999) as u8, (y * 255 / 1199) as u8, ((x + y) % 256) as u8, (255 - y * 255 / 1199) as u8]);
         let rgba = image::RgbaImage::from_fn(3000, 1200, px);
         let opaque = image::DynamicImage::ImageRgba8(rgba.clone()).to_rgb8();
@@ -2646,7 +2647,7 @@ mod tests {
         }
         assert!(decode_png(&dir.join("rgb.png"), 4096).is_none());
         assert!(decode_png(&dir.join("missing.png"), 512).is_none());
-        let _ = fdl_core::vfs::remove_dir_all(&dir);
+        let _ = delu_doc::vfs::remove_dir_all(&dir);
     }
 
     #[test]

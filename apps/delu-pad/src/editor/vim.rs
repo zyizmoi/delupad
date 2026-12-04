@@ -1,5 +1,5 @@
 //! Vim 编辑模式 (设置 › 通用 › 编辑, off by default): the editor's side of
-//! `fdl_core::editor::vim` — key dispatch, `j`/`k` by laid-out rows, Flash's
+//! `delu_doc::editor::vim` — key dispatch, `j`/`k` by laid-out rows, Flash's
 //! labels, the mode badge and the which-key card. The state machine edits only
 //! through `Core`; each consumed key ends in `Editor::changed()` as other edits do.
 //! Ported from #286 by zhaohang1205. ⌘⇧J (Ctrl+Shift+J) turns it on and off (the 快捷键 drawer
@@ -10,7 +10,7 @@ use super::view::{Editor, EditorEvent};
 use crate::design::{self, color, geo};
 use crate::model::{BlockId, RichText};
 use crate::settings::tr;
-use fdl_core::editor::vim::{FlashKeyResult, Operator, PendingPrefix, VimKey, VimMode, VimViewCmd};
+use delu_doc::editor::vim::{FlashKeyResult, Operator, PendingPrefix, VimKey, VimMode, VimViewCmd};
 use gpui::*;
 use std::ops::Range;
 

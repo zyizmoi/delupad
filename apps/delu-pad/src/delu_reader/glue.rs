@@ -36,7 +36,7 @@ impl Workspace {
         if !e.meta.markdown || e.meta.local() || !e.meta.kind.is_doc() { return None }
         let path = if e.meta.rel.ends_with(".md") { e.meta.rel.clone() } else { format!("{id}.md") };
         let front = self.store.with(Some(id), |s| Ok(s.front_matter_of(id))).unwrap_or_default();
-        let md = fdl_core::markdown::write_file(&ed.read(cx).core.doc, &front, None);
+        let md = delu_doc::markdown::write_file(&ed.read(cx).core.doc, &front, None);
         Some((path, md))
     }
 
@@ -220,8 +220,8 @@ impl Workspace {
             .take(MIRROR_NOTES)
             .filter_map(|e| {
                 let p = self.store.file_path(&e.id)?;
-                if fdl_core::vfs::metadata(&p).ok()?.len() > MIRROR_BYTES { return None }
-                Some((e.meta.rel.clone(), fdl_core::vfs::read_to_string(&p).ok()?))
+                if delu_doc::vfs::metadata(&p).ok()?.len() > MIRROR_BYTES { return None }
+                Some((e.meta.rel.clone(), delu_doc::vfs::read_to_string(&p).ok()?))
             })
             .collect()
     }

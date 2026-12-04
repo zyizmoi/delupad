@@ -99,7 +99,7 @@ struct CardGrids {
     /// asked for it: past `KEPT` grids the longest unasked goes.
     done: HashMap<GridKey, (Option<std::time::SystemTime>, Option<Rc<crate::table::still::Thumb>>, web_time::Instant)>,
     /// Asked for this frame, not yet being read.
-    asked: Vec<(GridKey, fdl_core::table::TableRef, Option<std::time::SystemTime>)>,
+    asked: Vec<(GridKey, delu_doc::table::TableRef, Option<std::time::SystemTime>)>,
     reading: std::collections::HashSet<GridKey>,
     /// Grids come in so far, for `tables_time`.
     arrived: u64,
@@ -109,7 +109,7 @@ const KEPT: usize = 128;
 
 /// A card's grid of the 数据库 `r` (`inline`: a block in a page), or none while it is read
 /// (`fetch_card_grids`); a grid of an older file time stands in meanwhile.
-fn card_grid(root: &std::path::Path, r: &fdl_core::table::TableRef, inline: bool) -> Option<Rc<crate::table::still::Thumb>> {
+fn card_grid(root: &std::path::Path, r: &delu_doc::table::TableRef, inline: bool) -> Option<Rc<crate::table::still::Thumb>> {
     let path = root.join(&r.src);
     let time = modified(&path);
     let key = (path, r.table.clone(), r.view.clone(), inline);
@@ -131,7 +131,7 @@ fn fetch_card_grids(cx: &mut Context<Workspace>) {
     let (rows, width) = crate::table::still::Thumb::room();
     for (key, r, time) in asked {
         let root = crate::store::Store::active_dir();
-        let read = cx.background_executor().spawn({ let r = r.clone(); async move { let _s = crate::devtools::span("card-grid-read"); fdl_core::table::block_still(&root, &r, rows, width) } });
+        let read = cx.background_executor().spawn({ let r = r.clone(); async move { let _s = crate::devtools::span("card-grid-read"); delu_doc::table::block_still(&root, &r, rows, width) } });
         cx.spawn(async move |this, cx| {
             let still = read.await;
             GRIDS.with(|g| {
@@ -315,7 +315,7 @@ fn thumb_block_in(b: &crate::model::Block, depth: usize, ink: Option<Hsla>, quot
                 .map(|mut d| { d.style().aspect_ratio = Some(ratio); d });
             node = node.child(if let Some(path) = path {
                 // The web demo fetches pictures on first use: an empty frame until then.
-                if fdl_core::vfs::pending(&path) { media.into_any_element() } else {
+                if delu_doc::vfs::pending(&path) { media.into_any_element() } else {
                 media.child(picture(&path, thumb_long(width.unwrap_or(690.).min(690.), ratio) * s).absolute().inset_0().size_full().min_w_0().min_h_0().rounded(px(bs::RADIUS * s)).object_fit(ObjectFit::Contain)).into_any_element() }
             } else {
                 media.rounded(px(bs::RADIUS * s)).bg(bs::code_surface()).flex().items_center().justify_center().child(icon("image-broken", 24. * s, Theme::text_disabled())).into_any_element()
@@ -614,11 +614,11 @@ impl Order {
         let asc = |o: std::cmp::Ordering| if self.dir == SortDir::Asc { o } else { o.reverse() };
         let order = match self.field {
             // As the Finder lists names: `第2章` before `第10章`, `apple` beside `Apple`.
-            PageSort::Title => asc(fdl_core::natural::cmp(&a.title, &b.title)),
+            PageSort::Title => asc(delu_doc::natural::cmp(&a.title, &b.title)),
             PageSort::Visited => asc(visited(a).cmp(&visited(b))),
             PageSort::Modified => asc(a.meta.modified.cmp(&b.meta.modified)),
             PageSort::Created => asc(a.meta.created.cmp(&b.meta.created)),
-            PageSort::Kind => asc(kind_class(a).cmp(&kind_class(b)).then_with(|| fdl_core::natural::cmp(&a.title, &b.title))),
+            PageSort::Kind => asc(kind_class(a).cmp(&kind_class(b)).then_with(|| delu_doc::natural::cmp(&a.title, &b.title))),
             PageSort::Manual => std::cmp::Ordering::Equal,
         };
         let group = if self.folders_first { b.meta.folder.is_some().cmp(&a.meta.folder.is_some()) } else { std::cmp::Ordering::Equal };

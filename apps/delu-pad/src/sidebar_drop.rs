@@ -1,7 +1,7 @@
 //! Dropping onto the sidebar's 我的文档: files from the Finder are imported
 //! into the folder under the pointer, or between the rows there (a document
 //! row only opens a slot beside it, #418).
-use fdl_core::vfs::PathExt as _;
+use delu_doc::vfs::PathExt as _;
 use crate::app::Workspace;
 use crate::settings::tr;
 use gpui::*;

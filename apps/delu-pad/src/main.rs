@@ -139,11 +139,12 @@ mod bundle;
 #[cfg(target_os = "android")]
 mod android;
 
-use fdl_core::{docxml, lang, markdown, model, palette, paste, store, time, whiteboard};
+use delu_doc::{docxml, lang, markdown, model, palette, paste, store, time, whiteboard};
 
 use gpui::*;
 
 #[cfg(target_os = "macos")]
+#[allow(unsafe_code, reason = "NSBundle and NSImage through Objective-C messages")]
 fn set_app_icon() {
     use objc::{class, msg_send, sel, sel_impl};
     use objc::runtime::Object;
@@ -227,7 +228,7 @@ pub(crate) fn open_main_window_for_files(scripted: bool, cx: &mut App) {
 
 /// Everything that needs the library, then the main window.
 /// `opening` hands over the top-level folders: the desktop's waits for its thread.
-fn start(existed: bool, scripted: bool, opening: impl FnOnce() -> fdl_core::top_folders::TopFolders, incoming: local_files::Incoming, cx: &mut App) {
+fn start(existed: bool, scripted: bool, opening: impl FnOnce() -> delu_doc::top_folders::TopFolders, incoming: local_files::Incoming, cx: &mut App) {
     changelog::startup(existed);
     shortcuts::init(cx);
     // No top-level folder is fatal: one that can't be opened shows as such in the sidebar.
@@ -307,7 +308,7 @@ fn main() {
     // The top-level folders: a folders.json (even an empty one: every folder removed) or the
     // library builds before it used means this computer has been here
     // before, and can show 更新日志.
-    let existed = (!fixed && fdl_core::vfs::PathExt::fs_exists(fdl_core::top_folders::TopFolders::list_file().as_path())) || guides::seeded(&root).unwrap_or(false);
+    let existed = (!fixed && delu_doc::vfs::PathExt::fs_exists(delu_doc::top_folders::TopFolders::list_file().as_path())) || guides::seeded(&root).unwrap_or(false);
     // A first launch goes straight in: the default library (an old `Delu Pad`
     // is kept, `Store::default_in`) gets the guides and becomes a top-level
     // folder; the window opens on its first guide (`open_start`). That and
@@ -320,7 +321,7 @@ fn main() {
         if seed && let Err(err) = guides::initialize(&root, false) {
             logging::fatal(&format!("无法初始化文档库 / Could not set up the library at {}", root.display()), &err);
         }
-        let mut tops = fdl_core::top_folders::TopFolders::load();
+        let mut tops = delu_doc::top_folders::TopFolders::load();
         // First launch's library is a top-level folder even beside a list older builds left.
         if first { let _ = tops.add(&root); }
         tops

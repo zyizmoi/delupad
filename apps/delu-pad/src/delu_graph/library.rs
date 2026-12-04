@@ -16,7 +16,7 @@ pub(crate) fn list_notes(root: &Path) -> Vec<String> {
 }
 
 fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
-    let Ok(entries) = fdl_core::vfs::read_dir(dir) else { return };
+    let Ok(entries) = delu_doc::vfs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
@@ -36,14 +36,14 @@ fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
 /// placeholder that reading would block on.
 pub(crate) fn read_note(root: &Path, rel: &str) -> Option<String> {
     let p = root.join(rel);
-    if fdl_core::vfs::is_dataless(&p) {
+    if delu_doc::vfs::is_dataless(&p) {
         return None;
     }
-    let meta = fdl_core::vfs::metadata(&p).ok()?;
+    let meta = delu_doc::vfs::metadata(&p).ok()?;
     if meta.len() > MAX_NOTE_BYTES {
         return None;
     }
-    fdl_core::vfs::read_to_string(&p).ok()
+    delu_doc::vfs::read_to_string(&p).ok()
 }
 
 #[cfg(test)]

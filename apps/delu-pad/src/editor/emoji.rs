@@ -1,5 +1,5 @@
 //! Emoji data and the state shared by the emoji pickers. Search, 最近 and
-//! random picks all work off the zh names / keywords in `fdl_core::emoji::TSV`.
+//! random picks all work off the zh names / keywords in `delu_doc::emoji::TSV`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -98,7 +98,7 @@ struct Data {
 
 static DATA: LazyLock<Data> = LazyLock::new(|| {
     let mut all = vec![];
-    for line in fdl_core::emoji::TSV.lines() {
+    for line in delu_doc::emoji::TSV.lines() {
         let f: Vec<&'static str> = line.split('\t').collect();
         let [cat, id, ch, name, _en, keywords, emoticons] = f[..] else { continue };
         let mut parts = vec![id.to_lowercase()];
@@ -212,7 +212,7 @@ fn state_path() -> std::path::PathBuf {
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| {
-    let s = if cfg!(test) { None } else { fdl_core::vfs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()) };
+    let s = if cfg!(test) { None } else { delu_doc::vfs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()) };
     Mutex::new(s.unwrap_or_default())
 });
 
@@ -221,7 +221,7 @@ fn save(s: &State) {
         return;
     }
     if let Ok(b) = serde_json::to_vec_pretty(s) {
-        let _ = fdl_core::vfs::write(state_path(), b);
+        let _ = delu_doc::vfs::write(state_path(), b);
     }
 }
 

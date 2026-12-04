@@ -56,7 +56,7 @@ pub(crate) fn get() -> SyncPrefs {
     if let Ok(p) = PREFS.read() && let Some(p) = p.as_ref() {
         return p.clone();
     }
-    let loaded = fdl_core::vfs::read(path()).ok().and_then(|b| serde_json::from_slice::<SyncPrefs>(&b).ok()).unwrap_or_default();
+    let loaded = delu_doc::vfs::read(path()).ok().and_then(|b| serde_json::from_slice::<SyncPrefs>(&b).ok()).unwrap_or_default();
     if let Ok(mut p) = PREFS.write() {
         *p = Some(loaded.clone());
     }
@@ -71,9 +71,9 @@ pub(crate) fn put(next: &SyncPrefs) -> std::io::Result<()> {
     let bytes = serde_json::to_vec_pretty(next).map_err(std::io::Error::other)?;
     let path = path();
     if let Some(dir) = path.parent() {
-        fdl_core::vfs::create_dir_all(dir)?;
+        delu_doc::vfs::create_dir_all(dir)?;
     }
-    fdl_core::vfs::write(&path, bytes)
+    delu_doc::vfs::write(&path, bytes)
 }
 
 /// Changes the settings with `f` and saves them.

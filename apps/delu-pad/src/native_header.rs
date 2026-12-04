@@ -1,4 +1,6 @@
 //! Native sidebar material beneath the GPUI surface.
+#![allow(unsafe_code, reason = "AppKit header views through Objective-C messages")]
+
 use core_graphics::geometry::{CGRect, CGSize};
 use gpui::*;
 use objc::{msg_send, sel, sel_impl, runtime::{Class, Object, YES, NO}};

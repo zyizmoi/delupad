@@ -29,26 +29,26 @@
 //!   measurer per call here).
 
 mod board {
-    use fdl_core::board::consts::*;
-    use fdl_core::board::binding::NO_BINDING_HOOKS;
-    use fdl_core::board::handles::{HandleType, OmitSides, PointerType, get_transform_handles};
-    use fdl_core::board::history::{ElementMap, HistoryHooks};
-    use fdl_core::board::list_marker::*;
-    use fdl_core::board::math::point_rotate_rads;
-    use fdl_core::board::mutate::*;
-    use fdl_core::board::new_element::*;
-    use fdl_core::board::random::reseed;
-    use fdl_core::board::resize::*;
-    use fdl_core::board::restore::*;
-    use fdl_core::board::scene::Scene;
-    use fdl_core::board::sticky::*;
-    use fdl_core::board::text::*;
-    use fdl_core::board::text_edit::*;
-    use fdl_core::board::text_measure::*;
-    use fdl_core::board::text_wrapping::*;
-    use fdl_core::board::types::*;
-    use fdl_core::board::utils::array_to_map;
-    use fdl_core::board::viewport::{Canvas, Viewport};
+    use delu_doc::board::consts::*;
+    use delu_doc::board::binding::NO_BINDING_HOOKS;
+    use delu_doc::board::handles::{HandleType, OmitSides, PointerType, get_transform_handles};
+    use delu_doc::board::history::{ElementMap, HistoryHooks};
+    use delu_doc::board::list_marker::*;
+    use delu_doc::board::math::point_rotate_rads;
+    use delu_doc::board::mutate::*;
+    use delu_doc::board::new_element::*;
+    use delu_doc::board::random::reseed;
+    use delu_doc::board::resize::*;
+    use delu_doc::board::restore::*;
+    use delu_doc::board::scene::Scene;
+    use delu_doc::board::sticky::*;
+    use delu_doc::board::text::*;
+    use delu_doc::board::text_edit::*;
+    use delu_doc::board::text_measure::*;
+    use delu_doc::board::text_wrapping::*;
+    use delu_doc::board::types::*;
+    use delu_doc::board::utils::array_to_map;
+    use delu_doc::board::viewport::{Canvas, Viewport};
     use rustc_hash::FxHashSet;
 
     const M: &TestMeasure = &TestMeasure;
@@ -531,7 +531,7 @@ mod board {
         exit(&mut scene, &mut s);
         // a resize (the "ne" handle) to 155 high
         scene.mutate_element(&rid, true, |e| { e.y -= 80.; e.height = 155.; e.width = 190.; });
-        handle_bind_text_resize(&mut scene, &rid, M, Some(fdl_core::board::handles::HandleType::Ne), false, false, false);
+        handle_bind_text_resize(&mut scene, &rid, M, Some(delu_doc::board::handles::HandleType::Ne), false, false, false);
         assert_eq!(get(&scene, &rid).height, 155.);
         assert_eq!(get_original_container_height_from_cache(&rid), None);
         let mut s = edit(&mut scene, &tid, true);
@@ -665,7 +665,7 @@ mod board {
     /// the board's (`display::text_run`) for every family and size.
     #[test]
     fn editor_baselines_are_the_boards() {
-        use fdl_core::board::display::{Paint, text_run};
+        use delu_doc::board::display::{Paint, text_run};
         for family in font_family::ALL.into_iter().chain([XIAOLAI_FALLBACK]) {
             for size in [16., 20., 28., 36., 13.7] {
                 let lh = get_line_height(family);
@@ -683,7 +683,7 @@ mod board {
     /// and the editor's alignment point is where the board aligns them.
     #[test]
     fn editor_lines_are_the_boards() {
-        use fdl_core::board::display::{Paint, text_run};
+        use delu_doc::board::display::{Paint, text_run};
         let texts = ["Hello World!", "A longer sentence that wraps inside the box 中文也换行", "第一行 line one\nsecond 第二行", "  spaced   out   words  ", "中文没有空格也会在字之间换行，标点不在行首。"];
         for ty in [ElementType::Rectangle, ElementType::Ellipse, ElementType::Diamond] {
             for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
@@ -715,13 +715,13 @@ mod board {
         type_text(&mut scene, &mut s, "Hello World!");
         exit(&mut scene, &mut s);
         scene.mutate_element(&rid, true, |e| e.width = 200.);
-        handle_bind_text_resize(&mut scene, &rid, M, Some(fdl_core::board::handles::HandleType::E), false, false, false);
+        handle_bind_text_resize(&mut scene, &rid, M, Some(delu_doc::board::handles::HandleType::E), false, false, false);
         let t = get(&scene, &tid);
         assert_eq!(txt(&scene, &tid).text, "Hello World!");
         assert_eq!((t.x, t.width, t.height), (10. + 100. - 60., 120., 25.));
         // a vertical resize keeps the wrap
         scene.mutate_element(&rid, true, |e| e.width = 90.);
-        handle_bind_text_resize(&mut scene, &rid, M, Some(fdl_core::board::handles::HandleType::S), false, false, false);
+        handle_bind_text_resize(&mut scene, &rid, M, Some(delu_doc::board::handles::HandleType::S), false, false, false);
         assert_eq!(txt(&scene, &tid).text, "Hello World!");
     }
 
@@ -956,7 +956,7 @@ mod board {
         note.id = "sticky".into();
         let label = text_el(&["abcdefghijklmnopqrstuvwx"; 40].join("\n"), |t, o| { t.font_size = Some(28.); t.container_id = Some("sticky".into()); o.id = Some("label".into()); });
         bind(&mut note, &label);
-        let raw = serde_json::Value::Array(vec![fdl_core::board::json::element_to_value(&note), fdl_core::board::json::element_to_value(&label)]);
+        let raw = serde_json::Value::Array(vec![delu_doc::board::json::element_to_value(&note), delu_doc::board::json::element_to_value(&label)]);
         let opts = RestoreOpts { repair_bindings: true, refresh_dimensions: Some(M), ..Default::default() };
         let restored = restore_elements(Some(&raw), None, &opts);
         let (n, t) = (restored.iter().find(|e| e.id == "sticky").unwrap(), restored.iter().find(|e| e.id == "label").unwrap());
@@ -973,7 +973,7 @@ mod board {
         let mut c = shape(ElementType::Rectangle, 0., 0., 90., 100.);
         let t = text_el("Hello World!", |t, _| t.container_id = Some(c.id.clone()));
         bind(&mut c, &t);
-        let raw = serde_json::Value::Array(vec![fdl_core::board::json::element_to_value(&c), fdl_core::board::json::element_to_value(&t)]);
+        let raw = serde_json::Value::Array(vec![delu_doc::board::json::element_to_value(&c), delu_doc::board::json::element_to_value(&t)]);
         let restored = restore_elements(Some(&raw), None, &RestoreOpts { repair_bindings: true, refresh_dimensions: Some(M), ..Default::default() });
         let t = restored[1].text().unwrap();
         assert_eq!((t.text.as_str(), restored[1].width, restored[1].height), ("Hello\nWorld!", 60., 50.));

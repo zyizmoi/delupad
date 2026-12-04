@@ -6,6 +6,7 @@
 //! assets by the build script), and every other path the app derives from the home directory
 //! (preferences, logs, caches) is pointed into that storage too. Opening a folder of the user's
 //! own through the Storage Access Framework and syncing it come later (docs/research/research-android-port.md).
+#![allow(unsafe_code, reason = "JNI and the NDK glue: the activity entry point and the Java bridges are C ABI calls")]
 
 use crate::*;
 use gpui_android::{AndroidApp, set_android_app};
@@ -193,7 +194,7 @@ fn android_main(app: AndroidApp) {
     let application = gpui_platform::application().with_assets(assets::Assets);
     application.run(move |cx: &mut App| {
         init_app(cx);
-        start(true, false, fdl_core::top_folders::TopFolders::load, local_files::Incoming::default(), cx);
+        start(true, false, delu_doc::top_folders::TopFolders::load, local_files::Incoming::default(), cx);
         cx.on_window_closed(|cx, _| { if cx.windows().is_empty() { cx.quit(); } }).detach();
         // Shared folders cannot be watched: rescan when the app opens and comes back, and write
         // edits back when it leaves.

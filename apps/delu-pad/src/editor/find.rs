@@ -26,8 +26,8 @@ pub struct Find {
     pub current: Option<usize>,
 }
 
-/// The matching and replacing itself: `fdl_core::find`, which `delu replace-text` uses too.
-pub use fdl_core::find::{MAX_HITS, compile, expand_all, find_in, find_re, replace_in};
+/// The matching and replacing itself: `delu_doc::find`, which `delu replace-text` uses too.
+pub use delu_doc::find::{MAX_HITS, compile, expand_all, find_in, find_re, replace_in};
 
 /// The first hit of `q` below the title, on a line the page shows: where a
 /// 搜索 result found in the body opens (#64).

@@ -2,8 +2,9 @@
 //! dialog), 打印, and 导入为文档 (the app menu): local Markdown
 //! or DocxXML files picked straight away. The Word / PDF settings and
 //! 打印选项 only choose what happens to comments, so they are left out.
+#![allow(unsafe_code, reason = "setiopolicy_np and getiopolicy_np: libc calls with no safe wrapper")]
 
-use fdl_core::vfs::{PathExt as _, KindExt as _};
+use delu_doc::vfs::{PathExt as _, KindExt as _};
 use crate::app::Workspace;
 use crate::settings::display_title;
 use crate::model::{Block, BlockKind, Document, RichText};
@@ -123,7 +124,7 @@ pub(crate) fn scan_folder(dir: &Path, depth: usize) -> Option<Scanned> {
     let mut t = Scanned { name, dir: dir.to_path_buf(), dirs: vec![], docs: vec![], files: 0, cloud: 0 };
     if cloud_only(dir) { t.cloud = 1; return Some(t); }
     if depth > 32 { return Some(t); }
-    let mut items: Vec<_> = fdl_core::vfs::read_dir(dir).ok()?.flatten().collect();
+    let mut items: Vec<_> = delu_doc::vfs::read_dir(dir).ok()?.flatten().collect();
     items.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
     for e in items {
         let p = e.path();
@@ -208,7 +209,7 @@ fn read_markdown(path: &Path, root: Option<&Path>, assets: &Path) -> anyhow::Res
     let text = String::from_utf8_lossy(&bytes);
     let text = text.trim_start_matches('\u{feff}');
     // Markdown 思源 exported: its attribute lists, references, tags and embeds become plain Markdown.
-    let siyuan = fdl_core::siyuan::markdown_text(text);
+    let siyuan = delu_doc::siyuan::markdown_text(text);
     let text = siyuan.as_deref().unwrap_or(text);
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().trim().to_string();
     let mut doc = crate::markdown::parse_file(text, &stem, path.parent());
@@ -251,7 +252,7 @@ fn tree(store: &mut crate::store::Store, t: &Scanned, root: &Path, parent: Optio
     // folders would fall back to random ids.
     if parent.is_some() { let _ = store.set_parent(&id, parent); }
     // Made when the folder was, else when the first file in it was.
-    if let Some(made) = fdl_core::vfs::made_time(&t.dir).or_else(|| first_made(t)) { let _ = store.update_meta(&id, |m| m.created = made); }
+    if let Some(made) = delu_doc::vfs::made_time(&t.dir).or_else(|| first_made(t)) { let _ = store.update_meta(&id, |m| m.created = made); }
     for sub in &t.dirs { tree(store, sub, root, Some(&id), failed); }
     for p in &t.docs {
         let made = if crate::local_files::is_markdown_path(p) {
@@ -285,11 +286,11 @@ pub(crate) fn keep_times(store: &mut crate::store::Store, id: &str, src: &Path) 
     let front = if store.is_markdown(id) { crate::markdown::front_matter_times(&store.front_matter_of(id)) } else { (None, None) };
     // A page 思源 exported keeps its times in its own attribute list, which the import took out.
     let front = match front {
-        (None, None) if crate::local_files::is_markdown_path(src) => crate::store::read_bounded(src, IMPORT_FILE_LIMIT).map(|b| fdl_core::siyuan::markdown_times(&String::from_utf8_lossy(&b))).unwrap_or_default(),
+        (None, None) if crate::local_files::is_markdown_path(src) => crate::store::read_bounded(src, IMPORT_FILE_LIMIT).map(|b| delu_doc::siyuan::markdown_times(&String::from_utf8_lossy(&b))).unwrap_or_default(),
         f => f,
     };
-    let Some((made, changed)) = times(fdl_core::vfs::file_times(src), front) else { return };
-    if let Some(p) = store.file_path(id) { let _ = fdl_core::vfs::set_modified(&p, changed); }
+    let Some((made, changed)) = times(delu_doc::vfs::file_times(src), front) else { return };
+    if let Some(p) = store.file_path(id) { let _ = delu_doc::vfs::set_modified(&p, changed); }
     let _ = store.update_meta(id, |m| { m.created = made; m.modified = changed; });
 }
 
@@ -299,7 +300,7 @@ pub(crate) fn keep_times(store: &mut crate::store::Store, id: &str, src: &Path) 
 /// was made later than its file or front matter says it changed, changed then.
 fn times(file: Option<(u64, u64)>, (made, changed): (Option<u64>, Option<u64>)) -> Option<(u64, u64)> {
     if file.is_none() && made.is_none() && changed.is_none() { return None; }
-    let now = fdl_core::time::now();
+    let now = delu_doc::time::now();
     let (file_made, file_changed) = file.unwrap_or((now, now));
     let changed = changed.unwrap_or(file_changed);
     let made = made.unwrap_or(file_made.min(changed));
@@ -308,7 +309,7 @@ fn times(file: Option<(u64, u64)>, (made, changed): (Option<u64>, Option<u64>)) 
 
 /// When the first file a scanned folder holds was made, at any depth.
 fn first_made(t: &Scanned) -> Option<u64> {
-    t.docs.iter().filter_map(|p| fdl_core::vfs::file_times(p).map(|(made, _)| made)).chain(t.dirs.iter().filter_map(first_made)).min()
+    t.docs.iter().filter_map(|p| delu_doc::vfs::file_times(p).map(|(made, _)| made)).chain(t.dirs.iter().filter_map(first_made)).min()
 }
 
 /// What a folder import left behind, for its toast.
@@ -439,7 +440,7 @@ fn resolve_images(blocks: &mut [Block], base: &Path) {
 /// A Markdown / TXT file as a page: titled after the file, its leading
 /// `# 标题` dropped when it repeats the name; its pictures copied into `assets`.
 pub fn markdown_document(path: &Path, assets: &Path) -> std::io::Result<Document> {
-    let bytes = fdl_core::vfs::read(path)?;
+    let bytes = delu_doc::vfs::read(path)?;
     let text = String::from_utf8_lossy(&bytes);
     let text = text.trim_start_matches('\u{feff}');
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().trim().to_string();
@@ -528,7 +529,7 @@ impl Workspace {
             }
             let _ = this.update(cx, |w, cx| w.show_toast_kind(ToastKind::Info, crate::settings::text("正在导出文档"), cx));
             let html = crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs });
-            let _ = fdl_core::vfs::remove_file(&path);
+            let _ = delu_doc::vfs::remove_file(&path);
             let res = printing::run(html, name, Job::Pdf(path.clone()), view, cx).await;
             let ok = matches!(res, Ok(true)) && path.fs_is_file();
             let _ = this.update(cx, |w, cx| {
@@ -903,7 +904,7 @@ impl Workspace {
         if self.store.file_task_busy() || self.file_history.busy { return; }
         let (later, into) = (path.to_path_buf(), parent.clone());
         if self.after_tree_writes(move |w, window, cx| w.import_siyuan(&later, into, window, cx)) { return; }
-        if !fdl_core::siyuan::recognizes(path) {
+        if !delu_doc::siyuan::recognizes(path) {
             return self.show_toast_kind(ToastKind::Error, crate::settings::tr("请选择思源笔记的工作空间、笔记本文件夹或 .sy.zip 文件", "Pick a SiYuan workspace, notebook folder or .sy.zip file"), cx);
         }
         let (again, retry) = (path.to_path_buf(), parent.clone());
@@ -1102,10 +1103,10 @@ impl Workspace {
         use crate::model::*;
         let root = crate::store::Store::active_dir();
         assert!(std::env::var_os("FDL_SCRIPT").is_some() && std::env::var_os("DELU_HOME").is_some());
-        fdl_core::vfs::create_dir_all(root.join("assets")).unwrap();
-        fdl_core::vfs::write(root.join("assets/report.pdf"), b"attachment-content").unwrap();
+        delu_doc::vfs::create_dir_all(root.join("assets")).unwrap();
+        delu_doc::vfs::write(root.join("assets/report.pdf"), b"attachment-content").unwrap();
         let outside = root.parent().unwrap().join("outside-private.txt");
-        fdl_core::vfs::write(&outside, b"PRIVATE-MUST-NOT-EXPORT").unwrap();
+        delu_doc::vfs::write(&outside, b"PRIVATE-MUST-NOT-EXPORT").unwrap();
         let file = FileBlock { src_kind: "path".into(), src: "assets/report.pdf".into(), name: "Report".into(), view: FileView::Card };
         let mut text = RichText::plain("Attachment: ");
         text.push("\u{fffc}", Marks { inline: Some(crate::docxml::to_inline(InlineKind::File(file))), ..Default::default() });
@@ -1133,7 +1134,7 @@ mod tests {
 
     #[test]
     fn importing_many_small_notes_preserves_the_tree() {
-        let tmp = fdl_core::vfs::temp_dir().join(format!("delu-many-notes-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::vfs::temp_dir().join(format!("delu-many-notes-{}", uuid::Uuid::new_v4()));
         let source = tmp.join("input");
         for n in 0..600 {
             let dir = source.join(format!("dir-{}", n % 253));
@@ -1162,7 +1163,7 @@ mod tests {
     /// where it came from. The same, imported as part of a folder one level down.
     #[test]
     fn imported_pictures_are_copied_in_and_written_relative() {
-        let tmp = fdl_core::vfs::temp_dir().join(format!("delu-import-pics-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::vfs::temp_dir().join(format!("delu-import-pics-{}", uuid::Uuid::new_v4()));
         let src = tmp.join("from");
         for d in ["pics/sub", "my pics"] { std::fs::create_dir_all(src.join(d)).unwrap(); }
         let names = ["pics/a.png", "pics/b.png", "pics/c.png", "pics/sub/d.png", "my pics/e f.png", "pics/g.png", "w.png", "pics/h.png", "pics/i.png"];
@@ -1203,7 +1204,7 @@ mod tests {
     /// copied into the library, written as Markdown writes one; `![[Note]]` stays.
     #[test]
     fn imported_vault_embeds_become_library_pictures() {
-        let tmp = fdl_core::vfs::temp_dir().join(format!("delu-vault-embeds-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::vfs::temp_dir().join(format!("delu-vault-embeds-{}", uuid::Uuid::new_v4()));
         let v = tmp.join("vault");
         for d in [".obsidian", "attachments", "pics", "notes/deep"] { std::fs::create_dir_all(v.join(d)).unwrap(); }
         std::fs::write(v.join(".obsidian/app.json"), r#"{"attachmentFolderPath":"attachments"}"#).unwrap();
@@ -1235,7 +1236,7 @@ mod tests {
 
     #[test]
     fn notes_left_in_icloud_are_counted_not_read() {
-        let tmp = fdl_core::vfs::temp_dir().join(format!("delu-icloud-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::vfs::temp_dir().join(format!("delu-icloud-{}", uuid::Uuid::new_v4()));
         let source = tmp.join("vault");
         std::fs::create_dir_all(source.join("journals")).unwrap();
         std::fs::write(source.join("here.md"), "here").unwrap();
@@ -1272,10 +1273,10 @@ mod tests {
 
     #[test]
     fn imports_markdown_file() {
-        let dir = fdl_core::vfs::temp_dir().join(format!("fdl-import-{}", fdl_core::vfs::process_id()));
-        fdl_core::vfs::create_dir_all(&dir).unwrap();
+        let dir = delu_doc::vfs::temp_dir().join(format!("fdl-import-{}", delu_doc::vfs::process_id()));
+        delu_doc::vfs::create_dir_all(&dir).unwrap();
         let path = dir.join("周报.md");
-        fdl_core::vfs::write(&path, "\u{feff}# 周报\n\n第一段\n\n- a\n- b\n\n![图](https://e.com/a.png)\n\n## 小结\n").unwrap();
+        delu_doc::vfs::write(&path, "\u{feff}# 周报\n\n第一段\n\n- a\n- b\n\n![图](https://e.com/a.png)\n\n## 小结\n").unwrap();
         let doc = markdown_document(&path, &dir.join("assets")).unwrap();
         assert_eq!(doc.title.text, "周报");
         let kinds: Vec<_> = doc.blocks.iter().map(|b| std::mem::discriminant(&b.kind)).collect();
@@ -1285,7 +1286,7 @@ mod tests {
         assert!(matches!(&doc.blocks[3].kind, BlockKind::Image { src, .. } if src == "https://e.com/a.png"));
         assert!(matches!(doc.blocks[4].kind, BlockKind::Heading { level: 2, .. }));
         assert_eq!(percent_decode("a%20b%E5%9B%BE.png"), "a b图.png");
-        let _ = fdl_core::vfs::remove_dir_all(dir);
+        let _ = delu_doc::vfs::remove_dir_all(dir);
     }
 
     /// A three-level folder like the one a user's report described: notes at every level, a level
@@ -1363,7 +1364,7 @@ mod tests {
 
     /// A temporary library and a folder of files to import.
     fn places(name: &str) -> (std::path::PathBuf, std::path::PathBuf, crate::store::Store) {
-        let tmp = fdl_core::vfs::temp_dir().join(format!("delu-times-{name}-{}", uuid::Uuid::new_v4()));
+        let tmp = delu_doc::vfs::temp_dir().join(format!("delu-times-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(tmp.join("from")).unwrap();
         let store = crate::store::Store::open_at(tmp.join("library")).unwrap();
         (tmp.clone(), tmp.join("from"), store)
@@ -1373,7 +1374,7 @@ mod tests {
     fn aged(path: &std::path::Path, text: &str, t: u64) {
         if let Some(d) = path.parent() { std::fs::create_dir_all(d).unwrap(); }
         std::fs::write(path, text).unwrap();
-        fdl_core::vfs::set_modified(path, t).unwrap();
+        delu_doc::vfs::set_modified(path, t).unwrap();
     }
 
     fn mtime(p: &std::path::Path) -> u64 { std::fs::metadata(p).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() }
@@ -1405,7 +1406,7 @@ mod tests {
     fn made_is_the_creation_time_where_the_system_keeps_one() {
         let (tmp, from, mut store) = places("created");
         let src = from.join("later.md");
-        let later = fdl_core::time::now() + 86_400;
+        let later = delu_doc::time::now() + 86_400;
         aged(&src, "body", later);
         // macOS and Windows keep when a file was made; Linux may not (statx).
         let made = std::fs::metadata(&src).unwrap().created().ok().map(|t| t.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs());
@@ -1456,8 +1457,8 @@ mod tests {
     #[test]
     fn without_the_files_times_an_import_keeps_its_own() {
         let (tmp, _, mut store) = places("gone");
-        let before = fdl_core::time::now();
-        let id = store.create_from(&fdl_core::model::Document::default()).unwrap();
+        let before = delu_doc::time::now();
+        let id = store.create_from(&delu_doc::model::Document::default()).unwrap();
         super::keep_times(&mut store, &id, &tmp.join("no such file.md"));
         let m = store.list().into_iter().find(|e| e.id == id).unwrap().meta;
         assert!(m.created >= before && m.modified >= before);
@@ -1467,7 +1468,7 @@ mod tests {
     #[test]
     fn front_matter_times_come_first() {
         let (tmp, from, mut store) = places("front");
-        let t = |s| fdl_core::time::parse_date(s).unwrap();
+        let t = |s| delu_doc::time::parse_date(s).unwrap();
         let import = |store: &mut crate::store::Store, name: &str, text: &str, changed: u64| {
             let src = from.join(name);
             aged(&src, text, changed);
@@ -1512,7 +1513,7 @@ mod tests {
         for (name, dir, earliest) in [("vault", "vault", THEN), ("sub", "vault/sub", THEN), ("deep", "vault/sub/deep", THEN + 900)] {
             let e = entries.iter().find(|e| e.meta.folder.is_some() && e.title == name).unwrap();
             // Where the system keeps when a folder was made, that; else its first file's time.
-            let want = fdl_core::vfs::made_time(&from.join(dir)).unwrap_or(earliest);
+            let want = delu_doc::vfs::made_time(&from.join(dir)).unwrap_or(earliest);
             assert_eq!(e.meta.created, want, "{name}");
             if cfg!(any(target_os = "macos", windows)) { assert!(e.meta.created > earliest, "{name}: the folder was made now"); }
         }
@@ -1532,7 +1533,7 @@ mod tests {
         let assets = crate::store::Store::assets_in(&tmp.join("library"));
         let pic = from.join("photo.png");
         image::RgbImage::new(2, 2).save(&pic).unwrap();
-        fdl_core::vfs::set_modified(&pic, THEN).unwrap();
+        delu_doc::vfs::set_modified(&pic, THEN).unwrap();
         let b = crate::editor::image::image_block_from_file_in(&assets, &pic).unwrap();
         let BlockKind::Image { src, .. } = &b.kind else { panic!() };
         let copy = std::path::Path::new(src);
@@ -1559,7 +1560,7 @@ mod tests {
         super::import_tree(&mut store, &t, None, &mut failed);
         assert_eq!(failed, 0);
         let page = store.list().into_iter().find(|e| e.title == "页").unwrap();
-        assert_eq!((page.meta.created, page.meta.modified), (fdl_core::siyuan::time("20240101120000").unwrap(), fdl_core::siyuan::time("20240305081500").unwrap()));
+        assert_eq!((page.meta.created, page.meta.modified), (delu_doc::siyuan::time("20240101120000").unwrap(), delu_doc::siyuan::time("20240305081500").unwrap()));
         let doc = store.load(&page.id).unwrap();
         let texts: Vec<&str> = doc.blocks.iter().map(|b| b.text.text.as_str()).collect();
         assert_eq!(&texts[..2], ["标题", "见 另一篇，#读书。"]);

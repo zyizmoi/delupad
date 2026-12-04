@@ -1,4 +1,4 @@
-//! Persistent storage for the web build. The library lives in memory ([`fdl_core::vfs`]);
+//! Persistent storage for the web build. The library lives in memory ([`delu_doc::vfs`]);
 //! every change to it is journalled there, and this module saves the changes behind the
 //! scenes, debounced and batched:
 //!
@@ -11,7 +11,7 @@
 //! The browser calls are in `persist.js`. A failed save keeps the changes in memory, tells
 //! the user once with a small notice, and is tried again a few seconds later.
 
-use fdl_core::vfs::{self, Change};
+use delu_doc::vfs::{self, Change};
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use std::cell::{Cell, RefCell};
 use std::fmt;

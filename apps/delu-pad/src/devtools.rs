@@ -36,6 +36,7 @@
 //!   A recording is 30 fps through ffmpeg (`FDL_RECORD_FPS` overrides). Frames are rendered offscreen, so
 //!   they have no cursor, traffic lights or rounded corners; the pointer track
 //!   goes to `<file>.cursor` for compositing those in afterwards.
+#![allow(unsafe_code, reason = "the scripting driver for the UI harness: AppKit and CoreGraphics through Objective-C messages (feature devtools, never shipped)")]
 
 mod priority;
 mod board_reload;
@@ -306,7 +307,7 @@ pub fn start(window: &mut Window, cx: &mut App) {
                             w.open_link(&link, window, cx);
                             let ed = w.editor.as_ref()?.read(cx);
                             let id = *ed.core.block_sel_ids().first()?;
-                            fdl_core::block_ref::items(&ed.core.doc).into_iter().find(|it| it.block.id == id).map(|it| fdl_core::block_ref::text_of(it.block))
+                            delu_doc::block_ref::items(&ed.core.doc).into_iter().find(|it| it.block.id == id).map(|it| delu_doc::block_ref::text_of(it.block))
                         })
                     }).ok().flatten();
                     eprintln!("devtools: url selected {picked:?}");
