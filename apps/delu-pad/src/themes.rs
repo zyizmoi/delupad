@@ -1962,6 +1962,11 @@ mod tests {
         assert_eq!(z(19., 16., true), 20.);
         // a theme whose body is no stop still lands on it
         assert_eq!(z(15., 15.5, true), 15.5);
+        // clamped at both ends, and a stored size outside the range cannot step further out
+        assert_eq!(z(DOC_MAX, 16., true), DOC_MAX);
+        assert_eq!(z(DOC_MIN, 16., false), DOC_MIN);
+        assert_eq!(z(40., 16., true), 40.);
+        assert_eq!(z(4., 16., false), 4.);
         assert_eq!(doc_pref_for(16., 16.), "");
         assert_eq!(doc_pref_for(18., 16.), "large");
         assert_eq!(doc_pref_for(22., 16.), "22");

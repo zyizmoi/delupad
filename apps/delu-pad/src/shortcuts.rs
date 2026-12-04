@@ -295,6 +295,26 @@ mod tests {
         assert!(pc_binding(KeyBinding::new("ctrl-backspace", Backspace, Some("Editor"))).is_none());
     }
     #[test]
+    fn zoom_chords_are_ctrl_off_the_mac_and_cmd_on_it() {
+        use crate::zoom::{CHORDS, Step};
+        for s in [Step::In, Step::Out, Step::Reset] {
+            assert!(CHORDS.iter().any(|c| c.1 == s));
+        }
+        let mut names: Vec<_> = CHORDS.iter().map(|c| c.0).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), CHORDS.len());
+        for (keys, _) in CHORDS {
+            assert!(super::parse_key(keys).is_ok(), "{keys}");
+            let b = KeyBinding::new(keys, crate::zoom::ZoomInText, None);
+            let pc = pc_binding(b.clone()).unwrap();
+            let k = pc.keystrokes()[0].modifiers();
+            assert!(k.platform || k.control, "{keys}");
+            // the Mac binding is the chord as written
+            assert!(b.keystrokes()[0].modifiers().platform, "{keys}");
+        }
+    }
+    #[test]
     fn copy_and_inline_code_keep_distinct_pc_shortcuts() {
         use crate::editor::keymap::{Copy, InlineCode};
         let copy = pc_binding(KeyBinding::new("cmd-c", Copy, Some("Editor"))).unwrap();
