@@ -123,14 +123,6 @@ pub(crate) fn reorder<'a>(
         .collect()
 }
 
-/// The three grey window dots the web build draws where native has traffic lights (the page is the window).
-pub(crate) fn web_dots() -> Div {
-    div()
-        .flex()
-        .gap(px(8.))
-        .children((0..3).map(|_| div().size(px(12.)).rounded_full().bg(c(Token::Rule2))))
-}
-
 fn glyph(name: &'static str, color: Hsla) -> Svg {
     icon(name, 16., color)
 }
@@ -388,7 +380,7 @@ impl Workspace {
             .child(text.to_string())
     }
 
-    /// The sidebar's top strip: grey window dots on the web (the page is the window), the toggle at the right.
+    /// The sidebar's top strip: clear of the system's traffic lights on macOS (none on the web), the toggle at the right.
     fn shell_sidebar_head(&self, cx: &mut Context<Self>) -> Div {
         let toggle = crate::ui::header_icon("collapse-sidebar", "panel-left")
             .size(px(28.))
@@ -400,7 +392,6 @@ impl Workspace {
                 )),
             )
             .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(false, cx)));
-        let dots = web_dots();
         div()
             .h(px(crate::app::HEADER_H))
             .flex_none()
@@ -408,10 +399,7 @@ impl Workspace {
             .items_center()
             .pr(px(6.))
             .title_bar()
-            .when(cfg!(target_family = "wasm"), |d| d.pl(px(16.)).child(dots))
-            .when(!cfg!(target_family = "wasm"), |d| {
-                d.pl(px(crate::design::chrome::leading_inset()))
-            })
+            .pl(px(crate::design::chrome::leading_inset()))
             .child(div().flex_1())
             .child(toggle)
     }
@@ -502,6 +490,7 @@ impl Workspace {
         // library switcher
         let slot = "dl-vault";
         let (rec, look) = (self.more_bounds.clone(), self.more_bounds.clone());
+        let was_open = self.create_menu.as_ref().is_some_and(|m| m.2 == slot);
         let vault = div()
             .id("dl-vault")
             .flex_none()
@@ -549,7 +538,8 @@ impl Workspace {
                     return;
                 };
                 let pos = crate::design::hang(b, crate::design::Align::Start, None).0;
-                w.set_create_menu(Some((None, pos, slot.into())), window, cx);
+                // A second press closes it (render-time state: the outside press has shut it by now).
+                w.set_create_menu((!was_open).then(|| (None, pos, slot.into())), window, cx);
             }));
         let vault = div().relative().flex_none().child(vault);
 
@@ -858,6 +848,15 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Esc on the open cadence dropdown shuts it: whether one was open.
+    pub(crate) fn close_cadence_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = std::mem::take(&mut self.shell.cadence_open);
+        if was {
+            cx.notify();
+        }
+        was
+    }
+
     /// The cadence dropdown under the top bar's "After each paragraph".
     pub(crate) fn shell_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::design::{MenuItem, Popover};
@@ -872,7 +871,13 @@ impl Workspace {
         let mut menu = Popover::new("reader-cadence")
             .menu()
             .w(px(220.))
-            .on_mouse_down_out(cx.listener(move |w, _, _, cx| close(w, cx)))
+            .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                // A press on the trigger: its click toggles (Zed's PopoverMenu closes on that press too).
+                if b.contains(&ev.position) {
+                    return;
+                }
+                close(w, cx);
+            }))
             .keyboard(crate::docmenu::on_ws(cx, close));
         for (i, (mode, label)) in [
             (delu_ai::Mode::AfterParagraph, "After each paragraph"),
@@ -1011,6 +1016,8 @@ impl Workspace {
         let record_more = self.more_btn_bounds.clone();
         let record_mode = self.shell.cadence_bounds.clone();
         let doc_open = self.doc_menu;
+        // From render time: an outside press has already shut the menu when the click arrives.
+        let cadence_was_open = self.shell.cadence_open;
         let kbd = |color: Hsla| {
             div()
                 .px(px(5.))
@@ -1151,8 +1158,8 @@ impl Workspace {
                                 .absolute()
                                 .inset_0(),
                         )
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.shell.cadence_open = !w.shell.cadence_open;
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.shell.cadence_open = !cadence_was_open;
                             cx.notify();
                         })),
                 )
