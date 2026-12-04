@@ -20,16 +20,19 @@ actions!(workspace, [ToggleFocus]);
 
 /// ⌘. on macOS, Ulysses' 隐藏界面 and Craft's Focus Mode. Windows takes Ctrl+Shift+Enter:
 /// Ctrl+. is Microsoft Pinyin's 中英文标点 switch, and F11 is already full screen there.
-pub const KEY: &str = if cfg!(target_os = "macos") {
-    "cmd-."
-} else {
-    "ctrl-shift-enter"
-};
+pub fn key() -> &'static str {
+    // the web build in a Mac browser keeps the Mac key too (its keymap is not PC-mapped)
+    if crate::shortcuts::mac() {
+        "cmd-."
+    } else {
+        "ctrl-shift-enter"
+    }
+}
 /// The key as the UI writes it.
 pub fn hint() -> &'static str {
     crate::shortcuts::hint(
         "workspace::ToggleFocus",
-        if cfg!(target_os = "macos") {
+        if crate::shortcuts::mac() {
             "⌘ + ."
         } else {
             "Ctrl + Shift + Enter"
@@ -39,7 +42,7 @@ pub fn hint() -> &'static str {
 
 pub fn bind_keys(cx: &mut App) {
     // Bound as written on each platform (`pc_binding` would read ctrl-shift-enter as Cocoa's).
-    cx.bind_keys([KeyBinding::new(KEY, ToggleFocus, None)]);
+    cx.bind_keys([KeyBinding::new(key(), ToggleFocus, None)]);
 }
 
 /// The menu row's glyph: the four corners of a page filling its frame (Nucleo expand).
@@ -350,7 +353,7 @@ impl Workspace {
                                     crate::design::icon("x", 16., color(Token::Ink2))
                                         .into_any_element()
                                 } else {
-                                    crate::design::Kbd::new(if cfg!(target_os = "macos") {
+                                    crate::design::Kbd::new(if crate::shortcuts::mac() {
                                         "\u{2318}."
                                     } else {
                                         "\u{2303}\u{21e7}\u{21b5}"
@@ -389,7 +392,7 @@ impl Workspace {
                     .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
                     .on_click(cx.listener(|w, _, window, cx| w.leave_focus(window, cx)))
                     .child("Focus")
-                    .child(crate::design::Kbd::new(if cfg!(target_os = "macos") {
+                    .child(crate::design::Kbd::new(if crate::shortcuts::mac() {
                         "\u{2318}."
                     } else {
                         "\u{2303}\u{21e7}\u{21b5}"
