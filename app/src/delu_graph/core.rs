@@ -11,10 +11,10 @@ use std::sync::Arc;
 use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
-    AreaView, CACHE_FORMAT, ConfirmRequest, EdgeId, EdgeType, EmbeddedNote, GraphCache, GraphEngine, GraphError,
-    GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, Path as GraphPath, PathQuery, PetGraphEngine, Point,
-    RelationEvent, Status, StemResolver, Tension, TensionQuery, confirm_relation, content_hash, link_text,
-    take_back_relation,
+    AreaView, CACHE_FORMAT, ConfirmRequest, EdgeId, EdgeType, EmbeddedNote, GraphCache,
+    GraphEngine, GraphError, GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, Path as GraphPath,
+    PathQuery, PetGraphEngine, Point, RelationEvent, Status, StemResolver, Tension, TensionQuery,
+    confirm_relation, content_hash, link_text, take_back_relation,
 };
 use delu_md::FrontmatterEdit;
 use delu_ports::IdGen;
@@ -63,7 +63,9 @@ impl std::fmt::Display for ActionError {
 
 fn frontmatter_failure(e: &GraphError) -> ActionError {
     match e {
-        GraphError::Frontmatter(_) => ActionError("Couldn't add to the frontmatter: the header isn't valid YAML.".into()),
+        GraphError::Frontmatter(_) => {
+            ActionError("Couldn't add to the frontmatter: the header isn't valid YAML.".into())
+        }
         other => ActionError(format!("Couldn't add to the frontmatter: {other}")),
     }
 }
@@ -143,7 +145,12 @@ pub(crate) struct GraphCore {
 impl GraphCore {
     /// A core for the library at `root`. `cache_root` is app data (never synced); `vault_id` names this
     /// library inside it.
-    pub(crate) fn new(root: PathBuf, cache_root: PathBuf, vault_id: &str, ids: Box<dyn IdGen>) -> Self {
+    pub(crate) fn new(
+        root: PathBuf,
+        cache_root: PathBuf,
+        vault_id: &str,
+        ids: Box<dyn IdGen>,
+    ) -> Self {
         Self {
             vault: VfsVault::new(&root),
             cache_vault: VfsVault::new(cache_root),
@@ -190,18 +197,29 @@ impl GraphCore {
 
     /// Reads the decision log and the saved layout. A missing or damaged file is just empty.
     pub(crate) fn load(&self) -> Persisted {
-        let decisions = drive(self.store().decisions()).and_then(Result::ok).unwrap_or_default();
-        let positions = drive(self.cache().read_layout()).and_then(Result::ok).unwrap_or_default();
-        Persisted { decisions, positions }
+        let decisions = drive(self.store().decisions())
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        let positions = drive(self.cache().read_layout())
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        Persisted {
+            decisions,
+            positions,
+        }
     }
 
     /// The vectors the cache holds for `embed_id`, if the cache was made with it.
     fn cached_vectors(&self, embed_id: &str) -> HashMap<NoteKey, EmbeddedNote> {
-        let Some(Some(m)) = drive(self.cache().manifest()).and_then(Result::ok) else { return HashMap::new() };
+        let Some(Some(m)) = drive(self.cache().manifest()).and_then(Result::ok) else {
+            return HashMap::new();
+        };
         if m.model != embed_id || m.format != CACHE_FORMAT {
             return HashMap::new();
         }
-        drive(self.cache().read_vectors(&m)).and_then(Result::ok).unwrap_or_default()
+        drive(self.cache().read_vectors(&m))
+            .and_then(Result::ok)
+            .unwrap_or_default()
     }
 
     /// Writes the vectors to the cache when a build changed them. Cheap when nothing is due.
@@ -209,10 +227,21 @@ impl GraphCore {
         if !self.cache_dirty {
             return;
         }
-        let dim = self.embedded.values().find_map(|e| (!e.vector.is_empty()).then_some(e.vector.len()));
+        let dim = self
+            .embedded
+            .values()
+            .find_map(|e| (!e.vector.is_empty()).then_some(e.vector.len()));
         if let Some(dim) = dim {
-            let m = Manifest { format: CACHE_FORMAT, model: embed_id.to_owned(), dim: u32::try_from(dim).unwrap_or(0) };
-            let notes: Vec<EmbeddedNote> = self.keys.iter().filter_map(|k| self.embedded.get(k).cloned()).collect();
+            let m = Manifest {
+                format: CACHE_FORMAT,
+                model: embed_id.to_owned(),
+                dim: u32::try_from(dim).unwrap_or(0),
+            };
+            let notes: Vec<EmbeddedNote> = self
+                .keys
+                .iter()
+                .filter_map(|k| self.embedded.get(k).cloned())
+                .collect();
             if drive(self.cache().write_vectors(&m, &notes)).is_some_and(|r| r.is_ok()) {
                 self.cache_dirty = false;
             }
@@ -223,7 +252,9 @@ impl GraphCore {
 
     /// A small state file in this library's cache folder (the relation-check results, the usage ledger).
     pub(crate) fn read_state(&self, name: &str) -> String {
-        let Ok(p) = delu_ports::VaultPath::new(format!("graph/{}/{name}", self.vault_id)) else { return String::new() };
+        let Ok(p) = delu_ports::VaultPath::new(format!("graph/{}/{name}", self.vault_id)) else {
+            return String::new();
+        };
         drive(delu_ports::Vault::read(&self.cache_vault, &p))
             .and_then(Result::ok)
             .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -233,7 +264,11 @@ impl GraphCore {
     /// Writes a small state file; a failure is not worth more than the next try.
     pub(crate) fn write_state(&self, name: &str, text: &str) {
         if let Ok(p) = delu_ports::VaultPath::new(format!("graph/{}/{name}", self.vault_id)) {
-            let _ = drive(delu_ports::Vault::write(&self.cache_vault, &p, text.as_bytes()));
+            let _ = drive(delu_ports::Vault::write(
+                &self.cache_vault,
+                &p,
+                text.as_bytes(),
+            ));
         }
     }
 
@@ -269,7 +304,9 @@ impl GraphCore {
         {
             self.embedded = self.cached_vectors(id);
         }
-        let decisions = drive(self.store().decisions()).and_then(Result::ok).unwrap_or_default();
+        let decisions = drive(self.store().decisions())
+            .and_then(Result::ok)
+            .unwrap_or_default();
         BuildSpec {
             root: self.root.clone(),
             paths: list_notes(&self.root),
@@ -289,7 +326,11 @@ impl GraphCore {
     pub(crate) fn install(&mut self, built: Built) {
         self.resolver = StemResolver::new(built.keys.iter());
         self.keys = built.keys;
-        self.embedded = built.embedded.into_iter().map(|e| (e.key.clone(), e)).collect();
+        self.embedded = built
+            .embedded
+            .into_iter()
+            .map(|e| (e.key.clone(), e))
+            .collect();
         self.cache_dirty |= built.vectors_changed;
         self.engine = Some(built.engine);
     }
@@ -304,7 +345,9 @@ impl GraphCore {
     /// True if any of these files is new, gone or different from what the graph was built from.
     /// A save that changed nothing costs a hash and no build ("only files whose hash changed").
     pub(crate) fn needs_update(&self, changed: &[String], removed: &[String]) -> bool {
-        let Some(engine) = &self.engine else { return true };
+        let Some(engine) = &self.engine else {
+            return true;
+        };
         let known: HashSet<&NoteKey> = self.keys.iter().collect();
         let md = |p: &str| p.to_lowercase().ends_with(".md");
         for p in removed.iter().filter(|p| md(p)) {
@@ -314,7 +357,13 @@ impl GraphCore {
         }
         for p in changed.iter().filter(|p| md(p)) {
             let Ok(key) = NoteKey::new(p) else { continue };
-            let Some(node) = engine.data().note_id(&key).and_then(|n| engine.data().note(n)) else { return true };
+            let Some(node) = engine
+                .data()
+                .note_id(&key)
+                .and_then(|n| engine.data().note(n))
+            else {
+                return true;
+            };
             let hash = read_note(&self.root, p).map(|t| content_hash(&t));
             if hash != Some(node.content_hash) {
                 return true;
@@ -333,7 +382,9 @@ impl GraphCore {
 
     /// Connections of a note, grouped by relation in display order.
     pub(crate) fn connections(&self, path: &str) -> Vec<(EdgeType, Vec<Hop>)> {
-        let (Some(key), Some(engine)) = (self.key(path), self.engine()) else { return Vec::new() };
+        let (Some(key), Some(engine)) = (self.key(path), self.engine()) else {
+            return Vec::new();
+        };
         let mut q = NeighbourQuery::new(key);
         q.limit = 500;
         let hops = engine.neighbours(&q).unwrap_or_default();
@@ -348,7 +399,9 @@ impl GraphCore {
 
     /// Neighbours up to `depth` steps out.
     pub(crate) fn neighbours(&self, path: &str, depth: u8) -> Vec<Hop> {
-        let (Some(key), Some(engine)) = (self.key(path), self.engine()) else { return Vec::new() };
+        let (Some(key), Some(engine)) = (self.key(path), self.engine()) else {
+            return Vec::new();
+        };
         let mut q = NeighbourQuery::new(key);
         q.depth = depth.clamp(1, 3);
         q.limit = 500;
@@ -357,12 +410,20 @@ impl GraphCore {
 
     /// Tensions of a note, or of the library.
     pub(crate) fn tensions(&self, path: Option<&str>) -> Vec<Tension> {
-        let Some(engine) = self.engine() else { return Vec::new() };
+        let Some(engine) = self.engine() else {
+            return Vec::new();
+        };
         let note = path.and_then(|p| self.key(p));
         if path.is_some() && note.is_none() {
             return Vec::new();
         }
-        engine.tensions(&TensionQuery { note, include_dismissed: false, limit: 200 }).unwrap_or_default()
+        engine
+            .tensions(&TensionQuery {
+                note,
+                include_dismissed: false,
+                limit: 200,
+            })
+            .unwrap_or_default()
     }
 
     /// The cheapest chain of connections between two notes.
@@ -378,7 +439,9 @@ impl GraphCore {
 
     /// Proposed relations as cards, newest first; for one note when `path` is given.
     pub(crate) fn proposals(&self, path: Option<&str>) -> Vec<ProposalCard> {
-        let Some(engine) = &self.engine else { return Vec::new() };
+        let Some(engine) = &self.engine else {
+            return Vec::new();
+        };
         let only = path.and_then(|p| self.key(p));
         let mut cards: Vec<ProposalCard> = engine
             .data()
@@ -400,7 +463,13 @@ impl GraphCore {
             delu_graph::Endpoint::Note { title, .. } => title.clone(),
             _ => String::new(),
         };
-        let quote_of = |k: &NoteKey| v.quotes.iter().find(|q| &q.note == k).map(|q| q.exact.clone()).unwrap_or_default();
+        let quote_of = |k: &NoteKey| {
+            v.quotes
+                .iter()
+                .find(|q| &q.note == k)
+                .map(|q| q.exact.clone())
+                .unwrap_or_default()
+        };
         // Directed: the left note gets the key. Undirected: the one edited last would; the edge's first note stands in
         // until the UI says which note it confirms from.
         let target = link_text(&right, &self.resolver);
@@ -423,7 +492,9 @@ impl GraphCore {
 
     /// The text of a few notes, read now. The graph keeps none.
     pub(crate) fn texts(&self, keys: &[&NoteKey]) -> HashMap<NoteKey, String> {
-        keys.iter().filter_map(|k| read_note(&self.root, k.as_str()).map(|t| ((*k).clone(), t))).collect()
+        keys.iter()
+            .filter_map(|k| read_note(&self.root, k.as_str()).map(|t| ((*k).clone(), t)))
+            .collect()
     }
 
     // ---- actions: the person's, and the reader's proposals
@@ -432,7 +503,12 @@ impl GraphCore {
         let h = |k: &NoteKey| {
             self.engine
                 .as_ref()
-                .and_then(|e| e.data().note_id(k).and_then(|n| e.data().note(n)).map(|n| n.content_hash))
+                .and_then(|e| {
+                    e.data()
+                        .note_id(k)
+                        .and_then(|n| e.data().note(n))
+                        .map(|n| n.content_hash)
+                })
                 .unwrap_or(0)
         };
         (h(a), h(b))
@@ -441,20 +517,51 @@ impl GraphCore {
     /// Confirm: writes the key to one note's frontmatter, as the person's action, logs it, and keeps
     /// what undo needs. `from_note` is the note confirmed from (it gets the key for undirected relations).
     /// Nothing is logged unless the write succeeded.
-    pub(crate) fn confirm(&mut self, edge: &EdgeId, from_note: Option<&str>, now: i64) -> Result<Confirmation, ActionError> {
-        let engine = self.engine.as_ref().ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
-        let v = engine.edge(edge).ok_or_else(|| ActionError("That relation is gone.".into()))?;
+    pub(crate) fn confirm(
+        &mut self,
+        edge: &EdgeId,
+        from_note: Option<&str>,
+        now: i64,
+    ) -> Result<Confirmation, ActionError> {
+        let engine = self
+            .engine
+            .as_ref()
+            .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
+        let v = engine
+            .edge(edge)
+            .ok_or_else(|| ActionError("That relation is gone.".into()))?;
         if !v.ty.is_confirmable() || v.status != Status::Proposed {
-            return Err(ActionError("Only a proposed relation can be confirmed.".into()));
+            return Err(ActionError(
+                "Only a proposed relation can be confirmed.".into(),
+            ));
         }
         let (Some(a), Some(b)) = (v.from.note().cloned(), v.to.note().cloned()) else {
-            return Err(ActionError("That relation is not between two notes.".into()));
+            return Err(ActionError(
+                "That relation is not between two notes.".into(),
+            ));
         };
-        let from = from_note.and_then(|f| NoteKey::new(f).ok()).unwrap_or_else(|| a.clone());
-        let req = ConfirmRequest { edge: edge.clone(), ty: v.ty, a, b, from_note: from, eid: self.ids.new_id(), now };
-        let done = drive(confirm_relation(&self.vault, &self.store(), &self.resolver, &req))
-            .ok_or_else(|| ActionError("Couldn't add to the frontmatter: the file did not answer.".into()))?
-            .map_err(|e| frontmatter_failure(&e))?;
+        let from = from_note
+            .and_then(|f| NoteKey::new(f).ok())
+            .unwrap_or_else(|| a.clone());
+        let req = ConfirmRequest {
+            edge: edge.clone(),
+            ty: v.ty,
+            a,
+            b,
+            from_note: from,
+            eid: self.ids.new_id(),
+            now,
+        };
+        let done = drive(confirm_relation(
+            &self.vault,
+            &self.store(),
+            &self.resolver,
+            &req,
+        ))
+        .ok_or_else(|| {
+            ActionError("Couldn't add to the frontmatter: the file did not answer.".into())
+        })?
+        .map_err(|e| frontmatter_failure(&e))?;
         let RelationEvent::Confirmed { wrote, .. } = &done.event else {
             return Err(ActionError("Couldn't add to the frontmatter.".into()));
         };
@@ -468,16 +575,26 @@ impl GraphCore {
         if let Some(e) = self.engine.as_mut() {
             e.apply_event(done.event.clone());
         }
-        self.undo = Some(Undo { event: done.event, edit: done.edit });
+        self.undo = Some(Undo {
+            event: done.event,
+            edit: done.edit,
+        });
         Ok(out)
     }
 
     /// "Not related": writes nothing to any note. The pair is not proposed again unless a passage changes.
     pub(crate) fn dismiss(&mut self, edge: &EdgeId, now: i64) -> Result<(), ActionError> {
-        let engine = self.engine.as_ref().ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
-        let v = engine.edge(edge).ok_or_else(|| ActionError("That relation is gone.".into()))?;
+        let engine = self
+            .engine
+            .as_ref()
+            .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
+        let v = engine
+            .edge(edge)
+            .ok_or_else(|| ActionError("That relation is gone.".into()))?;
         let (Some(a), Some(b)) = (v.from.note().cloned(), v.to.note().cloned()) else {
-            return Err(ActionError("That relation is not between two notes.".into()));
+            return Err(ActionError(
+                "That relation is not between two notes.".into(),
+            ));
         };
         let (ha, hb) = self.hashes_of(&a, &b);
         let ev = RelationEvent::Dismissed {
@@ -496,12 +613,20 @@ impl GraphCore {
     /// Takes a confirmation back: the toast's Undo and Cmd+Z (`undo`: the relation is proposed again) or
     /// "Remove relation" (it is removed and not proposed again). The note goes back byte for byte when
     /// nothing else changed it.
-    pub(crate) fn take_back(&mut self, edge: &EdgeId, undo: bool, now: i64) -> Result<NoteKey, ActionError> {
+    pub(crate) fn take_back(
+        &mut self,
+        edge: &EdgeId,
+        undo: bool,
+        now: i64,
+    ) -> Result<NoteKey, ActionError> {
         let held = self.undo.take().filter(|u| u.event.edge() == edge);
         let (event, edit) = match held {
             Some(u) => (u.event, u.edit),
             None => {
-                let e = self.engine.as_ref().ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
+                let e = self
+                    .engine
+                    .as_ref()
+                    .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
                 let found = e
                     .decisions()
                     .events()
@@ -517,9 +642,17 @@ impl GraphCore {
             RelationEvent::Confirmed { wrote, .. } => wrote.note.clone(),
             _ => return Err(ActionError("That relation was not confirmed here.".into())),
         };
-        let removed = drive(take_back_relation(&self.vault, &self.store(), &event, edit.as_ref(), undo, &self.ids.new_id(), now))
-            .ok_or_else(|| ActionError("Couldn't take it back: the file did not answer.".into()))?
-            .map_err(|e| ActionError(format!("Couldn't take it back: {e}")))?;
+        let removed = drive(take_back_relation(
+            &self.vault,
+            &self.store(),
+            &event,
+            edit.as_ref(),
+            undo,
+            &self.ids.new_id(),
+            now,
+        ))
+        .ok_or_else(|| ActionError("Couldn't take it back: the file did not answer.".into()))?
+        .map_err(|e| ActionError(format!("Couldn't take it back: {e}")))?;
         if let Some(e) = self.engine.as_mut() {
             e.apply_event(removed);
         }
@@ -592,7 +725,8 @@ pub(crate) mod tests {
     }
 
     pub(crate) const ESSAY: &str = "---\nstatus: draft\n---\n# Essay\n\nParking mandates are a hidden tax on every renter in the city.\n";
-    pub(crate) const LOTS: &str = "# Lots\n\nMinimum lot sizes are the same trick, a rule that makes housing cost more.\n";
+    pub(crate) const LOTS: &str =
+        "# Lots\n\nMinimum lot sizes are the same trick, a rule that makes housing cost more.\n";
 
     /// A library of two notes and a core built over it.
     pub(crate) fn library() -> (PathBuf, GraphCore) {
@@ -605,24 +739,42 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn build(core: &mut GraphCore, embedder: Option<Arc<dyn Embedder>>) {
-        let spec = core.spec(&GraphPrefs::default(), embedder.map(|e| (e, "test")), (Vec::new(), HashMap::new()), 10);
+        let spec = core.spec(
+            &GraphPrefs::default(),
+            embedder.map(|e| (e, "test")),
+            (Vec::new(), HashMap::new()),
+            10,
+        );
         core.install(BuildJob::new(spec).run());
     }
 
     /// A proposal the way `check_relation` makes it.
     pub(crate) fn propose(core: &mut GraphCore, ty: EdgeType) -> EdgeId {
-        let (a, b) = (NoteKey::new("Essay.md").unwrap(), NoteKey::new("Lots.md").unwrap());
+        let (a, b) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Lots.md").unwrap(),
+        );
         let texts = core.texts(&[&a, &b]);
         let raw = delu_graph::RawRelation {
             relation: ty.as_str().into(),
             from: Some("a".into()),
             quote_a: "Parking mandates are a hidden tax".into(),
             quote_b: "Minimum lot sizes are the same trick".into(),
-            reason: "Both call a rule a hidden tax. Is this essay the evidence that note leans on?".into(),
+            reason: "Both call a rule a hidden tax. Is this essay the evidence that note leans on?"
+                .into(),
             confidence: "high".into(),
         };
         let id = core.new_id();
-        match delu_graph::check_relation(core.engine().unwrap(), &texts, &a, &b, &raw, "mock", &id, 20) {
+        match delu_graph::check_relation(
+            core.engine().unwrap(),
+            &texts,
+            &a,
+            &b,
+            &raw,
+            "mock",
+            &id,
+            20,
+        ) {
             delu_graph::CheckOutcome::Proposed(ev) => {
                 let edge = ev.edge().clone();
                 core.record(*ev).unwrap();
@@ -638,17 +790,31 @@ pub(crate) mod tests {
         let edge = propose(&mut core, EdgeType::Supports);
         assert_eq!(core.proposals(None).len(), 1);
         let card = &core.proposals(None)[0];
-        assert!(card.reason.chars().count() <= 140 && !card.left_quote.is_empty() && !card.right_quote.is_empty());
+        assert!(
+            card.reason.chars().count() <= 140
+                && !card.left_quote.is_empty()
+                && !card.right_quote.is_empty()
+        );
         let done = core.confirm(&edge, None, 30).unwrap();
         assert!(done.wrote && done.key == "supports" && done.target == "Lots");
         let after = std::fs::read_to_string(dir.join("Essay.md")).unwrap();
-        assert_eq!(after, "---\nstatus: draft\nsupports:\n  - \"[[Lots]]\"\n---\n# Essay\n\nParking mandates are a hidden tax on every renter in the city.\n");
-        assert_eq!(std::fs::read_to_string(dir.join("Lots.md")).unwrap(), LOTS, "the other note is untouched");
+        assert_eq!(
+            after,
+            "---\nstatus: draft\nsupports:\n  - \"[[Lots]]\"\n---\n# Essay\n\nParking mandates are a hidden tax on every renter in the city.\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Lots.md")).unwrap(),
+            LOTS,
+            "the other note is untouched"
+        );
         assert!(core.proposals(None).is_empty(), "it left the queue");
         assert_eq!(core.last_confirmed(), Some(edge.clone()));
         // Undo: the file is byte-identical, and the relation is proposed again.
         core.take_back(&edge, true, 40).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("Essay.md")).unwrap(), ESSAY);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Essay.md")).unwrap(),
+            ESSAY
+        );
         assert_eq!(core.proposals(None).len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -661,8 +827,14 @@ pub(crate) mod tests {
         // The undo token is gone (a later session): "Remove relation" works from the log alone.
         core.undo = None;
         core.take_back(&edge, false, 50).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("Essay.md")).unwrap(), ESSAY);
-        assert!(core.proposals(None).is_empty(), "removed, not proposed again");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Essay.md")).unwrap(),
+            ESSAY
+        );
+        assert!(
+            core.proposals(None).is_empty(),
+            "removed, not proposed again"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -672,9 +844,16 @@ pub(crate) mod tests {
         let edge = propose(&mut core, EdgeType::Supports);
         std::fs::remove_file(dir.join("Essay.md")).unwrap();
         let err = core.confirm(&edge, None, 30).unwrap_err();
-        assert!(err.0.starts_with("Couldn't add to the frontmatter"), "{err}");
+        assert!(
+            err.0.starts_with("Couldn't add to the frontmatter"),
+            "{err}"
+        );
         assert!(!dir.join("Essay.md").exists());
-        assert!(!std::fs::read_to_string(dir.join(".delu/graph/relations.jsonl")).unwrap().contains("confirmed"));
+        assert!(
+            !std::fs::read_to_string(dir.join(".delu/graph/relations.jsonl"))
+                .unwrap()
+                .contains("confirmed")
+        );
         assert_eq!(core.proposals(None).len(), 1, "it stays proposed");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -685,7 +864,10 @@ pub(crate) mod tests {
         let edge = propose(&mut core, EdgeType::PullsAgainst);
         core.dismiss(&edge, 30).unwrap();
         assert!(core.proposals(None).is_empty());
-        assert_eq!(std::fs::read_to_string(dir.join("Essay.md")).unwrap(), ESSAY);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Essay.md")).unwrap(),
+            ESSAY
+        );
         // A rebuild with the notes as they were keeps it dismissed ...
         build(&mut core, None);
         let e = core.petgraph().unwrap().edge(&edge).unwrap();
@@ -693,7 +875,12 @@ pub(crate) mod tests {
         // ... and a changed passage lets the pair be a candidate again.
         std::fs::write(dir.join("Lots.md"), format!("{LOTS}\nA new thought.\n")).unwrap();
         build(&mut core, None);
-        assert!(core.petgraph().unwrap().edge(&edge).is_none_or(|e| e.status != Status::Dismissed));
+        assert!(
+            core.petgraph()
+                .unwrap()
+                .edge(&edge)
+                .is_none_or(|e| e.status != Status::Dismissed)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -702,7 +889,11 @@ pub(crate) mod tests {
         let (dir, mut core) = library();
         propose(&mut core, EdgeType::Supports);
         assert_eq!(core.proposals(None).len(), 1);
-        std::fs::write(dir.join("Lots.md"), "# Lots\n\nSomething else entirely now.\n").unwrap();
+        std::fs::write(
+            dir.join("Lots.md"),
+            "# Lots\n\nSomething else entirely now.\n",
+        )
+        .unwrap();
         build(&mut core, None);
         assert!(core.proposals(None).is_empty(), "withdrawn silently");
         let _ = std::fs::remove_dir_all(dir);
@@ -723,16 +914,36 @@ pub(crate) mod tests {
         // Vectors and layout come back from the cache, and a different model id misses it.
         let emb: Arc<dyn Embedder> = Arc::new(delu_embed::HashingEmbedder::new(32));
         let mut first = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
-        let spec = first.spec(&GraphPrefs::default(), Some((emb.clone(), "hash32")), (Vec::new(), HashMap::new()), 1);
+        let spec = first.spec(
+            &GraphPrefs::default(),
+            Some((emb.clone(), "hash32")),
+            (Vec::new(), HashMap::new()),
+            1,
+        );
         first.install(BuildJob::new(spec).run());
         first.flush_cache("hash32");
         first.save_layout(&[(NoteKey::new("Essay.md").unwrap(), [1.5, -2.0])]);
         let mut second = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
-        assert_eq!(second.load().positions.get(&NoteKey::new("Essay.md").unwrap()), Some(&[1.5, -2.0]));
+        assert_eq!(
+            second
+                .load()
+                .positions
+                .get(&NoteKey::new("Essay.md").unwrap()),
+            Some(&[1.5, -2.0])
+        );
         assert_eq!(second.cached_vectors("hash32").len(), 2);
         assert!(second.cached_vectors("other-model").is_empty());
-        let spec = second.spec(&GraphPrefs::default(), Some((emb, "hash32")), (Vec::new(), HashMap::new()), 2);
-        assert_eq!(spec.previous.len(), 2, "the second session starts from the cached vectors");
+        let spec = second.spec(
+            &GraphPrefs::default(),
+            Some((emb, "hash32")),
+            (Vec::new(), HashMap::new()),
+            2,
+        );
+        assert_eq!(
+            spec.previous.len(),
+            2,
+            "the second session starts from the cached vectors"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -751,13 +962,27 @@ pub(crate) mod tests {
         }
         let dir = temp("incr");
         for i in 0..6 {
-            std::fs::write(dir.join(format!("N{i}.md")), format!("# N{i}\n\nNote number {i} says something about parking and housing costs.\n")).unwrap();
+            std::fs::write(
+                dir.join(format!("N{i}.md")),
+                format!(
+                    "# N{i}\n\nNote number {i} says something about parking and housing costs.\n"
+                ),
+            )
+            .unwrap();
         }
-        let counting = Arc::new(Counting(delu_embed::HashingEmbedder::new(32), AtomicUsize::new(0)));
+        let counting = Arc::new(Counting(
+            delu_embed::HashingEmbedder::new(32),
+            AtomicUsize::new(0),
+        ));
         let emb: Arc<dyn Embedder> = counting.clone();
         let mut core = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
         let go = |core: &mut GraphCore| {
-            let spec = core.spec(&GraphPrefs::default(), Some((emb.clone(), "t")), (Vec::new(), HashMap::new()), 1);
+            let spec = core.spec(
+                &GraphPrefs::default(),
+                Some((emb.clone(), "t")),
+                (Vec::new(), HashMap::new()),
+                1,
+            );
             core.install(BuildJob::new(spec).run());
         };
         go(&mut core);
@@ -766,18 +991,142 @@ pub(crate) mod tests {
         // Nothing changed: nothing to do.
         assert!(!core.needs_update(&["N2.md".into()], &[]));
         // An edit adds a link.
-        std::fs::write(dir.join("N2.md"), "# N2\n\nNote number 2 says something about parking and housing costs. See [[N3]].\n").unwrap();
+        std::fs::write(
+            dir.join("N2.md"),
+            "# N2\n\nNote number 2 says something about parking and housing costs. See [[N3]].\n",
+        )
+        .unwrap();
         assert!(core.needs_update(&["N2.md".into()], &[]));
         go(&mut core);
         let extra = counting.1.load(Ordering::Relaxed) - first;
-        assert!((1..=2).contains(&extra), "one note was embedded again, not six: {extra}");
+        assert!(
+            (1..=2).contains(&extra),
+            "one note was embedded again, not six: {extra}"
+        );
         let links = core.connections("N2.md");
-        assert!(links.iter().any(|(t, h)| *t == EdgeType::LinksTo && h.iter().any(|h| h.edge.to.note().is_some_and(|k| k.as_str() == "N3.md"))));
+        assert!(links.iter().any(|(t, h)| {
+            *t == EdgeType::LinksTo
+                && h.iter()
+                    .any(|h| h.edge.to.note().is_some_and(|k| k.as_str() == "N3.md"))
+        }));
         // A new file and a removed one count as changes too.
         std::fs::write(dir.join("New.md"), "# New\n").unwrap();
         assert!(core.needs_update(&["New.md".into()], &[]));
         assert!(core.needs_update(&[], &["N1.md".into()]));
         assert!(!core.needs_update(&[], &["never-existed.md".into()]));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn rss_kb() -> u64 {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0)
+    }
+
+    fn cpu_s() -> f64 {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "time=", "-p", &std::process::id().to_string()])
+            .output()
+            .unwrap();
+        let t = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        let (m, s) = t.split_once(':').unwrap_or(("0", "0"));
+        m.parse::<f64>().unwrap_or(0.0) * 60.0 + s.parse::<f64>().unwrap_or(0.0)
+    }
+
+    /// Budget check for CONSTITUTION articles 1 and 2 on a 2,000-note library. Run with:
+    /// `cargo test --release --bin quiet_md delu_bench_2k -- --ignored --nocapture`
+    #[test]
+    #[ignore = "benchmark: run by hand"]
+    fn delu_bench_2k_notes_idle_budget() {
+        let dir = temp("bench2k");
+        let topics = [
+            "parking", "housing", "transit", "zoning", "taxes", "schools", "energy", "water",
+            "health", "bikes",
+        ];
+        let words = [
+            "rule", "city", "cost", "people", "market", "policy", "study", "claim", "evidence",
+            "build", "street", "plan", "price", "local", "change", "limit",
+        ];
+        for i in 0..2000_usize {
+            let t = topics[i % topics.len()];
+            let mut body = format!("# Note {i} on {t}\n\n");
+            for p in 0..4 {
+                let mut s = String::new();
+                for w in 0..24 {
+                    s.push_str(words[(i * 7 + p * 5 + w * 3) % words.len()]);
+                    s.push(' ');
+                    if w % 8 == 0 {
+                        s.push_str(t);
+                        s.push(' ');
+                    }
+                }
+                body.push_str(&format!("{s}\n\n"));
+            }
+            if i % 5 == 0 {
+                body.push_str(&format!("See [[Note {}]]. #{t}\n", (i + 1) % 2000));
+            }
+            std::fs::write(dir.join(format!("Note {i}.md")), body).unwrap();
+        }
+        let before = rss_kb();
+        let emb: Arc<dyn Embedder> = Arc::new(delu_embed::HashingEmbedder::new(256));
+        let mut core = GraphCore::new(dir.clone(), dir.join(".cache"), "bench", Seq::boxed());
+        let t0 = std::time::Instant::now();
+        let spec = core.spec(
+            &GraphPrefs::default(),
+            Some((emb.clone(), "bench")),
+            (Vec::new(), HashMap::new()),
+            1,
+        );
+        core.install(BuildJob::new(spec).run());
+        let full_ms = t0.elapsed().as_millis();
+        core.flush_cache("bench");
+        let after_build = rss_kb();
+        let stats = core.engine().unwrap().stats();
+        // An edit: the hash check, then a build that re-embeds one note.
+        let t1 = std::time::Instant::now();
+        assert!(!core.needs_update(&["Note 3.md".into()], &[]));
+        let noop_us = t1.elapsed().as_micros();
+        std::fs::write(
+            dir.join("Note 3.md"),
+            "# Note 3\n\nChanged the claim about parking cost and rules.\n",
+        )
+        .unwrap();
+        let t2 = std::time::Instant::now();
+        assert!(core.needs_update(&["Note 3.md".into()], &[]));
+        let spec = core.spec(
+            &GraphPrefs::default(),
+            Some((emb, "bench")),
+            (Vec::new(), HashMap::new()),
+            2,
+        );
+        core.install(BuildJob::new(spec).run());
+        let edit_ms = t2.elapsed().as_millis();
+        // Idle: no task exists in the core; nothing may use the CPU.
+        let (c0, t3) = (cpu_s(), std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let idle_cpu = cpu_s() - c0;
+        let held = rss_kb();
+        eprintln!(
+            "BENCH 2k notes: {} notes, {} areas | full build {full_ms} ms | save with no change {noop_us} us | one edit {edit_ms} ms | rss before {} MB, after build {} MB, idle {} MB (vectors {} KB) | idle cpu over {:?}: {idle_cpu:.2} s",
+            stats.notes,
+            stats.areas,
+            before / 1024,
+            after_build / 1024,
+            held / 1024,
+            core.vector_bytes() / 1024,
+            t3.elapsed()
+        );
+        assert!(idle_cpu < 0.05, "idle CPU {idle_cpu}");
+        assert!(
+            (held - before) / 1024 < 150,
+            "idle memory grew by {} MB",
+            (held - before) / 1024
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }
