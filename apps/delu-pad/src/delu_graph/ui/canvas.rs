@@ -167,6 +167,11 @@ impl GraphCanvas {
         cx.notify();
     }
 
+    /// Forgets a drag in progress (the camera was set from outside, e.g. by Back).
+    pub(crate) fn cancel_drag(&mut self) {
+        self.drag = None;
+    }
+
     pub(crate) fn pointer_down(&mut self, at: [f32; 2]) {
         if let Some(cam) = self.cells.cam.get() {
             self.drag = Some((at, cam, false));
