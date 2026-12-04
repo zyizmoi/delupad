@@ -136,13 +136,11 @@ impl Workspace {
         if !theme::TRAFFIC_LIGHTS {
             return head.pl(px(theme::TRAFFIC_LIGHTS_W + 4.)).pr(px(SB_X + 4.))
                 .child(div().flex_none().flex().items_center().gap(px(crate::app::HEADER_ACTIONS_GAP)).child(toggle).child(first))
-                .children(crate::settings::update_pill(cx).map(|p| div().ml(px(8.)).flex().child(p)))
                 .child(div().flex_1());
         }
         head.pl(px(theme::TRAFFIC_LIGHTS_W))
             .pr(px(SB_X + 4.))
             .child(div().flex_1())
-            .children(crate::settings::update_pill(cx))
             .child(div().flex_none().flex().items_center().gap(px(crate::app::HEADER_ACTIONS_GAP))
                 .child(first)
                 .child(toggle))

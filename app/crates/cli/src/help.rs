@@ -66,12 +66,12 @@ own, paths starting in it), --json (or --format json): output and errors as
 JSON. Exit codes: 0 done; 2 usage, bad_args; 3 not_found, ambiguous, stale_ref;
 4 stale_rev, conflict; 1 the rest (io, confirm, exists, bad_kind…).
 
-quiet ships inside Quiet (https://quiet.md). On macOS, Settings › 连接
+quiet ships inside Delu Pad. On macOS, Settings › 连接
 Agent › 安装命令行工具 links it into ~/.local/bin (or link
-/Applications/Quiet.app/Contents/MacOS/quiet there yourself); Homebrew's
+/Applications/Delu Pad.app/Contents/MacOS/quiet there yourself); Homebrew's
 cask and the Windows installer put it on the PATH; on Linux it is bin/quiet
 in the .tar.gz, and the AppImage runs it when called as quiet. The agent
-skill: npx skills add s1dashu/quiet-md.";
+skill ships in the source tree (app/skills/quiet-md).";
 
 /// (names, usage and notes).
 const COMMANDS: &[(&[&str], &str)] = &[
@@ -435,7 +435,7 @@ Shows the document in Quiet, scrolled to the block REF names and with that
 block selected (REF as `quiet read` takes it: #3~k7f2, #2.1 or a heading's
 text), a folder's page (a top-level folder's name opens its own), or the
 trash (after `quiet rm`, say). `quiet new … --open` opens what it made. Quiet
-is launched if it isn't running. It goes through a quietmd:// link, which only
+is launched if it isn't running. It goes through a delu:// link, which only
 navigates: it prints the link; --dry-run prints it without opening it. The
 link goes to the installed Quiet (a development preview does not take them). With
 --library DIR, that folder must be open in Quiet (`quiet folders add`).
@@ -459,8 +459,7 @@ list (`ls --json` says `pinned`). The file itself is not touched.
 quiet guide import [--in FOLDER] [--lang zh|en]
 
 The full guide for agents: addressing, every command, the script API,
-examples. It matches this quiet; the agent skill (npx skills add
-s1dashu/quiet-md) carries the same guide as its reference.
+examples. It matches this quiet; the agent skill (app/skills/quiet-md) carries the same guide as its reference.
 
 `guide import` is Settings › About › Import the latest guide (设置 › 关于 ›
 导入最新的开始指南): the Getting started guide (开始指南) that comes with this

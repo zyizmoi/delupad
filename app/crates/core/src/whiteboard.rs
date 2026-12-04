@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 /// A new block's height in the page, px.
 pub const DEFAULT_HEIGHT: f32 = 360.;
 /// What `.excalidraw` files we write say made them (`source`).
-pub const FILE_SOURCE: &str = "https://quiet.md";
+pub const FILE_SOURCE: &str = "delu-pad";
 
 /// One scene. Documents keep only `elements` and `files`; a `.excalidraw`
 /// file also keeps `app` (canvas color, grid). `height` is the block's

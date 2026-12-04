@@ -55,7 +55,7 @@ try {
     }
     & $Iscc @compilerArgs packaging/windows/quiet-md.iss
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
-    $name = "quiet-md-$version-windows-x64-setup.exe"
+    $name = "delu-pad-$version-windows-x64-setup.exe"
     $installer = Join-Path $stage $name
     if ($signed) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $signScript -VerifyOnly -FilePath $installer -CertificateThumbprint $CertificateThumbprint -TimestampUrl $TimestampUrl -SignTool $SignTool
@@ -65,6 +65,6 @@ try {
     [System.IO.File]::WriteAllText("$installer.sha256", "$hash  $name`n", [System.Text.Encoding]::ASCII)
     Copy-Item $installer, "$installer.sha256" $output -Force
     # Debug symbols for the logged panic addresses; kept, not published.
-    Copy-Item target/dist/quiet_md.pdb (Join-Path $output "quiet-md-$version-windows-x64.pdb") -Force
+    Copy-Item target/dist/quiet_md.pdb (Join-Path $output "delu-pad-$version-windows-x64.pdb") -Force
     Write-Output "$mode installer: $(Join-Path $output $name)"
 } finally { Pop-Location }
