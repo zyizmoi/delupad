@@ -17,7 +17,7 @@ impl Workspace {
     /// The sync and search sections of Settings, in their web state.
     pub(crate) fn sync_groups(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
         let row = |title: &'static str, text: &'static str| {
-            div().w_full().child(crate::design::Item::new(title).description(Some(text.into())).child(
+            div().w_full().child(crate::design::Item::new(title).description(Some(gpui::SharedString::from(text))).child(
                 div().text_size(px(12.5)).text_color(color(Token::Ink3)).child("Not available in the browser"),
             ))
         };

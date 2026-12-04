@@ -557,6 +557,7 @@ pub struct Workspace {
     /// The second reader (src/delu_reader/).
     pub(crate) reader: crate::delu_reader::DeluReader,
     /// Built-in git sync, the folder watcher and earlier-note search (src/delu_sync/).
+    #[cfg_attr(target_family = "wasm", allow(dead_code))] // reason: sync is not available in the browser
     pub(crate) sync: crate::delu_sync::SyncState,
     /// Opened while the first listing runs: the start document opens once it is done.
     start_later: bool,
