@@ -172,3 +172,7 @@ Matrix: phones 320x568, 360x740, 375x667, 390x844, 414x896, 430x932; tablets 600
 | macOS native, window under 1324 px | traffic lights over the touch sidebar, drawer, library screen and top bars | the 44 pt row and 92 pt inset are reserved there | no window-controls row outside the Wide sidebar |
 
 Checks after: phone library 3.40% to 3.30% (390x844, `design-diff.py` with my masks; the 1.9% in the table above uses the earlier masks), tablet-portrait-writing 2.27% unchanged, desktop 1438x1098 light 0 px different. The width matrix test (`delu_mobile/responsive_tests.rs`) runs every width from 320 to 2000.
+
+### desktop-main after the Graph entry points (decision)
+
+design/mockup-ideas.html (the sidebar of every desktop frame) draws the Graph row with its mono "⇧⌘G" hint and a "Show all connections n" row at the foot of Linked here, and the top bar draws the connections chip. The 1.3 to 1.9 % difference of desktop-main is therefore the code following the newer design; design/desktop-main.png predates those rows. Decision: the code is right, desktop-main.png is stale and should be regenerated rather than the code trimmed. Done: design/mockup.html (which draws desktop-main, desktop-palette and dark) now carries the Graph row, the "Show all connections" row and the connections chip, and those three PNGs were re-rendered from it with the command in design-notes.md §12.7 (desktop-blocks, settings and focus came out byte-identical). The chip is now also drawn on a note with no connections yet ("Connections"), so a new library can find the panel.

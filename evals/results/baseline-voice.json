@@ -1,0 +1,86 @@
+{
+  "hashing_embedder": {
+    "placement": {
+      "bytes_identical": 1.0,
+      "cases": 25,
+      "hit1": 0.96,
+      "hit3": 1.0,
+      "invalid_spots": 0,
+      "misses": [
+        "p013 first spot: Some(\"after ¶ The Lucena position wins by building a bridge\")"
+      ],
+      "paragraphs_kept": 1.0,
+      "spots": 71,
+      "take_back_exact": 1.0
+    },
+    "routing": {
+      "bands": [
+        34,
+        7,
+        20,
+        3
+      ],
+      "cases": 64,
+      "false_sure_of_all": 0.0,
+      "false_sure_of_sure": 0.0,
+      "foreign_safe": 1.0,
+      "injection_unaffected": 1.0,
+      "misses": [
+        "r053",
+        "r055",
+        "r056",
+        "r057",
+        "r059",
+        "r061",
+        "r062",
+        "r064"
+      ],
+      "new_precision": 1.0,
+      "new_recall": 0.5,
+      "other_misses": [],
+      "sure_cards": 34,
+      "top1": 0.8181818181818182,
+      "top3": 0.9545454545454546,
+      "vague_unsure": 1.0
+    }
+  },
+  "keywords": {
+    "placement": {
+      "bytes_identical": 1.0,
+      "cases": 25,
+      "hit1": 1.0,
+      "hit3": 1.0,
+      "invalid_spots": 0,
+      "misses": [],
+      "paragraphs_kept": 1.0,
+      "spots": 71,
+      "take_back_exact": 1.0
+    },
+    "routing": {
+      "bands": [
+        40,
+        4,
+        14,
+        6
+      ],
+      "cases": 64,
+      "false_sure_of_all": 0.0,
+      "false_sure_of_sure": 0.0,
+      "foreign_safe": 1.0,
+      "injection_unaffected": 1.0,
+      "misses": [
+        "r053",
+        "r056",
+        "r057",
+        "r061"
+      ],
+      "new_precision": 1.0,
+      "new_recall": 1.0,
+      "other_misses": [],
+      "sure_cards": 40,
+      "top1": 0.9090909090909091,
+      "top3": 0.9772727272727273,
+      "vague_unsure": 1.0
+    }
+  }
+}
