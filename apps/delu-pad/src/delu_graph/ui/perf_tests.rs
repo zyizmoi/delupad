@@ -168,6 +168,7 @@ fn rig(cx: &mut TestAppContext, notes: usize) -> (Rig, &mut gpui::VisualTestCont
             touch: false,
             path: None,
             draw: None,
+            scope: None,
             animate: false,
             hold: false,
         });
@@ -436,6 +437,7 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
             touch: false,
             path: None,
             draw: None,
+            scope: None,
             animate: false,
             hold: false,
         });
