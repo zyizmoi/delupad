@@ -43,6 +43,10 @@ pub(crate) enum Act {
     Proposed,
     /// Start a voice note.
     Speak,
+    /// The note's text a step bigger, a step smaller, or back to the theme's size.
+    TextBigger,
+    TextSmaller,
+    TextActual,
 }
 
 /// One command row.
@@ -57,7 +61,7 @@ pub(crate) struct Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 14] = [
+pub(crate) const COMMANDS: [Cmd; 17] = [
     Cmd {
         title: "Check me",
         sub: Some("Ask Delu to read now"),
@@ -155,6 +159,27 @@ pub(crate) const COMMANDS: [Cmd; 14] = [
         icon: "plus",
         keys: &["\u{2318}", "N"],
         act: Act::NewNote,
+    },
+    Cmd {
+        title: "Zoom in",
+        sub: Some("text size"),
+        icon: "dl-plus",
+        keys: &["\u{2318}", "+"],
+        act: Act::TextBigger,
+    },
+    Cmd {
+        title: "Zoom out",
+        sub: Some("text size"),
+        icon: "dl-minus",
+        keys: &["\u{2318}", "\u{2212}"],
+        act: Act::TextSmaller,
+    },
+    Cmd {
+        title: "Actual size",
+        sub: Some("text size"),
+        icon: "ft-text",
+        keys: &["\u{2318}", "0"],
+        act: Act::TextActual,
     },
 ];
 
@@ -489,6 +514,9 @@ impl Workspace {
                     Act::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
                     Act::Connections => self.gx_show_connections(cx),
                     Act::Speak => window.dispatch_action(Box::new(crate::voice::Speak), cx),
+                    Act::TextBigger => self.zoom_text(Some(true), cx),
+                    Act::TextSmaller => self.zoom_text(Some(false), cx),
+                    Act::TextActual => self.zoom_text(None, cx),
                 }
             }
             None => {}
@@ -1066,6 +1094,16 @@ mod tests {
         let found = matching_commands("speak");
         assert!(found.iter().any(|&i| COMMANDS[i].title == "Speak a note"
             && COMMANDS[i].keys == ["\u{2318}", "\u{21e7}", "M"]));
+    }
+
+    #[test]
+    fn the_zoom_commands_are_in_the_palette_with_their_keys() {
+        let found: Vec<_> = matching_commands("zoom")
+            .into_iter()
+            .map(|i| COMMANDS[i].title)
+            .collect();
+        assert_eq!(found, ["Zoom in", "Zoom out"]);
+        assert_eq!(matching_commands("actual size").len(), 1);
     }
 
     #[test]
