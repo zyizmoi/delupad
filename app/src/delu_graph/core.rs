@@ -432,6 +432,20 @@ impl GraphCore {
         engine.path(&PathQuery::new(a, b)).ok().flatten()
     }
 
+    /// A path that avoids some notes and leaves out the direct line between the two (spec 6.11).
+    pub(crate) fn path_avoiding(&self, from: &str, to: &str, avoid: &[String]) -> Option<GraphPath> {
+        let (a, b, engine) = (self.key(from)?, self.key(to)?, self.engine()?);
+        let mut q = PathQuery::new(a, b);
+        q.skip_direct = true;
+        q.avoid = avoid.iter().filter_map(|p| self.key(p)).collect();
+        engine.path(&q).ok().flatten()
+    }
+
+    /// The area a note is in.
+    pub(crate) fn area_of(&self, key: &NoteKey) -> Option<u32> {
+        self.engine().and_then(|e| e.area_of(key)).map(|a| a.0)
+    }
+
     /// The areas, largest first, with their labels.
     pub(crate) fn areas(&self) -> Vec<AreaView> {
         self.engine().map(GraphEngine::areas).unwrap_or_default()
