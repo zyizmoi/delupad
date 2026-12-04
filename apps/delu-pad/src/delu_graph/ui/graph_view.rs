@@ -264,7 +264,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .pl(if self.sidebar_open {
+            .pl(if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
                 px(20.)
             } else {
                 px(crate::theme::lights_w())

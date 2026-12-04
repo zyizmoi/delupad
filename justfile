@@ -63,7 +63,7 @@ ci:
 
 # Dagu's web UI for the cicd DAGs on http://127.0.0.1:8099 (cicd/README.md).
 ci-ui:
-    DAGU_HOME="{{justfile_directory()}}/cicd/.dagu" dagu server --host 127.0.0.1 --port 8099 --dags cicd
+    scripts/dagu.sh server --host 127.0.0.1 --port 8099 --dags cicd
 
 # Tests of the default members: the libraries, the CLI and xtask, no GPUI. The app: 'just test -p delu-pad'.
 test *args:
@@ -79,7 +79,7 @@ clippy-app:
 
 # Format the workspace. 'just fmt --check' only reports.
 fmt *args:
-    cargo fmt --all "$@"
+    cargo xtask fmt "$@"
 
 # A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, version, size ('just guard brand').
 guard *args:

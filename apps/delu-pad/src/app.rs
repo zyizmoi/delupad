@@ -3427,7 +3427,7 @@ impl Workspace {
         // Too narrow for the path: it folds into one "…" (the path on hover),
         // and the title keeps the room. Left: the sidebar's buttons when it is
         // closed; right: the three actions.
-        let left = if self.sidebar_open {
+        let left = if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
             18.
         } else {
             theme::TRAFFIC_LIGHTS_W + 4. + 28. + 4. + 28. + 25.
@@ -3455,7 +3455,7 @@ impl Workspace {
             .items_center()
             .pr(px(crate::ui::header_right_inset()))
             // Clear of the traffic lights, which sit over the note when the sidebar is closed.
-            .pl(if self.sidebar_open {
+            .pl(if crate::delu_mobile::sidebar_at_left(self.sidebar_open) {
                 px(HEADER_INSET_L)
             } else {
                 px(theme::lights_w())
@@ -3788,6 +3788,10 @@ impl Workspace {
             }),
             _ => None,
         };
+        crate::delu_mobile::metrics::set_beside(crate::delu_mobile::sidebar_beside(
+            layout,
+            self.sidebar_open,
+        ));
         let drawer = if layout == crate::delu_mobile::Layout::Medium && !settings_view {
             self.mobile_drawer(window, cx)
         } else {
@@ -3843,7 +3847,16 @@ impl Workspace {
                         self.phone_top_bar(cx).into_any_element()
                     } else {
                         crate::regions::part(div().flex_none(), &self.parts.header, &self.focus)
-                            .child(self.delu_top_bar(self.shell.check_hop(window), cx))
+                            .child(self.delu_top_bar(
+                                crate::delu_mobile::pane_width(
+                                    layout,
+                                    f32::from(window.viewport_size().width),
+                                    self.sidebar_open,
+                                    self.sidebar_w(window),
+                                ),
+                                self.shell.check_hop(window),
+                                cx,
+                            ))
                             .into_any_element()
                     },
                 ))

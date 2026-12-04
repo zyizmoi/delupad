@@ -161,6 +161,7 @@ fn bottom_bar_stills() -> AnyElement {
             ],
             None,
             34.,
+            390.,
             0.,
             n(),
         ))
@@ -169,6 +170,7 @@ fn bottom_bar_stills() -> AnyElement {
             &[Kind::Counterpoint, Kind::Assumption],
             Some(6),
             34.,
+            390.,
             0.,
             n(),
         ))

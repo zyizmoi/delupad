@@ -1,5 +1,5 @@
 #!/bin/sh
-# Blocks a commit whose staged Rust files are not rustfmt-clean (CI's first step is cargo fmt --check).
+# Blocks a commit whose staged Rust files are not rustfmt-clean (CI's first step is cargo xtask fmt --check).
 # Enabled by scripts/install-hooks.sh (git config core.hooksPath .githooks). Bypass: git commit --no-verify.
 # Checks only staged .rs files, skips vendored code (any vendor/ directory) and merge commits.
 # Paths are matched by glob, so it works for app/ and apps/<name>/ layouts and inside git worktrees.
@@ -31,7 +31,7 @@ done
 {
   echo "pre-commit: these staged Rust files are not formatted:"
   printf '%s' "$bad"
-  echo "Run 'cargo fmt --all' (app/ code: 'cargo fmt' in its directory), re-stage, and commit again."
+  echo "Run 'cargo xtask fmt', re-stage, and commit again."
   echo "(git commit --no-verify skips this check.)"
 } >&2
 exit 1

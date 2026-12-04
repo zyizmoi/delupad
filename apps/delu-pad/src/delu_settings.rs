@@ -1177,7 +1177,7 @@ impl Workspace {
                 .child(
                     div()
                         .h(px(if phone { 48. } else { 55. }))
-                        .pl(px(4.))
+                        .pl(px(4. + delu_mobile::bar_left()))
                         .pr(px(14.))
                         .flex()
                         .items_center()
@@ -1300,10 +1300,15 @@ impl Workspace {
             )
         };
         let p = prefs.provider;
-        let _ = window;
 
         let layout = delu_mobile::metrics::current();
-        let (compact, medium) = (layout == Layout::Compact, layout == Layout::Medium);
+        // The two-column page needs room for the provider list, the gutter and the fields.
+        let narrow_medium = layout == Layout::Medium
+            && f32::from(window.viewport_size().width) < delu_mobile::TWO_COLUMN_MIN;
+        let (compact, medium) = (
+            layout == Layout::Compact || narrow_medium,
+            layout == Layout::Medium && !narrow_medium,
+        );
         let heading = div()
             .mb(px(if compact { 2. } else { 22. }))
             .child(div().font_weight(FontWeight(750.)).text_size(px(if compact { 26. } else { 28. })).line_height(px(if compact { 28.6 } else { 30.8 })).text_color(ink(Token::Ink)).child("Delu"))
@@ -1900,6 +1905,7 @@ impl Workspace {
                     div()
                         .mt(px(2.))
                         .w(px(380.))
+                        .max_w(px((delu_mobile::env(cx).size.0 - 16.).max(200.)))
                         .p(px(4.))
                         .bg(ink(Token::Raised))
                         .border_1()

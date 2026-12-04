@@ -60,10 +60,15 @@ def idle(a):
         cmd = [sys.executable, os.path.join(HERE, "idle_probe.py"), os.path.abspath(a.binary), scene,
                "--warmup", str(warmup), "--seconds", str(seconds), "--hidden-seconds", str(a.hidden_seconds)]
         print("+", " ".join(cmd), flush=True)
-        text = subprocess.run(cmd, capture_output=True, text=True)
-        if text.returncode:
-            sys.exit(f"idle probe failed for {scene}:\n{text.stdout}\n{text.stderr}")
-        for line in text.stdout.splitlines():
+        # stderr is inherited (it streams into the Dagu step log); stdout is the JSON rows, echoed as they arrive.
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
+        lines = []
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            lines.append(line)
+        if proc.wait():
+            sys.exit(f"idle probe failed for {scene} (exit {proc.returncode})")
+        for line in lines:
             row = json.loads(line)
             row.pop("samples_cpu_mib", None)
             state = row.get("state")
@@ -79,11 +84,12 @@ def run_script(binary, script, lib, work):
     env = dict(os.environ, FDL_BIN=os.path.abspath(binary))
     cmd = [sys.executable, os.path.join(APP, "tools", "harness", "run.py"), script, lib, work]
     print("+", " ".join(cmd), flush=True)
-    r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    r = subprocess.run(cmd, env=env)   # its output goes to the step log, not into a pipe
     log = os.path.join(work, "log")
     text = open(log, errors="replace").read() if os.path.exists(log) else ""
+    print(f"--- {os.path.basename(script)}: harness log ({len(text)} chars), tail ---\n{text[-1500:]}", flush=True)
     if r.returncode:
-        sys.exit(f"{script} failed ({r.returncode}): {r.stdout}{r.stderr}\n--- log tail ---\n{text[-1500:]}")
+        sys.exit(f"{script} failed ({r.returncode})")
     return [{k: (v if k == "label" else float(v)) for k, v in m.groupdict().items()} for m in BENCH.finditer(text)]
 
 
@@ -92,11 +98,11 @@ def bench(a):
     try:
         gen = os.path.join(APP, "tools", "perf", "gen_library.py")
         lib = os.path.join(tmp, "library")           # the 1,000,000-character document (typing and scroll)
-        subprocess.run([sys.executable, gen, lib], check=True, capture_output=True)
+        subprocess.run([sys.executable, gen, lib], check=True)
         with open(os.path.join(lib, "preferences.json"), "w") as fh:
             fh.write('{"english":true,"theme":"craft"}\n')
         vault = os.path.join(tmp, "vault")           # 5,000 notes plus one 10,000-word note (open, search)
-        subprocess.run([sys.executable, gen, "--vault", str(a.notes), vault], check=True, capture_output=True)
+        subprocess.run([sys.executable, gen, "--vault", str(a.notes), vault], check=True)
         words = " ".join(["word%d" % (i % 997) for i in range(10000)])
         with open(os.path.join(vault, "Perf Ten Thousand Words.md"), "w") as fh:
             fh.write("# Perf Ten Thousand Words\n\n" + "\n\n".join(words[i:i + 600] for i in range(0, len(words), 600)) + "\n")
@@ -122,6 +128,7 @@ def graph(_a):
         return
     r = subprocess.run(["cargo", "bench", "-p", "delu-graph"], cwd=ROOT, capture_output=True, text=True)
     open(os.path.join(out_dir(), "graph.txt"), "w").write(r.stdout + r.stderr)
+    print(r.stdout + r.stderr, end="", flush=True)   # also in the step log
     save("graph.json", {"status": "ok" if r.returncode == 0 else "failed", "exit": r.returncode, "log": "graph.txt"})
     if r.returncode:
         sys.exit("cargo bench -p delu-graph failed; see graph.txt")

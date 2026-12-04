@@ -15,7 +15,8 @@ Four [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` is the CI, the 
 | `cicd/perf.yaml` | Not in the default CI. Release and devtools builds, then `tools/perf/perf_run.py`: idle CPU and footprint on scratch libraries of 2,000 and 15,000 notes, typing, scroll, open-a-note and search frames, delu-graph benches when the crate exists, the token report, and web typing recorded as manual. Writes `perf-results/<run>/report.json` and `diff.txt` and fails when a budget is over. On demand, and nightly at 03:00 when `dagu scheduler` runs. |
 | `cicd/budgets.json` | The numbers the gates read, each with its status (stated, measured, proposed). |
 | `scripts/size-gate.py`, `scripts/token-report.py` | The size gate (web, apk, macos) and the token report (cache hit rate, tokens and cost per run, median and p95, regression check). |
-| `scripts/ci-local.sh` | Runs `ci.yaml` with `DAGU_HOME` set to `cicd/.dagu` and exits non-zero when a step fails. |
+| `scripts/dagu.sh` | `dagu` with this repository's settings: `DAGU_HOME` is the main checkout's `cicd/.dagu` from any worktree, `DAGU_DAGS_DIR` is this checkout's `cicd/`, the shared compile cache is on. Use it for every DAG: `scripts/dagu.sh start cicd/perf.yaml`. |
+| `scripts/ci-local.sh` | Runs `ci.yaml` through `scripts/dagu.sh` and exits non-zero when a step fails. |
 | `cicd/.dagu/` | Dagu's home for these DAGs: run history, logs, base config. Created on the first run, gitignored. |
 
 ## Run
@@ -26,24 +27,23 @@ From the repository root:
 scripts/ci-local.sh                 # the CI DAG; exit status 0 only if every step passed
 ```
 
-or by hand:
+or any DAG, through the wrapper:
 
 ```sh
-export DAGU_HOME="$PWD/cicd/.dagu"  # keeps Dagu's data and logs in cicd/.dagu, not in your global Dagu home
-dagu start cicd/ci.yaml             # runs to completion, prints the step tree, exits 1 on failure
-dagu status ci                      # latest ci run: each step's state and log path
-dagu start cicd/release-web.yaml    # release web build, then the size report
-dagu status release-web
+scripts/dagu.sh start cicd/ci.yaml             # runs to completion, prints the step tree, exits 1 on failure
+scripts/dagu.sh status ci                      # latest ci run: each step's state and log path
+scripts/dagu.sh start cicd/release-web.yaml    # release web build, then the size report
+scripts/dagu.sh start cicd/perf.yaml           # perf; also nightly at 03:00 under scripts/dagu.sh scheduler
 ```
 
 The DAG name is the file name (`ci`, `release-web`). `dagu start` runs in the foreground and leaves nothing running afterwards.
 
-A DAG file cannot set `DAGU_HOME`, because Dagu reads it from its own environment. Without it, Dagu uses your global folders (`~/Library/Application Support/dagu` and `~/.config/dagu/base.yaml`), so set it in the shell as above or use the wrapper.
+A DAG file cannot set `DAGU_HOME`, because Dagu reads it from its own environment. Without it, Dagu uses your global folders (`~/Library/Application Support/dagu` and `~/.config/dagu/base.yaml`), so use the wrapper (`scripts/dagu.sh`), which sets it to the main checkout's `cicd/.dagu` also when you run from a git worktree. A bare `dagu start` from a worktree with `DAGU_HOME=$PWD/cicd/.dagu` would write to that worktree's own copy and the dashboard would not show the run.
 
 Optional web UI, on a free port of your choice:
 
 ```sh
-DAGU_HOME="$PWD/cicd/.dagu" dagu server --host 127.0.0.1 --port 8099 --dags cicd
+just ci-ui   # scripts/dagu.sh server --host 127.0.0.1 --port 8099 --dags cicd
 ```
 
 Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back to its built-in auth, which may ask for a local admin account on the first visit; any account is stored in `cicd/.dagu/`. The server listens on 127.0.0.1 only. Stop it with Ctrl-C.
@@ -54,7 +54,7 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 
 | Step | Runs |
 | --- | --- |
-| `fmt` | `cargo fmt --all -- --check` |
+| `fmt` | `cargo xtask fmt --check` |
 | `clippy` (after fmt) | `cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic` |
 | `test` (after clippy) | `cargo test --workspace` |
 | `wasm32` (after clippy) | `cargo build --workspace --target wasm32-unknown-unknown` |
@@ -85,7 +85,7 @@ Every step runs under `bash -eo pipefail`, with `PATH=$HOME/.cargo/bin:$PATH` in
 
 ## What perf.yaml runs
 
-Run it on an idle M-series Mac, on demand with `DAGU_HOME="$PWD/cicd/.dagu" dagu start cicd/perf.yaml`; the nightly run needs `dagu scheduler` (or `dagu start-all`) running with the same `DAGU_HOME`. Steps run one after another so no probe measures another's CPU.
+Run it on an idle M-series Mac, on demand with `scripts/dagu.sh start cicd/perf.yaml`; the nightly run needs `scripts/dagu.sh scheduler` (or `start-all`) running. Steps run one after another so no probe measures another's CPU.
 
 1. `build-release` and `build-devtools`: the app release binary, and the same with `--features devtools` (the harness script driver). Both are copied to `target/perf/`.
 2. `idle`: `perf_run.py idle` runs `idle_probe.py` on the `large` (2,000 notes) and `stress` (15,000 notes) scenes: 30 s warm-up, then 60 s of visible CPU and footprint, then hidden. The native app is launched only here and in `bench`, against a synthetic library in a temporary folder used as `DELU_HOME`, and each probe stops only the pid it started.
@@ -109,11 +109,24 @@ Live tests (`cargo test -p delu-llm --features live`) and live evals (`--client 
 
 ## Pre-commit hook
 
-`.githooks/pre-commit` runs `rustfmt --check --edition 2024` on the staged `.rs` files (vendored `vendor/` trees and merge commits are skipped) and blocks the commit with the list of unformatted files, because `cargo fmt --check` is the first CI step. `scripts/install-hooks.sh` sets `core.hooksPath` to `.githooks` when it is unset; `just setup`, `just dev`, `scripts/ci-local.sh` and every script that sources `scripts/cargo-cache.sh` call it, and the setting is shared by all worktrees. Fix with `cargo fmt --all`; `git commit --no-verify` bypasses it.
+`.githooks/pre-commit` runs `rustfmt --check --edition 2024` on the staged `.rs` files (vendored `vendor/` trees and merge commits are skipped) and blocks the commit with the list of unformatted files, because `cargo fmt --check` is the first CI step. `scripts/install-hooks.sh` sets `core.hooksPath` to `.githooks` when it is unset; `just setup`, `just dev`, `scripts/ci-local.sh` and every script that sources `scripts/cargo-cache.sh` call it, and the setting is shared by all worktrees. Fix with `cargo xtask fmt`; `git commit --no-verify` bypasses it.
 
-## Logs and history
+## Logs
 
-- `dagu status <dag>` prints each step with its state and log path. The web UI shows the same runs.
-- Step output: `cicd/.dagu/logs/<dag>/dag-run_<...>/run_<...>/<step>.<time>.out` (stdout) and `<step>.<time>.err` (stderr).
-- DAG-run log: `cicd/.dagu/logs/<dag>/dag-run_<...>/dag-run_<...>.log`.
+Every step's output is viewable live in the dashboard (`just ci-ui`, http://127.0.0.1:8099). Open a run, then a step: the Log pane follows the file as the step writes it (LIVE badge). A direct link to a step's log is `/dags/<dag>?run=<run id>&def=run&step=<step>&dock=log`.
+
+What makes that work, and what to keep when you add a DAG or step:
+
+- **One log per step.** Every DAG sets `log_output: merged`: stdout and stderr go to one file, `<step>.<time>.<run>.log`, interleaved in the order they were written. Cargo writes its progress to stderr, so with the default separate `.out`/`.err` files the stdout tab of a build step was empty. Never redirect a step's output to `/dev/null` or to a file only that step knows; a script that must capture a stream sends it to the log as well (`perf_run.py` streams the probes' stdout and stderr and prints the app's own log tail; `>&2` puts a message in the log without putting it into an `output:` variable).
+- **Streams, not bursts.** Dagu flushes a running step's file every 500 ms. Each DAG sets `CARGO_TERM_COLOR=never` and `CARGO_TERM_PROGRESS_WHEN=never` (no colour codes, no carriage-return progress bar), `NO_COLOR=1`, and `PYTHONUNBUFFERED=1` (Python scripts print when they print, not when a 4 KB buffer fills). Cargo and rustc write whole lines, so nothing else needs line buffering. A new tool that buffers when it is not on a terminal needs its own switch in `env:`.
+- **Sub-DAGs, not scripts that start Dagu.** A DAG that runs another one uses `call: <name>` (`nightly.yaml` and `release-prepare.yaml` call `ci`, `release-prepare.yaml` calls `release-web`). The callee runs as a child run: its own graph, steps and logs, one click from the calling step ("Open sub-run"). A step that runs `scripts/ci-local.sh` or `dagu start` would hide the whole nested run in one log. A child DAG does not inherit the caller's `env:`, so every DAG carries the block above. The name is found in `DAGU_DAGS_DIR`, which `scripts/dagu.sh` sets to this checkout's `cicd/`, so a worktree calls its own copies.
+- **Scripts called by a step** (`web-build.sh`, `android-build.sh`, `release.sh`, `size-gate.py`, `perf_run.py`, the perf probes) print to the step's stdout and stderr, so they are in the step's log. They are not separate DAGs.
+- **Worktrees and the one dashboard.** `scripts/dagu.sh` always sets `DAGU_HOME` to the main checkout's `cicd/.dagu`, so a run from `internal-worktrees/*`, a run of `perf.yaml`, `release-*.yaml` or `nightly.yaml`, and a nested run all land in the data and logs the server reads. The server's `--dags cicd` is the main checkout's `cicd/`: a worktree's run of `ci` is listed under `ci`, and its run page opens from the stored run, so it shows the worktree's steps even when the file in main differs. The "Definition" view of a run is the stored copy. A DAG file that is not in the server's `--dags` folder (a scratch DAG outside the repo) has no workflow page, but `/dag-runs/<name>/<run id>` still opens the run with its logs.
+- **Retention.** Every DAG sets `hist_retention_days: 14`. Dagu removes a DAG's runs older than that, with their logs, as part of its cleanup. The base config in `cicd/.dagu/base.yaml` (not versioned) says 30 for a DAG that sets nothing. A very chatty step (`cargo deny` wrote 400 KB) is the main source of growth; delete `cicd/.dagu/logs/<dag>` by hand to clear one DAG sooner.
+
+## Where things are
+
+- `scripts/dagu.sh status <dag>` prints each step with its state and log path. The web UI shows the same runs.
+- Step output: `cicd/.dagu/logs/<dag>/dag-run_<...>/run_<...>/<step>.<time>.<run>.log` (stdout and stderr together).
+- DAG-run log: `cicd/.dagu/logs/<dag>/dag-run_<...>/dag-run_<...>.log`. A child run's logs are in `cicd/.dagu/logs/run_<...>/`.
 - Run history: `cicd/.dagu/data/`. Delete `cicd/.dagu/` to clear everything Dagu has recorded.
