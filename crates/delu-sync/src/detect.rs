@@ -25,8 +25,7 @@ pub struct ConflictCopy {
 fn is_syncthing_tail(tail: &str) -> bool {
     // 8 digits (date), '-', 6 digits (time), '-', a device id of letters and digits.
     let mut parts = tail.splitn(3, '-');
-    let (Some(date), Some(time), Some(device)) = (parts.next(), parts.next(), parts.next())
-    else {
+    let (Some(date), Some(time), Some(device)) = (parts.next(), parts.next(), parts.next()) else {
         return false;
     };
     date.len() == 8
