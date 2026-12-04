@@ -303,7 +303,15 @@ app; that is `delu open`).
 
 An MCP server on stdin/stdout with two tools: `delu` (a command line) and
 `delu_run` (a script). For agents that speak MCP but have no shell. E.g. in
-an MCP client's settings: {\"command\": \"delu\", \"args\": [\"mcp\"]}"),
+an MCP client's settings: {\"command\": \"delu\", \"args\": [\"mcp\"]}
+
+Agents are confined to the library: an allowlist of commands (list, read,
+search, create and edit notes) and options. Not available: export, import,
+folders, open, run FILE, call, batch, settings, --library, --cover FILE,
+--csv FILE, --to FILE, emptying the trash. Paths must be inside the library
+(no .., ~, symbolic links, or absolute paths elsewhere). `delu_run` only
+previews its changes unless called with apply: true. --library DIR on
+`delu mcp` itself picks the library the server works on."),
     (&["folders"], "delu folders [ls] | delu folders add PATH [--force] | delu folders remove NAME|PATH|KEY
 delu folders rename NAME|PATH|KEY NEW | delu folders order NAME|KEY…
 
