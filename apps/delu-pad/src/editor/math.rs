@@ -345,16 +345,16 @@ fn parse(html: &str) -> Option<El> {
     reader.config_mut().trim_text(false);
     let new_el = |e: &BytesStart| -> El {
         let mut el = El {
-            name: String::from_utf8_lossy(e.name().as_ref()).into_owned(),
+            name: e.name().as_ref().to_owned(),
             class: vec![],
             style: vec![],
             attrs: vec![],
             kids: vec![],
         };
         for a in e.attributes().flatten() {
-            let k = String::from_utf8_lossy(a.key.as_ref()).into_owned();
+            let k = a.key.as_ref().to_owned();
             let v = a
-                .unescape_value()
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                 .map(|v| v.into_owned())
                 .unwrap_or_default();
             match k.as_str() {
@@ -401,7 +401,7 @@ fn parse(html: &str) -> Option<El> {
                 stack.last_mut()?.kids.push(N::El(el));
             }
             Event::Text(t) => {
-                let s = t.unescape().ok()?.into_owned();
+                let s = t.xml10_content().into_owned();
                 stack.last_mut()?.kids.push(N::Text(s));
             }
             Event::Eof => break,
