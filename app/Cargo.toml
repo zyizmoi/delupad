@@ -70,6 +70,8 @@ pele-rs = { path = "vendor/pele-rs", default-features = false, features = ["flow
 # The second reader: UI-free crates of the root workspace (see src/delu_reader/).
 delu-reader = { path = "../crates/delu-reader" }
 delu-ai = { path = "../crates/delu-ai" }
+# The provider layer (rig-core) on every platform; over the browser's fetch on wasm32.
+delu-llm = { path = "../crates/delu-llm" }
 delu-annot = { path = "../crates/delu-annot" }
 delu-core = { path = "../crates/delu-core" }
 delu-md = { path = "../crates/delu-md" }
