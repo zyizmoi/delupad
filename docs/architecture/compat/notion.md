@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | 导入 | 「从其他应用导入」里的 Notion 入口 | 缺失（`import_sources.rs` 注释写明有意不列，原因见 `feat/import-from-apps` 的 9b13e83b） | `src/import_sources.rs:10` | — |
 | 导入 | 把「Markdown & CSV」导出包当普通 Markdown 文件夹导入 | 能进来，但：标题带 32 位 ID 后缀（`页面 1a2b…`）；子页面在父页面旁边的同名文件夹里，不是子文档；页面间链接是带 ID 的相对路径（`%20` 编码），改名后不跟随；数据库是 `.csv`，不在白名单里，不显示 | `ImportKind::Folder` | — |
-| 导入 | 单个数据库 CSV → 数据表 | 能用「从 CSV 新建数据库…」一个一个导入；字段类型全部是文本，关系/汇总/人员/页面链接变成文字，行对应的页面（正文）不关联 | `crates/core/src/table/csv.rs` `import` | `table::csv` 测试 |
+| 导入 | 单个数据库 CSV → 数据表 | 能用「从 CSV 新建数据库…」一个一个导入；字段类型全部是文本，关系/汇总/人员/页面链接变成文字，行对应的页面（正文）不关联 | `crates/delu-doc/src/table/csv.rs` `import` | `table::csv` 测试 |
 | 导入 | HTML 导出包 | 缺失 | — | — |
 | 导入 | Notion 官方 API | 缺失（与「少依赖、本地优先」冲突，需用户定） | — | — |
 | 粘贴 | 从 Notion 复制粘贴 | 走通用 HTML 粘贴；图片会下载（0.1.13） | `paste::html_to_blocks` | 无 Notion 专门测试 |
@@ -33,4 +33,4 @@
 
 | 日期 | 变化 | 影响 |
 |---|---|---|
-| 2026-12-02 | 语料：在用户的 Notion 里建私有页面「Delu Pad compat test（虚构内容）」（Private 区顶层，内容全部虚构），导出 Markdown & CSV 和 HTML 两份，原样存在 `crates/core/tests/fixtures/compat/notion/`（见那里的 README）。Notion 的 Markdown 导出本身就会丢掉目录、同步块（变成普通段落）、分栏（拆成先后段落）和嵌入（只剩链接）；HTML 导出保留目录 | 导入器的基准 |
+| 2026-12-02 | 语料：在用户的 Notion 里建私有页面「Delu Pad compat test（虚构内容）」（Private 区顶层，内容全部虚构），导出 Markdown & CSV 和 HTML 两份，原样存在 `crates/delu-doc/tests/fixtures/compat/notion/`（见那里的 README）。Notion 的 Markdown 导出本身就会丢掉目录、同步块（变成普通段落）、分栏（拆成先后段落）和嵌入（只剩链接）；HTML 导出保留目录 | 导入器的基准 |

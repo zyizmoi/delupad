@@ -37,10 +37,10 @@ The original Home measurement reproduced the reported 400 MB. After the changes,
 
 ## Measurement method
 
-[mem_probe.py](../tools/perf/mem_probe.py) replays a harness script in a temporary library and measures the macOS process with `footprint` at each `shot`.
+[mem_probe.py](../../tools/perf/mem_probe.py) replays a harness script in a temporary library and measures the macOS process with `footprint` at each `shot`.
 
-- **Photos.** [gen_photo_library.py](../tools/perf/gen_photo_library.py) creates eight documents each containing one phone-sized 4032×3024 photo, plus a text-only Notes document. [photos.txt](../tools/perf/mem/photos.txt) goes from startup to Home (eight cards), opens Photo 1, opens Notes and waits 35 seconds for cache expiry.
-- **Guides.** Build the bundled guides with `shared-mock/guides/build.py`. [guides.txt](../tools/perf/mem/guides.txt) goes from startup to Home, opens the welcome page and five Writing and Formatting guides, opens a text-only guide and waits 35 seconds.
+- **Photos.** [gen_photo_library.py](../../tools/perf/gen_photo_library.py) creates eight documents each containing one phone-sized 4032×3024 photo, plus a text-only Notes document. [photos.txt](../../tools/perf/mem/photos.txt) goes from startup to Home (eight cards), opens Photo 1, opens Notes and waits 35 seconds for cache expiry.
+- **Guides.** Build the bundled guides with `shared-mock/guides/build.py`. [guides.txt](../../tools/perf/mem/guides.txt) goes from startup to Home, opens the welcome page and five Writing and Formatting guides, opens a text-only guide and waits 35 seconds.
 
 Columns in MB:
 
@@ -92,7 +92,7 @@ Text in home card screenshots became sharper. Previously the GPU used bilinear f
 
 ### 2. Release CPU pixels after GPU upload (adopted)
 
-GPUI reads pixels when first inserting an image into the atlas. Subsequent frames need only its dimensions. [Vendor patch 24](../vendor/PATCHES.md) implements this:
+GPUI reads pixels when first inserting an image into the atlas. Subsequent frames need only its dimensions. [Vendor patch 24](../../vendor/PATCHES.md) implements this:
 
 - `RenderImage::hollow()` retains the ImageId and dimensions without the pixel data.
 - Once all windows have drawn an image, the next cache sweep replaces it with the hollow version.
@@ -107,7 +107,7 @@ MallocStackLogging traced a persistent 32 MB CG image at startup to `set_app_ico
 
 ### 4. Use mmap for large allocations (adopted on macOS and Linux)
 
-The global allocator in [big_alloc.rs](../src/big_alloc.rs) uses mmap/munmap for blocks of 1 MiB or more with alignment up to 4096. Other allocations use the system allocator. This returns freed pages immediately, as the Windows heap does. macOS malloc and glibc retain freed large blocks for reuse, keeping footprint high after images, decode buffers and large text allocations are released. With mmap, `pixels` fell nearly to zero and the existing `release_freed` mechanism remained useful for small blocks.
+The global allocator in [big_alloc.rs](../../apps/delu-pad/src/big_alloc.rs) uses mmap/munmap for blocks of 1 MiB or more with alignment up to 4096. Other allocations use the system allocator. This returns freed pages immediately, as the Windows heap does. macOS malloc and glibc retain freed large blocks for reuse, keeping footprint high after images, decode buffers and large text allocations are released. With mmap, `pixels` fell nearly to zero and the existing `release_freed` mechanism remained useful for small blocks.
 
 Frame processing on the million-character document with `readme-performance.txt` (P50 / P95 in ms):
 
@@ -140,7 +140,7 @@ Previously `image` decoded the whole PNG before `thumbnail_exact`. A 3000×1600 
 
 ## Large libraries (大库内存)
 
-The idle-CPU work (docs/performance/idle-497.md) left two windows on a folder of 15,000 notes at about 935 MiB. Measured 2026-12-01 on the Mac mini (16 GB, 1× display, devtools builds with `runtime_shaders`) with [flat.txt](../tools/perf/mem/flat.txt): the 15,000 notes of `gen_library.py --vault 15000` in one folder `Notes/` with the vault's `attachments/`, plus a folder `Other/` of 37 of them. Each run starts from a fresh copy. Total footprint in MB; two runs each, three for v0.1.14:
+The idle-CPU work (docs/performance/idle-497.md) left two windows on a folder of 15,000 notes at about 935 MiB. Measured 2026-12-01 on the Mac mini (16 GB, 1× display, devtools builds with `runtime_shaders`) with [flat.txt](../../tools/perf/mem/flat.txt): the 15,000 notes of `gen_library.py --vault 15000` in one folder `Notes/` with the vault's `attachments/`, plus a folder `Other/` of 37 of them. Each run starts from a fresh copy. Total footprint in MB; two runs each, three for v0.1.14:
 
 | Step | v0.1.14 | v0.2.0 | main `980dafa5` | Branch |
 |---|---:|---:|---:|---:|
@@ -160,7 +160,7 @@ The branch changes nothing before the second window opens: the single-window dif
 The branch makes two changes:
 
 1. **The sidebar leaves out rows below the window on its first frame** (`render_folder_rows`): until the list has been laid out, rows further down than the window's height plus what is scrolled away cannot show, and are skipped as later frames skip rows out of view. This is the whole difference between main and the branch above. With only this change: 348 MB for two windows.
-2. **The arena gives back chunks** ([vendor patch 0089](../vendor/PATCHES.md)): every 16 clears it frees the chunks past the most any of them used. Built on main without change 1, two windows were still at 944–966 MB after the 60 s idle (idle windows draw too few frames for a round of 16) and at 678–702 MB after switching folders, against 853–967 on main: the arena's 270 MB went back, the frame's other buffers (about 250 MB of mmapped blocks, and the small blocks) did not. It is a safety net, so that another frame building a huge tree does not keep the arena's part for good; change 1 is the fix.
+2. **The arena gives back chunks** ([vendor patch 0089](../../vendor/PATCHES.md)): every 16 clears it frees the chunks past the most any of them used. Built on main without change 1, two windows were still at 944–966 MB after the 60 s idle (idle windows draw too few frames for a round of 16) and at 678–702 MB after switching folders, against 853–967 on main: the arena's 270 MB went back, the frame's other buffers (about 250 MB of mmapped blocks, and the small blocks) did not. It is a safety net, so that another frame building a huge tree does not keep the arena's part for good; change 1 is the fix.
 
 The new windows' sidebars (the top, scrolled, a deep row opened in a third window) are pixel-identical to main's. Frame times with `FDL_FRAMES` (grid, list and sidebar scrolled 60 steps, the sidebar hovered, the folder opened, the second window scrolled; two runs each) stayed within the runs' spread: grid scroll p50 15.7–17.7 ms on main and 15.5–16.0 ms on the branch, sidebar scroll 12.3–13.6 against 12.5–14.7, hover 9.1–13.7 against 8.8–12.7.
 

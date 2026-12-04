@@ -119,7 +119,7 @@
 
 ## 语料测试
 
-`crates/core/tests/compat_obsidian.rs`，语料 `crates/core/tests/fixtures/compat/obsidian/vault/`（合成内容，含 `.obsidian/`、附件文件夹、CRLF 和 BOM 文件、`.canvas`、`.base`）。测试通过 `Store` 打开临时副本：
+`crates/delu-doc/tests/compat_obsidian.rs`，语料 `crates/delu-doc/tests/fixtures/compat/obsidian/vault/`（合成内容，含 `.obsidian/`、附件文件夹、CRLF 和 BOM 文件、`.canvas`、`.base`）。测试通过 `Store` 打开临时副本：
 - `opening_and_saving_unchanged_pages_changes_no_byte`：打开、不改就保存每一页，库里每个字节不变，只多出 `.delu/library/`。
 - `an_edit_to_every_block_changes_only_what_the_matrix_lists`：在每一页的每一块末尾打字，结果和 `expected/` 逐字节一致。`expected/` 和原文除了打的字只差两处等价改写：惰性续行补 `> `，`[x](<My Note.md>)` 写成 `My%20Note.md`。`FDL_BLESS=1` 重新生成后要逐行审阅。
 

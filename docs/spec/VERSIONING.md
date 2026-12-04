@@ -1,27 +1,27 @@
 # Versioning: a proposal
 
-Status: accepted by the owner on 4 Dec 2026 and implemented (see "Implementation notes" at the end). Decisions: SemVer 0.x from 0.1.0; lockstep versions for the app and every crate; stable and nightly channels now (beta later); 0.1.0 is an internal "Foundation" tag and is not published. Written 4 Dec 2026. The research, the sources and the five decisions that need the owner are in [research/research-versioning.md](research/research-versioning.md).
+Status: accepted by the owner on 4 Dec 2026 and implemented (see "Implementation notes" at the end). Decisions: SemVer 0.x from 0.1.0; lockstep versions for the app and every crate; stable and nightly channels now (beta later); 0.1.0 is an internal "Foundation" tag and is not published. Written 4 Dec 2026. The research, the sources and the five decisions that need the owner are in [research/research-versioning.md](../research/research-versioning.md).
 
 Reading order: the facts today (section 1), the rules (2 to 8), the release machinery (9 to 11), what 0.1.0 and 1.0 mean (12), and the work this implies (13).
 
-[CONSTITUTION.md](../CONSTITUTION.md) comes first. Memory footprint, power use, token efficiency and latency are the four core values. This proposal adds no runtime work: no timer, no network call, no resident structure, no telemetry. It adds about 150 bytes to the web build (the stamp, section 3). The one thing it does in the four areas is make every release record the budget numbers in its notes (section 11).
+[CONSTITUTION.md](../../CONSTITUTION.md) comes first. Memory footprint, power use, token efficiency and latency are the four core values. This proposal adds no runtime work: no timer, no network call, no resident structure, no telemetry. It adds about 150 bytes to the web build (the stamp, section 3). The one thing it does in the four areas is make every release record the budget numbers in its notes (section 11).
 
 ## 1. What exists today
 
 | Where | Version today | Notes |
 |---|---|---|
 | Root workspace `Cargo.toml` | `0.1.0` in `[workspace.package]` | All 13 crates in `crates/` use `version.workspace = true`. Already lockstep. `delu-dev-proxy` and `delu-llm` have `publish = false`; none is on a registry. |
-| `app/Cargo.toml` (its own workspace, excluded from the root) | `0.2.1` | Inherited from upstream Quiet. `app/crates/core` (`delu-doc`) and `app/crates/cli` carry the same `0.2.1`, typed by hand. Cargo cannot inherit across two workspaces. |
-| About box | `Version {CARGO_PKG_VERSION}` (`app/src/settings.rs`) | Shows 0.2.1 today. Also read by `logging.rs`, `selftest.rs` and `update.rs`. |
-| macOS bundle | `app/scripts/release.sh` writes `CFBundleShortVersionString` and `CFBundleVersion` from the first `version =` line of `app/Cargo.toml` | One source, good. But both keys hold the same string, so a beta has no distinct build number. Artifacts are still named `quiet-md-$version-macos-<arch>`. |
-| Homebrew cask | `app/scripts/update-cask.sh <version>` | Rewrites `version` and two sha256 lines from `s1dashu/quiet-md` releases (upstream's URL). Accepts only dotted integers, so it rejects `0.2.0-beta.1`. |
-| Android | `app/android/app/build.gradle.kts`: `versionCode = 1`, `versionName = "0.2.1"`, `applicationId = "app.delu.pad"` | Hand-typed. |
-| Web | `app/web/manifest.webmanifest` has no version. `web/build.sh` stamps nothing. | A bug report from a browser cannot say which build it is. |
+| `apps/delu-pad/Cargo.toml` (its own workspace, excluded from the root) | `0.2.1` | Inherited from upstream Quiet. `crates/delu-doc` (`delu-doc`) and `apps/delu-cli` carry the same `0.2.1`, typed by hand. Cargo cannot inherit across two workspaces. |
+| About box | `Version {CARGO_PKG_VERSION}` (`apps/delu-pad/src/settings.rs`) | Shows 0.2.1 today. Also read by `logging.rs`, `selftest.rs` and `update.rs`. |
+| macOS bundle | `scripts/release.sh` writes `CFBundleShortVersionString` and `CFBundleVersion` from the first `version =` line of `apps/delu-pad/Cargo.toml` | One source, good. But both keys hold the same string, so a beta has no distinct build number. Artifacts are still named `quiet-md-$version-macos-<arch>`. |
+| Homebrew cask | `scripts/update-cask.sh <version>` | Rewrites `version` and two sha256 lines from `s1dashu/quiet-md` releases (upstream's URL). Accepts only dotted integers, so it rejects `0.2.0-beta.1`. |
+| Android | `platforms/android/app/build.gradle.kts`: `versionCode = 1`, `versionName = "0.2.1"`, `applicationId = "app.delu.pad"` | Hand-typed. |
+| Web | `platforms/web/manifest.webmanifest` has no version. `platforms/web/build.sh` stamps nothing. | A bug report from a browser cannot say which build it is. |
 | User agent to providers | `delu-pad/{CARGO_PKG_VERSION}` in `crates/delu-llm/src/factory.rs`, only for OpenCode Go (its terms ask for one) | Reads the `delu-llm` crate's own version, not the app's. Equal today only because nothing differs yet. The fork's GitHub remote sends a bare `Quiet`. |
 | Updater, usage ping | Both hard-off (`update::NETWORK_ENABLED = false`) | `update::newer` orders `-rc.1` before a release but treats `0.2.0-beta.1` and `0.2.0-beta.2` as equal. Fix before any updater is switched on. |
-| "What's new" card | `app/src/changelog.rs`: compiled-in Chinese and English notes keyed by version | Keyed 0.1.5 to 0.2.0, so **Delu 0.1.5 to 0.1.14 would show Quiet's upstream notes.** Empty it before 0.1.5. |
+| "What's new" card | `apps/delu-pad/src/changelog.rs`: compiled-in Chinese and English notes keyed by version | Keyed 0.1.5 to 0.2.0, so **Delu 0.1.5 to 0.1.14 would show Quiet's upstream notes.** Empty it before 0.1.5. |
 | Tags | None. 268 commits in Conventional Commits (feat 81, chore 77, docs 51, fix 27, ci 7, style 3, test 2, plus merges). | Clean enough to drive a generator. |
-| Release machinery | `app/scripts/release.sh` (build, sign, notarize, dmg), `cicd/ci.yaml` and `cicd/release-web.yaml` (Dagu) | No release workflow, no changelog generator, no `cliff.toml`. |
+| Release machinery | `scripts/release.sh` (build, sign, notarize, dmg), `cicd/ci.yaml` and `cicd/release-web.yaml` (Dagu) | No release workflow, no changelog generator, no `cliff.toml`. |
 
 On-disk formats found:
 
@@ -30,7 +30,7 @@ On-disk formats found:
 | `.quiet/format.json` (the fork's library layout, `store::FORMAT = 6`) | `{"format": 6}` | A build that knows only 5 refuses 6. Moves 4 to 5 to 6 on open, but a library in a synced folder stays at its format. Per-device meta shards carry `{"v": 1}`. |
 | Databases (`table/sqlite.rs`) | `FORMAT = 2` | Due to be cut (BRIEF: no databases in v1). |
 | `.delu/annotations/<note-id>.jsonl` | None. Each line has `type`, `event_id`, `at` | The sync protocol says unknown types and fields are ignored. **The code does not do that safely** (6.2). |
-| `.delu/graph/relations.jsonl` | Specified in `docs/specs/idea-visualisation.md`, not built. No marker. | New sidecar; an older app never opens it. |
+| `.delu/graph/relations.jsonl` | Specified in `docs/spec/specs/idea-visualisation.md`, not built. No marker. | New sidecar; an older app never opens it. |
 | Graph cache (`graph/<vault>/manifest.json` in app data or OPFS) | "format version" in the manifest (spec) | Derived and rebuildable. |
 | Conflict callout (`> [!conflict] Edited on two devices`) and copy names (`Note (conflict 2026-12-04 laptop).md`) | Text convention parsed by `delu-sync/src/resolve.rs` | Lives inside users' notes for good. |
 | Frontmatter `id:` (ULID) and the relation keys Confirm will write | None | In the user's files; other tools read them. |
@@ -74,11 +74,11 @@ Scripts (proposed, none written):
 | Consumer | Mechanism |
 |---|---|
 | Root crates | `version.workspace = true` (unchanged) |
-| `app/Cargo.toml`, `app/crates/core`, `app/crates/cli`, both `Cargo.lock` files | `version.sh set` rewrites them; `check-version.sh` guards them |
+| `apps/delu-pad/Cargo.toml`, `crates/delu-doc`, `apps/delu-cli`, both `Cargo.lock` files | `version.sh set` rewrites them; `check-version.sh` guards them |
 | About box, log line, self-test | Keep `env!("CARGO_PKG_VERSION")` but go through one `BuildInfo` in the app (version, channel, build id). Channel and build id come from `option_env!("DELU_PRERELEASE")` and `option_env!("DELU_BUILD_ID")`, set by the release scripts. No `git` in `build.rs`: builds stay hermetic and fast. |
 | macOS `Info.plist` (written by `release.sh`) | `CFBundleShortVersionString` = the numeric core `X.Y.Z` (Apple wants up to three integers, so no `-beta.1`; Apple's page would not load for me, so confirm before the first signed build). `CFBundleVersion` = the build number, the same integer as the Android code. New key `DeluVersion` = the full string, for About and the cask. |
 | Android | `build.gradle.kts` takes `-PdeluVersionName` and `-PdeluVersionCode` from `scripts/android-build.sh` and fails when they are missing. No literals in the file. |
-| Web | `app/web/build.sh` writes `version.json` (`{"version","channel","commit","commit_date"}`, about 120 bytes; the commit date, not the build time, keeps the output reproducible), adds `<meta name="delu-version">` to `index.html`, and the debug API gains `__delu.version()`. The PWA manifest has no version field and gets none. |
+| Web | `platforms/web/build.sh` writes `version.json` (`{"version","channel","commit","commit_date"}`, about 120 bytes; the commit date, not the build time, keeps the output reproducible), adds `<meta name="delu-version">` to `index.html`, and the debug API gains `__delu.version()`. The PWA manifest has no version field and gets none. |
 | User agent to providers | The app builds one string `delu-pad/<version>` (full SemVer; no build id, OS or device) and passes it into `delu-llm`'s factory as an argument; the crate stops reading its own `CARGO_PKG_VERSION`. This fits the rule that core crates take inputs and do not look around. Browsers forbid setting `User-Agent`, so the web build sends none. Sending it to every provider rather than only OpenCode Go is a privacy call; recommended: keep today's behaviour (BRIEF: no telemetry). |
 | Release notes, tag, GitHub release, cask | Derived from what `version.sh print` gives. |
 
@@ -145,7 +145,7 @@ Users sync vaults between a laptop, a phone and a browser tab that may run diffe
 | A. The user's notes | `*.md`, frontmatter, the `id:` line, relation keys | **No version.** Delu is a guest. Saves splice only the edited block. Any Delu version reads any note. |
 | B. Synced sidecars | `.delu/annotations/*.jsonl`, `.delu/graph/relations.jsonl`, `.delu/graph/views.jsonl` | An **epoch** integer (6.3). Open schema inside an epoch (6.2). |
 | C. Derived caches | graph vectors, kNN, layout, search and embedding indexes (app data or OPFS) | A version in each manifest. A mismatch means **drop and rebuild**. Never synced, no promise. |
-| D. App-private state in the library | `.quiet/` (`store::FORMAT = 6`), device meta shards | Keeps its own counter and rules in `app/docs/FORMAT.md`: older builds refuse a newer format; a synced library stays at its format until asked. It does not reset to 1 and is not tied to the app version. Folding it under the epoch is a later clean-up, not a 0.1.0 task. |
+| D. App-private state in the library | `.quiet/` (`store::FORMAT = 6`), device meta shards | Keeps its own counter and rules in `docs/architecture/FORMAT.md`: older builds refuse a newer format; a synced library stays at its format until asked. It does not reset to 1 and is not tied to the app version. Folding it under the epoch is a later clean-up, not a 0.1.0 task. |
 | E. Test and tool files | eval cassettes, eval reports, the dev secrets file | An integer in the file. Bump it when the shape changes and regenerate the baseline in the same commit. No user promise. |
 | Text conventions | the `> [!conflict]` callout, `Note (conflict DATE device).md` | The parser accepts every form ever written, for good. The writer may change. |
 
@@ -298,10 +298,10 @@ The preamble forbids a silent regression of the four core values. Releases are w
 |---|---|---|---|
 | Web wasm, raw and brotli; web folder | under 30 MB | stated | `size-report` in `cicd/release-web.yaml` |
 | Desktop installer, APK | 30 MB, 60 MB | proposed | size of the artifact |
-| Idle memory, 5k notes | under 150 MB | stated | `app/tools/perf/idle_probe.py` (manual, reference Mac) |
+| Idle memory, 5k notes | under 150 MB | stated | `tools/perf/idle_probe.py` (manual, reference Mac) |
 | Idle CPU, timers and wake-ups | 0 % | stated | `idle_probe.py` (manual) |
-| Typing latency P50, P95, max | under 8 ms | stated | frame harness, `app/docs/PERFORMANCE.md` (manual) |
-| Cold start to typing | under 400 ms | stated | `app/tools/perf/launch` (manual) |
+| Typing latency P50, P95, max | under 8 ms | stated | frame harness, `docs/architecture/PERFORMANCE.md` (manual) |
+| Cold start to typing | under 400 ms | stated | `tools/perf/launch` (manual) |
 | Reader cost per run, Haiku and Sonnet, cache read share | 0.001 USD, 0.01 USD, 80 % | stated, proposed | `delu-evals` mock baseline now; a live run once keys exist |
 | Data format | | | the epoch line (6.3) |
 
@@ -348,7 +348,7 @@ In order, one small commit each:
 1. `scripts/version.sh`, `check-version.sh`, and a step in `cicd/ci.yaml`.
 2. Empty Quiet's notes from `changelog.rs`, then reset the `app/` manifests and Android to 0.1.0 through `version.sh`.
 3. `BuildInfo` in the app; the user agent passed into `delu-llm`'s factory as an argument.
-4. The web stamp in `web/build.sh` and `__delu.version()`. Measure: bytes in the size report.
+4. The web stamp in `platforms/web/build.sh` and `__delu.version()`. Measure: bytes in the size report.
 5. Lossless merge in `delu-annot` and `.delu/format.json`, with the read-only fallback test. Measure: merge time.
 6. `cliff.toml`, the two release DAGs, `release-budgets.sh`.
 7. Rename the `quiet-md-*` artifacts; make `update-cask.sh` accept pre-releases and Delu's URL.
@@ -360,12 +360,12 @@ Each commit that touches build scripts runs `scripts/ci-local.sh`. None touches 
 
 What was built, and where it differs from the sketch above.
 
-- **One script, `scripts/version.sh`** (also `just version`): `show`, `print`, `core`, `set X.Y.Z[-beta.N]`, `check`, `android-code`, `gradle-args`, `nightly`, `nightly-env`. The proposed `check-version.sh` is `version.sh check`; CI runs it in `cicd/ci.yaml` (`version-drift`). It covers the root and app manifests, both lock files, the web test crate, the Windows installer script, Gradle and the bundle script. The app crates, `app/Cargo.lock` and Android were reset from the fork's 0.2.1 to 0.1.0.
+- **One script, `scripts/version.sh`** (also `just version`): `show`, `print`, `core`, `set X.Y.Z[-beta.N]`, `check`, `android-code`, `gradle-args`, `nightly`, `nightly-env`. The proposed `check-version.sh` is `version.sh check`; CI runs it in `cicd/ci.yaml` (`version-drift`). It covers the root and app manifests, both lock files, the web test crate, the Windows installer script, Gradle and the bundle script. The app crates, `Cargo.lock` and Android were reset from the fork's 0.2.1 to 0.1.0.
 - **Android:** `build.gradle.kts` has no version literal; it fails without `-PdeluVersionName` and `-PdeluVersionCode`, which `scripts/android-build.sh` passes. Stable code = major*1e8 + minor*1e5 + patch*100 + 99; beta.N uses N.
 - **macOS:** `scripts/mac-app.sh` writes `CFBundleShortVersionString` = X.Y.Z, `CFBundleVersion` = the Android code, and `DeluVersion` = the full string.
-- **Nightly:** `X.Y.Z-nightly.YYYYMMDD+sha`, where X.Y.Z is the version in Cargo.toml while it has no tag, else the next patch (so it sorts above the last stable and below the coming release). Its own app id (`app.delu.pad.nightly`, bundle id the same) and its own Android code space: `(YYYYMMDD - 20000000) * 100 + slot`, with the slot the quarter hour of the UTC day (0 to 95), so a later nightly has the larger code. `DELU_PRERELEASE` and `DELU_BUILD_ID` reach the app through `option_env!` (`app/src/buildinfo.rs`); no `build.rs` calls git.
+- **Nightly:** `X.Y.Z-nightly.YYYYMMDD+sha`, where X.Y.Z is the version in Cargo.toml while it has no tag, else the next patch (so it sorts above the last stable and below the coming release). Its own app id (`app.delu.pad.nightly`, bundle id the same) and its own Android code space: `(YYYYMMDD - 20000000) * 100 + slot`, with the slot the quarter hour of the UTC day (0 to 95), so a later nightly has the larger code. `DELU_PRERELEASE` and `DELU_BUILD_ID` reach the app through `option_env!` (`apps/delu-pad/src/buildinfo.rs`); no `build.rs` calls git.
 - **Where the version shows:** About, the log's start line, the web stamp (`version.json`, `<meta name="delu-version">`, `__delu.version()`; about 85 bytes in the output folder, about 40 in index.html), and the provider user agent (`delu-pad/<version>`, passed into `delu_llm::client_for` as an argument).
-- **What's new:** Quiet's notes are gone from `app/src/changelog.rs`. The card reads a table of Delu's own "What's new" lines, one entry per release, and a test requires each entry to equal the same section of `docs/releases/X.Y.Z.md`. A version with no entry shows no card.
+- **What's new:** Quiet's notes are gone from `apps/delu-pad/src/changelog.rs`. The card reads a table of Delu's own "What's new" lines, one entry per release, and a test requires each entry to equal the same section of `docs/releases/X.Y.Z.md`. A version with no entry shows no card.
 - **Epoch:** `delu_annot::format` (`Epoch`, `Support`, `Access`, `Channel`), `delu_core::{vault_access, stamp_vault}`, `delu-sync` classifies `.delu/format.json` as `EpochMax` and `delu-git` merges it. In the app, `SidecarVault` opens read-only when the epoch is newer (or the file is unreadable), writes nothing under `.delu/`, and the reader's status line says "This vault was updated by a newer Delu Pad. Update Delu to edit it." The file is created on the first sidecar write; it is never rewritten. A pre-release writes the stable epoch. Not built yet: the prompt that raises an epoch in a synced vault (nothing raises one at 0.1.0), and the local backup before a migration.
 - **`update::newer`** now follows SemVer precedence (`-beta.2` above `-beta.1`, `-beta.10` above `-beta.2`, build metadata ignored). It also treats `-rc.2` as newer than `-rc.1`, which the old code did not.
 - **Changelog and notes:** `cliff.toml` (CHANGELOG.md, 0.x bump rules), `cliff-notes.toml` (footers only), `docs/releases/` (README with the footer and waiver rules, `TEMPLATE.md`, `0.1.0.md`, `budgets/0.1.0.json`), `scripts/draft-release-notes.sh`, `scripts/release-budgets.sh`, `scripts/check-release-notes.sh`. git-cliff was not installed where this was written, so `cliff*.toml` have not been run; the scripts were tested with a stub.

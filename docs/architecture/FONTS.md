@@ -1,6 +1,6 @@
 # Downloadable fonts
 
-Some fonts are not in the packages. `src/font_downloads.rs` fetches them when they are first needed, from `https://<download host>/fonts/`. `packaging/fonts.json` lists them; the app compiles it in.
+Some fonts are not in the packages. `src/font_downloads.rs` fetches them when they are first needed, from `https://<download host>/fonts/`. `apps/delu-pad/packaging/fonts.json` lists them; the app compiles it in.
 
 - **Xiaolai**, the handwriting face boards draw Chinese, Japanese and Korean with (14 MB). It is fetched the first time a board needs it: an Excalifont text with CJK characters Excalifont lacks, or a copy as SVG / PNG of such text. Until then boards draw CJK with the system fonts. A note at the foot of the board shows the download's progress, then says it is ready (`src/board/font_hint.rs`). A failed download says so once per run, with Retry.
 - **Document fonts** in Settings › Appearance › Document font, under the system's fonts: 霞鹜文楷 (LXGW WenKai, Regular and Medium), 朱雀仿宋 (Zhuque Fangsong) and Xiaolai. Each shows its size; picking one downloads it with progress in the list, then makes it the document font. A failed download leaves the font in use and says why. A downloaded font has a delete button. Deleting the document font in use goes back to the theme's. Deleting Xiaolai leaves the boards open now as they are; boards fetch it again when they need it.
@@ -20,11 +20,11 @@ Settings › Appearance › Document font and Interface font share one list (`se
 
 ## Trial fonts
 
-Entries marked `trial` are being tried out. Release builds leave them out of the list (`TRIAL_FONTS` in `src/font_downloads.rs`); preview builds (`scripts/preview.sh`) and `DELU_TRIAL_FONTS=1` list them. Chinese fonts in the catalog cover simplified Chinese in full (see below). `"group"` is `cjk`, `latin` (labelled 西文; CJK falls back to the system font) or `mono` (等宽).
+Entries marked `trial` are being tried out. Release builds leave them out of the list (`TRIAL_FONTS` in `src/font_downloads.rs`); preview builds (`platforms/macos/preview.sh`) and `DELU_TRIAL_FONTS=1` list them. Chinese fonts in the catalog cover simplified Chinese in full (see below). `"group"` is `cjk`, `latin` (labelled 西文; CJK falls back to the system font) or `mono` (等宽).
 
 ## Adding or updating a font
 
-1. Add or edit its entry in `packaging/fonts.json`: `id`, `family` (as the font's name table says), `zh` / `en` names, `group`, `trial`, provenance (`version`, `license`, `home`, `license_from`) and `files` with `stem` and `from` (a URL, `URL#member` of a zip, or `repo:<path>`).
+1. Add or edit its entry in `apps/delu-pad/packaging/fonts.json`: `id`, `family` (as the font's name table says), `zh` / `en` names, `group`, `trial`, provenance (`version`, `license`, `home`, `license_from`) and `files` with `stem` and `from` (a URL, `URL#member` of a zip, or `repo:<path>`).
 2. `python3 tools/fonts/stage.py --fill` builds the files from upstream and writes `name`, `sha256` and `size`. With fontTools installed it also checks the family name.
 3. A Chinese font (`"group": "cjk"`) must cover all 3500 first-level characters of 通用规范汉字表: `stage.py` refuses it otherwise (with fontTools installed; `python3 tools/fonts/coverage.py <file>` shows the coverage and the missing characters).
 4. A font offered to everyone (not `trial`) goes in THIRD_PARTY.md.

@@ -4,7 +4,7 @@ Forked from https://github.com/s1dashu/quiet-md (MIT) at upstream commit 3b1f4a3
 
 ## Names
 
-Delu Pad is the only name a user or developer sees. The app package and binary are `delu-pad` (lib `delu_pad`), the command line is `delu` (crate `delu_cli`), the test and dev environment variable is `DELU_HOME`, and a dev run shows as "Delu Pad Dev" (scripts/dev-bundle.sh wraps the debug binary in app/target/dev/Delu Pad Dev.app). The library's hidden store folder is `.delu/library/`; a library made with the old folder name is moved once when it is opened (`LEGACY_STORE_DIR` in crates/core/src/store.rs). scripts/check-brand.sh fails when the old name returns outside our own docs. Only the README credit, `LICENSE-UPSTREAM` and `THIRD_PARTY.md` name the upstream project.
+Delu Pad is the only name a user or developer sees. The app package and binary are `delu-pad` (lib `delu_pad`), the command line is `delu` (crate `delu_cli`), the test and dev environment variable is `DELU_HOME`, and a dev run shows as "Delu Pad Dev" (scripts/dev-bundle.sh wraps the debug binary in target/dev/Delu Pad Dev.app). The library's hidden store folder is `.delu/library/`; a library made with the old folder name is moved once when it is opened (`LEGACY_STORE_DIR` in crates/delu-doc/src/store.rs). cargo xtask guard brand fails when the old name returns outside our own docs. Only the README credit, `LICENSE-UPSTREAM` and `THIRD_PARTY.md` name the upstream project.
 
 ## Native build (macOS)
 
@@ -21,22 +21,22 @@ Time: about 72 s on an M-series Mac (44 s until the missing Metal toolchain stop
 One-time tools: `rustup target add wasm32-unknown-unknown` (run inside app/, the pinned toolchain needs its own copy), `cargo install wasm-bindgen-cli --version 0.2.129 --locked --root ~/.local/wasm-bindgen-0.2.129` (must match Cargo.lock), `cargo install wasm-opt --locked`.
 
 ```sh
-cd app && web/build.sh target/web-out        # web profile + wasm-opt -Oz
+cd app && platforms/web/build.sh target/web-out        # web profile + wasm-opt -Oz
 ```
 
-`cargo check --target wasm32-unknown-unknown` and `cargo clippy --target wasm32-unknown-unknown` at app/ both pass with zero warnings. `delu_cli` compiles to an empty binary there (its body is in `crates/cli/src/lib.rs` behind `cfg(not(target_family = "wasm"))`).
+`cargo check --target wasm32-unknown-unknown` and `cargo clippy --target wasm32-unknown-unknown` at app/ both pass with zero warnings. `delu_cli` compiles to an empty binary there (its body is in `apps/delu-cli/src/lib.rs` behind `cfg(not(target_family = "wasm"))`).
 
-Time: about 4 m 30 s when the web profile changes; wasm is 24.1 MB (24,095,105 bytes) after wasm-opt. See Download size below. The page loads `libraries/<name>.qmdb`; Delu Pad bundles `web/delu-library/` (plain Markdown) as `libraries/delu.qmdb` and opens it by default. Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
+Time: about 4 m 30 s when the web profile changes; wasm is 24.1 MB (24,095,105 bytes) after wasm-opt. See Download size below. The page loads `libraries/<name>.qmdb`; Delu Pad bundles `platforms/web/delu-library/` (plain Markdown) as `libraries/delu.qmdb` and opens it by default. Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
 
 ## Android build
 
-A native Android app: the same GPUI program (src/main.rs, built as the `delu_pad` cdylib from src/android_lib.rs) on the `gpui_android` backend (vendor patch 0061), loaded by a GameActivity host (app/android/, package `app.delu.pad`). The library is app-private storage, seeded on first launch from the demo bundle (`assets/delu.qmdb`, the same `web/delu-library` as the web build; src/bundle.rs, src/android.rs).
+A native Android app: the same GPUI program (src/main.rs, built as the `delu_pad` cdylib from src/android_lib.rs) on the `gpui_android` backend (vendor patch 0061), loaded by a GameActivity host (platforms/android/, package `app.delu.pad`). The library is app-private storage, seeded on first launch from the demo bundle (`assets/delu.qmdb`, the same `platforms/web/delu-library` as the web build; src/bundle.rs, src/android.rs).
 
 One-time tools: `cargo install cargo-ndk`, `rustup target add aarch64-linux-android` (run inside app/), the Android SDK with an NDK (tested with 30.0.16248370), platform 36 and build-tools, a JDK 17+ (`JAVA_HOME`), and network access for Gradle's first run.
 
 ```sh
-scripts/android-build.sh                      # -> app/target/android/delu-pad-debug.apk (arm64-v8a)
-adb install -r app/target/android/delu-pad-debug.apk
+scripts/android-build.sh                      # -> target/android/delu-pad-debug.apk (arm64-v8a)
+adb install -r target/android/delu-pad-debug.apk
 adb shell am start -n app.delu.pad/.MainActivity
 ```
 
@@ -77,19 +77,19 @@ The wasm before the change had a code section of 18.7 MB and data segments of 8.
 - Fonts: the Delu fonts are already Latin subsets. Inter and JetBrains Mono are fetched on start (about 1.9 MB raw). A Latin-only subset would drop the Greek and Cyrillic glyphs that board text can use, so that is a visual decision for the owner.
 - Covers: serving `assets/covers` from the web folder would save about 0.8 MB but changes how the web build loads them.
 
-Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `app/target/web-release` run `stat -f%z`, `gzip -9 -c` and `brotli -q 11 -c`.
+Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `target/web-release` run `stat -f%z`, `gzip -9 -c` and `brotli -q 11 -c`.
 
 ## Scripts (repo root)
 
 | Script | What it does | Time (M-series Mac) |
 |---|---|---|
-| `scripts/web-dev.sh` | `FAST=1` web build (release profile, no wasm-opt, ~48 MB wasm) into `app/target/web-dev`, then serves it on `127.0.0.1:${PORT:-8791}`. `SKIP_BUILD=1` only serves. | about 1 min incremental |
-| `scripts/web-build.sh [out]` | Release web build (web profile + wasm-opt -Oz) into `app/target/web-release`. | about 4 m 30 s after a profile change; wasm 24.1 MB (24,095,105 bytes) |
+| `scripts/web-dev.sh` | `FAST=1` web build (release profile, no wasm-opt, ~48 MB wasm) into `target/web-dev`, then serves it on `127.0.0.1:${PORT:-8791}`. `SKIP_BUILD=1` only serves. | about 1 min incremental |
+| `scripts/web-build.sh [out]` | Release web build (web profile + wasm-opt -Oz) into `target/web-release`. | about 4 m 30 s after a profile change; wasm 24.1 MB (24,095,105 bytes) |
 | `scripts/check-native.sh` | `cargo build` in app/ (debug), then `cargo test --workspace` for the root crates. | about 30 s warm for the app, more cold |
 
 ## What the fork changed
 
-- **Telemetry removed.** `src/usage.rs` (app) and `crates/cli/src/usage.rs` never count or send anything.
+- **Telemetry removed.** `src/usage.rs` (app) and `apps/delu-cli/src/usage.rs` never count or send anything.
 - **Updates hard-disabled.** `update::NETWORK_ENABLED = false`: no update check, no policy poll, no downloads. Nothing touches the network at startup. The update settings rows and the About update row are removed from the UI.
 - **Markdown-only.** `src/delu.rs` flags (`DATABASES`, `BOARDS`, `XML_DOCS`, all false) hide New database, New board, New document (.xml), Import DocxXML and New database from CSV; every new document is a Markdown file. The code stays compiled to keep upstream merges small. Existing .xml, .sqlite and .excalidraw files are still opened if present.
 - **Rebrand.** User-visible "Quiet" is now "Delu Pad" (window title, menus, About, settings text, all locale tables), default library folder "Delu Notes", macOS bundle id `app.delu.pad` (scripts/release.sh), placeholder icon (pear-yellow rounded square with a dark "d", generated into assets/branding/). Cargo package and binary names, the `quietmd://` URL scheme, the `quiet` CLI and the `.quiet/` data folder keep their upstream names. Quiet's icon art and marketing site/ are removed.
@@ -99,7 +99,7 @@ Method for a fresh check: `zsh scripts/web-build.sh`, then for each file in `app
 
 - `src/delu_theme.rs` holds the design-notes tokens in OKLCH (light and dark), converted to sRGB at runtime; its test checks them against the hex values in design/design-notes.md. The craft/feishu neutral ramps (`craft::N*`, `ud::N*`) are now the warm paper-and-ink tokens and `B*` is the pear highlighter, so older code that names a ramp step follows the palette; `theme::adapt` maps those light tokens to their exact dark values (other colours still use the lightness mirror). `design::color` (shadcn names) and `Theme::*` read the tokens directly.
 - The default document theme (id `feishu`, now named Delu) is Delu's page: Newsreader 20/31, 620 px measure, Bricolage Grotesque headings, Geist Mono code. The checked-in `assets/themes/*.css` are generated: `cargo test --bin delu-pad write_base_css -- --ignored`.
-- Fonts live in `assets/fonts/delu/` (static, Latin-subset instances cut with fontTools from the official variable fonts of google/fonts and the static Geist Mono of vercel/geist-font; OFL texts beside them). They are embedded in the binary and the wasm (`src/delu_fonts.rs`), so web/build.sh needs no extra files; Inter and JetBrains Mono are still fetched on the web for the board's Arial substitute only.
+- Fonts live in `assets/fonts/delu/` (static, Latin-subset instances cut with fontTools from the official variable fonts of google/fonts and the static Geist Mono of vercel/geist-font; OFL texts beside them). They are embedded in the binary and the wasm (`src/delu_fonts.rs`), so platforms/web/build.sh needs no extra files; Inter and JetBrains Mono are still fetched on the web for the board's Arial substitute only.
 - Appearance defaults to following the system; Settings › Appearance can force Light or Dark.
 
 ## Known gaps
@@ -129,7 +129,7 @@ Debug API additions: `__delu.select(quote)` selects text in the note; `__delu.ow
 
 ### Phones and tablets (`src/delu_mobile/`)
 
-Platform pieces, not the responsive shell (phase two). `Env` (global, refreshed each frame by `delu_mobile::sync`) holds the size class (compact under 600, medium 600 to 999, expanded 1000 and up, three-pane at 1324; 20 px hysteresis), the input mode (touch or pointer; a physical key press switches to pointer, shows shortcut hints and hides the toolbar), the safe-area insets and the keyboard height (from the visual viewport on web). `layer.rs` draws the touch layer over the document: long press (500 ms) selects a word, 44 px handles, the selection bar (Highlight, Note, Copy, more; Highlight and Note call the reader's own actions, so the sidecar and the margin card are the desktop's); the 48 px keyboard toolbar (`toolbar.rs`) sits at `fully_visible_bounds` and calls existing editor actions. Components in `sheet.rs`, `swipe.rs`, `gutter.rs`, `bottom_bar.rs`, shown in the gallery and at `?demo=mobile`. Hooks into upstream code are marked "delu_mobile". Web: `?input=touch|pointer` forces the input mode; `web/index.html` has viewport-fit=cover, theme-color, the manifest and `window.__deluInput`. `__delu.mobile()` and `__delu.longPress(x, y)` are the debug entries.
+Platform pieces, not the responsive shell (phase two). `Env` (global, refreshed each frame by `delu_mobile::sync`) holds the size class (compact under 600, medium 600 to 999, expanded 1000 and up, three-pane at 1324; 20 px hysteresis), the input mode (touch or pointer; a physical key press switches to pointer, shows shortcut hints and hides the toolbar), the safe-area insets and the keyboard height (from the visual viewport on web). `layer.rs` draws the touch layer over the document: long press (500 ms) selects a word, 44 px handles, the selection bar (Highlight, Note, Copy, more; Highlight and Note call the reader's own actions, so the sidecar and the margin card are the desktop's); the 48 px keyboard toolbar (`toolbar.rs`) sits at `fully_visible_bounds` and calls existing editor actions. Components in `sheet.rs`, `swipe.rs`, `gutter.rs`, `bottom_bar.rs`, shown in the gallery and at `?demo=mobile`. Hooks into upstream code are marked "delu_mobile". Web: `?input=touch|pointer` forces the input mode; `platforms/web/index.html` has viewport-fit=cover, theme-color, the manifest and `window.__deluInput`. `__delu.mobile()` and `__delu.longPress(x, y)` are the debug entries.
 
 ### Web debug API (wasm32 only)
 
@@ -145,7 +145,7 @@ Platform pieces, not the responsive shell (phase two). `Env` (global, refreshed 
 
 ## Sync, watcher and earlier-note search (native)
 
-`src/delu_sync/` (see docs/sync-protocol.md, docs/embeddings.md). Pure parts (`model`, `prefs`) build for the web; `engine`, `scan`, `watch`, `embed`, `native`, `ui` are native only, and `stub` gives the web its entry points (Settings shows "Not available in the browser").
+`src/delu_sync/` (see docs/spec/sync-protocol.md, docs/architecture/embeddings.md). Pure parts (`model`, `prefs`) build for the web; `engine`, `scan`, `watch`, `embed`, `native`, `ui` are native only, and `stub` gives the web its entry points (Settings shows "Not available in the browser").
 
 - **Watcher.** `LibraryWatch` (`delu_native::VaultWatcher`) follows the open library's top folder, polled every 500 ms (`TICK` in `delu_sync/native.rs`; moving to OS file events is the sync agent's work, so this timer is expected to go). A change to the open note calls `refresh_external` at once. The 2 s loop in `app.rs` (top-folder check, open-file stat, folder shape poll) still runs and is still a poll; only the reader's poll is gone (it has one scheduled wake-up, see "Provider, gates and wake-up"), the editor reloads in place and the reader re-anchors; other changed notes are pushed into the reader mirror (`Bridge::sync_note` / `remove_note`).
 - **Git sync.** Settings > Vault and files > Sync, saved in its own file `delu-sync.json` (settings folder), off by default. The access token is in the OS keychain (`NativeSecretStore`, key `git-token:<host>`), or in memory for the session if there is no keychain; never in a file. `CommitDebounce` (2 min) is fed by watcher events; the sync runs on a background thread (`engine::sync_once`), once on open and when due; quit commits pending edits without pushing. The sync folder is the library open when the switch is turned on.

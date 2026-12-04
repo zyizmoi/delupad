@@ -6,7 +6,7 @@
 
 | 输入 | 状态 | 代码 | 测试 |
 |---|---|---|---|
-| 工作空间 / `data/` / 单个笔记本文件夹 | 导入转换 | `crates/core/src/siyuan/mod.rs:121-160` | `the_fixture_workspace_imports_exactly_as_expected` |
+| 工作空间 / `data/` / 单个笔记本文件夹 | 导入转换 | `crates/delu-doc/src/siyuan/mod.rs:121-160` | `the_fixture_workspace_imports_exactly_as_expected` |
 | `.sy.zip` 导出 | 导入转换（不支持 Zip64） | `siyuan/zip.rs` | `a_sy_zip_export_imports_like_its_notebook`、`a_packed_zip_unpacks_to_the_same_files_and_skips_escapes` |
 | 思源导出的 Markdown | 走 Markdown 导入，先清理 `{: …}`、`((id "文字"))`、`#tag#`、`{{SELECT}}` | `siyuan/markdown.rs`、`src/transfer.rs:187` | `siyuan_markdown_becomes_plain_markdown`、`other_markdown_is_left_alone` |
 | 自动发现 `~/SiYuan`、`workspace.json` | 有 | `src/import_sources.rs:115-125` | — |

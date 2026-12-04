@@ -50,5 +50,5 @@ No test downloads anything. Unit tests build a tiny safetensors file in memory; 
 
 ## Not done yet
 
-- (Done) The desktop app has the setting (Settings > Vault and files > Earlier-note search) and downloads the model on first use from a pinned URL with a SHA-256 check (app/src/delu_sync/embed.rs). The web build still uses keywords.
+- (Done) The desktop app has the setting (Settings > Vault and files > Earlier-note search) and downloads the model on first use from a pinned URL with a SHA-256 check (apps/delu-pad/src/delu_sync/embed.rs). The web build still uses keywords.
 - An int8 table inside the model (the model is f32), and a persisted index on disk. The index is rebuilt in memory when the reader first needs it; at the measured speed that is about a second per 100,000 blocks.

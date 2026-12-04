@@ -8,11 +8,11 @@ Status values:
 - `inherited`: comes from the Quiet.md fork; not yet built or checked on this platform by us.
 - `in progress`, `planned`, `n/a`.
 
-During development only the web build is viewed; the macOS app is compiled, never launched. CI (`cicd/ci.yaml`, on the owner's Mac) compiles and lints `app/` and builds the FAST web demo. Nothing builds the app for Windows or Linux now, and nobody has run it on either yet.
+During development only the web build is viewed; the macOS app is compiled, never launched. CI (`cicd/ci.yaml`, on the owner's Mac) compiles and lints `apps/delu-pad` and builds the FAST web demo. Nothing builds the app for Windows or Linux now, and nobody has run it on either yet.
 
-Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026. The Android column was checked on the `delu_phone` and `delu_tablet` emulators; see [research-android-port.md](research/research-android-port.md).
+Phases are from [BRIEF §8](BRIEF.md#8-roadmap). Last updated 4 Dec 2026. The Android column was checked on the `delu_phone` and `delu_tablet` emulators; see [research-android-port.md](../research/research-android-port.md).
 
-Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli), 24.1 MB of it wasm. Method and history: [app/DELU.md](../app/DELU.md#download-size-web-release).
+Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli), 24.1 MB of it wasm. Method and history: [docs/architecture/DELU.md](../architecture/DELU.md#download-size-web-release).
 
 | Feature | Phase | macOS | Windows | Linux | Web | Android |
 |---|:-:|---|---|---|---|---|
@@ -22,7 +22,7 @@ Web download of the release build: 28.5 MB for the whole folder (9.3 MB brotli),
 | Backlinks | 1 | built | inherited | inherited | built | built |
 | Search | 1 | built | inherited | inherited | built | built |
 | Command palette (⌘K) | 1 | built | built | built | built | built |
-| Themes (paper and ink, dark) | 1 | built | inherited | inherited | partly matched (see docs/design-parity.md) | built |
+| Themes (paper and ink, dark) | 1 | built | inherited | inherited | partly matched (see docs/spec/design-parity.md) | built |
 | Byte-identical saves | 1 | verified (tests) | verified (core tests) | verified (core tests) | built | built (core tests run on the host) |
 | Highlights | 2 | built | inherited | inherited | verified | built |
 | Size classes and input mode (touch vs pointer, hardware-key switch) | 7 | built (tests) | built (tests) | built (tests) | verified | built |

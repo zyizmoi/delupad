@@ -38,7 +38,7 @@ The scanner recursively finds the files a folder shows (below), including files 
 
 ### What a folder shows
 
-One list for the whole app, in `crates/core/src/shown.rs`; a folder added from anywhere (a code checkout, a home folder) shows only what Delu Pad opens, and nothing else about it is read or written down.
+One list for the whole app, in `crates/delu-doc/src/shown.rs`; a folder added from anywhere (a code checkout, a home folder) shows only what Delu Pad opens, and nothing else about it is read or written down.
 
 - **Files** (`shown::LIBRARY_FILES`, by extension in any case): `.md` / `.markdown` / `.mdown`, `.xml` that is DocxXML, `.excalidraw`, `.sqlite` that is a 数据库. A `.xml` is DocxXML when, after a byte order mark, an `<?xml?>` declaration and comments, its first element is `<title>`, a block (`<p>`, `<h1>` …) or `<document>` / `<doc>` / `<fragment>`; only the first KB is read, and an empty file counts (a page being written). `pom.xml`, Android layouts, plists and HTML do not. A `.sqlite` is a 数据库 when it holds the `_tables`, `_fields`, `_views` and `_meta` tables; another program's database is not, with the `datatable` feature on or off. A file still only in iCloud is taken by its name, since reading it would download it. What `list` read before (its parse cache) is not looked at again; what was not ours is looked at again once it changes (`Store::checked`, for the session).
 - **Attachments** (`shown::ATTACHMENTS`: png, jpg, jpeg, gif, webp, bmp, pdf) are what a document previews in place. A folder does not list them; the list is there for the day it does.
@@ -93,7 +93,7 @@ The same mapping (a page with children ⇄ a folder with its own document) is me
 
 ### Metadata by device (.delu/library/meta/, FORMAT 5 and 6)
 
-What the files cannot say is split by device so a synced library never has two computers writing one file (sync design 3.3, `crates/core/src/meta.rs`). Each device writes only its own files: FORMAT 5 one file, `meta/<device id>.json`; FORMAT 6 a folder of shards, `meta/<device id>/` (below). The device id is made once per computer and kept in the local application data folder (`delu-pad/device.json`), shared by every top-level folder. A FORMAT 5 file:
+What the files cannot say is split by device so a synced library never has two computers writing one file (sync design 3.3, `crates/delu-doc/src/meta.rs`). Each device writes only its own files: FORMAT 5 one file, `meta/<device id>.json`; FORMAT 6 a folder of shards, `meta/<device id>/` (below). The device id is made once per computer and kept in the local application data folder (`delu-pad/device.json`), shared by every top-level folder. A FORMAT 5 file:
 
 ```json
 { "v": 1, "device": { "id": "9b2f…", "name": "", "platform": "macos" },
@@ -171,7 +171,7 @@ The path supplies the parent folder, name and Markdown status. Deleting the inde
 
 **Favorites became pins** (2026-11). Older builds had 收藏 (`starred`) beside 置顶 (`pinned`); there is only 置顶 now. A `starred` above 0 is read as `pinned: true` (`Meta::take_star`), and since `starred` is no longer written, this device's next write records `pinned: true` and, in FORMAT 5 and 6, `starred: null`. Every newer device reads the same either way, and two writing it write the same values; once written, an unpin stays, while a star an older build sets later pins the document again. `store::FORMAT` stayed 6: an older build reads such a library correctly, only with no favorites. The former favorites come after the pins (next paragraph).
 
-**置顶's own order** (2026-11). `pin_order` is a fractional index like `order` (`crates/core/src/pins.rs`), compared across every top-level folder's pins, since 置顶 lists them together. Placing a pin by hand writes that pin's key alone, so two devices placing two pins never undo each other; a new pin gets a key before the first, so it comes on top (as in the Finder's sidebar and Notes). 取消置顶 writes `pin_order: null`. A pin without a key (pinned before this, or by an older build) comes after the placed ones, newest first by when it was pinned: the stamp of its `pinned` field, or for a former favorite its 收藏时间 (`starred`, or once that is written away, the same field in `index.json.v4`, the FORMAT 4 index the library was upgraded from). A 0.1.14 library's pins share the upgrade's stamp, later than any 收藏时间 then, so they come first, in 0.1.14's order (last changed first), and its favorites after them, latest first. The first drag among unplaced pins gives each its key in the order shown. `store::FORMAT` stays 6: an older build ignores `pin_order` (it is not one of its fields) and lists the pins its own way.
+**置顶's own order** (2026-11). `pin_order` is a fractional index like `order` (`crates/delu-doc/src/pins.rs`), compared across every top-level folder's pins, since 置顶 lists them together. Placing a pin by hand writes that pin's key alone, so two devices placing two pins never undo each other; a new pin gets a key before the first, so it comes on top (as in the Finder's sidebar and Notes). 取消置顶 writes `pin_order: null`. A pin without a key (pinned before this, or by an older build) comes after the placed ones, newest first by when it was pinned: the stamp of its `pinned` field, or for a former favorite its 收藏时间 (`starred`, or once that is written away, the same field in `index.json.v4`, the FORMAT 4 index the library was upgraded from). A 0.1.14 library's pins share the upgrade's stamp, later than any 收藏时间 then, so they come first, in 0.1.14's order (last changed first), and its favorites after them, latest first. The first drag among unplaced pins gives each its key in the order shown. `store::FORMAT` stays 6: an older build ignores `pin_order` (it is not one of its fields) and lists the pins its own way.
 
 ### Migrating the old layout (FORMAT 3 → 4)
 
@@ -215,7 +215,7 @@ Reading, `&#…;` and `&#x…;` anywhere in a line are the characters they name.
 
 ## DocxXML
 
-DocxXML is Feishu/Lark's XML document format. The canonical representation of every block appears in `crates/core/tests/fixtures/all-blocks.xml`. The `fixture_round_trips` test requires byte-for-byte equality after reading and writing it.
+DocxXML is Feishu/Lark's XML document format. The canonical representation of every block appears in `crates/delu-doc/tests/fixtures/all-blocks.xml`. The `fixture_round_trips` test requires byte-for-byte equality after reading and writing it.
 
 ### Writing
 

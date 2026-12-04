@@ -1,6 +1,6 @@
 # Design parity: web build vs design/mockup.html
 
-Checked in the Orca browser at 1438x1098 (the mockup frame), scale 1, same content (demo library in `app/web/delu-library/`).
+Checked in the Orca browser at 1438x1098 (the mockup frame), scale 1, same content (demo library in `platforms/web/delu-library/`).
 Pairs (mockup left, web right): `docs/screenshots/web-match-desktop-main.png`, `web-match-dark.png`. Before: `web-parity-note-before.png`; after: `web-parity-note-after.png`.
 
 ## Table
@@ -36,7 +36,7 @@ What the 0.38% is (light): the status bar path text and the sidebar footer (web-
 
 ## Choices
 - Folder order and default expansion: `.delu/folder-order` in the library (a " +" suffix opens a folder by default; `Folder/*` shows only the children listed by name; `- Name` hides a folder from the tree, its notes still count).
-- Demo data: `web/demo_filler.py` adds sample notes on a staged copy at build time (never in the repo): Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3 (the notes outside any folder), plus 138 in an `Archive` folder the tree hides, so the footer reads 412 files. The mockup's own folder counts add to 274, so the other 138 have to live somewhere. Bundle size 2.8 KB to 7.1 KB packed; first load measured 3 runs each with and without the filler (median 2.8 s both, runs vary 2.3-6.3 s), no measurable cost.
+- Demo data: `platforms/web/demo_filler.py` adds sample notes on a staged copy at build time (never in the repo): Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3 (the notes outside any folder), plus 138 in an `Archive` folder the tree hides, so the footer reads 412 files. The mockup's own folder counts add to 274, so the other 138 have to live somewhere. Bundle size 2.8 KB to 7.1 KB packed; first load measured 3 runs each with and without the filler (median 2.8 s both, runs vary 2.3-6.3 s), no measurable cost.
 - The contradiction card sits 9 px higher than its paragraph, as in the mockup (`--y:-6px`).
 - Today = notes modified today. Pinned = frontmatter `pinned: true`. Inbox = notes in a folder named Inbox or with no folder.
 - "N open points" counts Pinned AI notes; "2 of 4" ignores your own notes.
@@ -77,7 +77,7 @@ Pairs: `web-match-palette.png`, `web-match-blocks.png`, `web-match-settings.png`
 | Slash menu: the mockup's "/" sits in a chip with the menu under it in a two-pane frame; the web build shows the menu under the caret in the live page. | The mockup frame is a static composition. The menu itself matches in size (311 x 440), rows (32 px), tiles (24 px), group labels, grey Markdown hints and footer. |
 | Slash menu: the To-do tile shows a small glyph rendered from the font; the mockup draws a hollow square. | Tile glyph is text; a drawn square needs an icon. |
 | Block drag: the lifted card has no tilt (-0.6 deg in the mockup). | GPUI cannot rotate elements (only SVG paths). Source dimming (32 %), the 2 px drop line with ring and the "nest under ..." label match. |
-| Settings: provider list has extra rows (OpenCode Go opt-in, Vercel AI Gateway, OpenRouter, Google); ChatGPT subscription is hidden on web (desktop and Android only). | Owner requirement. The capability list is `Provider::caps()` in `app/src/delu_settings.rs`, to be swapped for `delu-ai` once it lands. |
+| Settings: provider list has extra rows (OpenCode Go opt-in, Vercel AI Gateway, OpenRouter, Google); ChatGPT subscription is hidden on web (desktop and Android only). | Owner requirement. The capability list is `Provider::caps()` in `apps/delu-pad/src/delu_settings.rs`, to be swapped for `delu-ai` once it lands. |
 | Settings: after Test key the line reads "Key works (mock check: no network call was made)." and the privacy note says the key is held in memory for this session. | Honest wording: this build calls a mock and never writes keys to disk. |
 | Palette: "open beside" is not in the footer. | No split view in v1; the brief does not spec it. The `#` tag prefix works. |
 | Palette folder sub-label, row text weight and fonts (Bricolage 400/500/550/600/650/700/750/800, Newsreader 370/400/600, Geist Mono 400/500) now match; remaining diffs are antialiasing and the demo notes ordering ("min ago" times vs "3 days ago"). | Demo library timestamps are load-time. |
@@ -101,7 +101,7 @@ Light desktop with no note selected measures 0.875 % before and 0.877 % after, b
 
 ## Mobile (phone 390x844, tablet 820x1180 and 1180x820)
 
-Numbers are from `scripts/design-diff.py` (blur 2.2 plus 2 px shift; status bar, home indicator and the web status strip masked), page at `?input=touch&safe=...`. Parity libraries (dev builds only, `app/web/parity_variant.py`): `?lib=delu-phone` (abridged essay, no home note) and `?lib=delu-tablet`; both carry the mockup's Argue-back thread, three essays, "Essays" open, and last-changed times via `.web/times` ("2 min ago", "yesterday", the date). `?scroll=<px>` fixes the document's scroll position. The browser keeps a library in its own storage, so use a fresh library name (copy the .qmdb) or clear site data between runs. Pairs are design | web | diff.
+Numbers are from `scripts/design-diff.py` (blur 2.2 plus 2 px shift; status bar, home indicator and the web status strip masked), page at `?input=touch&safe=...`. Parity libraries (dev builds only, `platforms/web/parity_variant.py`): `?lib=delu-phone` (abridged essay, no home note) and `?lib=delu-tablet`; both carry the mockup's Argue-back thread, three essays, "Essays" open, and last-changed times via `.web/times` ("2 min ago", "yesterday", the date). `?scroll=<px>` fixes the document's scroll position. The browser keeps a library in its own storage, so use a fresh library name (copy the .qmdb) or clear site data between runs. Pairs are design | web | diff.
 
 | Frame | Real diff | Pair | What is left |
 |---|---|---|---|

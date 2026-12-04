@@ -20,7 +20,7 @@
 
 ## 全局保证（Markdown 文件原地编辑）
 
-这几条对所有 Markdown 来源都成立（`crates/core/src/markdown.rs` `write_file_with` / `preserve`，FORMAT.md「Markdown files」）：
+这几条对所有 Markdown 来源都成立（`crates/delu-doc/src/markdown.rs` `write_file_with` / `preserve`，FORMAT.md「Markdown files」）：
 
 1. **没改的文件不写。** 打开、浏览、关掉，文件字节不变。
 2. **没改的块逐字节保留。** 改了一块，其他块连同它们之间的空行原样写回（按块做最长公共子序列匹配）。测试：`markdown::tests::saving_keeps_untouched_lines`、`random_edits_keep_files_readable`；探针：70 种 Obsidian 写法「改邻居」全部不变。

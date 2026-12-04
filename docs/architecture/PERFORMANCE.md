@@ -1,6 +1,6 @@
 # Editor performance benchmarks
 
-Launch, opening, typing and scrolling for any build (shipped binaries included) are measured with [tools/perf/launch](../tools/perf/launch/README.md); the 0.1.14 and 0.2.1 baseline is in [performance/baseline-0.1.14-0.2.1.md](performance/baseline-0.1.14-0.2.1.md).
+Launch, opening, typing and scrolling for any build (shipped binaries included) are measured with [tools/perf/launch](../../tools/perf/launch/README.md); the 0.1.14 and 0.2.1 baseline is in [performance/baseline-0.1.14-0.2.1.md](performance/baseline-0.1.14-0.2.1.md).
 
 The README reports results from this procedure. Use the same scripts to reproduce it on your own machine.
 
@@ -12,11 +12,11 @@ The README reports results from this procedure. Use the same scripts to reproduc
 | Source | `0e92b51`, built with `cargo build --release --locked` |
 | Machine | Apple M5 Pro, 48 GiB, macOS 26.5 |
 | Window | 1280 × 800 pt at 2× scale, Craft theme |
-| Document | 1,001,307 characters in 549 chapters with paragraphs, lists, tables and code, created by the [sample generator](../tools/perf/gen_library.py) |
+| Document | 1,001,307 characters in 549 chapters with paragraphs, lists, tables and code, created by the [sample generator](../../tools/perf/gen_library.py) |
 
 ## Method
 
-The [harness](../tools/harness/README.md) replays [readme-performance.txt](../tools/harness/examples/readme-performance.txt). It opens the document, types 100 individual `x` characters at the end of the first paragraph, presses Backspace 100 times, then scrolls down 100 times.
+The [harness](../../tools/harness/README.md) replays [readme-performance.txt](../../tools/harness/examples/readme-performance.txt). It opens the document, types 100 individual `x` characters at the end of the first paragraph, presses Backspace 100 times, then scrolls down 100 times.
 
 After each operation, `bench` synchronously calls `window.draw` and records the frame processing time as `frame`. P50 is the median and P95 the 95th percentile. These figures measure in-app processing on one machine. End-to-end keyboard-to-screen latency also includes presentation time. No other apps were benchmarked.
 
@@ -50,7 +50,7 @@ grep -a bench /tmp/delu-perf/run/log
 
 ## Dragging the scrollbar
 
-[scrollbar-drag.txt](../tools/harness/examples/scrollbar-drag.txt) opens the 1,000,000-character compilation, presses the page thumb and drags it 4 pt a step: 90 steps to halfway, 90 to the end, then 180 back to the top, with `bench` drawing a frame after each step. Every step lands on rows that may not have been laid out yet, so this is the editor's most expensive scrolling. `mean` is the average frame and `drops` the frames over 16.7 ms (one 60 Hz frame); screenshots at halfway, the end and the top check that the thumb is under the pointer and the page where the thumb says.
+[scrollbar-drag.txt](../../tools/harness/examples/scrollbar-drag.txt) opens the 1,000,000-character compilation, presses the page thumb and drags it 4 pt a step: 90 steps to halfway, 90 to the end, then 180 back to the top, with `bench` drawing a frame after each step. Every step lands on rows that may not have been laid out yet, so this is the editor's most expensive scrolling. `mean` is the average frame and `drops` the frames over 16.7 ms (one 60 Hz frame); screenshots at halfway, the end and the top check that the thumb is under the pointer and the page where the thumb says.
 
 Two documents: the compilation as generated, and with `--tall-start` (three images, a 60-row table and two 120-line code blocks first). The thumb's length estimate counts rows not yet laid out at the average height of those on screen, so a tall first screen overestimates the document many times over.
 
@@ -105,11 +105,11 @@ Measured 2026-11-25 on the same Mac mini, but with another build of the app busy
 - Frames are about three times faster, and 60 Hz drops are nearly gone. The 120 Hz target is met on average but not yet at P95 (9-11 ms past the first quarter, on this busy machine). What is left is shaping characters seen for the first time (their fallback face too), taffy layout of the new rows and painting.
 - The thumb stays under the pointer, the end of the track is the end of the document, and letting go mid-drag leaves the thumb where it was, on both documents.
 - Rendering is unchanged: screenshots of the compilation (top and three wheel positions), the guides (Writing and formatting, Welcome, Playground), and a Chinese page with quotes in the default face, Songti SC, PingFang SC, Hiragino Sans GB and Heiti SC are identical to main's, pixel for pixel (`tools/harness/compare.py`).
-- Wheel scrolling did not slow down: five alternating runs of 300 steps of 40 pt each way, mean 3.48 / 2.90 ms (down / up) against main's 3.57 / 2.92, with fewer frames over 8.3 ms (65 against 160). Opening the compilation, first frame 30.8-34.0 ms against 33.2-35.8. Typing and backspacing ([readme-performance.txt](../tools/harness/examples/readme-performance.txt)) are unchanged within the noise.
+- Wheel scrolling did not slow down: five alternating runs of 300 steps of 40 pt each way, mean 3.48 / 2.90 ms (down / up) against main's 3.57 / 2.92, with fewer frames over 8.3 ms (65 against 160). Opening the compilation, first frame 30.8-34.0 ms against 33.2-35.8. Typing and backspacing ([readme-performance.txt](../../tools/harness/examples/readme-performance.txt)) are unchanged within the noise.
 
 ## Dragging blocks
 
-[block-drag.txt](../tools/harness/examples/block-drag.txt) opens the 1,000,000-character compilation, presses the handle of its first paragraph and drags it 4 pt a step: 120 steps down (480 pt, past 14 blocks), 120 back up, then 120 frames held at the window's bottom edge, where the page scrolls under it. `bench` draws a frame after each step. Dragged blocks now open a grey slot their size where they would land and the blocks between slide aside on springs; the slides are drawn moved (`Shift`, an offset at prepaint), not laid out again, so no row is measured again while it slides.
+[block-drag.txt](../../tools/harness/examples/block-drag.txt) opens the 1,000,000-character compilation, presses the handle of its first paragraph and drags it 4 pt a step: 120 steps down (480 pt, past 14 blocks), 120 back up, then 120 frames held at the window's bottom edge, where the page scrolls under it. `bench` draws a frame after each step. Dragged blocks now open a grey slot their size where they would land and the blocks between slide aside on springs; the slides are drawn moved (`Shift`, an offset at prepaint), not laid out again, so no row is measured again while it slides.
 
 Measured 2026-11-25 on an Apple M6 Mac mini (16 GiB, macOS 27.2.1), 1280 × 800 pt window, Craft theme, `--features devtools` release builds, three runs each, alternating. Means of the three: frame mean, frames over 16.7 ms and over 8.3 ms (of 120), and the p50 of the step (the drag event: finding the drop), of the frame and of the editor's own `render`:
 
@@ -125,7 +125,7 @@ Measured 2026-11-25 on an Apple M6 Mac mini (16 GiB, macOS 27.2.1), 1280 × 800 
 - Before, a drag cost about 16 ms of `render` a frame whatever moved, from walks of the whole document: the set of selected blocks was listed again every frame (`block_sel_ids` walks every block twice and indexes their paths). A dragged block is selected, so every frame paid it. It is now kept until the selection or the document changes. (The selection's word count, which walked it too, has since gone.) The same cost was paid by any frame with blocks selected, not only while dragging.
 - Finding the drop under the pointer (each drag event and each frame) walked every top-level block (tens of thousands) and indexed every block: 5-7 ms. It now walks only the top-level blocks the page drew rows of.
 - Held at the edge, the page scrolls 600 pt/s and lays out rows it has not shown yet; that is what is left (as when scrolling).
-- Pages not being dragged draw as before: screenshots of the test document (still, hovered, block menu, selected, scrolled), the compilation (top and two wheel positions) and [menus.txt](../tools/harness/examples/menus.txt) are identical to main's, pixel for pixel (`tools/harness/compare.py`).
+- Pages not being dragged draw as before: screenshots of the test document (still, hovered, block menu, selected, scrolled), the compilation (top and two wheel positions) and [menus.txt](../../tools/harness/examples/menus.txt) are identical to main's, pixel for pixel (`tools/harness/compare.py`).
 
 Reproduce (the same temporary library as above):
 
@@ -153,7 +153,7 @@ A user who imported an Obsidian vault of more than 15,000 Markdown notes found b
 
 ### Method
 
-[big-library.txt](../tools/harness/examples/big-library.txt) opens the vault and times idle frames with `bench 60 noop` in seven views, each 4 seconds after getting there so that card previews have loaded. `Inbox` changed last, so the window opens on its page with `Inbox` open in the sidebar:
+[big-library.txt](../../tools/harness/examples/big-library.txt) opens the vault and times idle frames with `bench 60 noop` in seven views, each 4 seconds after getting there so that card previews have loaded. `Inbox` changed last, so the window opens on its page with `Inbox` open in the sidebar:
 
 | View | What is on screen |
 |---|---|
@@ -202,7 +202,7 @@ Before the fix, most of each frame went to work that grows with the library and 
 
 Now only the pinned entries are sorted, and the rest is built once and kept until the entries change, so an unchanged frame does none of it. The tree build itself looks up only the folders instead of every id. Screenshots of every view above, the row menu and `examples/menus.txt` are pixel-identical before and after (`compare.py`).
 
-The rows and cards were first kept by a hash of every field they show (`tree::shape_key`), computed a few times a frame, because the window's entries were assigned in some 70 places and nothing said when they changed. They are now an `Entries` ([entries.rs](../src/entries.rs)): read as a slice, changed only through `set`, `edit` and `take`, each giving them a new `generation` from one counter (a list replaced whole never repeats a number). The sidebar's rows, Home's level and the folder cards' papers are rebuilt when it moves; assigning a `Vec` to the field no longer compiles. Browsing the views above moves it six times in all (the load, the first sort, opening a document). Measured 2026-11-26 against `032e2fb`, three runs alternating, `bench 600 noop` with a 4 s `sample` in each view, medians, ms a frame:
+The rows and cards were first kept by a hash of every field they show (`tree::shape_key`), computed a few times a frame, because the window's entries were assigned in some 70 places and nothing said when they changed. They are now an `Entries` ([entries.rs](../../apps/delu-pad/src/entries.rs)): read as a slice, changed only through `set`, `edit` and `take`, each giving them a new `generation` from one counter (a list replaced whole never repeats a number). The sidebar's rows, Home's level and the folder cards' papers are rebuilt when it moves; assigning a `Vec` to the field no longer compiles. Browsing the views above moves it six times in all (the load, the first sort, opening a document). Measured 2026-11-26 against `032e2fb`, three runs alternating, `bench 600 noop` with a 4 s `sample` in each view, medians, ms a frame:
 
 | View | `Window::draw` | `Workspace::render` | of which `render_sidebar` | `shape_key` |
 |---|---:|---:|---:|---:|
@@ -217,7 +217,7 @@ Home hashed the entries three times a frame (its level, the folder cards, the si
 
 ### Still on the main thread
 
-These grow with the library too. Times are for the 15,000-note vault, with a library of 300 notes in parentheses, taken directly from `Store` ([store_bench.rs](../crates/core/examples/store_bench.rs), median of 15):
+These grow with the library too. Times are for the 15,000-note vault, with a library of 300 notes in parentheses, taken directly from `Store` ([store_bench.rs](../../crates/delu-doc/benches/store_bench.rs), median of 15):
 
 | Operation | When | Before | After |
 |---|---|---:|---:|
@@ -244,13 +244,13 @@ What is left of `list` is finding the files (`layout::scan` and a `stat` for eac
 
 The first `list` reads every note (no parse cache yet), and the first folder opened under 手动排序 numbers every page (`initialize_manual_order`, a write of every entry). Both ran on the main thread before the window's first frame, which stayed empty meanwhile.
 
-Now ([loading.rs](../src/loading.rs)) a `tree_writer` of each top-level folder lists it (and numbers its pages) on a background thread, counting into a `ListProgress`, and hands everything back at once; the main store takes over what it read (`Store::adopt`). The window waits up to 150 ms for it before its first frame, so a small or already-read library opens exactly as before. Past that, sidebar and 主页 stay empty until 300 ms, then grey rows and a drifting light show how far it got (正在载入 3,214 / 15,000 篇), and fade out over what was found, from the second frame after the hand-back.
+Now ([loading.rs](../../apps/delu-pad/src/loading.rs)) a `tree_writer` of each top-level folder lists it (and numbers its pages) on a background thread, counting into a `ListProgress`, and hands everything back at once; the main store takes over what it read (`Store::adopt`). The window waits up to 150 ms for it before its first frame, so a small or already-read library opens exactly as before. Past that, sidebar and 主页 stay empty until 300 ms, then grey rows and a drifting light show how far it got (正在载入 3,214 / 15,000 篇), and fade out over what was found, from the second frame after the hand-back.
 
 Meanwhile search, 新建 and the imports say the library is still loading and do nothing, rather than queue work that would happen by surprise later; a Markdown file opened from the Finder or dropped on the window opens where it is. Listing meanwhile (after such a write) reads no note, and the hand-back then lists once more, with every note already read.
 
 `initialize_manual_order` also no longer rewrites the index when the numbers are already right. A FORMAT 5/6 library never kept `home_manual_initialized` (its settings live in the device files, which hold only some of them), so every folder opened under 手动排序 rewrote the whole index: 184 ms for 15,000 notes.
 
-Cold first open (no parse cache), measured 2026-11-25 on the Mac mini above, [harness](../tools/harness/README.md) with `FDL_RECORD_START`:
+Cold first open (no parse cache), measured 2026-11-25 on the Mac mini above, [harness](../../tools/harness/README.md) with `FDL_RECORD_START`:
 
 | | 300 notes | 15,000 notes | 60,000 notes |
 |---|---:|---:|---:|
@@ -294,13 +294,13 @@ python3 tools/harness/run.py tools/harness/examples/big-library.txt /tmp/delu-bi
 grep -a bench /tmp/delu-big/run/log
 # list and save: on a copy, opened once by the app or by the first run
 cp -R /tmp/delu-big/vault /tmp/delu-big/store
-DELU_HOME=/tmp/delu-big/store cargo run --release -p delu-doc --example store_bench /tmp/delu-big/store
+DELU_HOME=/tmp/delu-big/store cargo bench -p delu-doc --bench store_bench -- /tmp/delu-big/store
 # first open: a fresh copy under $TMPDIR (its parse cache goes there too), recorded from the first frame
 FDL_RECORD_START=/tmp/delu-big/launch.mp4 python3 tools/harness/run.py <script> /tmp/delu-big/vault $TMPDIR/delu-big-run
 grep -a 'library:' $TMPDIR/delu-big-run/log
 # adding a code folder: the tree under $TMPDIR, so what this computer keeps about it goes there too
 python3 tools/perf/gen_code_tree.py $TMPDIR/codetree        # --project-files for the usual case
-TMPDIR=$TMPDIR cargo run --release -p delu-doc --example add_folder_bench -- $TMPDIR/codetree 3
+TMPDIR=$TMPDIR cargo bench -p delu-doc --bench add_folder_bench -- $TMPDIR/codetree 3
 ```
 
 ## Folder pages: hover, card previews and opening
@@ -309,7 +309,7 @@ A folder card opens a little when the pointer is on it (the papers inside rise, 
 
 ### Method
 
-`FDL_FRAMES` ([harness](../tools/harness/README.md)) logs every frame: its draw time, the gap since the last one and the instructions the process retired meanwhile (`minstr`), plus any main-thread work over 1 ms between frames (`busy <what>`: window activation, the 2 s checks, the picture sweep, a card preview built, a listing taken over, opening a page). `wait` drives frames every 8 ms as a 120 Hz display link would. A script moves the pointer between two folder cards every 400 ms for 20 s while `sample` records the main thread; another does the same while a second program writes a note into the library every 3 s. The Mac mini's load was 5-11 (other builds), which moves the main thread between performance and efficiency cores and makes frame times jump by 2-3×; the instruction count does not move with it, so it says what a frame costs.
+`FDL_FRAMES` ([harness](../../tools/harness/README.md)) logs every frame: its draw time, the gap since the last one and the instructions the process retired meanwhile (`minstr`), plus any main-thread work over 1 ms between frames (`busy <what>`: window activation, the 2 s checks, the picture sweep, a card preview built, a listing taken over, opening a page). `wait` drives frames every 8 ms as a 120 Hz display link would. A script moves the pointer between two folder cards every 400 ms for 20 s while `sample` records the main thread; another does the same while a second program writes a note into the library every 3 s. The Mac mini's load was 5-11 (other builds), which moves the main thread between performance and efficiency cores and makes frame times jump by 2-3×; the instruction count does not move with it, so it says what a frame costs.
 
 ### Why frames dropped
 
@@ -399,7 +399,7 @@ A folder page's card shows a 数据库 (a table file, or a block in a page) as t
 | Window | 1300 × 850 pt |
 | Library | `gen_library.py --tables 60`: a folder of 60 table files (the guides' Reading list) and 20 pages with one as a block |
 
-[db-thumbs.txt](../tools/harness/examples/db-thumbs.txt) opens the folder, times the first frame after it, idle frames, scrolling down and back up (80 wheel steps each) and the pointer moving over cards. Three runs of each build, alternating; frame times in ms, p50 / p95, the range over the three runs:
+[db-thumbs.txt](../../tools/harness/examples/db-thumbs.txt) opens the folder, times the first frame after it, idle frames, scrolling down and back up (80 wheel steps each) and the pointer moving over cards. Three runs of each build, alternating; frame times in ms, p50 / p95, the range over the three runs:
 
 | Frames | Before | After |
 |---|---|---|

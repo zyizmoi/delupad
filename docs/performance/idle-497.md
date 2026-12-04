@@ -28,7 +28,7 @@ python3 tools/perf/idle_probe.py target/release/delu-pad short large long board 
 
 The probe prints JSON lines including once-per-second CPU and physical footprint, visible window count, activation at both ends of the interval and the time to discover disk changes. It creates the fixtures before starting the clock. The helper hides only the measured process.
 
-For editing, use the [million-character generator and frame benchmark](../PERFORMANCE.md#reproduce-the-benchmark). For the polling microbenchmark run the existing `add_folder_bench` example on a **temporary** library. It prints the full scan and the mean of 20 warm polls and checks their hashes agree.
+For editing, use the [million-character generator and frame benchmark](../architecture/PERFORMANCE.md#reproduce-the-benchmark). For the polling microbenchmark run the existing `add_folder_bench` example on a **temporary** library. It prints the full scan and the mean of 20 warm polls and checks their hashes agree.
 
 ## Release observations
 

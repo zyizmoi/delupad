@@ -626,7 +626,7 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 </tr>
 <tr>
 <td>Build</td>
-<td>Stable Rust, <code>wasm32-unknown-unknown</code>, single-threaded. <code>cargo build</code> → <code>wasm-bindgen --target web</code> (CLI pinned to the <code>Cargo.lock</code> version) → <code>wasm-opt -Oz</code>. Quiet&#39;s <code>web/build.sh</code> is the template</td>
+<td>Stable Rust, <code>wasm32-unknown-unknown</code>, single-threaded. <code>cargo build</code> → <code>wasm-bindgen --target web</code> (CLI pinned to the <code>Cargo.lock</code> version) → <code>wasm-opt -Oz</code>. Quiet&#39;s <code>platforms/web/build.sh</code> is the template</td>
 </tr>
 <tr>
 <td>Text input</td>
@@ -847,7 +847,7 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 <li><strong>The server sees</strong> only random blob IDs, sizes and times: no file names and no text.</li>
 <li><strong>Encryption:</strong> XChaCha20-Poly1305, with the key derived from a vault passphrase by Argon2id (RustCrypto&#39;s <code>chacha20poly1305</code> and <code>argon2</code> crates). If you lose the passphrase you lose the cloud copy. Local files are unaffected.</li>
 <li><strong>Identity:</strong> each device has its own key pair. A new device joins by scanning a QR code on a device already in the vault. No email and no password on the server.</li>
-<li><strong>API:</strong> <code>PUT /v1/blobs/{id}</code>, <code>GET /v1/blobs/{id}</code>, <code>GET /v1/changes?since={cursor}</code>, and an optional WebSocket nudge. The protocol is documented in <code>docs/sync-protocol.md</code> so anyone can write a client or server.</li>
+<li><strong>API:</strong> <code>PUT /v1/blobs/{id}</code>, <code>GET /v1/blobs/{id}</code>, <code>GET /v1/changes?since={cursor}</code>, and an optional WebSocket nudge. The protocol is documented in <code>docs/spec/sync-protocol.md</code> so anyone can write a client or server.</li>
 <li><strong>Server:</strong> one Rust binary (<code>axum</code>, SQLite for metadata, local disk or S3-compatible storage for blobs). A hosted instance could come later and would be the only paid part.</li>
 <li><strong>Merging</strong> happens on the devices, using the rules above.</li>
 <li><strong>Don&#39;t double up:</strong> the app warns if it detects another sync tool on a folder that uses Delu Sync.</li>
@@ -1189,7 +1189,7 @@ figcaption{margin-top:var(--s2);font:400 12.5px/1.4 var(--font-mono);color:var(-
 <td></td>
 </tr>
 </tbody></table></div>
-<p><strong>Parity.</strong> All logic lives in <code>delu-core</code>, so each mobile app is only UI. <code>docs/parity.md</code> lists every feature with its status on macOS, Windows, Linux, web and Android. A feature isn&#39;t done until each platform either has it or has an issue filed for it.</p>
+<p><strong>Parity.</strong> All logic lives in <code>delu-core</code>, so each mobile app is only UI. <code>docs/spec/parity.md</code> lists every feature with its status on macOS, Windows, Linux, web and Android. A feature isn&#39;t done until each platform either has it or has an issue filed for it.</p>
 <p><strong>Android UI:</strong> native Jetpack Compose with the system text fields, because GPUI has no official Android support. If Quiet&#39;s mobile port reaches Android and matures, revisit sharing the desktop UI, but not before phase 6.</p>
 <hr>
 <h2 id="9-risks">9. Risks</h2>

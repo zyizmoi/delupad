@@ -2,7 +2,7 @@
 
 Decides when Delu Pad is "done": the app looks and behaves exactly as specced and designed. Judged on branch `feat/foundation` at commit 2182f144, on 4 Dec 2026. Other branches are ignored.
 
-Sources: [BRIEF](BRIEF.md), [design/mockup.html](../design/mockup.html), [design/design-notes.md](../design/design-notes.md), [parity.md](parity.md), [research-harness.md](research/research-harness.md), [research-tokens-evals.md](research/research-tokens-evals.md). Scope changes from the owner: the Android companion is scrapped, and phones and tablets get the fully featured app in the mobile browser and natively on Android (spec: `design/mockup-mobile.html`, not yet written).
+Sources: [BRIEF](BRIEF.md), [design/mockup.html](../../design/mockup.html), [design/design-notes.md](../../design/design-notes.md), [parity.md](parity.md), [research-harness.md](../research/research-harness.md), [research-tokens-evals.md](../research/research-tokens-evals.md). Scope changes from the owner: the Android companion is scrapped, and phones and tablets get the fully featured app in the mobile browser and natively on Android (spec: `design/mockup-mobile.html`, not yet written).
 
 ## How to read this
 
@@ -60,8 +60,8 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 
 | ID | Requirement | Source | Scope | Status | Evidence |
 |---|---|---|---|---|---|
-| ED-01 | Open a folder of `.md` files as the vault; quit loses nothing | BRIEF §1 promise 2, §3.1 | Desktop | done-unverified | Inherited Quiet open-folder (app/src/local_folders.rs). macOS only compiled, never launched. |
-| ED-02 | Web: library kept in OPFS across reloads, edits journalled | BRIEF §3.3 | Web | done-verified | app/src/web/storage.rs, persist.js; docs/screenshots/web-persist-after-reload.png, web-persist-edit-after-reload.png |
+| ED-01 | Open a folder of `.md` files as the vault; quit loses nothing | BRIEF §1 promise 2, §3.1 | Desktop | done-unverified | Inherited Quiet open-folder (apps/delu-pad/src/local_folders.rs). macOS only compiled, never launched. |
+| ED-02 | Web: library kept in OPFS across reloads, edits journalled | BRIEF §3.3 | Web | done-verified | apps/delu-pad/src/web/storage.rs, persist.js; docs/screenshots/web-persist-after-reload.png, web-persist-edit-after-reload.png |
 | ED-03 | Web: "Open folder" edits a real folder (`showDirectoryPicker`, Chromium) | BRIEF §3.3 | Web | partial | Built in persist.js; parity.md says "built", not viewed. Needs an Orca check in Chromium. |
 | ED-04 | Open and save an unedited Obsidian note byte-identical | BRIEF §3.1 spike test, §4.1 | All | done-verified | crates/delu-md/tests/roundtrip.rs (21 fixtures tile and round-trip); app test "saving a note is a splice" (commit a1da7251) |
 | ED-05 | Round-trip test on 1,000 real notes in CI | BRIEF §9 risks | All | missing | Only 21 fixtures in crates/delu-md/tests/fixtures. Needs a larger corpus job. |
@@ -69,28 +69,28 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | ED-07 | CRLF files stay CRLF after an edit | BRIEF §4.1 | All | done-verified | roundtrip.rs `crlf_edits_stay_crlf` |
 | ED-08 | Frontmatter key edit by string splice; user comments survive | BRIEF §3.2 | All | done-verified | delu-md frontmatter.rs; features.rs `frontmatter_set_edits_one_line` |
 | ED-09 | Block `^id` written only when something links to the block | BRIEF §4.1 | All | partial | Core `ensure_block_id` tested for every block kind. No app path found that mints a `^id` on block link. |
-| ED-10 | Standard blocks: heading, list, quote, code, table, image | BRIEF §4.1, mockup slash menu | All | done-unverified | Inherited from Quiet editor (app/src/editor/*). Web viewed; no per-block test list. |
+| ED-10 | Standard blocks: heading, list, quote, code, table, image | BRIEF §4.1, mockup slash menu | All | done-unverified | Inherited from Quiet editor (apps/delu-pad/src/editor/*). Web viewed; no per-block test list. |
 | ED-11 | To-do saved as `- [ ] task` | BRIEF §4.1 | All | done-verified | delu-md features.rs `lists_and_tasks`; app default callouts/todo via Quiet editor |
 | ED-12 | Callout saved as `> [!note] Title`; default callout = well fill + pear glyph tile | BRIEF §4.1, design-notes §3 | All | done-verified | delu-md `callouts` test, fixture 02-callouts.md; commit e57031c1; web screenshots |
 | ED-13 | Toggle saved as folded callout `> [!toggle]- Title` (mockup slash menu shows `<details>`) | BRIEF §4.1, mockup slash menu | All | partial | Core parses callout fold state. Editor toggle block writes were not found to emit the callout form. Spec and mockup disagree on the written syntax; owner to pick. |
 | ED-14 | Columns saved as `> [!columns]` containing `> > [!column]` | BRIEF §4.1 | All | partial | Parsed as nested callouts (fixture 02-callouts.md). Editor has a "columns-2" menu item (editor/menus.rs); its on-disk form unchecked. |
 | ED-15 | Wikilinks `[[note#heading\|alias]]` and embeds `![[note#^id]]` parse and resolve | BRIEF §4.1 | All | done-verified | delu-md `links_all_forms`; delu-core workspace.rs resolve tests; parity: verified on web |
-| ED-16 | `[[` opens link autocomplete | BRIEF §7 keyboard | All | done-unverified | app/src/editor/links.rs inherited; no test. |
+| ED-16 | `[[` opens link autocomplete | BRIEF §7 keyboard | All | done-unverified | apps/delu-pad/src/editor/links.rs inherited; no test. |
 | ED-17 | Backlinks computed from the vault | BRIEF §1, §8 phase 1 | All | done-verified | delu-core `Workspace::backlinks`, tests/workspace.rs |
 | ED-18 | Inline `#tags` and frontmatter tags indexed; `#` palette prefix lists them | BRIEF §3.2, §7 | All | partial | Tag parsing verified (delu-md `inline_tags`, `frontmatter_tags_all_forms`). Palette prefix missing (see KB-02). |
-| ED-19 | Full-text search over the vault | BRIEF §3.2, §8 phase 1 | All | partial | delu-core search.rs (in-memory); app search dialog (Cmd+J, app/src/search.rs) uses substring `find_ci`. No FTS5. |
+| ED-19 | Full-text search over the vault | BRIEF §3.2, §8 phase 1 | All | partial | delu-core search.rs (in-memory); app search dialog (Cmd+J, apps/delu-pad/src/search.rs) uses substring `find_ci`. No FTS5. |
 | ED-20 | Fuzzy quick switcher on titles (nucleo) | BRIEF §3.2 | All | missing | No fuzzy matcher dependency; search.rs is substring only. |
 | ED-21 | Cache DB (SQLite/FTS5) in app data, rebuildable from the folder | BRIEF §2 rule 1, §3.2 | Desktop | missing | No `rusqlite` in any Cargo.toml. Index is rebuilt in memory (delu-core index.rs). Decide: keep in-memory for v1 and amend the brief, or build it. |
-| ED-22 | Pick up edits made by other apps (watcher with debounce, rescan on startup) | BRIEF §3.2, §4.4 | Desktop | done-verified | delu-native `VaultWatcher` runs on the open library (`app/src/delu_sync/native.rs`, 500 ms timer): a changed open note is reloaded in place (`refresh_external`) and the reader re-anchors; other notes go to the reader mirror. Test: `delu_sync::watch` edits a file in a temp library and the annotation re-anchors. Not launched visually (native is build-only). |
+| ED-22 | Pick up edits made by other apps (watcher with debounce, rescan on startup) | BRIEF §3.2, §4.4 | Desktop | done-verified | delu-native `VaultWatcher` runs on the open library (`apps/delu-pad/src/delu_sync/native.rs`, 500 ms timer): a changed open note is reloaded in place (`refresh_external`) and the reader re-anchors; other notes go to the reader mirror. Test: `delu_sync::watch` edits a file in a temp library and the annotation re-anchors. Not launched visually (native is build-only). |
 | ED-23 | Typing Markdown (`#`, `-`, `- [ ]`, `>`, three backticks) converts with no menu | BRIEF §7 | All | done-unverified | Quiet editor behaviour; not tested for this list. |
 | ED-24 | `/` at line start opens slash menu; each item shows the Markdown it writes (Basic / Rich groups) | BRIEF §7, mockup Slash menu | All | partial | Quiet slash menu exists (editor/menus.rs, Board item hidden). Grouping, grey syntax hints and the "grey text lands in the file" caption not checked against mockup. |
 | ED-25 | Block drag with handle in a 64 px gutter; same moves on the keyboard; hover never the only way | BRIEF §9, design-notes §4, mockup Blocks | Desktop, Web | partial | editor/drag.rs inherited; handle gutter width and keyboard parity unchecked. |
 | ED-26 | Tab / Shift+Tab nest and un-nest | BRIEF §7 | All | done-unverified | keymap.rs binds Tab/ShiftTab; no test of the nesting rule ("nest under to-do"). |
 | ED-27 | Alt+Up / Alt+Down move block | BRIEF §7, mockup | All | partial | Move block exists on Ctrl+Shift+Up/Down (keymap.rs). Alt+Up/Down is bound to board/nav actions. Needs rebinding. |
-| ED-28 | Cmd+/ turns the block into another kind | BRIEF §7, mockup | All | missing | Cmd+/ is bound to ToggleShortcuts (app/src/shortcuts.rs). Turn-into exists only as Cmd+Alt+1..9 etc. |
+| ED-28 | Cmd+/ turns the block into another kind | BRIEF §7, mockup | All | missing | Cmd+/ is bound to ToggleShortcuts (apps/delu-pad/src/shortcuts.rs). Turn-into exists only as Cmd+Alt+1..9 etc. |
 | ED-29 | Cmd+Enter = Check me (to-do toggle moved to Cmd+Shift+Enter) | BRIEF §7 | All | done-verified | delu_reader::CheckMe bound in editor/keymap.rs; web-reader screenshots; debug API `checkMe()` |
 | ED-30 | Esc closes the top transient layer, then returns to the caret | BRIEF §7 | All | done-unverified | Quiet Escape handling; margin deselect on Esc exists. Layer order not tested. |
-| ED-31 | Editor typeface is a user setting (serif / sans / mono), AI never uses the prose face | design-notes §2 | All | partial | Quiet font settings exist (app/src/font_classes.rs, settings.rs). The AI-never-serif rule is held by margin.rs using UI font, but no test guards it across the setting. |
+| ED-31 | Editor typeface is a user setting (serif / sans / mono), AI never uses the prose face | design-notes §2 | All | partial | Quiet font settings exist (apps/delu-pad/src/font_classes.rs, settings.rs). The AI-never-serif rule is held by margin.rs using UI font, but no test guards it across the setting. |
 | ED-32 | Spellcheck on macOS, Windows, Linux | BRIEF §3.1 (recorded) | Desktop | deferred | Needs other OS runs; recorded, not a pass mark. |
 | ED-33 | CJK / IME input | BRIEF §3.1 (recorded) | All | done-unverified | Inherited Quiet CJK input (vendor/xim-ctext). Not launched on macOS by agents. Linux fcitx5/ibus and Windows deferred. |
 | ED-34 | Screen reader reads a paragraph (VoiceOver, NVDA, Orca) | BRIEF §3.1 (recorded) | Desktop | deferred | Needs other OS runs and a screen reader. Web exposes one canvas by design. |
@@ -110,10 +110,10 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | LIB-07 | Collapse/expand sidebar with Cmd+\ | BRIEF §7 | All | done-unverified | Bound in app.rs and shortcuts.rs. |
 | LIB-08 | Open note is a raised page with 1 px border and whisper shadow | design-notes §4 | All | partial | Theme tokens exist; shadow recipe not audited. |
 | LIB-09 | Renaming a note keeps its annotations and feedback (id in frontmatter) | BRIEF §4.2 | All | done-verified | delu-reader test `renaming_a_note_keeps_its_feedback`; delu-core annotations tests |
-| LIB-10 | Back / forward navigation history | BRIEF §1 (writing app) | Desktop, Web | done-unverified | app/src/nav_history.rs inherited. |
-| LIB-11 | Fork cut down to Markdown only (no databases, boards, `.xml` notes) | BRIEF §3.1 bullet 2 | All | partial | app/src/delu.rs flags hide creation; board/, table/, feishu_theme.rs, siyuan.rs, datatable code still compiled and shipped (wasm 25.9 MB). |
-| LIB-12 | English only at launch | BRIEF §10 | All | partial | Eight extra locale tables in app/src/l10n/ and Chinese source strings remain compiled; user-visible default English. |
-| LIB-13 | Rebrand: no "Quiet" in UI, default folder "Delu Notes", bundle id | BRIEF §10 | All | partial | Done per app/DELU.md. Still Quiet: `quiet` CLI and `.quiet/` data folder, settings "Agent" page (see SET-12), GUIDE URL to s1dashu/quiet-md. |
+| LIB-10 | Back / forward navigation history | BRIEF §1 (writing app) | Desktop, Web | done-unverified | apps/delu-pad/src/nav_history.rs inherited. |
+| LIB-11 | Fork cut down to Markdown only (no databases, boards, `.xml` notes) | BRIEF §3.1 bullet 2 | All | partial | apps/delu-pad/src/delu.rs flags hide creation; board/, table/, feishu_theme.rs, siyuan.rs, datatable code still compiled and shipped (wasm 25.9 MB). |
+| LIB-12 | English only at launch | BRIEF §10 | All | partial | Eight extra locale tables in apps/delu-pad/src/l10n/ and Chinese source strings remain compiled; user-visible default English. |
+| LIB-13 | Rebrand: no "Quiet" in UI, default folder "Delu Notes", bundle id | BRIEF §10 | All | partial | Done per docs/architecture/DELU.md. Still Quiet: `quiet` CLI and `.quiet/` data folder, settings "Agent" page (see SET-12), GUIDE URL to s1dashu/quiet-md. |
 | LIB-14 | Command palette (⌘K) is the primary jump surface | BRIEF §7, mockup Palette | All | missing | See KB-01. parity.md lists the palette as "built"; no such surface exists (Cmd+K is Link). |
 
 ## 3. Annotations
@@ -143,7 +143,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | AN-21 | Pin (P): stays in focus mode and survives re-reads | design-notes §5 | All | partial | Pin state works. Focus mode does not show pinned glyphs (see AN-24). |
 | AN-22 | A / D / R / P act on the open note | BRIEF §7 | All | done-unverified | margin.rs key handler; driven only through the web debug API in practice. |
 | AN-23 | Alt+] / Alt+[ open next / previous margin note, caret stays put | BRIEF §7 | All | missing | Not bound anywhere. |
-| AN-24 | Focus mode (Cmd+.) hides sidebar, underlines and notes except pinned glyphs | BRIEF §7, design-notes §5, mockup Focus | All | partial | Quiet focus mode hides chrome (app/src/focus.rs; Ctrl+Shift+Enter off macOS). `EditorMargin.hidden` exists but nothing sets it. Non-mac key differs from spec. |
+| AN-24 | Focus mode (Cmd+.) hides sidebar, underlines and notes except pinned glyphs | BRIEF §7, design-notes §5, mockup Focus | All | partial | Quiet focus mode hides chrome (apps/delu-pad/src/focus.rs; Ctrl+Shift+Enter off macOS). `EditorMargin.hidden` exists but nothing sets it. Non-mac key differs from spec. |
 | AN-25 | Margin collapses to a 40 px glyph gutter below ~1100 px or in focus mode | design-notes §4 | Desktop, Web | partial | Below 1000 px margin hides behind a status toggle panel (glue.rs `render_margin`); no glyph gutter. |
 | AN-26 | Desktop anatomy at 1440: sidebar 248, handle gutter 64, text 620, gap 52, margin 340 | design-notes §4 | Desktop, Web | partial | MARGIN_W 340, measure 620; COLUMN_GAP is 56 (spec 52); gutter 64 and sidebar 248 not asserted. |
 | AN-27 | Notes arrive closed and silent: no badge, sound, toast or count animation | BRIEF §5.4, design-notes §5 | All | done-unverified | No such effects in code; not tested. |
@@ -162,10 +162,10 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | RD-04 | Sweep every 5 min while writing (default off) | BRIEF §5.2 | All | partial | `Mode::Every5Min` tested in core. No UI switch; app always uses the default mode. |
 | RD-05 | On-save trigger (default off) | BRIEF §5.2 | All | missing | No `OnSave` mode in engine. |
 | RD-06 | Gate: window focused | BRIEF §5.2 | All | done-verified | Engine gate tested; the app passes real window focus (GPUI activation, web `document.hasFocus`) and bridge test `automatic_runs_wait_for_focus_and_power_and_check_me_does_not`. |
-| RD-07 | Gate: not on battery (default) and not in low-power mode | BRIEF §5.2, §9 | Desktop | done-verified | Real sensors in `app/src/delu_reader/env.rs` (starship-battery, `pmset`/`powerprofilesctl`, web Battery API). Unknown reads as allowed and the settings page says so. Same bridge test. |
+| RD-07 | Gate: not on battery (default) and not in low-power mode | BRIEF §5.2, §9 | Desktop | done-verified | Real sensors in `apps/delu-pad/src/delu_reader/env.rs` (starship-battery, `pmset`/`powerprofilesctl`, web Battery API). Unknown reads as allowed and the settings page says so. Same bridge test. |
 | RD-08 | Gate: ≥90 s since last run; ≤12 runs per hour | BRIEF §5.2 | All | done-verified | engine tests `gate_cooldown_is_90_seconds`, `gate_hourly_cap` |
 | RD-09 | Gate: daily dollar cap | BRIEF §5.2 | All | done-verified | `Spend` in `runtime.rs` prices usage with `PriceTable`, persists the day's total, and holds automatic runs at the cap; Check me bypasses. Stepper in settings (default $1.00). |
-| RD-10 | At most 1 note per paragraph and 3 per run | BRIEF §5.4 | All | partial | Defaults in ReaderSettings (3 / 1), tested. App bridge allows 6 per run for the mock (app/DELU.md). |
+| RD-10 | At most 1 note per paragraph and 3 per run | BRIEF §5.4 | All | partial | Defaults in ReaderSettings (3 / 1), tested. App bridge allows 6 per run for the mock (docs/architecture/DELU.md). |
 | RD-11 | "Nothing to flag" is normal and shows nothing | BRIEF §5.4 | All | done-verified | schema `nothing_to_flag`; delu-ai integration tests |
 | RD-12 | Automatic runs keep medium/high confidence only; low only when asked | BRIEF §5.4 | All | done-verified | `min_confidence_auto`; postprocess tests |
 | RD-13 | Dedupe by kind + quote + block | BRIEF §5.4 | All | done-verified | loop test `reading_the_same_text_twice_does_not_stack_notes_on_one_quote` |
@@ -245,35 +245,35 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | SET-08 | When it reads: After each paragraph / Every 5 minutes / Only when I ask, with "never while mid-sentence" note | mockup Settings | All | missing | Core `Mode` exists; no control. |
 | SET-09 | "On battery, read only when I ask" switch; "at most N notes per read" stepper; per-kind switches with underline samples | mockup Settings | All | missing | Core settings exist; no UI. |
 | SET-10 | Reader settings persisted per vault or app | mockup Settings | All | missing | No persistence of ReaderSettings. |
-| SET-11 | Appearance: follow system, force light or dark | design-notes, app/DELU.md | All | done-verified | Settings > Appearance; web-theme-dark.png, web-theme-home-dark.png |
-| SET-12 | Remove Quiet "Agent" settings page (lets agents read and write the library, points at s1dashu/quiet-md) | BRIEF §1 promise 3, §10 | Desktop | missing | app/src/agent_connect.rs and Page::Agents still ship. |
+| SET-11 | Appearance: follow system, force light or dark | design-notes, docs/architecture/DELU.md | All | done-verified | Settings > Appearance; web-theme-dark.png, web-theme-home-dark.png |
+| SET-12 | Remove Quiet "Agent" settings page (lets agents read and write the library, points at s1dashu/quiet-md) | BRIEF §1 promise 3, §10 | Desktop | missing | apps/delu-pad/src/agent_connect.rs and Page::Agents still ship. |
 | SET-13 | Shortcut remapping; every command shows its key | BRIEF §7 | Desktop, Web | partial | Quiet shortcuts page exists; no palette to show keys in. |
 | SET-14 | Vault and files page: folder path, rebuild index, conflict copies | mockup Settings, BRIEF §4.4 | Desktop, Web | partial | Quiet "Documents" page plus the new Sync and Earlier-note search sections; conflict list via the banner and merge view. No "rebuild index". |
 | SET-15 | Cmd+, opens settings | BRIEF §7 | All | done-unverified | Bound in app.rs. |
-| SET-16 | No telemetry, no update check, no startup network | BRIEF §10 | All | partial | `usage::on()` returns false; `update::NETWORK_ENABLED = false` (app/DELU.md). Dead telemetry and updater code with quiet.md URLs still compiled. |
+| SET-16 | No telemetry, no update check, no startup network | BRIEF §10 | All | partial | `usage::on()` returns false; `update::NETWORK_ENABLED = false` (docs/architecture/DELU.md). Dead telemetry and updater code with quiet.md URLs still compiled. |
 
 ## 7. Themes and visual
 
 | ID | Requirement | Source | Scope | Status | Evidence |
 |---|---|---|---|---|---|
-| TH-01 | Paper and ink tokens, light and dark, match design-notes hex values | design-notes §3 | All | done-verified | app/src/delu_theme.rs test against hex table |
+| TH-01 | Paper and ink tokens, light and dark, match design-notes hex values | design-notes §3 | All | done-verified | apps/delu-pad/src/delu_theme.rs test against hex table |
 | TH-02 | Five annotation hue triples (line, tint, ink), light and dark | design-notes §3 | All | done-verified | kinds.rs constants equal the table (checked by reading). |
-| TH-03 | Bundled fonts: Bricolage 500/650/750, Newsreader 400/400i/600, Geist Mono 400/500, Latin subset, system fallback | BRIEF §9, design-notes §2 | All | done-verified | app/src/delu_fonts.rs, assets/fonts/delu; web-theme-note.png |
+| TH-03 | Bundled fonts: Bricolage 500/650/750, Newsreader 400/400i/600, Geist Mono 400/500, Latin subset, system fallback | BRIEF §9, design-notes §2 | All | done-verified | apps/delu-pad/src/delu_fonts.rs, assets/fonts/delu; web-theme-note.png |
 | TH-04 | Roles: serif = writer, sans = app and AI, mono = files; AI never serif | BRIEF §6 rule 1 | All | done-unverified | Margin uses UI font; writer reply in prose face. No test. |
-| TH-05 | Scale: 20 px prose at 1.55, 620 measure, 13 UI, 13.5 margin, 24 H2, 38 title | design-notes §2 | Desktop, Web | done-unverified | Theme CSS sets 20/31 and 620 (app/DELU.md). Other sizes unaudited. |
+| TH-05 | Scale: 20 px prose at 1.55, 620 measure, 13 UI, 13.5 margin, 24 H2, 38 title | design-notes §2 | Desktop, Web | done-unverified | Theme CSS sets 20/31 and 620 (docs/architecture/DELU.md). Other sizes unaudited. |
 | TH-06 | Headings roman, tracking −0.02 to −0.03 em; old-style figures in prose, tabular in mono; dark prose weight 370 | design-notes §2 | All | missing | Not found; only static 400 instances are bundled. |
-| TH-07 | 4 pt spacing scale; radii 4/6/10/14/22; two elevations, one shadow recipe | design-notes §4 | All | partial | Design system in app/src/design/*; not audited against the scale. |
+| TH-07 | 4 pt spacing scale; radii 4/6/10/14/22; two elevations, one shadow recipe | design-notes §4 | All | partial | Design system in apps/delu-pad/src/design/*; not audited against the scale. |
 | TH-08 | All surfaces opaque; no blur, gradient or glow | BRIEF §9, design-notes §3 | All | done-verified | commits 42e0d8dd (Windows), 70018f95 (macOS) |
 | TH-09 | One monochrome 16 px icon set at 1.5 px stroke, five kind glyphs from the same set | BRIEF §9 | All | partial | Icon set includes kind-* glyphs (margin.rs); stroke/size consistency unchecked. |
 | TH-10 | WCAG contrast of text, rules and underlines as measured in design-notes | design-notes §3 | All | missing | No contrast test in the repo. |
 | TH-11 | Caret and focus ring: ink in light, pear in dark; focus rings appear instantly | design-notes §3, §6 | All | done-unverified | Tokens `Caret`, `Focus` defined; behaviour unchecked. |
 | TH-12 | Motion: 90 ms press/hover, 160 ms palette/menu/note/sheet, only opacity + 4–8 px translate, no spring | design-notes §6 | All | missing | No motion tokens or tests found. |
 | TH-13 | New underlines fade in over 160 ms, once | design-notes §6 | All | missing | marks.rs paints instantly. |
-| TH-14 | Reduced motion: everything instant | design-notes §6 | All | missing | No reduced-motion handling in app/src. |
+| TH-14 | Reduced motion: everything instant | design-notes §6 | All | missing | No reduced-motion handling in apps/delu-pad/src. |
 | TH-15 | Nothing animates at rest; caret blink stops after a few seconds idle and when window inactive | BRIEF §9 | Desktop, Web | partial | Needs an idle repaint profile (see PERF-04). |
 | TH-16 | Dashed, dotted, double underlines via custom paint (solid + wavy native) | BRIEF §9 | Desktop, Web | done-verified | marks.rs paints all five as quads |
 | TH-17 | Highlight / tint quads with 3 px radius, no blend modes | BRIEF §9 | Desktop, Web | done-verified | marks.rs active tint `corner_radii(px(3.))` |
-| TH-18 | Appearance of "Delu" doc theme is the default document theme | app/DELU.md | All | done-verified | assets/themes, web-theme-*.png |
+| TH-18 | Appearance of "Delu" doc theme is the default document theme | docs/architecture/DELU.md | All | done-verified | assets/themes, web-theme-*.png |
 | TH-19 | Screen parity: Desktop writing, light | mockup Desktop writing, design/desktop-main.png | Desktop, Web | partial | web-reader-margin-light.png exists; no side-by-side audit against the mockup (sidebar content, top bar, status bar differ). |
 | TH-20 | Screen parity: Desktop writing, dark | mockup Dark, design/dark.png | Desktop, Web | partial | web-reader-margin-dark.png, web-theme-home-dark.png; no audit. |
 | TH-21 | Screen parity: Command palette | mockup Palette, design/desktop-palette.png | All | missing | Screen does not exist. |
@@ -281,7 +281,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | TH-23 | Screen parity: Settings, Delu | mockup Settings, design/settings.png | All | missing | Screen does not exist. |
 | TH-24 | Screen parity: Focus mode | design/focus.png | All | partial | Quiet focus mode differs from the spec (AN-24). |
 | TH-25 | Repeatable visual check: screenshots of every screen vs the mockup, light and dark, via Orca | CLAUDE.md | Web | missing | Only ad hoc screenshots in docs/screenshots. |
-| TH-26 | Web ships Inter and JetBrains Mono as well (board font substitute) | app/DELU.md | Web | partial | Extra download for a feature that is off; remove with the board code. |
+| TH-26 | Web ships Inter and JetBrains Mono as well (board font substitute) | docs/architecture/DELU.md | Web | partial | Extra download for a feature that is off; remove with the board code. |
 
 ## 8. Keyboard model and command palette
 
@@ -299,7 +299,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | ID | Requirement | Source | Scope | Status | Evidence |
 |---|---|---|---|---|---|
 | MOB-01 | Mobile design file `design/mockup-mobile.html` (the spec for this group) | Owner, in progress | Mobile | deferred | Being designed; every MOB row below is judged against BRIEF §8 until it lands, then must be re-read against it. |
-| MOB-02 | Responsive layout: phone, tablet portrait and landscape breakpoints | BRIEF §8 | Mobile | missing | Only `<meta viewport>` in app/web/index.html; layout is desktop-only. |
+| MOB-02 | Responsive layout: phone, tablet portrait and landscape breakpoints | BRIEF §8 | Mobile | missing | Only `<meta viewport>` in platforms/web/index.html; layout is desktop-only. |
 | MOB-03 | Notes list screen replaces the sidebar, with back chevron | BRIEF §8 | Mobile | missing | Not started. |
 | MOB-04 | 30 px gutter of kind glyphs; underlines stay in the text | BRIEF §8 | Mobile | missing | Not started. |
 | MOB-05 | Open note as a bottom sheet over the lower half; anchored sentence scrolls into view above it | BRIEF §8 | Mobile | missing | Not started. |
@@ -323,7 +323,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | ID | Requirement | Source | Scope | Status | Evidence |
 |---|---|---|---|---|---|
 | SYN-01 | Block-aware three-way merge of `.md` against last synced version | BRIEF §4.4 | All | done-verified | delu-sync markdown.rs, diff3.rs; tests/merge.rs (27) |
-| SYN-02 | Same block changed both sides: keep both, write conflict copy beside original | BRIEF §4.4 | All | done-verified | delu-git merge writes the callout and "Note (conflict 2026-12-04 laptop).md" (named for the other device); tests/sync.rs `the_same_text_edited_twice_…`, `a_second_conflict_the_same_day_…`. Name format fixed in docs/sync-protocol.md §3; BRIEF §4.4 wording (`note (conflict, device, date).md`) still to be corrected (DOC-02). |
+| SYN-02 | Same block changed both sides: keep both, write conflict copy beside original | BRIEF §4.4 | All | done-verified | delu-git merge writes the callout and "Note (conflict 2026-12-04 laptop).md" (named for the other device); tests/sync.rs `the_same_text_edited_twice_…`, `a_second_conflict_the_same_day_…`. Name format fixed in docs/spec/sync-protocol.md §3; BRIEF §4.4 wording (`note (conflict, device, date).md`) still to be corrected (DOC-02). |
 | SYN-03 | Conflict banner and merge view in the UI | BRIEF §4.4 | Desktop, Web | partial | Banner under the header ("N notes were changed on two devices"), status line "Sync · …" in the top bar, and a merge view (this device / other device side by side; keep either or both) for conflict callouts (`delu_sync::find_conflicts`/`resolve_conflict`) and conflict copies. Native only; not viewed (native is build-only), tested on files. |
 | SYN-04 | Annotation logs merge as union of lines, deduped by event id | BRIEF §4.4 | All | done-verified | delu-sync `merge_annotation_logs`; delu-annot `merge_laws`, `concurrent_edits_converge` |
 | SYN-05 | App writes `.gitattributes` with `merge=union` for the annotations folder | BRIEF §4.4 | Desktop | done-verified | `GitVault::open_or_init` writes or appends it once; tests/sync.rs `attributes_are_written_once_…`. |
@@ -334,7 +334,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | SYN-10 | Built-in git: commit after 2 min idle and on quit, pull and push over HTTPS with token; never shows git terms | BRIEF §4.4, §8 phase 5 | Desktop, Android | done-unverified | Wired on desktop: Settings > Vault and files > Sync (off by default; remote, user, token in the OS keychain via `NativeSecretStore`, device name, Sync now, last status). `CommitDebounce` fed by the watcher; sync runs after 2 quiet minutes and once on open; commit on quit. Tests on a temp bare repo (`delu_sync::engine`). Android not built. |
 | SYN-11 | Git sync absent on web (no CORS on git hosts) | BRIEF §3.3 | Web | done-verified | Nothing built; parity.md "n/a". |
 | SYN-12 | No Delu account required for any feature | BRIEF §1 promise 5 | All | done-verified | No account or auth code in repo. |
-| SYN-13 | Delu Sync: documented protocol (`docs/sync-protocol.md`), E2E encryption, QR device pairing, self-host server | BRIEF §4.4 (later) | All | partial | docs/sync-protocol.md written: on-disk contract (sections 1 to 6, implemented) and a draft of the Delu Sync API (section 7, open questions listed). No code for encryption, pairing or the server. |
+| SYN-13 | Delu Sync: documented protocol (`docs/spec/sync-protocol.md`), E2E encryption, QR device pairing, self-host server | BRIEF §4.4 (later) | All | partial | docs/spec/sync-protocol.md written: on-disk contract (sections 1 to 6, implemented) and a draft of the Delu Sync API (section 7, open questions listed). No code for encryption, pairing or the server. |
 | SYN-14 | Warn when another sync tool is detected on a Delu Sync folder | BRIEF §4.4 (later) | Desktop | missing | Post-v1. |
 
 ## 11. Performance budgets
@@ -346,7 +346,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | PERF-03 | Typing latency, 10k-word note: < 8 ms per frame | BRIEF §7 | Desktop, Web | deferred | Native deferred; web could be measured via Orca (not done). |
 | PERF-04 | Idle CPU 0 % (no redraw loop) after 30 s | BRIEF §7, §3.1 | Desktop, Web | partial | Reader polls every 2 s (RD-32). Needs a profile of an idle window on web. |
 | PERF-05 | Download < 30 MB (desktop) | BRIEF §7 | Desktop | missing | No release binary measured; Quiet reported 18 MB before our additions. |
-| PERF-06 | Web download 9–16 MB compressed | BRIEF §3.3 | Web | partial | wasm is 25.9 MB after wasm-opt (app/DELU.md); compressed size not recorded; dead board/table/l10n code inflates it. |
+| PERF-06 | Web download 9–16 MB compressed | BRIEF §3.3 | Web | partial | wasm is 25.9 MB after wasm-opt (docs/architecture/DELU.md); compressed size not recorded; dead board/table/l10n code inflates it. |
 | PERF-07 | AI calls while idle: 0 | BRIEF §7 | All | done-verified | Engine only plans runs from dirty blocks; delu-ai tests (no plan with no edits) |
 | PERF-08 | Index lazily; re-parse only files whose hash changed | BRIEF §7 | All | partial | delu-core index.rs hashing not confirmed; app mirror caps at 300 notes / 200 KB each. |
 | PERF-09 | Virtualise blocks; margin notes laid out only for visible blocks; anchors resolved lazily | BRIEF §9 | Desktop, Web | partial | Quiet editor virtualises; margin lays out all cards (margin.rs). |
@@ -368,7 +368,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | SEC-06 | Prompt: untrusted data tags on ctx, review, earlier, note | BRIEF §5.5 | All | done-verified | prompt.rs TAGS; tests |
 | SEC-07 | CI: fmt, clippy pedantic `-D warnings`, tests on 3 OS, wasm32, app builds on macOS/Windows/Linux/web | CLAUDE.md | All | partial | cicd/ci.yaml covers fmt, clippy, tests, wasm32 and the app builds on macOS and web. The 3-OS matrix was in .github/workflows/ci.yml, removed 4 Dec 2026; Windows and Linux are not built now |
 | SEC-08 | Doc tests on all public items; missing_docs warned | CLAUDE.md | All | done-verified | `cargo test --workspace` run on this branch: 435 passed, 0 failed (unit + integration + 56 doc tests) |
-| SEC-09 | MIT licence; Quiet MIT notice retained; OFL fonts credited | BRIEF §10 | All | done-verified | app/LICENSE-UPSTREAM, THIRD_PARTY.md, fonts/delu OFL texts |
+| SEC-09 | MIT licence; Quiet MIT notice retained; OFL fonts credited | BRIEF §10 | All | done-verified | LICENSE-UPSTREAM, THIRD_PARTY.md, fonts/delu OFL texts |
 | SEC-10 | Dependencies pinned (exact before 1.0), default-features off | CLAUDE.md, BRIEF §3.2 | All | partial | Workspace uses major-version ranges; GPUI vendored. Brief asks exact pins. |
 | SEC-11 | Signed and notarised macOS dmg | BRIEF §3.2 packaging | macOS | missing | scripts/release.sh referenced in DELU.md; no signing set-up checked. |
 | SEC-12 | Windows installer/MSIX + winget; Linux AppImage + Flatpak; Android APK | BRIEF §3.2 packaging | Windows, Linux, Android | deferred | Cannot be exercised without those systems. |
@@ -381,15 +381,15 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | WEB-02 | Build: cargo → wasm-bindgen (pinned) → wasm-opt -Oz; dev script serves locally | BRIEF §3.3 | Web | done-verified | scripts/web-build.sh, web-dev.sh (default port 8791, not 8787) |
 | WEB-03 | Repaint only when something changes | BRIEF §3.3 | Web | done-unverified | GPUI default; not profiled. |
 | WEB-04 | Hidden textarea bridge for typing and IME; fonts shipped | BRIEF §3.3 | Web | done-unverified | gpui_web; typing works in screenshots; IME not checked. |
-| WEB-05 | Bundled Delu library opens by default (welcome note, essay, ideas) | app/DELU.md | Web | done-verified | app/web/delu-library; web-delu-home.png |
+| WEB-05 | Bundled Delu library opens by default (welcome note, essay, ideas) | docs/architecture/DELU.md | Web | done-verified | platforms/web/delu-library; web-delu-home.png |
 | WEB-06 | Zip import/export for browsers without folder access | BRIEF §3.3 | Web | missing | Not found. |
 | WEB-07 | Warn that Safari may evict stored data; offer export | BRIEF §3.3, §9 | Web | missing | Not started. |
 | WEB-08 | Search index rebuilt in memory on load; no SQLite | BRIEF §3.3 | Web | done-unverified | Matches design; load time unmeasured. |
 | WEB-09 | `delu-ports` Vault adapter over OPFS / File System Access | BRIEF §3.3 table | Web | partial | App uses Quiet `delu_doc::vfs` plus a `MemoryVault` mirror for the reader; no delu-ports web adapter. |
 | WEB-10 | Browser `fetch` HttpClient and AI calls from the page | BRIEF §3.3 | Web | missing | See AI-19. |
 | WEB-11 | Browser limits accepted and documented: one canvas for screen readers, no spellcheck, big download | BRIEF §3.3, §9 | Web | done-unverified | Stated in the brief; app welcome note wording checked (commit 1216f42e). |
-| WEB-12 | Orca browser is the only visual check; macOS build-only | CLAUDE.md | Web | done-verified | docs/screenshots from Orca; app/DELU.md |
-| WEB-13 | Web debug API `window.__delu` not shipped to production | app/DELU.md | Web | partial | Compiled for all wasm builds; not in the spec, should be gated behind a flag. |
+| WEB-12 | Orca browser is the only visual check; macOS build-only | CLAUDE.md | Web | done-verified | docs/screenshots from Orca; docs/architecture/DELU.md |
+| WEB-13 | Web debug API `window.__delu` not shipped to production | docs/architecture/DELU.md | Web | partial | Compiled for all wasm builds; not in the spec, should be gated behind a flag. |
 
 ## 14. Docs and process
 
@@ -428,32 +428,32 @@ Touches: new `crates/delu-auth` (Credential, PKCE, token refresh, OpenRouter exc
 ### Batch 3. Reader runtime and Delu settings
 
 Covers: RD-02, RD-04 to RD-10, RD-26, RD-31, RD-32, SET-01 to SET-10, SET-12, SET-13 to SET-16, AN-30.
-Touches: `crates/delu-ai/src/engine.rs` (on-save mode, selection runs, daily-cap hook, tier restrictions), `crates/delu-reader/src/session.rs`, `app/src/delu_reader/bridge.rs`, `vault.rs`, `clock.rs`, new `app/src/delu_reader/env.rs` (real focus, battery, low-power), new `app/src/delu_settings.rs`, `app/src/settings.rs` (Page list and nav only), delete `app/src/agent_connect.rs`. After Batch 1 for provider/model lists; build against `MockLlm` first.
+Touches: `crates/delu-ai/src/engine.rs` (on-save mode, selection runs, daily-cap hook, tier restrictions), `crates/delu-reader/src/session.rs`, `apps/delu-pad/src/delu_reader/bridge.rs`, `vault.rs`, `clock.rs`, new `apps/delu-pad/src/delu_reader/env.rs` (real focus, battery, low-power), new `apps/delu-pad/src/delu_settings.rs`, `apps/delu-pad/src/settings.rs` (Page list and nav only), delete `apps/delu-pad/src/agent_connect.rs`. After Batch 1 for provider/model lists; build against `MockLlm` first.
 
 ### Batch 4. Margin and annotation UI
 
 Covers: AN-06 to AN-10, AN-12, AN-16, AN-17, AN-21, AN-24 to AN-26, AN-29, RD-27, RD-28, RD-30, TH-12 to TH-14, TH-04.
-Touches: `app/src/delu_reader/margin.rs`, `marks.rs`, `state.rs`, `kinds.rs`, `layout.rs`, `glue.rs`, `app/src/focus.rs` (hide notes and underlines, show pinned glyphs), `crates/delu-core/src/annotations.rs` (highlight and comment creation API), `crates/delu-annot` (open-points listing), motion tokens in `app/src/delu_theme.rs`. Does not bind keys (Batch 5 owns keymaps).
+Touches: `apps/delu-pad/src/delu_reader/margin.rs`, `marks.rs`, `state.rs`, `kinds.rs`, `layout.rs`, `glue.rs`, `apps/delu-pad/src/focus.rs` (hide notes and underlines, show pinned glyphs), `crates/delu-core/src/annotations.rs` (highlight and comment creation API), `crates/delu-annot` (open-points listing), motion tokens in `apps/delu-pad/src/delu_theme.rs`. Does not bind keys (Batch 5 owns keymaps).
 
 ### Batch 5. Keyboard model, palette and window chrome
 
 Covers: KB-01 to KB-05, ED-18 (prefix), ED-20, ED-24 to ED-30, ED-35, ED-36, LIB-01 to LIB-06, LIB-14, AN-23, AN-22, TH-19 to TH-22, TH-24.
-Touches: `app/src/editor/keymap.rs`, `editor/menus.rs`, `editor/drag.rs`, `app/src/shortcuts.rs`, `app/src/sidebar.rs`, `app/src/search.rs` (becomes the palette), new `app/src/delu_palette.rs` and `app/src/delu_statusbar.rs`, `app/src/app.rs` (layout only). Bindings for Alt+]/[ call actions that Batch 4 exposes.
+Touches: `apps/delu-pad/src/editor/keymap.rs`, `editor/menus.rs`, `editor/drag.rs`, `apps/delu-pad/src/shortcuts.rs`, `apps/delu-pad/src/sidebar.rs`, `apps/delu-pad/src/search.rs` (becomes the palette), new `apps/delu-pad/src/delu_palette.rs` and `apps/delu-pad/src/delu_statusbar.rs`, `apps/delu-pad/src/app.rs` (layout only). Bindings for Alt+]/[ call actions that Batch 4 exposes.
 
 ### Batch 6. Phones, tablets and the web platform
 
 Covers: MOB-02 to MOB-14, MOB-15 (decision first), MOB-16, MOB-18, AI-19 (web fetch), AI-33 to AI-35, WEB-06, WEB-07, WEB-09, WEB-10, WEB-13, KB-06, PERF-03 (web).
-Touches: new `app/src/delu_mobile/` (layouts, sheet, dock, swipe, touch input), `app/src/web.rs`, `app/src/web/storage.rs`, `persist.js`, new `app/web/fetch.js` and `secrets.js`, `app/web/index.html`, `scripts/web-*.sh`, Android target files and CI job. Blocked on `design/mockup-mobile.html` and on the owner's Android toolchain decision (GPUI on Android or another UI). Reads Batch 5's key actions but edits none of its files.
+Touches: new `apps/delu-pad/src/delu_mobile/` (layouts, sheet, dock, swipe, touch input), `apps/delu-pad/src/web.rs`, `apps/delu-pad/src/web/storage.rs`, `persist.js`, new `platforms/web/fetch.js` and `secrets.js`, `platforms/web/index.html`, `scripts/web-*.sh`, Android target files and CI job. Blocked on `design/mockup-mobile.html` and on the owner's Android toolchain decision (GPUI on Android or another UI). Reads Batch 5's key actions but edits none of its files.
 
 ### Batch 7. Sync, watcher and embeddings (crate-level services)
 
 Covers: ED-22, SYN-02, SYN-03 (core part), SYN-05, SYN-08 to SYN-10, SYN-13 (protocol doc), RD-14, RD-22 to RD-25.
-Touches: `crates/delu-sync/` (conflict-file detection, git wrapper behind a trait, gitattributes writer), new `crates/delu-git` (git2, vendored), new `crates/delu-embed` (model2vec, int8 flat table), `crates/delu-native/src/watch.rs` (notify + debounce), `crates/delu-reader/src/retrieve.rs`, `crates/delu-core/src/index.rs`, new `docs/sync-protocol.md`. The conflict banner UI hooks into Batch 5's chrome through one new file `app/src/delu_sync.rs`.
+Touches: `crates/delu-sync/` (conflict-file detection, git wrapper behind a trait, gitattributes writer), new `crates/delu-git` (git2, vendored), new `crates/delu-embed` (model2vec, int8 flat table), `crates/delu-native/src/watch.rs` (notify + debounce), `crates/delu-reader/src/retrieve.rs`, `crates/delu-core/src/index.rs`, new `docs/spec/sync-protocol.md`. The conflict banner UI hooks into Batch 5's chrome through one new file `apps/delu-pad/src/delu_sync.rs`.
 
 ### Batch 8. Cut-down, performance, packaging, docs and visual audit
 
 Covers: LIB-11, LIB-12, LIB-13, SEC-02, SEC-03, SEC-10, SEC-11, PERF-04 to PERF-12, ED-05, TH-25, TH-26, WEB-13, DOC-01 to DOC-03.
-Touches: delete or feature-gate `app/src/board/`, `table/`, `gallery/`, `feishu_theme.rs`, `siyuan.rs`, `usage.rs`, `update.rs`, `l10n/` (keep English), `app/Cargo.toml`; `app/web/build.sh`; new `crates/*/benches` and a bench step in `cicd/`; new test corpus under `crates/delu-md/tests/`; `scripts/` packaging; `docs/parity.md`, `docs/BRIEF.md`, `design/design-notes.md` fixes (DOC-02); `docs/screenshots/` plus a repeatable Orca screenshot script for the side-by-side audit. Runs last on app files it deletes, so merge it after Batches 3 to 5 land, or rebase often.
+Touches: delete or feature-gate `apps/delu-pad/src/board/`, `table/`, `gallery/`, `feishu_theme.rs`, `siyuan.rs`, `usage.rs`, `update.rs`, `l10n/` (keep English), `apps/delu-pad/Cargo.toml`; `platforms/web/build.sh`; new `crates/*/benches` and a bench step in `cicd/`; new test corpus under `crates/delu-md/tests/`; `scripts/` packaging; `docs/spec/parity.md`, `docs/spec/BRIEF.md`, `design/design-notes.md` fixes (DOC-02); `docs/screenshots/` plus a repeatable Orca screenshot script for the side-by-side audit. Runs last on app files it deletes, so merge it after Batches 3 to 5 land, or rebase often.
 
 ### Not in any batch (deferred or owner decision)
 
