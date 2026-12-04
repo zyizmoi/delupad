@@ -71,6 +71,7 @@ mod devtools {
     }
     pub fn before_windows() {}
 }
+mod cli_install;
 mod copy_path;
 mod design;
 mod docinfo;
