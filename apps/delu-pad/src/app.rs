@@ -629,6 +629,9 @@ pub struct Workspace {
     widen_from: Option<f32>,
     /// The layout last frame: a drawer or the phone's note sheet does not survive a change of it.
     pub(crate) layout_seen: crate::delu_mobile::Layout,
+    /// Which of the width bands (600, 768, 900, 1000, 1324) the window was in last frame: the
+    /// drawer closes when the window crosses one of them.
+    width_band: u8,
     /// The keyboard's height last frame (iOS): when it grows, the caret is scrolled back into view.
     keyboard_inset: f32,
     /// Narrowing the window hid the sidebar (not the user): widening it until
@@ -1272,6 +1275,7 @@ impl Workspace {
             reminders_wake: None,
             widen_from: None,
             layout_seen: crate::delu_mobile::Layout::Wide,
+            width_band: 0,
             keyboard_inset: 0.,
             sidebar_auto_hidden: false,
             for_files: false,
@@ -3748,6 +3752,14 @@ impl Workspace {
                 self.reader_select(None, window, cx);
             }
         }
+        let width_band = [600., 768., 900., 1000., 1324.]
+            .iter()
+            .filter(|b| f32::from(window.viewport_size().width) >= **b)
+            .count() as u8;
+        if self.width_band != width_band {
+            self.width_band = width_band;
+            self.mobile.drawer = false;
+        }
         let compact = layout == crate::delu_mobile::Layout::Compact;
         // layers on a phone-sized page get a browser entry; Android's back stays the app's
         #[cfg(target_family = "wasm")]
@@ -4477,6 +4489,21 @@ impl Workspace {
             // Esc is how it goes).
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Escape, window, cx| {
+                    // the tablet's drawer and the phone's sheet are the top layers: Esc shuts them
+                    // before the editor can spend it selecting the paragraph behind
+                    if w.mobile.drawer {
+                        w.mobile.drawer = false;
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    if w.reader.selected.is_some()
+                        && w.layout_seen == crate::delu_mobile::Layout::Compact
+                    {
+                        w.reader_select(None, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     // an open popover or menu has Esc before the editor does (Zed's order: the
                     // action of the focused context runs before any key listener)
                     if w.voice_key("escape", window, cx) || w.close_cadence_menu(cx) {

@@ -283,7 +283,7 @@ Same tokens in their dark values. Pear focus fill becomes `#e2df50` with `--hl-i
 
 No tour. Three moments:
 
-1. **First open of the Graph** with at least 12 notes: a small card, top left of the canvas, 320 wide, dismissible: "Your notes, grouped by how they connect. Areas are named after their most connected note, in your words. A dashed line is a relation Delu proposes; it counts only if you confirm it." Buttons: "Show tensions", "Got it". A library of 12 notes or more with no areas gets a second wording instead (never both): "7 notes connect so far. The graph draws the notes that connect. The other 405 are loose. They wait in a row at the bottom instead of floating about, and each one joins in the moment you link it with [[." Buttons: "Show loose notes", "Got it". Dismissing it is kept across launches.
+1. **First open of the Graph** with at least 12 notes: a small card, top left of the canvas, 320 wide, dismissible: "Your notes, grouped by how they connect. Areas are named after their folder, or their most connected note. A dashed line is a relation Delu proposes; it counts only if you confirm it." Buttons: "Show tensions", "Got it". A library of 12 notes or more with no areas gets a second wording instead (never both): "7 notes connect so far. The graph draws the notes that connect. The other 405 are loose. They wait in a row at the bottom instead of floating about, and each one joins in the moment you link it with [[." Buttons: "Show loose notes", "Got it". Dismissing it is kept across launches.
 2. **First time the status chip shows a tension**: nothing extra. The plum glyph and the count are the signal.
 3. **Earlier-note search off**: the notice in §6.5 is the only prompt.
 

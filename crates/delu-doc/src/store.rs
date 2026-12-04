@@ -22,6 +22,7 @@ pub use file_history::{FileChanges, FileDelta, FileState};
 #[path = "layout.rs"]
 mod layout;
 pub(crate) use layout::name_is_title as layout_name_is_title;
+pub(crate) use layout::says_less_than_title;
 pub use layout::{file_link, file_name_for, local_name_for, name_holds, relative, resolve};
 #[path = "shape.rs"]
 mod shape;
@@ -483,6 +484,10 @@ pub struct Store {
     /// over any text but its own keeps it as a version whatever the interval, and so does
     /// leaving the document (`forget_loaded`): the text on disk is never only there (#488).
     written: std::cell::RefCell<HashMap<String, bool>>,
+    /// The `title:` value this library put in a Markdown page's front matter (what its file name
+    /// could not hold), until the rename that follows the title has caught up with it: the key
+    /// is Delu's, and goes again if the title is taken back before then.
+    titled: std::cell::RefCell<HashMap<String, String>>,
     /// Library images and attachments copied beside each 本机文件 this
     /// session, so autosaves reuse the copy instead of making another.
     copied: std::cell::RefCell<HashMap<String, HashMap<PathBuf, String>>>,
@@ -2310,6 +2315,7 @@ impl Store {
             migrated: None,
             loaded: Default::default(),
             written: Default::default(),
+            titled: Default::default(),
             copied: Default::default(),
             parsed: HashMap::new(),
             checked: HashMap::new(),
@@ -3502,6 +3508,8 @@ impl Store {
                 &doc.title.text,
                 &self.markdown_title(id),
                 m.local(),
+                self.titled.borrow().get(id).map(String::as_str),
+                crate::markdown::line_ending(disk.unwrap_or_default()),
             ),
             _ => std::borrow::Cow::Borrowed(front),
         };
@@ -5624,12 +5632,18 @@ impl Store {
         }
         // A Markdown file whose content did not change is left alone: its
         // formatting is the user's.
+        // (The `title:` key is Delu's to keep up to date, so a text that differs in it is a change
+        // even when the page reads back as itself.)
         let same = self.is_markdown(id)
             && disk.as_deref().is_some_and(|d| {
                 d == xml
-                    || self
-                        .parse_doc(id, d)
-                        .is_ok_and(|was| self.serialize_doc(id, &was, Some(d)) == xml)
+                    || (delu_md::frontmatter_key(d, "title")
+                        == delu_md::frontmatter_key(&xml, "title")
+                        && delu_md::frontmatter_key(d, crate::markdown::DELU_TITLE)
+                            == delu_md::frontmatter_key(&xml, crate::markdown::DELU_TITLE)
+                        && self
+                            .parse_doc(id, d)
+                            .is_ok_and(|was| self.serialize_doc(id, &was, Some(d)) == xml))
             });
         if !same {
             // Images and attachments first, so the file never links to a missing one
@@ -5655,6 +5669,22 @@ impl Store {
                 }
             }
             self.write_file(&self.path(id), xml.as_bytes())?;
+            if self.is_markdown(id) {
+                // what this save put in the `title:` key is Delu's until the rename has followed
+                let key = |t: &str| match delu_md::frontmatter_key(t, "title") {
+                    delu_md::KeyValue::Scalar(v) => Some(v.trim().to_string()),
+                    _ => None,
+                };
+                match (key(&xml), disk.as_deref().and_then(key)) {
+                    (Some(v), was) if was.as_ref() != Some(&v) => {
+                        self.titled.borrow_mut().insert(id.to_string(), v);
+                    }
+                    (None, _) => {
+                        self.titled.borrow_mut().remove(id);
+                    }
+                    _ => {}
+                }
+            }
             // The previous text is already in `disk`: a snapshot costs no
             // extra read. History is best-effort — it never fails the save.
             if let Some(previous) = disk.as_deref()
@@ -5805,7 +5835,7 @@ impl Store {
         let front = if self.flat {
             std::borrow::Cow::Borrowed(front)
         } else {
-            crate::markdown::front_with_title(front, &doc.title.text, "", false)
+            crate::markdown::front_with_title(front, &doc.title.text, "", false, None, "\n")
         };
         let text = format!(
             "{front}{}",
@@ -7956,6 +7986,214 @@ mod tests {
                 "front {front:?}"
             );
         }
+    }
+
+    /// A library with these files (relative path, text) written before the store opens it.
+    fn lib_with(name: &str, files: &[(&str, &str)]) -> (Lib, Store) {
+        let lib = Lib::new(name);
+        std::fs::create_dir_all(&lib.0).unwrap();
+        for (n, t) in files {
+            std::fs::write(lib.0.join(n), t).unwrap();
+        }
+        let s = lib.open();
+        (lib, s)
+    }
+
+    fn id_of(s: &mut Store, rel: &str) -> String {
+        s.list().into_iter().find(|e| e.meta.rel == rel).unwrap().id
+    }
+
+    fn only_md(lib: &Lib) -> (String, String) {
+        let f = std::fs::read_dir(&lib.0)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .find(|e| e.path().extension().is_some_and(|x| x == "md"))
+            .unwrap();
+        (
+            f.file_name().to_string_lossy().into_owned(),
+            std::fs::read_to_string(f.path()).unwrap(),
+        )
+    }
+
+    /// Delu never edits or removes front matter it did not write: a `title:` of the author's
+    /// stays as it is through a sidebar rename and an editor title edit; the title typed, which
+    /// the file name cannot say whole, goes in Delu's own `delu-title:`.
+    #[test]
+    fn an_authors_title_key_is_never_rewritten_by_a_rename_or_a_title_edit() {
+        let text = "---\ntitle: My Post\ndate: 2024-01-01\n---\n\nBody.\n";
+        let (lib, mut s) = lib_with("author-key", &[("draft-3.md", text)]);
+        let id = id_of(&mut s, "draft-3.md");
+        s.rename(&id, "Why? cars").unwrap();
+        let (name, now) = only_md(&lib);
+        assert_ne!(name, "draft-3.md", "the file is renamed");
+        let with =
+            |t: &str| text.replace("\n---\n\nBody", &format!("\ndelu-title: {t}\n---\n\nBody"));
+        assert_eq!(
+            now,
+            with("Why? cars"),
+            "the author's lines as they were, and Delu's"
+        );
+        // the same through the editor
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        assert_eq!(d.title.text, "Why? cars", "the page shows the title typed");
+        d.title = crate::model::RichText::plain("Other: way");
+        s.save(&id, &d).unwrap();
+        assert_eq!(only_md(&lib).1, with("\"Other: way\""));
+        // a title the new name says whole: Delu's key goes, the file is as the author had it
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        d.title = crate::model::RichText::plain("Plain");
+        s.save(&id, &d).unwrap();
+        assert_eq!(only_md(&lib), ("Plain.md".to_string(), text.to_string()));
+        // a block-style key too
+        let block = "---\ntitle: >\n  A folded\n  title\nid: 1\n---\n\nBody.\n";
+        let (lib, mut s) = lib_with("author-block", &[("Post.md", block)]);
+        let id = id_of(&mut s, "Post.md");
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        d.title = crate::model::RichText::plain("Why? not");
+        s.save(&id, &d).unwrap();
+        assert_eq!(
+            only_md(&lib).1,
+            block.replace("\n---\n\nBody", "\ndelu-title: Why? not\n---\n\nBody")
+        );
+    }
+
+    /// A long title beside the author's `title:`: whole after a reload (in `delu-title:`), the
+    /// graph's title is still the author's, undone it leaves the bytes (CRLF, blank lines) as they
+    /// were, and it goes with the author's key.
+    #[test]
+    fn a_long_title_beside_an_authors_key_is_whole_after_a_reload() {
+        let long = "word ".repeat(70).trim().to_string();
+        for text in [
+            "---\ntitle: My Post\ndate: 2024-01-01\n---\n\nBody.\n".to_string(),
+            "---\r\ntitle: My Post\r\ndate: 2024-01-01\r\n---\r\n\r\n\r\nBody.\r\n".to_string(),
+        ] {
+            let (lib, mut s) = lib_with("long-beside", &[("Note.md", &text)]);
+            let id = id_of(&mut s, "Note.md");
+            let mut d = s.load_for_edit(&id, false).unwrap();
+            d.title = crate::model::RichText::plain(&long);
+            s.save(&id, &d).unwrap();
+            let (name, now) = only_md(&lib);
+            assert!(name.len() <= 123, "{name}");
+            assert!(
+                now.contains("title: My Post") && now.contains("delu-title: "),
+                "{now:?}"
+            );
+            assert_eq!(
+                delu_md::title(&now, "x"),
+                "My Post",
+                "the graph reads the author's"
+            );
+            drop(s);
+            let mut s = lib.open();
+            let id = id_of(&mut s, &name);
+            let mut d = s.load_for_edit(&id, false).unwrap();
+            assert_eq!(d.title.text, long, "every character, after a reload");
+            // taken back: the file is as it was
+            d.title = crate::model::RichText::plain("Note");
+            s.save(&id, &d).unwrap();
+            assert_eq!(only_md(&lib), ("Note.md".to_string(), text.clone()));
+        }
+        // the author's key is gone (edited out of the file): Delu's own `title:` takes over
+        let text = "---\ntitle: My Post\n---\n\nBody.\n";
+        let (lib, mut s) = lib_with("long-gone", &[("Note.md", text)]);
+        let id = id_of(&mut s, "Note.md");
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        d.title = crate::model::RichText::plain(&long);
+        s.save(&id, &d).unwrap();
+        let (name, now) = only_md(&lib);
+        std::fs::write(lib.0.join(&name), now.replace("title: My Post\n", "")).unwrap();
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        assert_eq!(d.title.text, long);
+        d.title = crate::model::RichText::plain(format!("{long} more"));
+        s.save(&id, &d).unwrap();
+        let (_, now) = only_md(&lib);
+        assert!(
+            now.contains("\ntitle: ") && !now.contains("delu-title"),
+            "{now:?}"
+        );
+        // a delu-title that is not this file's name's slug is not read
+        let stale = "---\ntitle: My Post\ndelu-title: Something else?\n---\n\nBody.\n";
+        assert_eq!(
+            crate::markdown::parse_file(stale, "Note", None).title.text,
+            "Note"
+        );
+        let held = "---\ntitle: My Post\ndelu-title: Note?\n---\n\nBody.\n";
+        assert_eq!(
+            crate::markdown::parse_file(held, "Note？", None).title.text,
+            "Note?"
+        );
+    }
+
+    /// `My Post.md` with `title: My Post` (Obsidian, Hugo, Jekyll): a rename leaves the key.
+    #[test]
+    fn a_title_key_that_the_name_could_hold_is_the_authors_and_survives_a_rename() {
+        let text = "---\ntitle: My Post\n---\n\nBody.\n";
+        let (lib, mut s) = lib_with("author-same", &[("My Post.md", text)]);
+        let id = id_of(&mut s, "My Post.md");
+        s.rename(&id, "Other").unwrap();
+        let (name, now) = only_md(&lib);
+        assert_eq!(name, "Other.md");
+        assert_eq!(now, text);
+    }
+
+    /// Undo before the file followed the title leaves the file as it was.
+    #[test]
+    fn a_title_typed_and_taken_back_before_the_rename_leaves_no_key() {
+        let text = "Body.\n";
+        let (lib, mut s) = lib_with("undo-deferred", &[("Note.md", text)]);
+        let id = id_of(&mut s, "Note.md");
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        d.title = crate::model::RichText::plain("Note?");
+        s.save_editor_naming_later(&id, &d).unwrap();
+        assert!(
+            only_md(&lib).1.contains("title: "),
+            "the title is kept at once"
+        );
+        d.title = crate::model::RichText::plain("Note");
+        s.save_editor_naming_later(&id, &d).unwrap();
+        assert_eq!(only_md(&lib), ("Note.md".to_string(), text.to_string()));
+    }
+
+    /// A CRLF page with a blank line first: the block is written with CRLF and goes without a trace.
+    #[test]
+    fn a_title_key_keeps_the_files_line_endings_and_its_blank_lines() {
+        let text = "\r\nHello\r\n";
+        let (lib, mut s) = lib_with("crlf-key", &[("Note.md", text)]);
+        let id = id_of(&mut s, "Note.md");
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        d.title = crate::model::RichText::plain("Note?");
+        s.save(&id, &d).unwrap();
+        let (_, now) = only_md(&lib);
+        assert!(now.starts_with("---\r\ntitle: "), "{now:?}");
+        assert!(
+            !now.replace("\r\n", "").contains('\n'),
+            "only CRLF: {now:?}"
+        );
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        assert_eq!(d.title.text, "Note?");
+        d.title = crate::model::RichText::plain("Note？");
+        s.save(&id, &d).unwrap();
+        let (name, now) = only_md(&lib);
+        assert_eq!(name, "Note？.md");
+        assert_eq!(now, text);
+    }
+
+    /// A block closed by `...` is one block: the key goes into it, no second block above it.
+    #[test]
+    fn a_title_key_goes_into_a_block_closed_by_dots() {
+        let text = "---\nauthor: x\n...\n\nBody.\n";
+        let (lib, mut s) = lib_with("dots-key", &[("Note.md", text)]);
+        let id = id_of(&mut s, "Note.md");
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        d.title = crate::model::RichText::plain("Note?");
+        s.save(&id, &d).unwrap();
+        let (_, now) = only_md(&lib);
+        assert_eq!(now.matches("---").count(), 1, "{now:?}");
+        assert!(now.starts_with("---\nauthor: x\ntitle: "), "{now:?}");
+        assert_eq!(
+            crate::markdown::front_matter(text).0,
+            "---\nauthor: x\n...\n\n"
+        );
     }
 
     #[test]
@@ -11999,6 +12237,7 @@ mod tests {
             warnings: vec![],
             loaded: Default::default(),
             written: Default::default(),
+            titled: Default::default(),
             copied: Default::default(),
             parsed: HashMap::new(),
             checked: HashMap::new(),
