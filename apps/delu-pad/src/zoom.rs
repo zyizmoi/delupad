@@ -9,17 +9,47 @@ use gpui::*;
 
 actions!(workspace, [ZoomInText, ZoomOutText, ResetTextZoom]);
 
+/// The chords, as written for macOS (`cmd` is Ctrl off the Mac, by `shortcuts::pc_binding`).
+/// `=` and `+` both zoom in, `shift` or not: a browser reports Ctrl+Shift+= as key "+" with
+/// Shift held, which the plain `cmd-+` would not match. The numpad keys report the same keys.
+pub(crate) const CHORDS: [(&str, Step); 7] = [
+    ("cmd-=", Step::In),
+    ("cmd-+", Step::In),
+    ("cmd-shift-=", Step::In),
+    ("cmd-shift-+", Step::In),
+    ("cmd--", Step::Out),
+    ("cmd-_", Step::Out),
+    ("cmd-0", Step::Reset),
+];
+
+/// What a chord does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    In,
+    Out,
+    Reset,
+}
+
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("cmd-=", ZoomInText, None),
-        KeyBinding::new("cmd-+", ZoomInText, None),
-        KeyBinding::new("cmd--", ZoomOutText, None),
-        KeyBinding::new("cmd-0", ResetTextZoom, None),
-    ]);
+    cx.bind_keys(CHORDS.map(|(keys, step)| match step {
+        Step::In => KeyBinding::new(keys, ZoomInText, None),
+        Step::Out => KeyBinding::new(keys, ZoomOutText, None),
+        Step::Reset => KeyBinding::new(keys, ResetTextZoom, None),
+    }));
 }
 
 impl Workspace {
     /// One step up (`Some(true)`), down (`Some(false)`) or back to the theme's size (`None`).
+    /// A zoom key: on the phone layout it is left to the OS (and the browser), the palette's
+    /// commands still zoom.
+    pub fn zoom_key(&mut self, up: Option<bool>, cx: &mut Context<Self>) {
+        if crate::delu_mobile::env(cx).layout == crate::delu_mobile::Layout::Compact {
+            cx.propagate();
+        } else {
+            self.zoom_text(up, cx);
+        }
+    }
+
     pub fn zoom_text(&mut self, up: Option<bool>, cx: &mut Context<Self>) {
         let body = themes::active().num("page.size");
         let pt = themes::doc_size_pt(&crate::settings::prefs().doc_size, body);
