@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>graph spike</title>
+<pre id="out">running</pre>
+<script type="module">
+// ?e=a|b|base&n=2000&iters=20 ; modules are served from ./<e>/ (wasm-bindgen --target web output).
+const q = new URLSearchParams(location.search);
+const e = q.get('e') ?? 'b', n = +(q.get('n') ?? 2000), iters = +(q.get('iters') ?? 20);
+const res = { engine: e, n, ua: navigator.userAgent };
+try {
+  const m = await import(`./${e}/graph_wasm_harness.js`);
+  await m.default();
+  res.mem_start_mb = m.memory_bytes() / 1048576;
+  const t = performance.now();
+  if (iters > 0) res.bench = JSON.parse(m.run(n, iters));
+  res.total_ms = performance.now() - t;
+  res.mem_peak_mb = m.memory_bytes() / 1048576;
+  res.chain = {};
+  for (const depth of (q.get('chains') ?? '400,1900').split(',').map(Number)) {
+    try { res.chain[depth] = m.chain(depth); } catch (err) { res.chain[depth] = 'THROWN ' + err.name + ': ' + err.message; }
+  }
+} catch (err) {
+  res.error = err.name + ': ' + err.message;
+}
+window.__res = res;
+document.getElementById('out').textContent = 'DONE ' + JSON.stringify(res);
+</script>
