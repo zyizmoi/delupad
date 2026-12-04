@@ -140,7 +140,6 @@ fn hash_block(b: &Block, orders: &rustc_hash::FxHashMap<BlockId, String>, h: &mu
             .hash(h),
         BlockKind::Column { ratio } => ratio.to_bits().hash(h),
         BlockKind::File(f) => (&f.src, &f.name, f.view).hash(h),
-        BlockKind::DataTable(t) => (&t.src, t.height.to_bits()).hash(h),
         BlockKind::Table(t) => {
             t.col_widths.iter().for_each(|w| w.to_bits().hash(h));
             (
@@ -663,7 +662,6 @@ impl R<'_> {
             BlockKind::Image { .. } => self.image(b, env, cx),
             BlockKind::SubPageList => self.sub_page_list(b, cx),
             BlockKind::Countdown(c) => self.countdown(b, c, cx),
-            BlockKind::DataTable(t) => self.datatable_block(b, t, cx),
             BlockKind::File(f) => self.file(b, f, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),
             BlockKind::Table(t) => self.table(b, t, env.root, env.width, cx),
@@ -2333,7 +2331,6 @@ impl Editor {
         // before the caches are reset for this frame.
         let overlays = self.render_overlays(window, cx);
         let lightbox = self.lightbox_el(window, cx);
-        self.sync_tables(window, cx);
         let probes = std::mem::take(&mut *self.probes.borrow_mut());
         let origin0 = self.content_origin.get();
         let zoom_badge = self.zoom_badge_el(window);
@@ -2810,12 +2807,6 @@ fn code_rows(cache: &HashMap<BlockId, super::text::TextLayout>) -> HashMap<Block
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t0 = web_time::Instant::now();
-        if self.table_open() {
-            return div()
-                .size_full()
-                .children(self.table_el())
-                .into_any_element();
-        }
         // Which caption (if any) is being typed in this frame. Captions that
         // are not focused render their inline formulas instead of the source.
         let editing = self
@@ -3147,7 +3138,6 @@ impl R<'_> {
             BlockKind::Image { .. } => self.image(b, env, cx),
             BlockKind::SubPageList => self.sub_page_list(b, cx),
             BlockKind::Countdown(c) => self.countdown(b, c, cx),
-            BlockKind::DataTable(t) => self.datatable_block(b, t, cx),
             BlockKind::File(f) => self.file(b, f, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),
             BlockKind::Table(t) => self.table(b, t, env.root, env.width, cx),

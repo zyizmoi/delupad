@@ -390,26 +390,6 @@ fn the_sandbox_has_no_files_or_network() {
 }
 
 #[test]
-fn reads_a_data_table() {
-    let lib = library(&[]);
-    let mut store = Store::open_at(lib.clone()).unwrap();
-    store
-        .create_table_in(
-            "Books",
-            &delu_doc::table::Base::blank_named(0, "Shelf", "Column"),
-            None,
-        )
-        .unwrap();
-    drop(store);
-    let t = json(&lib, &["table", "Books"]);
-    assert_eq!(t["table"], "Shelf");
-    assert_eq!(t["fields"][0], "Column 1");
-    assert_eq!(t["rows"].as_array().unwrap().len(), 5);
-    let edit = delu(&lib, &["insert", "Books", "--md", "x"]);
-    assert!(String::from_utf8_lossy(&edit.stderr).starts_with("error[read_only]"));
-}
-
-#[test]
 fn not_a_library() {
     let dir = std::env::temp_dir().join(format!("delu-cli-test-empty-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -492,59 +472,6 @@ fn long_reads_are_cut_with_a_hint() {
 }
 
 #[test]
-fn data_table_rows_are_written_in_one_commit() {
-    let lib = library(&[]);
-    ok(
-        &lib,
-        &[
-            "new",
-            "Books",
-            "--kind",
-            "table",
-            "--csv",
-            "Title,Pages,Read\nDune,412,false\n",
-        ],
-    );
-    let t = json(&lib, &["table", "Books"]);
-    assert_eq!(t["schema"][1]["type"], "number");
-    let added = json(
-        &lib,
-        &[
-            "table",
-            "add",
-            "Books",
-            "--set",
-            "Title=Emma",
-            "--set",
-            "Pages=320",
-        ],
-    );
-    let id = added["added"][0].as_str().unwrap().to_string();
-    ok(
-        &lib,
-        &["table", "update", "Books", &id, "--set", "Read=true"],
-    );
-    let rows = json(&lib, &["table", "Books"])["rows"].clone();
-    assert_eq!(
-        (rows[1]["Title"].as_str(), rows[1]["Pages"].as_str()),
-        (Some("Emma"), Some("320"))
-    );
-    assert_ne!(rows[1]["Read"], "", "the checkbox is set");
-    // A script that fails after adding rows leaves the file alone.
-    let o = script(
-        &lib,
-        "const b = lib.doc('Books'); b.addRows([{ Title: 'Lost' }]); throw new Error('no')",
-        &[],
-    );
-    assert_eq!(o.status.code(), Some(1));
-    assert_eq!(json(&lib, &["table", "Books"])["total"], 2);
-    let bad = delu(&lib, &["table", "add", "Books", "--set", "Nope=1"]);
-    assert!(String::from_utf8_lossy(&bad.stderr).contains("no field \"Nope\""));
-    ok(&lib, &["table", "delete", "Books", &id]);
-    assert_eq!(json(&lib, &["table", "Books"])["total"], 1);
-}
-
-#[test]
 fn history_undoes_a_save() {
     let lib = library(&[("Plan", PLAN)]);
     ok(&lib, &["set", "Plan#2", "--text", "Ship it all"]);
@@ -574,27 +501,21 @@ fn imports_files_but_not_from_scripts() {
     let src = lib.with_extension("src");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(src.join("note.md"), "# Note\n\n- [ ] from outside\n").unwrap();
-    std::fs::write(src.join("data.csv"), "Name,Count\nA,1\nB,2\n").unwrap();
     ok(&lib, &["mkdir", "In"]);
     let out = ok(
         &lib,
         &[
             "import",
             src.join("note.md").to_str().unwrap(),
-            src.join("data.csv").to_str().unwrap(),
             "--in",
             "In",
         ],
     );
-    assert!(
-        out.contains("imported In/note.md") && out.contains("imported In/data.sqlite"),
-        "{out}"
-    );
+    assert!(out.contains("imported In/note.md"), "{out}");
     assert_eq!(
         json(&lib, &["blocks", "In/note.md", "--kind", "todo"])["blocks"][0]["text"],
         "from outside"
     );
-    assert_eq!(json(&lib, &["table", "In/data.sqlite"])["total"], 2);
     let o = script(
         &lib,
         &format!(
@@ -653,7 +574,6 @@ fn every_command_has_help() {
         "rename",
         "mv",
         "rm",
-        "table",
         "history",
         "restore",
         "trash",

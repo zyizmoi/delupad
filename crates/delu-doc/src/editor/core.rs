@@ -860,7 +860,7 @@ impl Core {
     }
 
     /// Every file source this editor can still bring back: the cover, images,
-    /// attachments (inline ones too) and 数据表 files of the open document, and
+    /// attachments (inline ones too) of the open document, and
     /// of the undo and redo snapshots behind it. The unused-asset sweep reads
     /// the disk, so without these a picture deleted a moment ago — still one
     /// Undo away — would be taken as unused (#237).
@@ -872,7 +872,6 @@ impl Core {
                     BlockKind::Image { src, .. } | BlockKind::File(FileBlock { src, .. }) => {
                         out.push(src.clone())
                     }
-                    BlockKind::DataTable(t) => out.push(t.src.clone()),
                     _ => {}
                 }
                 out.extend(
@@ -1515,19 +1514,6 @@ impl Core {
         if let Some(BlockKind::File(f)) = self.block_mut(id).map(|b| &mut b.kind) {
             f.view = view;
         }
-    }
-
-    /// 数据表: which table and view block `id` shows, and its height. False when nothing changed.
-    pub fn set_table_ref(&mut self, id: BlockId, t: crate::table::TableRef) -> bool {
-        if !matches!(self.kind_of(id), Some(BlockKind::DataTable(old)) if *old != t) {
-            return false;
-        }
-        self.checkpoint(EditKind::Other);
-        self.break_coalescing();
-        if let Some(b) = self.block_mut(id) {
-            b.kind = BlockKind::DataTable(t);
-        }
-        true
     }
 
     /// 文本视图: the block becomes a paragraph holding the attachment

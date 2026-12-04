@@ -454,7 +454,7 @@ fn objects(c: &Core, f: impl Fn(&InlineKind) -> bool) -> Vec<Pos> {
 fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
     let us = c.units();
     let any = |rng: &mut Rng| rng.pick(&us).id;
-    match rng.below(34) {
+    match rng.below(33) {
         0 => {
             c.delete_to_start();
             "delete_to_start".into()
@@ -539,32 +539,12 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             )
         }
         6 => {
-            let ts = visible(c, |b| matches!(b.kind, BlockKind::DataTable(_)));
-            let Some(&id) = ts.get(rng.below(ts.len().max(1))) else {
-                return "set_table_ref(none)".into();
-            };
-            let Some(BlockKind::DataTable(mut t)) = c.block(id).map(|b| b.kind.clone()) else {
-                unreachable!()
-            };
-            match rng.below(3) {
-                0 => t.height = (100 + rng.below(800)) as f32,
-                1 => t.width = rng.chance(50).then(|| (300 + rng.below(900)) as f32),
-                _ => {
-                    (t.table, t.view) = (
-                        Some("表 & <1>".into()),
-                        rng.chance(50).then(|| "看板".into()),
-                    )
-                }
-            }
-            format!("set_table_ref({id:?}) = {}", c.set_table_ref(id, t))
-        }
-        7 => {
             // The slash menu: a block after the caret's (or in place of an empty paragraph).
             let head = c.sel.head.block;
             let empty = c.block(head).is_some_and(|b| {
                 matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()
             });
-            let (name, b) = match rng.below(8) {
+            let (name, b) = match rng.below(7) {
                 0 => (
                     "divider",
                     Block::new(BlockKind::Divider, RichText::default()),
@@ -576,14 +556,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
                         RichText::default(),
                     ),
                 ),
-                2 => (
-                    "datatable",
-                    Block::new(
-                        BlockKind::DataTable(crate::table::TableRef::new(".assets/n.sqlite")),
-                        RichText::default(),
-                    ),
-                ),
-                3 => {
+                2 => {
                     let (nr, nc) = (1 + rng.below(3), 1 + rng.below(3));
                     let t = Table {
                         col_widths: vec![100.; nc],
@@ -599,7 +572,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
                         Block::new(BlockKind::Table(t), RichText::default()),
                     )
                 }
-                4 => {
+                3 => {
                     let n = 2 + rng.below(3);
                     let cols = (0..n)
                         .map(|_| {
@@ -617,7 +590,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
                         Block::new(BlockKind::Grid, RichText::default()).with_children(cols),
                     )
                 }
-                5 => (
+                4 => (
                     "callout",
                     Block::new(
                         BlockKind::Callout {
@@ -631,7 +604,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
                     )
                     .with_children(vec![Block::text("")]),
                 ),
-                6 => (
+                5 => (
                     "quote",
                     Block::new(BlockKind::Quote, RichText::default())
                         .with_children(vec![Block::text("")]),
@@ -666,7 +639,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             c.sel = Selection::caret(Pos::new(first.unwrap_or(after), 0));
             format!("slash {name}: insert_block -> {nid:?}")
         }
-        8 => {
+        7 => {
             // Files dropped on the page: beside a block, or at the caret.
             let blocks = parse("<title></title><img src=\"drop.png\" width=\"40\"/><figure view-type=\"Card\"><source path=\"/d/a.zip\" name=\"a.zip\"/></figure>").unwrap().blocks;
             let blocks = blocks[..1 + rng.below(blocks.len())].to_vec();
@@ -694,7 +667,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             c.sel = Selection::caret(Pos::new(p, 0));
             "insert_blocks".into()
         }
-        9 => {
+        8 => {
             let os = visible(c, |b| matches!(b.kind, BlockKind::Ordered { .. }));
             let Some(&id) = os.get(rng.below(os.len().max(1))) else {
                 return "set_ordered_number(none)".into();
@@ -703,14 +676,14 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             c.set_ordered_number(id, v, cont);
             format!("set_ordered_number({id:?}, {v}, {cont})")
         }
-        10 => {
+        9 => {
             let ids = c.selected_blocks();
             let kind = random_kind(rng);
             let name = format!("toggle_turn_into({ids:?}, {kind:?})");
             c.toggle_turn_into(&ids, kind);
             name
         }
-        11 => {
+        10 => {
             let cs = visible(c, |b| {
                 b.kind.is_container()
                     && !matches!(b.kind, BlockKind::Grid | BlockKind::Column { .. })
@@ -722,19 +695,19 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             c.unwrap_container(&kids);
             format!("unwrap_container({id:?})")
         }
-        12 => {
+        11 => {
             let ids = c.selected_blocks();
             let a = *rng.pick(&[Align::Left, Align::Center, Align::Right]);
             c.set_align(&ids, a);
             format!("set_align({ids:?}, {a:?})")
         }
-        13 => {
+        12 => {
             let ids = c.selected_blocks();
             let bg = random_color(rng);
             c.set_block_bg(&ids, bg.clone());
             format!("set_block_bg({ids:?}, {bg:?})")
         }
-        14 => {
+        13 => {
             let ts = visible(c, |b| matches!(b.kind, BlockKind::Todo { .. }));
             let Some(&id) = ts.get(rng.below(ts.len().max(1))) else {
                 return "toggle_todo(none)".into();
@@ -742,14 +715,14 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             c.toggle_todo(id);
             format!("toggle_todo({id:?})")
         }
-        15 => {
+        14 => {
             let mut all = vec![];
             c.doc.for_each_block(|b| all.push(b.id));
             let id = *rng.pick(&all);
             c.unfold_to(id);
             format!("unfold_to({id:?})")
         }
-        16 => {
+        15 => {
             let id = any(rng);
             if id == TITLE {
                 return "delete_block(title)".into();
@@ -757,7 +730,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             c.delete_block(id);
             format!("delete_block({id:?})")
         }
-        17 => {
+        16 => {
             // ⌘⇧↑ / ⌘⇧↓ (the view's move_block_by): the selected blocks swap with the sibling before / after them.
             let down = rng.chance(50);
             let ids = c.selected_blocks();
@@ -798,7 +771,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             }
             format!("move_block_by({ids:?}, down {down})")
         }
-        18 => {
+        17 => {
             let gs = visible(c, |b| matches!(b.kind, BlockKind::Grid));
             let Some(&g) = gs.get(rng.below(gs.len().max(1))) else {
                 return "grid(none)".into();
@@ -832,24 +805,24 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
                 }
             }
         }
-        19 => {
+        18 => {
             let (what, f) = random_marks(rng);
             c.apply_marks(f);
             format!("apply_marks({what})")
         }
-        20 => {
+        19 => {
             // A URL typed, then a space.
             let url = *rng.pick(&["https://a.cn/x?y=1", "www.b.org", "http://例.中国"]);
             c.insert_text(url);
             c.insert_text(" ");
             format!("autolink({url:?}) = {}", c.autolink())
         }
-        21 => {
+        20 => {
             let s = *rng.pick(MARKDOWN);
             c.paste_markdown(s);
             format!("paste_markdown({s:?})")
         }
-        22 => {
+        21 => {
             // ⌘C / ⌘X, then ⌘V where the caret goes: our own copy, another app's HTML, or Markdown text.
             let cut = rng.chance(40);
             let Some((text, blocks)) = c.copied() else {
@@ -885,7 +858,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             }
             format!("{} + paste (way {how})", if cut { "cut" } else { "copy" })
         }
-        23 => {
+        22 => {
             let mut srcs = vec![];
             c.doc.for_each_block(|b| {
                 if let BlockKind::Image { src, .. } = &b.kind {
@@ -901,13 +874,13 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
                 c.relink_image(&from, "relinked/新 图.png")
             )
         }
-        24 => {
+        23 => {
             let to = |s: &str| s.starts_with('/').then(|| format!("/moved{s}"));
             base.relink_files(&to);
             let changed = c.relink_files(&to);
             format!("relink_files = {changed}")
         }
-        25 => {
+        24 => {
             let t = *rng.pick(&["新标题", "", "a/b <c> & 😀👍🏽", "  空格  "]);
             // (a title it already has changes nothing, the history included)
             if c.doc.title.text != t {
@@ -916,7 +889,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             c.receive_file_title(t);
             format!("receive_file_title({t:?})")
         }
-        26 => {
+        25 => {
             // The picture's own controls: size, crop and description.
             let is = visible(c, |b| matches!(b.kind, BlockKind::Image { .. }));
             let Some(&id) = is.get(rng.below(is.len().max(1))) else {
@@ -941,7 +914,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             }
             format!("image props({id:?}, {which})")
         }
-        27 => {
+        26 => {
             // A code block's language, name (caption.rs) and wrapping.
             let cs = visible(c, |b| matches!(b.kind, BlockKind::Code { .. }));
             let Some(&id) = cs.get(rng.below(cs.len().max(1))) else {
@@ -969,7 +942,7 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             }
             format!("code props({id:?}, {which})")
         }
-        28 => {
+        27 => {
             let cs = visible(c, |b| matches!(b.kind, BlockKind::Countdown(_)));
             let Some(&id) = cs.get(rng.below(cs.len().max(1))) else {
                 return "countdown(none)".into();
@@ -982,12 +955,12 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             }
             format!("countdown settings({id:?})")
         }
-        29 => {
+        28 => {
             let down = rng.chance(50);
             c.extend_into_blocks(down);
             format!("extend_into_blocks({down})")
         }
-        30 => {
+        29 => {
             let id = any(rng);
             if id == TITLE {
                 return "insert_paragraph_after(title)".into();
@@ -996,11 +969,11 @@ fn more_step(c: &mut Core, rng: &mut Rng, base: &mut Core) -> String {
             c.sel = Selection::caret(Pos::new(p, 0));
             format!("insert_paragraph_after({id:?})")
         }
-        31 => {
+        30 => {
             c.delete_selection();
             "delete_selection".into()
         }
-        32 => {
+        31 => {
             // 转换为 from the block's own menu (a callout's acts on what it holds; 高亮块 unwraps it).
             let id = any(rng);
             if id == TITLE {

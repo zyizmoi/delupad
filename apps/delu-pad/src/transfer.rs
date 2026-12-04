@@ -32,7 +32,6 @@ pub(crate) enum ImportKind {
     Folder,
     SiYuan,
     DocxXml,
-    Csv,
 }
 
 /// What a 导入 row does: a kind of file to pick, or the 从其他应用导入… panel.
@@ -87,18 +86,10 @@ pub(crate) fn import_list() -> Vec<(
             None,
             ImportPick::Kind(ImportKind::DocxXml),
         ),
-        (
-            "import-csv",
-            "table-import",
-            tr("从 CSV 新建数据库…", "New Database from CSV…"),
-            None,
-            ImportPick::Kind(ImportKind::Csv),
-        ),
     ];
     // Delu Pad is Markdown-only: see crate::delu.
     list.retain(|(id, ..)| match *id {
         "import-xml" => crate::delu::XML_DOCS,
-        "import-csv" => crate::delu::DATABASES,
         _ => true,
     });
     // The web build edits a real folder where the browser can pick one (Chromium).
@@ -541,7 +532,6 @@ pub(crate) fn import_file(
                 .and_then(|doc| store.create_from_in(&doc, parent))
         }
         "xml" => store.import_into(p, parent),
-        "csv" | "tsv" => import_csv(store, p, parent),
         _ => Err(anyhow::anyhow!("文件格式不支持")),
     }?;
     keep_times(store, &id, p);
@@ -663,7 +653,7 @@ fn open_paths(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<Path
     let extensions = Some(
         MARKDOWN_EXTS
             .iter()
-            .chain(&["xml", "csv", "tsv"])
+            .chain(&["xml"])
             .map(|e| SharedString::from(*e))
             .collect(),
     );
@@ -682,40 +672,6 @@ fn open_paths(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<Path
             None => picked,
         }
     }
-}
-
-/// A CSV or TSV file, imported as a 数据库 (only while they are offered).
-pub(crate) fn is_csv_path(p: &Path) -> bool {
-    p.extension()
-        .is_some_and(|x| x.eq_ignore_ascii_case("csv") || x.eq_ignore_ascii_case("tsv"))
-}
-
-/// A CSV or TSV file as a new 数据库 file named after it: the first row
-/// names the columns, each column's type is guessed from its cells.
-pub(crate) fn import_csv(
-    store: &mut crate::store::Store,
-    path: &Path,
-    parent: Option<&str>,
-) -> anyhow::Result<String> {
-    let bytes = crate::store::read_bounded(path, IMPORT_FILE_LIMIT)?;
-    let text = String::from_utf8_lossy(&bytes);
-    let text = text.trim_start_matches('\u{feff}');
-    let name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(crate::settings::text("未命名数据库"));
-    let mut base = crate::table::Base::default();
-    let t = crate::table::csv::import(&mut base, name, text);
-    base.tables.push(t);
-    // The web build has no 数据表 (no SQLite).
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = (store, parent);
-        anyhow::bail!("数据表 isn't available here")
-    }
-    #[cfg(not(target_family = "wasm"))]
-    store.create_table_in(name, &base, parent)
 }
 
 /// The page title as a file name.
@@ -1217,7 +1173,6 @@ impl Workspace {
             // A workspace or notebook folder, or a `.sy.zip`.
             ImportKind::SiYuan => (true, &["zip"]),
             ImportKind::DocxXml => (false, &["xml"]),
-            ImportKind::Csv => (false, &["csv", "tsv"]),
         };
         let options = PathPromptOptions {
             files: !folders || !extensions.is_empty(),
@@ -1470,7 +1425,7 @@ impl Workspace {
             _ => None,
         };
         let asked = asked.map(|name| {
-            crate::table::style::inset_list("import-vault-ask")
+            crate::design::inset_list("import-vault-ask")
                 .child(MenuLabel::new(crate::localized_format!(
                     "「{}」是一个 Obsidian 库",
                     "“{}” is an Obsidian vault",
@@ -1481,7 +1436,7 @@ impl Workspace {
         let found = apps.found.as_ref().filter(|f| !f.is_empty()).map(|found| {
             // the shared scrollbar in its own lane, as the table's inset lists keep it
             crate::design::scroll::make_room(
-                crate::table::style::inset_list("import-found-list")
+                crate::design::inset_list("import-found-list")
                     .max_h(px(220.))
                     .overflow_y_scroll()
                     .track_scroll(&crate::design::scroll::handle("import-found-list")),
@@ -1530,7 +1485,7 @@ impl Workspace {
             .description(crate::localized_format!("笔记来自哪个应用？导入的是副本，放进「{}」，原来的文件不会被改动。", "Which app are your notes in? Imports are copies, put in “{}”; your files stay as they are.", place))
             .closable(cx.listener(|w, _, _, cx| w.close_import_apps(cx)))
             .children(asked)
-            .child(crate::table::style::inset_list("import-app-list").children(sources))
+            .child(crate::design::inset_list("import-app-list").children(sources))
             .children(found);
         Some(
             deferred(
@@ -2695,7 +2650,7 @@ mod tests {
     #[test]
     fn imported_files_keep_their_times() {
         let (tmp, from, mut store) = places("files");
-        let mut files = vec![
+        let files = [
             ("周报.md", "# 周报\n\nbody\n"),
             ("notes.markdown", "body"),
             ("plain.txt", "body"),
@@ -2704,7 +2659,6 @@ mod tests {
                 "<doc><title>page</title><body><p>body</p></body></doc>",
             ),
         ];
-        files.push(("rows.csv", "name,n\na,1\n"));
         for (k, (name, text)) in files.iter().enumerate() {
             let src = from.join(name);
             let t = THEN + k as u64 * 1000;

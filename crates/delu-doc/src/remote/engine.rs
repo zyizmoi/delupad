@@ -34,9 +34,7 @@ pub fn synced(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     let name = parts[parts.len() - 1];
     if matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini")
-        || [".lock", ".tmp", ".sqlite-journal"]
-            .iter()
-            .any(|s| name.ends_with(s))
+        || [".lock", ".tmp"].iter().any(|s| name.ends_with(s))
     {
         return false;
     }
@@ -79,7 +77,7 @@ fn is_document(name: &str) -> bool {
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
-    matches!(ext.as_str(), "xml" | "md" | "sqlite")
+    matches!(ext.as_str(), "xml" | "md")
 }
 
 /// The titles of the documents among `paths`, for a commit message
@@ -121,7 +119,6 @@ const GITIGNORE: &[&str] = &[
     ".delu/library/removed-assets/",
     ".delu/library/migration.json",
     ".delu/library/migration.json.rejected",
-    "*.sqlite-journal",
     "*.tmp",
     ".DS_Store",
     "Thumbs.db",

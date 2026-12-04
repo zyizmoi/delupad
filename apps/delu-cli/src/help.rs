@@ -7,7 +7,7 @@ use crate::fail::{R, fail};
 pub const HELP: &str = "delu — A writing app with an AI that questions your drafts but never writes a word.
   The Delu Pad library from the command line: read, search, edit and script it.
 
-  delu ls [FOLDER] [-r] [--kind doc|md|table|folder] [--sort path|place|modified|created|title]
+  delu ls [FOLDER] [-r] [--kind doc|md|folder] [--sort path|place|modified|created|title]
   delu find WORDS… [--in FOLDER] [--limit N]
   delu outline DOC                      headings with refs and sizes
   delu read DOC[#REF] [--section] [--as md|text|xml|json] [--max-chars N]
@@ -16,7 +16,7 @@ pub const HELP: &str = "delu — A writing app with an AI that questions your dr
   delu path DOC|FOLDER [--relative]     where it is on disk (Delu Pad's 复制路径)
   delu check                            broken links, unreadable files, unused assets
 
-  delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|table] [--open]
+  delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md] [--open]
   delu mkdir NAME [--in FOLDER]
   delu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
   delu replace DOC#REF [--section] --md TEXT|-
@@ -34,8 +34,6 @@ pub const HELP: &str = "delu — A writing app with an AI that questions your dr
   delu convert DOC --to md|doc [--force]   转换为 Markdown / Delu Pad 文档
   delu export DOC --to FILE.md [--all] [--force]   下载为
 
-  delu table DOC[#REF] [--view V] [--where 'F OP V']…   a 数据库's rows, filtered
-  delu table add|update|delete|import …  rows;  table field|view|new|rename|remove … its shape
   delu history DOC [VERSION]            saved versions, or what changed since one
   delu history save|label|delete|copy DOC …   版本历史's buttons
   delu restore DOC VERSION              put a document back as it was
@@ -75,7 +73,7 @@ skill ships in the source tree (app/skills/delu-pad).";
 
 /// (names, usage and notes).
 const COMMANDS: &[(&[&str], &str)] = &[
-    (&["ls"], "delu ls [FOLDER] [-r] [--kind doc|md|table|folder] [--sort path|place|modified|created|title]
+    (&["ls"], "delu ls [FOLDER] [-r] [--kind doc|md|folder] [--sort path|place|modified|created|title]
 
 Lists a folder; with none, the top-level folders: those Delu Pad has open, where each
 is on disk and whether it opens (two of one name: use its key, which --json
@@ -109,7 +107,7 @@ characters unless --max-chars says otherwise (0: everything).
     (&["blocks"], "delu blocks DOC[#REF] [--kind K] [--grep TEXT] [--done|--undone]
 
 Blocks with ref, kind and text, filtered: --kind text|h1…h9|heading|bullet|
-ordered|todo|code|quote|callout|table|image|datatable…, --grep (any
+ordered|todo|code|quote|callout|table|image…, --grep (any
 case), --done / --undone for todos. With #REF, only that block and its children.
 A heading also carries level and seq_auto (whether it numbers itself).
 
@@ -120,9 +118,8 @@ A heading also carries level and seq_auto (whether it numbers itself).
 that mention DOC."),
     (&["path"], "delu path DOC|FOLDER [--relative]
 
-Where a document or folder is on disk: the file itself (.xml, .md, a 数据库's
-.sqlite; a folder with a 正文: that document's file), or the
-folder. --relative: its path from its top-level folder. What Delu Pad's
+Where a document or folder is on disk: the file itself (.xml, .md; a folder
+with a 正文: that document's file), or the folder. --relative: its path from its top-level folder. What Delu Pad's
 复制路径 and 复制相对路径 copy, and every command takes either back as DOC.
 
   delu path 周报
@@ -131,18 +128,16 @@ folder. --relative: its path from its top-level folder. What Delu Pad's
 
 The whole library: files that do not parse, mentions of documents that are
 gone, empty documents, pictures and files no document uses."),
-    (&["new"], "delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|table] [--fields A,B,… | --csv TEXT|-] [--open]
+    (&["new"], "delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md] [--open]
 
 --open shows it in Delu Pad once written, as 新建 there does (`delu open`).
 --child-of: 新建子文档, a page under DOC (a Delu Pad document), which becomes a
 folder holding it, with DOC as the folder's 正文.
 
 A new document (DocxXML; --kind md or --markdown for a .md file), its body
-from Markdown; or a 数据库 with the columns --fields names,
-or from CSV text whose first row names them (types guessed from the values).
+from Markdown.
 
-  delu new 会议纪要 --in 会议 --md '# 议题\\n- [ ] 预算'
-  delu new 书单 --kind table --fields 书名,作者,状态"),
+  delu new 会议纪要 --in 会议 --md '# 议题\\n- [ ] 预算'"),
     (&["mkdir"], "delu mkdir NAME [--in FOLDER]"),
     (&["insert", "add"], "delu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
 
@@ -210,75 +205,6 @@ there first.
 
 To the trash (a folder with what it holds), kept there as long as `delu
 settings` says (30 days unless changed); `delu untrash` brings it back."),
-    (&["table"], "delu table DOC[#REF] [--table T] [--view V] [--where 'FIELD OP VALUE']… [--any]
-      [--sort FIELD[:desc]]… [--group FIELD]… [--fields A,B] [--limit N] [--offset N]
-      [--stats [sum,average…]] [--as json|csv|md]
-delu table add DOC[#REF] --set Field=Value … | --rows JSON|-
-delu table update DOC[#REF] ROW --set Field=Value … | --rows JSON|-
-delu table update DOC --where COND… --set Field=Value …
-delu table delete DOC[#REF] ROW… | --where COND…
-delu table duplicate DOC[#REF] ROW… | --where COND…     each copy right below its row
-delu table move DOC[#REF] ROW… --before ROW | --after ROW | --to N|start|end
-delu table import DOC (--csv FILE|- | --rows JSON|-) [--create-fields]
-delu table field add DOC NAME --type T [--options A,B] [--formula EXPR] [--link TABLE [--two-way] [--single]]
-      [--lookup LINKFIELD.FIELD [--rollup R]] [--format F] [--after FIELD]
-delu table field change DOC NAME [--name NEW] [--type T] [--options A,B] [--add-option X] [--remove-option X]
-      [--rename-option OLD=NEW] [--formula EXPR] [--link TABLE] [--lookup L.F] [--format F]
-delu table field rename DOC NAME NEW  |  delu table field delete DOC NAME…
-delu table field duplicate DOC NAME   复制字段: \"NAME 副本\" after it, its cells copied
-delu table view DOC                   the views and their settings
-delu table view add DOC NAME [--kind grid|kanban|calendar|gantt|form]
-delu table view set DOC NAME [--where COND]… [--any] [--sort F[:desc]]… [--group F]… [--hide A,B]
-      [--show A,B] [--order A,B…] [--stack F] [--date F] [--end F] [--stats F=sum,…] [--clear filter|sort|group|stats|hidden]
-delu table view rename DOC NAME NEW  |  delu table view delete DOC NAME
-delu table new DOC NAME [--fields A,B | --csv FILE|-]   another table in the file
-delu table rename DOC NAME NEW  |  delu table remove DOC NAME [--force]
-
-A 数据库 file, or the 数据库 block REF in a document; --table picks one of
-its tables (the first by default). Rows have ids that last (r12).
-
-Reading: every row in the table's order, or with --view a view's 筛选, 排序,
-分组 and hidden fields; --where / --sort / --group add to the view (their
-sorts and groups come first). OP: = != ~ (contains) !~ > >= < <= empty
-notempty before after, or 等于 不等于 包含 不包含 为空 不为空 早于 晚于; only those
-the field's type takes (the error lists them). Conditions hold together;
---any: any of the given ones. A date compares with a day (2026-11-26) or one
-relative to today: today, yesterday, tomorrow, this_week, last_week,
-next_week, this_month, last_month, next_month, past_7, next_7, past_30,
-next_30 (今天, 本周, 过去 7 天内 …). Grouped output comes in sections (JSON:
-groups with field, value, count, rows). --stats gives each column's 统计
-(numbers sum/average/min/max, dates earliest/latest, checkboxes
-checked/unchecked, the rest filled/unique, or the view's own), or the ones
-named. --as csv|md prints the shown rows and fields as CSV or a Markdown
-table. The output lists the file's tables and views, and each field's type,
-options, formula, link or lookup.
-
-Writing: values are text as the app shows them, written as if pasted:
-numbers, dates, checkboxes (true/false), select options (new ones are
-added), several joined with commas; a link (关联) takes the other table's
-rows by their first field's text, or by id (r12). Computed fields
-(formula, lookup, auto_number, created/modified time) cannot be written.
---rows takes [{\"Field\": value}]; for update each needs \"_id\". import
-adds rows by column name: a column no field has is an error unless
---create-fields (its type guessed from the values).
-
-Fields: types by key or the app's name (single_select or 单选, link or 关联…):
-text single_select multi_select person date attachment number checkbox url
-formula lookup auto_number phone email location barcode progress currency
-rating link created_time modified_time. A formula is checked before it is
-saved (bad_formula, with where). A type change converts the cells and says
-how many could not be. --format: plain, thousands, percent, a digit
-(decimals), currency=$, stars=N, prefix=X, time, a date format (dash, cn…).
-The first field cannot be deleted; the last view and the last table cannot
-be removed; a table other tables link to needs --force (those links turn to
-text). The subcommand words come first: a document called view, new, field…
-is named by its file name (view.sqlite) or path.
-
-  delu table 书单 --view 在读 --where '评分 >= 9' --sort 评分:desc
-  delu table 书单 --where '读完 = this_month' --stats --as md
-  delu table update 书单 --where '状态 = 想读' --set 状态=在读
-  delu table field add 书单 作家 --type link --link 作者 --two-way
-  delu table view set 书单 看板 --group 状态 --hide 备注"),
     (&["history"], "delu history DOC [VERSION]
 delu history save DOC [--label NAME]
 delu history label DOC VERSION [NAME]
@@ -308,8 +234,7 @@ Brings the documents and folders called NAME (or with that id) back from the tra
     (&["import"], "delu import PATH… [--in FOLDER]
 
 Copies into the library, the originals left alone: a file — Markdown (.md,
-.txt; pictures beside it are copied in), DocxXML (.xml), CSV/TSV (as a
-数据库); a folder of notes (Obsidian, Typora, any
+.txt; pictures beside it are copied in), DocxXML (.xml); a folder of notes (Obsidian, Typora, any
 Markdown) as a folder, its sub-folders, front matter and file times kept,
 ![[embeds]] found as Obsidian finds them, hidden folders and node_modules
 skipped; or 思源笔记 (a workspace, its data folder, a notebook, a .sy.zip),
@@ -346,8 +271,7 @@ icon and cover…; front matter the other way) is listed in error confirm;
 --force goes ahead."),
     (&["export"], "delu export DOC --to FILE.md [--all] [--force]
 
-下载为 → Markdown: 仅文本, or with --all 所有内容 (pictures and files in FILE.assets/ beside it). An existing file needs --force. PDF and printing need the app; a
-数据库 exports with `delu table DOC --as csv`."),
+下载为 → Markdown: 仅文本, or with --all 所有内容 (pictures and files in FILE.assets/ beside it). An existing file needs --force. PDF and printing need the app."),
     (&["batch"], "delu batch [JSON|-]
 
 A JSON list of operations, [{\"op\": NAME, \"args\": {…}}, …] (the names
@@ -371,11 +295,7 @@ info props settings assets (reading; props and settings also write);
 insert replace remove move set create mkdir rename mv trash pin unpin
 duplicate restore untrash import convert replace_text tidy_spacing
 trash_purge version_save version_label version_delete version_copy
-assets_clean table table_add table_update table_delete table_duplicate
-table_move table_import table_field_add table_field_change
-table_field_duplicate table_field_delete table_views table_view_add
-table_view_set table_view_rename table_view_delete table_new table_rename
-table_remove; export
+assets_clean; export
 (shell only). Arguments are the commands' options by name, the
 document as \"doc\" and a block as \"at\". `load` is what lib.doc does:
 a document's path, title and rev loaded into the script (not shown in the
@@ -419,7 +339,7 @@ link goes to the installed Delu Pad (a development preview does not take them). 
   delu open --folder 工作/项目"),
     (&["duplicate", "cp"], "delu duplicate ITEM [TITLE]
 
-创建副本: a copy of the document (a 数据库, a folder's 正文 too) or
+创建副本: a copy of the document (a folder's 正文 too) or
 the folder (FOLDER/, with all it holds) beside it, titled TITLE or \"<title> 副本\" as the app names it. Links inside the
 copy still point where they pointed.
 

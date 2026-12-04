@@ -254,7 +254,7 @@ pub fn export_to(
 }
 
 /// What of `blocks` a Markdown file can keep, for pasting into one: 高亮块
-/// and 分栏 give way to what they hold; attachments, 数据表, 倒计时,
+/// and 分栏 give way to what they hold; attachments, 倒计时,
 /// 子页面列表 and unknown blocks are left out, and so are inline 提醒,
 /// buttons and file cards.
 pub fn keepable(blocks: Vec<Block>) -> Vec<Block> {
@@ -273,7 +273,6 @@ pub fn keepable(blocks: Vec<Block>) -> Vec<Block> {
                 continue;
             }
             BlockKind::File(_)
-            | BlockKind::DataTable(_)
             | BlockKind::Countdown(_)
             | BlockKind::SubPageList
             | BlockKind::Raw { .. } => continue,
@@ -717,15 +716,6 @@ impl Writer<'_> {
             BlockKind::Grid | BlockKind::Column { .. } => self.blocks(&b.children),
             // An add-on block: Markdown has nothing for it.
             BlockKind::Countdown(_) => String::new(),
-            // A 数据表: the shown view as a Markdown table.
-            BlockKind::DataTable(t) => crate::table::block_markdown(
-                &self
-                    .opts
-                    .library_dir
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(crate::store::Store::active_dir),
-                t,
-            ),
             BlockKind::File(f) => self
                 .file_link(f)
                 .map(|url| format!("[{}]({url})", escape(&f.name)))
@@ -2997,7 +2987,6 @@ pub enum Loss {
     ImageSize,
     Files,
     Objects,
-    DataTable,
     Countdown,
     SubPages,
     Unknown,
@@ -3100,7 +3089,6 @@ fn lost_in(bs: &[Block], cell: bool, out: &mut std::collections::BTreeSet<Loss>)
                 ..
             } if width.is_some() || height.is_some() || crop.is_some() => add(Loss::ImageSize),
             BlockKind::File(_) => add(Loss::Files),
-            BlockKind::DataTable(_) => add(Loss::DataTable),
             BlockKind::Countdown(_) => add(Loss::Countdown),
             BlockKind::SubPageList => add(Loss::SubPages),
             BlockKind::Raw { .. } => add(Loss::Unknown),

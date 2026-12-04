@@ -234,7 +234,10 @@ impl Session {
         let it = self.item_at(spec, None)?;
         let ok = self.lib(&it.top)?.can_have_children(&it.id);
         if !ok {
-            return Err(fail("bad_place", format!("{} cannot hold child pages", it.path)).hint("a Delu Pad document (not a Markdown file or 数据库) or a folder with a 正文 can"));
+            return Err(
+                fail("bad_place", format!("{} cannot hold child pages", it.path))
+                    .hint("a Delu Pad document (not a Markdown file) or a folder with a 正文 can"),
+            );
         }
         Ok((it.top, it.id))
     }
@@ -568,10 +571,6 @@ impl Session {
         }
         let i = match it.kind {
             "doc" | "md" => self.doc_arg(&json!({ "doc": it.id }))?,
-            "table" => {
-                return Err(fail("bad_args", format!("{} is a table", it.path))
-                    .hint("tables export as CSV: delu table export TABLE --csv FILE"));
-            }
             k => {
                 return Err(fail(
                     "bad_args",

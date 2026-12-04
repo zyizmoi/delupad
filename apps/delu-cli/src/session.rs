@@ -30,7 +30,6 @@ pub struct Session {
     /// The same, for `[[…]]` (`find_linked`).
     pub(crate) all: Vec<Entry>,
     pub(crate) docs: Vec<Open>,
-    pub(crate) tables: Vec<crate::tables::OpenTable>,
     pub(crate) pending: Vec<Pending>,
     /// Pictures from outside the library new blocks show: copied into their
     /// top-level folder's assets at commit, before the documents that point at them are saved.
@@ -67,12 +66,6 @@ pub(crate) enum Pending {
         key: String,
         folder: Option<String>,
         child_of: Option<String>,
-    },
-    CreateTable {
-        top: String,
-        title: String,
-        folder: Option<String>,
-        csv: String,
     },
     Mkdir {
         top: String,
@@ -119,10 +112,6 @@ pub(crate) enum Pending {
     ImportGuides {
         top: String,
         chinese: bool,
-    },
-    RestoreTable {
-        id: String,
-        version: String,
     },
     /// 彻底删除 from the 回收站 of `top`.
     Purge {
@@ -189,7 +178,6 @@ pub(crate) fn kind_of(e: &Entry) -> &'static str {
     match e.meta.kind {
         DocKind::Doc if e.meta.markdown => "md",
         DocKind::Doc => "doc",
-        DocKind::Table => "table",
     }
 }
 
@@ -342,7 +330,6 @@ impl Session {
             entries: vec![],
             all: vec![],
             docs: vec![],
-            tables: vec![],
             pending: vec![],
             assets: vec![],
             sandbox: false,
@@ -951,7 +938,6 @@ impl Session {
             "rename" | "mv" | "trash" | "pin" | "unpin" | "duplicate" => self.entry_op(op, a),
             "links" => self.links(a),
             "path" => self.disk_path(a),
-            "table" => self.table(a),
             "check" => self.check(),
             "history" => self.history(a),
             "restore" => self.restore(a),
@@ -981,24 +967,6 @@ impl Session {
             "untrash" => self.untrash(a),
             "import" => self.import(a),
             "guide_import" => self.guide_import(a),
-            "table_add" => self.table_add(a),
-            "table_update" => self.table_update(a),
-            "table_delete" => self.table_delete(a),
-            "table_duplicate" => self.table_duplicate(a),
-            "table_move" => self.table_move(a),
-            "table_field_duplicate" => self.table_field_duplicate(a),
-            "table_field_add" => self.table_field_add(a),
-            "table_field_change" => self.table_field_change(a),
-            "table_field_delete" => self.table_field_delete(a),
-            "table_views" => self.table_views(a),
-            "table_view_add" => self.table_view_add(a),
-            "table_view_set" => self.table_view_set(a),
-            "table_view_rename" => self.table_view_rename(a),
-            "table_view_delete" => self.table_view_delete(a),
-            "table_new" => self.table_new(a),
-            "table_rename" => self.table_rename(a),
-            "table_remove" => self.table_remove(a),
-            "table_import" => self.table_import(a),
             _ => Err(fail("usage", format!("unknown operation {op:?}"))
                 .hint("`delu help` lists the commands")),
         }
@@ -1548,15 +1516,6 @@ impl Session {
         if q.is_empty() {
             return Err(fail("bad_args", "nothing to find"));
         }
-        if self.docs[i].kind == "table" {
-            return Err(fail(
-                "bad_kind",
-                format!(
-                    "{} is a {}: replace text in a document",
-                    self.docs[i].path, self.docs[i].kind
-                ),
-            ));
-        }
         let n = self.edit(i, |core| {
             delu_doc::find::replace_all(core, &q, &with, regex)
                 .map_err(|e| fail("bad_args", format!("{q:?} is no regular expression: {e}")))
@@ -1761,11 +1720,10 @@ impl Session {
             None if flag(a, "markdown") => "md",
             None | Some("doc") => "doc",
             Some("md" | "markdown") => "md",
-            Some("table") => "table",
             Some(k) => {
                 return Err(fail(
                     "bad_args",
-                    format!("kind {k:?}: a new file is a doc, md or table"),
+                    format!("kind {k:?}: a new file is a doc or md"),
                 ));
             }
         };
@@ -1793,7 +1751,7 @@ impl Session {
             Some(_) if kind != "doc" => {
                 return Err(fail(
                     "bad_args",
-                    "a child page is a Delu Pad document (not --kind md or table)",
+                    "a child page is a Delu Pad document (not --kind md)",
                 ));
             }
             Some(p) => Some(self.child_parent(p)?),
@@ -1825,7 +1783,6 @@ impl Session {
         };
         let ext = match kind {
             "md" => "md",
-            "table" => "sqlite",
             _ => "xml",
         };
         let path = self.full_path(
@@ -1836,40 +1793,6 @@ impl Session {
             ),
         );
         let folder = Some(base).filter(|b| !b.is_empty());
-        if kind == "table" {
-            // Columns from a CSV (its first row names them), or just their names.
-            let csv = match (arg(a, "csv"), a.get("fields")) {
-                (Some(c), _) => c.to_string(),
-                (None, Some(Value::Array(l))) => {
-                    l.iter()
-                        .filter_map(Value::as_str)
-                        .map(|f| {
-                            if f.contains([',', '"']) {
-                                format!("{:?}", f)
-                            } else {
-                                f.to_string()
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(",")
-                        + "\n"
-                }
-                (None, Some(Value::String(f))) => format!("{f}\n"),
-                _ => {
-                    return Err(fail(
-                        "bad_args",
-                        "a new 数据库 needs its columns: csv (with a header row) or fields",
-                    ));
-                }
-            };
-            self.pending.push(Pending::CreateTable {
-                top,
-                title,
-                folder,
-                csv,
-            });
-            return Ok(json!({ "path": path, "kind": "table", "new": true }));
-        }
         let doc = {
             let mut doc = Document {
                 title: RichText::plain(&title),
@@ -1990,11 +1913,6 @@ impl Session {
                 continue;
             };
             l.extend(doc.asset_sources());
-            doc.for_each_block(|b| {
-                if let BlockKind::DataTable(t) = &b.kind {
-                    l.push(t.src.clone())
-                }
-            });
         }
         Ok(live)
     }
@@ -2003,25 +1921,17 @@ impl Session {
     fn check(&mut self) -> R<Value> {
         let mut issues = vec![];
         let mut live: std::collections::HashMap<String, Vec<String>> = Default::default();
-        let ids: Vec<(String, String, String, &'static str)> = self
+        let ids: Vec<(String, String, String)> = self
             .docs_list()
-            .map(|e| (e.id.clone(), e.top.clone(), self.label(e), kind_of(e)))
+            .map(|e| (e.id.clone(), e.top.clone(), self.label(e)))
             .collect();
-        for (id, top, rel, kind) in ids {
+        for (id, top, rel) in ids {
             let live = live.entry(top.clone()).or_default();
             match self.lib(&top)?.load(&id) {
                 Err(e) => issues
                     .push(json!({ "path": rel, "code": "parse", "message": format!("{e:#}") })),
                 Ok(doc) => {
                     live.extend(doc.asset_sources());
-                    doc.for_each_block(|b| {
-                        if let BlockKind::DataTable(t) = &b.kind {
-                            live.push(t.src.clone())
-                        }
-                    });
-                    if kind == "table" {
-                        continue;
-                    }
                     for l in doc.doc_links() {
                         if !self.all.iter().any(|e| e.id == l.target) {
                             issues.push(json!({ "path": rel, "code": "broken_link", "message": format!("mentions a document that is not in the library: {}", line_text(&l.line)) }));
@@ -2052,10 +1962,7 @@ impl Session {
     }
 
     pub fn changed(&self) -> bool {
-        !self.assets.is_empty()
-            || !self.pending.is_empty()
-            || self.docs.iter().any(|d| d.dirty)
-            || self.tables.iter().any(|t| t.dirty())
+        !self.assets.is_empty() || !self.pending.is_empty() || self.docs.iter().any(|d| d.dirty)
     }
 
     /// Write what changed: documents first, then creations, folders, renames,
@@ -2077,7 +1984,6 @@ impl Session {
                 .hint("read it again and redo the edit"));
             }
         }
-        self.check_tables()?;
         if dry {
             for (from, to) in &self.assets {
                 report.push(json!({ "path": self.in_top(to), "action": "would copy picture", "source": from.display().to_string() }));
@@ -2085,7 +1991,6 @@ impl Session {
             for d in self.docs.iter().filter(|d| d.dirty) {
                 report.push(json!({ "path": d.path, "action": if d.id.is_some() { "would save" } else { "would create" }, "diff": diff(&d.orig, &d.doc, &self.top_dir(&d.top)) }));
             }
-            report.extend(self.describe_tables());
             for p in &self.pending {
                 if let Some(v) = self.describe(p) {
                     report.push(v);
@@ -2124,7 +2029,6 @@ impl Session {
                 json!({ "path": d.path, "action": "saved", "rev_before": before, "rev": d.rev }),
             );
         }
-        report.extend(self.save_tables()?);
         for p in std::mem::take(&mut self.pending) {
             match p {
                 Pending::Create {
@@ -2161,23 +2065,6 @@ impl Session {
                     (d.id, d.rev, d.disk, d.dirty, d.orig) =
                         (Some(id), rev_of(&disk), disk, false, d.doc.clone());
                     report.push(json!({ "path": d.path, "action": "created", "rev": d.rev }));
-                }
-                Pending::CreateTable {
-                    top,
-                    title,
-                    folder,
-                    csv,
-                } => {
-                    let parent = self.folder_in(&top, folder.as_deref().unwrap_or(""))?;
-                    let mut base = delu_doc::table::Base::default();
-                    let t = delu_doc::table::csv::import(&mut base, &title, &csv);
-                    base.tables.push(t);
-                    let id = self
-                        .lib(&top)?
-                        .create_table_in(&title, &base, parent.as_deref())
-                        .map_err(|e| fail("io", format!("{e:#}")))?;
-                    self.refresh();
-                    report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": "created" }));
                 }
                 Pending::Mkdir { top, name, folder } => {
                     let id = self.lib(&top)?.create_folder(&name, folder.as_deref())?;
@@ -2373,10 +2260,8 @@ impl Session {
                             );
                         }
                         VersionOp::Copy(name, title) => {
-                            // 另存副本: a 数据库's snapshot beside it; a document's at its top-level folder's top, as the app does.
-                            let made = if store.kind(&id) == DocKind::Table {
-                                store.copy_table_version(&id, &name, &title).map_err(io)?
-                            } else {
+                            // 另存副本: a document's, at its top-level folder's top, as the app does.
+                            let made = {
                                 let mut doc = store.version_document(&id, &name).map_err(io)?;
                                 doc.title = RichText::plain(&title);
                                 if store.is_markdown(&id) {
@@ -2453,17 +2338,6 @@ impl Session {
                     self.refresh();
                     report.push(json!({ "path": self.entry_by_id(&id).map(|e| self.label(e)).unwrap_or_default(), "action": if markdown { "converted to Markdown" } else { "converted to a Delu Pad document" }, "from": from }));
                 }
-                Pending::RestoreTable { id, version } => {
-                    self.lib_of(&id)?
-                        .restore_version(&id, &version)
-                        .map_err(|e| fail("io", format!("{e:#}")))?;
-                    let path = self
-                        .entry_by_id(&id)
-                        .map(|e| e.meta.rel.clone())
-                        .unwrap_or_default();
-                    report
-                        .push(json!({ "path": path, "action": "restored version", "to": version }));
-                }
             }
         }
         Ok(json!(report))
@@ -2490,11 +2364,6 @@ impl Session {
         };
         Some(match p {
             Pending::Create { .. } => return None,
-            Pending::CreateTable {
-                top, title, folder, ..
-            } => {
-                json!({ "path": self.full_path(top, &join(folder.as_deref().unwrap_or(""), title)), "action": "would create 数据库" })
-            }
             Pending::Mkdir { top, name, folder } => {
                 json!({ "path": self.full_path(top, &join(&self.folder_rel(folder.as_deref()), name)), "action": "would create folder" })
             }
@@ -2529,9 +2398,6 @@ impl Session {
             }
             Pending::ImportGuides { top, chinese } => {
                 json!({ "path": self.full_path(top, delu_doc::guides::folder_name(*chinese)), "action": "would import the guide" })
-            }
-            Pending::RestoreTable { id, version } => {
-                json!({ "path": rel(id), "action": "would restore version", "to": version })
             }
             Pending::Purge { top, title, .. } => {
                 json!({ "path": self.full_path(top, title), "action": "would delete for good" })

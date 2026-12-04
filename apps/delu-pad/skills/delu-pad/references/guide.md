@@ -1,8 +1,7 @@
 # delu: the Delu Pad library for agents
 
 `delu` reads, searches and edits a Delu Pad library: a folder of documents
-(`.xml` DocxXML and `.md` Markdown) and 数据库
-(`.sqlite`). `delu guide` prints this guide as the installed `delu` knows
+(`.xml` DocxXML and `.md` Markdown). `delu guide` prints this guide as the installed `delu` knows
 it; `delu help COMMAND` shows one command in detail.
 
 The library is plain files, and you may read them directly. Edit through
@@ -47,7 +46,7 @@ judgement on the previous result.
 ## Commands
 
 ```
-delu ls [FOLDER] [-r] [--kind doc|md|table|folder] [--sort path|place|modified|created|title]   place: the sidebar's order
+delu ls [FOLDER] [-r] [--kind doc|md|folder] [--sort path|place|modified|created|title]   place: the sidebar's order
 delu find WORDS… [--in FOLDER] [--limit N]    documents holding every word, best first, with matching blocks
 delu outline DOC                              headings with refs and section sizes; rev
 delu read DOC[#REF] [--section|--no-heading] [--as md|text|xml|json] [--max-chars N]   the body (the title is the document's name); 40000 chars by default, 0: all
@@ -56,7 +55,7 @@ delu links DOC                                @mentions out of DOC and into it
 delu path DOC|FOLDER [--relative]             the file or folder on disk (what Delu Pad's 复制路径 copies); every command takes it back as DOC
 delu check                                    unreadable files, broken links, empty pages, unused assets
 
-delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|table] [--fields A,B | --csv TEXT|-]
+delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md]
 delu mkdir NAME [--in FOLDER]
 delu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
 delu replace DOC#REF [--section] --md TEXT|-
@@ -86,26 +85,13 @@ delu folders rename NAME NEW | delu folders order NAME…   rename on disk; put 
 delu open DOC[#REF]         show it in the app, scrolled to that block and selected (launches the app)
 delu open --folder FOLDER | --trash   a folder's page, or the trash;  delu new … --open: open what it made
 
-delu table DOC[#REF] [--table T] [--view V] [--where 'FIELD OP VALUE']… [--any] [--sort F[:desc]]… [--group F]…
-                 [--fields A,B] [--stats [sum,…]] [--as json|csv|md] [--limit N] [--offset N]
-delu table add DOC[#REF] --set Field=Value … | --rows JSON|-
-delu table update DOC[#REF] ROW --set Field=Value … | --rows JSON|-   (or --where COND… --set …)
-delu table delete DOC[#REF] ROW… | --where COND…
-delu table duplicate DOC ROW… | delu table move DOC ROW… --before ROW|--after ROW|--to N|start|end
-delu table import DOC (--csv FILE|- | --rows JSON|-) [--create-fields]
-delu table field add DOC NAME --type T [--options A,B] [--formula EXPR] [--link TABLE] [--lookup LINK.FIELD] [--format F] [--after F]
-delu table field change DOC NAME [--name N] [--type T] [--add-option X] [--remove-option X] [--rename-option OLD=NEW] …
-delu table field rename DOC NAME NEW | delu table field delete DOC NAME… | delu table field duplicate DOC NAME
-delu table view DOC | view add DOC NAME [--kind K] | view set DOC NAME … | view rename DOC NAME NEW | view delete DOC NAME
-delu table new DOC NAME [--fields A,B] | delu table rename DOC NAME NEW | delu table remove DOC NAME [--force]
-
 delu history DOC [VERSION]  versions kept (1 = newest), or what changed since one
 delu restore DOC VERSION    put DOC back as it was (undoable: the current text is kept first)
 delu history save DOC [--label NAME] | history label DOC VERSION [NAME] | history delete DOC VERSION… | history copy DOC VERSION [TITLE]
 delu trash                  what is in the trash
 delu trash purge NAME… --force | delu trash empty --force   delete for good
 delu untrash NAME…          bring documents and folders back
-delu import PATH… [--in FOLDER]   .md/.txt, .xml, .csv/.tsv (as a 数据库); a folder of notes
+delu import PATH… [--in FOLDER]   .md/.txt, .xml; a folder of notes
                              (Obsidian, Typora…) with its folders; 思源笔记 (workspace, notebook, .sy.zip)
 delu settings [--trash-days N] [--history-limit N]   days the trash keeps things, versions kept
 delu assets | delu assets clean [NAME…]   pictures and files no document uses
@@ -152,7 +138,7 @@ paths starting in it, not the app's list) and `--json` (every field, for
 parsing).
 
 Kinds of blocks: text, h1…h9, bullet, ordered, todo, code, quote, callout,
-divider, image, table, grid, column, file, datatable, countdown,
+divider, image, table, grid, column, file, countdown,
 subpages, raw:TAG (kept verbatim).
 
 **Heading auto-numbering.** A heading can number itself (`seq="auto"`; typing
@@ -161,35 +147,6 @@ subpages, raw:TAG (kept verbatim).
 `--no-seq-auto` turns it off. A heading made by `insert` (`# …`) or
 `set --kind h1..h9` starts with it off: set the flag in a second call. A
 Markdown page cannot keep heading numbering.
-
-**数据库.** Rows have lasting ids (`r12`). Values are text as the app shows
-them and are written as if pasted: numbers, dates, `true`/`false` for
-checkboxes, select options (missing ones are added), several options joined
-with commas, a link (关联) as the other table's first-field text or `r12`.
-Computed fields are read-only. `table` prints the file's tables and views and
-each field's type, options, formula, link or lookup (`--json`: `schema`).
-A new table: `delu new 书单 --kind table --fields 书名,作者,状态`, or from CSV
-(types guessed from the values) with `--csv` or `delu import file.csv`.
-
-Read what you need, not the whole table: `--view V` shows a view as the app
-does (its 筛选, 排序, 分组, hidden fields); `--where 'FIELD OP VALUE'`
-(repeatable, all must hold; `--any`: any of them) adds conditions on top.
-OP: `= != ~ !~ > >= < <= empty notempty before after` (or 等于 包含 为空 早于…);
-a field takes only some (the error lists them). Dates compare with a day or
-`today`, `this_week`, `past_7`, `this_month`… (今天, 本周, 过去 7 天内). Selects
-compare by option name (`~` any of `a,b`). `--sort F:desc`, `--group F`,
-`--fields A,B`, `--stats` (each column's 统计; or `--stats sum,average`),
-`--as csv|md` (the rows as CSV or a Markdown table). Change many rows at
-once with `table update DOC --where … --set F=V` or `table delete DOC --where …`
-(check with `--dry-run`: it lists the rows).
-
-Fields, views and tables change like in the app. Types by key or Chinese
-name: text single_select multi_select person date attachment number checkbox
-url formula lookup auto_number phone email location barcode progress
-currency rating link created_time modified_time. A type change converts the
-cells and reports how many it lost; a formula is checked first (`bad_formula`
-says where). The first field, the last view and the last table stay. `delu
-help table` has every option.
 
 ## The app
 
@@ -214,7 +171,7 @@ Top-level `await` and `return` work; a returned value is printed. `help()` and
 - `lib.ls(folder?, {recursive, kind})` → `[{path, id, title, kind, modified}]` (no folder: the top folders, `{path, top, dir, key, available, documents?, error?, default?}`)
 - `lib.find(words, {folder, limit})` → `{total, results: [{path, title, rev, hits: [{ref, kind, text}]}]}`
 - `lib.doc(path, {rev})` → `Doc` (throws `not_found` / `ambiguous` / `stale_rev`)
-- `lib.create(title, {folder, md, kind, fields, csv})` → `Doc` (a table: `{path}`), written when the script ends
+- `lib.create(title, {folder, md, kind})` → `Doc`, written when the script ends
 - `lib.mkdir(name, {folder})`
 - `lib.check()` → `{documents, issues: [{path, code, message}]}`
 - `lib.trash()` → `[{id, title, folder, deleted}]`; `lib.untrash(name)`; `lib.purge(name | "all", {force})`
@@ -235,13 +192,6 @@ Top-level `await` and `return` work; a returned value is printed. `help()` and
 - `doc.style(ref, {align, bg, color, highlight})`; `doc.replaceText(find, with, {regex})` → count; `doc.tidySpacing()` → spaces added
 - `doc.info()`; `doc.props({icon, cover, coverX, coverY, width, reading, refs, outline, infoRow})` → the settings (no argument: just read); `doc.convert("md"|"doc", {force})`
 - `doc.links()` → `{out: [{to, broken, text}], back: [{from, title, text}]}` (out: as edited in this script; back: as on disk)
-- `doc.table({at, table, view, where, any, sort, group, fields, stats, as, limit, offset})` → `{fields, schema, views, tables, total, rows: [{_id, field: text}], groups?, stats?, text?}` (every value is a string: `Number(r.评分)` to compare; `where`: `"状态 = 在读"`, `{field, op, value}` or a list; `sort`/`group`: `"F:desc"` or a list; `as: "csv"|"md"` gives `text`)
-- `doc.addRows([{field: value}], {at, table})` → `["r13", …]`; `doc.updateRow(row, {field: value})`; `doc.updateRows([{_id, field: value}])`; `doc.deleteRows(rows)`
-- `doc.updateWhere(where, {field: value}, {any, view})` → ids; `doc.deleteWhere(where)` → `["r3 三体", …]`; `doc.importRows([{field: value}] or csvText, {createFields})`
-- `doc.addField(name, type, {options, formula, link, lookup, rollup, format, after, twoWay})`; `doc.changeField(name, {name, type, options, addOptions, removeOptions, renameOptions: {old: new}, formula, format})` → `{converted, lost, lost_rows}`; `doc.deleteFields(names)`
-- `doc.views()` → `[{name, kind, where, sort, group, hidden, stats, rows}]`; `doc.addView(name, {kind})`; `doc.setView(name, {where, any, sort, group, hide, show, order, stack, date, end, stats: {field: stat}, clear})`; `doc.renameView(name, to)`; `doc.deleteView(name)`
-- `doc.duplicateRows(rows)` → new ids; `doc.moveRows(rows, {before, after, to})`; `doc.duplicateField(name)` → its name
-- `doc.addTable(name, {fields, csv})`; `doc.renameTable(name, to)`; `doc.removeTable(name, {force})` (each table op takes `{table}` to pick a table of the file)
 - `doc.history(version?)` → `{versions}` or `{diff}`; `doc.restore(version)`; `doc.saveVersion(label?)`, `doc.labelVersion(v, label)`, `doc.deleteVersions(vs)`, `doc.copyVersion(v, title?)`
 - `console.log(...)` / `print(...)`: objects print as JSON
 
@@ -253,8 +203,7 @@ The script runs in a sandbox: no files, network or processes, only `lib`
 (so no `import`; run `delu import` from the shell). It stops after 60 s
 (`--timeout`). A document made with `lib.create` can be read and
 edited in the same script; it is written when the script ends (so it cannot
-be mentioned with `[[…]]` until the next run). A new 数据库 can be filled from
-the next run. Renames, moves and trashing also take effect when the script
+be mentioned with `[[…]]` until the next run). Renames, moves and trashing also take effect when the script
 ends, so later reads in the same script see the old paths.
 
 ### Examples
@@ -293,23 +242,6 @@ Check off every todo that mentions a shipped feature, then show what is left:
 const doc = lib.doc("发布计划");
 for (const t of doc.blocks({ kind: "todo", done: false, grep: "导出" })) doc.setDone(t);
 return doc.blocks({ kind: "todo", done: false }).map(t => t.text);
-```
-
-Mark finished books in a 数据库 and count what is left:
-
-```js
-const books = lib.doc("书单");
-books.updateWhere("进度 = 100%", { 状态: "读完" });
-return books.table({ where: "状态 != 读完", limit: 0 }).total;
-```
-
-Give a 数据库 a 看板 of what is being read, with a score column:
-
-```sh
-delu table field add 书单 评分 --type rating --format stars=5
-delu table view add 书单 在读 --kind kanban
-delu table view set 书单 在读 --where '状态 != 读完' --sort 评分:desc --stack 状态
-delu table 书单 --view 在读 --stats --as md
 ```
 
 ## Working well

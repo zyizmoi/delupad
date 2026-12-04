@@ -3,13 +3,12 @@
 //! library is overwritten or merged into.
 //!
 //! The guides are a library on their own (build.py): files where they go,
-//! links between them as paths relative to the file, the 数据库's 笔记 cells
-//! as paths from the table's folder, pictures and attachments under
+//! links between them as paths relative to the file, pictures and attachments under
 //! `.assets/guides/` from the library's top. Put whole into one folder, the
 //! relative paths still meet; what names `.assets/` does too, as long as the
 //! pictures are where it says. Those of an earlier copy (the first launch's
 //! guides) may be there already: the same file is used again, and when one
-//! there is another (an older picture, a 数据库 the user edited) this
+//! there is another (an older picture) this
 //! import's go to `.assets/guides-2/` and what names them says so.
 //!
 //! Only the files and the order come from the bundle: every entry gets an id
@@ -129,19 +128,6 @@ impl Store {
                     self.write_file(&p, text.replace(from, &to).as_bytes())?
                 }
                 _ => self.write_file(&p, b)?,
-            }
-        }
-        // The 数据库 that name a picture (an attachment cell, an image of its own), here and among the pictures.
-        #[cfg(not(target_family = "wasm"))]
-        if renamed {
-            for (n, _) in pages.iter().filter(|(n, _)| n.ends_with(".sqlite")) {
-                crate::table::sqlite::replace_text(&top.join(n), from, &to)?;
-            }
-            for p in made
-                .iter()
-                .filter(|p| p.extension().is_some_and(|e| e == "sqlite"))
-            {
-                crate::table::sqlite::replace_text(p, from, &to)?;
             }
         }
         // The folders and pages, in the guides' order: the bundle's top level is the new folder's.
@@ -361,11 +347,7 @@ mod tests {
         let mut pics = 0;
         for e in &docs {
             let path = s.file_path(&e.id).unwrap();
-            let text = if e.meta.kind == crate::store::DocKind::Table {
-                String::new()
-            } else {
-                crate::vfs::read_to_string(&path).unwrap()
-            };
+            let text = crate::vfs::read_to_string(&path).unwrap();
             // Every picture, attachment and cover it names, where it says.
             for part in text.split("\".assets/").skip(1) {
                 let end = part.find('"').unwrap();
@@ -381,27 +363,6 @@ mod tests {
                     e.meta.rel
                 );
                 pics += 1;
-            }
-            // The 数据库's 笔记 cells: a guide in this folder.
-            #[cfg(not(target_family = "wasm"))]
-            if e.meta.kind == crate::store::DocKind::Table {
-                use crate::table::{FieldType, Value, field};
-                let base = crate::table::sqlite::load(&path).unwrap();
-                for t in &base.tables {
-                    for f in t.fields.iter().filter(|f| f.ty == FieldType::Note) {
-                        for r in &t.records {
-                            let Value::Text(href) = r.get(f.id) else {
-                                continue;
-                            };
-                            let to = field::note_rel(&e.meta.rel, href);
-                            assert!(
-                                docs.iter().any(|d| Some(&d.meta.rel) == to.as_ref()),
-                                "{}: {href}",
-                                e.meta.rel
-                            );
-                        }
-                    }
-                }
             }
         }
         assert!(pics > 5, "{pics}");

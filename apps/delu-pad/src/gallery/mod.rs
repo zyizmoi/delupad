@@ -9,14 +9,17 @@
 //! never opens, reads or sets up a library.
 
 mod pages;
+mod style;
 
-use crate::design::{Button, ButtonSize, Segment, Segmented, Toast, ToastTone, color, icon};
+use crate::design::{
+    Button, ButtonSize, Segment, Segmented, Toast, ToastTone, color, icon, inset_list,
+};
 use crate::input::{TextField, TextFieldEvent};
-use crate::table::style::*;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use style::*;
 
 /// Is this launch the panel's?
 pub fn wanted() -> bool {
@@ -69,7 +72,7 @@ pub(crate) type K = (&'static str, usize);
 
 /// The pages: name, what is on it, how to draw it.
 type Page = fn(&mut Gallery, &mut Window, &mut Context<Gallery>) -> Div;
-const PAGES: [(&str, &str, Page); 15] = [
+const PAGES: [(&str, &str, Page); 12] = [
     (
         "按钮",
         "Button：六种变体、五种尺寸、图标按钮、工具按钮",
@@ -84,25 +87,18 @@ const PAGES: [(&str, &str, Page); 15] = [
     ("标签", "Badge、Kbd、KbdGroup、关联、人员", pages::badges),
     (
         "菜单",
-        "Popover、MenuItem、MenuLabel、MenuSeparator；应用和数据库的菜单",
+        "Popover、MenuItem、MenuLabel、MenuSeparator；应用和字段的菜单",
         pages::menus,
     ),
-    ("对话框", "Dialog；数据库的新增 / 修改字段", pages::dialogs),
+    ("对话框", "Dialog；新增 / 修改字段", pages::dialogs),
     ("卡片", "Card、Item、Separator、ScrollArea", pages::cards),
     (
         "提示",
         "Toast：成功、出错、提示，带描述、带操作、带关闭按钮，长文案换行，堆叠",
         pages::toasts,
     ),
-    ("面板", "数据库的筛选、排序、字段配置、填色", pages::panels),
+    ("面板", "筛选、排序、字段配置、填色", pages::panels),
     ("工具栏", "视图工具栏、勾选操作条、表内搜索", pages::bars),
-    (
-        "表格",
-        "表头、行、勾选、选区、填色、分组、添加记录、统计",
-        pages::grid,
-    ),
-    ("记录详情", "展开一条记录", pages::record),
-    ("单元格编辑器", "日期、关联、编辑选项", pages::editors),
     (
         "编辑器工具条",
         "Toggle、ButtonGroup、Toolbar；选中文字工具条、块手柄",
@@ -163,10 +159,7 @@ pub struct Gallery {
     /// The open dialog.
     pub(crate) dialog: Option<&'static str>,
     pub(crate) inputs: Inputs,
-    /// The grid's active cell and range anchor (row, column).
-    pub(crate) cell: (usize, usize),
-    pub(crate) anchor: (usize, usize),
-    /// Rows a list holds (filter conditions, sort lines, form options, grid records…).
+    /// Rows a list holds (filter conditions, sort lines, form options…).
     pub(crate) rows: HashMap<&'static str, Vec<usize>>,
 }
 
@@ -254,7 +247,6 @@ impl Gallery {
             ("sort", vec![0, 1]),
             ("opts", vec![9, 0]),
             ("chips", vec![0, 1, 2]),
-            ("grid", vec![0, 1, 2, 3]),
         ]
         .into_iter()
         .collect();
@@ -269,8 +261,6 @@ impl Gallery {
             open: None,
             dialog: None,
             inputs,
-            cell: (1, 0),
-            anchor: (1, 1),
             rows,
         }
     }

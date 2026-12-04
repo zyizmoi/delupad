@@ -11,10 +11,9 @@ TASKS
 1. Find every document that mentions 导出 (export). For each, give its path and one sentence that mentions it.
 2. In 项目/方案, add a new risk "- 第三方库许可证需要审核" at the end of the 风险 section (as a list item in that list).
 3. Collect every unfinished todo from the documents in the 会议 folder into a new document 待办汇总 at the top of the library, grouped under one heading per meeting (heading = meeting title).
-4. In the 数据库 书单: set 状态 to 推荐 for every book with 评分 of 5, and add the book 置身事内 by 兰小欢 with 状态 想读.
-5. Create a new document 项目流程 that lists the second-level headings of 项目/项目计划 as a numbered list, in order.
-6. In 周报, delete the 风险 section (heading and its list). Then pretend you realise that was a mistake and undo it with the tool, so 周报 has its 风险 section again.
-7. Split 项目/方案 into one document per second-level section, in a new folder 方案拆分 (each new document titled with the section heading and holding that section's content), then append to the end of 项目/方案 a bullet list naming the four new documents.
+4. Create a new document 项目流程 that lists the second-level headings of 项目/项目计划 as a numbered list, in order.
+5. In 周报, delete the 风险 section (heading and its list). Then pretend you realise that was a mistake and undo it with the tool, so 周报 has its 风险 section again.
+6. Split 项目/方案 into one document per second-level section, in a new folder 方案拆分 (each new document titled with the section heading and holding that section's content), then append to the end of 项目/方案 a bullet list naming the four new documents.
 
 FINAL REPORT (your last message, plain text, under 400 words)
 - Per task: done / partly / failed, number of delu invocations, and the errors you hit.

@@ -57,154 +57,15 @@ const COLS: [Col; 3] = [Col::Modified, Col::Created, Col::Visited];
 
 /// Bounded document trees retain formatting without retaining a whole long document.
 type EquationNumbers = HashMap<crate::model::BlockId, u32>;
-/// The 数据库 blocks' grids in miniature, by the preview block's id.
-type Grids = HashMap<crate::model::BlockId, Rc<crate::table::still::Thumb>>;
-/// `tables`: the 数据库 files the page shows (their rows drawn in the card), saved apart from the page.
 /// `listed`: for a preview with a child-page list, the entries' generation and the card's own
 /// stamp it was built against; the same pair needs no new look at the page's siblings.
 struct ThumbContent {
     blocks: Vec<crate::model::Block>,
     eqnos: EquationNumbers,
-    grids: Grids,
     has_subpages: bool,
-    tables: Vec<String>,
     listed: (u64, u64),
 }
 type Thumb = Rc<ThumbContent>;
-
-/// The files of the 数据库 blocks in `blocks`, at any depth.
-fn table_srcs(blocks: &[crate::model::Block], out: &mut Vec<String>) {
-    for b in blocks {
-        match &b.kind {
-            BlockKind::DataTable(t) => out.push(t.src.clone()),
-            BlockKind::Table(t) => {
-                for cell in t.rows.iter().flatten() {
-                    table_srcs(&cell.blocks, out)
-                }
-            }
-            _ => {}
-        }
-        table_srcs(&b.children, out);
-    }
-}
-
-/// When the files in `srcs` (relative to the library) last changed, as one number; and
-/// which of their card grids have come in (`card_grid`), so a preview drawn before its
-/// grid was read is built again once it is.
-fn tables_time(srcs: &[String]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = rustc_hash::FxHasher::default();
-    let root = crate::store::Store::active_dir();
-    for s in srcs {
-        modified(&root.join(s)).hash(&mut h);
-    }
-    if !srcs.is_empty() {
-        GRIDS.with(|g| g.borrow().arrived).hash(&mut h);
-    }
-    h.finish()
-}
-
-/// The 数据库 shown on cards, their grids' top-left (`Still`) read off the main thread: reading a
-/// table of 30,000 records took 100-400 ms, in the frame that first drew its card. By file, table,
-/// view and whether it sits in a page; kept while the file's time stays, with its laid-out marks.
-type GridKey = (std::path::PathBuf, Option<String>, Option<String>, bool);
-#[derive(Default)]
-struct CardGrids {
-    /// `None`: the file could not be read (asked again once its time changes); and when a card last
-    /// asked for it: past `KEPT` grids the longest unasked goes.
-    done: HashMap<
-        GridKey,
-        (
-            Option<std::time::SystemTime>,
-            Option<Rc<crate::table::still::Thumb>>,
-            web_time::Instant,
-        ),
-    >,
-    /// Asked for this frame, not yet being read.
-    asked: Vec<(
-        GridKey,
-        delu_doc::table::TableRef,
-        Option<std::time::SystemTime>,
-    )>,
-    reading: std::collections::HashSet<GridKey>,
-    /// Grids come in so far, for `tables_time`.
-    arrived: u64,
-}
-thread_local! { static GRIDS: std::cell::RefCell<CardGrids> = Default::default(); }
-const KEPT: usize = 128;
-
-/// A card's grid of the 数据库 `r` (`inline`: a block in a page), or none while it is read
-/// (`fetch_card_grids`); a grid of an older file time stands in meanwhile.
-fn card_grid(
-    root: &std::path::Path,
-    r: &delu_doc::table::TableRef,
-    inline: bool,
-) -> Option<Rc<crate::table::still::Thumb>> {
-    let path = root.join(&r.src);
-    let time = modified(&path);
-    let key = (path, r.table.clone(), r.view.clone(), inline);
-    GRIDS.with(|g| {
-        let mut g = g.borrow_mut();
-        let have = g.done.get_mut(&key).map(|(t, grid, used)| {
-            *used = web_time::Instant::now();
-            (*t == time, grid.clone())
-        });
-        if have.as_ref().is_none_or(|(fresh, _)| !fresh)
-            && !g.reading.contains(&key)
-            && !g.asked.iter().any(|(k, _, _)| *k == key)
-        {
-            g.asked.push((key, r.clone(), time));
-        }
-        have.and_then(|(_, grid)| grid)
-    })
-}
-
-/// Reads the grids `card_grid` was asked for this frame on the background executor (the file, its
-/// view run, cut to what a card shows), and draws the window again as each comes in; the main
-/// thread only lays the cut copy out.
-fn fetch_card_grids(cx: &mut Context<Workspace>) {
-    let asked = GRIDS.with(|g| {
-        let mut g = g.borrow_mut();
-        let asked = std::mem::take(&mut g.asked);
-        for (k, _, _) in &asked {
-            g.reading.insert(k.clone());
-        }
-        asked
-    });
-    let (rows, width) = crate::table::still::Thumb::room();
-    for (key, r, time) in asked {
-        let root = crate::store::Store::active_dir();
-        let read = cx.background_executor().spawn({
-            let r = r.clone();
-            async move {
-                let _s = crate::devtools::span("card-grid-read");
-                delu_doc::table::block_still(&root, &r, rows, width)
-            }
-        });
-        cx.spawn(async move |this, cx| {
-            let still = read.await;
-            GRIDS.with(|g| {
-                let mut g = g.borrow_mut();
-                g.reading.remove(&key);
-                let thumb = still.map(|s| crate::table::still::Thumb::new(s, &r, key.3));
-                if g.done.len() >= KEPT
-                    && !g.done.contains_key(&key)
-                    && let Some(old) = g
-                        .done
-                        .iter()
-                        .min_by_key(|(_, (_, _, used))| *used)
-                        .map(|(k, _)| k.clone())
-                {
-                    g.done.remove(&old);
-                }
-                g.done.insert(key, (time, thumb, web_time::Instant::now()));
-                g.arrived += 1;
-            });
-            let _ = this.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
-    }
-}
 
 /// When `path` last changed, asked of the disk at most every 2 s: every card is drawn each
 /// frame (a folder card's hover, a scroll), and a frame waiting on the disk drops.
@@ -244,7 +105,6 @@ fn thumb_blocks(
     depth: usize,
     numbers: &EquationNumbers,
     eqnos: &mut EquationNumbers,
-    grids: &mut Grids,
 ) -> Vec<crate::model::Block> {
     if depth > 8 {
         return vec![];
@@ -283,7 +143,6 @@ fn thumb_blocks(
                                     depth + 1,
                                     numbers,
                                     eqnos,
-                                    grids,
                                 ),
                                 bg: cell.bg.clone(),
                                 valign: cell.valign.clone(),
@@ -387,12 +246,6 @@ fn thumb_blocks(
         if let Some(n) = numbers.get(&b.id) {
             eqnos.insert(copy.id, *n);
         }
-        // a 数据库 in a page: the top-left of its grid, once read (the card is built again when it comes in or its file changes)
-        if let BlockKind::DataTable(r) = &b.kind
-            && let Some(g) = card_grid(&crate::store::Store::active_dir(), r, true)
-        {
-            grids.insert(copy.id, g);
-        }
         if let BlockKind::Ordered { seq } = &mut copy.kind {
             sequence = seq.unwrap_or(sequence + 1);
             *seq = Some(sequence);
@@ -401,14 +254,11 @@ fn thumb_blocks(
         }
         copy.bg = b.bg.clone();
         copy.align = b.align;
-        copy.children = thumb_blocks(&b.children, budget, depth + 1, numbers, eqnos, grids);
+        copy.children = thumb_blocks(&b.children, budget, depth + 1, numbers, eqnos);
         out.push(copy);
     }
     out
 }
-
-/// A 数据库 in a page's card is drawn no taller than the tallest card (`render_page_grid`).
-const GRID_ROOM: f32 = 420.;
 
 /// Folder page cards decode pictures at this share of the size they are drawn:
 /// a card is small and glanced at, so a softer picture costs nothing.
@@ -981,12 +831,6 @@ fn thumb_block_in(
             }
             return node.into_any_element();
         }
-        // a 数据库: its grid as it shows, cut at the tallest card
-        BlockKind::DataTable(_) => {
-            return node
-                .children(th.grids.get(&b.id).map(|g| g.element(s, GRID_ROOM)))
-                .into_any_element();
-        }
         BlockKind::Raw { tag, .. } => {
             return node
                 .p(px(8. * s))
@@ -1438,7 +1282,7 @@ impl Order {
     }
 }
 
-/// 按类型: folders, documents, Markdown, 画板, then 数据表. Names order equals kinds.
+/// 按类型: folders, documents, then Markdown. Names order equals kinds.
 fn kind_class(e: &Entry) -> u8 {
     use crate::store::DocKind;
     match e.meta.kind {
@@ -1450,7 +1294,6 @@ fn kind_class(e: &Entry) -> u8 {
                 1
             }
         }
-        DocKind::Table => 3,
     }
 }
 
@@ -1715,21 +1558,6 @@ impl Workspace {
         let mut stamp = rustc_hash::FxHasher::default();
         e.meta.modified.hash(&mut stamp);
         crate::settings::feishu().hash(&mut stamp);
-        // a 数据库's rows live in its file, saved apart from the index: its time is the card's too
-        let file_time = (e.meta.kind == crate::store::DocKind::Table)
-            .then(|| self.store.file_path(&e.id).and_then(|p| modified(&p)))
-            .flatten();
-        file_time.hash(&mut stamp);
-        // and a page's embedded tables: a row changed there redraws the card
-        let cached_tables = self
-            .folder_page
-            .thumbs
-            .borrow()
-            .get(&e.id)
-            .map(|(_, t, _)| tables_time(&t.tables))
-            .unwrap_or(0);
-        let mut page_stamp = stamp.clone();
-        cached_tables.hash(&mut stamp);
         let base_stamp = stamp.finish();
         // If the preview contains no sibling subpages, modified + settings uniquely
         // identifies it without rebuilding the whole tree on every frame.
@@ -1761,13 +1589,10 @@ impl Workspace {
             .collect();
         let mut full_stamp = rustc_hash::FxHasher::default();
         e.meta.modified.hash(&mut full_stamp);
-        file_time.hash(&mut full_stamp);
         crate::settings::feishu().hash(&mut full_stamp);
         for child in &children {
             (&child.id, &child.title, &child.icon).hash(&mut full_stamp);
         }
-        let mut children_stamp = full_stamp.clone();
-        cached_tables.hash(&mut full_stamp);
         let full_stamp = full_stamp.finish();
         if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&e.id)
             && *m == full_stamp
@@ -1777,9 +1602,7 @@ impl Workspace {
                 *t = Rc::new(ThumbContent {
                     blocks: t.blocks.clone(),
                     eqnos: t.eqnos.clone(),
-                    grids: t.grids.clone(),
                     has_subpages: true,
-                    tables: t.tables.clone(),
                     listed,
                 });
             }
@@ -1815,37 +1638,14 @@ impl Workspace {
             }
         }
         let mut budget = 32;
-        let (mut eqnos, mut grids) = (HashMap::new(), HashMap::new());
+        let mut eqnos = HashMap::new();
         let doc = {
             let _s = crate::devtools::span("thumb-load");
             self.store.load(e.note.as_deref().unwrap_or(&e.id))
         };
         let loaded = doc.as_ref().map(|doc| {
-            // a table file: its grid, the card's whole face (its title is the card's)
-            if e.meta.kind == crate::store::DocKind::Table {
-                return doc
-                    .blocks
-                    .iter()
-                    .filter_map(|b| match &b.kind {
-                        BlockKind::DataTable(r) => {
-                            let g = card_grid(&crate::store::Store::active_dir(), r, false)?;
-                            let copy = b.clone();
-                            grids.insert(copy.id, g);
-                            Some(copy)
-                        }
-                        _ => None,
-                    })
-                    .collect();
-            }
             let numbers = crate::editor::equation_numbers(doc);
-            thumb_blocks(
-                &doc.blocks,
-                &mut budget,
-                0,
-                &numbers,
-                &mut eqnos,
-                &mut grids,
-            )
+            thumb_blocks(&doc.blocks, &mut budget, 0, &numbers, &mut eqnos)
         });
         let read = loaded.is_ok();
         let mut blocks = loaded.unwrap_or_default();
@@ -1853,25 +1653,11 @@ impl Workspace {
         if has_subpages {
             subpages(&mut blocks, &children, &mut budget);
         }
-        let mut tables = vec![];
-        if let Ok(doc) = &doc {
-            table_srcs(&doc.blocks, &mut tables);
-        }
-        // stamped with the tables just found, so the next frame finds it
-        let tt = tables_time(&tables);
-        let stamp = if has_subpages {
-            tt.hash(&mut children_stamp);
-            children_stamp.finish()
-        } else {
-            tt.hash(&mut page_stamp);
-            page_stamp.finish()
-        };
+        let stamp = if has_subpages { full_stamp } else { base_stamp };
         let t: Thumb = Rc::new(ThumbContent {
             blocks,
             eqnos,
-            grids,
             has_subpages,
-            tables,
             listed,
         });
         // A failed read (mid-write by another process, still in iCloud) is not
@@ -2334,7 +2120,6 @@ impl Workspace {
                                 .into_any_element()
                         })
                         .collect();
-                    fetch_card_grids(cx);
                     cards
                 },
             ),
@@ -2371,11 +2156,11 @@ impl Workspace {
     /// in a folder that show one (`folder_card.rs`). `pad`: its margin.
     pub(crate) fn thumb_page(&self, e: &Entry, pad: f32) -> Div {
         let thumb = self.thumb(e);
-        self.thumb_page_with(e, &thumb, pad, 0., GRID_ROOM)
+        self.thumb_page_with(e, &thumb, pad, 0.)
     }
 
-    /// `indent`: room before the title for 批量管理's checkbox; `h`: the card's height (a table file's grid is drawn to it).
-    fn thumb_page_with(&self, e: &Entry, thumb: &Thumb, pad: f32, indent: f32, h: f32) -> Div {
+    /// `indent`: room before the title for 批量管理's checkbox.
+    fn thumb_page_with(&self, e: &Entry, thumb: &Thumb, pad: f32, indent: f32) -> Div {
         if thumb.blocks.is_empty() && e.title.trim().is_empty() {
             div()
                 .size_full()
@@ -2425,16 +2210,6 @@ impl Workspace {
                             .child(e.title.clone()),
                     ),
             );
-            // A 数据库: its grid's top-left, the rows the card has room for.
-            if e.meta.kind == crate::store::DocKind::Table {
-                return p.children(
-                    thumb
-                        .blocks
-                        .first()
-                        .and_then(|b| thumb.grids.get(&b.id))
-                        .map(|g| g.element(bs::SCALE, h - pad - 28.)),
-                );
-            }
             for (i, block) in thumb.blocks.iter().enumerate() {
                 let (mt, _) = bs::gap(&block.kind);
                 let prev = if i == 0 {
@@ -2467,7 +2242,6 @@ impl Workspace {
             &thumb,
             18.,
             if check.is_some() { CHECK_ROOM } else { 0. },
-            card_h,
         );
         let arm = e.id.clone();
         // Carried away as a paper: its place stays as an empty slot of the
@@ -2811,16 +2585,13 @@ mod sort_tests {
 
     #[test]
     fn kinds_group_then_sort_names() {
-        use crate::store::DocKind;
         let mut folder = page("folder", "Same", 0, 0, 1, true);
         let doc = page("doc", "Same", 0, 0, 2, false);
         let mut md = page("md", "Same", 0, 0, 3, false);
-        let mut table = page("table", "Same", 0, 0, 5, false);
         md.meta.markdown = true;
-        table.meta.kind = DocKind::Table;
         // A folder's 正文 belongs with its folder, not with Markdown pages.
         folder.meta.markdown = true;
-        let mut v = vec![table, md, doc, folder];
+        let mut v = vec![md, doc, folder];
         sort_entries(
             &mut v,
             Order {
@@ -2829,7 +2600,7 @@ mod sort_tests {
                 folders_first: false,
             },
         );
-        assert_eq!(ids(&v), ["folder", "doc", "md", "table"]);
+        assert_eq!(ids(&v), ["folder", "doc", "md"]);
         sort_entries(
             &mut v,
             Order {
@@ -2838,7 +2609,7 @@ mod sort_tests {
                 folders_first: false,
             },
         );
-        assert_eq!(ids(&v), ["table", "md", "doc", "folder"]);
+        assert_eq!(ids(&v), ["md", "doc", "folder"]);
         // The same kind is alphabetical, not its hand order.
         let other = page("two", "图2", 0, 0, 0, false);
         let ten = page("ten", "图10", 0, 0, 0, false);

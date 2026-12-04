@@ -108,9 +108,6 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.table_file {
-            return false;
-        }
         let Some((id, r)) = first_body_hit(&self.core, q) else {
             return false;
         };

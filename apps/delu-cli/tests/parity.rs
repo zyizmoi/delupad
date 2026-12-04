@@ -260,7 +260,7 @@ fn child_pages() {
         "bad_place"
     );
     assert_eq!(
-        fails(&lib, &["new", "X", "--child-of", "Plan", "--kind", "table"]).0,
+        fails(&lib, &["new", "X", "--child-of", "Plan", "--kind", "nope"]).0,
         "bad_args"
     );
     let _ = std::fs::remove_dir_all(&lib);
@@ -627,50 +627,6 @@ fn replace_text_spacing_and_block_looks() {
         fails(&lib, &["set", "Notes", "1", "--color", "red"]).0,
         "bad_kind"
     );
-    let _ = std::fs::remove_dir_all(&lib);
-}
-
-/// A 数据表's 创建副本 on rows, rows dragged into place, 复制字段.
-#[test]
-fn table_rows_copied_moved_and_fields_copied() {
-    let lib = library(&[]);
-    let csv = lib.with_extension("csv");
-    std::fs::write(&csv, "Name,N\na,1\nb,2\nc,3\n").unwrap();
-    let name = csv.file_stem().unwrap().to_str().unwrap().to_string();
-    ok(&lib, &["import", csv.to_str().unwrap()]);
-    let rows = |lib: &Path| -> Vec<(String, String)> {
-        json(lib, &["table", &name])["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| {
-                (
-                    r["_id"].as_str().unwrap().to_string(),
-                    r["Name"].as_str().unwrap().to_string(),
-                )
-            })
-            .collect()
-    };
-    let r = rows(&lib);
-    let v = json(&lib, &["table", "duplicate", &name, &r[0].0]);
-    assert_eq!(v["changes"].as_array().map(Vec::len), Some(1), "{v}");
-    assert_eq!(
-        rows(&lib).iter().map(|x| x.1.as_str()).collect::<Vec<_>>(),
-        ["a", "a", "b", "c"],
-        "the copy right below its row"
-    );
-    ok(&lib, &["table", "move", &name, &r[2].0, "--to", "start"]);
-    ok(
-        &lib,
-        &["table", "move", &name, &r[1].0, "--before", &r[2].0],
-    );
-    assert_eq!(
-        rows(&lib).iter().map(|x| x.1.as_str()).collect::<Vec<_>>(),
-        ["b", "c", "a", "a"]
-    );
-    ok(&lib, &["table", "field", "duplicate", &name, "N"]);
-    let t = json(&lib, &["table", &name]);
-    assert_eq!(t["rows"][0]["N 副本"], t["rows"][0]["N"], "{t}");
     let _ = std::fs::remove_dir_all(&lib);
 }
 

@@ -34,8 +34,6 @@ impl Store {
             seen_trash: self.seen_trash.clone(),
             purging: Default::default(),
             synced: Default::default(),
-            #[cfg(not(target_family = "wasm"))]
-            tables_kept: Default::default(),
             name_later: Default::default(),
             here: self.here.clone(),
             clean_due: None,
@@ -214,13 +212,6 @@ impl Store {
             }
             return Ok(new);
         }
-        #[cfg(not(target_family = "wasm"))]
-        if m.kind == DocKind::Table {
-            let own = title.map_or_else(|| stem_of(base_name(&m.rel)).to_string(), str::to_string);
-            let new = self.copy_table_in(id, &own, parent)?;
-            copies.push((id.to_string(), new.clone()));
-            return Ok(new);
-        }
         let mut doc = self.load(id)?;
         if let Some(t) = title {
             doc.title = crate::model::RichText::plain(t);
@@ -241,7 +232,7 @@ impl Store {
 
     /// After a folder's copy (`copies`: original → copy): links between the pages copied point
     /// at the copies, as a move rewrites them (`relocate`), the copy read as the original
-    /// moved. Mentions by id, plain links to files and 数据表's 笔记 cells by path; what points
+    /// moved. Mentions by id, plain links to files by path; what points
     /// outside the folder points where it did. Pictures and attachments are left as copied.
     fn relink_copies(&mut self, copies: &[(String, String)]) -> Result<()> {
         if self.flat {
@@ -277,20 +268,6 @@ impl Store {
                 parent_rel(&o.rel).to_string(),
                 parent_rel(&m.rel).to_string(),
             );
-            #[cfg(not(target_family = "wasm"))]
-            if m.kind == DocKind::Table {
-                // A 笔记 cell is a path from the table's file, as the original's.
-                let r = crate::table::sqlite::rewrite_notes(&self.path(new), |href| {
-                    let target = layout::resolve(&was, href)?;
-                    let to = layout::relative(&dir, &moved(&target).unwrap_or(target));
-                    (to != href).then_some(to)
-                });
-                if let Err(e) = r {
-                    self.warnings
-                        .push(format!("未能更新数据表中的笔记路径（{}）：{e}", m.rel));
-                }
-                continue;
-            }
             if !m.kind.is_doc() {
                 continue;
             }
