@@ -18,7 +18,6 @@ pub(crate) const APP_ID: &str = "app.delu.pad";
 mod app;
 #[cfg(unix)]
 mod big_alloc;
-mod board;
 #[cfg(unix)]
 #[global_allocator]
 static ALLOC: big_alloc::Alloc = big_alloc::Alloc;
@@ -162,7 +161,7 @@ mod update;
 #[cfg(target_family = "wasm")]
 mod web;
 
-use delu_doc::{docxml, lang, markdown, model, palette, paste, store, time, whiteboard};
+use delu_doc::{docxml, lang, markdown, model, palette, paste, store, time};
 
 use gpui::*;
 
@@ -342,13 +341,11 @@ pub(crate) fn init_app(cx: &mut App) {
     editor::math::load_fonts(cx);
     delu_fonts::load(cx);
     font_downloads::init(cx);
-    board::fonts::load(cx);
     editor::image::init_pictures(cx);
     delu_mobile::init(cx);
     input::bind_keys(cx);
     editor::keymap::bind_keys(cx);
     editor::image::bind_keys(cx);
-    board::bind_keys(cx);
     app::bind_keys(cx);
     regions::bind_keys(cx);
     settings::load();

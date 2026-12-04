@@ -142,7 +142,6 @@ pub fn kind_icon(k: &BlockKind) -> &'static str {
         BlockKind::Raw { .. } => "file-text",
         BlockKind::SubPageList => "list-tree",
         BlockKind::Countdown(_) => "timer",
-        BlockKind::Board(_) => "board",
         BlockKind::DataTable(_) => "doc-table",
         BlockKind::File(_) => "paperclip",
     }
@@ -162,7 +161,6 @@ pub fn kind_color(k: &BlockKind) -> Hsla {
         BlockKind::Table(_) | BlockKind::DataTable(_) => menus::TEAL,
         BlockKind::Raw { .. } => menus::NEUTRAL,
         BlockKind::Countdown(_) => menus::ORANGE,
-        BlockKind::Board(_) => menus::GREEN,
         BlockKind::File(_) => menus::WATHET,
         _ => menus::BLUE,
     })

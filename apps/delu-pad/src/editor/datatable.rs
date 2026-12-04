@@ -358,14 +358,10 @@ impl Editor {
             .any(|v| v.0.focus_handle(cx).contains_focused(window, cx))
     }
 
-    /// The page has the keys: its text, a 数据库 in it or full-pane, its 画板, or anything open over them
+    /// The page has the keys: its text, a 数据库 in it or full-pane, or anything open over them
     /// (a cell being edited, a dialog). ⌘Z / ⌘⇧Z are then this document's own, never the folders'.
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
-        self.focus.contains_focused(window, cx)
-            || self.tables_focused(window, cx)
-            || self
-                .board_view()
-                .is_some_and(|b| b.read(cx).focus.contains_focused(window, cx))
+        self.focus.contains_focused(window, cx) || self.tables_focused(window, cx)
     }
 
     /// The page is about to be replaced by another copy of itself (a version previewed, or back to

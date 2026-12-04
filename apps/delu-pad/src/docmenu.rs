@@ -53,12 +53,10 @@ enum Item {
     Rule,
 }
 
-/// The page open: a document, one with a 画板 opened in its place, a 画板 file, a 数据库 file.
+/// The page open: a document, a 数据库 file.
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Doc,
-    Board,
-    BoardFile,
     Table,
 }
 
@@ -90,23 +88,6 @@ fn items(page: Page, child: bool) -> Vec<Item> {
             &[Window, Copy, Download, CopyMd, Rule],
             print,
             &[Info, History, Rule, Delete, Rule, Shortcuts],
-        ],
-        // a board isn't the page: no page width, no find in its text, its own shortcut help (`?`)
-        Page::Board => vec![
-            &[Read, Refs],
-            top,
-            &[Rule, Move, Pin, Rule],
-            child,
-            &[Window, Copy, Download, CopyMd, Rule],
-            print,
-            &[Info, History, Rule, Delete],
-        ],
-        // a board file: no Markdown, no reading mode or references either
-        Page::BoardFile => vec![
-            top_rule,
-            &[Move, Pin, Rule, Window, Copy, Download, Rule],
-            print,
-            &[Info, History, Rule, Delete],
         ],
         // a 数据库 file: the file's own things; finding, exporting and copying are the table's (its bar)
         Page::Table => vec![
@@ -492,14 +473,6 @@ impl Workspace {
     /// 查找和替换 (also ⌘F / ⌘⇧H).
     pub fn find_in_doc(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_doc_menu(cx);
-        // the document's text is hidden under an open board
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.read(cx).board_open())
-        {
-            return;
-        }
         if let Some(ed) = &self.editor {
             ed.update(cx, |e, cx| e.open_find(replace, window, cx));
         }
@@ -523,15 +496,7 @@ impl Workspace {
         // which list the 「…」 shows (`items`)
         let page = self.editor.as_ref().map_or(Page::Doc, |e| {
             let e = e.read(cx);
-            if e.table_file {
-                Page::Table
-            } else if e.board_file {
-                Page::BoardFile
-            } else if e.board_open() {
-                Page::Board
-            } else {
-                Page::Doc
-            }
+            if e.table_file { Page::Table } else { Page::Doc }
         });
         let reading = self.reading();
         let typewriter = crate::settings::typewriter();
@@ -552,7 +517,7 @@ impl Workspace {
         let (pin_id, mv_id, del_id, dup_id, print_id) =
             (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
         // 新建子文档 (#357): under a document of the library.
-        let child = matches!(page, Page::Doc | Page::Board) && self.takes_children(&id);
+        let child = matches!(page, Page::Doc) && self.takes_children(&id);
         let list = items(page, child);
         let child_id = id.clone();
         let window_id = id.clone();
@@ -1095,7 +1060,6 @@ pub(crate) fn loss_label(l: crate::markdown::Loss) -> &'static str {
             "提及、日期提醒和按钮",
             "mentions, date reminders and buttons",
         ),
-        Board => tr("画板", "whiteboards"),
         DataTable => tr("数据表", "data tables"),
         Countdown => tr("倒计时", "countdowns"),
         SubPages => tr("子页面列表", "subpage lists"),

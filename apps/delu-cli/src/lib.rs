@@ -8,7 +8,6 @@
 
 mod app_control;
 mod blocks;
-mod boards;
 mod entries;
 mod fail;
 mod help;
@@ -314,8 +313,6 @@ const WRITES: &[&str] = &[
     "table_rename",
     "table_remove",
     "table_import",
-    "board_add",
-    "board_remove",
     "guide_import",
     "trash_purge",
     "settings",
@@ -326,8 +323,6 @@ const WRITES: &[&str] = &[
     "table_duplicate",
     "table_move",
     "table_field_duplicate",
-    "board_act",
-    "board_set",
     "version_save",
     "version_label",
     "version_delete",
@@ -555,21 +550,13 @@ fn table_calls(sub: &str, a: &mut Args, input: &mut Input, v: &mut Value) -> R<&
 /// The operations a command line stands for (several for `import A B`), and whether they write.
 fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value)>, bool)> {
     let mut v = json!({});
-    // `table add …`, `board rm …`: the subcommand is part of the command.
+    // `table add …`: the subcommand is part of the command.
     let sub = match (cmd, a.pos.first().map(String::as_str)) {
         (
             "table",
             Some(
                 s @ ("add" | "update" | "delete" | "rm" | "duplicate" | "copy" | "move" | "field"
                 | "view" | "new" | "rename" | "remove" | "import"),
-            ),
-        )
-        | (
-            "board",
-            Some(
-                s @ ("add" | "rm" | "remove" | "set" | "duplicate" | "front" | "back" | "forward"
-                | "backward" | "group" | "ungroup" | "align" | "distribute" | "flip" | "lock"
-                | "unlock"),
             ),
         ) => {
             let s = s.to_string();
@@ -691,7 +678,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         }
         ("export", _) => {
             with_doc(&mut v, false)?;
-            v["to"] = json!(a.get("to").or(a.get("o")).or(a.pos.get(1).map(String::as_str)).ok_or_else(|| fail("usage", "delu export DOC --to FILE.md|FILE.svg [--all] [--force]"))?);
+            v["to"] = json!(a.get("to").or(a.get("o")).or(a.pos.get(1).map(String::as_str)).ok_or_else(|| fail("usage", "delu export DOC --to FILE.md [--all] [--force]"))?);
             for f in ["all", "force"] { if a.has(f) { v[f] = json!(true); } }
             "export"
         }
@@ -752,35 +739,6 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
             if a.pos.len() >= 2 { v["rows"] = json!(a.pos[1..]); } else if !a.all("where").is_empty() { rows_where(&mut v, a); } else { return Err(fail("usage", "table delete needs row ids (r12 …) or --where conditions")); }
             "table_delete"
         }
-        ("board", None) => { with_doc(&mut v, false)?; if a.has("full") { v["full"] = json!(true); } "board" }
-        ("board", Some("set")) => {
-            with_doc(&mut v, false)?;
-            if a.pos.len() < 2 { return Err(fail("usage", "delu board set DOC ID… [--x N] [--y N] [--stroke #hex] [--fill #hex|none] [--opacity 0-100] [--link URL|none]")); }
-            v["ids"] = json!(a.pos[1..]);
-            for k in ["x", "y", "opacity"] { if let Some(n) = a.get(k) { v[k] = json!(n.parse::<f64>().map_err(|_| fail("bad_args", format!("--{k}: a number")))?); } }
-            for k in ["stroke", "fill", "link"] { put(&mut v, k, a.get(k)); }
-            "board_set"
-        }
-        ("board", Some(s @ ("duplicate" | "front" | "back" | "forward" | "backward" | "group" | "ungroup" | "align" | "distribute" | "flip" | "lock" | "unlock"))) => {
-            // `align DOC left ID…`, `distribute DOC x ID…`, `flip DOC x ID…`: the way first.
-            let s = s.to_string();
-            with_doc(&mut v, false)?;
-            let (action, from) = match s.as_str() {
-                "align" | "distribute" | "flip" => (format!("{s}-{}", a.nth(1, "a direction")?), 2),
-                _ => (s.clone(), 1),
-            };
-            if a.pos.len() <= from { return Err(fail("usage", format!("delu board {s} DOC{} ID…", if from == 2 { " WAY" } else { "" }))); }
-            v["action"] = json!(action);
-            v["ids"] = json!(a.pos[from..]);
-            "board_act"
-        }
-        ("board", Some("add")) => {
-            with_doc(&mut v, false)?;
-            v["elements"] = input.json(a, "elements")?.ok_or_else(|| fail("usage", "board add needs --elements JSON|- (a list of element skeletons)"))?;
-            if a.has("replace") { v["replace"] = json!(true); }
-            "board_add"
-        }
-        ("board", Some(_)) => { with_doc(&mut v, false)?; if a.pos.len() < 2 { return Err(fail("usage", "board rm needs element ids")); } v["ids"] = json!(a.pos[1..]); "board_remove" }
         ("new", _) => {
             v["title"] = json!(a.nth(0, "a title")?); put(&mut v, "folder", a.get("in")); put(&mut v, "md", input.value(a, "md")?); put(&mut v, "kind", a.get("kind"));
             put(&mut v, "csv", input.value(a, "csv")?); put(&mut v, "fields", a.get("fields").map(|f| f.split(',').map(str::trim).collect::<Vec<_>>()));

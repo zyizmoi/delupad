@@ -1,12 +1,12 @@
 # Architecture
 
-Delu Pad is a single-process GPUI application with roughly 90,000 lines of Rust, including roughly 26,000 for whiteboards. A document is a tree of blocks in memory (`model.rs`) and a DocxXML file on disk (`docxml.rs`). The editor renders the tree as a virtualized list.
+Delu Pad is a single-process GPUI application. A document is a tree of blocks in memory (`model.rs`) and a DocxXML file on disk (`docxml.rs`). The editor renders the tree as a virtualized list.
 
 The Cargo workspace contains three crates:
 
-- **`crates/delu-doc` (`delu-doc`, about 36,000 lines, including 20,000 for whiteboards)** contains the document model, DocxXML, editing and undo, the on-disk library, Markdown and HTML import, Markdown export, and whiteboard models and algorithms. It builds and tests independently of GPUI with `cargo test -p delu-doc`. The fuzzer lives here too.
+- **`crates/delu-doc` (`delu-doc`)** contains the document model, DocxXML, editing and undo, the on-disk library, Markdown and HTML import and Markdown export. It builds and tests independently of GPUI with `cargo test -p delu-doc`. The fuzzer lives here too.
 - **The root crate (`delu-pad`)** owns windows, views, rendering, menus and overlays. `main.rs` re-exports the core modules at the crate root, and `editor/mod.rs` re-exports `editor::core` and `editor::table_ops`. The application can therefore use paths such as `crate::model` and `super::core`.
-- **`apps/delu-cli` (`delu_cli`, the `delu` binary)** is the library from the command line, for people and agents. Each command is one operation of `Session` (`session.rs`) with JSON in and out: documents and blocks there, 数据库 rows in `tables.rs`, boards in `boards.rs`, versions, the trash and import in `library.rs`. `delu run` gives the same operations to a JavaScript script in an embedded QuickJS (`js.rs`, `prelude.js`) with no files or network; `delu mcp` (`mcp.rs`) serves them as two MCP tools. Changes stay in memory until the command or script ends, then are written in one commit through `Store` (its write lock, versions and link rewriting); a file changed on disk in the meantime stops the commit. Edits go through `editor::Core`, as in the app. Block refs carry a fingerprint of the block (`#3~k7f2`) so a ref from an earlier read finds its block or fails. The agent skill lives at the top of the repository in `skills/delu-pad/` ; its `references/guide.md` is compiled in and printed by `delu guide`; `help.rs` holds each command's help.
+- **`apps/delu-cli` (`delu_cli`, the `delu` binary)** is the library from the command line, for people and agents. Each command is one operation of `Session` (`session.rs`) with JSON in and out: documents and blocks there, 数据库 rows in `tables.rs`, versions, the trash and import in `library.rs`. `delu run` gives the same operations to a JavaScript script in an embedded QuickJS (`js.rs`, `prelude.js`) with no files or network; `delu mcp` (`mcp.rs`) serves them as two MCP tools. Changes stay in memory until the command or script ends, then are written in one commit through `Store` (its write lock, versions and link rewriting); a file changed on disk in the meantime stops the commit. Edits go through `editor::Core`, as in the app. Block refs carry a fingerprint of the block (`#3~k7f2`) so a ref from an earlier read finds its block or fails. The agent skill lives at the top of the repository in `skills/delu-pad/` ; its `references/guide.md` is compiled in and printed by `delu guide`; `help.rs` holds each command's help.
 
 Dependencies flow from the application and the CLI to core. Within the workspace, core may reference only core modules.
 
@@ -122,17 +122,10 @@ This approach copies the entire document at each history step. A historical benc
 | `editor/vim.rs` | Vim 编辑模式's state machine: modes, motions, operators, text objects, counts, register, `.` repeat and Flash targets, editing only through `Core` |
 | `editor/fuzz_tests.rs` | Random edit fuzzer |
 
-Whiteboard and history modules in core:
+History and sync modules in core:
 
 | Module | Contents |
 |---|---|
-| `whiteboard.rs` | Board blocks (`BlockKind::Board`), standalone `.excalidraw` I/O, SVG and searchable text |
-| `board/` model | Excalidraw ports: `types`, `new_element`, `mutate`, `scene`, `fractional_index`, `app_state`, `consts`, `random`, `color`, `utils`. I/O: `restore`, `json`, `encode`, `clipboard`, `transform`. |
-| Geometry | `math`, `bounds`, `collision`, `deconstruct`, `shape`, `hachure`, `freehand`, `handles`, `size_helpers`, `viewport` |
-| Editing | `drag`, `resize`, `selection`, `groups`, `zindex`, `duplicate`, `align`, `snapping`, `lasso`, `eraser`, `frame`, `crop`, `image`, `sticky`, `flowchart` |
-| Lines and text | `linear`, `binding`, `elbow`, `heading`, `arrow_text`, `text`, `text_wrapping`, `text_measure`, `text_edit`, `list_marker` |
-| Undo and actions | `history` (store, delta, history), `actions.rs` and `actions/` (one function per upstream action) |
-| Output | `display` (shared backend display list), `export_svg` |
 | `remote/` | Git sync without git (the retired design notes §2.1): `SyncRemote` and its GitHub REST client (`github.rs`, HTTP through curl in `curl.rs`, tarballs in `tar.rs`), an in-memory `FakeRemote`, and `engine.rs`, one pull → merge → push of a folder; not wired into the app yet |
 | `versions.rs` | Directory-indexed document snapshots, throttling, quotas and trash integration |
 | `diff.rs` / `changes.rs` | Dependency-free line LCS and block-level LCS for snapshot highlighting |
@@ -163,14 +156,10 @@ Whiteboard and history modules in core:
 | `highlight.rs` | Code highlighting |
 | `mermaid.rs` | Mermaid code blocks drawn as diagrams: pele-rs (`vendor/pele-rs`, pure Rust, no dependencies) writes the SVG on a background thread, coloured from the Theme tokens, text measured by GPUI's resvg, laid out for the text column's width; cached in memory by source, theme and width |
 | `assets.rs` | Embedded icons, fonts and cover gallery |
-| `fonts.rs` / `font_classes.rs` / `font_downloads.rs` | Installed families for the font settings and what each is (黑体, 宋体 …, scripts covered: read from the font files); fonts fetched on demand (the board's Xiaolai, downloadable document fonts). See [Downloadable fonts](FONTS.md). |
+| `fonts.rs` / `font_classes.rs` / `font_downloads.rs` | Installed families for the font settings and what each is (黑体, 宋体 …, scripts covered: read from the font files); downloadable document fonts (the catalog is empty). See [Downloadable fonts](FONTS.md). |
 | `devtools.rs` | Script driver compiled with `--features devtools`. See tools/harness/README.md. |
 | `selftest.rs` | Release self-test: fixed end-to-end scenarios that shipped builds run with `--self-test`. See tools/harness/README.md. |
 | `history.rs` | Version drawer grouped by day, in-place read-only preview, change highlighting, naming, restore, save a copy and delete |
-| `board/` view | `BoardView` replaces the document in the note area. `mod.rs` owns the scene, store and commit loop, `canvas.rs` dispatches pointers, `keys.rs` handles shortcuts, `run.rs` / `action.rs` implement actions and clipboard, `text_editor.rs` edits text and `frame_name.rs` renames frames. `fonts.rs` registers Excalidraw's fonts; `font_hint.rs` shows the CJK one downloading (`font_downloads.rs`, docs/architecture/FONTS.md). `editor/board.rs` handles thumbnails and entering/leaving the board. |
-| `board/tools/` | Tool state machines: `selection` (drag, handles and marquee), `shape`, `linear`, `freedraw`, `text`, `eraser`, `lasso`, `image`, `crop`, `flowchart` |
-| `board/` rendering | GPUI backend in `render.rs` and `render_geom.rs` (CPU clipping and image resampling), vello_cpu in `render_vello.rs`, overlays for selection bounds, handles and snap lines in `overlay.rs` |
-| `board/chrome/` | Toolbar, properties, palettes, context menu, zoom controls and shortcut help |
 
 ### Editor (`src/editor/`)
 

@@ -49,7 +49,6 @@ pre { margin: 16px 0; padding: 12px 16px; background: #fbfbfb; border: 1px solid
 .lang { font-size: 12px; color: #737477; margin-bottom: 6px; font-family: -apple-system, "PingFang SC", sans-serif; }
 hr { border: none; height: 2px; margin: 11px 0; background: radial-gradient(circle, rgba(31,34,37,0.5) 0.75px, transparent 1px) 0 0 / 5px 2px repeat-x; }
 .img { margin: 13px 0; }
-.board { margin: 13px 0; text-align: center; } .board svg { max-width: 100%; height: auto; vertical-align: top; }
 .img img { max-width: 100%; vertical-align: top; border-radius: 5px; }
 .img .cap { margin-top: 6px; }
 .crop { display: inline-block; overflow: hidden; max-width: 100%; vertical-align: top; border-radius: 5px; }
@@ -350,16 +349,6 @@ impl Writer<'_> {
                         out.push_str("</tr>");
                     }
                     out.push_str("</table>");
-                }
-            }
-            // A 画板 as an inline SVG of its scene (images inlined).
-            BlockKind::Board(bd) => {
-                if !bd.elements.is_empty() {
-                    let _ = write!(
-                        out,
-                        "<div class=\"board\">{}</div>",
-                        bd.svg_in(&crate::store::Store::active_dir())
-                    );
                 }
             }
             BlockKind::Countdown(c) => {

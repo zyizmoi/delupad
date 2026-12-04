@@ -1,35 +1,14 @@
 //! The web build (wasm32): the site's live demo. A sample library is fetched
 //! as one bundle and kept in memory (`delu_doc::vfs`) on the first visit; edits are
 //! saved behind the scenes to the browser's private file system or a folder the user
-//! opened (`web/storage.rs`), and later visits load that instead of the bundle. The browser has no system fonts: the UI font and the
-//! monospace font are fetched too, and CJK text falls back to the browser's
-//! canvas text (gpui_web).
+//! opened (`web/storage.rs`), and later visits load that instead of the bundle. The browser has no system fonts: the UI fonts are the
+//! embedded Delu fonts, and CJK text falls back to the browser's canvas text (gpui_web).
 
 use crate::*;
-use std::borrow::Cow;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 pub(crate) mod storage;
-
-/// Fonts next to the page, in `fonts/`: what the first screen draws with
-/// (web/index.html preloads these, alongside the wasm)…
-const FONTS: &[&str] = &[
-    "Inter-Regular.ttf",
-    "Inter-Medium.ttf",
-    "Inter-SemiBold.ttf",
-    "Inter-Bold.ttf",
-    "JetBrainsMono-Regular.ttf",
-];
-/// …and the rest, fetched once the window is up (text in them is laid out again as they arrive).
-const LATER_FONTS: &[&str] = &[
-    "Inter-Italic.ttf",
-    "Inter-MediumItalic.ttf",
-    "Inter-SemiBoldItalic.ttf",
-    "Inter-BoldItalic.ttf",
-    "JetBrainsMono-Italic.ttf",
-    "JetBrainsMono-Bold.ttf",
-];
 
 async fn fetch(url: &str) -> Result<Vec<u8>, String> {
     let window = web_sys::window().ok_or("no window")?;
@@ -221,10 +200,7 @@ pub fn main() {
         let root = store::Store::active_dir();
         let url = library_url();
         let name = library_name();
-        let (restored, fonts) = futures::join!(
-            storage::restore(&name, &root),
-            futures::future::join_all(FONTS.iter().map(|f| fetch_font(f)))
-        );
+        let restored = storage::restore(&name, &root).await;
         // Seed from the bundle only when nothing was saved yet.
         if restored == storage::Restored::Fresh {
             match fetch(&url).await.and_then(|b| unpack(&b, &root)) {
@@ -238,21 +214,13 @@ pub fn main() {
             storage::save_first_run().await;
         }
         register_lazy(&root, url.trim_end_matches(".qmdb"));
-        let fonts: Vec<Cow<'static, [u8]>> = fonts.into_iter().flatten().map(Cow::Owned).collect();
         status("");
         storage::start();
-        run(fonts);
+        run();
     });
 }
 
-async fn fetch_font(name: &str) -> Option<Vec<u8>> {
-    fetch(&format!("fonts/{name}"))
-        .await
-        .map_err(|e| log::warn!("{e}"))
-        .ok()
-}
-
-fn run(fonts: Vec<Cow<'static, [u8]>>) {
+fn run() {
     // Single-threaded: no cross-origin isolation needed on the site. CJK
     // text borrows the browser's fonts through canvas.
     let platform = gpui_web::WebPlatform::new_with_system_font(
@@ -263,9 +231,6 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
     );
     let app = Application::with_platform(std::rc::Rc::new(platform)).with_assets(assets::Assets);
     app.run(move |cx: &mut App| {
-        if let Err(e) = cx.text_system().add_fonts(fonts) {
-            log::warn!("fonts: {e}")
-        }
         init_app(cx);
         #[cfg(feature = "hotpatch")]
         crate::hot::connect(|| ARRIVED.store(true, std::sync::atomic::Ordering::Relaxed));
@@ -294,23 +259,6 @@ fn run(fonts: Vec<Cow<'static, [u8]>>) {
                     cx.update(|cx| cx.refresh_windows())
                 }
             }
-        })
-        .detach();
-        // italics and the rest of the monospace family: after the first frame
-        cx.spawn(async |cx| {
-            let fonts: Vec<Cow<'static, [u8]>> =
-                futures::future::join_all(LATER_FONTS.iter().map(|f| fetch_font(f)))
-                    .await
-                    .into_iter()
-                    .flatten()
-                    .map(Cow::Owned)
-                    .collect();
-            cx.update(|cx| {
-                if let Err(e) = cx.text_system().add_fonts(fonts) {
-                    log::warn!("fonts: {e}")
-                }
-                cx.refresh_windows();
-            });
         })
         .detach();
     });

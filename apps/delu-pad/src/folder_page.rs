@@ -981,27 +981,6 @@ fn thumb_block_in(
             }
             return node.into_any_element();
         }
-        // a 画板 block: its board fit into the block's box (painters cached by board version)
-        BlockKind::Board(bd) => {
-            let board = bd.clone();
-            return node
-                .h(px(bd.height * s))
-                .rounded(px(8. * s))
-                .border(px(s))
-                .border_color(Theme::line_border())
-                .bg(crate::board::render::canvas_color(bd))
-                .overflow_hidden()
-                .child(
-                    canvas(
-                        |_, _, _| {},
-                        move |bounds, _, window, cx| {
-                            crate::board::render::paint_card(&board, bounds, window, cx)
-                        },
-                    )
-                    .size_full(),
-                )
-                .into_any_element();
-        }
         // a 数据库: its grid as it shows, cut at the tallest card
         BlockKind::DataTable(_) => {
             return node
@@ -1471,8 +1450,7 @@ fn kind_class(e: &Entry) -> u8 {
                 1
             }
         }
-        DocKind::Board => 3,
-        DocKind::Table => 4,
+        DocKind::Table => 3,
     }
 }
 
@@ -2447,27 +2425,6 @@ impl Workspace {
                             .child(e.title.clone()),
                     ),
             );
-            // A 画板: its board, drawn to fit the rest of the card.
-            if e.meta.kind == crate::store::DocKind::Board {
-                let board = thumb
-                    .blocks
-                    .iter()
-                    .find_map(|b| match &b.kind {
-                        BlockKind::Board(bd) => Some(bd.clone()),
-                        _ => None,
-                    })
-                    .unwrap_or_default();
-                return p.child(
-                    canvas(
-                        |_, _, _| {},
-                        move |bounds, _, window, cx| {
-                            crate::board::render::paint_card(&board, bounds, window, cx)
-                        },
-                    )
-                    .flex_1()
-                    .w_full(),
-                );
-            }
             // A 数据库: its grid's top-left, the rows the card has room for.
             if e.meta.kind == crate::store::DocKind::Table {
                 return p.children(
@@ -2858,14 +2815,12 @@ mod sort_tests {
         let mut folder = page("folder", "Same", 0, 0, 1, true);
         let doc = page("doc", "Same", 0, 0, 2, false);
         let mut md = page("md", "Same", 0, 0, 3, false);
-        let mut board = page("board", "Same", 0, 0, 4, false);
         let mut table = page("table", "Same", 0, 0, 5, false);
         md.meta.markdown = true;
-        board.meta.kind = DocKind::Board;
         table.meta.kind = DocKind::Table;
         // A folder's 正文 belongs with its folder, not with Markdown pages.
         folder.meta.markdown = true;
-        let mut v = vec![table, board.clone(), md, doc, folder];
+        let mut v = vec![table, md, doc, folder];
         sort_entries(
             &mut v,
             Order {
@@ -2874,7 +2829,7 @@ mod sort_tests {
                 folders_first: false,
             },
         );
-        assert_eq!(ids(&v), ["folder", "doc", "md", "board", "table"]);
+        assert_eq!(ids(&v), ["folder", "doc", "md", "table"]);
         sort_entries(
             &mut v,
             Order {
@@ -2883,11 +2838,11 @@ mod sort_tests {
                 folders_first: false,
             },
         );
-        assert_eq!(ids(&v), ["table", "board", "md", "doc", "folder"]);
+        assert_eq!(ids(&v), ["table", "md", "doc", "folder"]);
         // The same kind is alphabetical, not its hand order.
-        let other = page("board2", "图2", 0, 0, 0, false);
-        board.title = "图10".into();
-        let mut v = vec![board, other];
+        let other = page("two", "图2", 0, 0, 0, false);
+        let ten = page("ten", "图10", 0, 0, 0, false);
+        let mut v = vec![ten, other];
         sort_entries(
             &mut v,
             Order {
@@ -2896,7 +2851,7 @@ mod sort_tests {
                 folders_first: false,
             },
         );
-        assert_eq!(ids(&v), ["board2", "board"]);
+        assert_eq!(ids(&v), ["two", "ten"]);
         assert_eq!(PageSort::of(PageSort::Kind.key()), PageSort::Kind);
         assert_eq!(PageSort::Kind.default_dir(), SortDir::Asc);
         assert!(PageSort::Kind.directional());

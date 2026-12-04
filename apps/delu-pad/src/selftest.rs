@@ -294,7 +294,6 @@ impl Run {
         scenario!(self, "search", self.search());
         scenario!(self, "import-markdown-and-folder", self.import());
         scenario!(self, "trash-and-restore", self.trash_restore());
-        scenario!(self, "board-opens", self.board());
         self.carry.entries = self.ws(|w, _, _| w.entries.len()).unwrap_or(0);
         let _ = std::fs::write(
             self.dir.join("carry.json"),
@@ -680,27 +679,6 @@ impl Run {
         if !std::fs::read_to_string(&back).is_ok_and(|s| s.contains("importedfilemarker")) {
             return Err(format!("{} not restored", back.display()));
         }
-        Ok(())
-    }
-
-    /// 新建 › 画板 opens into the board, which draws.
-    async fn board(&mut self) -> Step {
-        self.ws(|w, window, cx| w.create_board(None, window, cx))?;
-        self.until("the board to open", 10, |w, _, cx| {
-            w.editor.as_ref().is_some_and(|e| {
-                let e = e.read(cx);
-                e.board_file && e.board_open()
-            })
-        })
-        .await?;
-        self.settle().await?;
-        let id = self
-            .ws(|w, _, _| w.current.clone())?
-            .ok_or("nothing open")?;
-        if !self.file_of(&id)?.is_file() {
-            return Err("no board file".into());
-        }
-        self.render()?;
         Ok(())
     }
 

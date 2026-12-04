@@ -215,7 +215,7 @@ impl Gen<'_> {
     fn block(&mut self, depth: usize) -> Block {
         let deep = depth >= 3;
         let rng = &mut *self.rng;
-        let mut b = match rng.below(if deep { 8 } else { 20 }) {
+        let mut b = match rng.below(if deep { 8 } else { 19 }) {
             0..=4 => {
                 let k = text_kind(rng);
                 Block::new(k, rich(rng, false))
@@ -310,19 +310,6 @@ impl Gen<'_> {
                 RichText::default(),
             ),
             15 => {
-                let json = r#"{"elements":[{"id":"r1","type":"rectangle","x":0,"y":0,"width":100,"height":50,"seed":1},{"id":"t1","type":"text","x":10,"y":10,"width":40,"height":25,"seed":2,"text":"画 & <x>","originalText":"画 & <x>","fontSize":20,"fontFamily":5}]}"#;
-                let bd = if rng.chance(50) {
-                    Default::default()
-                } else {
-                    crate::whiteboard::Board::from_scene(json, (100 + rng.below(400)) as f32)
-                        .unwrap()
-                };
-                Block::new(
-                    BlockKind::Board(std::sync::Arc::new(bd)),
-                    RichText::default(),
-                )
-            }
-            16 => {
                 let mut t = crate::table::TableRef::new(
                     *rng.pick(&[".assets/3f2a.sqlite", "数据/表 & 1.sqlite"]),
                 );
@@ -334,9 +321,10 @@ impl Gen<'_> {
                 );
                 Block::new(BlockKind::DataTable(t), RichText::default())
             }
-            17 => parse(rng.pick(&[
+            16 => parse(rng.pick(&[
                 "<title></title><okr id=\"1\"><p>未知 &amp; x</p></okr>",
                 "<title></title><sheet token=\"shtabc\"/>",
+                "<title></title><whiteboard type=\"blank\"/>",
                 "<title></title><bookmark href=\"https://e.com/?a&amp;b\" title=\"书签\"/>",
             ]))
             .unwrap()

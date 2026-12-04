@@ -708,7 +708,6 @@ enum FileKind {
     Markdown,
     DocxXml,
     Csv,
-    Board,
 }
 
 fn kind_of_file(p: &Path) -> R<FileKind> {
@@ -721,13 +720,9 @@ fn kind_of_file(p: &Path) -> R<FileKind> {
         "md" | "markdown" | "mark" | "txt" => FileKind::Markdown,
         "xml" => FileKind::DocxXml,
         "csv" | "tsv" => FileKind::Csv,
-        "excalidraw" => FileKind::Board,
         _ => {
-            return Err(
-                fail("unsupported", format!("cannot import .{ext} files")).hint(
-                    "Markdown (.md, .txt), DocxXML (.xml), CSV/TSV and .excalidraw are imported",
-                ),
-            );
+            return Err(fail("unsupported", format!("cannot import .{ext} files"))
+                .hint("Markdown (.md, .txt), DocxXML (.xml) and CSV/TSV are imported"));
         }
     })
 }
@@ -793,11 +788,6 @@ pub(crate) fn import_file(
             let t = delu_doc::table::csv::import(&mut base, &stem, text);
             base.tables.push(t);
             store.create_table_in(&stem, &base, parent)
-        }
-        FileKind::Board => {
-            let board = delu_doc::whiteboard::Board::from_file(text)
-                .map_err(|e| fail("parse", format!("{}: {e:#}", path.display())))?;
-            store.create_board_in(&stem, &board, parent)
         }
     };
     made.map_err(|e| fail("io", format!("{}: {e:#}", path.display())))

@@ -458,7 +458,6 @@ pub fn font_changed(cx: &mut App) {
     if !(uses || pending.is_some()) {
         return;
     }
-    // Xiaolai registers when a board first needs it; as a document font, now.
     fd::register(&e.id, cx.text_system());
     crate::fonts::added(&e.family);
     let family = e.family.clone();
@@ -2388,8 +2387,7 @@ impl Workspace {
     }
 
     /// The trash button of a downloaded font: its files go; the document
-    /// font goes back to 跟随主题 if it was this one. Xiaolai stays loaded
-    /// for the boards open now and is fetched again when a board next needs it.
+    /// font goes back to 跟随主题 if it was this one.
     fn delete_download(&mut self, id: &str, cx: &mut Context<Self>) {
         use crate::font_downloads as fd;
         let Some(e) = fd::entry(id) else { return };
@@ -2403,19 +2401,10 @@ impl Workspace {
         if prefs().doc_family.eq_ignore_ascii_case(&e.family) {
             self.set_pref(|p| p.doc_family.clear(), cx);
         }
-        let t = if id == fd::XIAOLAI {
-            crate::design::Toast::new(ui::ToastKind::Success, tr("已删除", "Deleted")).description(
-                tr(
-                    "画板需要中文手写字体时会重新下载",
-                    "Boards download the handwriting font again when they need it",
-                ),
-            )
-        } else {
-            crate::design::Toast::new(
-                ui::ToastKind::Success,
-                crate::localized_format!("已删除 {}", "Deleted {}", e.name()),
-            )
-        };
+        let t = crate::design::Toast::new(
+            ui::ToastKind::Success,
+            crate::localized_format!("已删除 {}", "Deleted {}", e.name()),
+        );
         self.show_toast_with(t, cx);
     }
 
@@ -3730,7 +3719,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "插入视频或文件" => "Insert video or file",
         "文件读取失败" => "Could not read file",
         "未命名文档" => "Untitled",
-        "画板" => "Board",
         // 数据库
         "查看" => "Open",
         "退出全屏" => "Exit full screen",
@@ -3980,10 +3968,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "日期" => "Date",
         "添加" => "Add",
         "清除" => "Clear",
-        "未命名画板" => "Untitled board",
-        "退出画板" => "Exit board",
-        "空画板" => "Empty board",
-        "双击打开画板" => "Double-click to open the board",
         "重置缩放" => "Reset zoom",
         "缩放到全部内容" => "Zoom to fit all elements",
         "打开超链接" => "Open link",

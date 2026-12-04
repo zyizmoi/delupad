@@ -982,7 +982,6 @@ pub fn menus(g: &mut Gallery, w: &mut Window, cx: &mut Cx) -> Div {
         .occlude()
         .w(px(200.))
         .child(act("n1", "文档", cx).leading(kind("doc")))
-        .child(act("n2", "画板", cx).leading(kind("board")))
         .child(act("n3", "多维表格", cx).leading(kind("datatable")))
         .child(MenuSeparator::new())
         .child(act("n4", "文件夹", cx).icon("folder"));

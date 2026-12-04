@@ -7,7 +7,7 @@ use crate::fail::{R, fail};
 pub const HELP: &str = "delu — A writing app with an AI that questions your drafts but never writes a word.
   The Delu Pad library from the command line: read, search, edit and script it.
 
-  delu ls [FOLDER] [-r] [--kind doc|md|board|table|folder] [--sort path|place|modified|created|title]
+  delu ls [FOLDER] [-r] [--kind doc|md|table|folder] [--sort path|place|modified|created|title]
   delu find WORDS… [--in FOLDER] [--limit N]
   delu outline DOC                      headings with refs and sizes
   delu read DOC[#REF] [--section] [--as md|text|xml|json] [--max-chars N]
@@ -16,7 +16,7 @@ pub const HELP: &str = "delu — A writing app with an AI that questions your dr
   delu path DOC|FOLDER [--relative]     where it is on disk (Delu Pad's 复制路径)
   delu check                            broken links, unreadable files, unused assets
 
-  delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|board|table] [--open]
+  delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|table] [--open]
   delu mkdir NAME [--in FOLDER]
   delu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
   delu replace DOC#REF [--section] --md TEXT|-
@@ -32,11 +32,10 @@ pub const HELP: &str = "delu — A writing app with an AI that questions your dr
   delu info ITEM                        文档信息: where, times, 字数, size
   delu props DOC [--icon E] [--cover FILE] [--width W] [--reading on|off] [--refs on|off] …
   delu convert DOC --to md|doc [--force]   转换为 Markdown / Delu Pad 文档
-  delu export DOC --to FILE.md|FILE.svg [--all] [--force]   下载为
+  delu export DOC --to FILE.md [--all] [--force]   下载为
 
   delu table DOC[#REF] [--view V] [--where 'F OP V']…   a 数据库's rows, filtered
   delu table add|update|delete|import …  rows;  table field|view|new|rename|remove … its shape
-  delu board DOC[#REF]                  a 画板's elements; board add|rm|set|align|group|… 
   delu history DOC [VERSION]            saved versions, or what changed since one
   delu history save|label|delete|copy DOC …   版本历史's buttons
   delu restore DOC VERSION              put a document back as it was
@@ -76,7 +75,7 @@ skill ships in the source tree (app/skills/delu-pad).";
 
 /// (names, usage and notes).
 const COMMANDS: &[(&[&str], &str)] = &[
-    (&["ls"], "delu ls [FOLDER] [-r] [--kind doc|md|board|table|folder] [--sort path|place|modified|created|title]
+    (&["ls"], "delu ls [FOLDER] [-r] [--kind doc|md|table|folder] [--sort path|place|modified|created|title]
 
 Lists a folder; with none, the top-level folders: those Delu Pad has open, where each
 is on disk and whether it opens (two of one name: use its key, which --json
@@ -110,7 +109,7 @@ characters unless --max-chars says otherwise (0: everything).
     (&["blocks"], "delu blocks DOC[#REF] [--kind K] [--grep TEXT] [--done|--undone]
 
 Blocks with ref, kind and text, filtered: --kind text|h1…h9|heading|bullet|
-ordered|todo|code|quote|callout|table|image|board|datatable…, --grep (any
+ordered|todo|code|quote|callout|table|image|datatable…, --grep (any
 case), --done / --undone for todos. With #REF, only that block and its children.
 A heading also carries level and seq_auto (whether it numbers itself).
 
@@ -121,8 +120,8 @@ A heading also carries level and seq_auto (whether it numbers itself).
 that mention DOC."),
     (&["path"], "delu path DOC|FOLDER [--relative]
 
-Where a document or folder is on disk: the file itself (.xml, .md, a 画板's
-.excalidraw, a 数据库's .sqlite; a folder with a 正文: that document's file), or the
+Where a document or folder is on disk: the file itself (.xml, .md, a 数据库's
+.sqlite; a folder with a 正文: that document's file), or the
 folder. --relative: its path from its top-level folder. What Delu Pad's
 复制路径 and 复制相对路径 copy, and every command takes either back as DOC.
 
@@ -132,19 +131,18 @@ folder. --relative: its path from its top-level folder. What Delu Pad's
 
 The whole library: files that do not parse, mentions of documents that are
 gone, empty documents, pictures and files no document uses."),
-    (&["new"], "delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|board|table] [--fields A,B,… | --csv TEXT|-] [--open]
+    (&["new"], "delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md|table] [--fields A,B,… | --csv TEXT|-] [--open]
 
 --open shows it in Delu Pad once written, as 新建 there does (`delu open`).
 --child-of: 新建子文档, a page under DOC (a Delu Pad document), which becomes a
 folder holding it, with DOC as the folder's 正文.
 
 A new document (DocxXML; --kind md or --markdown for a .md file), its body
-from Markdown; an empty board; or a 数据库 with the columns --fields names,
+from Markdown; or a 数据库 with the columns --fields names,
 or from CSV text whose first row names them (types guessed from the values).
 
   delu new 会议纪要 --in 会议 --md '# 议题\\n- [ ] 预算'
-  delu new 书单 --kind table --fields 书名,作者,状态
-  delu new 架构图 --kind board"),
+  delu new 书单 --kind table --fields 书名,作者,状态"),
     (&["mkdir"], "delu mkdir NAME [--in FOLDER]"),
     (&["insert", "add"], "delu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
 
@@ -281,27 +279,6 @@ is named by its file name (view.sqlite) or path.
   delu table update 书单 --where '状态 = 想读' --set 状态=在读
   delu table field add 书单 作家 --type link --link 作者 --two-way
   delu table view set 书单 看板 --group 状态 --hide 备注"),
-    (&["board"], "delu board DOC[#REF] [--full]
-delu board add DOC[#REF] --elements JSON|- [--replace]
-delu board rm DOC[#REF] ID…
-delu board set DOC ID… [--x N] [--y N] [--stroke #hex] [--fill #hex|none] [--opacity 0-100] [--link URL|none]
-delu board duplicate|front|back|forward|backward|group|ungroup|lock|unlock DOC ID…
-delu board align DOC left|right|top|bottom|center|middle ID…
-delu board distribute DOC x|y ID…  |  delu board flip DOC x|y ID…
-
-A 画板 file, or the board block REF in a document. `board` lists elements
-(id, type, position, size, text or label, arrow ends) and their bounds;
---full adds the scene as Excalidraw JSON. `board add` takes Excalidraw
-element skeletons, as convertToExcalidrawElements does: type (rectangle,
-ellipse, diamond, text, arrow, line, frame), x, y, optional width, height,
-label: {text}, text (for text), strokeColor, backgroundColor, id (to point
-arrows at), start/end: {id} for arrows. New elements go on top; --replace
-clears the board first. The rest are the selection's menu: set moves
-elements (their labels with them) and colors them; duplicate (the copy
-offset, as ⌘D), the layer order, 组合 (an element in a group brings its
-group, as a click does), 对齐 (2 or more), 分布 (3 or more), 翻转, 锁定.
-
-  delu board add 架构图 --elements '[{\"type\":\"rectangle\",\"id\":\"a\",\"x\":0,\"y\":0,\"label\":{\"text\":\"App\"}},{\"type\":\"rectangle\",\"id\":\"b\",\"x\":300,\"y\":0,\"label\":{\"text\":\"CLI\"}},{\"type\":\"arrow\",\"x\":100,\"y\":35,\"start\":{\"id\":\"a\"},\"end\":{\"id\":\"b\"}}]'"),
     (&["history"], "delu history DOC [VERSION]
 delu history save DOC [--label NAME]
 delu history label DOC VERSION [NAME]
@@ -332,7 +309,7 @@ Brings the documents and folders called NAME (or with that id) back from the tra
 
 Copies into the library, the originals left alone: a file — Markdown (.md,
 .txt; pictures beside it are copied in), DocxXML (.xml), CSV/TSV (as a
-数据库), .excalidraw (as a 画板); a folder of notes (Obsidian, Typora, any
+数据库); a folder of notes (Obsidian, Typora, any
 Markdown) as a folder, its sub-folders, front matter and file times kept,
 ![[embeds]] found as Obsidian finds them, hidden folders and node_modules
 skipped; or 思源笔记 (a workspace, its data folder, a notebook, a .sy.zip),
@@ -368,11 +345,8 @@ kept as a version). What the other format cannot hold (colors, columns,
 icon and cover…; front matter the other way) is listed in error confirm;
 --force goes ahead."),
     (&["export"], "delu export DOC --to FILE.md [--all] [--force]
-delu export BOARD --to FILE.svg|FILE.excalidraw
 
-下载为 → Markdown: 仅文本, or with --all 所有内容 (pictures, files and each
-画板's SVG and .excalidraw in FILE.assets/ beside it). A 画板 exports as SVG or
-Excalidraw. An existing file needs --force. PDF and printing need the app; a
+下载为 → Markdown: 仅文本, or with --all 所有内容 (pictures and files in FILE.assets/ beside it). An existing file needs --force. PDF and printing need the app; a
 数据库 exports with `delu table DOC --as csv`."),
     (&["batch"], "delu batch [JSON|-]
 
@@ -401,7 +375,7 @@ assets_clean table table_add table_update table_delete table_duplicate
 table_move table_import table_field_add table_field_change
 table_field_duplicate table_field_delete table_views table_view_add
 table_view_set table_view_rename table_view_delete table_new table_rename
-table_remove board board_add board_remove board_set board_act; export
+table_remove; export
 (shell only). Arguments are the commands' options by name, the
 document as \"doc\" and a block as \"at\". `load` is what lib.doc does:
 a document's path, title and rev loaded into the script (not shown in the
@@ -445,7 +419,7 @@ link goes to the installed Delu Pad (a development preview does not take them). 
   delu open --folder 工作/项目"),
     (&["duplicate", "cp"], "delu duplicate ITEM [TITLE]
 
-创建副本: a copy of the document (a 画板, a 数据库, a folder's 正文 too) or
+创建副本: a copy of the document (a 数据库, a folder's 正文 too) or
 the folder (FOLDER/, with all it holds) beside it, titled TITLE or \"<title> 副本\" as the app names it. Links inside the
 copy still point where they pointed.
 

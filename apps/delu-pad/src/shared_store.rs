@@ -1114,14 +1114,6 @@ impl SharedStore {
     pub fn can_have_children(&self, id: &str) -> bool {
         top_of_row(id).is_none() && self.on(id, |s| s.can_have_children(id)).unwrap_or(false)
     }
-    pub fn create_board_in(
-        &mut self,
-        title: &str,
-        board: &crate::whiteboard::Board,
-        parent: Option<&str>,
-    ) -> Result<String> {
-        self.put(parent, |s, parent| s.create_board_in(title, board, parent))
-    }
     #[cfg(not(target_family = "wasm"))]
     pub fn create_table_in(
         &mut self,

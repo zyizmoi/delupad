@@ -9,7 +9,6 @@ fn only_delu_files_are_synced() {
     for p in [
         "周报.xml",
         "a/b/提案.md",
-        "白板.excalidraw",
         "表.sqlite",
         "README.MD",
         ".gitignore",
@@ -123,10 +122,10 @@ fn titles_of_the_documents() {
         ".assets/a.png",
         "周报.xml",
         ".delu/library/meta/d.json",
-        "白板.excalidraw",
+        "表.sqlite",
     ]
     .map(String::from);
-    assert_eq!(titles(&paths), ["方案", "周报", "白板"]);
+    assert_eq!(titles(&paths), ["方案", "周报", "表"]);
 }
 
 // ------------------------------------------------------------ two devices
@@ -787,22 +786,22 @@ fn other_files_are_not_merged_by_contents() {
         Device::new("MacBook"),
         Device::new("iPad"),
     );
-    a.write("白板.excalidraw", "base");
+    a.write("表.sqlite", "base");
     a.sync(&r);
     b.sync(&r);
-    a.write("白板.excalidraw", "mac");
-    b.write("白板.excalidraw", "ipad");
+    a.write("表.sqlite", "mac");
+    b.write("表.sqlite", "ipad");
     a.sync_by(&r, &DocMerger, |_| {}).unwrap();
     let o = b.sync_by(&r, &DocMerger, |_| {}).unwrap();
     assert_eq!(
         o.conflicts,
         vec![(
-            "白板.excalidraw".to_string(),
-            "白板（冲突 · iPad）.excalidraw".to_string(),
+            "表.sqlite".to_string(),
+            "表（冲突 · iPad）.sqlite".to_string(),
             1
         )]
     );
-    assert_eq!(b.read("白板.excalidraw").as_deref(), Some("ipad"));
+    assert_eq!(b.read("表.sqlite").as_deref(), Some("ipad"));
 }
 
 // ------------------------------------------------------------ random two-device runs

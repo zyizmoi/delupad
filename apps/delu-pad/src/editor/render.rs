@@ -140,7 +140,6 @@ fn hash_block(b: &Block, orders: &rustc_hash::FxHashMap<BlockId, String>, h: &mu
             .hash(h),
         BlockKind::Column { ratio } => ratio.to_bits().hash(h),
         BlockKind::File(f) => (&f.src, &f.name, f.view).hash(h),
-        BlockKind::Board(bd) => bd.height.to_bits().hash(h),
         BlockKind::DataTable(t) => (&t.src, t.height.to_bits()).hash(h),
         BlockKind::Table(t) => {
             t.col_widths.iter().for_each(|w| w.to_bits().hash(h));
@@ -664,7 +663,6 @@ impl R<'_> {
             BlockKind::Image { .. } => self.image(b, env, cx),
             BlockKind::SubPageList => self.sub_page_list(b, cx),
             BlockKind::Countdown(c) => self.countdown(b, c, cx),
-            BlockKind::Board(bd) => self.board_block(b, bd, cx),
             BlockKind::DataTable(t) => self.datatable_block(b, t, cx),
             BlockKind::File(f) => self.file(b, f, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),
@@ -2335,7 +2333,6 @@ impl Editor {
         // before the caches are reset for this frame.
         let overlays = self.render_overlays(window, cx);
         let lightbox = self.lightbox_el(window, cx);
-        let board = self.board_el();
         self.sync_tables(window, cx);
         let probes = std::mem::take(&mut *self.probes.borrow_mut());
         let origin0 = self.content_origin.get();
@@ -2513,7 +2510,7 @@ impl Editor {
                 window.set_ime_active(!(ime_off && window.is_window_active()));
                 // ⌘-wheel (Ctrl off the Mac) and a pinch over the note zoom its text, as ⌘+ / ⌘−
                 // do, and never scroll it: a notch or `WHEEL_STEP` points of a trackpad, `PINCH_STEP`
-                // of a pinch is one step (a board or a 数据库 in front keeps its own).
+                // of a pinch is one step (a 数据库 in front keeps its own).
                 const WHEEL_STEP: f32 = 48.;
                 const PINCH_STEP: f32 = 0.08;
                 let e = entity.clone();
@@ -2797,7 +2794,6 @@ impl Editor {
             .children(marquee)
             .children(find_box)
             .children(lightbox)
-            .children(board)
             .child(root_canvas)
     }
 }
@@ -2814,15 +2810,6 @@ fn code_rows(cache: &HashMap<BlockId, super::text::TextLayout>) -> HashMap<Block
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t0 = web_time::Instant::now();
-        // A board open over the whole window covers the note: only the board
-        // renders (the note would otherwise be laid out again on every frame
-        // the board draws, and its keys and pointer handlers sit under it).
-        if self.board_open() {
-            return div()
-                .size_full()
-                .children(self.board_el())
-                .into_any_element();
-        }
         if self.table_open() {
             return div()
                 .size_full()
@@ -3160,7 +3147,6 @@ impl R<'_> {
             BlockKind::Image { .. } => self.image(b, env, cx),
             BlockKind::SubPageList => self.sub_page_list(b, cx),
             BlockKind::Countdown(c) => self.countdown(b, c, cx),
-            BlockKind::Board(bd) => self.board_block(b, bd, cx),
             BlockKind::DataTable(t) => self.datatable_block(b, t, cx),
             BlockKind::File(f) => self.file(b, f, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),

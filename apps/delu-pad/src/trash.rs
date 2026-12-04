@@ -1231,16 +1231,6 @@ mod tests {
         assert_eq!(
             row_icon(&entry(
                 Meta {
-                    kind: DocKind::Board,
-                    ..Default::default()
-                },
-                None
-            )),
-            RowIcon::Glyph("board")
-        );
-        assert_eq!(
-            row_icon(&entry(
-                Meta {
                     kind: DocKind::Table,
                     ..Default::default()
                 },

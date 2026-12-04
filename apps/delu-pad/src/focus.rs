@@ -195,7 +195,7 @@ impl Workspace {
             && self.current.is_some()
             && self.editor.as_ref().is_none_or(|e| {
                 let e = e.read(cx);
-                !e.table_file && !e.board_file
+                !e.table_file
             })
     }
 

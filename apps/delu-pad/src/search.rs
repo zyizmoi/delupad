@@ -449,10 +449,9 @@ fn body_hit(e: &Entry, q: &str, o: SearchOptions) -> bool {
         .is_none()
 }
 
-/// The glyph of a file titled by its name: Markdown, a 画板; else a page.
+/// The glyph of a file titled by its name: Markdown; else a page.
 pub(crate) fn file_glyph(m: &crate::store::Meta) -> &'static str {
     match m.kind {
-        crate::store::DocKind::Board => "board",
         crate::store::DocKind::Table => "doc-table",
         _ if m.markdown => "doc-md",
         _ => "doc",

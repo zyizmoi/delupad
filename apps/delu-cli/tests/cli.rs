@@ -545,51 +545,6 @@ fn data_table_rows_are_written_in_one_commit() {
 }
 
 #[test]
-fn boards_take_element_skeletons() {
-    let lib = library(&[]);
-    ok(&lib, &["new", "Flow", "--kind", "board"]);
-    let els = r#"[{"type":"rectangle","id":"a","x":0,"y":0,"label":{"text":"Start"}},{"type":"ellipse","id":"b","x":300,"y":0,"label":{"text":"End"}},{"type":"arrow","start":{"id":"a"},"end":{"id":"b"}}]"#;
-    let added = json(&lib, &["board", "add", "Flow", "--elements", els]);
-    assert_eq!(
-        added["added"].as_array().unwrap().len(),
-        3,
-        "labels are not named back: {added}"
-    );
-    let b = json(&lib, &["board", "Flow"]);
-    let arrow = b["elements"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["type"] == "arrow")
-        .unwrap()
-        .clone();
-    assert_eq!(
-        (arrow["from"].as_str(), arrow["to"].as_str()),
-        (Some("a"), Some("b"))
-    );
-    assert!(
-        b["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["label"] == "Start")
-    );
-    ok(&lib, &["board", "rm", "Flow", "b"]);
-    let left = json(&lib, &["board", "Flow"])["elements"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e.get("in").is_none())
-        .count();
-    assert_eq!(left, 2);
-    assert!(
-        std::fs::read_to_string(lib.join("Flow.excalidraw"))
-            .unwrap()
-            .contains("\"type\": \"excalidraw\"")
-    );
-}
-
-#[test]
 fn history_undoes_a_save() {
     let lib = library(&[("Plan", PLAN)]);
     ok(&lib, &["set", "Plan#2", "--text", "Ship it all"]);
@@ -699,7 +654,6 @@ fn every_command_has_help() {
         "mv",
         "rm",
         "table",
-        "board",
         "history",
         "restore",
         "trash",
@@ -860,28 +814,6 @@ fn history_says_what_each_save_changed() {
     ok(&lib, &["set", "Plan#2", "--text", "Ship it all"]);
     let v = json(&lib, &["history", "Plan"]);
     assert_eq!(v["versions"][0]["then"], "+1 -1", "{v}");
-}
-
-#[test]
-fn a_board_made_in_a_script_can_be_drawn_on_at_once() {
-    let lib = library(&[]);
-    ok(
-        &lib,
-        &[
-            "run",
-            "-e",
-            "const b = lib.create('Map', { kind: 'board' }); b.addToBoard([{ type: 'rectangle', id: 'x', x: 0, y: 0, label: { text: 'here' } }])",
-        ],
-    );
-    assert_eq!(
-        json(&lib, &["board", "Map"])["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|e| e.get("in").is_none())
-            .count(),
-        1
-    );
 }
 
 #[test]
