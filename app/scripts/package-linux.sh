@@ -16,8 +16,8 @@ mkdir -p "$stage/$name/bin" "$stage/$name/share/applications" "$stage/$name/shar
 for px in 16 32 48 64 128 256; do mkdir -p "$stage/$name/share/icons/hicolor/${px}x${px}/apps"; done
 install -m755 "${CARGO_TARGET_DIR:-target}/dist/quiet_md" "$stage/$name/bin/quiet_md"
 install -m755 "${CARGO_TARGET_DIR:-target}/dist/quiet" "$stage/$name/bin/quiet"
-install -m644 packaging/linux/com.s1dashu.quietmd.desktop "$stage/$name/share/applications/"
-for px in 16 32 48 64 128 256 512; do "$resize" assets/branding/app-icon.png -resize ${px}x${px} "$stage/$name/share/icons/hicolor/${px}x${px}/apps/com.s1dashu.quietmd.png"; done
+install -m644 packaging/linux/app.delu.pad.desktop "$stage/$name/share/applications/"
+for px in 16 32 48 64 128 256 512; do "$resize" assets/branding/app-icon.png -resize ${px}x${px} "$stage/$name/share/icons/hicolor/${px}x${px}/apps/app.delu.pad.png"; done
 install -m644 LICENSE "$stage/$name/"
 ldd "$stage/$name/bin/quiet_md" > "$stage/$name/runtime-libraries.txt"
 if grep -q 'not found' "$stage/$name/runtime-libraries.txt"; then cat "$stage/$name/runtime-libraries.txt" >&2; exit 1; fi

@@ -1,0 +1,100 @@
+#!/bin/zsh
+# Debug build of the native macOS app, run on a scratch library (never your own notes).
+#   scripts/mac-dev.sh                   build, then run in the foreground (quit the window to stop)
+#   WATCH=1 scripts/mac-dev.sh           rebuild and relaunch on changes (needs watchexec)
+#   LIB=~/somewhere scripts/mac-dev.sh   another scratch library (default app/target/dev-library)
+# A missing or empty library is seeded from app/web/delu-library, the demo with the filler counts
+# (app/web/demo_filler.py). A library that already has files is never changed by seeding.
+# A watched run sends its app's output to app/target/mac-dev.log.
+set -e
+root=${0:A:h:h}
+export PATH="$HOME/.cargo/bin:$PATH"
+app=$root/app
+bin=$app/target/debug/quiet_md
+pidfile=$app/target/mac-dev.pid
+log=$app/target/mac-dev.log
+lib=${LIB:-$app/target/dev-library}
+lib=${lib/#\~/$HOME}
+case "$lib" in
+  "$HOME/Documents/Quiet.md"|"$HOME/Documents/Quiet Notes") echo "refusing: $lib is a real library" >&2; exit 2 ;;
+esac
+
+seed() {
+  if [ -d "$lib" ] && [ -n "$(ls -A "$lib")" ]; then return 0; fi
+  echo "seeding $lib from app/web/delu-library"
+  mkdir -p "$lib"
+  cp -R "$app/web/delu-library/." "$lib"
+  python3 "$app/web/demo_filler.py" "$lib"
+}
+
+build() {
+  (cd "$app" && cargo build --bin quiet_md)
+}
+
+# Quits the process this script started, and only while it still runs this checkout's binary.
+stop_app() {
+  [ -f "$pidfile" ] || return 0
+  local pid
+  pid=$(cat "$pidfile")
+  if [ -n "$pid" ] && ps -p "$pid" -o command= 2>/dev/null | grep -qF -- "$bin"; then
+    kill "$pid" 2>/dev/null || true
+    local i=0
+    while kill -0 "$pid" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+  fi
+  rm -f "$pidfile"
+}
+
+start_app() {
+  stop_app
+  QUIET_MD_HOME="$lib" "$bin" >>"$log" 2>&1 &
+  local pid=$!
+  echo $pid > "$pidfile"
+  sleep 1
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "running pid $pid on $lib (output in $log)"
+  else
+    echo "the app exited at once: see $log" >&2
+  fi
+}
+
+# One rebuild and relaunch. A failed build leaves the running app as it is.
+cycle() {
+  if build; then start_app; else echo "build failed: the running app is unchanged" >&2; fi
+}
+
+# Stops the watched run: watchexec first, then the app this script started.
+wexec=
+cleanup_watch() {
+  if [ -n "$wexec" ]; then kill "$wexec" 2>/dev/null || true; fi
+  stop_app
+}
+
+# The command watchexec runs on each change.
+if [ "${1:-}" = --cycle ]; then
+  cycle
+  exit 0
+fi
+
+seed
+
+if [ "${WATCH:-0}" = 1 ]; then
+  command -v watchexec >/dev/null || { echo "watchexec is not installed: brew install watchexec" >&2; exit 127; }
+  trap cleanup_watch EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  cycle
+  echo "watching app/src, app/crates, app/assets, app/vendor, app/build.rs, crates/ and the Cargo files (Ctrl-C stops)"
+  # --no-vcs-ignore: in a worktree under internal-worktrees/ the VCS ignore rules dropped every change, so they are off here.
+  watchexec --postpone --on-busy-update=queue --debounce 500ms --no-vcs-ignore \
+    -w "$app/src" -w "$app/crates" -w "$app/assets" -w "$app/vendor" -w "$app/build.rs" -w "$root/crates" \
+    -w "$app/Cargo.toml" -w "$app/Cargo.lock" -w "$root/Cargo.toml" -w "$root/Cargo.lock" \
+    -- "$root/scripts/mac-dev.sh" --cycle &
+  wexec=$!
+  wait "$wexec"
+  exit 0
+fi
+
+build
+echo "running $bin on $lib (quit the window to stop)"
+exec env QUIET_MD_HOME="$lib" "$bin"

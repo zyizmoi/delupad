@@ -9,6 +9,14 @@ edition = "2024"
 license = "MIT"
 rust-version = "1.100"
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# CI also passes -W clippy::pedantic; this makes plain `cargo clippy` agree with it.
+pedantic = { level = "warn", priority = -1 }
+
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

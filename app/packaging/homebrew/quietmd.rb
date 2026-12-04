@@ -28,6 +28,7 @@ cask "quietmd" do
 
   # The library (~/Documents/Quiet Notes by default, Quiet.md from earlier versions) holds the user's notes and is never removed.
   zap trash: [
+    "~/Library/Application Support/delu-pad",
     "~/Library/Application Support/quiet-md",
     "~/Library/Caches/com.s1dashu.quietmd",
     "~/Library/Caches/quiet-md",

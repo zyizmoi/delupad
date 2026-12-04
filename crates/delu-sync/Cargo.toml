@@ -11,3 +11,6 @@ delu-annot = { path = "../delu-annot" }
 delu-md = { path = "../delu-md" }
 similar.workspace = true
 thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -19,3 +19,6 @@ delu-native = { path = "../delu-native", features = ["dev-keys"] }
 zeroize.workspace = true
 # Blocking HTTP with streaming bodies. rustls only: no gzip, so bodies pass through untouched.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[lints]
+workspace = true

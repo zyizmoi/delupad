@@ -109,6 +109,38 @@ impl VaultWatcher {
     /// [`Error::Open`] if the folder cannot be read, or [`Error::Watch`] if the operating
     /// system cannot watch it.
     pub fn start(root: impl AsRef<Path>, debounce: Duration) -> Result<Self, Error> {
+        Self::start_notifying(root, debounce, || {})
+    }
+
+    /// Like [`start`](Self::start), and calls `wake` after every batch worth reading is queued
+    /// (never for a batch that filtered down to nothing). It runs on the watcher's own thread, so
+    /// keep it short: send on a channel, wake a task. Between batches nothing runs at all, so a
+    /// caller that waits on `wake` instead of polling [`try_next`](Self::try_next) sleeps while the
+    /// folder is quiet.
+    ///
+    /// ```
+    /// use std::sync::atomic::{AtomicUsize, Ordering};
+    /// use std::sync::Arc;
+    /// use std::time::Duration;
+    /// use delu_native::VaultWatcher;
+    ///
+    /// let dir = tempfile::tempdir()?;
+    /// let woken = Arc::new(AtomicUsize::new(0));
+    /// let w = Arc::clone(&woken);
+    /// let _watcher = VaultWatcher::start_notifying(dir.path(), Duration::from_millis(50), move || {
+    ///     w.fetch_add(1, Ordering::SeqCst);
+    /// })?;
+    /// assert_eq!(woken.load(Ordering::SeqCst), 0); // quiet folder, no wake-ups
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    /// As [`start`](Self::start).
+    pub fn start_notifying(
+        root: impl AsRef<Path>,
+        debounce: Duration,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, Error> {
         let given = root.as_ref();
         let root: PathBuf = fs::canonicalize(given).map_err(|source| Error::Open {
             path: given.to_path_buf(),
@@ -131,8 +163,11 @@ impl VaultWatcher {
                     }
                     _ => WatchBatch::Rescan,
                 });
+                let worth = !matches!(&batch, Ok(WatchBatch::Changes(c)) if c.is_empty());
                 // The receiver is gone when the watcher is being dropped.
-                let _ = tx.send(batch);
+                if tx.send(batch).is_ok() && worth {
+                    wake();
+                }
             },
         )
         .map_err(Error::Watch)?;
