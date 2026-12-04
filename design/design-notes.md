@@ -14,7 +14,7 @@ Three rules carry the whole design:
 2. **Fill is yours, underline is the reader's.** The writer highlights with a filled marker. The AI may only underline. Accepting a note never inserts text.
 3. **Paper and ink do the work; colour is a signal.** Warm neutrals everywhere. One brand colour (pear highlighter). Five annotation hues that appear only as an underline, a 20 px glyph tile and a label.
 
-Why this and not a chat sidebar: a chat panel invites the AI to write. Marginalia invites it to object. The fun comes from stationery (the highlighter, the Delu mark, a one-colour dog-ear pad with eyes, for the reader, a wavy "spellcheck for logic" underline, labels like *Fair point* and *Argue back*), not from gradients or motion, which keeps it cheap to render.
+Why this and not a chat sidebar: a chat panel invites the AI to write. Marginalia invites it to object. The fun comes from stationery (the highlighter, the Delu mark, a one-colour dog-ear pad with shut eyes and a small round mouth, for the reader, a wavy "spellcheck for logic" underline, labels like *Fair point* and *Argue back*), not from gradients or motion, which keeps it cheap to render.
 
 ## 2. Type
 

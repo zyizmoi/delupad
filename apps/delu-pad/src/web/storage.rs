@@ -173,6 +173,11 @@ fn js_changes(changes: &[Change], base: &Path) -> Array {
     out
 }
 
+thread_local! {
+    /// Set when the saved copy was loaded under a new folder name and must be written out again in full.
+    static MIGRATED: Cell<bool> = const { Cell::new(false) };
+}
+
 /// Reads a saved tree (`target` null: OPFS) into the in-memory library under `base`. Returns the file count.
 async fn load_tree(
     target: &JsValue,
@@ -182,6 +187,24 @@ async fn load_tree(
     real: bool,
 ) -> Result<usize, StorageError> {
     let list: Array = read_tree(target, lib, skip, real).await?.into();
+    // A whole-tree copy (base "/") keyed by library name, whose folder was named differently when it was saved.
+    let rename = (base == Path::new("/") && !real)
+        .then(|| state(|s| s.root.file_name().map(|n| n.to_string_lossy().into_owned())))
+        .flatten()
+        .and_then(|root_name| {
+            let paths: Vec<String> = list
+                .iter()
+                .filter_map(|e| Reflect::get(&e, &"path".into()).ok()?.as_string())
+                .collect();
+            delu_doc::store::renamed_top(
+                paths.iter().filter_map(|p| p.split('/').next()),
+                &root_name,
+            )
+            .map(|old| (old, root_name))
+        });
+    if rename.is_some() {
+        MIGRATED.with(|m| m.set(true));
+    }
     let mut files = 0;
     for e in list.iter() {
         let get = |k: &str| Reflect::get(&e, &k.into()).unwrap_or(JsValue::UNDEFINED);
@@ -191,6 +214,10 @@ async fn load_tree(
         if path.split('/').any(|c| c == ".." || c.is_empty()) {
             continue;
         }
+        let path = match &rename {
+            Some((old, new)) => delu_doc::store::rename_top(&path, old, new),
+            None => path,
+        };
         let at = base.join(&path);
         if get("dir").as_bool() == Some(true) {
             vfs::seed_dir(&at);
@@ -220,6 +247,10 @@ pub(crate) async fn restore(lib: &str, root: &Path) -> Restored {
     match restore_inner(lib, root).await {
         Ok(r) => {
             state(|s| s.enabled = true);
+            // Loaded under a new folder name: only edits would be saved there, so write the whole tree out now.
+            if MIGRATED.with(|m| m.replace(false)) {
+                save_first_run().await;
+            }
             r
         }
         Err(e) => {
