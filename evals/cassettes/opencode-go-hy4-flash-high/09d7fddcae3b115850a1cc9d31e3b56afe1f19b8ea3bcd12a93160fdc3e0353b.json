@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "09d7fddcae3b115850a1cc9d31e3b56afe1f19b8ea3bcd12a93160fdc3e0353b",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"con-04\",\"body\":\"This directly conflicts with the earlier decision that all notes should be stored as plain Markdown files; as written, both cannot be true.\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"contradiction\",\"question_for_author\":\"\",\"quote\":\"We decided that notes should not be stored as plain Markdown files; a database is better.\",\"severity\":\"major\",\"sources\":[{\"block_id\":\"e1\",\"note_id\":\"earlier-con-04\",\"quote\":\"We decided that all notes should be stored as plain Markdown files.\"}],\"title\":\"Contradicts earlier storage decision\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1071,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 3457,
+    "reasoning": 3312,
+    "reported_cost": null
+  }
+}

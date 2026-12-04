@@ -246,6 +246,8 @@ pub(crate) struct DeluReader {
     pub(crate) choice: Option<super::provider::Choice>,
     /// Why the chosen provider cannot run (no key, ...), shown by Check me.
     pub(crate) refusal: Option<String>,
+    /// The decision gate's host (Jev), when the provider has one.
+    pub(crate) decider: Option<super::decide::Decider>,
     /// True while the mock model is in use.
     pub(crate) mock: bool,
     /// Why automatic runs are held right now ("" when none).
@@ -309,6 +311,7 @@ impl DeluReader {
             },
             choice: None,
             refusal: None,
+            decider: None,
             mock: true,
             held: "",
             window_active: true,

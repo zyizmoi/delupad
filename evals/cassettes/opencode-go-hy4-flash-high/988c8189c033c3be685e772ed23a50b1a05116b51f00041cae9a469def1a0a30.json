@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "988c8189c033c3be685e772ed23a50b1a05116b51f00041cae9a469def1a0a30",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-06\",\"body\":\"What clause or notice requirement sets May 1 as the deadline for choosing?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"question\",\"question_for_author\":\"\",\"quote\":\"So we need to decide by the first of May whether to stay.\",\"severity\":\"minor\",\"sources\":[],\"title\":\"May 1 deadline source\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1052,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2320,
+    "reasoning": 2227,
+    "reported_cost": null
+  }
+}
