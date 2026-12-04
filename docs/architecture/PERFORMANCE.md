@@ -571,3 +571,34 @@ New dev profile (deps at opt 3, `cargo build --features devtools`), same scene: 
 Tests: `delu_graph::ui::perf_tests::a_pan_renders_no_cached_sibling` (a cached sibling renders 0 times over a pan), `an_idle_canvas_draws_no_frames` still passes.
 
 Reproduce: `python3 tools/perf/perf_run.py bench`, then `perf_run.py counts`.
+
+## Graph frame (batch 5, 4 Dec 2026)
+
+**Profile first.** Release with `debug = "line-tables-only"` and no strip (set per run with `CARGO_PROFILE_RELEASE_DEBUG` and `CARGO_PROFILE_RELEASE_STRIP=none`), `sample <pid> 12 1` over a scripted 1,200-step drag (`tools/harness/run.py` with the perf-graph setup and `bench 150 dragby 4 2` repeated; xctrace was not needed, `sample` reads the same stacks and the symbols are now there). Main thread, 1280 x 800, 500 notes, quiet machine, frame about 3.7 ms CPU:
+
+| Share of a drag frame (before) | ms | What |
+|---|---|---|
+| taffy `compute_layout` plus `request_layout` | about 1.8 | the whole Workspace tree: `render_root` was 0.5 ms and 85 % of it was `render_touch_sidebar` / `touch_list` (Expanded layout, windows under 1324 px), rebuilt and measured on every draw |
+| canvas `paint_path` (`PaintedPath::new`, binning curves into tiles) | 0.45 | the line paths, with the 360 px margin; dashed lines are many short curves |
+| quads (`BoundsTree::insert` self time) | 0.25 | 500 notes, rings, halos |
+| labels, scene finish, replay of cached views | 0.3 | |
+
+`window.draw` does not include the Metal submit (`present` runs after it in the display-link callback), so the bench frame is CPU only. `FDL_SUBMIT=1` adds a `submit` column: `render_to_image` after each frame (encode, GPU, wait, and a readback that is most of the 10 ms floor).
+
+**What changed.**
+- The touch sidebar is a cached view (`shell::TouchSidebar`, like the library sidebar): the Workspace's own render drops from 0.4 to 0.07 ms and the layout work with it.
+- While the view moves (a drag step, a wheel or pinch step, until 160 ms after the last) the canvas paints `Detail::Pan` or `Detail::Zoom`: no dashed lines (kept in the cache and moved into place at the settle), no glyph tiles or count pills, at most 40 labels. A zoom step strokes only the lines the canvas shows, not the margin kept for a pan (a zoom restrokes every line each step); that cache entry serves only its exact view, and a pan after it strokes with the margin. One timer fires after the last step and the canvas draws the whole picture; nothing runs at rest (`an_idle_canvas_draws_no_frames`).
+- Rest is unchanged: `the_rest_picture_returns_when_a_move_settles` compares the primitives painted at rest before a move and after it settles (and the Frame).
+- `FDL_BASELINE=1` (devtools builds only) switches both off, so one binary measures before and after.
+
+**Numbers** (same binary, A/B, quiet machine, loaded machines scale these up about 2.5 times, as batch 4's 9 ms were):
+
+| | release before p50 / p95 | release after | dev before | dev after |
+|---|---|---|---|---|
+| drag (1,200 steps) | 4.84 / 7.55 | 2.20 / 3.17 | 7.6 / 11.4 | 3.2 / 4.3 |
+| wheel | 4.4 / 7.9 | 1.6 / 3.2 | 12.7 / 14.7 | 3.6 / 5.6 |
+| pinch | 7.1 / 9.7 | 3.7 / 5.7 | 9.8 / 11.6 | 5.6 / 7.2 |
+
+Submit column (encode + GPU + readback), drag: 14.6 / 30 before, 13.5 / 22 after.
+
+**Left.** Path binning is now the largest piece of a drag frame (about 0.8 ms of 2.2). The first drag step after keyboard use still redraws the whole window once: `design::focus::set_visible(false)` calls `window.refresh()` to hide the focus rings (a ring must hide; it is one frame, not a Workspace notify). Windows of 1324 px and wider use the library sidebar, already cached; the 1280 px bench is the Expanded case.
