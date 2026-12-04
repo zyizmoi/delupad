@@ -8,6 +8,10 @@ plugins {
     id("com.android.application")
 }
 
+fun requiredProperty(name: String): String =
+    providers.gradleProperty(name).orNull
+        ?: throw GradleException("Missing -P$name. Build through scripts/android-build.sh: it takes the version from scripts/version.sh.")
+
 android {
     namespace = "app.delu.pad"
     compileSdk = 36
@@ -17,8 +21,12 @@ android {
         minSdk = 26
         // Edge to edge is forced from 35; the app reads the insets from gpui_android (WindowInsets).
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.2.1"
+        // The version comes from scripts/version.sh (root Cargo.toml is the source), through -P
+        // properties that scripts/android-build.sh passes. Nothing is typed here, so nothing drifts.
+        versionCode = requiredProperty("deluVersionCode").toInt()
+        versionName = requiredProperty("deluVersionName")
+        // Nightly builds are another app, installed beside stable (docs/VERSIONING.md, section 7).
+        if (providers.gradleProperty("deluNightly").isPresent) applicationIdSuffix = ".nightly"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

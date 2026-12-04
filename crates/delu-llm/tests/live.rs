@@ -81,7 +81,8 @@ fn a_tiny_real_call_per_provider_with_a_dev_key() {
             SecretValue::new(key.expose()),
         ))
         .expect("the in-memory store accepts a key");
-        let client = client_for(&config, secrets).expect("settings are valid");
+        let client =
+            client_for(&config, secrets, "delu-llm-live-test").expect("settings are valid");
         let reply = block_on(client.complete(request(&config)))
             .unwrap_or_else(|e| panic!("{id}: the live call failed: {e}"));
         assert!(!reply.text.trim().is_empty(), "{id}: an empty reply");

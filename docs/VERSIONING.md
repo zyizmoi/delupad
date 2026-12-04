@@ -1,6 +1,6 @@
 # Versioning: a proposal
 
-Status: proposal for the owner. Nothing in this document is implemented. No version number, release script or workflow was changed. Written 4 Dec 2026. The research, the sources and the five decisions that need the owner are in [research/research-versioning.md](research/research-versioning.md).
+Status: accepted by the owner on 4 Dec 2026 and implemented (see "Implementation notes" at the end). Decisions: SemVer 0.x from 0.1.0; lockstep versions for the app and every crate; stable and nightly channels now (beta later); 0.1.0 is an internal "Foundation" tag and is not published. Written 4 Dec 2026. The research, the sources and the five decisions that need the owner are in [research/research-versioning.md](research/research-versioning.md).
 
 Reading order: the facts today (section 1), the rules (2 to 8), the release machinery (9 to 11), what 0.1.0 and 1.0 mean (12), and the work this implies (13).
 
@@ -352,3 +352,19 @@ In order, one small commit each:
 8. `update::newer` ordering of numbered pre-releases, before any updater is turned on.
 
 Each commit that touches build scripts runs `scripts/ci-local.sh`. None touches the typing path, so the frame benchmark is not needed. Items 4 and 5 are the only ones with a measurable cost; record their numbers in the commit message.
+
+## 14. Implementation notes (4 Dec 2026)
+
+What was built, and where it differs from the sketch above.
+
+- **One script, `scripts/version.sh`** (also `just version`): `show`, `print`, `core`, `set X.Y.Z[-beta.N]`, `check`, `android-code`, `gradle-args`, `nightly`, `nightly-env`. The proposed `check-version.sh` is `version.sh check`; CI runs it in `cicd/ci.yaml` (`version-drift`) and `.github/workflows/ci.yml`. It covers the root and app manifests, both lock files, the web test crate, the Windows installer script, Gradle and the bundle script. The app crates, `app/Cargo.lock` and Android were reset from the fork's 0.2.1 to 0.1.0.
+- **Android:** `build.gradle.kts` has no version literal; it fails without `-PdeluVersionName` and `-PdeluVersionCode`, which `scripts/android-build.sh` passes. Stable code = major*1e8 + minor*1e5 + patch*100 + 99; beta.N uses N.
+- **macOS:** `scripts/mac-app.sh` writes `CFBundleShortVersionString` = X.Y.Z, `CFBundleVersion` = the Android code, and `DeluVersion` = the full string.
+- **Nightly:** `X.Y.Z-nightly.YYYYMMDD+sha`, where X.Y.Z is the version in Cargo.toml while it has no tag, else the next patch (so it sorts above the last stable and below the coming release). Its own app id (`app.delu.pad.nightly`, bundle id the same) and its own Android code space: `(YYYYMMDD - 20000000) * 100 + slot`, with the slot the quarter hour of the UTC day (0 to 95), so a later nightly has the larger code. `DELU_PRERELEASE` and `DELU_BUILD_ID` reach the app through `option_env!` (`app/src/buildinfo.rs`); no `build.rs` calls git.
+- **Where the version shows:** About, the log's start line, the web stamp (`version.json`, `<meta name="delu-version">`, `__delu.version()`; about 85 bytes in the output folder, about 40 in index.html), and the provider user agent (`delu-pad/<version>`, passed into `delu_llm::client_for` as an argument).
+- **What's new:** Quiet's notes are gone from `app/src/changelog.rs`. The card reads a table of Delu's own "What's new" lines, one entry per release, and a test requires each entry to equal the same section of `docs/releases/X.Y.Z.md`. A version with no entry shows no card.
+- **Epoch:** `delu_annot::format` (`Epoch`, `Support`, `Access`, `Channel`), `delu_core::{vault_access, stamp_vault}`, `delu-sync` classifies `.delu/format.json` as `EpochMax` and `delu-git` merges it. In the app, `SidecarVault` opens read-only when the epoch is newer (or the file is unreadable), writes nothing under `.delu/`, and the reader's status line says "This vault was updated by a newer Delu Pad. Update Delu to edit it." The file is created on the first sidecar write; it is never rewritten. A pre-release writes the stable epoch. Not built yet: the prompt that raises an epoch in a synced vault (nothing raises one at 0.1.0), and the local backup before a migration.
+- **`update::newer`** now follows SemVer precedence (`-beta.2` above `-beta.1`, `-beta.10` above `-beta.2`, build metadata ignored). It also treats `-rc.2` as newer than `-rc.1`, which the old code did not.
+- **Changelog and notes:** `cliff.toml` (CHANGELOG.md, 0.x bump rules), `cliff-notes.toml` (footers only), `docs/releases/` (README with the footer and waiver rules, `TEMPLATE.md`, `0.1.0.md`, `budgets/0.1.0.json`), `scripts/draft-release-notes.sh`, `scripts/release-budgets.sh`, `scripts/check-release-notes.sh`. git-cliff was not installed where this was written, so `cliff*.toml` have not been run; the scripts were tested with a stub.
+- **Release flow:** `cicd/release-prepare.yaml`, `cicd/release-publish.yaml`, `cicd/nightly.yaml`; `.github/workflows/release.yml` (on a `v*` tag: guard, web, Android debug-signed APK, macOS ad-hoc bundle, a draft release) and `nightly.yml` (manual). Signing and notarisation stay the documented TODOs of section 9.3. The Dagu files pass `dagu validate` and `dagu dry`; the workflows pass `actionlint`; none has run. No tag, release or push was made.
+- **Still open from section 13:** nothing blocks the 0.1.0 tag. The lossless merge landed on main, the artifacts are named `delu-pad-*`, and the updater and cask were removed (`update::newer` stays, with the pre-release ordering, for the What's new card and a future updater).

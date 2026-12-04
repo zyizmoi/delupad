@@ -17,6 +17,9 @@ steps:
     description: root workspace, cargo fmt --check
     run: 'PATH=$HOME/.cargo/bin:$PATH cargo fmt --all -- --check'
 
+  - name: version-drift
+    description: every copy of the version equals the root Cargo.toml (scripts/version.sh check)
+    run: 'scripts/version.sh check'
   - name: brand
     description: no retired brand asset or "d" tile is back, every platform has its logo files (scripts/check-brand.sh)
     run: 'scripts/check-brand.sh'

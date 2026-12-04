@@ -39,7 +39,12 @@ pub(crate) fn client(config: &ProviderConfig, id: &str) -> Result<Client, String
     let slot = format!("provider/{}", delu_llm::credential_id(&config.provider));
     futures::executor::block_on(secrets.set(&slot, SecretValue::new(key.expose())))
         .map_err(|e| e.to_string())?;
-    delu_llm::client_for(config, secrets).map_err(|e| e.to_string())
+    delu_llm::client_for(
+        config,
+        secrets,
+        concat!("delu-evals/", env!("CARGO_PKG_VERSION")),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// A client for `config` (a release build never reads dev keys).
