@@ -1064,3 +1064,109 @@ fn shape_of(w: &Workspace) -> (usize, usize, usize) {
         w.reader.detached.len(),
     )
 }
+
+/// P0 (web QA log, entry 21): with 退格键回到标题 on, Backspace at the start of a long first
+/// paragraph joined it into the title, and the file name (120 bytes at most) took the title's
+/// place on a reload: the rest of the paragraph was in neither the title nor the body. The title
+/// keeps every character, saved and loaded back from the disk; only the file name is shortened.
+#[gpui::test]
+fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let text = include_str!(
+        "../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+    );
+    let (_, body) = delu_doc::markdown::front_matter(text);
+    let first = body.split("\n\n").next().expect("a first paragraph").trim();
+    let rest = body
+        .split("\n\n")
+        .nth(1)
+        .expect("a second block")
+        .trim_start_matches('#')
+        .trim();
+    assert!(first.chars().count() > 300, "a long first paragraph");
+    let (ws, cx) = open_with_text(cx, text);
+    let mut prefs = crate::settings::prefs();
+    prefs.backspace_to_title = true;
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut first = None;
+            e.core.doc.for_each_block(|b| {
+                first = first.or(Some(b.id));
+            });
+            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
+        });
+    });
+    cx.update(|window, cx| {
+        let f = ws
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .focus
+            .clone();
+        window.focus(&f, cx);
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    // what the editor holds, and what a fresh library read of the folder holds
+    let (shown, dir) = ws.read_with(cx, |w, cx| {
+        let id = w.current.clone().expect("open");
+        let dir = w
+            .store
+            .file_path(&id)
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .expect("a folder");
+        let title = w
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .core
+            .doc
+            .title
+            .text
+            .clone();
+        (title, dir)
+    });
+    let want = format!("Parking{first}");
+    assert_eq!(shown, want, "the editor's title holds the whole paragraph");
+    let mut store = delu_doc::store::Store::open_at(dir).expect("reopened");
+    let all = store.list();
+    assert_eq!(all.len(), 1, "one note");
+    let doc = store.load(&all[0].id).expect("loaded");
+    assert_eq!(
+        doc.title.text, want,
+        "after a reload the title still holds every character"
+    );
+    assert!(
+        doc.plain_text().contains(rest),
+        "and the body is the rest: {:?}",
+        doc.plain_text()
+    );
+    // the file name is the shortened slug; the whole title is in the file
+    let path = store.file_path(&all[0].id).expect("a file");
+    let stem = path
+        .file_stem()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    assert!(stem.len() <= 120, "a shortened file name: {stem}");
+    let on_disk = std::fs::read_to_string(&path).expect("read");
+    assert!(on_disk.contains(&want), "the title is in the file");
+    assert!(
+        on_disk.contains("tags: [cities, housing]"),
+        "the properties stay"
+    );
+}
