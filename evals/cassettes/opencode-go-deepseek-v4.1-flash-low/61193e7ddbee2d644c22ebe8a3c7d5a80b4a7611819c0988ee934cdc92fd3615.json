@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "61193e7ddbee2d644c22ebe8a3c7d5a80b4a7611819c0988ee934cdc92fd3615",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"sub-11\",\n      \"body\": \"\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"\",\n      \"kind\": \"assumption\",\n      \"question_for_author\": \"How much of the centre's air pollution comes from cars rather than heating, construction, or through-traffic from outside the zone?\",\n      \"quote\": \"Cities should ban cars from the centre entirely because air quality would improve immediately.\",\n      \"severity\": \"moderate\",\n      \"sources\": [],\n      \"title\": \"Single benefit carries the whole ban\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 261,
+    "cache_read": 896,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 371,
+    "reasoning": 224,
+    "reported_cost": null
+  }
+}

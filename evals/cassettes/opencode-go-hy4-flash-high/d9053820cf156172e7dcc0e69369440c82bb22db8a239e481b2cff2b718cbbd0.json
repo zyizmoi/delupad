@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "d9053820cf156172e7dcc0e69369440c82bb22db8a239e481b2cff2b718cbbd0",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"sub-11\",\"body\":\"What measured changes would distinguish an immediate improvement caused by removing cars from changes due to weather or other emission sources?\",\"confidence\":\"high\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\":\"\",\"quote\":\"air quality would improve immediately\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Immediate improvement unsupported\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1137,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2570,
+    "reasoning": 2476,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "ca2ac6029459924bfcaef1f7ddba198f64d426f1513801016c84830a384cbcb8",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-20\",\"body\":\"\",\"confidence\":\"high\",\"fallacy_name\":\"post_hoc\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"The rooster crows every morning just before the sun comes up. Therefore the rooster's crowing makes the sun rise.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Temporal order is not causation\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1168,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 220,
+    "reasoning": 120,
+    "reported_cost": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "fd987b9e27f5067b417e3f3ac6988f2cccbe0380ceebc054be554c448f0b6b9d",
+  "model": "opencode-go/hy4-flash",
+  "text": "{\n  \"annotations\": [\n    {\n      \"block_id\": \"fal-19\",\n      \"body\": \"Premises: green on Monday; sign-ups rose Tuesday -> conclusion: green caused it. The gap is treating temporal succession as causation, without ruling out other causes.\",\n      \"confidence\": \"high\",\n      \"fallacy_name\": \"post_hoc\",\n      \"kind\": \"fallacy\",\n      \"question_for_author\": \"\",\n      \"quote\": \"We changed the button to green on Monday. Sign-ups rose on Tuesday, so the green button caused the increase.\",\n      \"severity\": \"moderate\",\n      \"sources\": [],\n      \"title\": \"Post hoc causation\"\n    }\n  ],\n  \"nothing_to_flag\": false\n}",
+  "usage": {
+    "input": 1144,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 2884,
+    "reasoning": 2718,
+    "reported_cost": null
+  }
+}

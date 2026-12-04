@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "4ca7fff49abec5ce36aaec0cf77b396d402db3a713957a20d5cf3dee40d88382",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-13\",\"body\":\"The argument is: a famous actor endorses the supplement, therefore it cures fatigue. Acting credentials are not relevant expertise on supplements, and the claim rests entirely on that endorsement.\",\"confidence\":\"high\",\"fallacy_name\":\"appeal_to_authority\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"A famous actor said on a podcast that the supplement cures fatigue. That settles it for me\",\"severity\":\"major\",\"sources\":[],\"title\":\"Actor's claim treated as proof\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1171,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 220,
+    "reasoning": 91,
+    "reported_cost": null
+  }
+}

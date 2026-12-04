@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "9eb4cb2c66d663dfd35573114725e5b28660adb27ac360d630ffee17f5b4ccdf",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-32\",\"body\":\"The first sentence sets a behavioural test for fandom; the second uses the same behaviour to deny fandom outright. Any counterexample — a lifelong supporter who left to catch a train — is absorbed by definition rather than answered, so the claim cannot be tested.\",\"confidence\":\"high\",\"fallacy_name\":\"no_true_scotsman\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Those who left early were simply never real fans of the club.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Leaving early disqualifies, by definition\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 1165,
+    "cache_read": 0,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 286,
+    "reasoning": 143,
+    "reported_cost": null
+  }
+}

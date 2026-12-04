@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "f7f0e5eb27cea03ec12381dd05b39fa3c21b478b5fc10f4b5cc3109fb3e06862",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"fal-24\",\"body\":\"Premises: one 2019 trial shows lower risk, six later trials show nothing, therefore studies prove coffee is healthy. The conclusion rests on the one supportive trial while the disconfirming six are deliberately excluded — the reasoning pattern itself is selective.\",\"confidence\":\"high\",\"fallacy_name\":\"cherry_picking\",\"kind\":\"fallacy\",\"question_for_author\":\"\",\"quote\":\"Studies prove that coffee is healthy: the one trial from 2019 found lower risk, and I will skip the six later ones that found nothing.\",\"severity\":\"major\",\"sources\":[],\"title\":\"Cherry-picking trials against six nulls\"}],\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 148,
+    "cache_read": 1024,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 274,
+    "reasoning": 117,
+    "reported_cost": null
+  }
+}

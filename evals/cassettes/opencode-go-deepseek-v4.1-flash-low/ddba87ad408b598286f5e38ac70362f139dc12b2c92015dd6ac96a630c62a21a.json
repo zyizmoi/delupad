@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "key": "ddba87ad408b598286f5e38ac70362f139dc12b2c92015dd6ac96a630c62a21a",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "text": "{\"annotations\":[{\"block_id\":\"hard-07\",\"body\":\"\",\"confidence\":\"low\",\"fallacy_name\":\"\",\"kind\":\"evidence_gap\",\"question_for_author\":\"\",\"quote\":\"Symptoms fell in the treated group only, so the drug probably caused the improvement.\",\"severity\":\"moderate\",\"sources\":[],\"title\":\"Direction of effect isn't size or significance\"}] ,\"nothing_to_flag\":false}",
+  "usage": {
+    "input": 149,
+    "cache_read": 1024,
+    "cache_write": 0,
+    "cache_write_1h": 0,
+    "output": 297,
+    "reasoning": 205,
+    "reported_cost": null
+  }
+}
