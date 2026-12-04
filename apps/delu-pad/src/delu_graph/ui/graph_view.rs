@@ -96,6 +96,7 @@ impl Workspace {
                      cx: &mut Context<Self>| {
             div()
                 .id(id)
+                .no_drag()
                 .debug_selector(|| format!("gx-pill-{id}"))
                 .h(px(28.))
                 .pl(px(6.))
@@ -143,6 +144,7 @@ impl Workspace {
         if layout_class != crate::delu_mobile::Layout::Wide {
             let back = div()
                 .id("gx-back")
+                .no_drag()
                 .size(px(44.))
                 .flex_none()
                 .flex()
@@ -193,6 +195,7 @@ impl Workspace {
                 .pr(px(10.))
                 .border_b_1()
                 .border_color(c(Token::Rule))
+                .title_bar()
                 .child(back)
                 .child(crumb_touch(mode))
                 .child(div().flex_1())
@@ -212,6 +215,7 @@ impl Workspace {
                     d.child(
                         div()
                             .id("gx-table-toggle")
+                            .no_drag()
                             .debug_selector(|| "gx-pill-table".into())
                             .h(px(36.))
                             .px(px(12.))
@@ -250,6 +254,7 @@ impl Workspace {
             .child(
                 div()
                     .id("lay-links")
+                    .no_drag()
                     .h(px(22.))
                     .px(px(9.))
                     .flex()
@@ -280,6 +285,7 @@ impl Workspace {
             .child(
                 div()
                     .id("lay-table")
+                    .no_drag()
                     .h(px(22.))
                     .px(px(9.))
                     .flex()
@@ -299,6 +305,7 @@ impl Workspace {
             );
         let find = div()
             .id("gx-find")
+            .no_drag()
             .w(px(220.))
             .h(px(28.))
             .pl(px(8.))
@@ -318,6 +325,7 @@ impl Workspace {
             .child(div().ml_auto().child(kbd("/")));
         let scope = div()
             .id("gx-scope")
+            .no_drag()
             .h(px(28.))
             .px(px(10.))
             .flex()
@@ -336,6 +344,7 @@ impl Workspace {
         let back = |cx: &mut Context<Self>| {
             div()
                 .id("gx-crumb-graph")
+                .no_drag()
                 .px(px(4.))
                 .mx(px(-4.))
                 .rounded(px(4.))

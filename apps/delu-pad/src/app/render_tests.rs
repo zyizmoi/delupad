@@ -980,6 +980,134 @@ fn regions_fill_their_slots(cx: &mut TestAppContext) {
     );
 }
 
+/// What a press at `(x, y)` asks of the window: true when the strip starts a window move.
+fn drags_at(cx: &mut VisualTestContext, x: f32, y: f32) -> bool {
+    crate::ui::TITLE_BAR_ACTS.with(|a| a.borrow_mut().clear());
+    let at = gpui::point(px(x), px(y));
+    cx.simulate_mouse_move(at, None, Default::default());
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Default::default());
+    crate::ui::TITLE_BAR_ACTS.with(|a| !a.borrow().is_empty())
+}
+
+fn open_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext, name: &str, sidebar: bool) {
+    ws.update(cx, |v, cx| {
+        v.sidebar_open = sidebar;
+        match name {
+            "note" => v.show_view(View::Doc, cx),
+            "folder" => v.show_view(View::Folder, cx),
+            "trash" => v.show_view(View::Trash, cx),
+            "settings" => v.open_settings(Page::General, cx),
+            "graph" => v.gx_open(Mode::Graph, cx),
+            "table" => v.gx_open(Mode::Table, cx),
+            _ => v.gx_open(Mode::Tensions, cx),
+        }
+        cx.notify();
+    });
+}
+
+/// The top strip of the window works like a native title bar on every page and at every layout:
+/// a press on its empty space starts a window move (a double press zooms it). QA entry 33.
+#[gpui::test]
+fn the_top_strip_drags_the_window(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1214., 800.), (1440., 900.), (820., 1100.), (390., 844.)] {
+        for sidebar in [true, false] {
+            for page in [
+                "note", "folder", "trash", "settings", "graph", "table", "tens",
+            ] {
+                open_page(&ws, cx, page, sidebar);
+                draw(cx, &ws, (w, h));
+                draw(cx, &ws, (w, h));
+                let at = format!("{w}x{h} {page} sidebar={sidebar}");
+                let mut hits = 0;
+                let mut n = 0;
+                let mut x = 2.;
+                while x < w {
+                    n += 1;
+                    hits += usize::from(drags_at(cx, x, 10.5));
+                    x += 8.;
+                }
+                assert!(
+                    hits * 4 >= n,
+                    "{at}: the strip drags at {hits} of {n} points"
+                );
+                // the strip over the library (the traffic lights' side) drags too
+                if w >= 1000. && sidebar && !matches!(page, "settings") {
+                    assert!(drags_at(cx, 100., 10.5), "{at}: sidebar strip");
+                }
+            }
+        }
+    }
+}
+
+/// Buttons on the strip keep their presses: no move, no zoom.
+#[gpui::test]
+fn buttons_on_the_top_strip_do_not_drag(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1214., 800.), (1440., 900.), (820., 1100.)] {
+        for page in ["graph", "table", "tens"] {
+            open_page(&ws, cx, page, true);
+            draw(cx, &ws, (w, h));
+            draw(cx, &ws, (w, h));
+            let at = format!("{w}x{h} {page}");
+            let mut seen = 0;
+            for sel in ["gx-pill-tb-tens", "gx-pill-table", "gx-pill-tb-props"] {
+                let Some(b) = cx.debug_bounds(sel) else {
+                    continue;
+                };
+                seen += 1;
+                let (cx_, cy) = (f32::from(b.center().x), f32::from(b.center().y));
+                assert!(!drags_at(cx, cx_, cy), "{at}: {sel} starts a window move");
+                // the air just left of the button is the strip's
+                assert!(
+                    drags_at(cx, f32::from(b.left()) - 3., cy),
+                    "{at}: beside {sel} the strip drags"
+                );
+            }
+            assert!(seen > 0, "{at}: no Graph button drawn");
+        }
+    }
+}
+
+/// The Graph's chip row sits under its top bar, never behind it, and no chip is cut at its top
+/// or bottom (the bar's slot and the bar agree at every layout).
+#[gpui::test]
+fn the_graph_chip_row_clears_the_top_bar(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let mut rows = 0;
+    for (w, h) in [
+        (1214., 800.),
+        (1440., 900.),
+        (1000., 800.),
+        (820., 1100.),
+        (1324., 800.),
+    ] {
+        for page in ["graph", "table"] {
+            open_page(&ws, cx, page, true);
+            draw(cx, &ws, (w, h));
+            draw(cx, &ws, (w, h));
+            let at = format!("{w}x{h} {page}");
+            let top = cx.debug_bounds("gx-top").expect("graph top bar drawn");
+            let Some(row) = cx.debug_bounds("gx-chips-row") else {
+                continue;
+            };
+            rows += 1;
+            assert!(
+                row.top() >= top.bottom(),
+                "{at}: the bar {top:?} covers the chip row {row:?}"
+            );
+            let chip = cx
+                .debug_bounds("gx-chip-only")
+                .expect("only-tensions chip drawn");
+            assert!(
+                chip.top() >= row.top() && chip.bottom() <= row.bottom(),
+                "{at}: the chip {chip:?} leaves its row {row:?}"
+            );
+        }
+    }
+    assert!(rows > 0, "the chip row was never drawn");
+}
+
 /// A drawer opened on a tablet closes on Esc and on a change of layout.
 #[gpui::test]
 fn drawer_and_sheet_close(cx: &mut TestAppContext) {
