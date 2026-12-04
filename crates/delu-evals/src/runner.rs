@@ -51,7 +51,7 @@ impl RunConfig {
     }
 }
 
-fn input_for(case: &Case, config: &RunConfig, kinds: &[Kind]) -> PromptInput {
+pub(crate) fn input_for(case: &Case, config: &RunConfig, kinds: &[Kind]) -> PromptInput {
     let p = case.paragraph();
     let block = BlockText::new(p.id.as_str(), p.text.as_str());
     PromptInput {
@@ -103,6 +103,11 @@ impl Budget {
     #[must_use]
     pub fn cap(&self) -> MicroUsd {
         self.cap
+    }
+
+    /// What `usage` of `model` costs, when the table has a price for it.
+    pub(crate) fn cost(&self, model: &str, usage: &delu_ai::Usage) -> Option<MicroUsd> {
+        self.prices.cost(model, usage)
     }
 
     /// True when the table has a price for `model`, so spending on it can be counted.
@@ -242,9 +247,9 @@ async fn decide(
     }
 }
 
-const NOTHING: &str = r#"{"annotations":[],"nothing_to_flag":true}"#;
+pub(crate) const NOTHING: &str = r#"{"annotations":[],"nothing_to_flag":true}"#;
 
-fn wire(v: &ValidatedAnnotation) -> AiAnnotation {
+pub(crate) fn wire(v: &ValidatedAnnotation) -> AiAnnotation {
     AiAnnotation {
         block_id: v.block_id.clone(),
         quote: v.quote.clone(),
