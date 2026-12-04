@@ -989,7 +989,25 @@ impl Workspace {
         self.reader_sync_client(cx);
         if let Some(why) = self.reader.refusal.clone() {
             // the chosen model cannot run (no key, not signed in): Delu was asked and could not
+            // The status words can be folded away on a narrow bar, so the refusal also comes as a toast
+            // whose button opens Settings at the key field (the key is typed there, never read here).
+            let wants_key = why.contains("key");
+            let ws = cx.entity().downgrade();
+            let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why.clone())
+                .worried()
+                .action(
+                    if wants_key {
+                        "Add key"
+                    } else {
+                        "Open Settings"
+                    },
+                    move |window, cx| {
+                        let _ =
+                            ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));
+                    },
+                );
             self.reader_trouble(why, cx);
+            self.show_toast_with(toast, cx);
             cx.notify();
             return;
         }

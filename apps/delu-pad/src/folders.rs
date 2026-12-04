@@ -92,6 +92,7 @@ impl Workspace {
             Ok(id) => {
                 self.search_open = false;
                 self.doc_info = None;
+                self.doc_props = None;
                 self.entries.set(self.store.list());
                 self.sort();
                 self.reveal_in_tree(&id);

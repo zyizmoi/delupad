@@ -48,6 +48,7 @@ enum Item {
     Print,
     Connections,
     Info,
+    Props,
     History,
     Delete,
     Shortcuts,
@@ -75,7 +76,16 @@ fn items(child: bool) -> Vec<Item> {
         child,
         &[Window, Copy, Download, CopyMd, Rule],
         print,
-        &[Connections, Info, History, Rule, Delete, Rule, Shortcuts],
+        &[
+            Connections,
+            Info,
+            Props,
+            History,
+            Rule,
+            Delete,
+            Rule,
+            Shortcuts,
+        ],
     ];
     list.concat()
 }
@@ -510,6 +520,7 @@ impl Workspace {
             .leaving(pres.leaving())
             .menu()
             .keyboard(on_ws(cx, |w, cx| w.close_doc_menu(cx)))
+            .take_focus()
             .w(px(MENU_W))
             .on_mouse_down_out(cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
                 // A press on the "…" button is its click's to toggle (it reads the open state at render).
@@ -766,6 +777,10 @@ impl Workspace {
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, window, cx| w.open_doc_info(window, cx)))
                 .into_any_element(),
+                Item::Props => menu_item("dm-props", "list", "Properties", false, false)
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(|w, _, window, cx| w.open_doc_props(window, cx)))
+                    .into_any_element(),
                 Item::History => menu_item(
                     "dm-history",
                     "restore",
