@@ -220,8 +220,16 @@ where
     F: std::future::Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    runtime()?
-        .spawn(fut)
+    // Dropping a tokio JoinHandle detaches the task, which would let a stopped request run on to
+    // the end (and be billed). The guard aborts it, which drops the connection.
+    struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+    impl<T> Drop for AbortOnDrop<T> {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let mut task = AbortOnDrop(runtime()?.spawn(fut));
+    (&mut task.0)
         .await
         .map_err(|_| LlmError::Network("the request task failed".into()))
 }
@@ -233,4 +241,42 @@ where
     F: std::future::Future<Output = T>,
 {
     Ok(fut.await)
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use futures::FutureExt;
+
+    use super::offload;
+
+    /// Tells the test when the request future (and so its connection) is dropped.
+    struct Recorder(mpsc::Sender<&'static str>);
+    impl Drop for Recorder {
+        fn drop(&mut self) {
+            let _ = self.0.send("cancelled");
+        }
+    }
+
+    #[test]
+    fn dropping_the_call_cancels_the_request_on_the_network_runtime() {
+        let (tx, rx) = mpsc::channel();
+        let call = offload(async move {
+            let _rec = Recorder(tx);
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        });
+        let mut call = Box::pin(call);
+        // One poll starts the task; the reply never comes.
+        assert!(call.as_mut().now_or_never().is_none());
+        assert!(rx.try_recv().is_err(), "still running");
+        // Stop: the future is dropped.
+        drop(call);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok("cancelled"),
+            "the request task must be aborted, not left to finish"
+        );
+    }
 }

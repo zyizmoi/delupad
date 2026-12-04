@@ -331,7 +331,7 @@ impl Provider {
             // The tier map picks the model per task (`delu_ai::ProviderKind::tier_model`); this one
             // shows in the model field and is the light tier's.
             #[cfg(feature = "dev-proxy")]
-            Provider::ProxyOpenCodeGo => &[delu_ai::GO_LIGHT_MODEL],
+            Provider::ProxyOpenCodeGo => Provider::OpenCodeGo.models(),
         }
     }
 
@@ -775,6 +775,16 @@ enum Test {
     Found,
     /// The mock found no local server.
     Down,
+}
+
+/// The window changed size: an open model menu closes (it hangs from the field, which has moved).
+/// Returns true if one was open.
+pub(crate) fn close_model_menu(cx: &mut App) -> bool {
+    if !cx.has_global::<ReaderUi>() {
+        return false;
+    }
+    let ui = cx.global_mut::<ReaderUi>();
+    std::mem::take(&mut ui.model_open)
 }
 
 /// The settings page's state that is not saved: the key store, the key field, the open menu.
@@ -2104,7 +2114,9 @@ impl Workspace {
         let current = prefs.model();
         let bounds = cx.global::<ReaderUi>().model_bounds.clone();
         let record = bounds.clone();
+        // The field reads like the menu under it: the model's name in the interface face, not mono.
         let face = input_face("reader-model")
+            .font_family(theme::ui_family())
             .relative()
             .when(!list.is_empty(), |d| d.cursor_pointer())
             .child(div().flex_1().min_w_0().child(if current.is_empty() {
@@ -2734,6 +2746,12 @@ mod tests {
         let mut r = ReaderPrefs::default();
         r.pick_provider(p);
         assert_eq!(r.model(), "deepseek-v4.1-flash");
+        #[cfg(feature = "dev-proxy")]
+        assert_eq!(
+            Provider::ProxyOpenCodeGo.models(),
+            p.models(),
+            "the proxy lists both light models too"
+        );
         r.model = "hy4-flash".into();
         let back: ReaderPrefs = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
         assert_eq!(back.model(), "hy4-flash");

@@ -616,7 +616,7 @@ impl Workspace {
         self.gx
             .cam
             .set(cam.map(|[x, y, zoom]| Camera { x, y, zoom }));
-        self.gx.touched = cam.is_some();
+        self.gx.touched.set(cam.is_some());
         cx.notify();
     }
 

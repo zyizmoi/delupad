@@ -29,3 +29,65 @@ pub enum ReaderError {
     #[error("not an AI annotation: {0}")]
     NotAiAnnotation(String),
 }
+
+impl ReaderError {
+    /// What to tell the author: plain words and a next step, never an internal name or id.
+    ///
+    /// ```
+    /// use delu_reader::ReaderError;
+    /// let e = ReaderError::Llm(delu_ai::LlmError::Auth);
+    /// assert!(e.friendly().contains("Settings"));
+    /// assert!(!ReaderError::UnknownBlock("Index(4)".into()).friendly().contains("Index"));
+    /// ```
+    pub fn friendly(&self) -> String {
+        match self {
+            Self::Llm(e) => friendly_llm(e),
+            Self::Response(_) => "The model's answer could not be read. Try again.".into(),
+            Self::Engine(delu_ai::EngineError::Busy) => {
+                "Delu is already reading. Stop it, or wait for it to finish.".into()
+            }
+            Self::Engine(delu_ai::EngineError::NothingToReview) => {
+                "There is nothing to read yet. Write a paragraph first.".into()
+            }
+            Self::Engine(delu_ai::EngineError::NotNow(why)) => format!("Not now: {why}."),
+            Self::Engine(_) => "Delu can't read right now. Try again in a moment.".into(),
+            Self::Core(_) => "Delu could not use the note. Reopen it and try again.".into(),
+            Self::NoteNotOpen(_) | Self::UnknownBlock(_) => {
+                "Delu lost its place in the note. Try again.".into()
+            }
+            Self::NoSuchAnnotation(_) | Self::NotAiAnnotation(_) => {
+                "That note is gone or not Delu's to change.".into()
+            }
+        }
+    }
+}
+
+/// What to tell the author about a failed model call, with a next step.
+///
+/// ```
+/// use delu_reader::friendly_llm;
+/// assert!(friendly_llm(&delu_ai::LlmError::Auth).contains("Add a key in Settings"));
+/// ```
+pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
+    use delu_ai::LlmError as E;
+    match e {
+        E::Auth => {
+            "Delu couldn't sign in to the model. Add a key in Settings \u{203a} Delu.".into()
+        }
+        E::Network(_) => {
+            "Delu couldn't reach the model. Check your connection and try again.".into()
+        }
+        E::Unavailable { .. } => "The model is busy right now. Try again in a minute.".into(),
+        E::QuotaExceeded(_) => {
+            "The model's limit was reached. Check your plan in Settings \u{203a} Delu.".into()
+        }
+        E::RateLimited { .. } => "The model asked Delu to slow down. Try again in a moment.".into(),
+        E::Truncated | E::InvalidResponse(_) => {
+            "The model's answer didn't come through. Try again.".into()
+        }
+        E::Unsupported(_) => {
+            "This model can't do that. Pick another in Settings \u{203a} Delu.".into()
+        }
+        _ => "The model call failed. Try again.".into(),
+    }
+}
