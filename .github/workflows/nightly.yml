@@ -1,0 +1,108 @@
+# Nightly: a build of main with the version X.Y.Z-nightly.YYYYMMDD+sha (scripts/version.sh nightly-env), its own
+# bundle id (app.delu.pad.nightly) and Android application id, so it installs beside stable.
+# Started by hand: no schedule, so nothing wakes anything on its own (CONSTITUTION, power). The web build and the
+# macOS bundle are kept as workflow artifacts for 14 days. docs/VERSIONING.md, sections 3 and 7.
+# TODO (owner): publish them (a rolling pre-release, the nightly web subdomain) once hosting exists.
+# Not run yet.
+name: Nightly
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: nightly version
+    runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      build_id: ${{ steps.v.outputs.build_id }}
+      android_code: ${{ steps.v.outputs.android_code }}
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # the base version depends on the last tag
+      - run: scripts/version.sh check
+      - id: v
+        run: |
+          scripts/version.sh nightly-env | tee env.txt
+          {
+            echo "prerelease=$(sed -n 's/^DELU_PRERELEASE=//p' env.txt)"
+            echo "build_id=$(sed -n 's/^DELU_BUILD_ID=//p' env.txt)"
+            echo "android_code=$(sed -n 's/^DELU_ANDROID_CODE=//p' env.txt)"
+            echo "version=$(sed -n 's/^DELU_NIGHTLY_VERSION=//p' env.txt)"
+          } >> "$GITHUB_OUTPUT"
+
+  web:
+    name: web build (nightly)
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DELU_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      DELU_BUILD_ID: ${{ needs.version.outputs.build_id }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh binaryen
+      - name: Pinned toolchain and wasm32 target
+        working-directory: app
+        run: |
+          cargo --version
+          rustup target add wasm32-unknown-unknown
+      - name: Read wasm-bindgen version
+        id: wasm-bindgen
+        run: |
+          ver=$(grep -A1 '^name = "wasm-bindgen"$' app/Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')
+          test -n "$ver" || { echo "wasm-bindgen is not in app/Cargo.lock" >&2; exit 1; }
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Install wasm-bindgen-cli
+        working-directory: app
+        run: |
+          cargo install wasm-bindgen-cli --version "=${{ steps.wasm-bindgen.outputs.version }}" --locked \
+            --root "${{ runner.temp }}/wasm-bindgen"
+      - name: Build the web app
+        env:
+          WASM_BINDGEN: ${{ runner.temp }}/wasm-bindgen/bin/wasm-bindgen
+        run: |
+          zsh scripts/web-build.sh "$PWD/dist/delu-nightly-web"
+          cat dist/delu-nightly-web/version.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: delu-nightly-web
+          path: dist/delu-nightly-web
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS bundle (nightly)
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      DELU_PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      DELU_BUILD_ID: ${{ needs.version.outputs.build_id }}
+      DELU_ANDROID_CODE: ${{ needs.version.outputs.android_code }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Metal toolchain
+        run: |
+          if ! xcrun --sdk macosx metal --version > /dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+      - run: OPEN=0 zsh scripts/mac-app.sh
+      - run: ditto -c -k --keepParent "app/target/delu-mac/Delu Pad.app" delu-pad-nightly-macos.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: delu-nightly-macos
+          path: delu-pad-nightly-macos.zip
+          if-no-files-found: error
+          retention-days: 14

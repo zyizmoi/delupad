@@ -155,6 +155,9 @@ impl Bridge {
         Ok(true)
     }
 
+    /// What the vault's data format epoch lets this build do: read-only means no sidecar is written.
+    pub(crate) fn access(&self) -> delu_annot::Access { self.vault.access() }
+
     /// The mirror's blocks of `path`, as plain text.
     fn block_texts(&self, vp: &VaultPath) -> Vec<String> {
         self.ws.text(vp).map(|t| delu_md::parse(t).blocks().iter().map(|b| b.text.clone()).collect()).unwrap_or_default()
