@@ -187,6 +187,19 @@ impl RelationEvent {
         }
     }
 
+    fn set_ends(&mut self, id: EdgeId, na: NoteKey, nb: NoteKey) {
+        match self {
+            Self::Proposed { edge, a, b, .. }
+            | Self::Confirmed { edge, a, b, .. }
+            | Self::Dismissed { edge, a, b, .. }
+            | Self::Removed { edge, a, b, .. } => {
+                *edge = id;
+                *a = na;
+                *b = nb;
+            }
+        }
+    }
+
     fn ends(&self) -> (&EdgeType, &NoteKey, &NoteKey) {
         match self {
             Self::Proposed { ty, a, b, .. }
@@ -317,6 +330,68 @@ impl Decisions {
             by_edge,
             events: ordered.into_iter().cloned().collect(),
         }
+    }
+
+    /// The same decisions with every note that moved named where it is now (see [`Places`]): a
+    /// rename or a move carries what was decided about the note, confirmed, dismissed or proposed.
+    /// The log is not touched. An edge id made from the old paths is made again from the new ones.
+    ///
+    /// ```
+    /// use delu_graph::{Actor, Decisions, EdgeId, EdgeType, NoteKey, PlaceNote, Places, RelationEvent, Status};
+    /// let edge = EdgeId::derive(EdgeType::SimilarTo, "a.md", "b.md", "");
+    /// let ev = RelationEvent::Dismissed { eid: "e1".into(), edge, ty: EdgeType::SimilarTo,
+    ///     a: NoteKey::new("a.md")?, b: NoteKey::new("b.md")?, basis: String::new(), by: Actor::User, at: 5 };
+    /// let places = Places::default().reconcile(&[PlaceNote { path: "a.md", id: Some("x"), hash: 1 }], ["a.md"]);
+    /// let places = places.reconcile(&[PlaceNote { path: "Essays/a.md", id: Some("x"), hash: 1 }], []);
+    /// let moved = Decisions::fold(&[ev]).follow(&places);
+    /// let now = EdgeId::derive(EdgeType::SimilarTo, "Essays/a.md", "b.md", "");
+    /// assert_eq!(moved.get(&now).map(|d| d.status), Some(Status::Dismissed));
+    /// # Ok::<(), delu_graph::GraphError>(())
+    /// ```
+    #[must_use]
+    pub fn follow(self, places: &crate::Places) -> Self {
+        if places.is_empty() {
+            return self;
+        }
+        let moved =
+            |k: &NoteKey| NoteKey::new(places.resolve(k.as_str())).unwrap_or_else(|_| k.clone());
+        let touched = |e: &RelationEvent| {
+            let (_, a, b) = e.ends();
+            moved(a) != *a
+                || moved(b) != *b
+                || matches!(e, RelationEvent::Confirmed { wrote, .. } if moved(&wrote.note) != wrote.note)
+        };
+        if !self.events.iter().any(touched) {
+            return self;
+        }
+        let events: Vec<RelationEvent> = self
+            .events
+            .iter()
+            .map(|e| {
+                let mut e = e.clone();
+                let old = {
+                    let (ty, a, b) = e.ends();
+                    // Only an id derived from the two paths alone can be made again.
+                    (EdgeId::derive(*ty, a.as_str(), b.as_str(), "") == *e.edge()).then_some(*ty)
+                };
+                let (na, nb) = {
+                    let (_, a, b) = e.ends();
+                    (moved(a), moved(b))
+                };
+                if let Some(ty) = old {
+                    let id = EdgeId::derive(ty, na.as_str(), nb.as_str(), "");
+                    e.set_ends(id, na, nb);
+                } else {
+                    let id = e.edge().clone();
+                    e.set_ends(id, na, nb);
+                }
+                if let RelationEvent::Confirmed { wrote, .. } = &mut e {
+                    wrote.note = moved(&wrote.note);
+                }
+                e
+            })
+            .collect();
+        Self::fold(&events)
     }
 
     /// The decision about an edge.
@@ -510,6 +585,37 @@ impl<'v, V: Vault> GraphStore<'v, V> {
         line.push('\n');
         self.vault.append(&Self::path()?, line.as_bytes()).await?;
         Ok(())
+    }
+
+    /// Reads where notes moved to. A missing or damaged file is no moves.
+    ///
+    /// # Errors
+    /// [`GraphError::Port`] if the vault fails.
+    pub async fn places(&self) -> Result<crate::Places, GraphError> {
+        match self.vault.read(&VaultPath::new(crate::PLACES_PATH)?).await {
+            Ok(bytes) => Ok(crate::Places::parse(&String::from_utf8_lossy(&bytes))),
+            Err(PortError::NotFound(_)) => Ok(crate::Places::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Writes where notes moved to.
+    ///
+    /// # Errors
+    /// [`GraphError::Port`] if the vault fails.
+    pub async fn save_places(&self, places: &crate::Places) -> Result<(), GraphError> {
+        let path = VaultPath::new(crate::PLACES_PATH)?;
+        self.vault.write(&path, places.to_json().as_bytes()).await?;
+        Ok(())
+    }
+
+    /// Loads and folds the log, then follows the notes that moved.
+    ///
+    /// # Errors
+    /// [`GraphError::Port`] if the vault fails.
+    pub async fn decisions_followed(&self) -> Result<Decisions, GraphError> {
+        let places = self.places().await?;
+        Ok(self.decisions().await?.follow(&places))
     }
 
     /// Loads and folds the log.

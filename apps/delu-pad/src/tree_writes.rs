@@ -532,6 +532,7 @@ impl Workspace {
         self.store.moved_across();
         match result {
             Ok(()) => {
+                self.graph_paths_changed(cx);
                 self.cross_tree_history(m.history, from, to, &m.id, changes);
                 self.moved_open_document(&m.id, from, to);
             }
@@ -582,6 +583,7 @@ impl Workspace {
         }
         match (&write, result) {
             (TreeWrite::Move(m), Ok(())) => {
+                self.graph_paths_changed(cx);
                 self.tree_move_written(m, changes);
                 // Into another folder: the library takes over the writer, so paths are right from here on.
                 if let Some(entries) = entries {
@@ -609,6 +611,9 @@ impl Workspace {
                 self.show_toast_kind(ToastKind::Error, &move_failed(&e), cx);
             }
             (TreeWrite::Rename(r), result) => {
+                if result.is_ok() {
+                    self.graph_paths_changed(cx);
+                }
                 // The library takes over what the writer read and wrote, so paths are right from here on.
                 if let Some(entries) = entries {
                     self.entries
