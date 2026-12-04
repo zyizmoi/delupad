@@ -627,6 +627,9 @@ name = "delu-evals"
 version = "0.1.0"
 dependencies = [
  "delu-ai",
+ "delu-annot",
+ "delu-embed",
+ "delu-graph",
  "futures",
  "serde",
  "serde_json",

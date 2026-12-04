@@ -12,6 +12,9 @@ path = "src/main.rs"
 
 [dependencies]
 delu-ai = { path = "../delu-ai" }
+delu-annot = { path = "../delu-annot" }
+delu-embed = { path = "../delu-embed" }
+delu-graph = { path = "../delu-graph" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
