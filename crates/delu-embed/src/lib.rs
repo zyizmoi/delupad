@@ -51,6 +51,12 @@ pub use model::StaticModel;
 /// Two blocks whose cosine similarity is above this say the same thing (BRIEF §5.4).
 pub const DEDUPE_THRESHOLD: f32 = 0.9;
 
+/// Cosine similarity at which an earlier block counts as strongly related, close enough that a
+/// contradiction with it is worth a model call. Measured on `potion-base-8M` on the eval set
+/// (4 Dec 2026): paragraphs with a planted earlier note scored 0.52 to 0.92 (two of eight, 0.38
+/// and 0.41, lower), every other paragraph at most 0.44.
+pub const STRONG_SIMILARITY: f32 = 0.5;
+
 /// Turns text into a vector.
 ///
 /// Implementations return vectors of length [`dim`](Self::dim), scaled to unit length (a text

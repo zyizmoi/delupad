@@ -146,6 +146,48 @@ pub fn allowed_kinds(input: &GateInput<'_>) -> Vec<Kind> {
         .collect()
 }
 
+/// Asks for `contradiction` whatever the gate said, once local retrieval found an earlier note
+/// strongly related to the block. The decision model cannot see earlier notes, so it cannot
+/// notice a contradiction with one; when it skips a paragraph (or passes it for other kinds) the
+/// host calls this with its verdict. A skip for another reason (a trivial or unchanged block, or
+/// every kind muted) stands, and so does one when `contradiction` is not enabled or is muted.
+///
+/// ```
+/// use delu_ai::{GateDecision, GateReason, Kind, with_related_contradiction};
+/// let skip = GateDecision::skip(GateReason::RemoteSkip);
+/// let d = with_related_contradiction(skip, Kind::ALL, &[]);
+/// assert!(d.run && d.kinds == vec![Kind::Contradiction]);
+/// let pass = GateDecision::run(vec![Kind::Fallacy]);
+/// let d = with_related_contradiction(pass, Kind::ALL, &[]);
+/// assert_eq!(d.kinds, vec![Kind::Fallacy, Kind::Contradiction]);
+/// let trivial = GateDecision::skip(GateReason::Trivial);
+/// assert!(!with_related_contradiction(trivial, Kind::ALL, &[]).run);
+/// let muted = GateDecision::skip(GateReason::RemoteSkip);
+/// assert!(!with_related_contradiction(muted, Kind::ALL, &[Kind::Contradiction]).run);
+/// ```
+pub fn with_related_contradiction(
+    mut decision: GateDecision,
+    enabled: &[Kind],
+    muted: &[Kind],
+) -> GateDecision {
+    if !enabled.contains(&Kind::Contradiction) || muted.contains(&Kind::Contradiction) {
+        return decision;
+    }
+    match decision.reason {
+        GateReason::Pass if !decision.kinds.contains(&Kind::Contradiction) => {
+            // Keep the order of `enabled`, as the prompt lists kinds in it.
+            decision.kinds = enabled
+                .iter()
+                .copied()
+                .filter(|k| *k == Kind::Contradiction || decision.kinds.contains(k))
+                .collect();
+        }
+        GateReason::RemoteSkip => decision = GateDecision::run(vec![Kind::Contradiction]),
+        _ => {}
+    }
+    decision
+}
+
 /// The kinds an automatic run may ask for: `kinds` without `steelman`. The strongest opposing
 /// view is for Check me and Argue back only (owner decision, 4 Dec 2026); every automatic path
 /// goes through this, so a gate cannot bring it back.

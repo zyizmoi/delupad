@@ -612,7 +612,16 @@ impl Workspace {
         self.gx.revealing.set(false);
         let path = self.gx_path_mark(&scene, cx);
         // frames only while something moves: a layout settling, a path being drawn, a hover fading
-        if scene.settling() || self.gx.revealing.get() || self.gx.hover.moving() {
+        let draw = self.gx.drawn.as_ref().and_then(|(id, at)| {
+            let t = crate::design::motion::since(*at).as_secs_f32()
+                / crate::design::motion::MEDIUM.as_secs_f32();
+            (t < 1. && crate::design::motion::full())
+                .then(|| (id.clone(), crate::design::motion::ease_out(t)))
+        });
+        if draw.is_none() && self.gx.drawn.is_some() {
+            self.gx.drawn = None;
+        }
+        if scene.settling() || self.gx.revealing.get() || self.gx.hover.moving() || draw.is_some() {
             window.request_animation_frame();
         }
         let hover_fade = self.gx.hover.level();
@@ -657,6 +666,7 @@ impl Workspace {
                     show_all,
                     touch,
                     hover: hover_set.as_ref().map(|s| (s, hover_fade)),
+                    draw: draw.as_ref().map(|(id, t)| (id, *t)),
                 };
                 let frame = scene.frame(&p);
                 window.paint_quad(fill(b, c(Token::Paper)));
@@ -1652,7 +1662,7 @@ impl Workspace {
     }
 
     /// First open with at least 12 notes (spec 6.16).
-    fn gx_onboarding(&self, notes: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn gx_onboarding(&self, notes: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.gx.onboarding_dismissed || notes < 12 {
             return None;
         }

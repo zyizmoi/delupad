@@ -158,6 +158,12 @@ core-graphics = "0.24"
 core-foundation = "=0.10.0"
 objc = "0.2"
 
+# Render tests (gallery/render_tests.rs, render_tests.rs): GPUI's test platform and
+# VisualTestContext draw whole views in a debug build, where its debug_asserts
+# (one `hover` per element, one tooltip, ...) fire. Test builds only.
+[dev-dependencies]
+gpui = { path = "../../vendor/zed/crates/gpui", features = ["test-support"] }
+
 # editor::text::tests drives the macOS text system directly.
 # A bare repository stands in for the remote in the sync tests.
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
