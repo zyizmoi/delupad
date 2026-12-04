@@ -3,7 +3,7 @@
 # made into a fresh folder (spaces and CJK in its path, as users' have) and
 # runs the app's built-in checks (src/selftest.rs) on a temporary library.
 # Never touches the default library (~/Documents/Delu Notes or Delu Pad). Usage:
-#   scripts/self-test-macos.sh <delu-pad-…-macos-<arch>[-unsigned].zip> [output dir]
+#   platforms/macos/self-test-macos.sh <delu-pad-…-macos-<arch>[-unsigned].zip> [output dir]
 # The output dir (default: a new temporary one) gets report.json, logs and,
 # for a failed scenario, its screenshot. Exit code 0: every scenario passed.
 set -euo pipefail

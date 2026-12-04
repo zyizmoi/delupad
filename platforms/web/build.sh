@@ -1,13 +1,13 @@
 #!/bin/zsh
 # Build the web demo (wasm32) into an output folder: delu_pad.js, the optimized
 # wasm, fonts/ and index.html. Libraries go into <out>/libraries/ separately
-# (web/bundle.py).
-# usage: [FAST=1] web/build.sh <out dir>
-# Needs: the wasm32 target (app/rust-toolchain.toml installs it), wasm-bindgen-cli matching
+# (platforms/web/bundle.py).
+# usage: [FAST=1] platforms/web/build.sh <out dir>
+# Needs: the wasm32 target (rust-toolchain.toml installs it), wasm-bindgen-cli matching
 # Cargo.lock's wasm-bindgen (WASM_BINDGEN=<path> to override), wasm-opt (binaryen).
 set -e
-here=${0:A:h}; repo=${here:h}
-out=${1:?usage: web/build.sh <out dir>}
+here=${0:A:h}; repo=${here:h:h}
+out=${1:?usage: platforms/web/build.sh <out dir>}
 mkdir -p "$out"; out=${out:A}
 # Drop generated output from earlier builds (renamed bundles would otherwise pile up and inflate the folder).
 rm -rf "$out"/snippets "$out"/*.wasm(N) "$out"/*.js(N)
@@ -19,17 +19,17 @@ cd "$repo"
 profile=${FAST:+release}; profile=${profile:-web}
 # FAST builds also get the "via dev proxy" providers (feature dev-proxy); the release build never does.
 features=(); if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed); fi
-cargo build --profile $profile --target wasm32-unknown-unknown --bin delu-pad "${features[@]}"
+cargo build --profile $profile --target wasm32-unknown-unknown -p delu-pad --bin delu-pad "${features[@]}"
 "$wb" --target web --no-typescript --out-name delu_pad --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/delu-pad.wasm"
 if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
   wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types \
     "$out/delu_pad_bg.wasm" -o "$out/delu_pad_bg.wasm.opt" && mv "$out/delu_pad_bg.wasm.opt" "$out/delu_pad_bg.wasm"
 fi
-# The build stamp (docs/VERSIONING.md, section 3): version.json and a <meta name="delu-version"> so a bug
+# The build stamp (docs/spec/VERSIONING.md, section 3): version.json and a <meta name="delu-version"> so a bug
 # report from a browser can say which build it is. About 150 bytes. The commit date, not the build time,
 # keeps the output reproducible. The wasm itself learns its commit only from DELU_BUILD_ID (set by the
 # nightly), so a local commit never forces a rebuild; __delu.version() in the page reports it.
-root=${repo:h}
+root=$repo
 ver=$("$root/scripts/version.sh" print)
 if [ -n "${DELU_PRERELEASE:-}" ]; then ver="${ver%%-*}-$DELU_PRERELEASE"; fi
 case "$ver" in *-nightly*) channel=nightly ;; *-*) channel=beta ;; *) channel=stable ;; esac

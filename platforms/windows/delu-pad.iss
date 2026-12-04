@@ -24,7 +24,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=..\..\dist\windows
 OutputBaseFilename=delu-pad-{#AppVersion}-windows-x64-setup
-SetupIconFile=..\..\assets\branding\app-icon.ico
+SetupIconFile=..\..\apps\delu-pad\assets\branding\app-icon.ico
 UninstallDisplayIcon={app}\delu-pad.exe
 WizardStyle=modern light
 WizardSmallImageFile=wizard-logo.bmp
@@ -86,7 +86,7 @@ Root: HKA; Subkey: "Software\Classes\Applications\delu-pad.exe\SupportedTypes"; 
 Root: HKA; Subkey: "Software\Classes\Directory\shell\DeluPad"; ValueType: string; ValueName: ""; ValueData: "Open with Delu Pad"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Directory\shell\DeluPad"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\delu-pad.exe,0"
 Root: HKA; Subkey: "Software\Classes\Directory\shell\DeluPad\command"; ValueType: string; ValueName: ""; ValueData: """{app}\delu-pad.exe"" ""%1"""
-; delu:// links (`delu open`): they only navigate, see crates/core/src/app_url.rs.
+; delu:// links (`delu open`): they only navigate, see crates/delu-doc/src/app_url.rs.
 Root: HKA; Subkey: "Software\Classes\delu"; ValueType: string; ValueName: ""; ValueData: "URL:Delu Pad link"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\delu"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\delu\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\delu-pad.exe,0"

@@ -2,10 +2,10 @@
 """Stages the demo library with the notes of design/mockup-ideas.html (links, keys, questions, tags) and packs it
 as <out>.qmdb, for checking design/ideas/*.png in the web build: open the page with ?lib=delu-graph.
 
-Used by the dev build only (web/build.sh with FAST=1, which also turns on the dev-seed feature: a hashing
+Used by the dev build only (platforms/web/build.sh with FAST=1, which also turns on the dev-seed feature: a hashing
 embedder for Similar and Same question, and Delu's proposals). The release build never has it.
 
-usage: web/graph_variant.py <library dir> <out.qmdb>
+usage: platforms/web/graph_variant.py <library dir> <out.qmdb>
 """
 import os, shutil, subprocess, sys, tempfile
 

@@ -40,7 +40,7 @@ files = work / "files"
 (files / "Vault" / ".obsidian" / "app.json").write_text("{}")
 (files / "Vault" / "Daily.md").write_text("# Daily\n\nSee [[Other]].\n")
 (files / "Vault" / "Other.md").write_text("# Other\n\nlinked\n")
-shutil.copytree(repo / "crates/core/tests/fixtures/siyuan", files / "siyuan")
+shutil.copytree(repo / "crates/delu-doc/tests/fixtures/siyuan", files / "siyuan")
 
 # A stand-in home: what the panel finds on "this computer".
 home = work / "home"

@@ -1,4 +1,4 @@
-"""设置 › 文档字体's download list (src/font_downloads.rs, docs/FONTS.md).
+"""设置 › 文档字体's download list (src/font_downloads.rs, docs/architecture/FONTS.md).
 
 Build with --release --features devtools, then run this file. Needs Pillow.
 FDL_BIN selects another build. The fonts come from a local, deliberately
@@ -33,7 +33,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 here = Path(__file__).resolve().parent
 repo = here.parent.parent
-catalog = json.loads((repo / "packaging/fonts.json").read_text())["fonts"]
+catalog = json.loads((repo / "apps/delu-pad/packaging/fonts.json").read_text())["fonts"]
 work = Path(os.environ.get("DOC_FONTS_OUT") or tempfile.mkdtemp(prefix="delu-doc-fonts-"))
 work.mkdir(parents=True, exist_ok=True)
 stage = Path(os.environ.get("FONT_STAGE", "/tmp/delu-pad-fonts"))

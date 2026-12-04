@@ -46,11 +46,11 @@ def fixture(work, scene):
         'seen_version': '0.2.0', 'start_folder': False, 'auto_update': False,
     }))
     if scene == 'board':
-        shutil.copy(REPO / 'shared-mock/library/Boards/Plan a trip.excalidraw', library / 'board.excalidraw')
+        shutil.copy(REPO / 'apps/delu-pad/shared-mock/library/Boards/Plan a trip.excalidraw', library / 'board.excalidraw')
     elif scene == 'table':
-        shutil.copy(REPO / 'shared-mock/library/Databases/Reading list.sqlite', library / 'table.sqlite')
+        shutil.copy(REPO / 'apps/delu-pad/shared-mock/library/Databases/Reading list.sqlite', library / 'table.sqlite')
     elif scene == 'photo':
-        shutil.copy(REPO / 'shared-mock/guides/assets/sample-photo.jpg', library / 'photo.jpg')
+        shutil.copy(REPO / 'apps/delu-pad/shared-mock/guides/assets/sample-photo.jpg', library / 'photo.jpg')
         (library / 'A.md').write_text('![Photo](photo.jpg)\n')
     else:
         (library / 'A.md').write_text(PARAGRAPH * (3000 if scene == 'long' else 1))

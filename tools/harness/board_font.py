@@ -1,5 +1,5 @@
 """The board's Xiaolai font is fetched the first time a board needs it
-(src/font_downloads.rs, src/board/font_hint.rs, docs/FONTS.md).
+(src/font_downloads.rs, src/board/font_hint.rs, docs/architecture/FONTS.md).
 
 Build with --release --features devtools, then run this file. FDL_BIN selects
 another build. A local HTTP server stands in for <download host>
@@ -32,8 +32,8 @@ import time
 
 here = Path(__file__).resolve().parent
 repo = here.parent.parent
-font = repo / "assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib"
-name = next(e for e in json.loads((repo / "packaging/fonts.json").read_text())["fonts"] if e["id"] == "xiaolai")["files"][0]["name"]
+font = repo / "apps/delu-pad/assets/fonts/excalidraw/Xiaolai-Regular.ttf.zlib"
+name = next(e for e in json.loads((repo / "apps/delu-pad/packaging/fonts.json").read_text())["fonts"] if e["id"] == "xiaolai")["files"][0]["name"]
 work = Path(os.environ.get("BOARD_FONT_OUT") or tempfile.mkdtemp(prefix="delu-board-font-"))
 work.mkdir(parents=True, exist_ok=True)
 serve = work / "serve"

@@ -5,7 +5,7 @@ param(
     [string]$SignTool = 'signtool.exe'
 )
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot -Parent
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $signed = $PSBoundParameters.ContainsKey('CertificateThumbprint')
 if ($signed) {
     if ($CertificateThumbprint -notmatch '^[0-9a-fA-F]{40}$') { throw 'Provide the 40-character signing certificate thumbprint' }
@@ -27,10 +27,10 @@ $output = Join-Path $root "dist/windows/$mode"
 $stage = Join-Path $output ([guid]::NewGuid().ToString('N'))
 Push-Location $root
 try {
-    # The dist profile (Cargo.toml), minus `strip`: MSVC keeps symbols out of
+    # The dist profile (root Cargo.toml), minus `strip`: MSVC keeps symbols out of
     # the exe anyway, and stripping would drop the .pdb kept below.
     $env:CARGO_PROFILE_DIST_STRIP = 'none'
-    & cargo build --profile dist --locked
+    & cargo build --profile dist --locked -p delu-pad -p delu-cli
     if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
     $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
     New-Item -ItemType Directory -Force $stage | Out-Null
@@ -53,7 +53,7 @@ try {
         $signCommand = '$q{0}$q -NoProfile -ExecutionPolicy Bypass -File $q{1}$q -CertificateThumbprint {2} -TimestampUrl $q{3}$q -SignTool $q{4}$q -FilePath $f' -f $ps, $scriptPath, $CertificateThumbprint, $TimestampUrl, $toolPath
         $compilerArgs += @('/DSigned', "/Sdelupad=$signCommand")
     }
-    & $Iscc @compilerArgs packaging/windows/delu-pad.iss
+    & $Iscc @compilerArgs platforms/windows/delu-pad.iss
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
     $name = "delu-pad-$version-windows-x64-setup.exe"
     $installer = Join-Path $stage $name

@@ -1,4 +1,4 @@
-"""A page or folder moved into another top-level folder (crates/core/src/across.rs).
+"""A page or folder moved into another top-level folder (crates/delu-doc/src/across.rs).
 
 Build with --release --features devtools, then run this file. Two top-level
 folders, One and Two (`DELU_FOLDERS`); every write is held back

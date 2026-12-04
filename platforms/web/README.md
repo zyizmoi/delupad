@@ -18,20 +18,20 @@ The website's [example notebooks](../site/public/notebooks/) run Delu Pad itself
 Install the target with `rustup target add wasm32-unknown-unknown`, the wasm-bindgen-cli version matching Cargo.lock with `cargo install wasm-bindgen-cli --version <version> --root ~/.local/wasm-bindgen-<version>`, and Binaryen for `wasm-opt`.
 
 ```sh
-web/build.sh site/public/demo          # Production: web profile and wasm-opt -Oz (a few minutes)
-FAST=1 web/build.sh <directory>        # Debugging: release profile, skip wasm-opt
+platforms/web/build.sh site/public/demo          # Production: web profile and wasm-opt -Oz (a few minutes)
+FAST=1 platforms/web/build.sh <directory>        # Debugging: release profile, skip wasm-opt
 ```
 
-The generated `site/public/demo/` directory stays outside version control and deploys with the site (`cd site && npx wrangler@4 deploy`). Compressed transfers are about 7 MB of Wasm (Brotli) and 2 MB of fonts. Startup waits only for the five fonts the first screen needs (regular and monospace, preloaded in `web/index.html` alongside the Wasm and the bundle); italics and the rest load once the window is up. The site's home page prefetches the Wasm when idle.
+The generated `site/public/demo/` directory stays outside version control and deploys with the site (`cd site && npx wrangler@4 deploy`). Compressed transfers are about 7 MB of Wasm (Brotli) and 2 MB of fonts. Startup waits only for the five fonts the first screen needs (regular and monospace, preloaded in `platforms/web/index.html` alongside the Wasm and the bundle); italics and the rest load once the window is up. The site's home page prefetches the Wasm when idle.
 
 ## Example libraries
 
 Persona materials live in the private `marketing/mock-users/<name>/` directory. For each library:
 
 1. Build the folder as a user has it with the persona's `build_library.sh`: her vault (Markdown, pictures in `.attachments/` by relative links) is a folder opened in place, and `extras.py` adds the boards. `WEB=1 QMD_REPO=<this checkout>` readies it for the web: no data tables (the web build has no SQLite), pictures as 1400 px JPEGs (the boards' 1200 px) with their links rewritten, and preferences in English without the update check or the quick-note hotkey.
-2. Set the top-level order with `web/curate.py <library> "<top-level-name>" …` before anything opens it: Home and the sidebar list folders newest first, and the script dates the folders in that order. Han Meimei's leads with `Index Blue "Signals & Clocks" "Old Medicine" "Manuscripts & Murals" "Maps & Cities" Seeing "Natural History" Journal`, as in the README's picture.
+2. Set the top-level order with `platforms/web/curate.py <library> "<top-level-name>" …` before anything opens it: Home and the sidebar list folders newest first, and the script dates the folders in that order. Han Meimei's leads with `Index Blue "Signals & Clocks" "Old Medicine" "Manuscripts & Murals" "Maps & Cities" Seeing "Natural History" Journal`, as in the README's picture.
 3. Open it once with a devtools build (`tools/harness/run.py` with `FDL_LIB_NAME="Delu Notes"`, the web build's folder name), which writes `.delu/library/` (the order kept in `.delu/library/meta`, the hotkey off in `shortcuts.json`). Bundle that copy, without `.delu/library/local/` and the window size in `.delu/library/settings.json`.
-4. Run `web/bundle.py <library> site/public/demo/libraries/<name>.qmdb`. It copies the pictures (`.assets/` and every other picture) to `libraries/<name>/` and lists them for fetching on first display. Bundles are zlib-compressed (they start with `QMZ1`) because static hosting does not compress `.qmdb`.
+4. Run `platforms/web/bundle.py <library> site/public/demo/libraries/<name>.qmdb`. It copies the pictures (`.assets/` and every other picture) to `libraries/<name>/` and lists them for fetching on first display. Bundles are zlib-compressed (they start with `QMZ1`) because static hosting does not compress `.qmdb`.
 
 Open a library at `/demo/?lib=<name>`. To add a persona, generate the bundle, add an `index.html` modeled on an existing notebook and a 1280×800 devtools screenshot named `home.webp` in `site/public/notebooks/<name>/`, and add the entry to `notebooks/data.js`. The home page currently shows only Han Meimei (one `article.showcase` in `main.live`).
 

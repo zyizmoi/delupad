@@ -11,7 +11,7 @@
 # Only this checkout's own binaries are stopped:
 # pkill matches this checkout's absolute path. Log: /tmp/delu-pad-preview.log
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 default_library="$HOME/Documents/Delu Notes"; [ -d "$HOME/Documents/Delu Pad" ] && default_library="$HOME/Documents/Delu Pad"
 preview_library="${DELU_HOME:-$(cat dist-preview/library-path 2>/dev/null || printf '%s' "$default_library")}"
 # An empty path would put the library in the current directory.
@@ -31,13 +31,13 @@ pkill -f "^$old/Contents/MacOS/delu-pad" || true
 sleep 1
 rm -rf "$old"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp assets/branding/app-icon-dev.png "$app/Contents/Resources/app-icon.png"
+cp apps/delu-pad/assets/branding/app-icon-dev.png "$app/Contents/Resources/app-icon.png"
 icon_tmp=$(mktemp -d)
 iconset="$icon_tmp/app-icon.iconset"
 mkdir -p "$iconset"
 for s in 16 32 128 256 512; do
-  sips -z $s $s assets/branding/app-icon-dev.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
-  sips -z $((s * 2)) $((s * 2)) assets/branding/app-icon-dev.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
+  sips -z $s $s apps/delu-pad/assets/branding/app-icon-dev.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
+  sips -z $((s * 2)) $((s * 2)) apps/delu-pad/assets/branding/app-icon-dev.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/app-icon.icns"
 rm -rf "$icon_tmp"

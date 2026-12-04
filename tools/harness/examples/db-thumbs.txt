@@ -1,4 +1,4 @@
-# A folder page of 数据库 cards (docs/PERFORMANCE.md, "Database thumbnails").
+# A folder page of 数据库 cards (docs/architecture/PERFORMANCE.md, "Database thumbnails").
 # Library: python3 tools/perf/gen_library.py --tables 60 <dir>: 60 table files and 20 pages with one.
 # The first `bench 1 noop` right after `row 数据库` times the frame that reads the cards in sight;
 # `bench 60 noop` idle frames once they are read; the wheels scroll the cards down, then back up (a positive step scrolls down; each step a frame).

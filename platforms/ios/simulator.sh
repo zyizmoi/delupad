@@ -3,7 +3,7 @@
 # launch it (the retired design notes). Not a release path: no Xcode project,
 # ad-hoc signed, debug unless PROFILE=release.
 #
-#   DELU_HOME=<temporary library> packaging/ios/simulator.sh [device]
+#   DELU_HOME=<temporary library> platforms/ios/simulator.sh [device]
 #
 # The device is a simulator name or UDID (default: the booted one). Console
 # output goes to $LOG (default: target/ios/console.log).
@@ -17,7 +17,7 @@ IPHONEOS_DEPLOYMENT_TARGET=17.0 cargo build -p delu-pad --target aarch64-apple-i
 app="target/ios/$profile/Delu Pad.app"
 mkdir -p "$app"
 cp target/aarch64-apple-ios-sim/$profile/delu-pad "$app/delu-pad"
-cp packaging/ios/Info.plist "$app/"
+cp platforms/ios/Info.plist "$app/"
 codesign --force --sign - "$app"
 xcrun simctl install $dev "$app"
 log=${LOG:-target/ios/console.log}

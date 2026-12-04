@@ -2,10 +2,10 @@
 """Fix a sample library's top-level order for the web demo, before it is first
 opened: Home and the sidebar list folders newest first, so the named ones get
 modification times an hour apart from a day ago, the rest follow by name. The
-first open (web/README.md) keeps these times in .delu/library/meta, which the bundle
+first open (platforms/web/README.md) keeps these times in .delu/library/meta, which the bundle
 carries; shared-mock/guides/shots/shots.sh orders the README's shot the same way.
 
-usage: web/curate.py <library dir> "<top name>" "<top name>" ...
+usage: platforms/web/curate.py <library dir> "<top name>" "<top name>" ...
 """
 import os, sys, time
 root, tops = sys.argv[1], sys.argv[2:]
