@@ -55,6 +55,16 @@ impl PendingRun {
         llm.complete(self.request.clone())
     }
 
+    /// Sends the request to `llm` and reports the reply's progress to `sink` as it arrives
+    /// (see [`LlmClient::complete_stream`]). The result is the same as [`PendingRun::call`].
+    pub fn call_stream<'a, L: LlmClient + ?Sized>(
+        &self,
+        llm: &'a L,
+        sink: &'a mut delu_ai::StreamSink<'a>,
+    ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        llm.complete_stream(self.request.clone(), sink)
+    }
+
     pub(crate) fn earlier_blocks(&self) -> Vec<EarlierBlock> {
         self.earlier.iter().map(|e| e.block.clone()).collect()
     }
