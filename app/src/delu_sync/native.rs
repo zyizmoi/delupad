@@ -194,6 +194,9 @@ impl Workspace {
                 let _ = b.remove_note(p);
             }
         }
+        if mirror {
+            self.graph_changed(digest.notes.to_vec(), digest.removed.to_vec(), digest.rescan, cx);
+        }
         if digest.conflict_copy || digest.rescan || self.sync.items.iter().any(|i| digest.notes.contains(&i.path)) {
             self.sync_rescan(cx);
         }
@@ -325,6 +328,12 @@ impl Workspace {
         self.sync_embed_push();
     }
 
+    /// The embedding model for the graph, once meaning search is on and the model is ready.
+    pub(crate) fn graph_embedder(&self) -> Option<Arc<dyn delu_embed::Embedder>> {
+        let e = self.sync.native.embedder.clone()?;
+        (prefs::get().meaning_search && self.sync.embed == EmbedPhase::Ready).then_some(e as Arc<dyn delu_embed::Embedder>)
+    }
+
     fn sync_embed_push(&mut self) {
         let want = prefs::get().meaning_search && self.sync.embed == EmbedPhase::Ready;
         let e = self.sync.native.embedder.clone();
@@ -346,6 +355,7 @@ impl Workspace {
                 self.sync.embed = EmbedPhase::Off;
                 self.sync.native.embedder = None;
                 self.sync_embed_push();
+                self.graph_push_embedder(cx);
                 cx.notify();
             }
             (true, EmbedPhase::Off) => {
@@ -354,6 +364,7 @@ impl Workspace {
                     // Not read until the reader first needs a meaning.
                     self.sync.native.embedder = Some(Arc::new(delu_native::lazy_static_model(dir)));
                     self.sync.embed = EmbedPhase::Ready;
+                    self.graph_push_embedder(cx);
                 } else {
                     self.sync.embed = EmbedPhase::Downloading;
                     cx.spawn(async move |this, cx| {
@@ -370,7 +381,7 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            (true, EmbedPhase::Ready) => self.sync_embed_push(),
+            (true, EmbedPhase::Ready) => { self.sync_embed_push(); self.graph_push_embedder(cx); }
             (true, _) => {}
         }
     }

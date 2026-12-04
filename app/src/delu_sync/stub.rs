@@ -13,6 +13,8 @@ impl Workspace {
     pub(crate) fn sync_banner(&self, _cx: &mut Context<Self>) -> Option<AnyElement> { None }
     pub(crate) fn sync_merge_dialog(&self, _cx: &mut Context<Self>) -> Option<AnyElement> { None }
     pub(crate) fn sync_embed_attach(&mut self) {}
+    /// No embedding model in the browser: the graph is links, tags and sources there.
+    pub(crate) fn graph_embedder(&self) -> Option<std::sync::Arc<dyn delu_embed::Embedder>> { None }
 
     /// The sync and search sections of Settings, in their web state.
     pub(crate) fn sync_groups(&self, _cx: &mut Context<Self>) -> Vec<AnyElement> {

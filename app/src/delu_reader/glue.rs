@@ -234,8 +234,9 @@ impl Workspace {
     pub(crate) fn reader_apply_prefs(&mut self, cx: &mut Context<Self>) {
         let prefs = crate::settings::prefs().reader;
         if let Some(b) = &mut self.reader.bridge { b.apply_settings(prefs.to_settings()); }
-        self.reader.spend.set_cap_cents(prefs.daily_cap_cents);
+        self.reader.spend.borrow_mut().set_cap_cents(prefs.daily_cap_cents);
         self.reader_sync_client(cx);
+        self.graph.update(cx, |g, cx| g.set_battery_on_ask(prefs.battery_on_ask, cx));
         self.reader_evaluate(cx);
     }
 
@@ -249,13 +250,14 @@ impl Workspace {
         let bearer: Option<provider::Bearer> = None;
         let built = provider::build(&choice, bearer.as_ref());
         if let Some(b) = self.reader.bridge.as_mut() { b.set_client(&built); }
+        self.graph_push_llm(crate::delu_graph::LlmHandle { client: built.client.clone(), model: built.model.clone(), mock: built.mock, refusal: built.refusal.clone() }, cx);
         self.reader.refusal = built.refusal;
         self.reader.mock = built.mock;
         self.reader.choice = Some(choice);
     }
 
     /// What the machine says right now: window focus, battery, low power.
-    fn reader_sense(&self) -> Sensed {
+    pub(crate) fn reader_sense(&self) -> Sensed {
         let (on_battery, low_power) = super::env::power();
         Sensed { focused: self.reader.window_active && super::env::page_active(), on_battery, low_power }
     }
@@ -274,7 +276,7 @@ impl Workspace {
         let held = if !sensed.focused { "window not focused" }
             else if sensed.low_power == Some(true) { "low-power mode" }
             else if prefs.battery_on_ask && sensed.on_battery == Some(true) { "on battery" }
-            else if !self.reader.spend.allows_auto(now) { "daily limit reached" }
+            else if !self.reader.spend.borrow().allows_auto(now) { "daily limit reached" }
             else if self.reader.refusal.is_some() { "no provider ready" }
             else { "" };
         if self.reader.held != held { self.reader.held = held; cx.notify(); }
@@ -321,6 +323,7 @@ impl Workspace {
     /// finishes the paragraph, then the gates are looked at again.
     pub(crate) fn reader_env_changed(&mut self, cx: &mut Context<Self>) {
         if !self.reader_sense().focused { self.reader_leave_paragraph(self.reader.caret_text.clone()); }
+        self.graph_push_env(cx);
         self.reader_evaluate(cx);
     }
 
@@ -421,8 +424,8 @@ impl Workspace {
         let spent = match (&result, self.reader.mock) {
             (Ok(r), false) => {
                 let now = super::clock::now_ms();
-                self.reader.spend.record(now, model, &r.usage);
-                Some(self.reader.spend.snapshot(now))
+                self.reader.spend.borrow_mut().record(now, model, &r.usage);
+                Some(self.reader.spend.borrow().snapshot(now))
             }
             _ => None,
         };
@@ -838,7 +841,7 @@ impl Workspace {
             "editing": self.reader.editing,
             "held": self.reader.held, "mock": self.reader.mock, "refusal": self.reader.refusal,
             "provider": self.reader.choice.as_ref().map(|c| format!("{:?}", c.provider)),
-            "spend": self.reader.spend.summary(super::clock::now_ms()),
+            "spend": self.reader.spend.borrow().summary(super::clock::now_ms()),
         })
     }
 

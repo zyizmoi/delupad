@@ -9,6 +9,12 @@ use delu_ai::{DailyBudget, EnvState, MicroUsd, ModelPrice, PriceTable, Usage};
 
 const DAY_MS: u64 = 86_400_000;
 
+/// What one relation check is expected to cost before any has run today: a cent is about ten Haiku checks.
+const RELATION_ESTIMATE: u64 = 1_000;
+
+/// The ledger the reader and the relation checks share, so both spend from the one daily cap.
+pub(crate) type SharedSpend = std::rc::Rc<std::cell::RefCell<Spend>>;
+
 /// The price used for a model the table does not know, so the cap still bites. It is the
 /// bundled Sonnet-class price: a deliberately high guess.
 const FALLBACK: ModelPrice = ModelPrice {
@@ -85,6 +91,14 @@ impl Spend {
 
     fn day(&self, now_ms: u64) -> u64 {
         day_number(now_ms, self.tz_offset_ms)
+    }
+
+    /// Starts one relation check if both its caps allow it: its own hourly cap, and this ledger's daily
+    /// dollar cap, the one the second reader spends from too.
+    pub(crate) fn start_relation_check(&self, gate: &mut delu_graph::RelationGate, now_ms: u64) -> Result<(), delu_graph::Denied> {
+        let day = self.day(now_ms);
+        let estimate = self.dearest_today(day).max(MicroUsd(RELATION_ESTIMATE));
+        gate.try_start(i64::try_from(now_ms).unwrap_or(i64::MAX), day, &self.budget, estimate)
     }
 
     /// True while another automatic run fits under today's cap.
