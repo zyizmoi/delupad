@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Runs the local CI DAG (cicd/ci.yaml, a mirror of .github/workflows/ci.yml) with Dagu.
+# Runs the CI DAG (cicd/ci.yaml) with Dagu.
 # Exits non-zero when a step fails. Dagu's data and logs go to cicd/.dagu (gitignored). See cicd/README.md.
 set -e
 root=${0:A:h:h}

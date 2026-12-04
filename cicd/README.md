@@ -1,15 +1,15 @@
 # cicd: local CI and release with Dagu
 
-Four [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` runs the checks of `.github/workflows/ci.yml`, `release-web.yaml` builds the release web app, `release-native.yaml` builds the Android release APK and the macOS app and checks their sizes, and `perf.yaml` measures idle CPU, memory and frame times. The budgets they enforce are in `budgets.json` (see CONSTITUTION.md). Dagu is one binary. It runs each step as a local shell command, keeps its state in files, and needs no server or account. These DAGs were written and run with Dagu 2.28.1 (`dagu version`).
+Four [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` is the CI, the checks every change must pass, `release-web.yaml` builds the release web app, `release-native.yaml` builds the Android release APK and the macOS app and checks their sizes, and `perf.yaml` measures idle CPU, memory and frame times. The budgets they enforce are in `budgets.json` (see CONSTITUTION.md). Dagu is one binary. It runs each step as a local shell command, keeps its state in files, and needs no server or account. These DAGs were written and run with Dagu 2.28.1 (`dagu version`).
 
 ## Files
 
 | Path | What it is |
 | --- | --- |
-| `cicd/ci.yaml` | Local mirror of `.github/workflows/ci.yml`: gates first (fmt, clippy), then root tests, the wasm32 build, and the app's native build, tests and FAST web build. |
+| `cicd/ci.yaml` | The CI: gates first (fmt, clippy), then root tests, the wasm32 build, and the app's native build, tests and FAST web build. |
 | `cicd/release-web.yaml` | Release web build through `scripts/web-build.sh` into `dist/delu-web`, then a size report (raw and gzip -9 bytes per file). |
 | `cicd/release-prepare.yaml` | Version, every gate, budgets, notes draft and the release commit. Publishes nothing. |
-| `cicd/release-publish.yaml` | Checks the release commit, tags `vX.Y.Z`, pushes the tag; owner only. GitHub Actions (`release.yml`) does the rest. |
+| `cicd/release-publish.yaml` | Checks the release commit, tags `vX.Y.Z`, pushes the tag; owner only. Nothing else runs on GitHub: a GitHub release, if one is made, is a manual `gh` step (docs/VERSIONING.md, section 9.2). |
 | `cicd/nightly.yaml` | Gates, then the web build and macOS bundle with the nightly version. Publishes nothing. |
 | `cicd/release-native.yaml` | Android release APK (`VARIANT=release scripts/android-build.sh`) and macOS .app and .dmg (`app/scripts/release.sh`, ad-hoc signed, never launched), each checked by `scripts/size-gate.py`. On demand. |
 | `cicd/perf.yaml` | Not in the default CI. Release and devtools builds, then `app/tools/perf/perf_run.py`: idle CPU and footprint on scratch libraries of 2,000 and 15,000 notes, typing, scroll, open-a-note and search frames, delu-graph benches when the crate exists, the token report, and web typing recorded as manual. Writes `perf-results/<run>/report.json` and `diff.txt` and fails when a budget is over. On demand, and nightly at 03:00 when `dagu scheduler` runs. |
@@ -52,31 +52,29 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 
 `depends` sets the order. Steps with no dependency between them run in parallel.
 
-| Step | Runs | Mirrors (ci.yml job) |
-| --- | --- | --- |
-| `fmt` | `cargo fmt --all -- --check` | fmt |
-| `clippy` (after fmt) | `cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic` | clippy (native) |
-| `test` (after clippy) | `cargo test --workspace` | test (macOS only here) |
-| `wasm32` (after clippy) | `cargo build --workspace --target wasm32-unknown-unknown` | wasm32 build |
-| `wasm32-clippy` (after clippy) | `cargo clippy --workspace --target wasm32-unknown-unknown -- -D warnings` | wasm32 job (clippy step) |
-| `evals` (after clippy) | `cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02` | evals job |
-| `check-network` | `scripts/check-network.sh` | network job: no host outside `cicd/network-allowlist.txt` in shipped sources |
-| `no-dev-keys` (after clippy) | `scripts/check-no-dev-keys.sh` | no-dev-keys job |
-| `no-dev-proxy-web` (after app-web, in the root) | `scripts/check-no-dev-keys.sh --web` | no-dev-proxy-web job (and the app (web) job's grep) |
-| `app-build` (after clippy, in `app/`) | `cargo build --locked`: compiles the app, never launches it | app (macOS) |
-| `app-clippy` (after app-build, in `app/`) | `cargo clippy --locked --workspace --all-targets -- -D warnings` | app (Linux) job, clippy step |
-| `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings` | app-clippy-wasm job |
-| `app-test-fdl` (after app-build, in `app/`) | `cargo test -p fdl_core --locked` | app (Linux) fdl_core tests |
-| `app-test` (after app-build, in `app/`) | `cargo test -p quiet_md --locked`: the whole suite | app (Linux) job, Test quiet_md step |
-| `token-report` (after evals) | `delu-evals --usage-out`, then `scripts/token-report.py` against `evals/results/token-baseline.json`: fails when tokens or cost per run (median or p95) rise by more than 5 % or the cache hit rate falls | the evals job in ci.yml (an added step) |
-| `web-release` and `size-gate-web` (after clippy) | The release web build into `app/target/web-size`, then `scripts/size-gate.py web`: fails over the web download budgets. Slow (a profile-changing build is about 4.5 minutes of compile and more cold) | none: the GitHub web job builds FAST |
-| `app-web` (after clippy, in `app/`) | `FAST=1 zsh web/build.sh target/web-ci`, which writes `app/target/web-ci` | app (web) |
+| Step | Runs |
+| --- | --- |
+| `fmt` | `cargo fmt --all -- --check` |
+| `clippy` (after fmt) | `cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic` |
+| `test` (after clippy) | `cargo test --workspace` |
+| `wasm32` (after clippy) | `cargo build --workspace --target wasm32-unknown-unknown` |
+| `wasm32-clippy` (after clippy) | `cargo clippy --workspace --target wasm32-unknown-unknown -- -D warnings` |
+| `evals` (after clippy) | `cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02` |
+| `check-network` | `scripts/check-network.sh` |
+| `no-dev-keys` (after clippy) | `scripts/check-no-dev-keys.sh` |
+| `no-dev-proxy-web` (after app-web, in the root) | `scripts/check-no-dev-keys.sh --web` |
+| `app-build` (after clippy, in `app/`) | `cargo build --locked`: compiles the app, never launches it |
+| `app-clippy` (after app-build, in `app/`) | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
+| `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md -- -D warnings` |
+| `app-test-fdl` (after app-build, in `app/`) | `cargo test -p fdl_core --locked` |
+| `app-test` (after app-build, in `app/`) | `cargo test -p quiet_md --locked`: the whole suite |
+| `token-report` (after evals) | `delu-evals --usage-out`, then `scripts/token-report.py` against `evals/results/token-baseline.json`: fails when tokens or cost per run (median or p95) rise by more than 5 % or the cache hit rate falls |
+| `web-release` and `size-gate-web` (after clippy) | The release web build into `app/target/web-size`, then `scripts/size-gate.py web`: fails over the web download budgets. Slow (a profile-changing build is about 4.5 minutes of compile and more cold) |
+| `app-web` (after clippy, in `app/`) | `FAST=1 zsh web/build.sh target/web-ci`, which writes `app/target/web-ci` |
 
-Every step runs under `bash -eo pipefail` (GitHub's default for `run:`), with `PATH=$HOME/.cargo/bin:$PATH` in front of its command. `CARGO_TERM_COLOR=never` keeps the logs free of colour codes; CI sets `always`.
+Every step runs under `bash -eo pipefail`, with `PATH=$HOME/.cargo/bin:$PATH` in front of its command. `CARGO_TERM_COLOR=never` keeps the logs free of colour codes.
 
 **Fail fast.** fmt and clippy run first, so the slow app builds never start after a fmt or clippy failure. Once a step fails, Dagu starts no new step, marks the steps that depend on it `aborted`, and runs the failure handler, which prints where to look. Steps that are already running are not killed, so a run ends when they finish.
-
-Not mirrored: the Linux and Windows jobs and the macOS and Windows test matrix (this is one Mac), CI's caches and its artifact upload.
 
 ## What release-web.yaml runs
 

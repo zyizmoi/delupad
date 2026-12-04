@@ -1,11 +1,11 @@
-# Publish a prepared release: tag it and push the tag, then GitHub Actions builds and drafts the release
-# (.github/workflows/release.yml). The owner runs this by hand after reading the release commit.
+# Publish a prepared release: tag it and push the tag. Nothing builds or uploads on the remote.
+# The owner runs this by hand after reading the release commit. A GitHub release, if one is made, is a manual gh step (docs/VERSIONING.md, section 9.2).
 #   export DAGU_HOME="$PWD/cicd/.dagu"
 #   dagu start cicd/release-publish.yaml -- VERSION=0.1.0
 # It tags and pushes: do not run it from an agent. A stable tag is never moved; a mistake is fixed by the next patch.
 # 0.1.0 is an internal "Foundation" tag: tag it after the lossless-merge fix has landed.
 # Not run yet with Dagu: validate the params key on first use.
-description: Check the release commit, tag it vVERSION, and push the tag. GitHub Actions does the rest.
+description: Check the release commit, tag it vVERSION, and push the tag. Nothing else runs.
 working_dir: ..
 shell: /bin/bash -eo pipefail
 params:
@@ -29,6 +29,6 @@ steps:
     run: 'git tag -a "v${VERSION}" -m "Delu Pad ${VERSION}"'
 
   - name: push
-    description: push the release commit and the tag; GitHub Actions takes over
+    description: push the release commit and the tag to origin; nothing builds or uploads on the remote
     depends: tag
     run: 'git push origin HEAD "v${VERSION}"'

@@ -54,5 +54,5 @@ When you add a user-facing feature, update [docs/parity.md](docs/parity.md). A f
 ## Before you open a pull request
 
 - The checks above pass locally.
-- CI is green: format, clippy, tests on Linux, macOS and Windows, and the wasm build.
+- CI is green: `scripts/ci-local.sh` passes (format, clippy, tests, the wasm build and the app gates).
 - The pull request is focused. Say what changed and why.

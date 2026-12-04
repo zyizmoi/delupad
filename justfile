@@ -48,7 +48,7 @@ keys *args:
 version *args:
     scripts/version.sh "$@"
 
-# Local Dagu CI, the DAG that mirrors .github/workflows/ci.yml (scripts/ci-local.sh).
+# The CI: cicd/ci.yaml on Dagu (scripts/ci-local.sh).
 ci:
     scripts/ci-local.sh
 
@@ -68,7 +68,7 @@ clippy:
 fmt *args:
     cargo fmt --all "$@"
 
-# Delu evals against the mock baseline, as the CI evals job runs them (evals/README.md).
+# Delu evals against the mock baseline, as the CI's evals step runs them (evals/README.md).
 evals *args:
     cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
 
