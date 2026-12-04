@@ -20,6 +20,7 @@
 set -e
 here=${0:A:h}; root=${here:h}
 export PATH="$HOME/.cargo/bin:$PATH"
+. "${0:A:h}/cargo-cache.sh"
 export ANDROID_HOME=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1)}
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}
