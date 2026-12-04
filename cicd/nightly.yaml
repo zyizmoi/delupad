@@ -25,6 +25,11 @@ steps:
     output: NIGHTLY
     run: 'scripts/version.sh nightly-env | sed -n "s/^DELU_NIGHTLY_VERSION=//p"'
 
+  - name: advisories
+    description: RustSec advisories of every dependency. Vulnerabilities, unsound and yanked crates fail; the unmaintained ones are reasoned waivers in deny.toml (cargo deny check advisories; needs the network)
+    timeout_sec: 900
+    run: 'cargo deny check advisories'
+
   # A sub-DAG, not a script: its steps show as a child run in the dashboard (scripts/dagu.sh sets DAGU_DAGS_DIR so
   # "ci" is this checkout's cicd/ci.yaml).
   - name: gates
@@ -35,7 +40,7 @@ steps:
 
   - name: web
     description: release web build with the nightly stamp (version.json, the meta tag, __delu.version())
-    depends: gates
+    depends: [gates, advisories]
     timeout_sec: 5400
     run: |
       set -a; eval "$(scripts/version.sh nightly-env)"; set +a
@@ -44,7 +49,7 @@ steps:
 
   - name: macos-bundle
     description: ad-hoc signed Delu Pad Nightly.app (bundle id app.delu.pad.nightly)
-    depends: gates
+    depends: [gates, advisories]
     timeout_sec: 5400
     run: |
       set -a; eval "$(scripts/version.sh nightly-env)"; set +a
