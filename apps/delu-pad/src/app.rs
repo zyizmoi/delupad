@@ -4264,6 +4264,13 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                // Esc shuts the open cadence list first (the model list closes itself: Popover::keyboard).
+                if ev.keystroke.key == "escape"
+                    && w.close_cadence_menu(cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 // Esc leaves 设置 (unless its filter field has the caret).
                 if ev.keystroke.key == "escape"
                     && w.view == View::Settings
