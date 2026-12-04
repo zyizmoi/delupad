@@ -514,7 +514,7 @@ impl Layout {
             mass: size.iter().map(|s| (*s as f32).max(1.0)).collect(),
             radius: size
                 .iter()
-                .map(|s| 22.0 * (*s as f32).max(1.0).sqrt())
+                .map(|s| 30.0 * (*s as f32).max(1.0).sqrt())
                 .collect(),
             edges: super_edges
                 .iter()
