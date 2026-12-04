@@ -38,6 +38,12 @@ pub trait FolderAccess: Send + Sync {
     fn create(&self, dir: &Path) -> Option<Vec<u8>>;
     /// The folder a bookmark names, with access started.
     fn resolve(&self, bookmark: &[u8]) -> Result<Resolved, AccessError>;
+    /// True when the process runs inside the App Sandbox: a folder outside its own container
+    /// cannot be read until the user picks it, bookmark or not. False by default (other
+    /// platforms, unsandboxed builds, tests).
+    fn sandboxed(&self) -> bool {
+        false
+    }
 }
 
 static ACCESS: OnceLock<Box<dyn FolderAccess>> = OnceLock::new();
@@ -70,15 +76,33 @@ pub enum Restored {
     Updated,
     /// The bookmark does not give the folder back: the user is asked to choose it again.
     NeedsAsk,
+    /// A folder the sandboxed app has never been given (`folders.json` came across from the
+    /// unsandboxed app with paths and no bookmarks): the user chooses it once.
+    FirstGrant,
 }
 
 /// Resolves `entry`'s bookmark and starts access to the folder. A moved folder takes its new
 /// path, a stale bookmark is replaced by a new one, one that cannot be used leaves the entry
 /// as it was and says `NeedsAsk`. An entry without a bookmark (the folder is the app's own, or
-/// the sandbox is off) is left alone.
+/// the sandbox is off) is left alone, except in the sandbox, where a folder outside the app's
+/// own home was never granted: `FirstGrant` (the list a migrated `folders.json` brings).
 pub fn restore(access: &dyn FolderAccess, entry: &mut TopFolderEntry) -> Restored {
+    restore_in(access, entry, dirs::home_dir().as_deref())
+}
+
+/// `restore` with the app's home folder given (the container, when sandboxed).
+fn restore_in(
+    access: &dyn FolderAccess,
+    entry: &mut TopFolderEntry,
+    home: Option<&Path>,
+) -> Restored {
     let Some(text) = entry.bookmark.as_deref() else {
-        return Restored::Same;
+        let own = home.is_some_and(|h| entry.path.starts_with(h));
+        return if access.sandboxed() && !own {
+            Restored::FirstGrant
+        } else {
+            Restored::Same
+        };
     };
     let Ok(data) = base64::engine::general_purpose::STANDARD.decode(text) else {
         return Restored::NeedsAsk;
@@ -180,6 +204,39 @@ mod tests {
         assert_eq!(restore(&Mock::default(), &mut e), Restored::Same);
         assert_eq!(e.path, PathBuf::from("/a/notes"));
         assert_eq!(e.bookmark, None);
+    }
+
+    /// A sandboxed app that finds a path with no bookmark, outside its container, asks once; its
+    /// own container's folders (the default library) and an unsandboxed run are left alone.
+    #[test]
+    fn migrated_entries_without_bookmarks_ask_once_in_the_sandbox() {
+        struct Boxed;
+        impl FolderAccess for Boxed {
+            fn create(&self, _: &Path) -> Option<Vec<u8>> {
+                None
+            }
+            fn resolve(&self, _: &[u8]) -> Result<Resolved, AccessError> {
+                Err(AccessError::Invalid)
+            }
+            fn sandboxed(&self) -> bool {
+                true
+            }
+        }
+        let home = Path::new("/c/Data");
+        let mut old = entry("/Users/me/Documents/Delu Notes", None);
+        assert_eq!(
+            restore_in(&Boxed, &mut old, Some(home)),
+            Restored::FirstGrant
+        );
+        assert_eq!(old.path, PathBuf::from("/Users/me/Documents/Delu Notes"));
+        let mut own = entry("/c/Data/Documents/Delu Notes", None);
+        assert_eq!(restore_in(&Boxed, &mut own, Some(home)), Restored::Same);
+        let mut plain = entry("/Users/me/Documents/Delu Notes", None);
+        assert_eq!(
+            restore_in(&Mock::default(), &mut plain, Some(home)),
+            Restored::Same,
+            "not sandboxed"
+        );
     }
 
     #[test]

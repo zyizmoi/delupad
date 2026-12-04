@@ -37,6 +37,11 @@ struct FolderList {
 pub const NEEDS_ACCESS: &str =
     "Delu Pad is not allowed to open this folder any more: choose it again";
 
+/// What the error says for a folder the sandboxed app was never given (`Restored::FirstGrant`): the
+/// list came across from before the sandbox, so each folder is chosen once.
+pub const NEEDS_FIRST_GRANT: &str =
+    "Delu Pad now runs in a macOS sandbox: choose this folder once to let it in";
+
 /// An open top-level folder: its library, or why it could not be opened (an unplugged
 /// disk, a folder renamed in the Finder, a newer format).
 pub struct TopFolder {
@@ -48,6 +53,9 @@ pub struct TopFolder {
     pub bookmark: Option<String>,
     /// Its bookmark no longer gives the folder back: it opens again when the user chooses it again.
     pub needs_access: bool,
+    /// `needs_access` because the folder was never given to the sandboxed app (it came across in
+    /// the old `folders.json`), not because a bookmark broke.
+    pub first_grant: bool,
 }
 
 impl TopFolder {
@@ -284,10 +292,15 @@ impl TopFolders {
         open: &mut impl FnMut(&TopFolderEntry) -> Result<Store>,
     ) {
         let restored = access.map(|a| folder_access::restore(a, &mut e));
-        let needs = restored == Some(Restored::NeedsAsk);
+        let first = restored == Some(Restored::FirstGrant);
+        let needs = first || restored == Some(Restored::NeedsAsk);
         self.refreshed |= restored == Some(Restored::Updated);
         let store = if needs {
-            Err(anyhow::anyhow!(NEEDS_ACCESS))
+            Err(anyhow::anyhow!(if first {
+                NEEDS_FIRST_GRANT
+            } else {
+                NEEDS_ACCESS
+            }))
         } else {
             open(&e)
         };
@@ -295,6 +308,7 @@ impl TopFolders {
         if let Some(r) = self.folders.last_mut() {
             r.bookmark = e.bookmark;
             r.needs_access = needs;
+            r.first_grant = first;
         }
     }
 
@@ -350,6 +364,7 @@ impl TopFolders {
             error,
             bookmark: None,
             needs_access: false,
+            first_grant: false,
         });
     }
 
@@ -632,6 +647,7 @@ impl TopFolders {
         r.store = Some(store);
         r.error = None;
         r.needs_access = false;
+        r.first_grant = false;
         r.bookmark = bookmark;
         let key = r.key.clone();
         let _ = self.save();
@@ -2107,6 +2123,41 @@ mod tests {
         assert!(tops.folders[0].store.is_none() && tops.folders[0].error.is_some());
         assert!(!a.join("not-here").fs_exists(), "never made anew");
         assert!(tops.list().is_empty());
+    }
+
+    /// The list a sandboxed first launch inherits (paths, no bookmarks): each folder outside the
+    /// container waits for the user, says why, and opens once chosen (`regrant`).
+    #[test]
+    fn folders_from_before_the_sandbox_ask_once_and_then_open() {
+        use crate::folder_access::{AccessError, Resolved};
+        struct Boxed;
+        impl FolderAccess for Boxed {
+            fn create(&self, _: &Path) -> Option<Vec<u8>> {
+                Some(b"granted".to_vec())
+            }
+            fn resolve(&self, _: &[u8]) -> std::result::Result<Resolved, AccessError> {
+                Err(AccessError::Invalid)
+            }
+            fn sandboxed(&self) -> bool {
+                true
+            }
+        }
+        let a = dir("pre-sandbox");
+        let entries = vec![TopFolderEntry {
+            key: "k".into(),
+            path: a.clone(),
+            bookmark: None,
+            added: 0,
+        }];
+        let mut tops = TopFolders::open_with_access(entries, true, Some(&Boxed), |_| {
+            anyhow::bail!("must not be opened before the user chooses it")
+        });
+        let f = &tops.folders[0];
+        assert!(f.needs_access && f.first_grant && f.store.is_none());
+        assert_eq!(f.error.as_deref(), Some(NEEDS_FIRST_GRANT));
+        assert_eq!(tops.regrant(&a).as_deref(), Some("k"));
+        let f = &tops.folders[0];
+        assert!(f.store.is_some() && !f.needs_access && !f.first_grant);
     }
 
     /// A bookmark that no longer resolves lists the folder as needing permission without

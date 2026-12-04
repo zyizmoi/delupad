@@ -747,22 +747,20 @@ pub struct Workspace {
     _subs: Vec<Subscription>,
 }
 
-/// A macOS notification (only logged when scripted).
-fn notify_system(title: &str, body: &str) {
+/// A system notification (only logged when scripted). It goes through GPUI's platform layer, so
+/// macOS uses `UNUserNotificationCenter` (the App Sandbox blocks the Apple events `osascript`
+/// needed; docs/architecture/SANDBOX.md), Windows its toast API, and other platforms show
+/// nothing. GPUI asks for authorization the first time one is posted, not at launch. `tag` makes
+/// a repeat of the same reminder replace the earlier banner.
+fn notify_system(cx: &App, tag: String, title: &str, body: &str) {
     if crate::devtools::scripted() || cfg!(target_family = "wasm") {
         return eprintln!("notification: {title} / {body}");
     }
-    let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-    let script = format!(
-        "display notification \"{}\" with title \"{}\"",
-        q(body),
-        q(title)
-    );
-    std::thread::spawn(move || {
-        std::process::Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .status()
+    cx.show_system_notification(SystemNotification {
+        tag: tag.into(),
+        title: title.to_owned().into(),
+        body: body.to_owned().into(),
+        actions: Vec::new(),
     });
 }
 
@@ -1393,13 +1391,24 @@ impl Workspace {
     /// Problems opening the libraries: kept in the top bar (not just a toast), the user should notice.
     fn show_warnings(&mut self, cx: &mut Context<Self>) {
         // App Sandbox: a folder whose bookmark no longer works is asked for again (Add Folder, same folder).
-        let lost = self.store.folders_needing_access();
+        let (lost, first) = self.store.folders_needing_access();
         if !lost.is_empty() {
-            let msg = crate::localized_format!(
-                "需要重新授权「{}」：请用「添加文件夹…」再选一次",
-                "Delu Pad needs permission again for “{}”: choose it again with Add Folder…",
-                lost.join("”, “")
-            );
+            let names = lost.join("”, “");
+            // The first launch of the sandboxed app: the old folder list came across, but macOS
+            // wants each folder handed over once. Nothing was moved or changed.
+            let msg = if first {
+                crate::localized_format!(
+                    "Delu Pad 现在在 macOS 沙盒中运行，需要你把「{}」再授权一次：请用「添加文件夹…」选择它。你的笔记没有被移动或改动。",
+                    "Delu Pad now runs in a macOS sandbox, so it needs you to choose “{}” once more with Add Folder… Your notes were not moved or changed.",
+                    names
+                )
+            } else {
+                crate::localized_format!(
+                    "需要重新授权「{}」：请用「添加文件夹…」再选一次",
+                    "Delu Pad needs permission again for “{}”: choose it again with Add Folder…",
+                    names
+                )
+            };
             self.show_toast_kind(ToastKind::Error, &msg, cx);
         }
         let warnings = self.store.take_warnings();
@@ -2729,6 +2738,8 @@ impl Workspace {
                 .filter(|r| r.should_notify && from < r.notify && r.notify <= to)
             {
                 notify_system(
+                    cx,
+                    format!("reminder:{}:{}", e.id, r.notify),
                     &display_title(&e.title),
                     &crate::editor::reminder::notification(r),
                 );
