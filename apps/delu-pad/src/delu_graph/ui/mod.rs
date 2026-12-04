@@ -309,10 +309,8 @@ impl Workspace {
 
     /// Back to the note that was open.
     pub(crate) fn gx_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.current.clone() {
-            Some(id) => self.open(&id, window, cx),
-            None => self.show_view(View::Default, cx),
-        }
+        // leaves through the history, to the exact place (navigation spec 9.3)
+        self.go(crate::nav_history::Dir::Back, window, cx);
     }
 
     /// The scene of the current build, made once per change.

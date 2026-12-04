@@ -214,6 +214,7 @@ impl Workspace {
         }
         self.folder_current = Some(id.to_string());
         self.view = View::Folder;
+        self.nav_here(cx);
         self.row_menu = None;
         self.create_menu = None;
         self.doc_menu = false;

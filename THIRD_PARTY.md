@@ -8,6 +8,7 @@ Bundled in `assets/fonts/delu/`, with each licence text beside them. The files a
 
 - [Newsreader](https://github.com/productiontype/Newsreader) by the Newsreader Project Authors, from google/fonts `ofl/newsreader`.
 - [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) by the Bricolage Grotesque Project Authors, from google/fonts `ofl/bricolagegrotesque`.
+- [Inter](https://github.com/rsms/inter) by the Inter Project Authors: `DeluSymbols.ttf` is a 3 KB subset (⌘ ⌥ ⌃ ⇧ ↩ ⎋ ⌫ ⌦ ⇥ and the arrows) of Inter Regular, for the key hints; the web build has no system fonts to supply them.
 - [Geist Mono](https://github.com/vercel/geist-font) by the Geist Project Authors (Vercel).
 
 ## Rust dependencies
