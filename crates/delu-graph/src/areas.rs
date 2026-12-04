@@ -418,7 +418,13 @@ mod folder_tests {
             folder_candidates(k(&["A/a.md", "A/b.md", "B/c.md", "B/d.md", "C/e.md"]), 0.4),
             ["A", "B"]
         );
-        assert!(folder_candidates(k(&["A/a.md", "B/b.md", "C/c.md"]), 0.6).is_empty());
-        assert!(folder_candidates(k(&["a.md", "b.md"]), 0.6).is_empty());
+        assert_eq!(
+            folder_candidates(k(&["A/a.md", "B/b.md", "C/c.md"]), 0.6),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            folder_candidates(k(&["a.md", "b.md"]), 0.6),
+            Vec::<String>::new()
+        );
     }
 }
