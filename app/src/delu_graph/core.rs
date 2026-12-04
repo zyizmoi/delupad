@@ -732,6 +732,33 @@ impl GraphCore {
     }
 
     /// The splice Undo would reverse, if the last action was a Confirm: which relation, for the toast.
+    /// Dev builds only (feature dev-seed): the second reader's proposals of design/mockup-ideas.html, made the
+    /// way `check_relation` makes them from a reply, so the Graph has Proposed rows to show. Returns how many.
+    #[cfg(feature = "dev-seed")]
+    pub(crate) fn dev_seed(&mut self, now: i64) -> usize {
+        // (relation, from, a, b, quote a, quote b, reason)
+        const ESSAY: &str = "Essays/Stop making cities build parking.md";
+        let seeds: [(&str, &str, &str, &str, &str, &str, &str); 3] = [
+            ("supports", "a", ESSAY, "Life admin/Minimum lot sizes are the same trick.md", "A parking mandate is a tax nobody voted for, paid mostly by people who never use what it buys.", "Minimum lot sizes are the same trick, a rule that makes housing cost more.", "Both call a rule a hidden tax. Is this essay the evidence that note leans on?"),
+            ("pulls_against", "a", "Essays/Kerb pricing, a sketch.md", "Life admin/Permit lottery, how it works.md", "Price the kerb properly and the permit schemes can go.", "The permit is the only thing keeping our street usable for residents.", "One note scraps permits, the other defends them. Which do you mean?"),
+            ("same_question", "a", ESSAY, "Life admin/Newsletter ideas, winter.md", "Who pays for the kerb?", "Who actually pays for street parking?", "Both ask who bears the cost of the kerb. Is it one question?"),
+        ];
+        let mut made = 0;
+        for (rel, from, a, b, qa, qb, reason) in seeds {
+            let (Ok(ka), Ok(kb)) = (NoteKey::new(a), NoteKey::new(b)) else { continue };
+            let texts = self.texts(&[&ka, &kb]);
+            let raw = delu_graph::RawRelation { relation: rel.into(), from: Some(from.into()), quote_a: qa.into(), quote_b: qb.into(), reason: reason.into(), confidence: "high".into() };
+            let id = self.new_id();
+            let Some(engine) = self.engine() else { return made };
+            if let delu_graph::CheckOutcome::Proposed(ev) = delu_graph::check_relation(engine, &texts, &ka, &kb, &raw, "mock", &id, now) {
+                if self.record(*ev).is_ok() {
+                    made += 1;
+                }
+            }
+        }
+        made
+    }
+
     pub(crate) fn last_confirmed(&self) -> Option<EdgeId> {
         self.undo.as_ref().map(|u| u.event.edge().clone())
     }

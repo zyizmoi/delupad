@@ -129,6 +129,8 @@ fn key_button(k: ToolKey, dim: bool, press: &Rc<dyn Fn(ToolKey, &mut Window, &mu
     b = match k {
         ToolKey::Bold => b.child("B"),
         ToolKey::Italic => b.font_family(crate::theme::PROSE_FONT).italic().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(19.)).child("I"),
+        // the phone's "Aa" (the tablet names the block type instead)
+        ToolKey::TurnInto if super::metrics::current() == super::Layout::Compact => b.child("Aa"),
         ToolKey::WikiLink => b.font_family(crate::theme::MONO_FONT).font_weight(gpui::FontWeight::MEDIUM).text_size(px(14.)).child("[["),
         ToolKey::Highlight => b.child(div().size(px(28.)).rounded(px(8.)).bg(delu::color(Token::Hl)).flex().items_center().justify_center().child(crate::design::icon("marker", 18., delu::color(Token::HlInk)))),
         other => match icon_of(other) {
@@ -147,6 +149,12 @@ pub(crate) fn toolbar(mode: ToolbarMode, dim: &[ToolKey], press: Rc<dyn Fn(ToolK
         Slot::Sep => div().flex_none().w(px(1.)).h(px(22.)).mx(px(4.)).bg(delu::color(Token::Rule2)).into_any_element(),
     });
     let fixed_keys = fixed(mode).into_iter().map(|k| match k {
+        // phone: the glasses alone, as the dock's peek has them
+        ToolKey::CheckMe if super::metrics::current() == super::Layout::Compact => {
+            let p = press.clone();
+            div().id("tb-check").flex_none().w(px(44.)).h(px(HEIGHT)).flex().items_center().justify_center().cursor_pointer()
+                .on_click(move |_, window, cx| p(ToolKey::CheckMe, window, cx)).child(crate::design::icon("glasses", 20., delu::color(Token::Ink))).into_any_element()
+        }
         ToolKey::CheckMe => {
             let p = press.clone();
             div().id("tb-check").flex_none().h(px(36.)).mx(px(6.)).px(px(14.)).rounded_full().flex().items_center()

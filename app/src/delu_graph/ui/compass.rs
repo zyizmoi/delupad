@@ -4,7 +4,7 @@
 use delu_graph::{Compass, EdgeType, Hop, compass_layout};
 use gpui::*;
 
-use super::paint::{self, plum};
+use super::paint;
 use super::scene::{DrawEdge, DrawNode, EdgeStyle, Frame, NodeStyle, Tile, short};
 use crate::delu_theme::Token;
 
@@ -96,18 +96,33 @@ fn style_of(ty: EdgeType, proposed: bool) -> (EdgeStyle, Option<Tile>, bool) {
     (style, tile, !matches!(ty, EdgeType::SimilarTo | EdgeType::SameQuestion | EdgeType::PullsAgainst | EdgeType::Cites))
 }
 
-/// Splits a title into at most two lines at a space near the middle.
+/// Splits a title into at most two lines of about `at` characters; what does not fit ends in "...".
 fn wrap(title: &str, at: usize) -> Vec<String> {
     let t = short(title);
+    let cut = |s: &str, n: usize| -> String {
+        if s.chars().count() <= n { s.to_owned() } else { format!("{}...", s.chars().take(n.saturating_sub(3)).collect::<String>().trim_end()) }
+    };
     if t.chars().count() <= at {
         return vec![t];
     }
-    let mid = t.chars().count() / 2;
-    let split = t.char_indices().filter(|(_, ch)| *ch == ' ').min_by_key(|(i, _)| i.abs_diff(mid));
-    match split {
-        Some((i, _)) => vec![t[..i].to_owned(), t[i + 1..].to_owned()],
-        None => vec![t],
+    let mut first = String::new();
+    let mut rest: Vec<&str> = Vec::new();
+    for (i, w) in t.split(' ').enumerate() {
+        let joined = if first.is_empty() { w.to_owned() } else { format!("{first} {w}") };
+        if rest.is_empty() && (first.is_empty() || joined.chars().count() <= at) && i < 64 {
+            first = joined;
+        } else {
+            rest.push(w);
+        }
     }
+    let first = cut(&first, at);
+    if rest.is_empty() { vec![first] } else { vec![first, cut(&rest.join(" "), at)] }
+}
+
+/// A title cut to `n` characters with "..." when longer.
+fn cut_to(s: &str, n: usize) -> String {
+    let t = short(s);
+    if t.chars().count() <= n { t } else { format!("{}...", t.chars().take(n.saturating_sub(3)).collect::<String>().trim_end()) }
 }
 
 /// The canvas of the compass, w by h. axis: the four faint labels.
@@ -140,34 +155,39 @@ pub(crate) fn element(nodes: Vec<CNode>, w: f32, h: f32, axis: bool, phone: bool
                     paint::text(window, cx, o, p, &t, 11., 500., true, crate::delu_theme::color(Token::Ink3), true, false);
                     continue;
                 }
-                let lines = wrap(&t, 14);
+                let south = matches!(side, Compass::South);
+                let lines = if south { vec![cut_to(&t, if phone { 30 } else { 24 })] } else { wrap(&t, 13) };
                 let lh = 13.5;
                 let y0 = match side {
-                    Compass::South => p[1] + 14.,
-                    Compass::North => p[1],
-                    _ => p[1] - (lines.len() as f32 - 1.) * lh / 2.,
+                    Compass::South => p[1] + 12.,
+                    _ => p[1] - lines.len() as f32 * lh / 2.,
                 };
                 for (i, l) in lines.iter().enumerate() {
                     let y = y0 + i as f32 * lh;
                     let wd = f32::from(paint::shape(l, 12., 500., false, ink2, window).width);
-                    let (x, centre) = match side {
-                        Compass::West => (p[0] - 11. - wd, false),
-                        Compass::East | Compass::North => (p[0] + 11., false),
-                        _ => (p[0], true),
+                    let x = match side {
+                        Compass::West => p[0] - 12. - wd,
+                        Compass::East | Compass::North => p[0] + 12.,
+                        _ => p[0] - wd / 2.,
                     };
-                    let y = if phone && matches!(side, Compass::West | Compass::East) { p[1] + 16. + i as f32 * lh } else { y };
-                    let x = if phone && matches!(side, Compass::West | Compass::East) { p[0] - wd / 2. } else { x };
-                    let centre = centre && !phone;
-                    paint::text(window, cx, o, [x, y], l, 12., 500., false, ink2, centre, true);
+                    paint::text(window, cx, o, [x, y], l, 12., 500., false, ink2, false, true);
                 }
             }
             if axis {
+                // the four faint axis words; the two on the sides stand upright, one letter above the next
                 let ink4 = crate::delu_theme::color(Token::Ink4);
-                let (hw, hh) = (cxp - 6., cyp - 8.);
-                for (s, p) in [("agrees", [-hw + 26., -hh + 4.]), ("pulls against", [hw - 34., -hh + 4.]), ("asks", [0., -hh + 4.]), ("context", [0., hh + 4.])] {
-                    let _ = (s, p);
-                }
-                let _ = (ink4, plum());
+                let (hw, top, bottom) = (cxp - 8., -cyp + 14., h - cyp - 12.);
+                let stack = |window: &mut Window, cx: &mut App, word: &str, x: f32, mid: f32| {
+                    let n = word.chars().count() as f32;
+                    for (i, ch) in word.chars().enumerate() {
+                        let y = mid - n * 5.5 + i as f32 * 11.;
+                        paint::text(window, cx, o, [x, y], &ch.to_string(), 9., 500., true, ink4, true, false);
+                    }
+                };
+                paint::text(window, cx, o, [0., top], "asks", 10., 500., true, ink4, true, false);
+                paint::text(window, cx, o, [0., bottom], "context", 10., 500., true, ink4, true, false);
+                stack(window, cx, "agrees", -hw, 0.);
+                stack(window, cx, "pulls against", hw, 0.);
             }
         },
     )

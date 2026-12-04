@@ -2394,6 +2394,7 @@ impl Workspace {
                 self.sidebar_auto_hidden = false;
             }
         }
+        if layout != crate::delu_mobile::Layout::Wide && crate::delu_mobile::metrics::first_touch_frame() { self.sidebar_open = false; }
         self.sidebar_was_open = self.sidebar_open;
         self.sync_focus(window, cx);
         let touch = layout != crate::delu_mobile::Layout::Wide;
@@ -2455,7 +2456,7 @@ impl Workspace {
                                 .children(self.editor.clone())
                                 .children(self.editor.is_none().then(|| self.opening_placeholder(cx)).flatten())
                                 .children(self.render_margin(window, layout))
-                                .children(self.reader_focus_footer(cx)),
+                                .children((!compact).then(|| self.reader_focus_footer(cx)).flatten()),
                         )
                         .children(self.gx_panel(cx))
                         .children(self.render_shortcuts(cx)),
@@ -2589,6 +2590,10 @@ impl Workspace {
                 }
                 // the keys on the sidebar: its tree's cursor (`tree_keys`)
                 if w.view != View::Settings && w.focus.is_focused(window) && w.tree_key(&ev.keystroke, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                if w.view == View::Graph && !ev.keystroke.modifiers.platform && !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.alt && ev.keystroke.key != "escape" && w.gx_key(&ev.keystroke.key, window, cx) {
                     cx.stop_propagation();
                     return;
                 }
