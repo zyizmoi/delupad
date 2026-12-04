@@ -35,7 +35,8 @@ const NARROW: f32 = 9.;
 const LINES: usize = 3;
 const LIFE: f32 = 4.;
 const LIFE_ACTION: f32 = 6.;
-const FADE: f32 = 0.3;
+/// A toast leaves in about 75 % of `--dur-short` (design-notes section 6), on `--ease-in`.
+const FADE: f32 = 0.12;
 /// Below the window's top edge.
 const TOP: f32 = 32.;
 
@@ -127,7 +128,7 @@ struct Clock { life: f32, ran: Duration, since: Option<Instant>, closing: bool }
 impl Clock {
     fn elapsed(&self) -> f32 { (self.ran + self.since.map_or(Duration::ZERO, |t| t.elapsed())).as_secs_f32() }
     fn over(&self) -> bool { self.elapsed() >= self.life }
-    fn opacity(&self) -> f32 { ((self.life - self.elapsed()) / FADE).clamp(0., 1.) }
+    fn opacity(&self) -> f32 { 1. - super::motion::ease_in(1. - ((self.life - self.elapsed()) / FADE).clamp(0., 1.)) }
     fn fading(&self) -> bool { self.since.is_some() && self.elapsed() > self.life - FADE }
     /// How long until the fade starts; None while stopped.
     fn until_fade(&self) -> Option<Duration> { self.since.map(|_| Duration::from_secs_f32((self.life - FADE - self.elapsed()).max(0.))) }

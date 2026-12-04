@@ -1,5 +1,7 @@
 # Delu Pad: working rules
 
+Read [CONSTITUTION.md](CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
+
 Read `docs/BRIEF.md` first. It is the spec. `design/design-notes.md` holds the visual tokens.
 
 ## Rules

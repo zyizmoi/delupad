@@ -79,8 +79,7 @@ pub(crate) fn touch_selection() -> bool {
 
 /// `--sel`: light `oklch(86% 0.022 85)`, dark `oklch(35% 0.018 80)` (design-notes 11.7).
 pub(crate) fn selection_fill() -> gpui::Hsla {
-    use crate::delu_theme::Oklch;
-    if crate::theme::dark() { Oklch::pct(35., 0.018, 80.).to_hsla() } else { Oklch::pct(86., 0.022, 85.).to_hsla() }
+    crate::delu_theme::color(crate::delu_theme::Token::Sel)
 }
 
 /// Registers the global and the keystroke observer. Call once at start-up.

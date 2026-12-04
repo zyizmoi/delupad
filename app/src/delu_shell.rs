@@ -352,7 +352,7 @@ impl Workspace {
     }
 
     /// The top bar of the mockup: crumb on the left; the reader's state, cadence, Check me and "more" on the right.
-    pub(crate) fn delu_top_bar(&self, pane_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn delu_top_bar(&self, _pane_w: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.editor.as_ref().map(|e| crate::settings::display_title(&e.read(cx).core.doc.title.text)).unwrap_or_default();
         let folder = self.current.as_deref().and_then(|id| self.ancestors(id).into_iter().find(|e| crate::shared_store::top_of_row(&e.id).is_none()).map(|e| crate::settings::display_title(&e.title)))
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone())).unwrap_or_default();
@@ -360,7 +360,7 @@ impl Workspace {
         let ghost = |id: &'static str| div().id(id).h(px(28.)).px(px(10.)).flex().items_center().gap(px(6.)).rounded(px(6.)).cursor_default()
             .text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(ink2).whitespace_nowrap().hover(|s| s.bg(c(Token::Paper3)));
         let reader = self.reader.path.is_some() && self.reader.bridge.is_some();
-        let wide = pane_w >= crate::delu_reader::state::WIDE;
+        let wide = crate::delu_reader::state::margin_mode(crate::delu_mobile::env(cx).layout, self.sidebar_open, false) == crate::delu_reader::state::MarginMode::Beside;
         let reading = self.reader.status == crate::delu_reader::state::Status::Reading;
         let status = self.reader.status_text();
         let mode = self.shell_mode_label();

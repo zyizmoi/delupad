@@ -10,7 +10,7 @@ use gpui::*;
 
 use super::bridge::Action;
 use super::kinds;
-use super::layout::{Want, stack_around};
+use super::layout::{Want, stack};
 use super::state::{COLUMN_GAP, Card, MARGIN_W, ago};
 use crate::app::Workspace;
 use crate::delu_theme::{self as delu, Token};
@@ -60,7 +60,7 @@ impl Render for MarginView {
         let undo: Vec<String> = r.undo.iter().map(|(i, _)| i.clone()).collect();
         let (fewer, focus, field, heights) = (r.fewer, r.focus.clone(), r.reply_field.clone(), r.heights.clone());
         let (detached, detached_open, editing, note_field) = (r.detached.clone(), r.detached_open, r.editing.clone(), r.note_field.clone());
-        let composed = r.reserve.get() > 0.;
+        let composed = r.beside.get();
         let hls = r.highlights.clone();
         let now = super::clock::now_ms() as i64;
         let ed = self.editor.read(cx);
@@ -83,8 +83,7 @@ impl Render for MarginView {
         }).collect();
         let used: Vec<(String, f32)> = placed.iter().map(|(c, ..)| (c.id.clone(), lines.get(&c.id).map_or(0., |l| l.0))).collect();
         let wants: Vec<Want> = placed.iter().map(|(c, top, _)| Want { top: *top, height: heights.borrow().get(&c.id).copied().unwrap_or(GUESS) }).collect();
-        let keep = placed.iter().position(|(_, _, open)| *open);
-        let tops = stack_around(&wants, GAP, keep);
+        let tops = stack(&wants, GAP);
         let entity = cx.entity();
         // the card column: just right of the text column, or at the panel's left edge
         let quiet = ws.read(cx).reader.quiet;
@@ -297,7 +296,7 @@ fn card(c: &Card, open: bool, lit: bool, replying: bool, field: Entity<crate::in
         })))
         .child(Button::outline("note-pin").sized(ButtonSize::Xs).h(px(26.)).icon("pin-tack").selected(pinned).on_click(act(Action::Pin, p))));
     base.py(px(12.)).pl(px(12.)).pr(px(14.)).w(px(MARGIN_W + OVER_L + OVER_R)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
-        .shadow(vec![BoxShadow { color: Hsla { h: 0.1, s: 0.15, l: 0.1, a: 0.07 }, offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false }]).child(col)
+        .shadow(crate::design::shadow::note()).child(col)
 }
 
 /// A note of the author's (mockup `.mn.k-you`): a pear swatch, "You", what it is on, then the words in
@@ -339,7 +338,7 @@ fn own_card(c: &Card, open: bool, editing: bool, on_highlight: bool, field: Enti
         }));
     if open {
         base.py(px(12.)).pl(px(14.)).pr(px(10.)).w(px(MARGIN_W)).rounded(px(10.)).bg(ink(Token::Raised)).border_1().border_color(ink(Token::Rule2))
-            .shadow(crate::design::shadow::frame()).child(col)
+            .shadow(crate::design::shadow::note()).child(col)
     } else {
         base.w(px(MARGIN_W)).child(col)
     }

@@ -1,5 +1,7 @@
 # Delu Pad: product and build brief
 
+Read [CONSTITUTION.md](../CONSTITUTION.md) first: memory footprint, power consumption, token efficiency and latency are core values, and every change must respect them.
+
 *Written 4 Dec 2026. Working name. Owner: Claude (planning and spec). Updated 4 Dec 2026 with the owner's decisions on the idea graph: storage, the frontmatter write on Confirm, and the reader's reason line (§2 rule 3, §3.2, §4.5, §5.7, §8, §10).*
 
 Delu Pad is a fast native app for notes and long-form writing. It has Notion-style blocks, stores everything as plain Markdown files the way Obsidian does, and adds a **second reader**: an AI that reads your draft and writes in the margin. It points out counterpoints, fallacies, hidden assumptions and contradictions with your earlier notes. It never writes your text.
@@ -235,7 +237,7 @@ CommonMark/GFM with a YAML frontmatter header, limited to what Obsidian also rea
 | Heading, list, quote, code, table, image | Standard Markdown | ✓ |
 | To-do | `- [ ] task` | ✓ |
 | Callout | `> [!note] Title` | ✓ |
-| Toggle | `> [!toggle]- Title` (folded callout) | ✓ (as a callout) |
+| Toggle | `> [!note]- Title` (folded callout) | ✓ (as a callout) |
 | Columns | `> [!columns]` containing `> > [!column]` | as nested callouts |
 | Link, embed | `[[note#heading\|alias]]`, `![[note#^id]]` | ✓ |
 
