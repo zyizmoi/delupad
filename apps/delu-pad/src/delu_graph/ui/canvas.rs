@@ -406,7 +406,7 @@ impl Render for GraphCanvas {
             .on_scroll(cx.listener(|t, ev: &ScrollEvent, _, cx| {
                 let dy = match ev.delta {
                     ScrollDelta::Pixels(p) => f32::from(p.y),
-                    ScrollDelta::Lines(l) => l.y * 16.,
+                    ScrollDelta::Lines(l) => l.y * Camera::WHEEL_NOTCH,
                 };
                 let at = t.local(ev.position);
                 let fine = ev.modifiers.control || ev.modifiers.platform;

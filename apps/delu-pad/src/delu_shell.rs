@@ -1053,6 +1053,7 @@ impl Workspace {
                 .items_center()
                 .gap(px(6.))
                 .rounded(px(6.))
+                .flex_none()
                 .cursor_default()
                 .text_size(px(
                     if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Wide {
@@ -1139,12 +1140,32 @@ impl Workspace {
             }
             s
         });
+        // the mic drops its word when the title would get less than its minimum (Speak: about 60 px)
+        let mic_label = touch
+            || pane_w
+                - left
+                - (14. + 28.)
+                - 112.
+                - 171.
+                - 88.
+                - COUNTER_W
+                - 40.
+                - BAR_GAP
+                - TITLE_MIN
+                >= 0.;
         let right_never = if touch { 10. + 44. } else { 14. + 28. }
             + if reader {
                 // Check me (key cap on the desktop), the cadence, the mic, the counter, their gaps
                 (if touch { 99. } else { 112. })
                     + (if touch { 203. } else { 171. })
-                    + (if touch { 44. } else { 28. })
+                    // the mic with its label ("Speak": 10 + 16 + 6 + 40 + 10 + borders)
+                    + (if touch {
+                        98.
+                    } else if mic_label {
+                        88.
+                    } else {
+                        28.
+                    })
                     + COUNTER_W
                     + 4. * if touch { 6. } else { 10. }
             } else {
@@ -1174,6 +1195,45 @@ impl Workspace {
             .then(|| self.reader.live().count())
             .filter(|n| *n > 0);
         let arrows = (!self.focus_mode.on()).then(|| self.nav_arrows(touch, cx));
+        let chip_el = gx_chip.filter(|_| plan.chip).map(|(n, t, p)| {
+            let on = self.gx.panel;
+            // a new note says so too: the chip is how the Connections are reached (spec 5)
+            let mut parts = vec![if n + p == 0 {
+                "Connections".to_string()
+            } else {
+                format!("{n} connections")
+            }];
+            if t > 0 {
+                parts.push(format!("{t} tension"));
+            }
+            if p > 0 {
+                parts.push(format!("{p} proposed"));
+            }
+            div()
+                .id("tb-conn")
+                .no_drag()
+                .h(px(bh))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(if on { c(Token::Rule3) } else { c(Token::Rule2) })
+                .bg(if on {
+                    c(Token::Paper3)
+                } else {
+                    c(Token::Raised)
+                })
+                .text_size(px(12.5))
+                .font_weight(FontWeight(600.))
+                .text_color(ink2)
+                .flex_none()
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .child(parts.join(" \u{b7} "))
+                .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+        });
         div()
             .id("top-bar")
             .h(px(if touch { 56. } else { crate::app::HEADER_H }))
@@ -1266,6 +1326,7 @@ impl Workspace {
                 d.child(
                     div()
                         .id("reader-status")
+                        .flex_none()
                         .flex()
                         .items_center()
                         .gap(px(8.))
@@ -1302,6 +1363,8 @@ impl Workspace {
                                 .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
                         }),
                 )
+                // the design's order: status, connections, cadence, Check me, more
+                .children(chip_el)
                 .child(
                     ghost("reader-mode")
                         .no_drag()
@@ -1318,11 +1381,13 @@ impl Workspace {
                             cx.notify();
                         })),
                 )
-                .child(self.voice_mic_button(touch, cx))
+                .child(self.voice_mic_button_in(touch, mic_label, cx))
                 .child(
                     div()
                         .id("reader-check")
                         .no_drag()
+                        .flex_none()
+                        .whitespace_nowrap()
                         .relative()
                         .top(px(check_dy))
                         .h(px(bh))
@@ -1353,44 +1418,6 @@ impl Workspace {
                         ),
                 )
             })
-            .children(gx_chip.filter(|_| plan.chip).map(|(n, t, p)| {
-                let on = self.gx.panel;
-                // a new note says so too: the chip is how the Connections are reached (spec 5)
-                let mut parts = vec![if n + p == 0 {
-                    "Connections".to_string()
-                } else {
-                    format!("{n} connections")
-                }];
-                if t > 0 {
-                    parts.push(format!("{t} tension"));
-                }
-                if p > 0 {
-                    parts.push(format!("{p} proposed"));
-                }
-                div()
-                    .id("tb-conn")
-                    .no_drag()
-                    .h(px(bh))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(if on { c(Token::Rule3) } else { c(Token::Rule2) })
-                    .bg(if on {
-                        c(Token::Paper3)
-                    } else {
-                        c(Token::Raised)
-                    })
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight(600.))
-                    .text_color(ink2)
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .child(parts.join(" \u{b7} "))
-                    .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
-            }))
             .when(self.current.is_some(), |d| {
                 d.child(
                     crate::ui::header_icon("doc-more", "dots")

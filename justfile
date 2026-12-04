@@ -1,6 +1,6 @@
 # Delu Pad dev commands: 'just' or 'just --list' shows them all.
 # Each recipe runs one script in scripts/ (or the one command it needs). NAME=VALUE arguments after
-# the recipe become environment variables for that script: 'just web PORT=8792', 'just dev LIB=~/scratch'.
+# the recipe become environment variables for that script: 'just web PORT=8840', 'just dev LIB=~/scratch'.
 
 set positional-arguments
 
@@ -25,6 +25,10 @@ dev *args:
 mac *args:
     env "$@" scripts/mac-dev.sh
 
+# Debug run of the mac app on the show-off library, copied into target/demo-home (scripts/mac-demo.sh; RESET=1 copies it again, WATCH=1 rebuilds on change).
+dev-demo *args:
+    env "$@" scripts/mac-demo.sh
+
 # Release build bundled as target/delu-mac/Delu Pad.app, then opened (scripts/mac-app.sh; OPEN=0 to skip).
 app *args:
     env OPEN=1 "$@" scripts/mac-app.sh
@@ -32,6 +36,10 @@ app *args:
 # Web dev build on 127.0.0.1:8791, rebuilt on change, with the open page reloading (scripts/web-dev.sh).
 web *args:
     env WATCH=1 "$@" scripts/web-dev.sh
+
+# The show-off library as the default library of the quick web build, on 127.0.0.1:8792 (scripts/web-demo.sh; PORT, SKIP_BUILD=1 only serves, /reset starts it again).
+web-demo *args:
+    env "$@" scripts/web-demo.sh
 
 # Release web build into target/web-release (scripts/web-build.sh).
 web-release:

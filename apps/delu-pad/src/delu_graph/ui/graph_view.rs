@@ -1700,6 +1700,15 @@ impl Workspace {
         self.set_pref(|p| p.graph.onboarded = true, cx);
     }
 
+    /// The person found their way about (picked a note, or left the Graph): the card has done its
+    /// job, and does not come back on the next load.
+    pub(crate) fn gx_onboarding_done(&mut self, cx: &mut Context<Self>) {
+        let shown = self.gx.scene.as_ref().is_some_and(|s| s.nodes.len() >= 12);
+        if shown && !self.gx.onboarding_dismissed && !crate::settings::prefs().graph.onboarded {
+            self.gx_dismiss_onboarding(cx);
+        }
+    }
+
     /// 0 or 1 note (spec 6.5).
     fn gx_empty(&self, notes: usize, cx: &mut Context<Self>) -> AnyElement {
         use crate::delu_graph::model::Phase;

@@ -112,14 +112,49 @@ fn palette_draws(cx: &mut TestAppContext) {
 
 /// A window with one real note open (a temporary library, never a user's), the caret in it.
 fn open_with_note(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_library(cx, &["Parking"])
+}
+
+/// The same with two notes.
+fn open_with_two_notes(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_library(cx, &["Parking", "Newsletter"])
+}
+
+fn open_library<'a>(
+    cx: &'a mut TestAppContext,
+    names: &[&str],
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let files: Vec<(String, String)> = names
+        .iter()
+        .map(|n| {
+            (
+                (*n).to_owned(),
+                format!("# {n}\n\nCities copy the same parking quota.\n"),
+            )
+        })
+        .collect();
+    open_files(cx, &files)
+}
+
+/// [`open_with_note`] over a note of the given Markdown, named Parking.
+fn open_with_text<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_files(cx, &[("Parking".to_owned(), text.to_owned())])
+}
+
+/// A window over a temporary library of these notes (name, Markdown), the first one open.
+fn open_files<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(String, String)],
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
-    std::fs::write(
-        dir.join("Parking.md"),
-        "# Parking\n\nCities copy the same parking quota.\n",
-    )
-    .expect("note");
+    for (name, text) in files {
+        std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
+    }
     cx.update(|cx| {
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
@@ -210,6 +245,111 @@ fn voice_card_keys_beat_the_editor(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     ws.read_with(cx, |w, _| {
         assert_eq!(w.voice.surface, crate::voice::Surface::Closed)
+    });
+}
+
+/// ⌘K opens the palette whatever has (or lacks) the focus: a stale focus (the toast's Undo button, gone
+/// once clicked) or none at all (a fresh load) leaves the window root as the dispatch path, and the
+/// workspace's own listeners are not on it.
+#[gpui::test]
+fn palette_key_works_with_no_focus_or_a_stale_one(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    // 1. nothing focused
+    cx.update(|window, cx| window.blur(cx));
+    cx.simulate_keystrokes("cmd-k");
+    ws.read_with(cx, |w, _| assert!(w.search_open, "no focus"));
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    // 2. a focus handle nothing draws
+    let stale = cx.update(|window, cx| {
+        let h = cx.focus_handle();
+        window.focus(&h, cx);
+        h
+    });
+    cx.simulate_keystrokes("cmd-k");
+    ws.read_with(cx, |w, _| assert!(w.search_open, "stale focus"));
+    drop(stale);
+}
+
+/// Esc stops a running Check me while the caret is in the note, before the editor spends it.
+#[gpui::test]
+fn escape_stops_a_running_check_me_with_the_caret_in_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let (tx, mut rx) = futures::channel::oneshot::channel::<()>();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.reader.cancel = Some(tx);
+            if let Some(ed) = w.editor.clone() {
+                window.focus(&ed.read(cx).focus.clone(), cx);
+            }
+        })
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(
+        matches!(rx.try_recv(), Ok(Some(()))),
+        "the run was told to stop"
+    );
+    ws.read_with(cx, |w, _| assert!(w.reader.cancel.is_none()));
+}
+
+/// Back from a note opened off the Graph returns to it as it was left: the note in focus, the camera.
+#[gpui::test]
+fn graph_comes_back_with_its_focus_and_camera(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scene::Camera;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let (id, rel) = ws.read_with(cx, |w, _| {
+        let e = w.entries.iter().next().expect("a note");
+        (e.id.clone(), e.meta.rel.clone())
+    });
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.selected = Some(rel.clone());
+        w.gx.touched.set(true);
+        w.gx.cam.set(Some(Camera {
+            x: 10.,
+            y: 20.,
+            zoom: 0.65,
+        }));
+        cx.notify();
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update_in(cx, |w, window, cx| {
+        w.go(crate::nav_history::Dir::Back, window, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Graph);
+        assert_eq!(w.gx.selected.as_deref(), Some(rel.as_str()), "the focus");
+        let c = w.gx.cam.get().expect("a camera");
+        assert!((c.zoom - 0.65).abs() < 1e-3, "zoom {}", c.zoom);
+    });
+}
+
+/// Enter in the Graph opens the note in focus, not the sidebar's cursor row.
+#[gpui::test]
+fn enter_in_the_graph_opens_the_focused_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1360., 900.));
+    let (first, second) = ws.read_with(cx, |w, _| {
+        let mut it = w.entries.iter().map(|e| (e.id.clone(), e.meta.rel.clone()));
+        (it.next().expect("one"), it.next().expect("two"))
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&first.0, window, cx));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.gx.selected = Some(second.1.clone());
+            window.focus(&w.focus.clone(), cx);
+        })
+    });
+    cx.simulate_keystrokes("enter");
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.current.as_deref(), Some(second.0.as_str()))
     });
 }
 
@@ -547,4 +687,184 @@ mod region_counts {
         }
         assert_eq!(count(&d.renders, "Editor"), 0, "{d:?}");
     }
+
+/// The editor's text as Markdown, as the reader's mirror gets it.
+fn note_markdown(w: &Workspace, cx: &gpui::App) -> String {
+    w.reader_note(cx).expect("a note is open").1
+}
+
+/// Puts the caret (or the selection) of the open editor on `words` of the body block that holds
+/// them, by the editor's own block ids.
+fn select_words(ws: &Entity<Workspace>, cx: &mut VisualTestContext, words: &str) {
+    use delu_doc::editor::core::{Pos, Selection};
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, cx| {
+            let mut at = None;
+            e.core.doc.for_each_block(|b| {
+                if let Some(i) = b.text.text.find(words) {
+                    at = Some((b.id, i));
+                }
+            });
+            let (id, i) = at.expect("the words are in a block");
+            e.core.sel = Selection {
+                anchor: Pos::new(id, i),
+                head: Pos::new(id, i + words.len()),
+            };
+            cx.notify();
+        });
+    });
+}
+
+/// Backspace at the start of the first paragraph merges it into the title (with that setting
+/// on); Undo brings the text back, and the highlight and the margin note on it with it: the
+/// annotations of a byte-identical text sit where they sat, however the edit got there.
+#[gpui::test]
+fn undo_after_merging_a_paragraph_into_the_title_brings_the_marks_back(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    let mut prefs = crate::settings::prefs();
+    prefs.backspace_to_title = true;
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1360., 900.));
+    // a highlight on some words and a margin note of the author's on others
+    select_words(
+        &ws,
+        cx,
+        "everyone pays for parking whether or not they drive",
+    );
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    select_words(&ws, cx, "folklore, copied from one city");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_margin_note(window, cx)));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("mine", cx));
+        w.reader_note_submit(cx);
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+    }
+    cx.run_until_parked();
+    let (before, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
+    let shape_before = shape;
+    assert_eq!(shape.0, 1, "a highlight");
+    assert_eq!(shape.2, 0, "none detached");
+    assert!(
+        shape.1 >= 3,
+        "a note and a Delu card on each paragraph: {shape:?}"
+    );
+    let quotes_before = quotes_of(&ws, cx);
+
+    // the caret at the start of the first paragraph, and the real Backspace
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut first = None;
+            e.core.doc.for_each_block(|b| {
+                first = first.or(Some(b.id));
+            });
+            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
+        });
+    });
+    cx.update(|window, cx| {
+        let f = ws
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .focus
+            .clone();
+        window.focus(&f, cx);
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
+    let merged = ws.read_with(cx, note_markdown);
+    assert_ne!(
+        merged, before,
+        "Backspace merged the paragraph into the title"
+    );
+
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert!(
+        ws.read_with(cx, |w, _| shape_of(w).2) >= 3,
+        "the marks on the merged paragraph wait in the detached list"
+    );
+    // the save ran between the two edits: the file is named after the title, so it was renamed
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let (after, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
+    assert_eq!(after, before, "Undo brings the text back byte for byte");
+    assert_eq!(
+        shape, shape_before,
+        "and the highlight and the note with it"
+    );
+
+    // Redo and Undo again: the round trip holds
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let (after, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
+    assert_eq!(after, before);
+    assert_eq!(shape, shape_before, "after Redo and Undo again");
+    assert_eq!(
+        quotes_of(&ws, cx),
+        quotes_before,
+        "every note on the words it was on"
+    );
+}
+
+/// What each annotation of the open note quotes, in a fixed order.
+fn quotes_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    ws.read_with(cx, |w, _| {
+        let path = w.reader.path.clone().expect("a note is open");
+        let mut q: Vec<_> = w
+            .reader
+            .bridge
+            .as_ref()
+            .expect("bridge")
+            .annotations(&path)
+            .into_iter()
+            .map(|a| (a.id.to_string(), a.anchor.exact))
+            .collect();
+        q.sort();
+        q
+    })
+}
+
+/// (highlights drawn, cards in the margin, detached) of the open note.
+fn shape_of(w: &Workspace) -> (usize, usize, usize) {
+    (
+        w.reader.highlights.len(),
+        w.reader.cards.len(),
+        w.reader.detached.len(),
+    )
 }

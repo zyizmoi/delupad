@@ -340,6 +340,7 @@ impl Workspace {
 
     /// Back to the note that was open.
     pub(crate) fn gx_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.gx_onboarding_done(cx);
         // leaves through the history, to the exact place (navigation spec 9.3)
         self.go(crate::nav_history::Dir::Back, window, cx);
     }
@@ -382,6 +383,9 @@ impl Workspace {
         {
             ps.to = Some(p.clone());
             ps.picking = false;
+        }
+        if path.is_some() {
+            self.gx_onboarding_done(cx);
         }
         self.gx.picked = path.is_some();
         self.gx.focus_auto = false;
