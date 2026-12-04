@@ -1141,7 +1141,7 @@ impl Workspace {
                         .text_size(px(if touch { 13.5 } else { 12.5 }))
                         .text_color(ink3)
                         .whitespace_nowrap()
-                        .child(glyph("glasses", ink2))
+                        .child(glyph("delu-mark", ink2))
                         .child(
                             div()
                                 .flex()

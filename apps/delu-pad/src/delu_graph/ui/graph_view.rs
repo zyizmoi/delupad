@@ -1727,7 +1727,7 @@ impl Workspace {
                                 .justify_center()
                                 .rounded(px(10.))
                                 .bg(c(Token::Paper3))
-                                .child(icon("dl-glasses", 22., c(Token::Ink2))),
+                                .child(icon("delu-mark", 22., c(Token::Ink2))),
                         )
                         .from(0., crate::design::motion::SHIFT_M)
                         .pop(),

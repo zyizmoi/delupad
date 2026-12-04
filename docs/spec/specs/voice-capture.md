@@ -371,7 +371,7 @@ This is what *Create note* writes if the user does nothing else.
 6. **Different.** It is not the same as the first-words title.
 7. **English.** No proposal for a voice note flagged as another language (§6.4).
 
-**How it is shown.** In one row under the title field. The row's height is reserved from the moment the call goes out, so nothing moves under a finger (§7.3). While the call is out the row reads "thinking of a title" in mono, a text state with no spinner. When a proposal passes the checks the row shows the *proposed, not yet yours* mark used for proposed relations (1 px dashed `--ink-4` outline, idea-visualisation §6.1), the spectacles icon, the label "Delu suggests", the title in the sans face (Bricolage 500, `--ink-2`) and one button, *Use it*. If nothing comes, the row empties and is removed when the card is next laid out by the user's own action.
+**How it is shown.** In one row under the title field. The row's height is reserved from the moment the call goes out, so nothing moves under a finger (§7.3). While the call is out the row reads "thinking of a title" in mono, a text state with no spinner. When a proposal passes the checks the row shows the *proposed, not yet yours* mark used for proposed relations (1 px dashed `--ink-4` outline, idea-visualisation §6.1), the Delu mark icon, the label "Delu suggests", the title in the sans face (Bricolage 500, `--ink-2`) and one button, *Use it*. If nothing comes, the row empties and is removed when the card is next laid out by the user's own action.
 
 | Action | Effect |
 |---|---|
