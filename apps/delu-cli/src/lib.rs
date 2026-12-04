@@ -8,6 +8,7 @@
 
 mod app_control;
 mod blocks;
+mod confine;
 mod entries;
 mod fail;
 mod help;
@@ -472,7 +473,18 @@ pub fn run() {
 }
 
 /// One command line, its output into `out` (what was printed before a failure stays).
-pub fn execute(raw: Vec<String>, mut input: Input, out: &mut String) -> R<()> {
+pub fn execute(raw: Vec<String>, input: Input, out: &mut String) -> R<()> {
+    execute_as(raw, input, out, false)
+}
+
+/// `execute`; `agent`: for an MCP client, so the session is a sandbox that never empties
+/// the trash. The caller has checked the command line (`confine::check`).
+pub(crate) fn execute_as(
+    raw: Vec<String>,
+    mut input: Input,
+    out: &mut String,
+    agent: bool,
+) -> R<()> {
     let mut a = parse(raw)?;
     if a.pos.is_empty() {
         *out += &if a.has("version") {
@@ -520,6 +532,8 @@ pub fn execute(raw: Vec<String>, mut input: Input, out: &mut String) -> R<()> {
     let json_out = a.has("json");
     let dry = a.has("dry-run");
     let mut s = Session::open(a.get("library"))?;
+    s.sandbox = agent;
+    s.agent = agent;
     if cmd == "open" {
         return app_control::open(&mut s, &a, out);
     }
@@ -539,6 +553,7 @@ pub fn execute(raw: Vec<String>, mut input: Input, out: &mut String) -> R<()> {
             .unwrap_or(60);
         let (back, r) = js::run(s, &code, timeout, out);
         s = back;
+        s.sandbox = agent;
         r?;
         if s.changed() {
             let report = s.commit(dry)?;

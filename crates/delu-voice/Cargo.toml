@@ -17,6 +17,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+futures = { workspace = true, features = ["executor"] }
 delu-ports = { workspace = true, features = ["testing"] }
 
 [lints]

@@ -18,7 +18,7 @@ use crate::error::ReaderError;
 use crate::locate::locate_quote;
 use crate::reply::{accept_reply, build_reply_request};
 use crate::retrieve::{Earlier, MAX_EARLIER, retrieve};
-use crate::run::{PendingRun, RunOutcome, from_kind, to_new_annotation};
+use crate::run::{PendingRun, RunOutcome, from_kind, to_kind, to_new_annotation};
 use crate::semantic::{QuoteMemory, SemanticIndex};
 
 /// The pointer a [`ReaderSession`] shares its model client through. `Arc` natively, where a run
@@ -49,6 +49,27 @@ struct AnnotationMeta {
 
 /// The key a note's feedback is filed under: its frontmatter id once it has one, else its
 /// path. The id survives renames, so the feedback does too.
+/// The index of the block whose bytes hold char offset `pos` of `text`.
+fn block_at(text: &str, blocks: &[std::ops::Range<usize>], pos: usize) -> Option<usize> {
+    let byte = text.char_indices().nth(pos).map_or(text.len(), |(b, _)| b);
+    blocks.iter().position(|r| r.contains(&byte))
+}
+
+#[cfg(test)]
+mod block_tests {
+    use super::block_at;
+
+    #[test]
+    fn a_char_offset_finds_its_block_even_after_wide_chars() {
+        let text = "é one\n\ntwo two\n";
+        let blocks = [0..6, 8..15];
+        assert_eq!(block_at(text, &blocks, 0), Some(0));
+        assert_eq!(block_at(text, &blocks, 7), Some(1));
+        assert_eq!(block_at(text, &blocks, 3), Some(0));
+        assert_eq!(block_at(text, &blocks, 99), None);
+    }
+}
+
 fn note_key<V: Vault, C: Clock, I: IdGen>(ws: &Workspace<V, C, I>, path: &VaultPath) -> NoteId {
     match ws.note(path).and_then(|n| n.id.as_ref()) {
         Some(id) => NoteId::new(id.as_str()),
@@ -869,12 +890,26 @@ impl<L: LlmClient> ReaderSession<L> {
         let located = self.locate_all(ws, path, validated);
         let mut made: Vec<AnnotationId> = Vec::new();
         // No two notes on the same quote: a second read of the same text adds nothing.
-        let existing: Vec<String> = ws
-            .annotations(path)
-            .await?
+        let all = ws.annotations(path).await?;
+        let existing: Vec<String> = all
             .iter()
             .filter(|a| a.kind.is_ai())
             .map(|a| a.anchor.exact.trim().to_owned())
+            .collect();
+        // One note per paragraph and kind: a second read of a paragraph adds a kind it lacks,
+        // never a second counterpoint beside the first (design: one note per paragraph).
+        let text = ws.text(path).unwrap_or_default().to_owned();
+        let blocks: Vec<std::ops::Range<usize>> = delu_md::parse(&text)
+            .blocks()
+            .iter()
+            .map(|b| b.range.clone())
+            .collect();
+        let mut held: Vec<(delu_annot::Kind, usize)> = all
+            .iter()
+            .filter(|a| {
+                a.kind.is_ai() && matches!(a.state, State::Open | State::Accepted | State::Pinned)
+            })
+            .filter_map(|a| Some((a.kind, block_at(&text, &blocks, a.anchor.start)?)))
             .collect();
         // With embeddings on, a note whose quote means the same as one already there (similarity
         // above 0.9) is dropped as well.
@@ -894,9 +929,14 @@ impl<L: LlmClient> ReaderSession<L> {
             if !quoted.insert(va.quote.trim().to_owned()) {
                 continue;
             }
+            let slot = block_at(&text, &blocks, range.0).map(|b| (to_kind(va.kind), b));
+            if slot.is_some_and(|s| held.contains(&s)) {
+                continue;
+            }
             if meanings.as_mut().is_some_and(|m| m.is_repeat(&va.quote)) {
                 continue;
             }
+            held.extend(slot);
             let new = to_new_annotation(va, &run.request.model, range);
             let id = ws.add_annotation(path, new).await?;
             self.meta.insert(

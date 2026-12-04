@@ -159,8 +159,8 @@ do_set() {
   tmp=$(mktemp)
   awk -v v="$v" '/^\[/ { in_pkg = ($0 == "[workspace.package]") } in_pkg && !done && /^version = "/ { print "version = \"" v "\""; done = 1; next } { print }' Cargo.toml >"$tmp"
   cat "$tmp" >Cargo.toml; rm -f "$tmp"
-  for f in "${FIRST_FILES[@]}"; do set_first "$f" "$v"; done
-  for f in "${LOCK_FILES[@]}"; do set_lock "$f" "$v"; done
+  for f in "${FIRST_FILES[@]}"; do set_first "$f" "$v"; done # nonempty-array
+  for f in "${LOCK_FILES[@]}"; do set_lock "$f" "$v"; done # nonempty-array
   if [[ -f $ISS ]]; then
     tmp=$(mktemp)
     sed -E 's|^([[:space:]]*#define AppVersion ")[^"]*(")|\1'"$v"'\2|' "$ISS" >"$tmp"; cat "$tmp" >"$ISS"; rm -f "$tmp"

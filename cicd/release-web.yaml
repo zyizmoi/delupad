@@ -19,11 +19,24 @@ steps:
     description: wasm-opt (binaryen) must be on PATH
     run: 'command -v wasm-opt || { echo "wasm-opt (binaryen) is not on PATH: a release build needs it" >&2; exit 1; }; wasm-opt --version'
 
+  - name: advisories
+    description: RustSec advisories of every dependency. Vulnerabilities, unsound and yanked crates fail; the unmaintained ones are reasoned waivers in deny.toml (cargo deny check advisories; needs the network)
+    timeout_sec: 900
+    run: 'cargo deny check advisories'
+
   - name: build
     description: release web build into dist/delu-web (scripts/web-build.sh)
-    depends: wasm-opt-check
+    depends: [wasm-opt-check, advisories]
     timeout_sec: 5400
     run: 'zsh scripts/web-build.sh "$PWD/dist/delu-web"'
+
+  # The packaged files, not just the build tree: no dev-key reader and no dev-proxy entry in what ships.
+  - name: dev-keys-scan
+    description: the packaged wasm and scripts carry no dev-key or dev-proxy strings (cargo xtask guard no-dev-keys --no-build)
+    depends: build
+    run: |
+      cargo build -p xtask --locked
+      scripts/xtask.sh guard no-dev-keys --no-build dist/delu-web/*.wasm dist/delu-web/*.js
 
   - name: size-report
     description: raw and gzip -9 bytes of every file in dist/delu-web

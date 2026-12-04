@@ -22,10 +22,18 @@ pub fn families(cx: &App) -> Arc<Vec<String>> {
 }
 
 fn tidy(mut list: Vec<String>) -> Vec<String> {
-    list.retain(|name| !name.trim().is_empty() && !name.starts_with('.'));
+    list.retain(|name| !name.trim().is_empty() && !name.starts_with('.') && !math_only(name));
     list.sort_by_cached_key(|f| f.to_lowercase());
     list.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     list
+}
+
+/// KaTeX's faces (bundled for equations, `editor::math`) are listed by the
+/// text system but have no Latin 'm', so it never loads them as a primary
+/// font: choosing one, or only previewing it in the picker, finds no face and
+/// (with no system fallback on the web) panics. They are not text families.
+fn math_only(name: &str) -> bool {
+    name.starts_with("KaTeX_")
 }
 
 /// A downloaded family was registered (`font_downloads`): it counts as
@@ -225,6 +233,16 @@ mod tests {
                 .to_vec(),
         );
         assert_eq!(l, ["A", "b", "C"]);
+    }
+
+    #[test]
+    fn tidy_drops_katex_math_faces() {
+        let l = tidy(
+            ["Georgia", "KaTeX_AMS", "KaTeX_Size1", "KaTeX_Main"]
+                .map(String::from)
+                .to_vec(),
+        );
+        assert_eq!(l, ["Georgia"]);
     }
 
     /// The only test that touches the family list: an uninstalled family
