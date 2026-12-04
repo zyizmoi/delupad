@@ -902,9 +902,6 @@ pub enum BlockKind {
     Countdown(Countdown),
     /// 视频或文件 (`<source>`, or `<figure view-type><source/></figure>`).
     File(FileBlock),
-    /// 数据表 (`<datatable src=…/>`): a view onto a `.sqlite` file; the data
-    /// lives in the file, the page only says which one.
-    DataTable(crate::table::TableRef),
     /// Any element we don't model; kept verbatim for round-tripping.
     Raw {
         tag: String,

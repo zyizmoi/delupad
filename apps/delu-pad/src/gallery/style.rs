@@ -1,18 +1,13 @@
-//! 数据库's look: the table-only parts of the design system (grid sizes, option colours, the
-//! selection's marks) and short forwards to its components (`crate::design`), under the names the
-//! table's code uses. Grid sizes the design system has no counterpart for (toolbar, record panel) stay
-//! 飞书 多维表格's (the retired design notes).
+//! The gallery's shorthands: short forwards to the design system's components (`crate::design`) and
+//! the sizes and colours its pages lay out, so a page reads as the piece it shows.
 
-pub use crate::design::icon;
 use crate::design::{
     Badge, Button, ButtonSize, Checkbox, Field, FieldSize, Label, MenuItem, MenuLabel,
-    MenuSeparator, Segment, Segmented, Switch, chip, color, geo, shadow,
+    MenuSeparator, Segment, Segmented, Switch, chip, color, geo,
 };
-use crate::table::FieldType;
-use delu_doc::table::RowHeight;
 use gpui::*;
 
-/// The 数据库's palette under the names its code uses (the app's `Theme` methods), drawn from the
+/// The gallery's palette under the names its pages use (the app's `Theme` methods), drawn from the
 /// design system's semantic colours.
 pub struct Theme;
 impl Theme {
@@ -76,15 +71,6 @@ pub const SHEET_R: f32 = crate::design::R + 4.;
 /// Field header row (Vega's table head, h-10).
 pub fn header_h() -> f32 {
     geo().table_head
-}
-/// A row's height: the view's choice, the two short ones Vega's (36 / 44).
-/// A row's height at `h` (适应内容: its one-line height, each row measured beyond that, `grid::fit_heights`).
-pub fn row_px(h: RowHeight) -> f32 {
-    match h {
-        RowHeight::Short | RowHeight::Fit => geo().row_short,
-        RowHeight::Medium => geo().row_medium,
-        h => h.px(),
-    }
 }
 /// Rows up to this tall hold one line, centred; taller ones wrap from the top.
 pub fn one_line_h() -> f32 {
@@ -294,27 +280,6 @@ pub fn link_chip(title: &str) -> Badge {
     Badge::new(title.to_string())
 }
 
-pub fn field_glyph(ty: FieldType) -> &'static str {
-    use FieldType::*;
-    match ty {
-        Text | Barcode | Location => "ft-text",
-        SingleSelect => "ft-select",
-        MultiSelect => "ft-multi",
-        Checkbox => "ft-check",
-        Number | Currency | AutoNumber | Progress => "ft-number",
-        Formula => "sigma",
-        Rating => "star",
-        Date | CreatedTime | ModifiedTime => "ft-date",
-        Url => "ft-link",
-        Link => "link",
-        Lookup => "search",
-        Attachment => "ft-attach",
-        Person => "ft-person",
-        Phone | Email => "ft-text",
-        Note => "doc",
-    }
-}
-
 /// The checkbox (`design::Checkbox`).
 pub fn checkbox(on: bool) -> Checkbox {
     Checkbox::new(on)
@@ -386,19 +351,6 @@ pub fn field_box(id: impl Into<ElementId>) -> Field {
 /// A form field's label.
 pub fn field_label(s: impl Into<SharedString>) -> Label {
     Label::new(s)
-}
-
-/// A list of rows inside a form or panel: a menu's surface without its float, on a 0.5pt `border` ring.
-pub fn inset_list(id: impl Into<ElementId>) -> Stateful<Div> {
-    let g = geo();
-    div()
-        .id(id)
-        .py(px(g.menu_pad))
-        .rounded(px(g.menu_r))
-        .bg(color::popover())
-        .flex()
-        .flex_col()
-        .shadow(vec![shadow::ring(color::border(), 0.5)])
 }
 
 pub fn switch(on: bool, enabled: bool) -> Switch {

@@ -39,7 +39,6 @@ pub mod siyuan;
 pub mod spacing;
 pub mod store;
 pub mod sync_base;
-pub mod table;
 pub mod time;
 pub mod top_folders;
 pub mod versions;

@@ -154,11 +154,11 @@ impl Meta {
 #[derive(Default, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum DocKind {
+    /// A page (DocxXML or Markdown). Any other tag, such as the retired `table` of an older
+    /// index, reads as this: the file is then judged by its name like any other.
     #[default]
+    #[serde(other)]
     Doc,
-    /// 数据表: a `.sqlite` file (`table::sqlite`). Read and written by the
-    /// table itself; the store only knows it as a page holding one 数据表 block.
-    Table,
 }
 
 impl DocKind {
@@ -176,7 +176,6 @@ impl DocKind {
                     "xml"
                 }
             }
-            DocKind::Table => "sqlite",
         }
     }
 
@@ -186,14 +185,6 @@ impl DocKind {
     pub fn of_name(name: &str) -> Option<(DocKind, bool)> {
         crate::shown::kind_of_name(name)
     }
-}
-
-/// A 数据表 file, by its name.
-fn table_file(p: &Path) -> bool {
-    p.file_name()
-        .and_then(|n| n.to_str())
-        .and_then(DocKind::of_name)
-        .is_some_and(|k| k.0 == DocKind::Table)
 }
 
 fn catalogue_closed_default() -> bool {
@@ -414,7 +405,7 @@ pub struct TrashEntry {
     pub deleted: u64,
     /// Where it was: its parent page, `None` for the top of 我的文档库.
     pub parent: Option<String>,
-    /// What it was (folder, Markdown, 画板, 数据表…), for its row's icon.
+    /// What it was (folder, Markdown, 画板…), for its row's icon.
     pub meta: Meta,
 }
 
@@ -456,7 +447,7 @@ pub struct Store {
     /// the same: re-reading every document on each window activation stalled
     /// the main thread for seconds on big or iCloud-evicted libraries.
     parsed: HashMap<String, (web_time::SystemTime, u64, Parsed)>,
-    /// `.xml` and `.sqlite` files looked inside (`shown::ours`) this session, by path:
+    /// `.xml` files looked inside (`shown::ours`) this session, by path:
     /// ours (`None`), or not as the file was then (its time and size).
     checked: HashMap<String, Option<(web_time::SystemTime, u64)>>,
     /// Each listed page's and folder's file as `list` last found it or this library last wrote
@@ -517,9 +508,6 @@ pub struct Store {
     /// FORMAT 5: the library as `load_meta` last took it in or `save_meta`
     /// last wrote it (`None`: since then not known).
     synced: std::cell::RefCell<Option<Synced>>,
-    /// A 数据库 file as last found the same as its newest version (by name), or made into it.
-    #[cfg(not(target_family = "wasm"))]
-    tables_kept: std::cell::RefCell<HashMap<String, (meta::Seen, String)>>,
     /// `save_editor_naming_later` while it saves: whether the title asks for
     /// another file name, which it leaves to `follow_name` (`None`: every
     /// other save follows the title itself).
@@ -1391,7 +1379,7 @@ fn ext_of(m: &Meta) -> &str {
 impl Store {
     /// The top-level folder being worked in (each top-level folder is a library of its
     /// own): the one holding the document in front, which pasted images go to
-    /// and its 数据表 and 画板 files resolve against. Before any is chosen,
+    /// and its 画板 files resolve against. Before any is chosen,
     /// the library builds before top-level folders used (`legacy_dir`).
     pub fn active_dir() -> PathBuf {
         if let Some(p) = ROOT.read().unwrap().clone() {
@@ -1668,10 +1656,7 @@ impl Store {
     /// folder that nothing mentions. Everything that can hold a reference is
     /// read: the documents (either layout, 画板 included) and their `.bak`
     /// copies; the 回收站 and the version history — restoring a page or an old
-    /// version must not bring back a missing picture; every 数据表 — a library
-    /// file, one embedded in a page (`.assets/<id>.sqlite`) or a version of
-    /// one — through SQLite, since its text may sit anywhere in the file;
-    /// `outside`, the 本机文件 and 本机文件夹, since a picture pasted into them
+    /// version must not bring back a missing picture; `outside`, the 本机文件 and 本机文件夹, since a picture pasted into them
     /// is copied here too; and `live`, the references open editors hold that
     /// the disk does not: unsaved text, and the undo and redo snapshots.
     /// A name is matched as a name, with the ways it is written down undone
@@ -1722,13 +1707,6 @@ impl Store {
                     .map(|rel| dir.join(rel)),
             );
             Ok(())
-        }
-        /// A 数据表's values, a line each.
-        fn table_text(path: &Path) -> Result<String> {
-            #[cfg(not(target_family = "wasm"))]
-            return crate::table::sqlite::all_text(path);
-            #[cfg(target_family = "wasm")]
-            anyhow::bail!("{} is a 数据库, not readable here", path.display())
         }
         let flat = Self::flat_at(&root);
         let internal = if flat {
@@ -1804,20 +1782,6 @@ impl Store {
                 continue;
             };
             if name.starts_with('.') {
-                if name.ends_with(".sqlite.icloud") {
-                    anyhow::bail!("{name} is not downloaded from iCloud")
-                }
-                continue;
-            }
-            // An embedded 数据表 is read like a page (its attachments are here
-            // too); SQLite's own files beside one are never offered.
-            if name.ends_with(".sqlite") {
-                pages.push(e.path())
-            }
-            if ["-journal", "-wal", "-shm"]
-                .iter()
-                .any(|s| name.ends_with(s))
-            {
                 continue;
             }
             sizes.push((name, meta.len()));
@@ -1858,11 +1822,7 @@ impl Store {
             }
             let bytes =
                 crate::vfs::read(page).with_context(|| format!("reading {}", page.display()))?;
-            let text = if bytes.starts_with(b"SQLite format 3\0") {
-                table_text(page)?
-            } else {
-                String::from_utf8_lossy(&bytes).into_owned()
-            };
+            let text = String::from_utf8_lossy(&bytes).into_owned();
             let mut loose: Option<String> = None;
             for (name, _) in &sizes {
                 if used.contains(name) || text.contains(name.as_str()) {
@@ -2313,8 +2273,6 @@ impl Store {
             seen_trash: Default::default(),
             purging: Default::default(),
             synced: Default::default(),
-            #[cfg(not(target_family = "wasm"))]
-            tables_kept: Default::default(),
             name_later: Default::default(),
             here: Default::default(),
             clean_due: None,
@@ -3267,12 +3225,6 @@ impl Store {
 
     /// `text` (a file's contents) as a document.
     fn parse_doc(&self, id: &str, text: &str) -> Result<Document> {
-        if self.kind(id) == DocKind::Table {
-            return Ok(crate::table::file_doc(
-                &self.markdown_title(id),
-                &self.index[id].rel,
-            ));
-        }
         if !self.is_markdown(id) {
             let mut doc = docxml::parse(text)?;
             if text.contains("href=") {
@@ -3325,8 +3277,7 @@ impl Store {
     /// (`MarkdownLoad::run`) and finish with `finish_markdown_load`. None for anything else, which
     /// `load_for_edit` reads as before, its errors included.
     pub fn markdown_load(&self, id: &str) -> Option<MarkdownLoad> {
-        if !self.index.contains_key(id) || !self.is_markdown(id) || self.kind(id) == DocKind::Table
-        {
+        if !self.index.contains_key(id) || !self.is_markdown(id) {
             return None;
         }
         let path = self.path(id);
@@ -3474,9 +3425,6 @@ impl Store {
         doc: &Document,
         disk: Option<&str>,
     ) -> (String, Vec<(PathBuf, String)>) {
-        if self.kind(id) == DocKind::Table {
-            return (String::new(), vec![]);
-        }
         if !self.is_markdown(id) {
             let portable = self.portable_sources(id, doc);
             let doc = portable.as_ref().unwrap_or(doc);
@@ -3929,32 +3877,11 @@ impl Store {
                 None => {
                     #[cfg(test)]
                     DOC_READS.with(|n| n.set(n.get() + 1));
-                    // a 数据表 is not text: its words come from the file's cells
-                    let table = table_file(&p);
-                    let Ok(text) = (if table {
-                        Ok(String::new())
-                    } else {
-                        crate::vfs::read_to_string(&p)
-                    }) else {
+                    let Ok(text) = crate::vfs::read_to_string(&p) else {
                         continue;
                     };
-                    let doc = if table {
-                        Document::default()
-                    } else {
-                        self.parse_doc(&id, &text).unwrap_or_default()
-                    };
-                    let body = if table {
-                        crate::table::block_text(
-                            &self.top_dir,
-                            &crate::table::TableRef::new(
-                                p.strip_prefix(&self.top_dir)
-                                    .map(|r| r.to_string_lossy().into_owned())
-                                    .unwrap_or_default(),
-                            ),
-                        )
-                    } else {
-                        doc.plain_text()
-                    };
+                    let doc = self.parse_doc(&id, &text).unwrap_or_default();
+                    let body = doc.plain_text();
                     let parsed = Parsed {
                         title: doc.title.text.clone(),
                         icon: doc.icon.clone(),
@@ -4365,34 +4292,6 @@ impl Store {
                     "未能更新文档中的链接（{}）：{e}",
                     self.index[&k].rel
                 )),
-            }
-        }
-        // 数据表's 笔记 cells are paths too, relative to the table's file: they follow a note
-        // that moved, and a table that did.
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let was: HashMap<&str, &str> = old_rel
-                .iter()
-                .map(|(old, new)| (new.as_str(), old.as_str()))
-                .collect();
-            let tables: Vec<String> = self
-                .index
-                .iter()
-                .filter(|(_, m)| m.folder.is_none() && !m.local() && m.kind == DocKind::Table)
-                .map(|(_, m)| m.rel.clone())
-                .collect();
-            for now in tables {
-                let before = was.get(now.as_str()).copied().unwrap_or(now.as_str());
-                let (from, to) = (parent_rel(before), parent_rel(&now));
-                let r = crate::table::sqlite::rewrite_notes(&self.abs(&now), |href| {
-                    let target = layout::resolve(from, href)?;
-                    let new = layout::relative(to, &moved(&target).unwrap_or(target));
-                    (new != href).then_some(new)
-                });
-                if let Err(e) = r {
-                    self.warnings
-                        .push(format!("未能更新数据库中的笔记路径（{now}）：{e}"));
-                }
             }
         }
         #[cfg(unix)]
@@ -4915,32 +4814,11 @@ impl Store {
                 None => {
                     #[cfg(test)]
                     DOC_READS.with(|n| n.set(n.get() + 1));
-                    // a 数据表 is not text: its words come from the file's cells
-                    let table = table_file(&p);
-                    let Ok(text) = (if table {
-                        Ok(String::new())
-                    } else {
-                        crate::vfs::read_to_string(&p)
-                    }) else {
+                    let Ok(text) = crate::vfs::read_to_string(&p) else {
                         continue;
                     };
-                    let doc = if table {
-                        Document::default()
-                    } else {
-                        self.parse_doc(&id, &text).unwrap_or_default()
-                    };
-                    let body = if table {
-                        crate::table::block_text(
-                            &self.top_dir,
-                            &crate::table::TableRef::new(
-                                p.strip_prefix(&self.top_dir)
-                                    .map(|r| r.to_string_lossy().into_owned())
-                                    .unwrap_or_default(),
-                            ),
-                        )
-                    } else {
-                        doc.plain_text()
-                    };
+                    let doc = self.parse_doc(&id, &text).unwrap_or_default();
+                    let body = doc.plain_text();
                     let parsed = Parsed {
                         title: doc.title.text.clone(),
                         icon: doc.icon.clone(),
@@ -5330,11 +5208,6 @@ impl Store {
 
     fn read_doc_text(&self, id: &str) -> Result<String> {
         let p = self.path(id);
-        // a 数据表 is not text: the table reads its own file
-        if self.kind(id) == DocKind::Table {
-            anyhow::ensure!(p.fs_exists(), "数据库文件已不在原处，可能已被移动或删除");
-            return Ok(String::new());
-        }
         anyhow::ensure!(!crate::vfs::is_dataless(&p), NOT_DOWNLOADED);
         match crate::vfs::read_to_string(&p) {
             Err(e)
@@ -5375,14 +5248,10 @@ impl Store {
 
     /// Accept an external revision (another program, the `delu` CLI, an
     /// agent writing a 画板) only when the caller has a clean editor. Documents
-    /// and 画板; a 数据表 follows its file its own way. An error (a file
+    /// and 画板. An error (a file
     /// caught half written, a 画板 emptied before it is written again) keeps
     /// the baseline: the caller keeps what it shows and tries again later.
     pub fn refresh_external(&self, id: &str) -> Result<Option<Document>> {
-        let kind = self.kind(id);
-        if kind == DocKind::Table {
-            return Ok(None);
-        }
         let disk = self.read_doc_text(id)?;
         if self
             .loaded
@@ -5439,8 +5308,8 @@ impl Store {
     /// the newest adds nothing. Best-effort, as every snapshot. `budget`: the library's history
     /// is put back under its budget now, else by the caller once after many (`versions::fit_budget`).
     pub(crate) fn keep_version(&self, id: &str, previous: &str, force: bool, budget: bool) {
-        // As a save keeps them: not a 本机文件's, a 数据表 its own way.
-        if self.index.get(id).is_none_or(Meta::local) || self.kind(id) == DocKind::Table {
+        // As a save keeps them: not a 本机文件's.
+        if self.index.get(id).is_none_or(Meta::local) {
             return;
         }
         let ext = if self.is_markdown(id) { "md" } else { "xml" };
@@ -5629,25 +5498,6 @@ impl Store {
     }
 
     fn write_doc(&mut self, id: &str, doc: &Document) -> Result<Meta> {
-        // A 数据表 writes its own file as it is edited; saving its page only follows the title.
-        if self.kind(id) == DocKind::Table {
-            let title = doc.title.text.trim().to_string();
-            if !title.is_empty()
-                && title != self.markdown_title(id)
-                && let Err(e) = self.follow_title(id, &title, true)
-            {
-                self.warnings.push(format!("未能按标题重命名文件：{e}"));
-            }
-            let t = now();
-            let m = self
-                .index
-                .get_mut(id)
-                .ok_or_else(|| anyhow::anyhow!("文档不存在"))?;
-            m.modified = t;
-            let m = m.clone();
-            self.save_index()?;
-            return Ok(m);
-        }
         // Read without an editor's baseline too (a page renamed from the sidebar, the CLI): what it replaces is kept as a version.
         let disk = crate::vfs::read_to_string(self.path(id)).ok();
         self.write_doc_against(id, doc, disk, false)
@@ -5874,139 +5724,6 @@ impl Store {
         self.record_file_change(&id, None);
         drop(lock);
         self.place_new(&id, parent)?;
-        Ok(id)
-    }
-
-    /// A new 数据表 in folder `parent`: a `.sqlite` file named `title`, holding
-    /// `base` (`Base::blank_named`, or an imported CSV). Only in the folder layout.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn create_table_in(
-        &mut self,
-        title: &str,
-        base: &crate::table::Base,
-        parent: Option<&str>,
-    ) -> Result<String> {
-        anyhow::ensure!(!self.flat, "旧格式的文档库不能新建数据库");
-        let id = uuid::Uuid::new_v4().to_string();
-        let lock = self.begin_write()?;
-        self.validate_folder(None, parent)?;
-        let t = now();
-        let dir = self.folder_rel(parent);
-        let rel = join_rel(
-            &dir,
-            &self.free_name(
-                &dir,
-                &file_name_for(title),
-                Some(DocKind::Table.ext(false)),
-                None,
-            ),
-        );
-        self.index.insert(
-            id.clone(),
-            Meta {
-                created: t,
-                modified: t,
-                opened: t,
-                rel,
-                ..Default::default()
-            },
-        );
-        derive_tree(&mut self.index);
-        if let Err(e) =
-            crate::table::sqlite::create(&self.path(&id), base).and_then(|_| self.save_index())
-        {
-            self.index.remove(&id);
-            return Err(e);
-        }
-        drop(lock);
-        self.place_new(&id, parent)?;
-        Ok(id)
-    }
-
-    /// 创建副本 of a 数据表 (`duplicate`): its file copied under `title` into folder `parent`.
-    #[cfg(not(target_family = "wasm"))]
-    pub(super) fn copy_table_in(
-        &mut self,
-        src: &str,
-        title: &str,
-        parent: Option<&str>,
-    ) -> Result<String> {
-        anyhow::ensure!(!self.flat && self.kind(src) == DocKind::Table, "不是数据库");
-        let id = uuid::Uuid::new_v4().to_string();
-        let lock = self.begin_write()?;
-        self.validate_folder(None, parent)?;
-        let t = now();
-        let dir = self.folder_rel(parent);
-        let rel = join_rel(
-            &dir,
-            &self.free_name(
-                &dir,
-                &file_name_for(title),
-                Some(DocKind::Table.ext(false)),
-                None,
-            ),
-        );
-        let from = self.path(src);
-        self.index.insert(
-            id.clone(),
-            Meta {
-                created: t,
-                modified: t,
-                opened: t,
-                rel,
-                ..Default::default()
-            },
-        );
-        derive_tree(&mut self.index);
-        if let Err(e) = crate::vfs::copy(&from, self.path(&id))
-            .map_err(anyhow::Error::from)
-            .and_then(|_| self.save_index())
-        {
-            self.index.remove(&id);
-            return Err(e);
-        }
-        self.record_file_change(&id, None);
-        drop(lock);
-        self.place_new(&id, parent)?;
-        Ok(id)
-    }
-
-    /// 另存副本 of a 数据表's version: the snapshot's file as a new 数据表 named `title`, beside the original.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn copy_table_version(&mut self, src: &str, name: &str, title: &str) -> Result<String> {
-        anyhow::ensure!(!self.flat && self.kind(src) == DocKind::Table, "不是数据库");
-        let bytes = crate::versions::read_bytes(&self.history_base(), src, name, false)?;
-        let parent = self.index.get(src).and_then(|m| m.parent.clone());
-        let id = uuid::Uuid::new_v4().to_string();
-        let lock = self.begin_write()?;
-        let t = now();
-        let dir = self.folder_rel(parent.as_deref());
-        let rel = join_rel(
-            &dir,
-            &self.free_name(
-                &dir,
-                &file_name_for(title),
-                Some(DocKind::Table.ext(false)),
-                None,
-            ),
-        );
-        self.index.insert(
-            id.clone(),
-            Meta {
-                created: t,
-                modified: t,
-                opened: t,
-                rel,
-                ..Default::default()
-            },
-        );
-        derive_tree(&mut self.index);
-        if let Err(e) = write_atomic(&self.path(&id), &bytes).and_then(|_| self.save_index()) {
-            self.index.remove(&id);
-            return Err(e);
-        }
-        drop(lock);
-        self.place_new(&id, parent.as_deref())?;
         Ok(id)
     }
 
@@ -6903,15 +6620,8 @@ impl Store {
         crate::versions::remove(&self.history_base(), id, name, false)
     }
 
-    /// Parse a snapshot into a document, for 另存副本. A 数据表's is its page
-    /// showing the snapshot file itself (which opens read-only, being history).
+    /// Parse a snapshot into a document, for 另存副本.
     pub fn version_document(&self, id: &str, name: &str) -> Result<Document> {
-        if self.kind(id) == DocKind::Table {
-            let p = crate::versions::path(&self.history_base(), id, name, false)?;
-            anyhow::ensure!(p.fs_exists(), "历史版本已不存在");
-            let rel = crate::paths::portable_in(&p, &self.top_dir).unwrap_or_default();
-            return Ok(crate::table::file_doc(&self.markdown_title(id), &rel));
-        }
         let text = self.version_text(id, name)?;
         self.parse_version(id, name, &text)
     }
@@ -6937,61 +6647,8 @@ impl Store {
         Ok(doc)
     }
 
-    /// A 数据表's file kept as a version: `force` is 保存当前版本 (no interval;
-    /// the same file as the newest version still adds nothing).
-    #[cfg(not(target_family = "wasm"))]
-    pub fn snapshot_table(&self, id: &str, force: bool) -> Result<bool> {
-        anyhow::ensure!(self.kind(id) == DocKind::Table, "不是数据库");
-        let path = self.path(id);
-        let before = self.versions(id).first().map(|v| v.name.clone());
-        // The file and its newest version as they were when last found the same: nothing to
-        // read (a 数据库 of 24 MB and its version were read whole on every open, 90-150 ms).
-        if let Some(newest) = &before
-            && self
-                .tables_kept
-                .borrow()
-                .get(id)
-                .is_some_and(|(seen, name)| {
-                    name == newest && meta::still(&path, &Some(seen.clone()))
-                })
-        {
-            return Ok(false);
-        }
-        let seen = meta::seen_now(&path);
-        let bytes = crate::vfs::read(&path)?;
-        crate::versions::snapshot_bytes(
-            &self.history_base(),
-            id,
-            "sqlite",
-            &bytes,
-            crate::time::now_ms(),
-            self.settings().history_limit(),
-            force,
-        )?;
-        let after = self.versions(id).first().map(|v| v.name.clone());
-        // Forced, the newest version is now the file as read: the same or just made from it.
-        if force && let (Some(seen), Some(name)) = (seen, &after) {
-            self.tables_kept
-                .borrow_mut()
-                .insert(id.to_string(), (seen, name.clone()));
-        }
-        Ok(after != before)
-    }
-    /// The web build has no 数据表 (no SQLite).
-    #[cfg(target_family = "wasm")]
-    pub fn snapshot_table(&self, _id: &str, _force: bool) -> Result<bool> {
-        anyhow::bail!("数据表 isn't available here")
-    }
-
-    /// The text a version's changes are counted on: a 数据表's rows as lines.
+    /// The text a version's changes are counted on.
     fn version_body(&self, id: &str, name: Option<&str>) -> Result<String> {
-        if self.kind(id) == DocKind::Table {
-            let p = match name {
-                Some(n) => crate::versions::path(&self.history_base(), id, n, false)?,
-                None => self.path(id),
-            };
-            return Ok(crate::table::diff_text(&p));
-        }
         match name {
             Some(n) => self.version_text(id, n),
             None => Ok(crate::vfs::read_to_string(self.path(id))?),
@@ -7033,16 +6690,6 @@ impl Store {
     /// Restore never loses the present: the current on-disk text becomes a
     /// snapshot first, then the chosen version is parsed for `save` to write.
     pub fn restore_version(&self, id: &str, name: &str) -> Result<Document> {
-        // a 数据表: its file now kept as a version, then the version's file put in its place
-        if self.kind(id) == DocKind::Table {
-            let bytes = crate::versions::read_bytes(&self.history_base(), id, name, false)?;
-            let _ = self.snapshot_table(id, true);
-            write_atomic(&self.path(id), &bytes)?;
-            return Ok(crate::table::file_doc(
-                &self.markdown_title(id),
-                &self.index[id].rel,
-            ));
-        }
         let text = self.version_text(id, name)?;
         let current = crate::vfs::read_to_string(self.path(id)).unwrap_or_default();
         let ext = if self.is_markdown(id) { "md" } else { "xml" };
@@ -7062,9 +6709,6 @@ impl Store {
     /// `false` means the text matched the newest snapshot, so nothing was
     /// written — the caller can say so instead of silently doing nothing.
     pub fn save_version_now(&self, id: &str) -> Result<bool> {
-        if self.kind(id) == DocKind::Table {
-            return self.snapshot_table(id, true);
-        }
         let text = crate::vfs::read_to_string(self.path(id))?;
         let ext = if self.is_markdown(id) { "md" } else { "xml" };
         let before = self.versions(id).len();
@@ -9339,7 +8983,7 @@ mod tests {
 
     /// A code folder lists its notes only (docs/architecture/FORMAT.md, "What a folder shows"):
     /// not what is in dependency and build folders or ignored by git, not another
-    /// program's `.xml` or `.sqlite`, not folders holding files but no notes; and none of that
+    /// program's `.xml`, not folders holding files but no notes; and none of that
     /// gets an entry written down.
     /// A folder found with pages in it (its id the one its path gives) and emptied here,
     /// by a move or a deletion, still shows, also once opened again; one holding only a picture, never shown, does not.
@@ -9389,6 +9033,15 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_kind_in_an_index_reads_as_a_page() {
+        let m: Meta = serde_json::from_str(
+            r#"{"kind":"table","rel":"书单.sqlite","created":0,"modified":0}"#,
+        )
+        .unwrap();
+        assert_eq!(m.kind, DocKind::Doc);
+    }
+
+    #[test]
     fn a_code_folder_lists_its_notes_only() {
         let lib = Lib::new("code-folder");
         let mut s = lib.open();
@@ -9412,10 +9065,6 @@ mod tests {
         );
         w("app/res/layout/main.xml", "<LinearLayout/>\n");
         w("app/notes.xml", "<title>Notes</title>\n<p>ours</p>\n");
-        w(
-            "app/dev.sqlite",
-            "SQLite format 3\0 but not a table of ours",
-        );
         w("app/.git/info/exclude", "private.md\n");
         w("app/private.md", "x\n");
         // A folder called build with no project file beside it is a folder of notes.
@@ -11380,7 +11029,7 @@ mod tests {
     }
 
     /// A 回收站 row knows what it was, so it shows the sidebar's icon for it:
-    /// a folder, Markdown, a 画板, a 数据表, a page and its emoji.
+    /// a folder, Markdown, a 画板, a page and its emoji.
     #[test]
     fn trash_entries_keep_their_kind() {
         let lib = Lib::new("trashkind");
@@ -11394,11 +11043,8 @@ mod tests {
             .unwrap();
         let plain = s.create_from(&doc("纯")).unwrap();
         let md = s.create_markdown(&doc("记"), "").unwrap();
-        let t = s
-            .create_table_in("表", &crate::table::Base::blank(0), None)
-            .unwrap();
         s.list();
-        for id in [&f, &d, &plain, &md, &t] {
+        for id in [&f, &d, &plain, &md] {
             s.delete(id, None).unwrap();
         }
         let trash = s.list_trash();
@@ -11420,7 +11066,6 @@ mod tests {
             (None, None)
         );
         assert!(get(&md).meta.markdown);
-        assert_eq!(get(&t).meta.kind, DocKind::Table);
     }
 
     /// Deleting many pages (a folder and a selection) writes each index
@@ -12004,8 +11649,6 @@ mod tests {
             seen_trash: Default::default(),
             purging: Default::default(),
             synced: Default::default(),
-            #[cfg(not(target_family = "wasm"))]
-            tables_kept: Default::default(),
             name_later: Default::default(),
             here: Default::default(),
             clean_due: None,
@@ -14028,234 +13671,6 @@ mod tests {
         assert!(s.folder_of_note(&by_rel("双/双.md").id).is_none());
     }
 
-    /// Opening a 数据库 keeps the file as a version unless the newest is the same: a file
-    /// and newest version unchanged since they were found the same are not read again, and
-    /// anything that changes either (a write, the version removed) compares again.
-    #[cfg(not(target_family = "wasm"))]
-    #[test]
-    fn a_table_unchanged_since_its_version_is_not_read_again() {
-        let lib = Lib::new("table-kept");
-        let mut s = lib.open();
-        let t = s
-            .create_table_in("书单", &crate::table::Base::blank(0), None)
-            .unwrap();
-        let names = |s: &Store| {
-            s.versions(&t)
-                .into_iter()
-                .map(|v| v.name)
-                .collect::<Vec<_>>()
-        };
-        assert!(s.snapshot_table(&t, true).unwrap());
-        assert!(!s.snapshot_table(&t, true).unwrap());
-        assert!(s.tables_kept.borrow().contains_key(&t));
-        // Written: compared again and kept as a new version.
-        let path = s.path(&t);
-        let mut bytes = crate::vfs::read(&path).unwrap();
-        bytes.extend_from_slice(b"changed");
-        crate::vfs::write(&path, &bytes).unwrap();
-        assert!(s.snapshot_table(&t, true).unwrap());
-        assert_eq!(names(&s).len(), 2);
-        assert!(!s.snapshot_table(&t, true).unwrap());
-        // Its newest version removed: the file is kept again.
-        let newest = names(&s)[0].clone();
-        crate::versions::remove(&s.history_base(), &t, &newest, false).unwrap();
-        assert!(s.snapshot_table(&t, true).unwrap());
-        assert_eq!(names(&s).len(), 2);
-    }
-
-    /// A 数据表 with 笔记 columns lives in a folder of its name with its notes
-    /// (`Store::table_folder`): the folder shows as the table, renames with it,
-    /// goes to the 回收站 and back with it, and the paths in its 笔记 cells
-    /// follow whatever moves.
-    #[cfg(not(target_family = "wasm"))]
-    #[test]
-    fn a_table_lives_with_its_notes() {
-        use crate::table::{Doc, FieldOpts, FieldType, Value, sqlite};
-        let lib = Lib::new("table-folder");
-        let mut s = lib.open();
-        let outside = s.create_from(&doc("别处的笔记")).unwrap();
-        let table = s
-            .create_table_in("书单", &crate::table::Base::blank(0), None)
-            .unwrap();
-        assert!(
-            s.abs("书单.sqlite").fs_is_file()
-                && s.folder_of_note(&table).is_none()
-                && !s.can_have_children(&table)
-        );
-        // the table's cells: a note beside it, one elsewhere
-        let cells = |s: &Store, rel: &str| -> Vec<String> {
-            let b = sqlite::load(&s.abs(rel)).unwrap();
-            let t = &b.tables[0];
-            let f = t
-                .fields
-                .iter()
-                .find(|f| f.ty == FieldType::Note)
-                .unwrap()
-                .id;
-            t.records
-                .iter()
-                .filter_map(|r| match r.get(f) {
-                    Value::Text(h) => Some(h.clone()),
-                    _ => None,
-                })
-                .collect()
-        };
-        let point = |s: &Store, rel: &str, hrefs: &[&str]| {
-            let mut d = Doc::new(sqlite::load(&s.abs(rel)).unwrap());
-            let t = d.base.tables[0].id;
-            let f = d
-                .add_field(t, None, "读书笔记", FieldType::Note, FieldOpts::default())
-                .unwrap();
-            let rows: Vec<_> = d.base.tables[0].records.iter().map(|r| r.id).collect();
-            d.set_cells(
-                t,
-                hrefs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, h)| (rows[i], f, Value::Text(h.to_string())))
-                    .collect(),
-            );
-            sqlite::save(&s.abs(rel), &d.base, &d.dirty).unwrap();
-        };
-        point(&s, "书单.sqlite", &["别处的笔记.xml"]);
-        // its first 笔记 column: into a folder of its name, which takes its place; the path out of it follows
-        let journal = s.track_file_changes();
-        let folder = s.table_folder(&table).unwrap();
-        assert!(s.abs("书单/书单.sqlite").fs_is_file() && !s.abs("书单.sqlite").fs_exists());
-        assert_eq!(cells(&s, "书单/书单.sqlite"), ["../别处的笔记.xml"]);
-        assert_eq!(
-            (
-                s.folder_of_note(&table).as_deref(),
-                s.note_of(&folder).as_deref()
-            ),
-            (Some(folder.as_str()), Some(table.as_str()))
-        );
-        assert_eq!(s.table_folder(&table).unwrap(), folder, "already there");
-        // listed as one row: the table (its name, its kind), the notes under it
-        let note = s.create_from_in(&doc("三体"), Some(&folder)).unwrap();
-        assert!(s.abs("书单/三体.xml").fs_is_file());
-        let list = s.list();
-        let row = list.iter().find(|e| e.id == folder).unwrap();
-        assert_eq!(
-            (
-                row.note.as_deref(),
-                row.title.as_str(),
-                row.meta.kind,
-                row.meta.folder.is_some()
-            ),
-            (Some(table.as_str()), "书单", DocKind::Table, true)
-        );
-        assert_eq!(
-            list.iter()
-                .find(|e| e.id == note)
-                .unwrap()
-                .meta
-                .parent
-                .as_deref(),
-            Some(folder.as_str())
-        );
-        // a note renamed, a note moved out: the cells follow
-        let mut d = Doc::new(sqlite::load(&s.abs("书单/书单.sqlite")).unwrap());
-        let (t, f) = (
-            d.base.tables[0].id,
-            d.base.tables[0]
-                .fields
-                .iter()
-                .find(|f| f.ty == FieldType::Note)
-                .unwrap()
-                .id,
-        );
-        let second = d.base.tables[0].records[1].id;
-        d.base.writer = crate::table::Writer("agent:整理".into());
-        d.set_cells(t, vec![(second, f, Value::Text("三体.xml".into()))]);
-        sqlite::save(&s.abs("书单/书单.sqlite"), &d.base, &d.dirty).unwrap();
-        s.rename(&note, "三体 II").unwrap();
-        assert_eq!(
-            cells(&s, "书单/书单.sqlite"),
-            ["../别处的笔记.xml", "三体 II.xml"]
-        );
-        // the row whose cell followed was changed by the app, and says so beside when
-        let by = |s: &Store| {
-            sqlite::load(&s.abs("书单/书单.sqlite")).unwrap().tables[0]
-                .records
-                .iter()
-                .map(|r| r.updated_by.clone().unwrap_or_default())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(by(&s)[..2], ["user", "user"]);
-        s.rename(&outside, "搬走的").unwrap();
-        s.set_parent(&note, None).unwrap();
-        assert_eq!(
-            cells(&s, "书单/书单.sqlite"),
-            ["../搬走的.xml", "../三体 II.xml"]
-        );
-        s.set_parent(&note, Some(&folder)).unwrap();
-        // the table renamed (through its row or itself): folder and file keep one name, the paths still right
-        s.rename(&folder, "读过的书").unwrap();
-        assert!(
-            s.abs("读过的书/读过的书.sqlite").fs_is_file()
-                && s.abs("读过的书/三体 II.xml").fs_is_file()
-                && !s.abs("书单").fs_exists()
-        );
-        assert_eq!(
-            cells(&s, "读过的书/读过的书.sqlite"),
-            ["../搬走的.xml", "三体 II.xml"]
-        );
-        assert_eq!(s.note_of(&folder).as_deref(), Some(table.as_str()));
-        // moved into another folder: the notes go with it
-        let shelf = s.create_folder("架", None).unwrap();
-        s.set_parent(&folder, Some(&shelf)).unwrap();
-        assert!(
-            s.abs("架/读过的书/读过的书.sqlite").fs_is_file()
-                && s.abs("架/读过的书/三体 II.xml").fs_is_file()
-        );
-        assert_eq!(
-            cells(&s, "架/读过的书/读过的书.sqlite"),
-            ["../../搬走的.xml", "三体 II.xml"]
-        );
-        // deleted: the notes go with the table, and come back with it
-        s.delete(&folder, None).unwrap();
-        assert!(!s.abs("架/读过的书").fs_exists() && s.abs("搬走的.xml").fs_is_file());
-        assert!(s.list().iter().all(|e| e.id != note && e.id != table));
-        s.restore(&folder).unwrap();
-        assert!(
-            s.abs("架/读过的书/读过的书.sqlite").fs_is_file()
-                && s.abs("架/读过的书/三体 II.xml").fs_is_file()
-        );
-        assert_eq!(
-            s.list()
-                .iter()
-                .find(|e| e.id == folder)
-                .unwrap()
-                .note
-                .as_deref(),
-            Some(table.as_str())
-        );
-        drop(journal);
-        // a folder that holds a document of its name too: the document is its 正文, the table a child
-        crate::vfs::write(
-            s.abs("架/读过的书/读过的书.xml"),
-            docxml::serialize(&doc("读过的书")),
-        )
-        .unwrap();
-        let list = s.list();
-        let page = list
-            .iter()
-            .find(|e| e.meta.rel == "架/读过的书/读过的书.xml")
-            .unwrap();
-        assert_eq!(
-            list.iter()
-                .find(|e| e.id == folder)
-                .unwrap()
-                .note
-                .as_deref(),
-            Some(page.id.as_str())
-        );
-        // a 画板 or a Markdown file is never moved into a folder this way
-        let md = s.create_markdown(&doc("纯文本"), "").unwrap();
-        assert!(s.table_folder(&md).is_err() && s.table_folder(&outside).is_err());
-    }
-
     /// What is done in the Finder shows: new folders and files, removed ones,
     /// iCloud files not downloaded yet. Deleting `.delu/library/` loses only the
     /// attached information: notes, folders and links are all in the files.
@@ -15026,63 +14441,6 @@ mod tests {
         assert!(day.join("spare 2.png").fs_is_file());
     }
 
-    /// A 数据表 keeps its attachments inside SQLite, as a library file, one
-    /// embedded in a page, or a version of either; and SQLite's own files
-    /// beside an embedded one are never offered.
-    #[test]
-    fn unused_assets_read_every_table() {
-        let lib = Lib::new("sweep-tables");
-        for name in [
-            "in-file.png",
-            "in-embedded.png",
-            "in-version.png",
-            "spare.png",
-            "t.sqlite-journal",
-        ] {
-            asset(&lib, name);
-        }
-        let base = |name: &str| {
-            use crate::table::*;
-            let mut b = Base::blank_named(0, "T", "文本");
-            let id = b.new_id();
-            let t = &mut b.tables[0];
-            t.fields.push(Field {
-                id,
-                name: "附件".into(),
-                ty: FieldType::Attachment,
-                opts: FieldOpts::default(),
-                desc: String::new(),
-            });
-            t.records[0].cells.insert(
-                id,
-                Value::Files(vec![Attachment {
-                    path: format!(".assets/{name}"),
-                    name: name.into(),
-                }]),
-            );
-            b
-        };
-        crate::table::sqlite::create(&lib.0.join("表.sqlite"), &base("in-file.png")).unwrap();
-        crate::table::sqlite::create(
-            &Store::assets_in(&lib.0).join("t.sqlite"),
-            &base("in-embedded.png"),
-        )
-        .unwrap();
-        page_at(
-            &lib,
-            "page.xml",
-            "<title>P</title>\n<table src=\".assets/t.sqlite\"/>",
-        );
-        crate::vfs::create_dir_all(lib.0.join(".delu/library/history/x")).unwrap();
-        crate::table::sqlite::create(
-            &lib.0
-                .join(".delu/library/history/x/1700000000000-0000abcd.sqlite"),
-            &base("in-version.png"),
-        )
-        .unwrap();
-        assert_eq!(spare_assets(&lib, vec![]), ["spare.png"]);
-    }
-
     /// Bytes that are not text (a Finder `.DS_Store` in the 回收站) are no
     /// reason to give up; a page iCloud has not downloaded is.
     #[test]
@@ -15612,8 +14970,6 @@ mod tests {
         s.set_width(&a, PageWidth::Wide).unwrap();
         s.create_markdown_in(&doc("笔记"), "---\ntags: [x]\n---\n", Some(&f))
             .unwrap();
-        s.create_table_in("书单", &crate::table::Base::blank(0), Some(&f))
-            .unwrap();
         let sub = s.create_folder("子夹", Some(&f)).unwrap();
         s.create_from_in(&doc("乙"), Some(&sub)).unwrap();
         let journal = s.track_file_changes();
@@ -15622,7 +14978,6 @@ mod tests {
         for rel in [
             "资料 副本/甲.xml",
             "资料 副本/笔记.md",
-            "资料 副本/书单.sqlite",
             "资料 副本/子夹/乙.xml",
         ] {
             assert!(s.abs(rel).fs_is_file(), "{rel}");
@@ -15643,7 +14998,7 @@ mod tests {
                 .filter(|e| e.meta.parent.as_deref() == Some(p))
                 .count()
         };
-        assert_eq!((inside(&copy), inside(&f)), (4, 4));
+        assert_eq!((inside(&copy), inside(&f)), (3, 3));
         assert!(list.iter().any(|e| e.meta.parent.as_deref() == Some(&copy)
             && e.title == "甲"
             && e.meta.width == PageWidth::Wide));
@@ -15651,21 +15006,16 @@ mod tests {
         // 撤销: one step, the copy goes; the original stays.
         s.apply_file_history(&changes, false).unwrap();
         assert!(!s.abs("资料 副本").fs_exists() && !s.index.contains_key(&copy));
-        assert!(s.abs("资料/子夹/乙.xml").fs_is_file() && s.abs("资料/书单.sqlite").fs_is_file());
+        assert!(s.abs("资料/子夹/乙.xml").fs_is_file());
         s.apply_file_history(&changes, true).unwrap();
-        assert!(
-            s.abs("资料 副本/子夹/乙.xml").fs_is_file()
-                && s.abs("资料 副本/书单.sqlite").fs_is_file()
-        );
+        assert!(s.abs("资料 副本/子夹/乙.xml").fs_is_file());
     }
 
     /// A folder's copy links within itself (BATCH_FOLDERS.md「后续」): a mention, a plain link to
-    /// a file and a 数据表's 笔记 cell that point at a page copied with it point at the copy, in
+    /// a file that point at a page copied with it point at the copy, in
     /// a folder inside it too; what points outside the folder points where it did. One undo.
-    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_folders_copy_links_to_its_own_pages() {
-        use crate::table::{Doc, FieldOpts, FieldType, Value, sqlite};
         let lib = Lib::new("dup-links");
         let mut s = lib.open();
         let other = s.create_from(&doc("其他")).unwrap();
@@ -15707,44 +15057,6 @@ mod tests {
             Some(&f),
         )
         .unwrap();
-        // A 数据表 with its notes (its folder, `table_folder`), and one pointing out of it.
-        let table = s
-            .create_table_in("书单", &crate::table::Base::blank(0), Some(&f))
-            .unwrap();
-        let tf = s.table_folder(&table).unwrap();
-        s.create_from_in(&doc("三体"), Some(&tf)).unwrap();
-        let rel = "资料/书单/书单.sqlite";
-        let mut d = Doc::new(sqlite::load(&s.abs(rel)).unwrap());
-        let t = d.base.tables[0].id;
-        let nf = d
-            .add_field(t, None, "读书笔记", FieldType::Note, FieldOpts::default())
-            .unwrap();
-        let rows: Vec<_> = d.base.tables[0].records.iter().map(|r| r.id).collect();
-        d.set_cells(
-            t,
-            vec![
-                (rows[0], nf, Value::Text("三体.xml".into())),
-                (rows[1], nf, Value::Text("../乙.xml".into())),
-                (rows[2], nf, Value::Text("../../其他.xml".into())),
-            ],
-        );
-        sqlite::save(&s.abs(rel), &d.base, &d.dirty).unwrap();
-        let cells = |s: &Store, rel: &str| -> Vec<String> {
-            let t = &sqlite::load(&s.abs(rel)).unwrap().tables[0];
-            let f = t
-                .fields
-                .iter()
-                .find(|f| f.ty == FieldType::Note)
-                .unwrap()
-                .id;
-            t.records
-                .iter()
-                .filter_map(|r| match r.get(f) {
-                    Value::Text(h) => Some(h.clone()),
-                    _ => None,
-                })
-                .collect()
-        };
         let journal = s.track_file_changes();
         let copy = s.duplicate(&f, "资料 副本").unwrap();
         let changes = journal.take();
@@ -15795,10 +15107,6 @@ mod tests {
         assert!(
             file.contains("href=\"子夹/丙.xml\"") && file.contains("href=\"../其他.xml\""),
             "{file}"
-        );
-        assert_eq!(
-            cells(&s, "资料 副本/书单/书单.sqlite"),
-            ["三体.xml", "../乙.xml", "../../其他.xml"]
         );
         // The original as it was.
         assert!(

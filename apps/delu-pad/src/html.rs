@@ -331,26 +331,6 @@ impl Writer<'_> {
                 let _ = write!(out, "<div class=\"b\"{align}>{}", esc(&f.name));
                 out.push_str("</div>");
             }
-            // A 数据库 as a plain table of the view it shows.
-            BlockKind::DataTable(t) => {
-                let grid = delu_doc::table::block_grid(&crate::store::Store::active_dir(), t);
-                if !grid.is_empty() {
-                    out.push_str("<table>");
-                    for (i, row) in grid.iter().enumerate() {
-                        out.push_str("<tr>");
-                        for cell in row {
-                            let _ = write!(
-                                out,
-                                "<{0}>{1}</{0}>",
-                                if i == 0 { "th" } else { "td" },
-                                esc(cell)
-                            );
-                        }
-                        out.push_str("</tr>");
-                    }
-                    out.push_str("</table>");
-                }
-            }
             BlockKind::Countdown(c) => {
                 // The add-on's face as of the export.
                 let left = c.remaining(crate::time::now_ms());

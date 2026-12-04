@@ -149,7 +149,6 @@ mod shortcuts;
 mod sidebar;
 mod sidebar_drag;
 mod sidebar_drop;
-mod table;
 mod theme;
 mod themes;
 mod transfer;

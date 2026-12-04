@@ -215,7 +215,7 @@ impl Gen<'_> {
     fn block(&mut self, depth: usize) -> Block {
         let deep = depth >= 3;
         let rng = &mut *self.rng;
-        let mut b = match rng.below(if deep { 8 } else { 19 }) {
+        let mut b = match rng.below(if deep { 8 } else { 18 }) {
             0..=4 => {
                 let k = text_kind(rng);
                 Block::new(k, rich(rng, false))
@@ -309,19 +309,7 @@ impl Gen<'_> {
                 }),
                 RichText::default(),
             ),
-            15 => {
-                let mut t = crate::table::TableRef::new(
-                    *rng.pick(&[".assets/3f2a.sqlite", "数据/表 & 1.sqlite"]),
-                );
-                (t.table, t.view, t.height, t.width) = (
-                    rng.chance(50).then(|| "任务".into()),
-                    rng.chance(50).then(|| "看板 & <1>".into()),
-                    (100 + rng.below(600)) as f32,
-                    rng.chance(30).then_some(960.),
-                );
-                Block::new(BlockKind::DataTable(t), RichText::default())
-            }
-            16 => parse(rng.pick(&[
+            15 => parse(rng.pick(&[
                 "<title></title><okr id=\"1\"><p>未知 &amp; x</p></okr>",
                 "<title></title><sheet token=\"shtabc\"/>",
                 "<title></title><whiteboard type=\"blank\"/>",

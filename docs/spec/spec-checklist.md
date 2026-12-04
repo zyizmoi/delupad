@@ -111,7 +111,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | LIB-08 | Open note is a raised page with 1 px border and whisper shadow | design-notes §4 | All | partial | Theme tokens exist; shadow recipe not audited. |
 | LIB-09 | Renaming a note keeps its annotations and feedback (id in frontmatter) | BRIEF §4.2 | All | done-verified | delu-reader test `renaming_a_note_keeps_its_feedback`; delu-core annotations tests |
 | LIB-10 | Back / forward navigation history | BRIEF §1 (writing app) | Desktop, Web | done-unverified | apps/delu-pad/src/nav_history.rs inherited. |
-| LIB-11 | Fork cut down to Markdown only (no databases, boards, `.xml` notes) | BRIEF §3.1 bullet 2 | All | partial | Boards are removed outright (feat!: remove boards). apps/delu-pad/src/delu.rs flags hide creation; table/, feishu_theme.rs, siyuan.rs, datatable code still compiled and shipped (wasm 25.9 MB). |
+| LIB-11 | Fork cut down to Markdown only (no databases, boards, `.xml` notes) | BRIEF §3.1 bullet 2 | All | partial | Boards and databases are removed outright (feat!: remove boards, feat!: remove databases). apps/delu-pad/src/delu.rs flag hides .xml creation; feishu_theme.rs, siyuan.rs and the .xml code still compiled and shipped (wasm 25.9 MB). |
 | LIB-12 | English only at launch | BRIEF §10 | All | partial | Eight extra locale tables in apps/delu-pad/src/l10n/ and Chinese source strings remain compiled; user-visible default English. |
 | LIB-13 | Rebrand: no "Quiet" in UI, default folder "Delu Notes", bundle id | BRIEF §10 | All | partial | Done per docs/architecture/fork-history.md. Still Quiet: `quiet` CLI and `.quiet/` data folder, settings "Agent" page (see SET-12), GUIDE URL to s1dashu/quiet-md. |
 | LIB-14 | Command palette (⌘K) is the primary jump surface | BRIEF §7, mockup Palette | All | missing | See KB-01. parity.md lists the palette as "built"; no such surface exists (Cmd+K is Link). |
@@ -346,7 +346,7 @@ Test run on this branch: `cargo test --workspace` passes (435 tests: unit, integ
 | PERF-03 | Typing latency, 10k-word note: < 8 ms per frame | BRIEF §7 | Desktop, Web | deferred | Native deferred; web could be measured via Orca (not done). |
 | PERF-04 | Idle CPU 0 % (no redraw loop) after 30 s | BRIEF §7, §3.1 | Desktop, Web | partial | Reader polls every 2 s (RD-32). Needs a profile of an idle window on web. |
 | PERF-05 | Download < 30 MB (desktop) | BRIEF §7 | Desktop | missing | No release binary measured; Quiet reported 18 MB before our additions. |
-| PERF-06 | Web download 9–16 MB compressed | BRIEF §3.3 | Web | partial | wasm is 25.9 MB after wasm-opt (docs/architecture/APP.md); compressed size not recorded; dead table/l10n code inflates it. |
+| PERF-06 | Web download 9–16 MB compressed | BRIEF §3.3 | Web | partial | wasm is 25.9 MB after wasm-opt (docs/architecture/APP.md); compressed size not recorded; dead l10n code inflates it. |
 | PERF-07 | AI calls while idle: 0 | BRIEF §7 | All | done-verified | Engine only plans runs from dirty blocks; delu-ai tests (no plan with no edits) |
 | PERF-08 | Index lazily; re-parse only files whose hash changed | BRIEF §7 | All | partial | delu-core index.rs hashing not confirmed; app mirror caps at 300 notes / 200 KB each. |
 | PERF-09 | Virtualise blocks; margin notes laid out only for visible blocks; anchors resolved lazily | BRIEF §9 | Desktop, Web | partial | Quiet editor virtualises; margin lays out all cards (margin.rs). |

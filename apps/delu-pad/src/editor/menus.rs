@@ -26,7 +26,6 @@ pub enum SlashKind {
     Button,
     File,
     Reminder,
-    DataTable,
 }
 
 pub struct SlashItem {
@@ -252,14 +251,6 @@ pub const SLASH_ITEMS: &[SlashItem] = &[
         keywords: &["latex", "formula", "equation", "math"],
     },
     SlashItem {
-        kind: SlashKind::DataTable,
-        label: "Database",
-        icon: "doc-table",
-        color: TEAL,
-        group: 1,
-        keywords: &["database", "bitable", "datatable", "base"],
-    },
-    SlashItem {
         kind: SlashKind::Button,
         label: "Button",
         icon: "button",
@@ -295,7 +286,6 @@ pub fn markdown_ok(kind: SlashKind) -> bool {
             | SlashKind::Button
             | SlashKind::Reminder
             | SlashKind::Countdown
-            | SlashKind::DataTable
     )
 }
 
@@ -743,7 +733,6 @@ mod tests {
             ("col", "Columns"),
             ("count", "Countdown"),
             ("call", "Callout"),
-            ("data", "Database"),
             ("togg", "Toggle"),
         ] {
             let r = filter_slash(q);
@@ -764,7 +753,7 @@ mod tests {
         );
         // Sub-page list left the menu with folders (pages no longer hold pages).
         assert_eq!(r.len(), SLASH_ITEMS.iter().filter(|i| i.group == 1).count());
-        assert_eq!(r.len(), 10);
+        assert_eq!(r.len(), 9);
         assert!(filter_slash("zzz").is_empty());
         assert_eq!(SLASH_ITEMS[filter_slash("count")[0]].label, "Countdown");
         let r = filter_slash("list");

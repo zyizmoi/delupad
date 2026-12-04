@@ -146,7 +146,7 @@ Fonts are static instances, Latin subset, embedded in the program (`src/delu_fon
 
 ## 3. Components
 
-The component library is in `src/design/`. The list, usage rules and replacement progress are in [COMPONENTS.md](COMPONENTS.md). The table below gives the names in the data table's `src/table/style.rs` (they now all forward to the component library) and their key points.
+The component library is in `src/design/`. The list, usage rules and replacement progress are in [COMPONENTS.md](COMPONENTS.md). The table below gives the names the data table's `src/table/style.rs` forwarded (the data table is removed; the gallery's `gallery/style.rs` keeps the ones its pages use) and their key points.
 
 | component | shadcn equivalent | key points |
 |---|---|---|
@@ -179,7 +179,7 @@ The data table grid itself (shadcn has only static tables):
 
 ## 4. How to use and extend
 
-- The UI uses only components and tokens from `src/design/` (in the data table you can also use the forwarding names in `style.rs`). Do not write hex colors. Do not write radius, border and shadow inline.
+- The UI uses only components and tokens from `src/design/`. Do not write hex colors. Do not write radius, border and shadow inline.
 - **Pointer:** clickable controls such as buttons, menu items, rows and switches use the normal arrow (`cursor_default()`, like native macOS controls and shadcn). The hand is only for links: links in body text, @documents and footnotes (#538). The drawing board keeps Excalidraw's pointers.
 - **A component is missing:**
   1. First find the matching component in the shadcn source. Look at `style-nova.css` for colors, and `style-vega.css` for sizes and radius.

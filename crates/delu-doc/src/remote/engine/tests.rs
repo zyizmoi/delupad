@@ -9,7 +9,6 @@ fn only_delu_files_are_synced() {
     for p in [
         "周报.xml",
         "a/b/提案.md",
-        "表.sqlite",
         "README.MD",
         ".gitignore",
         ".assets/a1b2.png",
@@ -35,7 +34,6 @@ fn only_delu_files_are_synced() {
         ".delu/library/trash",
         ".assets/thumbs/a.png",
         ".assets",
-        "表.sqlite-journal",
         "周报.xml.1234.tmp",
         ".DS_Store",
         "a/.DS_Store",
@@ -122,10 +120,9 @@ fn titles_of_the_documents() {
         ".assets/a.png",
         "周报.xml",
         ".delu/library/meta/d.json",
-        "表.sqlite",
     ]
     .map(String::from);
-    assert_eq!(titles(&paths), ["方案", "周报", "表"]);
+    assert_eq!(titles(&paths), ["方案", "周报"]);
 }
 
 // ------------------------------------------------------------ two devices
@@ -777,31 +774,6 @@ fn both_editing_one_paragraph_keeps_the_merge_here_and_theirs_as_a_copy() {
         a.sync_by(&r, &DocMerger, |_| {}).unwrap();
         assert_eq!(a.files(), map(&[(p, merged.as_str())]), "{p}");
     }
-}
-
-#[test]
-fn other_files_are_not_merged_by_contents() {
-    let (r, a, b) = (
-        FakeRemote::new(),
-        Device::new("MacBook"),
-        Device::new("iPad"),
-    );
-    a.write("表.sqlite", "base");
-    a.sync(&r);
-    b.sync(&r);
-    a.write("表.sqlite", "mac");
-    b.write("表.sqlite", "ipad");
-    a.sync_by(&r, &DocMerger, |_| {}).unwrap();
-    let o = b.sync_by(&r, &DocMerger, |_| {}).unwrap();
-    assert_eq!(
-        o.conflicts,
-        vec![(
-            "表.sqlite".to_string(),
-            "表（冲突 · iPad）.sqlite".to_string(),
-            1
-        )]
-    );
-    assert_eq!(b.read("表.sqlite").as_deref(), Some("ipad"));
 }
 
 // ------------------------------------------------------------ random two-device runs

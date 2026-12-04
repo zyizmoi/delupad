@@ -88,7 +88,6 @@ pub fn kind_name(k: &BlockKind) -> String {
         BlockKind::SubPageList => "subpages".into(),
         BlockKind::Countdown(_) => "countdown".into(),
         BlockKind::File(_) => "file".into(),
-        BlockKind::DataTable(_) => "datatable".into(),
         BlockKind::Raw { tag, .. } => format!("raw:{tag}"),
     }
 }
@@ -116,7 +115,6 @@ pub fn text_of(b: &Block) -> String {
             .join("\n"),
         BlockKind::Image { caption, src, .. } => caption.clone().unwrap_or_else(|| src.clone()),
         BlockKind::File(f) => f.name.clone(),
-        BlockKind::DataTable(t) => t.src.clone(),
         _ => shown(&b.text),
     }
 }

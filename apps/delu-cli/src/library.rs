@@ -66,15 +66,6 @@ impl Session {
         let i = self.doc_arg(a)?;
         let id = self.saved_id(i)?;
         let v = self.version(&id, need(a, "version")?)?;
-        if self.docs[i].kind == "table" {
-            self.pending.push(Pending::RestoreTable {
-                id,
-                version: v.name.clone(),
-            });
-            return Ok(
-                json!({ "path": self.docs[i].path, "restore": v.name, "time": date_ms(v.ms) }),
-            );
-        }
         let doc = self
             .lib_of(&id)?
             .version_document(&id, &v.name)
@@ -707,7 +698,6 @@ fn app_language_is_chinese() -> bool {
 enum FileKind {
     Markdown,
     DocxXml,
-    Csv,
 }
 
 fn kind_of_file(p: &Path) -> R<FileKind> {
@@ -719,16 +709,15 @@ fn kind_of_file(p: &Path) -> R<FileKind> {
     Ok(match ext.as_str() {
         "md" | "markdown" | "mark" | "txt" => FileKind::Markdown,
         "xml" => FileKind::DocxXml,
-        "csv" | "tsv" => FileKind::Csv,
         _ => {
             return Err(fail("unsupported", format!("cannot import .{ext} files"))
-                .hint("Markdown (.md, .txt), DocxXML (.xml) and CSV/TSV are imported"));
+                .hint("Markdown (.md, .txt) and DocxXML (.xml) are imported"));
         }
     })
 }
 
 /// `path` as a new document in folder `parent` (as the app's 导入): Markdown
-/// stays Markdown with its pictures copied in, CSV becomes a 数据表.
+/// stays Markdown with its pictures copied in.
 pub(crate) fn import_file(
     store: &mut Store,
     top: &Path,
@@ -783,12 +772,6 @@ pub(crate) fn import_file(
             store.create_markdown_in(&doc, delu_doc::markdown::front_matter(text).0, parent)
         }
         FileKind::DocxXml => store.import_into(path, parent),
-        FileKind::Csv => {
-            let mut base = delu_doc::table::Base::default();
-            let t = delu_doc::table::csv::import(&mut base, &stem, text);
-            base.tables.push(t);
-            store.create_table_in(&stem, &base, parent)
-        }
     };
     made.map_err(|e| fail("io", format!("{}: {e:#}", path.display())))
 }

@@ -1,5 +1,5 @@
 //! Per-document version history. A snapshot is the previous on-disk text of
-//! a document (or a 数据表's whole `.sqlite` file), kept verbatim under `.delu/library/history/<id>/`. The directory is its own
+//! a document, kept verbatim under `.delu/library/history/<id>/`. The directory is its own
 //! index: no global manifest to merge, back up or corrupt. Older builds do
 //! not read this directory, so the layout needs no FORMAT bump.
 
@@ -97,7 +97,7 @@ pub fn set_label(
     }
 }
 
-/// `<13-digit ms>-<8 hex>.xml|md|sqlite`; the fixed-width stamp sorts by time.
+/// `<13-digit ms>-<8 hex>.xml|md`; the fixed-width stamp sorts by time.
 pub fn stamp(name: &str) -> Option<u64> {
     name.split_once('-')?.0.parse().ok()
 }
@@ -107,10 +107,10 @@ fn safe_name(name: &str) -> bool {
         && !name.contains('\\')
         && !name.contains("..")
         && stamp(name).is_some()
-        && (name.ends_with(".xml") || name.ends_with(".md") || name.ends_with(".sqlite"))
+        && (name.ends_with(".xml") || name.ends_with(".md"))
 }
 
-/// Where a snapshot is (a 数据表's is opened in place, read-only, to preview it).
+/// Where a snapshot is.
 pub fn path(internal_dir: &Path, id: &str, name: &str, trashed: bool) -> Result<PathBuf> {
     anyhow::ensure!(safe_name(name), "无效的历史版本文件名");
     Ok(base(internal_dir, trashed).join(id).join(name))
@@ -187,7 +187,7 @@ pub fn snapshot(
     snapshot_bytes(internal_dir, id, ext, previous.as_bytes(), ms, limit, force)
 }
 
-/// `snapshot` for any kept kind (`xml`, `md`, a 数据表's `sqlite`), as bytes.
+/// `snapshot` for any kept kind (`xml`, `md`), as bytes.
 pub fn snapshot_bytes(
     internal_dir: &Path,
     id: &str,
@@ -213,7 +213,7 @@ pub fn snapshot_unbudgeted(
     limit: u32,
     force: bool,
 ) -> Result<()> {
-    if previous.is_empty() || !matches!(ext, "xml" | "md" | "sqlite") {
+    if previous.is_empty() || !matches!(ext, "xml" | "md") {
         return Ok(());
     }
     let mut versions = list(internal_dir, id, false);
@@ -444,25 +444,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(list(&internal_dir, "a", false).len(), 20);
-        crate::vfs::remove_dir_all(&internal_dir).unwrap();
-    }
-
-    #[test]
-    fn table_files_keep_byte_snapshots() {
-        let internal_dir = lib();
-        let ms = 1_700_000_000_000;
-        let a = [0u8, 1, 2, 255];
-        snapshot_bytes(&internal_dir, "t", "sqlite", &a, ms, 20, true).unwrap();
-        snapshot_bytes(&internal_dir, "t", "sqlite", &a, ms + 1, 20, true).unwrap();
-        snapshot_bytes(&internal_dir, "t", "sqlite", &[9u8, 9], ms + 2, 20, true).unwrap();
-        let v = list(&internal_dir, "t", false);
-        assert_eq!(v.len(), 2);
-        assert!(v[0].name.ends_with(".sqlite"));
-        assert_eq!(
-            read_bytes(&internal_dir, "t", &v[1].name, false).unwrap(),
-            a
-        );
-        assert!(path(&internal_dir, "t", "../x.sqlite", false).is_err());
         crate::vfs::remove_dir_all(&internal_dir).unwrap();
     }
 
