@@ -1180,6 +1180,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "delu-embed"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "delu-md"
 version = "0.1.0"
 dependencies = [
@@ -1207,6 +1216,7 @@ dependencies = [
  "delu-ai",
  "delu-annot",
  "delu-core",
+ "delu-embed",
  "delu-md",
  "delu-ports",
  "serde_json",
