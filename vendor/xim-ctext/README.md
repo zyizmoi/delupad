@@ -1,5 +1,7 @@
 # xim-ctext (vendored)
 
+**Provenance.** Upstream: https://github.com/Riey/xim-rs, path `xim-ctext`, commit `65f77e44524ba487285a63aac4080faf2c05b4ed` (the `.cargo_vcs_info.json` of the published 0.3.0 crate). The crates.io package `xim-ctext-0.3.0.crate` has SHA-256 `2ac61a7062c40f3c37b6e82eeeef835d5cc7824b632a72784a89b3963c33284c`. Re-sync cadence: check upstream for a new release when `zed-xim` changes in a GPUI sync (`vendor/PATCHES.md`), and at least once every six months; re-apply the changes below on top of it.
+
 [xim-ctext](https://crates.io/crates/xim-ctext) 0.3.0 from [xim-rs](https://github.com/Riey/xim-rs), MIT (see `LICENSE`). GPUI's X11 input method client (`zed-xim`) passes everything the input method sends through `compound_text_to_utf8` and unwraps the result with `.expect()`.
 
 Upstream decodes only text that is a single UTF-8 or JIS X 0208 segment. For anything else it returns an error, and that error crashes the app. IBus with Rime under a Chinese locale sends GB2312 segments (`ESC $ ) A`), which crashed Delu Pad as soon as a candidate was committed (issue #465, `zed-xim-0.4.0-zed/src/client.rs:190`).
