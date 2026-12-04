@@ -23,5 +23,5 @@ xcrun simctl install $dev $app
 log=${LOG:-target/ios/console.log}
 # simctl passes SIMCTL_CHILD_* to the app; an empty QUIET_MD_HOME would name no library.
 [[ -n $QUIET_MD_HOME ]] && export SIMCTL_CHILD_QUIET_MD_HOME=$QUIET_MD_HOME
-SIMCTL_CHILD_RUST_BACKTRACE=1 xcrun simctl launch --console-pty --terminate-running-process $dev com.s1dashu.quietmd > $log 2>&1 &
+SIMCTL_CHILD_RUST_BACKTRACE=1 xcrun simctl launch --console-pty --terminate-running-process $dev app.delu.pad > $log 2>&1 &
 echo "launched; console in $log"
