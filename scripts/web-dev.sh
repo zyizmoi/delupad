@@ -56,8 +56,11 @@ if [ -z "${SKIP_BUILD:-}" ]; then build; elif [ "${WATCH:-0}" = 1 ]; then inject
 
 echo "serving $out on http://127.0.0.1:$port/"
 if [ "${WATCH:-0}" = 1 ]; then
-  python3 -m http.server "$port" --bind 127.0.0.1 --directory "$out" &
-  server=$!
+  start_server() {
+    python3 -m http.server "$port" --bind 127.0.0.1 --directory "$out" &
+    server=$!
+  }
+  start_server
   wexec=
   cleanup_watch() {
     if [ -n "$wexec" ]; then kill "$wexec" 2>/dev/null || true; fi
@@ -73,7 +76,21 @@ if [ "${WATCH:-0}" = 1 ]; then
     -w "$root/Cargo.toml" -w "$root/Cargo.lock" \
     -- "$root/scripts/web-dev.sh" --cycle &
   wexec=$!
-  wait "$wexec"
+  # Supervise: the server is a background child, so nothing noticed when it died while the watcher kept
+  # rebuilding (port refused, no message). Say so loudly and start it again; stop when the watcher ends.
+  restarts=0
+  while kill -0 "$wexec" 2>/dev/null; do
+    if ! kill -0 "$server" 2>/dev/null; then
+      code=0; wait "$server" 2>/dev/null || code=$?
+      restarts=$((restarts + 1))
+      echo "web-dev: the HTTP server on port $port died (exit $code); restarting it (restart $restarts)" >&2
+      sleep 1
+      start_server
+      kill -0 "$server" 2>/dev/null || echo "web-dev: the restart failed, will retry" >&2
+    fi
+    sleep 2
+  done
+  wait "$wexec" 2>/dev/null || true
   exit 0
 fi
 cd "$out" && exec python3 -m http.server "$port" --bind 127.0.0.1

@@ -28,6 +28,7 @@ pub struct MockSpeechEngine {
     settled_ms: u32,
     availability: Availability,
     wake: Option<SpeechWake>,
+    paused: bool,
 }
 
 impl std::fmt::Debug for MockSpeechEngine {
@@ -53,6 +54,7 @@ impl MockSpeechEngine {
             settled_ms: 0,
             availability: Availability::Ready,
             wake: None,
+            paused: false,
         }
     }
 
@@ -113,7 +115,7 @@ impl MockSpeechEngine {
 
     /// Moves the clock on by `ms` and queues every scripted event now due.
     pub fn advance(&mut self, ms: u32) {
-        if !self.listening {
+        if !self.listening || self.paused {
             return;
         }
         self.clock_ms = self.clock_ms.saturating_add(ms);
@@ -174,6 +176,7 @@ impl SpeechEngine for MockSpeechEngine {
             return Err(SpeechError::Busy);
         }
         self.listening = true;
+        self.paused = false;
         self.clock_ms = 0;
         self.next = 0;
         self.queue.clear();
@@ -188,6 +191,7 @@ impl SpeechEngine for MockSpeechEngine {
         if !self.listening {
             return;
         }
+        self.paused = false;
         // A stretch still being spoken is settled as heard, like a real engine's last result.
         if let Some(text) = self.unsettled.take() {
             let end = self.clock_ms;
@@ -206,7 +210,41 @@ impl SpeechEngine for MockSpeechEngine {
 
     fn cancel(&mut self) {
         self.listening = false;
+        self.paused = false;
         self.queue.clear();
+    }
+
+    fn can_pause(&self) -> bool {
+        true
+    }
+
+    fn pause(&mut self) -> bool {
+        if !self.listening || self.paused {
+            return false;
+        }
+        // The stretch being spoken settles as heard, as a real engine's last result does.
+        if let Some(text) = self.unsettled.take() {
+            self.queue.push_back(SpeechEvent::Segment(SpeechSegment {
+                text,
+                start_ms: self.settled_ms,
+                end_ms: self.clock_ms,
+                pause_before_ms: 0,
+                low_confidence: Vec::new(),
+            }));
+            self.settled_ms = self.clock_ms;
+        }
+        self.queue.push_back(SpeechEvent::Level(0.0));
+        self.paused = true;
+        self.notify();
+        true
+    }
+
+    fn resume(&mut self) -> Result<(), SpeechError> {
+        if !self.listening || !self.paused {
+            return Err(SpeechError::Engine("not paused".into()));
+        }
+        self.paused = false;
+        Ok(())
     }
 
     fn drain(&mut self) -> Vec<SpeechEvent> {
@@ -237,6 +275,36 @@ mod tests {
             .collect();
         assert_eq!(segs, ["Rent caps hurt supply.", "Soil needs compost."]);
         assert_eq!(ev.last(), Some(&SpeechEvent::Ended(EndReason::Stopped)));
+    }
+
+    #[test]
+    fn pause_keeps_the_words_and_resume_carries_on() {
+        let mut e = MockSpeechEngine::speaking("Rent caps hurt supply. Soil needs compost.", 2);
+        assert!(e.can_pause());
+        e.start(&SpeechOptions::default()).unwrap();
+        e.advance(1_500);
+        assert!(e.pause());
+        assert!(!e.pause(), "already paused");
+        let before = e.drain();
+        assert!(
+            before
+                .iter()
+                .any(|ev| matches!(ev, SpeechEvent::Segment(_)))
+        );
+        e.advance(10_000);
+        assert_eq!(e.drain(), vec![], "nothing is heard while paused");
+        e.resume().unwrap();
+        e.advance(10_000);
+        e.stop();
+        let text: Vec<String> = e
+            .drain()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                SpeechEvent::Segment(s) => Some(s.text),
+                _ => None,
+            })
+            .collect();
+        assert_ne!(text, Vec::<String>::new());
     }
 
     #[test]

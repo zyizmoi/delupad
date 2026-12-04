@@ -771,11 +771,11 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "Minimize" => (0, "最小化窗口", "Minimize window"),
         "ToggleFullScreen" => (0, "进入 / 退出全屏", "Enter / exit full screen"),
         "OpenSettings" => (0, "打开设置", "Open Settings"),
-        "ToggleSidebar" => (0, "展开 / 收起侧栏", "Show / hide sidebar"),
+        "ToggleSidebar" => (0, "展开 / 收起侧栏", "Toggle sidebar"),
         "RevealInSidebar" => (0, "在侧栏中显示", "Reveal in sidebar"),
         "CopyPath" => (1, "复制路径", "Copy path"),
         "CopyRelativePath" => (1, "复制相对路径", "Copy relative path"),
-        "ToggleFocus" => (1, "进入 / 退出专注模式", "Enter / exit Focus Mode"),
+        "ToggleFocus" => (1, "进入 / 退出专注模式", "Toggle focus mode"),
         "ToggleDarkMode" => (0, "切换深色 / 浅色", "Toggle dark mode"),
         "GoBack" => (0, "后退", "Back"),
         "GoForward" => (0, "前进", "Forward"),
@@ -874,7 +874,8 @@ fn default_key(s: &Shortcuts, id: &str) -> String {
     if id == LAST_ID {
         return LAST_DEFAULT.into();
     }
-    if id.ends_with("::NewDoc") {
+    // The browser keeps the binding as written (⌘N in a Mac browser, as the palette says).
+    if id.ends_with("::NewDoc") && cfg!(not(target_family = "wasm")) {
         return if cfg!(not(target_os = "macos")) {
             "ctrl-n"
         } else {
@@ -900,6 +901,15 @@ pub fn key_of(cx: &App, id: &str) -> String {
         .map(|s| stored(&s.custom, id, &default_key(s, id)))
         .unwrap_or_default()
 }
+/// Window and app keys a browser tab has no use for (it owns them): closing the window,
+/// full screen, hiding, minimising, the second note window.
+fn web_hidden(name: &str) -> bool {
+    cfg!(target_family = "wasm")
+        && matches!(
+            name.rsplit("::").next().unwrap_or(name),
+            "CloseWindow" | "ToggleFullScreen" | "HideApp" | "Minimize" | "QuickNew"
+        )
+}
 /// (action, label, key) of the shortcuts the user can change, in settings order (the global one first).
 pub fn rows(cx: &App) -> Vec<(String, String, String)> {
     let Some(s) = cx.try_global::<Shortcuts>() else {
@@ -913,6 +923,9 @@ pub fn rows(cx: &App) -> Vec<(String, String, String)> {
     let mut names: Vec<&str> = s.base.iter().map(|b| b.action().name()).collect();
     names.sort_by_key(|n| !mine(n));
     for name in names {
+        if web_hidden(name) {
+            continue;
+        }
         if let Some(title) = label(name) {
             if rows.iter().any(|(_, id, t, _)| id == name || t == title) {
                 continue;
@@ -1588,7 +1601,7 @@ impl Workspace {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(crate::design::geo().section_gap))
+            .gap(px(crate::settings::SECTION_GAP))
             .children(general_error.map(|e| {
                 div()
                     .px(px(4.))

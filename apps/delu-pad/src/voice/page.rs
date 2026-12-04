@@ -148,9 +148,20 @@ impl Workspace {
                 Some("Audio"),
                 vec![row(
                     "Keep the recording",
-                    desc("Off: the recording is deleted when the text is ready. The web build never keeps one."),
-                    switch("voice-audio", p.keep_audio).on_click(cx.listener(|w, _, _, cx| {
-                        w.set_pref(|p| p.voice.keep_audio = !p.voice.keep_audio, cx)
+                    desc(if cfg!(target_family = "wasm") {
+                        "Not available on the web: the browser's speech recognition gives the words but not the recording, so nothing is kept. The desktop and phone apps can keep it."
+                    } else {
+                        "Off: the recording is deleted when the text is ready."
+                    }),
+                    switch(
+                        "voice-audio",
+                        p.keep_audio && !cfg!(target_family = "wasm"),
+                    )
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        // the web has no recording to keep: the switch does nothing there
+                        if !cfg!(target_family = "wasm") {
+                            w.set_pref(|p| p.voice.keep_audio = !p.voice.keep_audio, cx)
+                        }
                     })),
                 )
                 .into_any_element()],

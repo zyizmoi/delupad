@@ -91,6 +91,21 @@ pub(crate) fn story(n: usize) -> Say {
     Say::ALL[n % Say::ALL.len()]
 }
 
+/// The one fixed title proposal of the fixture (`?voice=mock&title=1`, spec §14.6), for the story
+/// of press number `n`. Every word is the person's own, so it passes the checks like a real one.
+pub(crate) fn title(n: usize) -> Option<&'static str> {
+    #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
+    if param("title").as_deref() == Some("1") {
+        return match story(n) {
+            Say::New => Some("Sourdough is about temperature"),
+            Say::Sure => Some("Parking costs fall on the neighbours"),
+            _ => None,
+        };
+    }
+    let _ = n;
+    None
+}
+
 /// The availability the page asked for, if it asked for a special one.
 fn availability() -> Option<Availability> {
     #[cfg(all(feature = "dev-seed", target_family = "wasm"))]
@@ -136,6 +151,18 @@ impl SpeechEngine for Driven {
     }
     fn cancel(&mut self) {
         self.inner.cancel();
+    }
+    fn can_pause(&self) -> bool {
+        self.inner.can_pause()
+    }
+    fn pause(&mut self) -> bool {
+        self.step();
+        self.last = None;
+        self.inner.pause()
+    }
+    fn resume(&mut self) -> Result<(), delu_ports::SpeechError> {
+        self.last = Some(web_time::Instant::now());
+        self.inner.resume()
     }
     fn drain(&mut self) -> Vec<delu_ports::SpeechEvent> {
         self.step();
