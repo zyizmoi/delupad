@@ -48,7 +48,11 @@ if grep -nF '.child("d")' app/src/delu_shell.rs > /dev/null; then bad 'app/src/d
 if grep -nE '<span class="logo">d</span>' design/mockup.html design/mockup-mobile.html design/mockup-ideas.build.mjs design/mockup-ideas.html docs/brief.html > /dev/null; then
   bad 'a mockup draws the "d" tile again'
 fi
-if ! grep -q 'delu-pad-symbol-small.svg' app/src/delu_shell.rs; then bad "the sidebar tile no longer uses the logo symbol"; fi
+# the sidebar tile is the live mark: the small symbol's layers, drawn by app/src/delu_face.rs
+if ! grep -q 'delu_face::face' app/src/delu_shell.rs; then bad "the sidebar tile no longer uses the logo symbol"; fi
+for f in pad ear eyes-shut eyes-open; do
+  [ -s "app/assets/branding/delu/$f.svg" ] || bad "the live mark's layer app/assets/branding/delu/$f.svg is missing"
+done
 
 for f in app/assets/branding/app-icon.png app/assets/branding/app-icon.ico app/assets/branding/app-icon-dev.png \
   app/assets/branding/delu-pad-symbol-small.svg app/packaging/windows/wizard-logo.bmp \
