@@ -162,7 +162,7 @@ mod web {
     pub(super) fn coarse(_cx: &App) -> bool {
         #[cfg(target_family = "wasm")]
         {
-            return state().and_then(|s| js_sys::Reflect::get(&s, &"coarse".into()).ok()).and_then(|v| v.as_bool()).unwrap_or(false);
+            state().and_then(|s| js_sys::Reflect::get(&s, &"coarse".into()).ok()).and_then(|v| v.as_bool()).unwrap_or(false)
         }
         #[cfg(not(target_family = "wasm"))]
         false
@@ -173,7 +173,7 @@ mod web {
         #[cfg(target_family = "wasm")]
         {
             let t = state().and_then(|s| js_sys::Reflect::get(&s, &"pointer".into()).ok()).and_then(|v| v.as_string())?;
-            return PointerKind::from_dom(&t);
+            PointerKind::from_dom(&t)
         }
         #[cfg(not(target_family = "wasm"))]
         None
@@ -186,7 +186,7 @@ mod web {
             let Some(s) = state() else { return false };
             let hw = js_sys::Reflect::get(&s, &"hardwareKey".into()).ok().and_then(|v| v.as_bool()).unwrap_or(false);
             let _ = js_sys::Reflect::set(&s, &"hardwareKey".into(), &false.into());
-            return hw;
+            hw
         }
         #[cfg(not(target_family = "wasm"))]
         false
