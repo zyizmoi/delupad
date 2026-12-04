@@ -18,6 +18,7 @@ pub(crate) const APP_ID: &str = "app.delu.pad";
 mod app;
 #[cfg(unix)]
 mod big_alloc;
+mod shell;
 #[cfg(unix)]
 #[global_allocator]
 static ALLOC: big_alloc::Alloc = big_alloc::Alloc;

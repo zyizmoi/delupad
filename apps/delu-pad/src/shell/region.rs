@@ -1,0 +1,58 @@
+//! A region of the window as a view that follows the Workspace.
+//!
+//! The view holds a weak handle to the Workspace and a builder: a plain function that makes the
+//! region's elements from the Workspace's state, as `MarginView` does. It observes the Workspace,
+//! so it renders again whenever the Workspace notifies, and not when a child view does.
+
+use gpui::{
+    AnyElement, Context, Entity, IntoElement, Render, Subscription, WeakEntity, Window, div,
+};
+
+use crate::app::Workspace;
+
+/// Builds a region's elements; runs inside the Workspace's context so `cx.listener` binds to it.
+pub(crate) type Build = fn(&mut Workspace, &mut Window, &mut Context<Workspace>) -> AnyElement;
+
+macro_rules! region_view {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        pub(crate) struct $name {
+            ws: WeakEntity<Workspace>,
+            build: Build,
+            _follow: Subscription,
+        }
+
+        impl $name {
+            pub(crate) fn new(ws: &Entity<Workspace>, build: Build, cx: &mut Context<Self>) -> Self {
+                Self {
+                    ws: ws.downgrade(),
+                    build,
+                    _follow: cx.observe(ws, |_, _, cx| cx.notify()),
+                }
+            }
+        }
+
+        impl Render for $name {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let build = self.build;
+                match self.ws.upgrade() {
+                    Some(ws) => ws.update(cx, |w, wcx| build(w, window, wcx)),
+                    None => div().into_any_element(),
+                }
+            }
+        }
+    };
+}
+
+region_view!(
+    /// The library sidebar.
+    Sidebar
+);
+region_view!(
+    /// The document's top bar.
+    TopBar
+);
+region_view!(
+    /// The status bar: path, saved state, Delu's state, word count.
+    StatusBar
+);

@@ -66,7 +66,11 @@ impl Digest {
     fn add(&mut self, c: &Change) {
         let p = c.path.as_str();
         self.conflict_copy |= delu_sync::detect_conflict_copy(p).is_some();
-        if !p.ends_with(".md") {
+        // Only the library's own notes: nothing inside a hidden folder (`.delu`, `.obsidian`,
+        // `.assets`) is one. The app writes its history and metadata there, and the reader treats
+        // a path it cannot index as new and writes it back, which the watcher reports again: a
+        // loop that kept the window drawing once a second after a single keystroke.
+        if !p.ends_with(".md") || is_hidden(p) {
             return;
         }
         match c.kind {
@@ -79,6 +83,11 @@ impl Digest {
             _ => {}
         }
     }
+}
+
+/// True when a component of the library-relative `path` starts with a dot.
+fn is_hidden(path: &str) -> bool {
+    path.split('/').any(|c| c.starts_with('.'))
 }
 
 #[cfg(test)]
@@ -160,6 +169,28 @@ mod tests {
         assert_eq!(anns[0].id, id);
         assert_eq!(anns[0].anchor.exact, "raise the price");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_apps_own_hidden_folders_are_not_notes() {
+        let mut d = Digest::default();
+        d.merge(&WatchBatch::Changes(vec![
+            Change {
+                path: delu_core::VaultPath::new(".delu/library/history/ab/0001-x.md").unwrap(),
+                kind: ChangeKind::Changed,
+            },
+            Change {
+                path: delu_core::VaultPath::new("notes/.hidden/b.md").unwrap(),
+                kind: ChangeKind::Removed,
+            },
+            Change {
+                path: delu_core::VaultPath::new("notes/c.md").unwrap(),
+                kind: ChangeKind::Changed,
+            },
+        ]));
+        assert_eq!(d.notes, ["notes/c.md"]);
+        assert!(d.removed.is_empty());
+        assert!(d.any, "sync's debounce still counts the batch");
     }
 
     #[test]
