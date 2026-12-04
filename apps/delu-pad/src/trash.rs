@@ -92,6 +92,7 @@ pub(crate) fn page_header_with(
     let phone = ws.layout_seen == crate::delu_mobile::Layout::Compact;
     div()
         .id("page-header")
+        .debug_selector(|| "page-header".into())
         .h(px(crate::app::HEADER_H))
         .flex_none()
         .flex()
@@ -106,25 +107,30 @@ pub(crate) fn page_header_with(
         // Trash keeps the library sidebar (navigation spec 9.4), so the toggle is the document's.
         .when(!ws.sidebar_open || phone, |d| {
             d.child(
-                Button::ghost("open-sidebar")
-                    .no_drag()
-                    .ml(px(4.))
-                    .icon("sidebar")
-                    .tip(
-                        crate::settings::tr("展开侧栏", "Show sidebar"),
-                        Some(crate::shortcuts::hint(
-                            "workspace::ToggleSidebar",
-                            "⌘ + ⌥ + B",
-                        )),
-                    )
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        // a phone opens the library as a drawer
-                        if w.layout_seen == crate::delu_mobile::Layout::Compact {
-                            w.toggle_drawer(cx)
-                        } else {
-                            w.set_sidebar(true, cx)
-                        }
-                    })),
+                div()
+                    .flex_none()
+                    .debug_selector(|| "open-sidebar".into())
+                    .child(
+                        Button::ghost("open-sidebar")
+                            .no_drag()
+                            .ml(px(4.))
+                            .icon("sidebar")
+                            .tip(
+                                crate::settings::tr("展开侧栏", "Show sidebar"),
+                                Some(crate::shortcuts::hint(
+                                    "workspace::ToggleSidebar",
+                                    "⌘ + ⌥ + B",
+                                )),
+                            )
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                // a phone opens the library as a drawer
+                                if w.layout_seen == crate::delu_mobile::Layout::Compact {
+                                    w.toggle_drawer(cx)
+                                } else {
+                                    w.set_sidebar(true, cx)
+                                }
+                            })),
+                    ),
             )
             .child(
                 div()
@@ -238,9 +244,11 @@ impl Workspace {
                     cx.notify();
                 },
             )));
-        let header = page_header(self, "回收站", 26., cx)
-            .child(auto)
-            .children(empty)
+        // a phone has no room for the two labelled buttons in the header: they sit in a row below it
+        let phone = self.layout_seen == crate::delu_mobile::Layout::Compact;
+        let search = div()
+            .flex_none()
+            .debug_selector(|| "trash-search-box".into())
             .child(
                 crate::ui::header_icon("trash-search", "search")
                     .has_popup()
@@ -252,13 +260,45 @@ impl Workspace {
                         window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
                     })),
             );
+        let auto = div()
+            .flex_none()
+            .debug_selector(|| "trash-days-box".into())
+            .child(auto);
+        let (header, tools) = if phone {
+            (
+                page_header(self, "回收站", 26., cx).child(search),
+                Some(
+                    div()
+                        .id("trash-tools")
+                        .debug_selector(|| "trash-tools".into())
+                        .flex_none()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(12.))
+                        .pb(px(4.))
+                        .child(auto)
+                        .children(empty),
+                ),
+            )
+        } else {
+            (
+                page_header(self, "回收站", 26., cx)
+                    .child(auto)
+                    .children(empty)
+                    .child(search),
+                None,
+            )
+        };
         let mut page = div()
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
             .flex_col()
-            .child(header);
+            .child(header)
+            .children(tools);
         if self.trash.is_empty() {
             return page
                 .child(empty_state(
