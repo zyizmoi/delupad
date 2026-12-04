@@ -1,0 +1,76 @@
+//! Built-in git sync, the folder watcher and earlier-note search by meaning, wired into the app
+//! (BRIEF 4.4, docs/sync-protocol.md, docs/embeddings.md).
+//!
+//! * `model`, `prefs`: pure and shared with the web build. Settings are saved in their own file.
+//! * `engine`, `scan`, `watch`, `embed`, `native`: native only. On the web the same entry points
+//!   exist (`stub`) and Settings says honestly that sync is not available in the browser.
+//! * `ui`: the Settings section, the status line, the conflict banner and the merge view.
+
+#![allow(dead_code)]
+
+pub(crate) mod model;
+pub(crate) mod prefs;
+
+#[cfg(not(target_family = "wasm"))]
+mod embed;
+#[cfg(not(target_family = "wasm"))]
+mod engine;
+#[cfg(not(target_family = "wasm"))]
+mod native;
+#[cfg(not(target_family = "wasm"))]
+mod scan;
+#[cfg(not(target_family = "wasm"))]
+mod ui;
+#[cfg(not(target_family = "wasm"))]
+mod watch;
+#[cfg(target_family = "wasm")]
+mod stub;
+
+use model::{Item, Status};
+
+/// One item of the merge view, loaded for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MergeView {
+    pub(crate) item: Item,
+    /// Heading and text of the left pane (this device's, or the original).
+    pub(crate) left: (&'static str, String),
+    /// Heading and text of the right pane (the other device's, or the copy).
+    pub(crate) right: (&'static str, String),
+    /// Which one of how many (1-based).
+    pub(crate) pos: usize,
+    pub(crate) total: usize,
+    /// Why the pair could not be shown or changed.
+    pub(crate) error: Option<String>,
+}
+
+/// What the person keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Choice {
+    This,
+    Other,
+    Both,
+}
+
+/// Where the model for earlier-note search is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum EmbedPhase {
+    #[default]
+    Off,
+    Downloading,
+    Ready,
+    Failed(String),
+}
+
+/// Everything sync keeps for one window.
+#[derive(Default)]
+pub(crate) struct SyncState {
+    pub(crate) status: Status,
+    pub(crate) items: Vec<Item>,
+    pub(crate) notices: Vec<Item>,
+    pub(crate) ignored: Vec<Item>,
+    pub(crate) banner_hidden: bool,
+    pub(crate) merge: Option<MergeView>,
+    pub(crate) embed: EmbedPhase,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) native: native::Native,
+}

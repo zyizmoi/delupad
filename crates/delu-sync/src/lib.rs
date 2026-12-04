@@ -10,6 +10,7 @@
 //! * [`merge_markdown`]: block-aware three-way merge of a note.
 //! * [`merge_annotation_logs`]: union of two annotation event logs.
 //! * [`detect_conflict_copy`] recognises copies made by Syncthing, Dropbox or Delu itself.
+//! * [`find_conflicts`] and [`resolve_conflict`] read and clear the callouts for a merge view.
 //! * [`classify`] picks the [`MergeStrategy`] for a path; [`conflict_copy_name`] names the
 //!   file kept beside the original; [`gitattributes`] is the text the app writes for git.
 //!
@@ -47,11 +48,13 @@ mod diff3;
 mod error;
 mod frontmatter;
 mod markdown;
+mod resolve;
 mod strategy;
 
 pub use detect::{ConflictCopy, ConflictSource, detect_conflict_copy};
 pub use error::Error;
 pub use markdown::{ConflictLocation, ConflictRegion, MergeOutcome, merge_markdown};
+pub use resolve::{CalloutConflict, Keep, find_conflicts, resolve_conflict};
 pub use strategy::{MergeStrategy, classify, conflict_copy_name, gitattributes};
 
 /// Merges two annotation event logs (JSONL): the union of events, deduplicated by event id.
