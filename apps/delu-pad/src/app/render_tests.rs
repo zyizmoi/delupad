@@ -112,18 +112,49 @@ fn palette_draws(cx: &mut TestAppContext) {
 
 /// A window with one real note open (a temporary library, never a user's), the caret in it.
 fn open_with_note(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
-    open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n")
+    open_library(cx, &["Parking"])
 }
 
-/// [`open_with_note`] over a note of the given Markdown.
+/// The same with two notes.
+fn open_with_two_notes(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_library(cx, &["Parking", "Newsletter"])
+}
+
+fn open_library<'a>(
+    cx: &'a mut TestAppContext,
+    names: &[&str],
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let files: Vec<(String, String)> = names
+        .iter()
+        .map(|n| {
+            (
+                (*n).to_owned(),
+                format!("# {n}\n\nCities copy the same parking quota.\n"),
+            )
+        })
+        .collect();
+    open_files(cx, &files)
+}
+
+/// [`open_with_note`] over a note of the given Markdown, named Parking.
 fn open_with_text<'a>(
     cx: &'a mut TestAppContext,
     text: &str,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_files(cx, &[("Parking".to_owned(), text.to_owned())])
+}
+
+/// A window over a temporary library of these notes (name, Markdown), the first one open.
+fn open_files<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(String, String)],
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
-    std::fs::write(dir.join("Parking.md"), text).expect("note");
+    for (name, text) in files {
+        std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
+    }
     cx.update(|cx| {
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
@@ -214,6 +245,111 @@ fn voice_card_keys_beat_the_editor(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     ws.read_with(cx, |w, _| {
         assert_eq!(w.voice.surface, crate::voice::Surface::Closed)
+    });
+}
+
+/// ⌘K opens the palette whatever has (or lacks) the focus: a stale focus (the toast's Undo button, gone
+/// once clicked) or none at all (a fresh load) leaves the window root as the dispatch path, and the
+/// workspace's own listeners are not on it.
+#[gpui::test]
+fn palette_key_works_with_no_focus_or_a_stale_one(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    // 1. nothing focused
+    cx.update(|window, cx| window.blur(cx));
+    cx.simulate_keystrokes("cmd-k");
+    ws.read_with(cx, |w, _| assert!(w.search_open, "no focus"));
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    // 2. a focus handle nothing draws
+    let stale = cx.update(|window, cx| {
+        let h = cx.focus_handle();
+        window.focus(&h, cx);
+        h
+    });
+    cx.simulate_keystrokes("cmd-k");
+    ws.read_with(cx, |w, _| assert!(w.search_open, "stale focus"));
+    drop(stale);
+}
+
+/// Esc stops a running Check me while the caret is in the note, before the editor spends it.
+#[gpui::test]
+fn escape_stops_a_running_check_me_with_the_caret_in_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let (tx, mut rx) = futures::channel::oneshot::channel::<()>();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.reader.cancel = Some(tx);
+            if let Some(ed) = w.editor.clone() {
+                window.focus(&ed.read(cx).focus.clone(), cx);
+            }
+        })
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(
+        matches!(rx.try_recv(), Ok(Some(()))),
+        "the run was told to stop"
+    );
+    ws.read_with(cx, |w, _| assert!(w.reader.cancel.is_none()));
+}
+
+/// Back from a note opened off the Graph returns to it as it was left: the note in focus, the camera.
+#[gpui::test]
+fn graph_comes_back_with_its_focus_and_camera(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::scene::Camera;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let (id, rel) = ws.read_with(cx, |w, _| {
+        let e = w.entries.iter().next().expect("a note");
+        (e.id.clone(), e.meta.rel.clone())
+    });
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.selected = Some(rel.clone());
+        w.gx.touched.set(true);
+        w.gx.cam.set(Some(Camera {
+            x: 10.,
+            y: 20.,
+            zoom: 0.65,
+        }));
+        cx.notify();
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update_in(cx, |w, window, cx| {
+        w.go(crate::nav_history::Dir::Back, window, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Graph);
+        assert_eq!(w.gx.selected.as_deref(), Some(rel.as_str()), "the focus");
+        let c = w.gx.cam.get().expect("a camera");
+        assert!((c.zoom - 0.65).abs() < 1e-3, "zoom {}", c.zoom);
+    });
+}
+
+/// Enter in the Graph opens the note in focus, not the sidebar's cursor row.
+#[gpui::test]
+fn enter_in_the_graph_opens_the_focused_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1360., 900.));
+    let (first, second) = ws.read_with(cx, |w, _| {
+        let mut it = w.entries.iter().map(|e| (e.id.clone(), e.meta.rel.clone()));
+        (it.next().expect("one"), it.next().expect("two"))
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&first.0, window, cx));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.gx.selected = Some(second.1.clone());
+            window.focus(&w.focus.clone(), cx);
+        })
+    });
+    cx.simulate_keystrokes("enter");
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.current.as_deref(), Some(second.0.as_str()))
     });
 }
 

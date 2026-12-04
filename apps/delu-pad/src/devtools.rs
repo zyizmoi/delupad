@@ -84,6 +84,50 @@ pub fn parks() -> bool {
 
 /// Time spent in the editor's `render` during the last benched frame.
 pub static RENDER_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Time spent in the root's own `render` (the Workspace's share, its children not included) during the
+/// last benched frame.
+pub static ROOT_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Times the root's `render` into `ROOT_NS` until dropped.
+pub struct RootSpan(Instant);
+impl Drop for RootSpan {
+    fn drop(&mut self) {
+        ROOT_NS.fetch_add(
+            self.0.elapsed().as_nanos() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
+/// Held across the root's `render`.
+pub fn root_timer() -> Option<RootSpan> {
+    Some(RootSpan(Instant::now()))
+}
+
+/// A view type's name without its module path or generics: `delu_pad::app::Workspace` is `Workspace`.
+fn short(name: &str) -> &str {
+    let base = name.split('<').next().unwrap_or(name);
+    base.rsplit("::").next().unwrap_or(base)
+}
+
+/// `{Editor: 1, Workspace: 1}`: counts per view type, each divided by `per` (the steps they were taken over).
+fn counts_text(counts: &std::collections::BTreeMap<&'static str, u64>, per: usize) -> String {
+    let mut merged = std::collections::BTreeMap::<&str, u64>::new();
+    for (k, v) in counts {
+        *merged.entry(short(k)).or_default() += v;
+    }
+    let items: Vec<String> = merged
+        .iter()
+        .map(|(k, v)| {
+            let mean = *v as f64 / per.max(1) as f64;
+            if mean.fract() == 0. {
+                format!("{k}: {mean}")
+            } else {
+                format!("{k}: {mean:.2}")
+            }
+        })
+        .collect();
+    format!("{{{}}}", items.join(", "))
+}
 
 /// Last pointer position, and the cursor log of the running recording.
 static POINTER: Mutex<(f32, f32)> = Mutex::new((640., 400.));
@@ -473,10 +517,31 @@ pub fn start(window: &mut Window, cx: &mut App) {
                 }
                 continue;
             }
+            // `idle <ms>`: nothing is sent for that long; frames are drawn only when the window asks for one
+            // (as in `wait`). Logs how many times the window drew and what rendered, so a settled window
+            // must say `draws 0`: `devtools: idle <ms>ms draws <n> renders {..} reused {..}`.
+            if cmd == "idle" {
+                let ms: u64 = rest.trim().parse().unwrap_or(5000);
+                let before = gpui::render_counts::snapshot();
+                let end = Instant::now() + Duration::from_millis(ms);
+                while Instant::now() < end {
+                    cx.background_executor().timer(Duration::from_millis(16).min(end - Instant::now())).await;
+                    let _ = handle.update(cx, |_, window, cx| {
+                        if window.needs_draw() {
+                            window.draw(cx).clear(cx);
+                        }
+                    });
+                }
+                let d = gpui::render_counts::snapshot().since(&before);
+                eprintln!("devtools: idle {ms}ms draws {} renders {} reused {}", d.draws, counts_text(&d.renders, 1), counts_text(&d.reused, 1));
+                continue;
+            }
             if cmd == "bench" {
                 let (n, step) = rest.trim().split_once(' ').unwrap_or((rest.trim(), "noop"));
                 let (scmd, srest) = step.split_once(' ').unwrap_or((step, ""));
                 let mut samples = vec![];
+                // Renders and reuses over every step and frame of this bench (render_counts.rs).
+                let counts0 = gpui::render_counts::snapshot();
                 for _ in 0..n.parse().unwrap_or(20) {
                     // the step, then (its effects and observers through, as
                     // after a real event) the frame
@@ -489,13 +554,16 @@ pub fn start(window: &mut Window, cx: &mut App) {
                     let t1 = Instant::now();
                     let _ = handle.update(cx, |_, window, cx| {
                         RENDER_NS.store(0, std::sync::atomic::Ordering::Relaxed);
+                        ROOT_NS.store(0, std::sync::atomic::Ordering::Relaxed);
                         window.draw(cx).clear(cx);
                         let render = RENDER_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6;
-                        samples.push(((t1 - t0).as_secs_f64() * 1e3, t1.elapsed().as_secs_f64() * 1e3, render));
+                        let root = ROOT_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6;
+                        samples.push(((t1 - t0).as_secs_f64() * 1e3, t1.elapsed().as_secs_f64() * 1e3, render, root));
                     });
                     cx.background_executor().timer(Duration::from_millis(10)).await;
                 }
-                let stat = |f: fn(&(f64, f64, f64)) -> f64| {
+                let counts = gpui::render_counts::snapshot().since(&counts0);
+                let stat = |f: fn(&(f64, f64, f64, f64)) -> f64| {
                     let mut v: Vec<f64> = samples.iter().map(f).collect();
                     v.sort_by(f64::total_cmp);
                     let at = |q: f64| v.get(((v.len() as f64 - 1.) * q).round() as usize).copied().unwrap_or(0.);
@@ -505,11 +573,15 @@ pub fn start(window: &mut Window, cx: &mut App) {
                 let drops = samples.iter().filter(|s| s.1 > 1000. / 60.).count();
                 let drops120 = samples.iter().filter(|s| s.1 > 1000. / 120.).count();
                 eprintln!(
-                    "bench {step:?} x{}: frame mean {mean:.2} drops {drops} over 8.3 {drops120}: step [{}] frame [{}] editor render [{}] ms",
+                    "bench {step:?} x{}: frame mean {mean:.2} drops {drops} over 8.3 {drops120}: step [{}] frame [{}] editor render [{}] root render [{}] ms renders {} reused {} draws {}",
                     samples.len(),
                     stat(|s| s.0),
                     stat(|s| s.1),
-                    stat(|s| s.2)
+                    stat(|s| s.2),
+                    stat(|s| s.3),
+                    counts_text(&counts.renders, samples.len()),
+                    counts_text(&counts.reused, samples.len()),
+                    counts.draws as f64 / samples.len().max(1) as f64
                 );
                 continue;
             }
@@ -1431,6 +1503,58 @@ fn run(cmd: &str, rest: &str, window: &mut Window, cx: &mut App) {
             "devtools: forgot {} uploads",
             crate::editor::image::forget_uploads(window, cx)
         ),
+        // `click x y` inside a bench: a left press and release at the point, as `rclick` does for the right
+        // button (the NSEvent path used outside a bench needs the window unborrowed).
+        // `clickrow <title>`: the same at the middle of the sidebar row (or menu item) with that title,
+        // looked up in a freshly refreshed frame, so it keeps working once regions are cached.
+        "click" | "clickrow" if BENCHING.load(std::sync::atomic::Ordering::Relaxed) => {
+            let at = if cmd == "clickrow" {
+                rows_begin(window);
+                window.refresh();
+                window.draw(cx).clear(cx);
+                row_center(window, rest.trim()).map(|(x, y)| vec![x, y])
+            } else {
+                Ok(nums(rest))
+            };
+            match at {
+                Ok(n) if n.len() >= 2 => {
+                    let position = point(px(n[0]), px(n[1]));
+                    let modifiers = Modifiers::default();
+                    window.dispatch_event(
+                        PlatformInput::MouseMove(MouseMoveEvent {
+                            position,
+                            pressed_button: None,
+                            modifiers,
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(
+                        PlatformInput::MouseDown(MouseDownEvent {
+                            button: MouseButton::Left,
+                            position,
+                            modifiers,
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(
+                        PlatformInput::MouseUp(MouseUpEvent {
+                            button: MouseButton::Left,
+                            position,
+                            modifiers,
+                            click_count: 1,
+                        }),
+                        cx,
+                    );
+                }
+                Ok(_) => eprintln!("devtools: {cmd} needs a point"),
+                Err(e) => {
+                    eprintln!("devtools: {cmd}: {e}");
+                    std::process::exit(3);
+                }
+            }
+        }
         "rclick" => {
             let n = nums(rest);
             if n.len() >= 2 {
@@ -1827,4 +1951,33 @@ fn capture(_: &mut Window, _: &mut App, _: &str) -> anyhow::Result<()> {
 #[cfg(not(target_os = "macos"))]
 fn grab(_: &Window) -> anyhow::Result<(usize, usize, Vec<u8>)> {
     anyhow::bail!("capture is only implemented on macOS")
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::{counts_text, short};
+
+    #[test]
+    fn view_names_lose_their_path_and_generics() {
+        assert_eq!(short("delu_pad::app::Workspace"), "Workspace");
+        assert_eq!(short("a::b::Pane<c::D>"), "Pane");
+        assert_eq!(short("Plain"), "Plain");
+    }
+
+    #[test]
+    fn counts_are_per_step_means() {
+        let mut m = std::collections::BTreeMap::new();
+        m.insert("x::Editor", 3u64);
+        m.insert("y::Workspace", 3);
+        m.insert("z::Workspace", 1);
+        assert_eq!(counts_text(&m, 2), "{Editor: 1.50, Workspace: 2}");
+        assert_eq!(counts_text(&Default::default(), 5), "{}");
+    }
+
+    #[test]
+    fn a_snapshot_since_itself_is_empty() {
+        let before = gpui::render_counts::snapshot();
+        let d = gpui::render_counts::snapshot().since(&before);
+        assert_eq!(d, Default::default());
+    }
 }

@@ -544,13 +544,23 @@ pub fn vim_ime() -> bool {
     VIM_IME.load(Ordering::Relaxed)
 }
 
-/// Sets the preferences of a test (nothing is read or written on disk).
+#[cfg(test)]
+thread_local! {
+    static TEST_PREFS: std::cell::RefCell<Option<Preferences>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sets the preferences the calling test thread sees (nothing is read or written on disk, and
+/// tests running beside it, which load and save the shared ones, cannot change them).
 #[cfg(test)]
 pub(crate) fn set_prefs_for_test(p: Preferences) {
-    *PREFS.write().unwrap() = Some(p);
+    TEST_PREFS.with(|t| *t.borrow_mut() = Some(p));
 }
 
 pub fn prefs() -> Preferences {
+    #[cfg(test)]
+    if let Some(p) = TEST_PREFS.with(|t| t.borrow().clone()) {
+        return p;
+    }
     if PREFS.read().unwrap().is_none() {
         load();
     }
