@@ -110,8 +110,10 @@ pub(crate) fn title_need(chars: usize, touch: bool) -> f32 {
 const TITLE_MIN: f32 = 200.;
 /// The least gap the bar keeps between the crumb and the right side (the bar's 16 px spacer).
 const BAR_GAP: f32 = 16.;
-/// The status folded to its counter: the mark and a digit or two.
+/// The status folded to its counter: the mark and "12 notes".
 const COUNTER_W: f32 = 48.;
+/// What "12 notes" takes beyond the counter's digit: kept in the bar's fixed side so the title stays whole.
+const COUNTER_TEXT: f32 = 24.;
 /// The width of the crumb's folder and its separator: 6.6 px a character at 13 px, plus the
 /// chevron and two 8 px gaps (frames: "Essays" 76, "Reading notes" 119).
 pub(crate) fn folder_w(name: &str) -> f32 {
@@ -1234,6 +1236,7 @@ impl Workspace {
             + if reader {
                 check_w
                     + COUNTER_W
+                    + COUNTER_TEXT
                     + if compact {
                         mic_icon + cadence_w + 2. * gap
                     } else {
@@ -1425,13 +1428,18 @@ impl Workspace {
                             div()
                                 .font_weight(FontWeight(600.))
                                 .text_color(ink2)
-                                .child(n.to_string())
+                                .child(if n == 1 {
+                                    "1 note".to_string()
+                                } else {
+                                    format!("{n} notes")
+                                })
                         }))
                         .child(
                             div()
                                 .flex()
                                 .gap(px(4.))
-                                .children(long_status.then(|| {
+                                // folded to the counter, the name is left out: "5 notes", not "5  Delu"
+                                .children((long_status && show_status).then(|| {
                                     div()
                                         .font_weight(FontWeight(600.))
                                         .text_color(ink2)
