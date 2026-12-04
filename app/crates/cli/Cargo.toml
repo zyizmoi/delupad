@@ -21,6 +21,9 @@ anyhow = "1.0.104"
 serde = "1.0.229"
 serde_json = "1.0.154"
 sha1_smol = "1.0"
+
+# rquickjs (QuickJS, a C library) is native only; the wasm32 build has no CLI.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 rquickjs = "0.14"
 
 [lints]
