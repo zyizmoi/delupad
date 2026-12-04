@@ -2393,7 +2393,8 @@ impl Render for Workspace {
         self.dialog_focus.sync(self.export_md.is_some() || self.doc_info.is_some() || self.import_apps.is_some(), window, cx);
         let confirm = self.render_confirm(cx);
         let trash_menu = self.render_trash_menu(cx);
-        let page_menus = self.render_page_menus(cx);
+        let mut page_menus = self.render_page_menus(cx);
+        page_menus.extend(self.shell_menus(cx));
         let theme_menu = self.render_theme_menu(cx);
         let lang_menu = self.render_lang_menu(cx);
         let pref_menu = self.render_pref_menu(cx);
