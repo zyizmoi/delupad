@@ -147,6 +147,7 @@ mod local_folders;
 mod pin_drag;
 mod settings;
 mod shortcuts;
+mod voice;
 mod sidebar;
 mod sidebar_drag;
 mod sidebar_drop;

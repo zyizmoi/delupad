@@ -358,6 +358,7 @@ pub fn bind_keys(cx: &mut App) {
         })
     });
     crate::delu_reader::bind_keys(cx);
+    crate::voice::bind_keys(cx);
     crate::modes::bind_keys(cx);
     crate::typewriter::bind_keys(cx);
     crate::editor::vim::bind_keys(cx);
@@ -691,6 +692,8 @@ pub struct Workspace {
     pub(crate) graph_sub: Option<gpui::Subscription>,
     pub(crate) gx: crate::delu_graph::ui::GraphUi,
     pub(crate) shell: crate::delu_shell::Shell,
+    /// Voice capture (src/voice/): nothing is held at rest.
+    pub(crate) voice: crate::voice::Voice,
     /// Phone and tablet touch layer (src/delu_mobile/).
     pub(crate) mobile: crate::delu_mobile::MobileUi,
     /// Built-in git sync, the folder watcher and earlier-note search (src/delu_sync/).
@@ -1227,6 +1230,7 @@ impl Workspace {
             gx: Default::default(),
             graph_sub: None,
             shell: Default::default(),
+            voice: Default::default(),
             mobile: Default::default(),
             sync: Default::default(),
             start_later: start_later && document.is_none() && !quick,
@@ -3849,6 +3853,7 @@ impl Workspace {
         let trash_menu = self.render_trash_menu(cx);
         let mut page_menus = self.render_page_menus(cx);
         page_menus.extend(self.shell_menus(cx));
+        page_menus.extend(self.voice_layer(window, cx));
         let theme_menu = self.render_theme_menu(cx);
         let pref_menu = self.render_pref_menu(cx);
         let font_menu = self.render_font_menu(cx);
@@ -4103,6 +4108,9 @@ impl Workspace {
             .on_action(
                 cx.listener(|w, _: &crate::delu_reader::CheckMe, _, cx| w.reader_check_me(cx)),
             )
+            .on_action(cx.listener(|w, _: &crate::voice::Speak, window, cx| {
+                w.voice_toggle(window, cx)
+            }))
             .on_action(
                 cx.listener(|w, _: &crate::delu_reader::Highlight, window, cx| {
                     w.reader_highlight(window, cx)

@@ -921,7 +921,7 @@ impl Workspace {
         let count = self.reader.live().count();
         let reading = (self.reader.status == crate::delu_reader::state::Status::Reading)
             .then_some(self.reader.read_to.unwrap_or(1));
-        let (w1, w2, w3) = (ws.clone(), ws.clone(), ws);
+        let (w1, w2, w3, w4) = (ws.clone(), ws.clone(), ws.clone(), ws);
         let actions = BottomBarActions {
             search: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = &w1;
@@ -933,6 +933,10 @@ impl Workspace {
             check: Rc::new(move |_: &mut Window, cx: &mut App| {
                 let _ = w3.update(cx, |w, cx| w.reader_check_me(cx));
             }),
+            speak: Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = w4.update(cx, |w, cx| w.voice_toggle(window, cx));
+            }),
+            listening: self.voice.listening(),
         };
         phone_bottom_bar(
             count,

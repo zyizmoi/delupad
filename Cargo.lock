@@ -1715,6 +1715,7 @@ dependencies = [
  "delu-ports",
  "delu-reader",
  "delu-sync",
+ "delu-voice",
  "dioxus-cli-config",
  "dioxus-devtools-types",
  "dirs 7.0.0",
