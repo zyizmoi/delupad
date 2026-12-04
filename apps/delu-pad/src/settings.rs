@@ -4088,10 +4088,6 @@ pub fn diagnostic(message: &str) -> String {
             "{} is still only in iCloud and wasn't written, so as not to overwrite another device's data",
         ),
         (
-            "这篇文档还在从 iCloud 下载，请稍后再打开",
-            "This document is still downloading from iCloud. Open it again in a moment.",
-        ),
-        (
             "恢复文档 {} 失败，已恢复的文档保留在文档库",
             "Could not restore document {}. Documents already restored remain in Documents.",
         ),
