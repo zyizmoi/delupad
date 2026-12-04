@@ -340,7 +340,9 @@ impl Element for Arrive {
             Travel::OwnHeight => point(px(0.), bounds.size.height * left),
             Travel::OwnWidthLeft => point(-bounds.size.width * left, px(0.)),
         };
-        window.with_element_offset(offset, |window| child.prepaint(window, cx));
+        // the opacity is set for prepaint too, as `Div` does: anything the child defers is drawn with it
+        let opacity = (self.now.opacity < 1.).then_some(self.now.opacity);
+        window.with_element_offset(offset, |window| window.with_element_opacity(opacity, |window| child.prepaint(window, cx)));
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, child: &mut Self::RequestLayoutState, (): &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
@@ -447,7 +449,7 @@ mod tests {
     fn tokens_are_finite_and_ordered() {
         assert!(MICRO < EXIT && EXIT < SHORT && SHORT < MEDIUM && MEDIUM < POP && POP < LONG && LONG < BEAT && BEAT < PEEK && PEEK < SETTLE);
         assert!(SETTLE <= Duration::from_millis(1500));
-        assert!(NUDGE < HOP && HOP < SHIFT_S && SHIFT_S < SHIFT_M && SHIFT_M < SHIFT_L);
+        const { assert!(NUDGE < HOP && HOP < SHIFT_S && SHIFT_S < SHIFT_M && SHIFT_M < SHIFT_L) };
     }
 
     fn spec(travel: Travel, curve: Curve, dur: Duration, delay: Duration) -> Spec {

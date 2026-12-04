@@ -617,7 +617,7 @@ impl Workspace {
         let lost = |a: &delu_annot::Annotation| a.state != State::Dismissed && (a.state == State::Detached || !anchors.contains_key(a.id.as_str()));
         self.reader.detached = anns.iter().filter(|a| lost(a) && self.reader.editing.as_deref() != Some(a.id.as_str())).map(Detached::from_annotation).collect();
         self.reader.highlights = anns.iter().filter(|a| a.kind == Kind::Highlight && !lost(a))
-            .map(|a| Hl { id: a.id.to_string(), quote: a.anchor.exact.clone() }).collect();
+            .map(|a| Hl { id: a.id.to_string(), quote: a.anchor.exact.clone(), at: a.created_at }).collect();
         let shown = |a: &delu_annot::Annotation| if a.kind.is_user() {
             a.kind == Kind::Comment && matches!(a.state, State::Open | State::Stale | State::Accepted | State::Pinned)
         } else {
@@ -685,7 +685,7 @@ impl Workspace {
         for h in &self.reader.highlights {
             let Some((i, r)) = anchors.get(&h.id) else { continue };
             let Some((block, _)) = texts.get(*i) else { continue };
-            by_block.entry(*block).or_default().push(Mark { ann: h.id.clone(), range: r.clone(), kind: Kind::Highlight, quote: h.quote.clone(), at: 0 });
+            by_block.entry(*block).or_default().push(Mark { ann: h.id.clone(), range: r.clone(), kind: Kind::Highlight, quote: h.quote.clone(), at: h.at });
         }
         let selected = self.reader.selected.clone();
         ed.update(cx, |e, cx| { e.margin.by_block = by_block; e.margin.active = active; e.margin.selected = selected; cx.notify(); });
