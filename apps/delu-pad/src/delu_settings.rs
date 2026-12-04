@@ -2114,9 +2114,7 @@ impl Workspace {
         let current = prefs.model();
         let bounds = cx.global::<ReaderUi>().model_bounds.clone();
         let record = bounds.clone();
-        // The field reads like the menu under it: the model's name in the interface face, not mono.
         let face = input_face("reader-model")
-            .font_family(theme::ui_family())
             .relative()
             .when(!list.is_empty(), |d| d.cursor_pointer())
             .child(div().flex_1().min_w_0().child(if current.is_empty() {

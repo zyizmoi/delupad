@@ -110,7 +110,7 @@ build() {
     return 0
   fi
   {
-    echo "web-dev: BUILD FAILED (exit $rc) at $(date '+%H:%M:%S'). Still serving the last good build."
+    echo "web-dev: BUILD FAILED (exit $rc) for $(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown) at $(date '+%H:%M:%S'). Still serving the last good build."
     tail -n 40 "$log"
   } > "$pool/status.txt"
   printf '\n!!!!! %s\n' "$(head -n 1 "$pool/status.txt")" >&2

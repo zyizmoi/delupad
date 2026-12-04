@@ -617,6 +617,14 @@ impl Workspace {
             .cam
             .set(cam.map(|[x, y, zoom]| Camera { x, y, zoom }));
         self.gx.touched.set(cam.is_some());
+        // The canvas entity owns the pan state and the drawn frame: drop a drag begun before the restore
+        // and redraw it with the restored camera, not only the Workspace.
+        if let Some(canvas) = self.gx.canvas.clone() {
+            canvas.update(cx, |c, cx| {
+                c.cancel_drag();
+                cx.notify();
+            });
+        }
         cx.notify();
     }
 
