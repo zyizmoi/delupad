@@ -10,7 +10,7 @@ use gpui::*;
 
 use super::bridge::Action;
 use super::kinds;
-use super::layout::{Want, stack};
+use super::layout::{Want, stack_around};
 use super::state::{COLUMN_GAP, Card, ago};
 
 /// The margin column's width this frame (340 on the desktop, 280 to 340 when the window is narrower).
@@ -156,7 +156,11 @@ impl Render for MarginView {
                 height: heights.borrow().get(&c.id).copied().unwrap_or(GUESS),
             })
             .collect();
-        let tops = stack(&wants, GAP);
+        // the open card keeps its paragraph's level; the others make room (DESIGN.md)
+        let open_at = placed.iter().position(|(_, _, open)| *open);
+        let tops = stack_around(&wants, GAP, open_at);
+        // the detached box follows the last card in the margin's flow, never over one
+        let foot = detached_top(&tops, &wants);
         let entity = cx.entity();
         // the card column: just right of the text column, or at the panel's left edge
         let calm = ws.read(cx).reader.calm;
@@ -480,8 +484,8 @@ impl Render for MarginView {
             .left_0()
             .size_full()
         };
-        let detached_el =
-            (!detached.is_empty()).then(|| detached_section(&detached, detached_open, base, cx));
+        let detached_el = (!detached.is_empty())
+            .then(|| detached_section(&detached, detached_open, (base, foot), cx));
         col.child(watch)
             .children(prompt)
             .children(cards_el)
@@ -699,12 +703,8 @@ fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
                 .text_color(hue.ink)
                 .child(c.label),
         )
-        .when_some(c.fallacy.clone(), |d, f| {
-            d.child(
-                small(Token::Ink3)
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(f.to_lowercase()),
-            )
+        .when_some(c.sub_label(), |d, f| {
+            d.child(small(Token::Ink3).font_weight(FontWeight::MEDIUM).child(f))
         })
         .child(div().flex_1())
         .when(open && pos.1 > 1, |d| {
@@ -839,11 +839,7 @@ fn card(
                 .child(line.body.clone())
         });
     }
-    let meta = if c.model.is_empty() {
-        format!("from Delu \u{b7} {}", ago(now, c.at))
-    } else {
-        format!("from Delu \u{b7} {} \u{b7} {}", ago(now, c.at), c.model)
-    };
+    let meta = c.meta(now);
     col = col.child(
         div()
             .font_family(theme::MONO_FONT)
@@ -1096,12 +1092,21 @@ fn own_card(
     }
 }
 
+/// Where the detached box starts: one gap under the lowest card (14 px from the top when there are none).
+fn detached_top(tops: &[f32], wants: &[Want]) -> f32 {
+    tops.iter()
+        .zip(wants)
+        .map(|(t, w)| t + w.height)
+        .fold(None, |m: Option<f32>, b| Some(m.map_or(b, |m| m.max(b))))
+        .map_or(14., |b| b + GAP)
+}
+
 /// The small "Detached" section at the foot of the margin: annotations whose text could not be
 /// found again after an edit. Each can be deleted or re-attached to the text now selected.
 fn detached_section(
     items: &[super::state::Detached],
     open: bool,
-    base: f32,
+    (base, top): (f32, f32),
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
     let head = div()
@@ -1133,7 +1138,7 @@ fn detached_section(
     let mut sec = div()
         .id("detached")
         .absolute()
-        .bottom(px(14.))
+        .top(px(top))
         .left(px(base))
         .w(px(margin_w()))
         .p(px(10.))
@@ -1173,7 +1178,7 @@ fn detached_section(
                         .text_color(ink(Token::Ink2))
                         .child(format!(
                             "\u{201c}{}\u{201d}",
-                            super::own::snippet(&d.quote, 70)
+                            super::own::snippet(&super::own::plain(&d.quote), 70)
                         )),
                 );
             if !d.body.is_empty() {
@@ -1182,7 +1187,7 @@ fn detached_section(
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(ink(Token::Ink2))
-                        .child(super::own::snippet(&d.body, 90)),
+                        .child(super::own::snippet(&super::own::plain(&d.body), 90)),
                 );
             }
             sec = sec.child(
@@ -1341,4 +1346,22 @@ fn fewer_prompt(
                         })),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::detached_top;
+    use crate::delu_reader::layout::Want;
+
+    #[test]
+    fn the_detached_box_sits_under_the_lowest_card() {
+        let w = |top, height| Want { top, height };
+        assert_eq!(detached_top(&[], &[]), 14.);
+        assert_eq!(
+            detached_top(&[0., 200.], &[w(0., 70.), w(200., 190.)]),
+            409.
+        );
+        // the lowest card is the one with the lowest bottom, not the last in the list
+        assert_eq!(detached_top(&[0., 50.], &[w(0., 300.), w(50., 40.)]), 319.);
+    }
 }

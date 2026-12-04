@@ -10,7 +10,7 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::margin::MarginView;
-use super::state::{Card, ago};
+use super::state::Card;
 use crate::delu_theme::{self as delu, Token};
 use crate::design::icon;
 use crate::theme;
@@ -98,12 +98,8 @@ impl MarginView {
                             .text_color(hue.ink)
                             .child(if mine { "You" } else { c.label }),
                     )
-                    .when_some(c.fallacy.clone(), |d, f| {
-                        d.child(
-                            small(Token::Ink3)
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(f.to_lowercase()),
-                        )
+                    .when_some(c.sub_label(), |d, f| {
+                        d.child(small(Token::Ink3).font_weight(FontWeight::MEDIUM).child(f))
                     })
                     .child(div().flex_1())
                     .when(pos.1 > 1, |d| {
@@ -128,12 +124,12 @@ impl MarginView {
                 .font_weight(FontWeight(700.))
                 .text_color(hue.ink)
                 .child(if mine { "You" } else { c.label });
-            if let Some(f) = c.fallacy.clone() {
+            if let Some(f) = c.sub_label() {
                 h4 = h4.child(
                     div()
                         .text_color(ink(Token::Ink3))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(format!("\u{b7} {}", f.to_lowercase())),
+                        .child(format!("\u{b7} {f}")),
                 );
             }
             col = col.child(h4);
@@ -264,11 +260,7 @@ impl MarginView {
                     col.child(text(q, Token::Ink).mt(px(if c.body.is_empty() { 0. } else { 6. })));
             }
         }
-        let meta = if c.model.is_empty() {
-            format!("from Delu \u{b7} {}", ago(now, c.at))
-        } else {
-            format!("from Delu \u{b7} {} \u{b7} {}", ago(now, c.at), c.model)
-        };
+        let meta = c.meta(now);
         if !sheet {
             col = col.child(
                 div()
