@@ -46,6 +46,8 @@ Gaps: the phone layout is not responsive here; the phone layout is the desktop l
 
 ## Download size (web release)
 
+4 Dec 2026, after the graph, phone shell, versioning and logo merges: wasm 26,177,032 bytes, folder 30,666,266, first load 28,316,827, folder brotli 9,676,417. The size gates are now guardrails (wasm 30 MB, folder and first load 35 MB), see CONSTITUTION Article 1. The tables below are the earlier opt-level comparison.
+
 Measured on the output of `scripts/web-build.sh` (web profile, wasm-opt -Oz), this tree after the wasm32 cleanup. Every file is compressed on its own, as a static server would send it: `gzip -9 -c` and `brotli -q 11 -c` (Homebrew brotli 1.2.1), counted with `wc -c`. "Folder" is every file in the output folder. "First load" is what the page fetches at start: `quiet_md.js`, `quiet_md_bg.wasm`, `icon.png`, `libraries/delu.qmdb` and the five fonts `index.html` preloads.
 
 | Bytes | raw | gzip -9 | brotli -q 11 |
