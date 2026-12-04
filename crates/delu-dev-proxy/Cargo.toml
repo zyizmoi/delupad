@@ -1,0 +1,21 @@
+[package]
+name = "delu-dev-proxy"
+description = "Development only: a localhost proxy that adds the dev keychain key to provider requests, so the web build can call real providers without the key reaching the page"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "delu-dev-proxy"
+path = "src/main.rs"
+
+# Native only: on wasm32 this crate is an empty library and an empty binary, so the workspace
+# still builds for the web.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+delu-ports = { path = "../delu-ports" }
+delu-native = { path = "../delu-native", features = ["dev-keys"] }
+zeroize.workspace = true
+# Blocking HTTP with streaming bodies. rustls only: no gzip, so bodies pass through untouched.
+ureq = { version = "3", default-features = false, features = ["rustls"] }

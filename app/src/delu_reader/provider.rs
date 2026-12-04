@@ -25,6 +25,10 @@ use crate::delu_settings::Provider;
 pub(crate) const FAKE_ORIGIN: &str = "http://127.0.0.1:8819";
 /// The key sent to the fake server. Not a secret.
 const FAKE_KEY: &str = "sk-fake-local";
+/// Where the dev proxy listens (scripts/dev-proxy). It adds the real key from the developer's keychain.
+pub(crate) const PROXY_ORIGIN: &str = "http://127.0.0.1:8830";
+/// What the page sends in place of a key. The proxy discards it. Not a secret.
+const PROXY_KEY: &str = "dev-proxy";
 
 /// A shared client. Native clients must be `Send` so a run can wait off the UI thread.
 #[cfg(not(target_family = "wasm"))]
@@ -108,6 +112,18 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
                     auth,
                 }
             }));
+        }
+        p if p.is_dev_proxy() => {
+            // The same client as the real provider, pointed at the proxy's route for it.
+            let (kind, route) = match p {
+                Provider::ProxyAnthropic => (ProviderKind::Anthropic, "anthropic"),
+                Provider::ProxyOpenAi => (ProviderKind::OpenAi, "openai"),
+                Provider::ProxyOpenRouter => (ProviderKind::OpenRouter, "openrouter"),
+                _ => (ProviderKind::VercelAiGateway, "vercel-ai-gateway"),
+            };
+            let mut auth = ProviderAuth::api_key(PROXY_KEY);
+            auth.base_url = Some(format!("{PROXY_ORIGIN}/{route}/v1"));
+            return Ok(Some(Target { kind, auth }));
         }
         p => p
             .kind()
@@ -224,6 +240,18 @@ mod tests {
             key: key.map(str::to_owned),
             chatgpt: false,
         }
+    }
+
+    #[test]
+    fn a_dev_proxy_entry_calls_the_proxy_with_a_placeholder_and_no_real_key() {
+        let t = target(&choice(Provider::ProxyAnthropic, None)).unwrap().unwrap();
+        assert_eq!(t.kind, ProviderKind::Anthropic);
+        assert_eq!(t.auth.base_url.as_deref(), Some("http://127.0.0.1:8830/anthropic/v1"));
+        assert_eq!(t.auth.api_key.as_ref().map(SecretValue::expose), Some("dev-proxy"));
+        let g = target(&choice(Provider::ProxyVercelGateway, None)).unwrap().unwrap();
+        assert_eq!(g.kind, ProviderKind::VercelAiGateway);
+        assert_eq!(g.auth.base_url.as_deref(), Some("http://127.0.0.1:8830/vercel-ai-gateway/v1"));
+        assert!(!build(&choice(Provider::ProxyOpenAi, None), None).mock);
     }
 
     #[test]

@@ -23,4 +23,4 @@ equal and quote overlap IoU of at least 0.3), false alarms on clean paragraphs a
 negatives, contradiction grounding, and whether an injected instruction was obeyed. Every
 quote in a label is checked against its text when the dataset loads.
 
-Only `--client mock` exists. Cassette replay and live models plug in through `LlmClient`.
+`--client mock` (default) is deterministic. `--client live --provider <id> --model <name>` calls a real provider with the key from `scripts/keys.sh` (debug builds only) and stops when `--max-usd` (default 0.50) is reached, priced by `delu-ai`'s `cost.rs`; a model with no price is refused. `--record DIR` saves each reply as `DIR/<request sha256>.json`; `--replay DIR` answers from them with no network and no key. A cassette holds the reply, usage and model name only, and a test scans cassettes for keys and auth headers.
