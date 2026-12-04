@@ -1691,6 +1691,56 @@ impl crate::editor::view::Editor {
 mod tests {
     use super::chips;
 
+    /// QA 21: a note renamed by its title is still listed in the sidebar after a reload, where the
+    /// `Essays/*` line of `.delu/folder-order` shows only the children it names.
+    #[test]
+    fn a_renamed_note_stays_in_the_sidebar_after_a_reload() {
+        use delu_doc::store::Store;
+        let dir = std::env::temp_dir().join(format!("delu-shell-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (rel, text) in [
+            ("Essays/Alpha.md", "alpha\n"),
+            ("Essays/Beta.md", "beta\n"),
+            (
+                ".delu/folder-order",
+                "Essays/*\nEssays/Alpha\nEssays/Beta\n",
+            ),
+        ] {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let id = {
+            let mut s = Store::open_at(dir.clone()).unwrap();
+            let id = s
+                .list()
+                .iter()
+                .find(|e| e.meta.rel == "Essays/Beta.md")
+                .map(|e| e.id.clone())
+                .unwrap();
+            s.rename(&id, "Gamma").unwrap();
+            id
+        };
+        // the reload: a new store, the order read again, nothing remembered by id
+        let mut s = Store::open_at(dir.clone()).unwrap();
+        let entries = s.list();
+        let order: Vec<String> = std::fs::read_to_string(dir.join(".delu/folder-order"))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        let rows: Vec<_> = entries
+            .iter()
+            .filter(|e| e.meta.folder.is_none())
+            .map(|e| (e, 1))
+            .collect();
+        let shown = super::reorder(rows, &order, &Default::default());
+        let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
+        assert!(shown.iter().any(|r| r.0.id == id), "{names:?}");
+        assert_eq!(names, ["Essays/Alpha.md", "Essays/Gamma.md"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn front_matter_gives_status_and_tags() {
         assert_eq!(
