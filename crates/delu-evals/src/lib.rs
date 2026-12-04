@@ -39,11 +39,16 @@
 #![cfg_attr(test, allow(clippy::float_cmp, clippy::assert_is_empty))]
 
 mod dataset;
+mod graph;
 mod matching;
 mod report;
 mod runner;
 mod score;
 
+pub use graph::{
+    CassetteRow, Gold, GraphEvalError, GraphEvalInput, GraphReport, Metric, Rule, api_violations,
+    parse_cassette, parse_gold, run_graph,
+};
 pub use dataset::{
     Case, Category, Dataset, DatasetError, EarlierNote, Expected, Label, Paragraph, Split,
 };
