@@ -358,17 +358,13 @@ def relations(notes):
     return out
 
 
-def pins(notes):
+def pins():
     """A device's metadata file: reading merges every device's, so these are pins until someone unpins them.
-    Each pin carries its note's last-changed time: a device file that only pins must not leave the note at 1970."""
-    now_ms = int(time.time() * 1000)
-    ages_by_path = ages(notes)
+    No `modified`: a device file that only pins leaves the note's own time standing (QA 49 A4), and `.web/times`
+    gives the demo its last-changed dates at unpack, so the file is the same bytes whenever it is staged."""
     items = {}
     for i, p in enumerate(PINNED):
-        item = {"path": [p, 1], "pinned": [True, 1], "pin_order": ["a%d" % i, 1]}
-        if p in ages_by_path:
-            item["modified"] = [int((now_ms - ages_by_path[p]) / 1000), 1]
-        items["demo-pin-%d" % i] = item
+        items["demo-pin-%d" % i] = {"path": [p, 1], "pinned": [True, 1], "pin_order": ["a%d" % i, 1]}
     return json.dumps({"v": 1, "device": {"id": "demoseed", "name": "Demo seed", "platform": "seed"}, "items": items}, indent=1)
 
 
@@ -405,7 +401,7 @@ def main():
     if os.path.isdir(dest) and os.listdir(dest):
         fail(f"{dest} is not empty: this only writes into a new or empty folder")
     shutil.copytree(SRC, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".DS_Store"))
-    files = {".delu/graph/relations.jsonl": relations(notes), ".delu/library/meta/demoseed.json": pins(notes)}
+    files = {".delu/graph/relations.jsonl": relations(notes), ".delu/library/meta/demoseed.json": pins()}
     for nid, text in annotations(notes).items():
         files[f".delu/annotations/{nid}.jsonl"] = text
     now_ms = int(time.time() * 1000)
