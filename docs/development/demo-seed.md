@@ -40,7 +40,7 @@ Occurrences, then distinct source→target pairs where the kind can repeat a pai
 | Kind | Written | Distinct pairs | Notes |
 |---|---:|---:|---|
 | Wikilinks `[[…]]` | 637 | 601 | Includes aliases and heading links; no image embeds |
-| Markdown note links `[…](note.md)` | 9 | 9 | Library-relative, e.g. `Projects/The%20bench%20survey.md` |
+| Markdown note links `[…](note.md)` | 9 | 9 | File-relative, e.g. `../Projects/The%20bench%20survey.md` |
 | Markdown image links `![](…)` | 2 | 2 | `../.assets/harbour-bench.png` and `../.assets/bench-counts.png` |
 | Front-matter relations | 49 | 48 | Eight keys; see the breakdown below |
 | Tags (front matter and inline) | 277 | 277 note→tag pairs | 45 distinct tags |
@@ -139,6 +139,8 @@ Run the seed's own checker:
 ```sh
 python3 platforms/web/demo_library.py --check
 # demo_library: 152 notes, 27 margin notes, 5 proposals: all quotes and links match
+cargo xtask links
+# links: 581 relative links all resolve
 ```
 
 For a full staging and packing smoke test, without a Rust or web build:
@@ -150,9 +152,12 @@ python3 platforms/web/bundle.py /tmp/demo-seed-stage /tmp/demo-seed.qmdb
 ```
 
 Checked on 5 December 2026: all 637 wikilinks resolve (including heading links), all 9 Markdown note links resolve
-as library-relative paths, all 49 relation values resolve, both image paths exist, the two edge-case files keep
-their bytes, and the staged bundle lists both pictures in `.web/lazy`. No `cargo` or web build was run, as this
-work is content only.
+as file-relative paths, all 49 relation values resolve, both image paths exist, the two edge-case files keep
+their bytes, and the staged bundle lists both pictures in `.web/lazy`. `cargo xtask links` passes too.
+
+The Rust side was checked on the same day through the build queue: `just clippy-app` passed, and
+`just test -p delu-pad --bin delu-pad delu_graph::` passed 89 tests with 2 ignored benchmarks (623 filtered
+out), including all seven live tests and the demo-area layout test. No web build was run.
 
 ## Wiring
 
@@ -178,18 +183,16 @@ Life admin 10, Archive 138, Journal 205), or they will sit on top of this librar
 `delu-library` and `delu-graph` bundles. They were left alone because those bundles match the mockup; they are not
 used on this seed. If the later worker replaces the default `delu` bundle, update those fixtures at the same time.
 
-### Rust references that must follow
+### Rust live tests
 
-These were deliberately not changed, as instructed. They still name old paths:
+`apps/delu-pad/src/delu_graph/live_tests.rs` now reads the six-folder seed:
+`Projects/Snailbox/Snailbox, the case against.md`, its renamed path, and
+`Inbox/Odds and ends/Talent is a rumour.md`. `folder_id(cx, &ws, "Odds and ends")` still finds the subfolder by
+title. The other `Journal` strings under `apps/` and `crates/` are local test fixtures, not this seed.
 
-- `apps/delu-pad/src/delu_graph/live_tests.rs`: `const SNAILBOX` and its renamed path need
-  `Projects/Snailbox/Snailbox, the case against.md`.
-- The same file's move test has `let there = "Odds and ends/Talent is a rumour.md"`; it becomes
-  `"Inbox/Odds and ends/Talent is a rumour.md"`. `folder_id(cx, &ws, "Odds and ends")` looks the folder up by
-  title, so it should still find the subfolder; verify that the entries list includes subfolders before relying
-  on it.
-- `apps/delu-pad/src/app/render_tests.rs` and `apps/delu-pad/src/delu_graph/prefs.rs` have `Journal` strings only
-  in local test fixtures; they are not this seed.
+The live tests run in CI: `cicd/ci.yaml`'s `app-test` runs `cargo test -p delu-pad --locked`, which includes the
+whole bin suite. They can also be run on demand with
+`just test -p delu-pad --bin delu-pad delu_graph::live_tests`.
 
 ## Open questions for the owner
 

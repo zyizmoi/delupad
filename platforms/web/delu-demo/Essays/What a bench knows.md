@@ -12,7 +12,7 @@ That purposelessness is the point. A bench is a licence to stop.
 
 ## The count
 
-I have been counting benches for two months. The method is in [The bench test](Ideas/Cities/The%20bench%20test.md) and the four-street version is [The bench survey](Projects/The%20bench%20survey.md). The count is easy. What the number means is harder.
+I have been counting benches for two months. The method is in [The bench test](../Ideas/Cities/The%20bench%20test.md) and the four-street version is [The bench survey](../Projects/The%20bench%20survey.md). The count is easy. What the number means is harder.
 
 Harbour Street has eleven places a stranger can sit without buying anything. Mill Lane has two. Cathedral Square has thirty and is empty after dark. If seats were the whole story, the square would be the liveliest place in the city. It is not even the liveliest place on its own block.
 
