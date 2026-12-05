@@ -70,7 +70,7 @@ impl Workspace {
 
     /// Asks the model which note, when "Ask your model which note" is on and a provider is ready.
     /// The local card is already up; a late answer re-ranks it only if nothing was touched.
-    pub(super) fn voice_route_ai(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn voice_route_ai(&mut self, cx: &mut Context<Self>) {
         if !crate::settings::prefs().voice.ai_routing || self.voice.fixture {
             return;
         }
@@ -82,6 +82,10 @@ impl Workspace {
             return;
         };
         self.reader_sync_client(cx);
+        // The sheet covers voice routing too: until it is confirmed the local card stands.
+        if crate::delu_consent::request(crate::delu_consent::Action::VoiceRoute, cx) {
+            return;
+        }
         let how = if let Some(d) = self.reader.decider.as_ref() {
             How::Jev(d.gate.url.clone(), d.key.clone())
         } else if !self.reader.mock && self.reader.refusal.is_none() {
@@ -242,7 +246,8 @@ impl Workspace {
             return;
         }
         self.reader_sync_client(cx);
-        if self.reader.mock || self.reader.refusal.is_some() {
+        // Nothing leaves the device while the consent sheet is unanswered.
+        if self.reader.consent_held || self.reader.mock || self.reader.refusal.is_some() {
             return;
         }
         let (Some((client, base)), Some(id)) = (self.reader.llm.clone(), self.voice.record.clone())

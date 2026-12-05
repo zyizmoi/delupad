@@ -1785,6 +1785,11 @@ impl Workspace {
     ) -> Stateful<Div> {
         let st = self.graph.read(cx).status();
         let mut left: Vec<String> = Vec::new();
+        // The hold is the one thing the strip says while it lasts: the reader is waiting for the
+        // consent sheet, not counting relations.
+        if self.reader.consent_held {
+            left.push("Delu \u{b7} held until you choose".to_owned());
+        }
         let frame = self.gx.frame.borrow();
         let hidden = Filter::ALL
             .iter()
@@ -1797,11 +1802,13 @@ impl Workspace {
             crate::delu_graph::model::Phase::Building { done, total } => Some((done, total)),
             _ => None,
         };
-        left.push(format!(
-            "{} note{}",
-            crate::delu_graph::ui::fmt_n(st.notes),
-            if st.notes == 1 { "" } else { "s" }
-        ));
+        if !self.reader.consent_held {
+            left.push(format!(
+                "{} note{}",
+                crate::delu_graph::ui::fmt_n(st.notes),
+                if st.notes == 1 { "" } else { "s" }
+            ));
+        }
         // when loose notes outnumber the connected ones the strip counts both sides
         if loose > connected && connected > 0 {
             left.push(format!(

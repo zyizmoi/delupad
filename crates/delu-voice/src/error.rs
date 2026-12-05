@@ -12,6 +12,9 @@ pub enum VoiceError {
     /// A title was refused, with the reason.
     #[error("that title cannot be used: {0}")]
     BadTitle(&'static str),
+    /// The title is a device name Windows refuses (`CON`, `NUL`, `COM1`…), with any extension.
+    #[error("that title is a reserved name on Windows")]
+    ReservedTitle,
     /// An id was empty or held characters a file name cannot.
     #[error("not a valid voice note id")]
     BadId,

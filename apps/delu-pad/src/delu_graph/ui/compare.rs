@@ -139,7 +139,8 @@ fn styled(b: &Block) -> StyledText {
 }
 
 /// One block of a read-only column: the text the way the reading view sets it, nothing editable.
-fn block_view(b: &Block, number: Option<usize>) -> AnyElement {
+/// The privacy guide's viewer uses the same renderer.
+pub(crate) fn block_view(b: &Block, number: Option<usize>) -> AnyElement {
     let kids = |b: &Block| {
         let mut n = 0;
         b.children
@@ -264,6 +265,39 @@ fn block_view(b: &Block, number: Option<usize>) -> AnyElement {
             .my(px(6.))
             .bg(c(Token::Rule))
             .into_any_element(),
+        BlockKind::Table(t) => {
+            let mut rows = div()
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(c(Token::Rule))
+                .rounded(px(6.))
+                .overflow_hidden();
+            for (r, row) in t.rows.iter().enumerate() {
+                let mut line = div().flex().items_start();
+                for cell in row.iter().filter(|c| !c.is_covered()) {
+                    line = line.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(8.))
+                            .py(px(4.))
+                            .when(r < t.header_rows, |d| {
+                                d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
+                            })
+                            .when(r > 0, |d| d.border_t_1().border_color(c(Token::Rule)))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .text_size(px(13.))
+                            .line_height(px(19.))
+                            .children(cell.blocks.iter().map(|b| block_view(b, None))),
+                    );
+                }
+                rows = rows.child(line);
+            }
+            rows.into_any_element()
+        }
         _ => div()
             .flex()
             .flex_col()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stages the show-off library (platforms/web/delu-demo, about 60 plain Markdown notes) with what Delu
+"""Stages the show-off library (platforms/web/delu-demo, about 150 plain Markdown notes) with what Delu
 would have left behind after a few weeks of use, so it looks alive before any AI call:
 
 - margin notes and contradictions as annotation sidecars (.delu/annotations/<note id>.jsonl)
@@ -26,17 +26,17 @@ MODEL = "mock"
 MIN, HOUR, DAY = 60_000, 3_600_000, 86_400_000
 
 ESSAY = "Essays/A street is a room without a ceiling.md"
-LIVELY = "Cities/Against the lively street.md"
+LIVELY = "Ideas/Cities/Against the lively street.md"
 SLEEP = "Essays/Sleep is not a debt you can repay.md"
-LIE_IN = "Sleep/The weekend lie-in works.md"
+LIE_IN = "Ideas/Sleep/The weekend lie-in works.md"
 TALENT = "Essays/Talent is a rumour.md"
-SEE_BETTER = "Drawing/Some people just see better.md"
+SEE_BETTER = "Ideas/Drawing/Some people just see better.md"
 SLOW = "Essays/Slowness is a feature.md"
-CALL = "Ines/The call that could not wait.md"
-RULES = "Sleep/Rules for the bedroom.md"
-EIGHT = "Ines/Eight hours apart.md"
-AGAINST = "Snailbox/Snailbox, the case against.md"
-IDEA = "Snailbox/Snailbox, the idea.md"
+CALL = "Ideas/Ines/The call that could not wait.md"
+RULES = "Ideas/Sleep/Rules for the bedroom.md"
+EIGHT = "Ideas/Ines/Eight hours apart.md"
+AGAINST = "Projects/Snailbox/Snailbox, the case against.md"
+IDEA = "Projects/Snailbox/Snailbox, the idea.md"
 
 # (note, kind, quote, title, body, extras). Delu's words: a title of at most 8 words, a body of at most 60.
 # "ago" is how long before now the note was made, in ms. A contradiction names the earlier note and its quote.
@@ -98,37 +98,100 @@ MARGIN = [
      "Both can be true if missing post and writing post are two different appetites.",
      {"ago": 6 * DAY, "question": "Which of the two would somebody pay for?",
       "source": (IDEA, "Snailbox is post for people who miss post: you write when you like, and it is delivered next Sunday.")}),
+    # The clusters moved under Ideas, Projects and Inbox get margin cards too, so every top-level folder has one.
+    ("Ideas/Cities/A square that empties.md", "counterpoint",
+     "You sit down and you are a person sitting down, which is the least interesting thing to be on a street.",
+     "A square can be empty and fine",
+     "You count sitting as the only use of a square. The people crossing it at ten are using it too, just not the way your bench test measures. Four streets cannot tell you which use the square was built for.",
+     {"ago": 20 * MIN}),
+    ("Ideas/Cities/The bench that moved.md", "assumption",
+     "A bench is a relationship between a seat, a view and a reason to be there.",
+     "The view is doing the work",
+     "This holds only if a bench's view and its neighbours matter as much as its seat. A council can move the seat and keep the bench; your argument is that the bench is the relationship, not the object. Is that a claim about furniture or about planning?",
+     {"ago": 18 * MIN}),
+    ("Ideas/Drawing/Edges, not outlines.md", "steelman",
+     "there are no lines in the world, only edges where one thing stops being itself and another begins.",
+     "Some lines are invented",
+     "Strongest opposing case, not a verdict: a cartoonist draws one line for a nose and we see a nose. The line is a convention, not an edge. Your rule explains observation; it may not explain drawing that means something.",
+     {"ago": 16 * MIN}),
+    ("Ideas/Sleep/The two-hour rule.md", "question",
+     "The last two hours before bed are not for anything with a deadline in it.",
+     "Who decides what counts as work?",
+     "A call with Ines is not work, but it is not rest either. If the rule has to make an exception for the people you love, is it a rule about deadlines or about attention? What would you cut instead?",
+     {"ago": 14 * MIN, "question": "What is the deadline you keep?"}),
+    ("Ideas/Ines/A question I did not ask.md", "counterpoint",
+     "Because the question is enormous, and the call is an hour, and once you ask it you cannot go back to the train.",
+     "An hour can hold it",
+     "You assume the big question needs more time than the call allows. It may need a smaller question, asked earlier. The train and the tile are not avoiding the question; they are how the hour gets long enough to ask it.",
+     {"ago": 12 * MIN}),
+    ("Projects/Snailbox/The paper question.md", "counterpoint",
+     "The book is the artefact: a year of letters, printed and posted to both people.",
+     "The box is the artefact",
+     "A year of letters is not a product you can sell after the fact. The box is what makes the year happen; the book is a souvenir of it. If the book is the business, the box becomes a content pipeline, which is the thing you say you do not want.",
+     {"ago": 10 * MIN}),
+    ("Projects/The bench survey.md", "evidence_gap",
+     "Cathedral Square has the most seats and the emptiest evening.",
+     "Four streets, one observer",
+     "You counted the same four streets once, at two times, on dry weekdays. The pattern is suggestive, not a survey. What would change if somebody else counted the same streets, or if it rained?",
+     {"ago": 9 * MIN, "question": "Who else counted?"}),
+    ("Reading notes/Dillard — The Writing Life.md", "counterpoint",
+     "Dillard writes as if the work is allowed to take everything.",
+     "The work is not the life",
+     "Dillard's cabin is a method, not a moral. You read the sacrifice as a demand; she may be describing the conditions of one book. A room of one's own is not the same as a fire that consumes the house.",
+     {"ago": 8 * MIN}),
+    ("Daily/2026-11-14.md", "question",
+     "The hard part is not waiting. It is having something to say on Sunday when the week was ordinary.",
+     "What if the week stays ordinary?",
+     "You treat an ordinary week as a failure of material. Most weeks are ordinary. Is the ritual supposed to make the week interesting, or to make you notice it was already enough?",
+     {"ago": 7 * MIN}),
+    ("Inbox/My Post.md", "highlight", "Charming is the easy register for an essay about umbrellas.", "", "",
+     {"ago": 6 * MIN, "user": True}),
+    ("Inbox/My Post.md", "counterpoint",
+     "The idea is to write about the umbrella as the only object people are glad to lose.",
+     "Cheap things are easy to lose",
+     "People are glad to lose umbrellas because they are cheap, not because they are umbrellas. The essay may be about convenience, not loss.",
+     {"ago": 6 * MIN}),
+    ("Essays/What I mean when I say slow.md", "counterpoint",
+     "The word slow is a shorthand for those decisions, and like most shorthand it is inaccurate in company.",
+     "The shorthand is the argument",
+     "You use shorthand and then apologise for it. The three slows are the essay; the word is how a reader carries them. Naming the inaccuracy is honest, but it may also be the place where the argument goes soft.",
+     {"ago": 5 * MIN}),
+    ("Projects/A slower website.md", "assumption",
+     "No analytics, no newsletter pop-up, no infinite scroll, no cookie banner because there are no cookies.",
+     "Who pays for the page?",
+     "This holds only if the site has no cost that needs measuring. A page with no analytics still needs hosting, time and an audience. Is the rule about privacy, or about not wanting to know whether anybody reads it?",
+     {"ago": 4 * MIN}),
 ]
 
 # (relation, first note, second note, quote in the first, quote in the second, Delu's one-line reason, ms ago).
 # For supports and expands_on the first note is the one that backs up or expands on the second.
 PROPOSED = [
-    ("supports", "Cities/Corner shops are infrastructure.md", ESSAY,
+    ("supports", "Ideas/Cities/Corner shops are infrastructure.md", ESSAY,
      "The woman at the corner shop knows who belongs on the block and who is lost.",
      "A street is watched by the people who use it, or it is not watched at all.",
      "Both say a street is watched by its ordinary users. Is the shop the evidence the essay leans on?", 40 * MIN),
-    ("expands_on", "Snailbox/Delay as a design material.md", SLOW,
+    ("expands_on", "Projects/Snailbox/Delay as a design material.md", SLOW,
      "Delay is a material, like wood. You can cut it to length.",
      "The wait is not a cost of the letter. The wait is the letter.",
      "One calls delay a material, the other calls the wait the letter. Is this the same claim with the feeling taken out?", 38 * MIN),
-    ("pulls_against", "Drawing/The 6 a.m. sketch.md", "Sleep/Early rising is overrated.md",
+    ("pulls_against", "Ideas/Drawing/The 6 a.m. sketch.md", "Ideas/Sleep/Early rising is overrated.md",
      "The hour before eight in the morning is the only honest drawing hour I have.",
      "I have kept a record, and no drawing I made before eight in the morning was worth keeping.",
      "One note calls the early hour the only honest one, the other keeps nothing drawn in it. Which holds?", 36 * MIN),
-    ("same_question", "Essays/Friendship is mostly logistics.md", "Snailbox/Snailbox, the case against.md",
+    ("same_question", "Essays/Friendship is mostly logistics.md", "Projects/Snailbox/Snailbox, the case against.md",
      "What do I actually owe a friend who is far away?",
      "What does a far-away friend actually need from me?",
      "Both ask what distance asks of a friend, one from each end. Is it one question?", 34 * MIN),
-    ("supports", "Cities/Night walk, Harbour Street.md", "Cities/The bench test.md",
+    ("supports", "Ideas/Cities/Night walk, Harbour Street.md", "Ideas/Cities/The bench test.md",
      "I counted four benches between the ferry and the bakery, and every one of them had somebody on it at eleven at night.",
      "Count the benches on a street and you have counted how long the street expects you to stay.",
      "A night count of full benches beside a rule about counting them. Is the walk the first result of the test?", 32 * MIN),
 ]
 
 # The sidebar's Pinned list, top first.
-PINNED = [ESSAY, "Ines/Ines.md", "Snailbox/Snailbox, the idea.md", "Sleep/Sleep log, November.md"]
+PINNED = [ESSAY, "Ideas/Ines/Ines.md", "Projects/Snailbox/Snailbox, the idea.md", "Ideas/Sleep/Sleep log, November.md"]
 # Changed a moment ago, whatever their "created" says: (path, ms ago).
-RECENT = [(ESSAY, 2 * MIN), ("Essays/Cities should build for the tired.md", 50 * MIN), ("Ines/Visit to Lisbon, plan.md", 3 * HOUR)]
+RECENT = [(ESSAY, 2 * MIN), ("Essays/Cities should build for the tired.md", 50 * MIN), ("Ideas/Ines/Visit to Lisbon, plan.md", 3 * HOUR)]
 DIRECTED = {"supports", "expands_on"}
 # A pulls_against or contradicts key would be read too, but a tension you only named has no passages to show side by
 # side, so the library's tensions are all contradictions Delu found (above) or proposes (below).
@@ -307,7 +370,7 @@ def ages(notes):
     out = {}
     for path, text in notes.items():
         if "/" not in path:
-            continue  # the notes outside any folder (Inbox, Start here) were touched just now
+            continue  # the note at the root (Start here) was touched just now
         made = created(text)
         ago = int((now - made).total_seconds() * 1000) if made else 30 * DAY
         out[path] = max(ago, 6 * HOUR)

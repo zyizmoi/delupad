@@ -804,6 +804,9 @@ pub struct Workspace {
     start_later: bool,
     /// The loading layer covered the note area when the listing came back: it fades out there.
     load_cover: bool,
+    /// The built-in "Network and privacy" guide, read-only, when the library has no such note (the
+    /// viewer never imports one; owner decision, 5 Dec 2026).
+    pub(crate) guide: Option<std::rc::Rc<Vec<crate::model::Block>>>,
     _subs: Vec<Subscription>,
 }
 
@@ -1381,6 +1384,7 @@ impl Workspace {
             sync: Default::default(),
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
+            guide: None,
             _subs: subs,
         };
         ws.sort();
@@ -3717,7 +3721,8 @@ impl Workspace {
             self.export_md.is_some()
                 || self.doc_info.is_some()
                 || self.doc_props.is_some()
-                || self.import_apps.is_some(),
+                || self.import_apps.is_some()
+                || self.guide.is_some(),
             window,
             cx,
         );
@@ -3727,6 +3732,7 @@ impl Workspace {
         page_menus.extend(self.shell_menus(cx));
         page_menus.extend(self.gx_scope_menu(cx));
         page_menus.extend(self.voice_layer(window, cx));
+        page_menus.extend(self.consent_layer(window, cx));
         let theme_menu = self.render_theme_menu(cx);
         let pref_menu = self.render_pref_menu(cx);
         let font_menu = self.render_font_menu(cx);
@@ -3801,6 +3807,7 @@ impl Workspace {
                 })
                 .children(self.render_history_banner(cx))
                 .children(self.sync_banner(cx))
+                .children(self.consent_banner(cx))
                 .child(
                     div()
                         .flex_1()
@@ -3867,6 +3874,7 @@ impl Workspace {
         let sync_dlg = self.sync_merge_dialog(cx);
         let export_md = self.render_export_md(cx);
         let import_apps = self.render_import_apps(cx);
+        let network_guide = self.render_network_guide(cx);
         // Only the note stands out: a white plane flush with the window's top,
         // right and bottom edges. The sidebar sits sunken on the window
         // surface beside it; a faint shade along the plane's left edge parts
@@ -4336,6 +4344,12 @@ impl Workspace {
             .capture_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && w.consent_key(k.key.as_str(), cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.voice_key(k.key.as_str(), window, cx)
                 {
                     cx.stop_propagation();
@@ -4470,6 +4484,7 @@ impl Workspace {
             .children(sync_dlg)
             .children(export_md)
             .children(import_apps)
+            .children(network_guide)
             .children(search)
             .children(resize_overlay)
             .children(folder_drag_overlay)

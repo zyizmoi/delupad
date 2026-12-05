@@ -18,7 +18,10 @@ use crate::delu_theme::{self as delu, Token};
 pub(crate) const CONTROL: f32 = 48.;
 
 /// The pill's text: "4 notes", "1 note", "No notes", or "reading ¶6" while the reader works.
-pub(crate) fn pill_text(count: usize, reading: Option<usize>) -> String {
+pub(crate) fn pill_text(count: usize, reading: Option<usize>, held: bool) -> String {
+    if held {
+        return "held".to_owned();
+    }
     match (reading, count) {
         (Some(p), _) => format!("reading \u{b6}{p}"),
         (None, 0) => "No notes".to_owned(),
@@ -130,6 +133,7 @@ pub(crate) fn phone_bottom_bar(
     count: usize,
     glyphs: &[Kind],
     reading: Option<usize>,
+    held: bool,
     safe_bottom: f32,
     width: f32,
     check_dy: f32,
@@ -139,7 +143,7 @@ pub(crate) fn phone_bottom_bar(
         (a.search, a.notes, a.check, a.speak, a.speak_up, a.listening);
     let delu_mark = crate::delu_face::mark(a.troubled);
     let sp_up2 = sp_up.clone();
-    let label = pill_text(count, reading);
+    let label = pill_text(count, reading, held);
     let shown = visible_tiles(width, label.chars().count(), glyphs.len());
     let tiles = glyphs.iter().take(shown).map(|k| {
         let st = kinds::style(*k);
@@ -294,10 +298,11 @@ mod tests {
 
     #[test]
     fn pill_text_counts_and_reads() {
-        assert_eq!(pill_text(4, None), "4 notes");
-        assert_eq!(pill_text(1, None), "1 note");
-        assert_eq!(pill_text(0, None), "No notes");
-        assert_eq!(pill_text(4, Some(6)), "reading \u{b6}6");
+        assert_eq!(pill_text(4, None, false), "4 notes");
+        assert_eq!(pill_text(1, None, false), "1 note");
+        assert_eq!(pill_text(0, None, false), "No notes");
+        assert_eq!(pill_text(4, Some(6), false), "reading \u{b6}6");
+        assert_eq!(pill_text(4, Some(6), true), "held");
     }
 
     /// The audit's 375 repro: "5 notes" with a glyph tile cut to "5 n…". The

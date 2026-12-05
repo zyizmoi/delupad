@@ -1,0 +1,79 @@
+# Network and privacy
+
+Delu Pad has no account, no telemetry and no server of its own. Your notes are plain Markdown files in a folder you own. This page lists every way something can leave your device, what it sends, and the switch that turns it on. If a path is not on this page, the app does not make it.
+
+## The short version
+
+- Nothing leaves the device until you turn it on.
+- Delu sends part of your draft to the model provider you pick. A sheet names the provider and the host before the first read, and nothing is sent until you choose.
+- Sync sends this folder to the git host you name, including `.delu/`.
+- Earlier-note search downloads its model once from huggingface.co, then runs on the device.
+- Web images are off by default.
+- Voice runs on the device where the browser can do it. Cloud speech is named in its sheet and off until you agree.
+- Your key lives in the OS keychain, never in your notes folder. On the web it is kept in the tab's memory.
+
+## Delu
+
+Delu reads the paragraphs you are working on and leaves notes in the margin. When it reads, it sends:
+
+- the paragraphs it reads, with short identifiers for the paragraphs so its notes can point at the right one;
+- when it looks for contradictions, up to five short passages (800 characters each) from earlier notes it matches.
+
+It does not send your margin notes or your highlights. Your key goes only to the provider's host; it never goes with the text to a second company.
+
+| You pick | Goes to | Then |
+|---|---|---|
+| Anthropic | api.anthropic.com | — |
+| OpenAI | api.openai.com | — |
+| Google | generativelanguage.googleapis.com | — |
+| OpenRouter | openrouter.ai | the maker of the model you pick |
+| Vercel AI Gateway | ai-gateway.vercel.sh | the maker of the model you pick |
+| OpenCode Go | opencode.ai | its model provider |
+| ChatGPT subscription | api.openai.com | sign-in uses auth.openai.com |
+| Ollama, LM Studio | 127.0.0.1 on this machine | nothing leaves the device |
+
+The mock reader makes no network call.
+
+Before the first read, a sheet names the provider and the host and asks when Delu should read. Until you choose, automatic reads wait and **Check me** opens the sheet. The same hold covers relation checks and the voice filing question "Ask your model which note".
+
+To stop it: Settings › Delu, choose **Only when I ask**, or pick Mock or a local model. To remove a key, use **Remove** beside the key field.
+
+## Earlier-note search
+
+Earlier-note search finds passages in earlier notes that may contradict the draft. The model (potion-base-8M, about 30 MB, MIT) is downloaded once from huggingface.co, through Hugging Face's CDN (`us.aws.cdn.hf.co`), then runs on this device. No note text is sent to download it. Once it is on, the search runs here; when Delu then looks for contradictions, up to five matched passages go with the draft to the provider above.
+
+## Sync
+
+Sync is off by default. When you turn it on and name a remote, this folder is sent to that git host after two idle minutes and when you quit. The folder includes `.delu/`: margin notes, the relation log and any voice transcripts you chose to keep. The host receives all of it. The access token lives in your system keychain and is sent only to that host, over HTTPS. The web build has no sync in v1.
+
+## Voice
+
+Voice is turned into text on the device where the browser or phone can do it. On the web, Delu keeps no recording. On the desktop and phone, "Keep the recording" is off by default; when it is off, the audio is deleted when the text is ready.
+
+If the browser cannot do speech on the device, it offers its cloud speech service. The sheet names the recipient: Chrome sends audio to Google, Safari to Apple; every other browser is "this browser's speech service". The audio goes there only while you speak, and only after you press Use. Groq is planned and is not offered in this build; when it is, it will use your own key and api.groq.com.
+
+## Web images
+
+Off by default. A note with a remote image shows a placeholder; click it to load that one picture. Turn it on in Settings › General › Network and privacy to load the images a note shows, from the address in the note. The host sees your IP address and the image request, as any web page would.
+
+## Links and web search
+
+Clicking a link opens it in your browser; Delu sends nothing itself. "Web search" sends the selected text to the search engine you picked: Google, Bing, Baidu or DuckDuckGo.
+
+## The web build
+
+The page loads its own files from the site that served it. Your notes are kept in the browser's private file system and IndexedDB; they are not encrypted. Anything running on the same origin can read them. Clearing site data erases them, so keep real work in a folder and export it. The web build has no git sync in v1. A key is kept in the tab's memory, not in storage.
+
+## Keys
+
+Keys live in the macOS Keychain, Windows Credential Manager, the Linux system keychain (Secret Service where one is running) or the Android Keystore. On the web they live in the tab's memory. They are never in a note, a file in the library, an environment variable, a URL or a log line. The development keychain is for development builds only and is never in a release build.
+
+## What never leaves
+
+No account, analytics, crash reports, update check, remote fonts or third-party assets. Logs stay on the device. The AI never writes your text: it reads and comments. The only writes that follow a proposal are your own Confirm (a frontmatter key and a link) and your tap on a suggested voice-note title, which is made of your own words and becomes only the file name.
+
+## How to check
+
+Settings › General › Network and privacy repeats the switches. The repository file `docs/architecture/network.md` lists every host, what it sends and the switch that turns it on; `cargo xtask guard network` fails if a shipped source names a host that is not on the allowlist.
+
+Back to [[Welcome to Delu Pad]]. See also [[Delu in the margin]] and [[Your files]].

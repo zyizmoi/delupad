@@ -795,6 +795,14 @@ impl Workspace {
         // the field's text names the file: it must be safe as a file name (spec §7.5 rule 4)
         let title = match Title::typed(&self.voice.card.title) {
             Ok(t) => t.as_str().to_owned(),
+            Err(delu_voice::VoiceError::ReservedTitle) => {
+                self.show_toast_kind(
+                    crate::ui::ToastKind::Error,
+                    "That title is a reserved name on Windows. Try another.",
+                    cx,
+                );
+                return;
+            }
             Err(_) => {
                 self.show_toast_kind(
                     crate::ui::ToastKind::Error,
