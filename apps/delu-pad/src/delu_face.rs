@@ -20,13 +20,14 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use gpui::{
-    App, Div, Hsla, ParentElement, Styled, Transformation, Window, div, point, px, radians, rgb,
-    size, svg,
+    App, BoxShadow, Div, Hsla, InteractiveElement, ParentElement, Pixels, Point, Styled,
+    Transformation, Window, canvas, div, point, px, radians, rgb, size, svg,
 };
 use web_time::Instant;
 
+use crate::delu_theme::{self as delu, Token};
 use crate::design::motion::{
-    self, BEAT, HOP, LONG, MEDIUM, PEEK, SHORT, ease_out, spring_hop, spring_pop,
+    self, BEAT, BREATH, HOP, LONG, MEDIUM, PEEK, SHORT, ease_out, spring_hop, spring_pop,
 };
 
 /// One thing Delu does.
@@ -83,6 +84,8 @@ impl Moment {
             "blink" => Moment::Blink,
             "hello" => Moment::Hello,
             "worry" => Moment::Worry,
+            "ponder" => Moment::Ponder,
+            "settle" => Moment::Settle,
             _ => return None,
         })
     }
@@ -493,6 +496,9 @@ struct Face {
     worry_from_thinking: bool,
     /// The clock's zero: the first time anything asked.
     zero: Option<Instant>,
+    /// When the thinking pose began: its soft field takes one breath over [`BREATH`], then the
+    /// pose holds still (GPU UI ideas D1).
+    breath: Option<Instant>,
 }
 
 impl Face {
@@ -506,6 +512,103 @@ thread_local! {
     static FACE: RefCell<Face> = RefCell::default();
 }
 
+/// The pad's lean towards the pointer while it moves in the sidebar (D2): radians, px of shift and
+/// where its shadow sits, opposite. Zero everywhere at rest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Lean {
+    rot: f32,
+    dx: f32,
+    dy: f32,
+    /// The shadow's offset, px: the other way from the pad.
+    shadow: (f32, f32),
+}
+
+/// Where the pointer last moved over the sidebar, and the pad's centre from its last painted frame.
+#[derive(Default)]
+struct Aim {
+    at: Option<Instant>,
+    /// -1 (left of the pad) to 1 (right).
+    across: f32,
+    /// -1 (above the pad) to 1 (below).
+    down: f32,
+    centre: (f32, f32),
+    /// The system asked for reduced motion when the pointer last moved: then there is no lean.
+    off: bool,
+}
+
+thread_local! {
+    static AIM: RefCell<Aim> = RefCell::default();
+}
+
+/// The pointer moved over the sidebar at `position` (window coordinates): the pad leans towards it
+/// for [`motion::LEAN_HOLD`], then settles back to the logo. The move is one shot: a still pointer
+/// leaves no lean and asks for no frames (D2).
+pub(crate) fn aim(position: Point<Pixels>) {
+    let (x, y) = (f32::from(position.x), f32::from(position.y));
+    AIM.with_borrow_mut(|a| {
+        let (cx, cy) = a.centre;
+        a.across = ((x - cx) / motion::LEAN_REACH).clamp(-1., 1.);
+        a.down = ((y - cy) / motion::LEAN_DROP).clamp(-1., 1.);
+        a.off = motion::still();
+        a.at = Some(Instant::now());
+    });
+}
+
+/// The pad's centre, from its last painted frame: the lean is measured from it.
+fn place_centre(centre: Point<Pixels>) {
+    AIM.with_borrow_mut(|a| a.centre = (f32::from(centre.x), f32::from(centre.y)));
+}
+
+/// The lean `age` after the pointer last moved, at `across`/`down` (-1 to 1). None at rest, and at
+/// Gentle or Off (the logo, still). Pure, so the start, middle, end and Off are tests.
+fn lean_pose(across: f32, down: f32, age: Duration, full: bool, off: bool) -> Option<Lean> {
+    if !full || off {
+        return None;
+    }
+    let k = if age < motion::LEAN_HOLD {
+        1.
+    } else {
+        let t = (age - motion::LEAN_HOLD).as_secs_f32() / motion::LEAN_RETURN.as_secs_f32();
+        if t >= 1. {
+            return None;
+        }
+        1. - ease_out(t)
+    };
+    Some(Lean {
+        rot: across * motion::LEAN_TILT * k,
+        dx: across * motion::LEAN_SHIFT * k,
+        dy: down * motion::LEAN_FOLLOW_Y * k,
+        shadow: (
+            -across * motion::LEAN_SHIFT * 1.6 * k,
+            1.5 - down * motion::LEAN_FOLLOW_Y * 1.6 * k,
+        ),
+    })
+}
+
+/// [`lean_pose`] for the last pointer move, and the frames its settle needs. At rest it forgets the
+/// move, so the window stops asking for frames.
+fn lean_now() -> Option<Lean> {
+    let (across, down, off, at) =
+        AIM.with_borrow(|a| a.at.map(|at| (a.across, a.down, a.off, at)))?;
+    let lean = lean_pose(across, down, motion::since(at), motion::full(), off);
+    if lean.is_none() {
+        AIM.with_borrow_mut(|a| a.at = None);
+    }
+    lean
+}
+
+/// The soft field's strength at `t` (0 to 1) through its one breath: in, a short hold, out. Zero at
+/// both ends, so the pad holds still with no field once it has breathed (D1).
+fn breath_alpha(t: f32) -> f32 {
+    if t <= 0. || t >= 1. {
+        return 0.;
+    }
+    let up = ease_out(seg(t, 0., 0.35));
+    // a smooth fall, not ease-out: the breath leaves slowly at first and is gone by the end
+    let k = seg(t, 0.5, 1.);
+    up * (1. - k * k * (3. - 2. * k))
+}
+
 /// The writer typed in the note: Delu keeps still for a moment. One clock read and a store.
 pub(crate) fn typed() {
     FACE.with_borrow_mut(|f| {
@@ -517,16 +620,29 @@ pub(crate) fn typed() {
 /// Asks Delu for a moment. It plays unless the limiter says no, or motion is Reduced (then only
 /// the nap's still state changes). Windows are redrawn once so the first frame starts.
 pub(crate) fn play(m: Moment, cx: &mut App) {
+    let full = motion::full();
+    // Off (the system's reduced motion) is the still state: no thinking pose, no breath, no lean
+    let off = motion::os_reduced();
     let started = FACE.with_borrow_mut(|f| {
         let was_thinking = f.thinking;
         match m {
             Moment::Nap if f.asleep => return false,
             Moment::Wake if !f.asleep => return false,
             Moment::Ponder if f.thinking => return false,
+            Moment::Ponder if off => return false,
             Moment::Settle if !f.thinking => return false,
-            Moment::Ponder => f.thinking = true,
+            Moment::Ponder => {
+                f.thinking = true;
+                // one breath of the field as it enters the pose; the pose then holds still (D1)
+                if full {
+                    f.breath = Some(Instant::now());
+                }
+            }
             // a read that failed is over too: the worry ends the thinking
-            Moment::Settle | Moment::Worry => f.thinking = false,
+            Moment::Settle | Moment::Worry => {
+                f.thinking = false;
+                f.breath = None;
+            }
             Moment::Nap => f.asleep = true,
             Moment::Wake => f.asleep = false,
             _ => {}
@@ -538,7 +654,7 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
         );
         // a worry the limiter drops, or that may not move, still ends the thinking pose
         let ended_thinking = m == Moment::Worry && was_thinking;
-        if !motion::full() {
+        if !full {
             // the still drawing changes; nothing moves
             return state || ended_thinking;
         }
@@ -664,7 +780,22 @@ pub(crate) fn face(s: f32, window: &mut Window) -> Div {
 
 /// [`face`] in `coat`: one colour where Delu is a character and not the app's logo.
 pub(crate) fn face_in(s: f32, coat: Coat, window: &mut Window) -> Div {
-    let pose = FACE.with_borrow_mut(|f| {
+    let (pose, breath) = FACE.with_borrow_mut(|f| {
+        // one breath of the field when the thinking pose begins, then none (D1)
+        let breath = if f.thinking && !f.asleep && motion::full() {
+            f.breath.and_then(|at| {
+                let t = motion::since(at).as_secs_f32() / BREATH.as_secs_f32();
+                if t >= 1. {
+                    f.breath = None;
+                    None
+                } else {
+                    window.request_animation_frame();
+                    Some(breath_alpha(t))
+                }
+            })
+        } else {
+            None
+        };
         // asleep wins; else the held thinking pose; else the logo
         let held = |f: &Face| {
             if f.thinking && !f.asleep {
@@ -674,21 +805,47 @@ pub(crate) fn face_in(s: f32, coat: Coat, window: &mut Window) -> Div {
             }
         };
         let Some((m, at)) = f.playing else {
-            return held(f);
+            return (held(f), breath);
         };
         let t = motion::since(at).as_secs_f32() / m.length().as_secs_f32();
         if t >= 1. || !motion::full() {
             f.playing = None;
-            return held(f);
+            return (held(f), breath);
         }
         window.request_animation_frame();
-        if m == Moment::Worry {
-            worry_pose(t, f.worry_from_thinking, f.asleep)
-        } else {
-            pose(m, t, f.asleep)
-        }
+        (
+            if m == Moment::Worry {
+                worry_pose(t, f.worry_from_thinking, f.asleep)
+            } else {
+                pose(m, t, f.asleep)
+            },
+            breath,
+        )
     });
-    draw(s, pose, coat)
+    // the library pad leans towards the pointer while it moves in the sidebar, then settles (D2);
+    // the one-colour faces in voice surfaces and toasts keep still
+    let lean = if coat == Coat::Logo { lean_now() } else { None };
+    if lean.is_some() {
+        window.request_animation_frame();
+    }
+    let face = draw(
+        s,
+        pose,
+        coat,
+        Extra {
+            breath: breath.unwrap_or(0.),
+            lean,
+        },
+    );
+    if coat == Coat::Logo {
+        // the pad's centre, for the lean's direction; the canvas paints nothing
+        face.child(div().absolute().top_0().left_0().size_full().child(canvas(
+            |_, _, _| (),
+            |bounds, (), _, _| place_centre(bounds.center()),
+        )))
+    } else {
+        face
+    }
 }
 
 /// Delu in a voice surface at `s` px, holding `h`. `entered` is when the surface got into this
@@ -713,7 +870,7 @@ pub(crate) fn held(
             window.request_animation_frame();
         }
     }
-    draw(s, h.pose(t), coat)
+    draw(s, h.pose(t), coat, Extra::NONE)
 }
 
 /// Delu glad in the filed toast at `s` px: the shut eyes turned over and, once, 120 ms after the toast
@@ -728,7 +885,7 @@ pub(crate) fn glad_hop(s: f32, born: Instant, coat: Coat) -> Div {
             ..pose(Moment::Hop, k, false)
         };
     }
-    draw(s, p, coat)
+    draw(s, p, coat, Extra::NONE)
 }
 
 /// How long after its toast starts the worried mouth begins to turn, and for how long it turns:
@@ -741,7 +898,7 @@ pub(crate) const WORRY_WAIT: Duration = Duration::from_millis(120);
 pub(crate) fn worried_at(s: f32, born: Instant, coat: Coat) -> Div {
     let k = (born.elapsed().as_secs_f32() - WORRY_WAIT.as_secs_f32()) / MEDIUM.as_secs_f32();
     let t = if motion::full() { k.clamp(0., 1.) } else { 1. };
-    draw(s, Held::Worried.pose(t), coat)
+    draw(s, Held::Worried.pose(t), coat, Extra::NONE)
 }
 
 /// The still mark for Delu as an agent (16 px set, one colour): the worried one while `troubled`,
@@ -754,10 +911,79 @@ pub(crate) fn mark(troubled: bool) -> &'static str {
     }
 }
 
+/// What the pad draws besides its pose: the thinking breath's soft field (D1) and the lean (D2).
+/// Both are absent at rest, where the face is the logo exactly.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Extra {
+    /// 0: no field. 1: the breath at its fullest.
+    breath: f32,
+    lean: Option<Lean>,
+}
+
+impl Extra {
+    /// The logo, still: no field, no lean.
+    const NONE: Self = Self {
+        breath: 0.,
+        lean: None,
+    };
+}
+
+/// How opaque the thinking field is at its peak, and how far it reaches across the 22 px pad. A
+/// small silhouette and a wide blur make a soft field through the shadow shader, as the mockup's
+/// radial highlight does (GPU UI ideas D1, appendix "shadows are Gaussians").
+const BREATH_FIELD: f32 = 0.28;
+
+/// The thinking pad's soft field: a circle with no offset and a wide blur, behind the pad. It is
+/// drawn only while the breath runs, so the pose afterwards costs nothing (D1).
+fn breath_field(s: f32, strength: f32) -> Div {
+    let shape = s * 1.5;
+    let blur = s * 2.2;
+    div()
+        .absolute()
+        .left(px((s - shape) / 2.))
+        .top(px((s - shape) / 2.))
+        .size(px(shape))
+        .rounded_full()
+        .shadow(vec![BoxShadow {
+            color: delu::color(Token::Hl).opacity(BREATH_FIELD * strength),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(blur),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .debug_selector(|| "delu-breath".into())
+}
+
+/// The lean's shadow: the pad's silhouette, transparent itself, with one soft shadow laid the other
+/// way from the tip (D2). At rest it is not drawn at all.
+fn lean_shadow(s: f32, lean: Lean) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size(px(s))
+        .rounded(px(s * 0.26))
+        .shadow(vec![BoxShadow {
+            // a shadow on paper, not an ink colour: the dark look needs black under the pad too
+            color: gpui::black().opacity(if crate::theme::dark() { 0.4 } else { 0.14 }),
+            offset: point(px(lean.shadow.0), px(lean.shadow.1)),
+            blur_radius: px(s * 0.36),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .debug_selector(|| "delu-lean-shadow".into())
+}
+
 /// `pose` drawn at `s` px in `coat`: the pad, the corner, the eyes and the mouth.
-fn draw(s: f32, pose: Pose, coat: Coat) -> Div {
+fn draw(s: f32, pose: Pose, coat: Coat, extra: Extra) -> Div {
     let u = s / 22.;
-    let body = (0., pose.dy * u);
+    // the lean shifts and turns the whole pad; its shadow goes the other way (see `lean_shadow`)
+    let lean = extra.lean;
+    let body = (
+        lean.map_or(0., |l| l.dx),
+        pose.dy * u + lean.map_or(0., |l| l.dy),
+    );
+    let rot = pose.rot + lean.map_or(0., |l| l.rot);
     let (pad, pad_color, ear_color, feature) = coat.parts();
     let eyes = if pose.open < 0.5 {
         // shut, closing to a line as they start to open; asleep they sink and flatten
@@ -773,7 +999,7 @@ fn draw(s: f32, pose: Pose, coat: Coat) -> Div {
             (1., sy),
             EYES,
             (body.0, body.1 + pose.sink * u),
-            pose.rot,
+            rot,
         )
     } else {
         let sy = (2. * pose.open - 1.).max(0.08) * pose.wide;
@@ -784,7 +1010,7 @@ fn draw(s: f32, pose: Pose, coat: Coat) -> Div {
             (pose.wide, sy),
             EYES_OPEN,
             (body.0 + pose.look.0 * u, body.1 + pose.look.1 * u),
-            pose.rot,
+            rot,
         )
     };
     // asleep the mouth sinks with the eyes and is a little smaller: slow breathing, drawn still
@@ -804,7 +1030,7 @@ fn draw(s: f32, pose: Pose, coat: Coat) -> Div {
             ),
             MOUTH,
             at,
-            pose.rot,
+            rot,
         )
     } else {
         let k = 2. * pose.wave - 1.;
@@ -815,22 +1041,16 @@ fn draw(s: f32, pose: Pose, coat: Coat) -> Div {
             ((0.7 + 0.3 * k) * small, (0.2 + 0.8 * k) * small),
             WAVE,
             at,
-            pose.rot,
+            rot,
         )
     };
     div()
         .relative()
         .flex_none()
         .size(px(s))
-        .child(layer(
-            pad,
-            pad_color,
-            s,
-            (1., 1.),
-            (128., 128.),
-            body,
-            pose.rot,
-        ))
+        .children((extra.breath > 0.).then(|| breath_field(s, extra.breath)))
+        .children(lean.map(|l| lean_shadow(s, l)))
+        .child(layer(pad, pad_color, s, (1., 1.), (128., 128.), body, rot))
         .child(layer(
             "branding/delu/ear.svg",
             ear_color,
@@ -838,7 +1058,7 @@ fn draw(s: f32, pose: Pose, coat: Coat) -> Div {
             (pose.ear, pose.ear),
             EAR,
             body,
-            pose.rot,
+            rot,
         ))
         .child(eyes)
         .child(mouth)
@@ -1254,5 +1474,46 @@ mod tests {
         assert!(l.allow(Moment::Nap, 30));
         // and they do not use up the budget
         assert!(l.recent.is_empty());
+    }
+
+    /// D1: the field takes one breath — in, a short hold, out — and is gone by the end, so the
+    /// thinking pose holds with no field and no frames.
+    #[test]
+    fn the_thinking_field_breathes_once_and_stops() {
+        let s = |t: f32| super::breath_alpha(t);
+        assert_eq!(s(0.), 0.);
+        assert_eq!(s(1.), 0.);
+        assert!(s(0.35) > 0.9, "{}", s(0.35));
+        assert!((s(0.5) - 1.).abs() < 0.01, "{}", s(0.5));
+        assert!(s(0.75) > 0.05 && s(0.75) < 0.9, "{}", s(0.75));
+        // one shot: the ends are exact, and it never comes back
+        assert_eq!(s(1.5), 0.);
+        assert_eq!(s(-1.), 0.);
+    }
+
+    /// D2: the pad leans at its full degree while the pointer moves, then settles exactly back;
+    /// Gentle and Off have no lean at all.
+    #[test]
+    fn the_pad_leans_while_the_pointer_moves_and_settles() {
+        let (hold, back) = (super::motion::LEAN_HOLD, super::motion::LEAN_RETURN);
+        let at = |age| super::lean_pose(1., -0.5, age, true, false);
+        let start = at(std::time::Duration::ZERO).expect("leaning");
+        assert!((start.rot - super::motion::LEAN_TILT).abs() < 1e-6);
+        assert!(
+            (start.dx - super::motion::LEAN_SHIFT).abs() < 1e-6 && start.dy < 0.,
+            "{start:?}"
+        );
+        // the shadow goes the other way
+        assert!(start.shadow.0 < 0. && start.shadow.1 > 1., "{start:?}");
+        // still full while the pointer is moving
+        assert_eq!(at(hold / 2).map(|l| l.rot), Some(start.rot));
+        // then it settles, between the lean and the logo
+        let mid = at(hold + back / 2).expect("settling");
+        assert!(mid.rot > 0. && mid.rot < start.rot, "{mid:?}");
+        // and exactly the logo after the settle
+        assert_eq!(at(hold + back), None);
+        // Gentle and Off: no lean ever
+        assert_eq!(super::lean_pose(1., 0., hold / 2, false, false), None);
+        assert_eq!(super::lean_pose(1., 0., hold / 2, true, true), None);
     }
 }

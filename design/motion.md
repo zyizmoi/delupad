@@ -37,6 +37,7 @@ CSS names are used in the mockups, Rust names in `design::motion`.
 | `--dur-peek` | `PEEK` | 1100 ms | Delu's eyes open, glance and close |
 | `--dur-settle` | `SETTLE` | 1500 ms | The most a graph layout may run |
 | `--stagger` | `STAGGER` | 30 ms a step, 4 steps at most | Rows of one list arriving |
+| — | `BREATH` | 900 ms, once | The pad's soft-field breath while it thinks (D1); `DRIFT` is `--dur-medium`, and its `DRIFT_GAP` is 80 ms |
 
 Nothing interactive is longer than `--dur-medium`. `--dur-long` is for changes the user asked for by name.
 
@@ -154,7 +155,7 @@ Nothing here animates. A typed letter appears on its frame. The caret moves at o
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| A note arrives | After its underline starts, the closed note fades in 4 px from the right, out of the margin's edge. Silent: no badge, sound or toast | `--dur-medium`, `--shift-s`, 80 ms after the underline | Fade |
+| A note arrives | Playful: the closed note leaves the sentence's line, at the text column's right edge (never over prose), and drifts along a short quadratic into its slot; its 2 px trail fades as it lands. The card is laid out in its slot from the first frame, so nothing re-measures. At most 3 notes per read, 80 ms apart; the rest are simply there. Silent: no badge, sound or toast | `--dur-medium` drift, `--shift-s`; at most 60 px of travel | Gentle: fades in 4 px from the margin's edge, 80 ms after the underline. Off: it is simply there |
 | Open | Neighbours give way at once. The card surface and border fade in, the body rises 4 px into place, and the leader is drawn from the text to the card | `--dur-medium`, `--ease-out`; leader `--dur-short` | Fade |
 | Close | Card surface fades; the note is plain text again | `--dur-exit` | Same |
 | Next and previous (⌥] ⌥[) | The old card closes and the new one opens together; nothing slides between them | as above | Fades |
@@ -188,7 +189,7 @@ Nothing here animates. A typed letter appears on its frame. The caret moves at o
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
 | Press | The pear button goes down 1 px and comes back with the hop spring. Delu hops once (§5). The read starts on the same frame | `--dur-micro` down, `--spring-hop` back | Colour only |
-| Reading | The button dims to 60 %. No spinner. The status text names the real phase and changes at most once a second: "Reading the whole note…", then "Turning it over · 23 s" while the model thinks, then "Writing in the margin · 2 so far" as notes arrive. No percentage: how long it thinks is unknown. The button, pressed again (or ⌘↵), stops the read; notes already shown stay. Delu looks up and aside while the model thinks (Ponder, §5) | `--dur-micro` for the dim | Same |
+| Reading | The button dims to 60 %. No spinner. The status text names the real phase and changes at most once a second: "Reading the whole note…", then "Turning it over · 23 s" while the model thinks, then "Writing in the margin · 2 so far" as notes arrive. No percentage: how long it thinks is unknown. The button, pressed again (or ⌘↵), stops the read; notes already shown stay. Delu looks up and aside while the model thinks (Ponder, §5) and takes one breath of a soft field behind the pad (900 ms), then holds still | `--dur-micro` for the dim; `--dur-breath` for the field, once | Gentle: the pose, no field. Off: the still pad and the status text |
 | Notes arrive | One at a time, each as above, after its quote is checked; the first one makes Delu peek (§5) | | Same |
 | Done | Status text changes. Notes arrive as above. "Nothing to add" shows nothing | | Same |
 
@@ -351,6 +352,17 @@ Rules for every moment:
 - **Silent.** No sound, no badge, no text beyond the status line the app already shows.
 - **Not shown** when the sidebar is hidden, at the Reduced level, or when the window is inactive. Nap at the Reduced level is the still drawing only.
 - **The logo keeps its rules.** The mark in files, icons and marketing never opens its eyes or changes its mouth ([logo README §6](logo/README.md)). Only the live pad in the app does, and it always ends shut (or asleep), with the logo's mouth. The worried face ("Worried", below) is a second drawing in the kit, for Delu as a character in the app only; it is never the logo.
+
+### The breath and the lean (GPU ideas D1, D2)
+
+Two more things the live pad does, from `docs/plans/gpu-ui-ideas.html`; both are one shot, and neither runs at rest.
+
+| Effect | Trigger | What moves | Tokens | Gentle / Off |
+|---|---|---|---|---|
+| **One breath** (D1) | Check me or a Delu read enters Ponder, so the model is thinking | A soft field behind the 22 px pad (a circle with no offset and a wide blur — a shadow in the renderer, not a gradient or a loop) fades in and out once; the thinking pose holds still afterwards. Nothing else moves and the model can think for 20 s with no frames | 900 ms, once | Gentle: the pose, no field. Off: the still pad, status text only |
+| **Delu leans** (D2) | The pointer moves in the sidebar (mouse moves only; a touch never leans it) | The whole pad turns up to 1.5° towards the pointer and shifts up to 1.4 px with it; its one shadow goes the other way. After 120 ms without a move it settles back to the logo over `--dur-short` | `LEAN_TILT` 0.026 rad, `LEAN_REACH` 50 px, `LEAN_HOLD` 120 ms | Gentle and Off: the logo, still |
+
+The pad's centre is read from its last painted frame, so the lean is measured from the mark itself. The breath's field is drawn only while it runs; the lean's shadow exists only while the pad leans. Both ask for frames only while they are moving.
 
 ### The mouth
 
