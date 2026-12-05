@@ -114,7 +114,7 @@ fn totals_of(
     proposed: usize,
     mine: Vec<(String, usize)>,
 ) -> Totals {
-    let scene = Scene::build(data, &[], areas, area_of);
+    let scene = Scene::build(data, &[], areas, area_of, &std::collections::HashMap::new());
     Totals {
         notes: data.note_nodes().count(),
         areas: areas.len(),
@@ -463,9 +463,13 @@ fn laid_out(
         .map(|(i, k)| (k.clone(), layout.positions()[*i]))
         .collect();
     let areas = core.areas();
-    let scene = Scene::build(data, &pos, &areas, |k: &delu_graph::NoteKey| {
-        core.area_of(k)
-    });
+    let scene = Scene::build(
+        data,
+        &pos,
+        &areas,
+        |k: &delu_graph::NoteKey| core.area_of(k),
+        &std::collections::HashMap::new(),
+    );
     let _ = std::fs::remove_dir_all(cache);
     (pos, area_of, scene)
 }

@@ -24,6 +24,10 @@ pub(crate) enum Scope {
     Folder(String),
     /// The open note and the notes one step from it.
     Near,
+    /// The notes carrying one tag (without the `#`).
+    Tag(String),
+    /// The notes edited in the last `days` local days.
+    EditedWithin { days: u32 },
 }
 
 impl Scope {
@@ -33,6 +37,8 @@ impl Scope {
             Scope::All => "All notes".to_owned(),
             Scope::Folder(f) => f.clone(),
             Scope::Near => "Near this note".to_owned(),
+            Scope::Tag(t) => format!("#{t}"),
+            Scope::EditedWithin { days } => format!("Edited in the last {days} days"),
         }
     }
 }
@@ -44,8 +50,8 @@ pub(crate) struct ScopeUi {
     /// The menu is open, and where its button is.
     pub(crate) open: bool,
     pub(crate) bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The set last made: (scene, scope, open note) it was made for, its number, the notes in it.
-    cache: RefCell<Option<(usize, Scope, Option<String>, u64, Rc<HashSet<u32>>)>>,
+    /// The set last made: (scene, scope, open note, today) it was made for, its number, the notes in it.
+    cache: RefCell<Option<(usize, Scope, Option<String>, u32, u64, Rc<HashSet<u32>>)>>,
     count: Cell<u64>,
 }
 
@@ -56,21 +62,25 @@ fn top_of(path: &str) -> Option<&str> {
 
 impl ScopeUi {
     /// The notes in scope (a number that changes with the set, and the set), or none for all of them.
+    /// The notes in scope (a number that changes with the set, and the set), or none for all of them.
+    /// `today` is the local day (days since the epoch): the pure code reads no clock.
     pub(crate) fn set(
         &self,
         scene: &Rc<Scene>,
         open: Option<&str>,
         mask: u16,
+        today: u32,
     ) -> Option<(u64, Rc<HashSet<u32>>)> {
         if self.scope == Scope::All {
             return None;
         }
         let sid = Rc::as_ptr(scene) as usize;
         let open = open.map(str::to_owned);
-        if let Some((s, sc, o, n, set)) = &*self.cache.borrow()
+        if let Some((s, sc, o, day, n, set)) = &*self.cache.borrow()
             && *s == sid
             && *sc == self.scope
             && *o == open
+            && *day == today
         {
             return Some((*n, set.clone()));
         }
@@ -86,13 +96,35 @@ impl ScopeUi {
                 let ix = open.as_deref().and_then(|p| scene.by_path.get(p))?;
                 scene.neighbourhood(*ix, 1, mask)
             }
+            Scope::Tag(t) => scene
+                .tag_notes
+                .get(t)
+                .map(|notes| notes.iter().copied().collect())
+                .unwrap_or_default(),
+            Scope::EditedWithin { days } => {
+                let since = today.saturating_sub(*days);
+                scene
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| n.edited.is_some_and(|d| d >= since))
+                    .map(|(i, _)| i as u32)
+                    .collect()
+            }
         };
         let n = self.count.get() + 1;
         self.count.set(n);
         let set = Rc::new(set);
-        *self.cache.borrow_mut() = Some((sid, self.scope.clone(), open, n, set.clone()));
+        *self.cache.borrow_mut() = Some((sid, self.scope.clone(), open, today, n, set.clone()));
         Some((n, set))
     }
+}
+
+/// The local day, days since the Unix epoch: what "Edited in the last 30 days" counts from.
+pub(crate) fn today() -> u32 {
+    let secs = crate::delu_reader::clock::now_ms() / 1000;
+    let off = crate::time::local_offset();
+    ((secs as i64 + off).div_euclid(86_400)).clamp(0, u32::MAX as i64) as u32
 }
 
 impl Workspace {
@@ -109,7 +141,7 @@ impl Workspace {
         let (_, set) = self
             .gx
             .scope
-            .set(s, self.reader.path.as_deref(), self.gx.mask)?;
+            .set(s, self.reader.path.as_deref(), self.gx.mask, today())?;
         Some(format!(
             "scope: {} \u{b7} {}",
             self.gx.scope.scope.label(),
@@ -146,6 +178,26 @@ impl Workspace {
             *folders.entry(t).or_default() += 1;
         }
         let all = scene.as_deref().map_or(0, |s| s.by_path.len());
+        let today = today();
+        let edited = Scope::EditedWithin { days: 30 };
+        let last30 = scene.as_deref().map_or(0, |s| {
+            let since = today.saturating_sub(30);
+            s.nodes
+                .iter()
+                .filter(|n| n.edited.is_some_and(|d| d >= since))
+                .count()
+        });
+        let mut tags: Vec<(&str, usize)> = scene
+            .as_deref()
+            .map(|s| {
+                s.tag_notes
+                    .iter()
+                    .map(|(t, n)| (t.as_str(), n.len()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        tags.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        tags.truncate(12);
         let pick = |scope: Scope| {
             cx.listener(move |w, _, _, cx| {
                 w.gx.scope.scope = scope.clone();
@@ -172,7 +224,28 @@ impl Workspace {
                     .checked(now == Scope::Near)
                     .disabled(!near)
                     .on_click(pick(Scope::Near)),
+            )
+            .child(
+                MenuItem::new("gx-scope-edited")
+                    .label("Edited in the last 30 days")
+                    .shortcut(last30.to_string())
+                    .checked(now == edited)
+                    .on_click(pick(edited)),
             );
+        if !tags.is_empty() {
+            menu = menu
+                .child(MenuSeparator::new())
+                .child(MenuLabel::new("Tags"));
+            for (i, (t, n)) in tags.into_iter().enumerate() {
+                menu = menu.child(
+                    MenuItem::new(SharedString::from(format!("gx-scope-tag-{i}")))
+                        .label(format!("#{t}"))
+                        .shortcut(n.to_string())
+                        .checked(now == Scope::Tag(t.to_owned()))
+                        .on_click(pick(Scope::Tag(t.to_owned()))),
+                );
+            }
+        }
         if !folders.is_empty() {
             menu = menu
                 .child(MenuSeparator::new())
@@ -199,5 +272,88 @@ impl Workspace {
             .with_priority(2)
             .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use delu_graph::NoteKey;
+
+    fn note(edited: Option<u32>) -> super::super::scene::SNode {
+        super::super::scene::SNode {
+            key: NoteKey::new("a.md").unwrap(),
+            title: "A".into(),
+            p: [0., 0.],
+            deg: 0,
+            area: None,
+            loose: false,
+            edited,
+        }
+    }
+
+    #[test]
+    fn labels_name_the_tag_and_the_window() {
+        assert_eq!(Scope::Tag("cities".into()).label(), "#cities");
+        assert_eq!(
+            Scope::EditedWithin { days: 30 }.label(),
+            "Edited in the last 30 days"
+        );
+    }
+
+    /// The 30-day set includes its boundary day and never a note with no edit date.
+    #[test]
+    fn edited_within_keeps_the_boundary_and_skips_unknowns() {
+        let mut scene = Scene::default();
+        for (i, day) in [Some(70u32), Some(100), Some(69), None]
+            .into_iter()
+            .enumerate()
+        {
+            let mut n = note(day);
+            n.key = NoteKey::new(format!("n{i}.md")).unwrap();
+            scene.nodes.push(n);
+        }
+        let scene = Rc::new(scene);
+        let ui = ScopeUi {
+            scope: Scope::EditedWithin { days: 30 },
+            ..Default::default()
+        };
+        let (_, set) = ui
+            .set(&scene, None, super::super::scene::ALL_ON, 100)
+            .unwrap();
+        assert_eq!(*set, HashSet::from([0, 1]));
+    }
+
+    /// A tag set comes from the scene, deduped; the cache returns the same Rc
+    /// for the same inputs and a new one for another scene.
+    #[test]
+    fn a_tag_scope_reads_the_scene_and_caches_it() {
+        let mut scene = Scene::default();
+        for i in 0..3 {
+            let mut n = note(None);
+            n.key = NoteKey::new(format!("n{i}.md")).unwrap();
+            scene.nodes.push(n);
+            scene.by_path.insert(format!("n{i}.md"), i as u32);
+        }
+        scene.tag_notes.insert("cities".into(), vec![0, 2]);
+        let scene = Rc::new(scene);
+        let ui = ScopeUi {
+            scope: Scope::Tag("cities".into()),
+            ..Default::default()
+        };
+        let (n, set) = ui
+            .set(&scene, None, super::super::scene::ALL_ON, 1)
+            .unwrap();
+        assert_eq!(*set, HashSet::from([0, 2]));
+        let (n2, set2) = ui
+            .set(&scene, None, super::super::scene::ALL_ON, 1)
+            .unwrap();
+        assert_eq!(n, n2);
+        assert!(Rc::ptr_eq(&set, &set2), "the cache hands back the same set");
+        let other = Rc::new(Scene::default());
+        let (n3, _) = ui
+            .set(&other, None, super::super::scene::ALL_ON, 1)
+            .unwrap();
+        assert_ne!(n3, n, "another scene makes a new set");
     }
 }
