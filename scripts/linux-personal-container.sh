@@ -11,6 +11,7 @@
 # key by design; `scripts/linux-personal.sh --clean` drops the volume and docs/development/
 # personal-builds.md says what to do with the artifacts.
 set -euo pipefail
+set +x
 
 mode=${1:-build}
 case $mode in
@@ -19,6 +20,10 @@ case $mode in
 esac
 [ "$(uname -s)" = Linux ] || { echo "run this inside the Linux container" >&2; exit 2; }
 [ "$(uname -m)" = x86_64 ] || { echo "the image is linux/amd64, found $(uname -m)" >&2; exit 2; }
+
+# The pinned Debian bookworm image is glibc 2.36; the personal AppImage targets the owner's CachyOS,
+# which is newer. The release packaging keeps the 2.35 default.
+export DELU_GLIBC_MAX=${DELU_GLIBC_MAX:-2.36}
 
 keyfile=/dev/shm/delu-personal-key
 cleanup() { rm -f "$keyfile"; }

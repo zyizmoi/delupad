@@ -1,28 +1,31 @@
 #!/usr/bin/env bash
-# Local dev API keys for Delu Pad: add each key once, use it in debug builds, live tests and evals.
+# Local API keys for Delu Pad: add each key once, use it in debug builds, live tests and evals.
 #
 #   scripts/keys.sh set <name>    add or replace a key (the value is prompted for, hidden)
 #   scripts/keys.sh list          names and the last 4 characters of each key
 #   scripts/keys.sh has <name>    exit status only: 0 with the key, 1 without (no output)
-#   scripts/keys.sh get <name>    the key on stdout, for a build's stdin only (no newline)
+#   scripts/keys.sh get <name>    the key on stdout, for a build's pipe or private temp file (no newline)
 #   scripts/keys.sh rm <name>     delete a key
 #
-# `has` and `get` are for build scripts: scripts/linux-personal.sh and scripts/android-build.sh
-# --personal bake the owner's key into a personal build. `get` prints the secret; never redirect it
-# to a file in the repository, an argument, an environment variable or a log. A pipe is the one
-# intended use, so the value never shows in `ps`, shell history or a layer.
+# The default service is "delu-pad-dev" (debug builds, live tests, evals). Personal builds read a
+# separate entry under "delu-pad-personal" (scripts/linux-personal.sh, scripts/android-build.sh
+# --personal) with `--service delu-pad-personal`; there is no fallback to the dev entry.
+#
+# `has` and `get` are for build scripts. `get` prints the secret: never redirect it into the
+# repository, an argument, an environment variable or a log. The Linux build pipes it into the
+# container's stdin; the Android build writes it to a private temp file that its traps remove.
 #
 # Names are delu-llm's provider ids: anthropic, openai, openrouter, opencode-go,
 # vercel-ai-gateway (vercel-gateway is accepted), google, deepseek, and so on.
 #
 # macOS: Apple's /usr/bin/security against the default (login) keychain, service "delu-pad-dev",
 # account = name. Linux: secret-tool (libsecret), attributes service/account. Nothing else is
-# supported. The key is never an argument, an environment variable or a file, so it stays out of
-# shell history and process listings. Debug builds read the same entries (crates/delu-native,
-# dev_keys.rs); release builds never do.
+# supported. The key is never an argument or an environment variable, so it stays out of shell
+# history and process listings. Debug builds read the dev entries (crates/delu-native, dev_keys.rs);
+# release builds never do.
 #
-# --service <name> (before the command) uses another service name; the tests use it with a
-# throwaway "delu-pad-test-<random>".
+# --service <name> (before the command) uses another service name; the tests use it with
+# throwaway "delu-pad-test-<random>" services.
 set -euo pipefail
 
 SERVICE="delu-pad-dev"

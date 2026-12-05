@@ -912,13 +912,17 @@ pub(crate) mod builtin {
     #[cfg(feature = "personal")]
     use crate::personal_key;
 
-    /// What Settings shows in place of a key.
-    pub(crate) fn label() -> &'static str {
-        if cfg!(feature = "personal") {
-            "Built into this personal build"
-        } else {
-            "From dev keychain"
+    /// What Settings shows in place of a key, for the source that actually has one.
+    pub(crate) fn label(p: Provider) -> &'static str {
+        #[cfg(feature = "personal")]
+        if personal(p) {
+            return "Built into this personal build";
         }
+        #[cfg(all(feature = "dev-keys", debug_assertions))]
+        if chain::present(p) {
+            return "From dev keychain";
+        }
+        ""
     }
 
     /// Whether the baked key belongs to this provider.
@@ -1028,7 +1032,7 @@ pub(crate) mod builtin {
 pub(crate) mod builtin {
     use super::Provider;
 
-    pub(crate) fn label() -> &'static str {
+    pub(crate) fn label(_: Provider) -> &'static str {
         ""
     }
     pub(crate) fn present(_: Provider) -> bool {
@@ -2614,7 +2618,7 @@ impl Workspace {
         } else if from_builtin {
             input_face("reader-key")
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
-                .child(div().text_color(ink(Token::Ink3)).child(builtin::label()))
+                .child(div().text_color(ink(Token::Ink3)).child(builtin::label(p)))
         } else if editing {
             // the ring shows where the caret is (the field draws only its text)
             let ring = field.read(cx).is_focused(window);
@@ -3592,6 +3596,11 @@ mod tests {
                 .is_ok_and(|o| o.status.success());
             if added {
                 assert!(builtin::present(Provider::Anthropic));
+                assert_eq!(
+                    builtin::label(Provider::Anthropic),
+                    "From dev keychain",
+                    "the label names the source that has the key"
+                );
                 assert!(
                     !has_key(&s, Provider::Anthropic),
                     "the dev key is not the app's key"
@@ -3627,6 +3636,7 @@ mod tests {
         #[cfg(not(all(feature = "dev-keys", debug_assertions, not(target_family = "wasm"))))]
         {
             assert!(!builtin::present(Provider::Anthropic));
+            assert_eq!(builtin::label(Provider::Anthropic), "");
             assert_eq!(resolve_key(&s, Provider::Anthropic), None);
         }
     }
