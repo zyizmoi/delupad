@@ -84,7 +84,7 @@ Code asks `motion::level()` and never reads the setting itself: `motion::animati
 4. **Enter is slower than exit.** Arrive in `--dur-short` or `--dur-medium` on `--ease-out`, leave in `--dur-exit` on `--ease-in`.
 5. **Opacity plus one axis.** A surface fades and moves along the axis it came from. No scale on surfaces, no rotation. The text column never animates its layout: an opening card pushes neighbours at once.
 6. **Bounce is for small things.** `--spring-soft` lands things the user was dragging. `--spring-pop` is for marks no bigger than a button. `--spring-hop` belongs to Delu and the pear button. Panels, pages and text never overshoot.
-7. **Focus rings and the caret are instant.**
+7. **Focus rings are instant, and so is the caret under a key.** At Playful only, a caret moved by a pointer or a named jump (the palette, a margin note, the outline) glides when the move is more than about a line (§4, "Typing and the caret"); it never lags a typed key.
 8. **One at a time.** At most one decorative animation per surface. A new one replaces the old one.
 9. **Budget.** An animation adds no layout pass over the note and no work that grows with the library. Frame time during any animation stays inside the Article 4 budgets (8 ms native, 16 ms web).
 10. **Haptics.** One light tick on block lift and swipe commit where the platform has it. Never required.
@@ -140,7 +140,22 @@ No Delu moment for navigation: it answers nothing the writer did to Delu.
 
 ### Typing and the caret
 
-Nothing here animates. A typed letter appears on its frame. The caret moves at once and its blink is the only periodic repaint in the app; it restarts solid on every key and stops when the window is inactive or after a few idle seconds. Selection paints at once. No smooth caret, no letter fade, no typing "pop".
+Nothing here animates. A typed letter appears on its frame. The caret moves at once and its blink is the only periodic repaint in the app; it restarts solid on every key and stops when the window is inactive or after a few idle seconds. Selection paints at once. No letter fade, no typing "pop".
+
+One exception, from [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html) W2 "A caret that lands": at the **Playful** level a caret moved by a pointer or a named jump (the palette, a margin note, the outline) travels to the new line over `--dur-micro` (90 ms, `ease_out`) when the move is more than about one line, with three faint trail carets. A move caused by a typed key is instant, and **Gentle** and **Off** jump. The caret is hidden while it glides; nothing is shaped or laid out per frame.
+
+### Writing surface effects (W2, W3, W5, A3)
+
+These are the owner-picked ideas from [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html). Each is a state change or one shot, triggered by what the writer did; none is a loop, and each asks for frames only while it runs.
+
+| Effect | What moves | Playful | Gentle | Off |
+|---|---|---|---|---|
+| W2 A caret that lands | The caret (quad + 3 trail quads) over `--dur-micro`, jumps of a line or more from a pointer or a named jump | Travels; typed keys and moves within a line are instant | Jumps | Jumps |
+| W3 Paragraph fog | A paper veil (`--paper`, 34 %) over the blocks outside the caret's paragraph, inside the content mask; annotations stay above it | Crossfades over `--dur-medium` when the paragraph changes | Jumps to the new state | No fog |
+| W5 The typographer's blink | `--` → —, `...` → …, `"` and `'` curl; one mono hint (`— em dash`) beside the glyph after a 400 ms pause, for 700 ms | The hint fades in and out | The hint swaps in and out, no frames between | Substitutions are silent |
+| A3 The save pulse | A 2 px pear (`--hl`) line along the status hairline, one `--dur-short` breath per write that reaches disk, at most one per 2 s | One breath | Text only | Text only |
+
+**Off** here is the OS's reduced-motion setting, which maps to Off for these effects as for everything else. W3 also has a switch (Appearance › Paragraph fog, or ⌘⇧F); W5 is always on as text, with only its hint governed by the level. Cost: W2 four quads for 90 ms; W3 one quad per visible block outside the paragraph, static after the 240 ms fade; W5 one text run and one quad for 700 ms after a 400 ms wake-up; A3 one quad for 160 ms. No layout pass, no shaping, and no frame at rest.
 
 ### Highlights and underlines
 
