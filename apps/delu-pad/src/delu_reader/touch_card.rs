@@ -325,10 +325,14 @@ impl MarginView {
         if mine {
             return col;
         }
-        // reply pill
+        // reply pill: the arrow sends once the field has words (QA 50 P2-2: it was inert while
+        // replying, so a pointer could not submit a held or a live reply at tablet widths)
         let id = c.id.clone();
         let pill = div()
             .id(SharedString::from(format!("reply-{}", c.id)))
+            // one card is open at a time: the tests find its reply pill here (the in-flow
+            // card's Argue back is this pill, not a button)
+            .debug_selector(|| "reply-pill".into())
             .ml(px(pad_l))
             .mt(px(14.))
             .min_h(px(if sheet { 42. } else { 46. }))
@@ -358,6 +362,9 @@ impl MarginView {
             )
             .child(
                 div()
+                    .id(SharedString::from(format!("reply-send-{}", c.id)))
+                    // one reply field is open at a time; the tests find its arrow here
+                    .debug_selector(|| "reply-send".into())
                     .size(px(36.))
                     .flex_none()
                     .rounded_full()
@@ -369,6 +376,13 @@ impl MarginView {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .when(replying, |d| {
+                        d.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                let _ = this.ws.update(cx, |w, cx| w.reader_submit_reply(cx));
+                            }))
+                    })
                     .child(icon(
                         "arrow-up",
                         18.,
@@ -392,6 +406,8 @@ impl MarginView {
         // actions
         let act = |action: Action, id: String| {
             cx.listener(move |this, _, _, cx| {
+                // the card must not shut under the button (QA 50 P2-2)
+                cx.stop_propagation();
                 let id = id.clone();
                 let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx));
             })
@@ -446,6 +462,8 @@ impl MarginView {
             btn("fair", "Fair point", true).on_click(act(Action::Accept, c.id.clone())),
             btn("dismiss", "Dismiss", false).on_click(act(Action::Dismiss, c.id.clone())),
             btn("argue", "Argue back", false).on_click(cx.listener(move |this, _, window, cx| {
+                // the card (or its sheet) keeps its selection; only the reply field opens
+                cx.stop_propagation();
                 let id = rpl.clone();
                 let _ = this
                     .ws
@@ -689,7 +707,11 @@ impl MarginView {
                     .child(
                         crate::design::motion::arrive(
                             "touch-sheet-arrive",
-                            div().id("touch-sheet").occlude().child(inner),
+                            div()
+                                .id("touch-sheet")
+                                .debug_selector(|| "touch-sheet".into())
+                                .occlude()
+                                .child(inner),
                         )
                         .travel(crate::design::motion::Travel::OwnHeight)
                         .leave_if(leaving),
