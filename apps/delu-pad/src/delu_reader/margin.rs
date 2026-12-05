@@ -795,6 +795,9 @@ fn card(
         .cursor_default()
         .text_size(px(13.5))
         .line_height(px(NOTE_LH))
+        // A card is not the text: the editor's block menu must not open from the margin. The card
+        // has no context menu of its own (DESIGN.md §7: its actions are in the open card).
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             let id = id_hover.clone();
             let _ = this
@@ -1102,6 +1105,8 @@ fn own_card(
     let base = div()
         .id(SharedString::from(format!("note-{}", c.id)))
         .cursor_default()
+        // A card is not the text: no editor block menu from the margin (DESIGN.md §7).
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             let id = id_hover.clone();
             let _ = this

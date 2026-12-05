@@ -403,10 +403,10 @@ impl Workspace {
                     window.focus(&w.focus, cx);
                     cx.notify();
                 } else if folder {
-                    if !w.expanded.remove(&open_id) {
-                        w.expanded.insert(open_id.clone());
-                    }
-                    cx.notify();
+                    // The name opens the folder page (navigation spec §14 Q1); the drawer closes
+                    // over it, as opening a note does. Its chevron is the fold.
+                    w.mobile.drawer = false;
+                    w.sidebar_click(&open_id, window, cx);
                 } else {
                     w.mobile.drawer = false;
                     w.open(&open_id, window, cx);
@@ -486,7 +486,25 @@ impl Workspace {
                 self.expanded.contains(&e.id) || crate::shared_store::top_of_row(&e.id).is_some();
             let title = crate::settings::display_title(&e.title);
             if folder {
-                let lead = ic(if open { "dl-chev-d" } else { "dl-chev-r" });
+                let fold_id = e.id.clone();
+                let lead = div()
+                    .id(gpui::SharedString::from(format!("fold-{}", e.id)))
+                    .flex()
+                    .items_center()
+                    .child(icon(
+                        if open { "dl-chev-d" } else { "dl-chev-r" },
+                        18.,
+                        c(Token::Ink3),
+                    ))
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        cx.stop_propagation();
+                        if !w.expanded.remove(&fold_id) {
+                            w.expanded.insert(fold_id.clone());
+                        }
+                        window.focus(&w.focus, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element();
                 notes = notes.child(self.touch_row(
                     "doc",
                     &e.id,
