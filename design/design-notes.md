@@ -186,6 +186,13 @@ Measured on the window's logical width, re-read on every resize and rotation, wi
 
 Reference sizes: phone portrait 390 × 844 is compact, tablet portrait 820 × 1180 is medium, tablet landscape 1180 × 820 is expanded.
 
+**Owner's change (6 Dec 2026).** The GPUI build uses two thresholds, 600 and 1000 (phone,
+overlay, docked), and the margin column is a measured fit on the page pane (at least 1028 px),
+not a 1324 class. Type and target sizes come from the input mode, as §11.12 asks: the sidebar
+and every bar have one type with a mouse (13) and one with a finger (14.5), at every width
+above the phone. The tables above remain the per-device design; see
+[docs/plans/chrome-and-breakpoints.md](../docs/plans/chrome-and-breakpoints.md).
+
 ### 11.2 Layout per size (logical px)
 
 | | Phone 390 | Tablet portrait 820 | Tablet landscape 1180 |

@@ -582,6 +582,16 @@ Two independent things decide the layout ([design-notes §11](design/design-note
 
 A window shorter than 500 px keeps its width class but hides the dock and status strip.
 
+**Owner's change (6 Dec 2026).** The code now uses two thresholds, 600 and 1000, and three
+classes: the phone, a window where the sidebar overlays the page, and a window where it docks.
+1324 is no longer a class: the margin is a column when the page pane measures at least 1028 px
+(56 + 48 + 540 + 32 + 280 + 72), the gutter otherwise, which keeps the visual result of the
+table below. Type and target sizes come from the input mode, not the width, as §11.12 of the
+notes already asked: a mouse has one type at 820, 1100 and 1440, and a finger has one type at
+820 and 1180. The table's tablet and desktop sizes are therefore unchanged per device; only
+the width-driven jump between them is gone. See
+[docs/plans/chrome-and-breakpoints.md](docs/plans/chrome-and-breakpoints.md).
+
 **What changes at each size**
 
 | | Phone 390 | Tablet portrait 820 | Tablet landscape 1180 |
