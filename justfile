@@ -69,6 +69,14 @@ android *args:
 apk *args:
     env "$@" scripts/android-build.sh
 
+# Personal arm64 APK: Perf HUD and the baked opencode-go key, debug-signed, into target/android (scripts/android-build.sh --personal).
+apk-personal *args:
+    scripts/android-build.sh --personal "$@"
+
+# Personal Linux x86_64 build (tarball + AppImage) in a linux/amd64 container (scripts/linux-personal.sh; --preflight for the dry run).
+linux-personal *args:
+    scripts/linux-personal.sh "$@"
+
 # Android compile check, no APK: the APK's target, profile and features (scripts/android-check.sh).
 android-check *args:
     env "$@" scripts/android-check.sh
