@@ -599,6 +599,10 @@ impl Workspace {
                     crate::ui::TipSide::Below,
                 )
             })
+            // tests find a refused row without the `devtools` feature (CI's app-test)
+            .when(cfg!(test) && is_refused, |d| {
+                d.debug_selector(|| "refused-row".into())
+            })
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
                 if w.rename.as_ref().is_some_and(|r| r.id == open_id) {
                     return;

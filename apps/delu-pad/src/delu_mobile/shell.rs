@@ -320,6 +320,10 @@ impl Workspace {
                                     .text_size(px(12.))
                                     .font_weight(FontWeight::NORMAL)
                             })
+                            // tests find a refused row without the `devtools` feature (CI's app-test)
+                            .when(cfg!(test) && is_refused, |d| {
+                                d.debug_selector(|| "refused-row".into())
+                            })
                             .child(label),
                     )
                     .children(sub.map(|s| {
@@ -337,6 +341,9 @@ impl Workspace {
                                 c(Token::Ink3)
                             })
                             .mt(px(1.))
+                            .when(cfg!(test) && is_refused, |d| {
+                                d.debug_selector(|| "refused-sentence".into())
+                            })
                             .child(s)
                     })),
             )
@@ -349,6 +356,7 @@ impl Workspace {
                         .text_size(px(m.count))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(Token::Ink2))
+                        .when(cfg!(test), |d| d.debug_selector(|| "refused-badge".into()))
                         .child(delu_doc::not_utf8::NOT_UTF8_BADGE),
                 ),
                 None => count.map(|n| {
