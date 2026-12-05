@@ -12,6 +12,20 @@ use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, ButtonSize, Dialog, Field, FieldSize};
 use crate::input::{TextField, TextFieldEvent};
 
+/// A URL's host, without user info or port. `None` when there is no scheme and host yet.
+fn host_of(url: &str) -> Option<String> {
+    let url = url.trim();
+    if let Some((_, rest)) = url.split_once("://") {
+        let authority = rest.split(['/', '?', '#']).next()?;
+        let host = authority.rsplit('@').next()?.split(':').next()?;
+        return (!host.is_empty()).then(|| host.to_owned());
+    }
+    // An ssh remote: `git@github.com:owner/repo.git`, or `github.com:owner/repo.git`.
+    let before = url.split_once(':')?.0;
+    let host = before.rsplit('@').next()?;
+    (!host.is_empty() && !host.contains(['/', '\\'])).then(|| host.to_owned())
+}
+
 fn now_secs() -> u64 {
     web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
@@ -431,7 +445,7 @@ impl Workspace {
         let p = prefs::get();
         let mut rows = vec![row(
             "Sync with a remote",
-            "Saves your notes after two idle minutes and when you quit, then shares them with a server you choose: GitHub, Gitea, Forgejo or your own. Off until you turn it on.",
+            "Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.",
             crate::settings::switch("sync-enabled", p.enabled).on_click(
                 cx.listener(move |w, _, _, cx| w.sync_set_enabled(!prefs::get().enabled, cx)),
             ),
@@ -440,13 +454,27 @@ impl Workspace {
             let secrets = self.sync.native.secrets.as_ref();
             let saved = secrets.is_some_and(|s| s.token(&p.remote).is_some());
             let keychain_note = if secrets.is_some_and(|s| !s.in_keychain) {
-                " No keychain was found, so it is kept until you quit."
+                " No keychain was found, so it is kept until you quit.".to_owned()
             } else {
-                " It lives in your system keychain, never in your notes."
+                format!(
+                    " It lives in {}, never in your notes.",
+                    crate::delu_settings::Provider::key_location()
+                )
+            };
+            let host = host_of(&p.remote);
+            let token_host = host.clone().unwrap_or_else(|| "the host".to_owned());
+            let remote_note = match &host {
+                Some(h) if p.remote.trim_start().starts_with("http://") => format!(
+                    "Plain http sends your notes and token unencrypted. Use https. {h} receives this folder, including .delu/, when sync runs."
+                ),
+                Some(h) => format!(
+                    "{h} \u{b7} the host receives this folder, including .delu/, when sync runs."
+                ),
+                None => "No host yet. Nothing is sent.".to_owned(),
             };
             rows.push(row(
                 "Remote address",
-                "The HTTPS address of an empty repository on your host.",
+                remote_note,
                 field("sync-remote", &remote, 280.),
             ));
             rows.push(row(
@@ -470,7 +498,7 @@ impl Workspace {
             };
             rows.push(row(
                 "Access token",
-                format!("For HTTPS remotes. Press Enter to save it.{keychain_note}"),
+                format!("For HTTPS remotes. Sent to {token_host} over HTTPS.{keychain_note}"),
                 token_control,
             ));
             // ssh remotes: the sandbox hides ~/.ssh, so the user hands over the key file once.
@@ -489,14 +517,15 @@ impl Workspace {
             }
             rows.push(row(
                 "This device's name",
-                "Names the copy kept when two devices change the same words.",
+                "Names the copy kept when two devices change the same words. Sent with each sync.",
                 field("sync-device", &device, 160.),
             ));
             let line = match &self.sync.status {
                 Status::Failed(why) => why.clone(),
                 _ if p.last_sync_secs > 0 => format!(
-                    "Last synced {}.",
-                    super::model::ago_secs(now_secs(), p.last_sync_secs)
+                    "Last synced {} to {}.",
+                    super::model::ago_secs(now_secs(), p.last_sync_secs),
+                    host.as_deref().unwrap_or("the host")
                 ),
                 _ => "Not synced yet.".to_owned(),
             };
@@ -520,19 +549,41 @@ impl Workspace {
                 ));
             }
         }
-        vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
+        vec![
+            crate::settings::group("group-sync", Some("Sync"), rows).into_any_element(),
+            div()
+                .w_full()
+                .px(px(4.))
+                .text_size(px(12.))
+                .text_color(delu::color(Token::Ink3))
+                .child("Sync copies .delu/ too: margin notes, the relation log and any kept voice transcripts.")
+                .into_any_element(),
+        ]
     }
 
     /// The "Earlier-note search" row of Settings > Delu: the switch, and the model's state.
     pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = prefs::get().meaning_search;
         let ink3 = delu::color(Token::Ink3);
+        let reader = crate::settings::prefs().reader;
+        let target = if reader.provider.is_remote() {
+            reader.provider.host().to_owned()
+        } else {
+            String::new()
+        };
+        let goes = |what: &str| {
+            if target.is_empty() {
+                format!("{what} Nothing is sent anywhere.")
+            } else {
+                format!("{what} Matched passages can go with a Delu read to {target}.")
+            }
+        };
         let status = on.then(|| match &self.sync.embed {
             EmbedPhase::Off | EmbedPhase::Downloading => {
-                ("Downloading the model\u{2026}".to_owned(), false)
+                ("Downloading from huggingface.co\u{2026}".to_owned(), false)
             }
-            EmbedPhase::Ready => ("Ready. On this device, no network.".to_owned(), false),
-            EmbedPhase::Failed(e) => (e.clone(), true),
+            EmbedPhase::Ready => (goes("Ready. Search runs on this device."), false),
+            EmbedPhase::Failed(e) => (format!("Could not download from huggingface.co. {e}"), true),
         });
         div().flex().flex_col().gap(px(2.))
             .child(
@@ -544,9 +595,13 @@ impl Workspace {
                         crate::settings::switch("search-meaning", on).on_click(cx.listener(move |w, _, _, cx| w.sync_set_meaning_search(!prefs::get().meaning_search, cx))),
                     )),
             )
-            .child(div().text_size(px(12.)).text_color(ink3).child(match &status {
+            .child(div().whitespace_normal().text_size(px(12.)).text_color(ink3).child(match &status {
                 Some((t, _)) => t.clone(),
-                None => "Downloads a 30 MB model once (potion-base-8M, MIT), then runs on this device with no network.".to_owned(),
+                None => if target.is_empty() {
+                    "Downloads a 30 MB model from huggingface.co once, then runs on this device. Nothing is sent anywhere.".to_owned()
+                } else {
+                    format!("Downloads a 30 MB model from huggingface.co once, then runs on this device. When it finds an earlier passage, that passage can go with a Delu read to {target}.")
+                },
             }))
             .when(status.as_ref().is_some_and(|s| s.1), |d| {
                 d.child(crate::settings::button("search-retry", "Try again").on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx))))
