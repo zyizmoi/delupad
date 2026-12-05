@@ -25,4 +25,4 @@ The first week of doing it properly by hand, with Ines, before any code. One ema
 
 ## What it suggests
 
-The delay is not the product. The ritual is. A fixed hour, one person, and a container big enough for a week. See [[Build the small version first]], [[Notes from talking to Tomas]], and the month's result in [the first month](Projects/Snailbox,%20the%20first%20month.md).
+The delay is not the product. The ritual is. A fixed hour, one person, and a container big enough for a week. See [[Build the small version first]], [[Notes from talking to Tomas]], and the month's result in [the first month](../Snailbox,%20the%20first%20month.md).

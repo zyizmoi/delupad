@@ -8,7 +8,7 @@ December is the month we do the administrative friendship: dates, presents, the 
 ## The list
 
 - [x] Sunday call, every week. The one thing that does not move.
-- [ ] Agree April dates for the visit. [The Lisbon trip](Projects/The%20Lisbon%20trip.md).
+- [ ] Agree April dates for the visit. [The Lisbon trip](../../Projects/The%20Lisbon%20trip.md).
 - [ ] Post the birthday present by the eighth. It takes nine days. [[Gift, for Ines]].
 - [ ] Send the fourth zine. The first three went in October. [[Letters, a zine]].
 - [ ] One drawing on paper, not a photograph. The rule from [[Ines]].

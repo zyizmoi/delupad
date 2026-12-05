@@ -1,4 +1,5 @@
 ---
+id: 01JFDEM0N0TE00000000000112
 created: 2026-10-22
 tags: [design, projects, slowness]
 ---
