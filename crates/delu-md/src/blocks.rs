@@ -1,7 +1,7 @@
 //! Block parsing and splice-only editing.
 
 use crate::error::MdError;
-use crate::frontmatter::{self, Frontmatter};
+use crate::frontmatter::{self, ByteOffset, Eol, Frontmatter, NoteLayout};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -435,16 +435,32 @@ fn id_line(s: &str) -> Option<&str> {
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then_some(id)
 }
 
-fn normalize_eol(new: &str, crlf: bool) -> String {
+/// One block of Markdown, written with `eol` on every line.
+fn normalize_eol(new: &str, eol: Eol) -> String {
     let t = new.trim_end_matches(['\n', '\r']).replace("\r\n", "\n");
-    if crlf { t.replace('\n', "\r\n") } else { t }
+    match eol {
+        Eol::Lf => t,
+        Eol::Crlf => t.replace('\n', "\r\n"),
+    }
+}
+
+/// Parses a note that the caller has already located, without parsing the envelope again.
+#[must_use]
+pub fn parse_with_layout(layout: &NoteLayout<'_>) -> Document {
+    Document::from_layout(layout)
 }
 
 impl Document {
     /// Parses `src`; see [`parse`].
     #[must_use]
     pub fn parse(src: &str) -> Self {
-        let layout = frontmatter::locate(src);
+        Self::from_layout(&frontmatter::locate(src))
+    }
+
+    /// Parses the body of a note whose envelope is already known.
+    #[must_use]
+    pub fn from_layout(layout: &NoteLayout<'_>) -> Self {
+        let src = layout.bytes;
         let start = layout.body_start.0.0;
         let body = src.get(start..).unwrap_or("");
         let mut blocks: Vec<Block> = Vec::new();
@@ -582,11 +598,8 @@ impl Document {
         new_markdown: &str,
     ) -> Result<String, MdError> {
         let b = self.checked(src, index)?;
-        splice(
-            src,
-            b.range.clone(),
-            &normalize_eol(new_markdown, is_crlf(src)),
-        )
+        let eol = frontmatter::locate(src).neighbour_eol(ByteOffset(b.range.start));
+        splice(src, b.range.clone(), &normalize_eol(new_markdown, eol))
     }
 
     /// Inserts a new block after block `index`, separated by a blank line.
@@ -607,9 +620,9 @@ impl Document {
         new_markdown: &str,
     ) -> Result<String, MdError> {
         let b = self.checked(src, index)?;
-        let crlf = is_crlf(src);
-        let eol = if crlf { "\r\n" } else { "\n" };
-        let mut ins = format!("{eol}{eol}{}", normalize_eol(new_markdown, crlf));
+        let eol_kind = frontmatter::locate(src).neighbour_eol(ByteOffset(b.range.end));
+        let eol = eol_kind.as_str();
+        let mut ins = format!("{eol}{eol}{}", normalize_eol(new_markdown, eol_kind));
         if let Some(next) = self.blocks.get(index + 1) {
             let gap = src
                 .get(b.range.end..next.range.start)
@@ -636,9 +649,9 @@ impl Document {
     /// # Ok::<(), delu_md::MdError>(())
     /// ```
     pub fn insert_at_end(&self, src: &str, new_markdown: &str) -> Result<String, MdError> {
-        let crlf = is_crlf(src);
-        let eol = if crlf { "\r\n" } else { "\n" };
-        let body = normalize_eol(new_markdown, crlf);
+        let eol_kind = frontmatter::locate(src).neighbour_eol(ByteOffset(src.len()));
+        let eol = eol_kind.as_str();
+        let body = normalize_eol(new_markdown, eol_kind);
         let Some(last) = self.blocks.last() else {
             // No blocks: an empty note, or only frontmatter or blank lines.
             let sep = if src.is_empty() || src.ends_with("\n\n") || src.ends_with("\r\n\r\n") {
@@ -724,7 +737,9 @@ impl Document {
             let out = splice(src, end..end, &format!(" ^{new_id}"))?;
             return Ok((out, new_id.clone()));
         }
-        let eol = if is_crlf(src) { "\r\n" } else { "\n" };
+        let eol = frontmatter::locate(src)
+            .neighbour_eol(ByteOffset(end))
+            .as_str();
         let mut ins = format!("{eol}{eol}^{new_id}");
         if let Some(next) = self.blocks.get(index + 1) {
             let gap = src
@@ -736,10 +751,6 @@ impl Document {
         }
         Ok((splice(src, end..end, &ins)?, new_id.clone()))
     }
-}
-
-fn is_crlf(src: &str) -> bool {
-    frontmatter::detect_eol(src) == "\r\n"
 }
 
 fn splice(src: &str, r: Range<usize>, with: &str) -> Result<String, MdError> {
@@ -776,8 +787,8 @@ mod tests {
 
     #[test]
     fn eol_normalisation() {
-        assert_eq!(normalize_eol("a\r\nb\n", false), "a\nb");
-        assert_eq!(normalize_eol("a\nb", true), "a\r\nb");
+        assert_eq!(normalize_eol("a\r\nb\n", Eol::Lf), "a\nb");
+        assert_eq!(normalize_eol("a\nb", Eol::Crlf), "a\r\nb");
     }
 
     #[test]

@@ -447,7 +447,7 @@ All are pure `&str -> _` string functions (`delu-md/src/lib.rs:25-30`), all call
 |---|---|---|---|
 | `frontmatter_get` | `:272-280` | `(src, key) -> Option<String>` (unquoted scalar; `None` for empty/block scalar/block list) | read-only: no bytes change |
 | `frontmatter_set` | `:326-370` | `(src, key, value) -> String` | only the key's line (and its continuation lines) change; no-FM branch creates the block at `bom_len` and keeps the body verbatim (`:336`); a missing key is appended before the closing fence with `neighbour_eol` (§3.3); `set(get)` round-trips |
-| `frontmatter_remove` | `:437-448` | `(src, key) -> String`; `src` unchanged when key absent / no FM | deletes exactly the key's line + its EOL bytes; everything else verbatim; `remove(set(x,k,v),k) == x` when `k` was absent |
+| `frontmatter_remove` | `:437-448` | `(src, key) -> String`; `src` unchanged when key absent / no FM | deletes exactly the key's line + its EOL bytes; everything else verbatim. When the removed key was the block's only content (nothing remains between the fences but blank lines), the whole block goes too, both fences and the EOL after the closing fence; the BOM stays at byte 0 and the body stays verbatim. `remove(set(x,k,v),k) == x` when `k` was absent, except for an `x` that already had an empty block: that block goes with the key (§8.6) |
 | `frontmatter_key` | `:394-406` | `(src, key) -> KeyValue` (`Absent`/`Scalar`/`Other`) | read-only |
 | `frontmatter_get_list` | `list.rs:34-50` | `(src, key) -> Option<Vec<String>>` (flow, block, single scalar) | read-only |
 | `frontmatter_end` | `:416-427` | `(src) -> Option<usize>` | replaced by `layout.front_matter_end()` (`FrontMatterEnd`); kept as a thin wrapper only if §8.4 decides so, otherwise deleted |
@@ -736,7 +736,9 @@ small dimensions) and assert, for the applicable operation:
 7. **set → get round-trip**: `frontmatter_get(frontmatter_set(x,k,v), k) == Some(v)`
    for all `x`, `k`, `v` (including quoted/special values, `features.rs:239-258`).
 8. **remove(set(x)) == x when the key was absent** (byte-for-byte, including EOLs and
-   the BOM).
+   the BOM), for an `x` with no front matter and for an `x` whose front matter had
+   other content. An `x` with an empty block is the documented exception: the result is
+   `x` without the empty block (§8.6). Test all three shapes explicitly.
 9. **Mid-file U+FEFF** preserved at the same absolute offset through merge, set,
    remove, relink, parse, save.
 10. **UTF-16 BOM refused**: `String::from_utf8` returns `Err`
@@ -816,3 +818,13 @@ implementation; the notes below keep the reasoning of each.
    `layout.front_matter_end()`. All in-repo callers are listed in §4.7 and migrate in
    step 4; there are no external consumers. Per AGENTS.md "Default clean cutover" no
    alias, re-export or `#[deprecated]` shim is kept.
+6. **`frontmatter_remove` and a bare block: Decided.** When the removed key was the
+   block's only content — nothing remains between the fences except blank lines —
+   `remove` deletes the whole front-matter block, both fences included, plus the EOL
+   after the closing fence. The BOM stays at byte 0 and the body bytes stay verbatim.
+   In every other case `remove` deletes exactly the key's line(s) and their EOL bytes
+   and keeps every other byte. Rationale: removing the last property in the UI must
+   return a note to no front matter, not leave a stray `---`/`---`; delu-doc already
+   treats a bare block as noise (`front_with_title`). The documented consequence is
+   that an `x` which already had an empty block loses that block, which holds no data
+   (§6.2.8).
