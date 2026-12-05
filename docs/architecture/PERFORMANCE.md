@@ -715,6 +715,12 @@ within run-to-run noise. The mixed `Perf Scroll Note` scene went from 4.96 to 4.
 p95 (p99 6.78 → 10.44 on one noisy step). All three scenes are now under the 6 ms budget
 `latency.note_scroll_p95_ms` in `cicd/budgets.json`.
 
+The final merge was rechecked on the same machine at load average 43–46 (other builds running):
+the 5 KB note's worst wheel p95 ranged from 4.20 to 8.70 ms and the 1M note's from 4.78 to
+7.42 ms in three runs, with the old build showing the same kind of spikes (12.79 ms on one
+5 KB step). The table above is the calm run; the budget assumes the reference setup, an idle
+M-series Mac, as the other gates in `cicd/budgets.json` do.
+
 Idle CPU (percent of one core) and memory on the 1M note, two runs of each build:
 
 | | before | after |
