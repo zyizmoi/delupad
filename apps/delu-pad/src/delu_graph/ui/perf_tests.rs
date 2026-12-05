@@ -1,12 +1,12 @@
-//! Frame-cost measurements for the Graph canvas (500 notes, 1000 lines). They print what they time (run with
-//! `--nocapture`) and assert only generous bounds, so a slow machine does not fail them. Numbers from the dev
-//! profile are for before/after comparison, not absolute budgets.
+//! Frame-cost measurements for the Graph canvas (500 and 2,000 notes). Wall-clock tests are `#[ignore]`d benches
+//! (run with `--ignored --nocapture`): they print what they time, and only they compare times. Every normal test
+//! here asserts structure, so a busy machine cannot fail it.
 
 use std::time::Instant;
 
 use delu_graph::{Edge, EdgeId, EdgeType, GraphData, NoteKey, Origin};
 
-use super::paint::{line_path, stroke_of};
+use super::paint::{LINE_PATHS, line_path, stroke_of};
 use super::scene::{ALL_ON, Camera, EdgeStyle, Frame, Params, Scene, hit_edge, hit_node};
 
 /// A scene of `n` notes laid on a jittered grid with `2n` lines between near neighbours.
@@ -85,6 +85,7 @@ fn link_edges(f: &Frame) -> Vec<&super::scene::DrawEdge> {
 }
 
 #[test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
 fn frame_cost_for_500_notes_and_1000_lines() {
     let s = grid_scene(500);
     assert!(s.edges.len() >= 900, "{} lines", s.edges.len());
@@ -333,14 +334,29 @@ fn a_click_reports_what_is_under_it(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn cached_lines_move_faster_than_they_are_stroked() {
+fn moving_a_built_line_path_does_not_cut_it_again() {
     let s = grid_scene(500);
     let cam = s.fit([1200., 800.], 72.);
     let f = s.frame(&params(cam));
     let links = link_edges(&f);
     let o = gpui::point(gpui::px(0.), gpui::px(0.));
     let st = stroke_of(EdgeStyle::Link, false, 1);
-    let path = line_path(&links, o, &st, 0.).unwrap();
+    let path = line_path(&links, o, &st, 0.).expect("a path for the lines");
+    assert_eq!(
+        LINE_PATHS.with(Cell::get),
+        1,
+        "the group is cut once, when it is built"
+    );
+    LINE_PATHS.with(|n| n.set(0));
+    for _ in 0..50 {
+        std::hint::black_box(path.transformed(1., gpui::point(gpui::px(5.), gpui::px(2.))));
+    }
+    assert_eq!(
+        LINE_PATHS.with(Cell::get),
+        0,
+        "a pan moves the built path; it never cuts it again"
+    );
+    // the times stay information only
     let stroke_us = avg_us(50, || {
         std::hint::black_box(line_path(&links, o, &st, 0.));
     });
@@ -348,10 +364,9 @@ fn cached_lines_move_faster_than_they_are_stroked() {
         std::hint::black_box(path.transformed(1., gpui::point(gpui::px(5.), gpui::px(2.))));
     });
     println!(
-        "graph perf: stroke {} lines {stroke_us:.0} us, move the built path {move_us:.0} us",
+        "graph perf (information only): stroke {} lines {stroke_us:.0} us, move the built path {move_us:.0} us",
         links.len()
     );
-    assert!(move_us < stroke_us);
 }
 
 /// Two touches spread apart zoom the canvas by the pinch: the recognizer in GPUI (the Android route, where fingers
@@ -566,6 +581,7 @@ fn pct(samples: &mut [f64], p: f64) -> f64 {
 /// The 2k-note scene: frame preparation at fit and near, and a pan's per-frame paint cost (G5's budget, measured before
 /// and after the camera work). The dev profile is an upper bound; the assertion is generous so a slow machine passes.
 #[gpui::test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
 fn frame_cost_for_2000_notes(cx: &mut TestAppContext) {
     let s = grid_scene(2000);
     let fit = s.fit([1200., 800.], 72.);
