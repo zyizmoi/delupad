@@ -57,9 +57,22 @@ pub(crate) struct Cmd {
     /// Grey words after the title; also searched.
     pub(crate) sub: Option<&'static str>,
     pub(crate) icon: &'static str,
-    /// Key caps on the right, one box each.
+    /// The built-in key caps, one box each, for a command with no action to ask the keymap about.
     pub(crate) keys: &'static [&'static str],
+    /// The keymap action whose binding the caps show (settings › Shortcuts changes it). `None` for a
+    /// command with no binding: its caps stay blank rather than inventing a key (owner, 5 Dec 2026).
+    pub(crate) action: Option<&'static str>,
     pub(crate) act: Act,
+}
+
+impl Cmd {
+    /// Where this command applies: the ones that read or change the open note need it (B3-49).
+    pub(crate) fn ctx(&self) -> CmdCtx {
+        match self.act {
+            Act::CheckMe | Act::TurnTodo | Act::Link | Act::Connections => CmdCtx::Note,
+            _ => CmdCtx::Always,
+        }
+    }
 }
 
 /// The commands, in the order of the palette.
@@ -70,6 +83,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "delu-mark",
         keys: &["\u{2318}", "\u{21b5}"],
         act: Act::CheckMe,
+        action: Some("delu::CheckMe"),
     },
     Cmd {
         title: "Speak a note",
@@ -77,6 +91,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "dl-mic",
         keys: &["\u{2318}", "\u{21e7}", "M"],
         act: Act::Speak,
+        action: Some("voice::Speak"),
     },
     Cmd {
         title: "Check from cursor to end",
@@ -84,6 +99,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "delu-mark",
         keys: &[],
         act: Act::CheckMe,
+        action: None,
     },
     Cmd {
         title: "Turn block into to-do",
@@ -91,6 +107,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "check",
         keys: &["- [ ]"],
         act: Act::TurnTodo,
+        action: None,
     },
     Cmd {
         title: "Focus mode",
@@ -98,6 +115,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "eye",
         keys: &["\u{2318}", "."],
         act: Act::Focus,
+        action: Some("workspace::ToggleFocus"),
     },
     Cmd {
         title: "Toggle sidebar",
@@ -105,6 +123,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "sidebar",
         keys: &["\u{2318}", "\\"],
         act: Act::Sidebar,
+        action: Some("workspace::ToggleSidebar"),
     },
     Cmd {
         title: "Open graph",
@@ -112,6 +131,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "dl-graph",
         keys: &["\u{2318}", "\u{21e7}", "G"],
         act: Act::Graph,
+        action: Some("workspace::ShowGraph"),
     },
     Cmd {
         title: "Connections of this note",
@@ -119,6 +139,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "dl-graph",
         keys: &["\u{2318}", "\u{21e7}", "C"],
         act: Act::Connections,
+        action: Some("workspace::ToggleConnections"),
     },
     Cmd {
         title: "Loose notes",
@@ -126,6 +147,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "dl-graph",
         keys: &[],
         act: Act::Loose,
+        action: None,
     },
     Cmd {
         title: "Tensions",
@@ -133,6 +155,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "dl-graph",
         keys: &[],
         act: Act::Tensions,
+        action: None,
     },
     Cmd {
         title: "Proposed relations",
@@ -140,6 +163,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "dl-graph",
         keys: &[],
         act: Act::Proposed,
+        action: None,
     },
     Cmd {
         title: "Open settings",
@@ -147,6 +171,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "settings-gear",
         keys: &["\u{2318}", ","],
         act: Act::Settings,
+        action: Some("workspace::OpenSettings"),
     },
     Cmd {
         title: "Trash",
@@ -154,6 +179,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "bin",
         keys: &[],
         act: Act::Trash,
+        action: None,
     },
     Cmd {
         title: "Add link",
@@ -161,6 +187,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "ft-link",
         keys: &[],
         act: Act::Link,
+        action: None,
     },
     Cmd {
         title: "New note",
@@ -168,6 +195,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "plus",
         keys: &["\u{2318}", "N"],
         act: Act::NewNote,
+        action: Some("workspace::NewDoc"),
     },
     Cmd {
         title: "Zoom in",
@@ -175,6 +203,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "dl-plus",
         keys: &["\u{2318}", "+"],
         act: Act::TextBigger,
+        action: Some("workspace::ZoomInText"),
     },
     Cmd {
         title: "Zoom out",
@@ -182,6 +211,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "dl-minus",
         keys: &["\u{2318}", "\u{2212}"],
         act: Act::TextSmaller,
+        action: Some("workspace::ZoomOutText"),
     },
     Cmd {
         title: "Actual size",
@@ -189,6 +219,7 @@ pub(crate) const COMMANDS: [Cmd; 18] = [
         icon: "ft-text",
         keys: &["\u{2318}", "0"],
         act: Act::TextActual,
+        action: Some("workspace::ResetTextZoom"),
     },
 ];
 
@@ -199,6 +230,9 @@ pub(crate) enum Row {
     Command(usize),
     /// Index into the workspace's entries.
     Note(usize),
+    /// A folder, its own row: the Notes group draws folders first, with a folder glyph and their
+    /// count, never as a note with a doc icon (B3-50).
+    Folder(usize),
     /// Index into the library's tags as `Workspace::palette_tags` lists them: "#" lists the tags with
     /// their note counts (BRIEF, the palette's "# tags").
     Tag(usize),
@@ -209,8 +243,16 @@ fn group_of(row: &Row) -> u8 {
     match row {
         Row::Command(_) => 0,
         Row::Tag(_) => 1,
-        Row::Note(_) => 2,
+        Row::Note(_) | Row::Folder(_) => 2,
     }
+}
+
+/// Where a command applies (B3-49): a note command needs the open note; the rest run anywhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CmdCtx {
+    Always,
+    /// Only with a note on screen (`View::Doc` with one open).
+    Note,
 }
 
 /// The library's tags: each with the number of notes carrying it (the most used first), and per note
@@ -273,6 +315,9 @@ const TAGS_MAX: usize = 12;
 
 /// Notes listed under a query.
 const NOTES_MAX: usize = 8;
+
+/// Folders listed under a query, ahead of the notes.
+const FOLDERS_MAX: usize = 4;
 
 /// The palette's measures at one layout: the desktop dialog, the same dialog at touch density
 /// (tablets, design/mockup-mobile.html `.dev .pal`), and the phone's full screen (`.pscreen`).
@@ -358,15 +403,23 @@ pub(crate) fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
 
-/// The commands a query keeps (a leading ">" asks for commands only, and is not part of it).
+/// Every command a query keeps, as with a note open (the tests' full list; a leading ">" asks
+/// for commands only, and is not part of it).
+#[cfg(test)]
 pub(crate) fn matching_commands(q: &str) -> Vec<usize> {
+    matching_commands_in(q, CmdCtx::Note)
+}
+
+/// The same, for a place: `ctx` says whether a note is open (B3-49).
+pub(crate) fn matching_commands_in(q: &str, ctx: CmdCtx) -> Vec<usize> {
     let q = q.trim_start_matches('>').trim().to_lowercase();
     (0..COMMANDS.len())
         .filter(|&i| {
             let c = &COMMANDS[i];
-            q.is_empty()
-                || c.title.to_lowercase().contains(&q)
-                || c.sub.is_some_and(|s| s.to_lowercase().contains(&q))
+            (ctx == CmdCtx::Note || c.ctx() == CmdCtx::Always)
+                && (q.is_empty()
+                    || c.title.to_lowercase().contains(&q)
+                    || c.sub.is_some_and(|s| s.to_lowercase().contains(&q)))
         })
         .collect()
 }
@@ -499,6 +552,8 @@ pub(crate) struct RowsMemo {
     raw: String,
     generation: u64,
     case: bool,
+    /// The place's context (B3-49): the same query on the Graph offers other commands than on a note.
+    ctx: u8,
     rows: std::rc::Rc<Vec<Row>>,
 }
 
@@ -512,24 +567,36 @@ impl Workspace {
             self.entries.generation(),
             self.search_cache.borrow().options.case,
         );
+        let ctx = self.palette_ctx();
         if let Some(m) = self.palette_memo.borrow().as_ref()
             && m.generation == generation
             && m.case == case
+            && m.ctx == ctx as u8
             && m.raw == *text
         {
             return m.rows.clone();
         }
-        let rows = std::rc::Rc::new(self.compute_palette_rows(cx));
+        let rows = std::rc::Rc::new(self.compute_palette_rows(ctx, cx));
         *self.palette_memo.borrow_mut() = Some(RowsMemo {
             raw: text.clone(),
             generation,
             case,
+            ctx: ctx as u8,
             rows: rows.clone(),
         });
         rows
     }
 
-    fn compute_palette_rows(&self, cx: &App) -> Vec<Row> {
+    /// Where the palette is: a note's commands need the note (B3-49).
+    pub(crate) fn palette_ctx(&self) -> CmdCtx {
+        if self.view == crate::app::View::Doc && self.current.is_some() {
+            CmdCtx::Note
+        } else {
+            CmdCtx::Always
+        }
+    }
+
+    fn compute_palette_rows(&self, ctx: CmdCtx, cx: &App) -> Vec<Row> {
         let raw = self.search.read(cx).text.trim().to_owned();
         // "#tag" lists the notes carrying that tag; ">" only commands.
         // "#" alone lists the library's tags with counts; "#ci" the tags starting so, then those notes.
@@ -551,11 +618,25 @@ impl Workspace {
         }
         let only_commands = raw.starts_with('>');
         let q = raw.trim_start_matches('>').trim().to_lowercase();
-        let mut rows: Vec<Row> = matching_commands(&raw)
+        let mut rows: Vec<Row> = matching_commands_in(&raw, ctx)
             .into_iter()
             .map(Row::Command)
             .collect();
         if !only_commands {
+            // folders are rows of their own and never take a note's place (B3-50)
+            if !q.is_empty() {
+                rows.extend(
+                    (0..self.entries.len())
+                        .filter(|&i| {
+                            let e = &self.entries[i];
+                            e.meta.folder.is_some()
+                                && !e.meta.attachment()
+                                && e.title.to_lowercase().contains(&q)
+                        })
+                        .take(FOLDERS_MAX)
+                        .map(Row::Folder),
+                );
+            }
             let notes = if q.is_empty() {
                 self.search_rows("")
             } else {
@@ -564,6 +645,7 @@ impl Workspace {
             rows.extend(
                 notes
                     .into_iter()
+                    .filter(|&i| self.entries[i].meta.folder.is_none())
                     .take(if q.is_empty() { 5 } else { NOTES_MAX })
                     .map(Row::Note),
             );
@@ -620,6 +702,13 @@ impl Workspace {
         let rows = self.palette_rows(cx);
         match rows.get(ix).copied() {
             Some(Row::Note(i)) => self.open_found_note(i, window, cx),
+            Some(Row::Folder(i)) => {
+                let Some(id) = self.entries.get(i).map(|e| e.id.clone()) else {
+                    return;
+                };
+                self.close_search(window, cx);
+                self.open_folder(&id, window, cx);
+            }
             // a tag row fills the query in: that tag's notes come under it
             Some(Row::Tag(i)) => {
                 if let Some((name, _)) = self.palette_tags().counts.get(i) {
@@ -843,6 +932,20 @@ impl Workspace {
             );
 
         let footer = pm.hints.then_some(footer);
+        // The input has the focus from the first frame (delu_palette's own contract): the field is in
+        // the tree by the time this prepaints, so the focus lands here rather than before layout, when
+        // a typed key would still reach the note (B3-17).
+        let pending = self.search_focus_pending.clone();
+        let field = self.search.clone();
+        let take_focus = canvas(
+            move |_, window, cx| {
+                if pending.replace(false) {
+                    window.focus(&field.read(cx).focus_handle(cx), cx);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .size(px(0.));
         let palette = div()
             .id("search-dialog")
             .when_some(pm.width, |d, w| {
@@ -866,6 +969,7 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(input)
             .child(list)
+            .child(take_focus)
             .children(footer);
         let chips = (pm.compact() || env.input.soft_keyboard()).then(|| {
             let t = cx.entity();
@@ -995,6 +1099,12 @@ impl Workspace {
         match row {
             Row::Command(c) => {
                 let cmd = &COMMANDS[c];
+                // the caps the keymap has now, so settings › Shortcuts and the palette agree; a
+                // command with no binding shows none (B3-48)
+                let caps = cmd.action.map_or_else(
+                    || cmd.keys.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>(),
+                    |a| crate::shortcuts::caps(a, cmd.keys),
+                );
                 let title = tight(div()).child(text(cmd.title.to_owned(), hits(cmd.title, q)));
                 let sub = cmd.sub.map(|s| {
                     div()
@@ -1029,7 +1139,7 @@ impl Workspace {
                             .items_center()
                             .gap(px(4.))
                             .when(pm.hints || cmd.act == Act::TurnTodo, |d| {
-                                d.children(cmd.keys.iter().map(|k| kbd(k)))
+                                d.children(caps.into_iter().map(kbd))
                             }),
                     )
                     .into_any_element()
@@ -1073,6 +1183,40 @@ impl Workspace {
                         }),
                 )
                 .into_any_element()
+            }
+            Row::Folder(i) => {
+                let Some(e) = self.entries.get(i) else {
+                    return base.into_any_element();
+                };
+                let title = display_title(&e.title);
+                let title_hits = hits(&title, q);
+                let n = self.sidebar_model.counts.get(&e.id).copied().unwrap_or(0);
+                // a folder is not a note: the folder glyph, "Folder" and how many notes it holds
+                base.child(icon_cell("folder"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .map(lay)
+                            .whitespace_nowrap()
+                            .child(tight(div()).child(text(title, title_hits)))
+                            .child(
+                                div()
+                                    .ml(px(ml))
+                                    .text_size(px(pm.sub))
+                                    .text_color(ink(Token::Ink3))
+                                    .child("Folder"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(pm.right))
+                            .text_color(ink(Token::Ink3))
+                            .child(crate::plural::counted(n, "note")),
+                    )
+                    .into_any_element()
             }
             Row::Note(i) => {
                 let Some(e) = self.entries.get(i) else {
@@ -1354,6 +1498,86 @@ mod tests {
         let rows = [Row::Command(0), Row::Tag(0), Row::Tag(1), Row::Note(0)];
         // title, c0, spacer, title, t0, t1, spacer, title, n0
         assert_eq!([0, 1, 2, 3].map(|i| child_index(&rows, i)), [1, 4, 5, 8]);
+    }
+
+    /// A command with an action shows the keymap's caps; one without stays blank (B3-48).
+    #[test]
+    fn command_caps_read_the_keymap() {
+        let caps = |title: &str, key: Option<&str>| {
+            let c = COMMANDS
+                .iter()
+                .find(|c| c.title == title)
+                .expect("the command");
+            c.action.map_or_else(
+                || c.keys.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>(),
+                |_| crate::shortcuts::caps_of(key, c.keys),
+            )
+        };
+        // the built-in keys, drawn one cap each
+        assert_eq!(caps("Open settings", None), ["\u{2318}", ","]);
+        assert_eq!(caps("Open graph", None), ["\u{2318}", "\u{21e7}", "G"]);
+        // a shortcut changed in settings › Shortcuts
+        assert_eq!(
+            caps("Open settings", Some("cmd-shift-p")),
+            ["\u{2318}", "\u{21e7}", "P"]
+        );
+        // cleared, the row shows nothing rather than a key it no longer has
+        assert!(caps("Open settings", Some("")).is_empty());
+        // no binding at all: blank, never invented
+        assert!(caps("Trash", Some("cmd-shift-p")).is_empty());
+        assert!(caps("Check from cursor to end", Some("cmd-shift-p")).is_empty());
+        // the non-key cap stays as the row writes it
+        assert_eq!(caps("Turn block into to-do", None), ["- [ ]"]);
+    }
+
+    /// The note's own commands only where a note is open (B3-49).
+    #[test]
+    fn note_commands_need_a_note() {
+        let titles = |ctx| -> Vec<&'static str> {
+            matching_commands_in("", ctx)
+                .into_iter()
+                .map(|i| COMMANDS[i].title)
+                .collect()
+        };
+        let note = titles(CmdCtx::Note);
+        for t in [
+            "Check me",
+            "Check from cursor to end",
+            "Turn block into to-do",
+            "Add link",
+            "Connections of this note",
+        ] {
+            assert!(note.contains(&t), "{t} with a note");
+        }
+        let always = titles(CmdCtx::Always);
+        for t in [
+            "Check me",
+            "Check from cursor to end",
+            "Turn block into to-do",
+            "Add link",
+            "Connections of this note",
+        ] {
+            assert!(!always.contains(&t), "{t} away from a note");
+        }
+        // the rest stay reachable everywhere (QA 47's Graph and Trash commands)
+        for t in [
+            "Open graph",
+            "Tensions",
+            "Trash",
+            "Open settings",
+            "New note",
+            "Loose notes",
+        ] {
+            assert!(always.contains(&t), "{t} everywhere");
+        }
+    }
+
+    #[test]
+    fn folders_draw_before_notes_in_one_group() {
+        let rows = [Row::Command(0), Row::Folder(0), Row::Note(0), Row::Note(1)];
+        // title, c0, spacer, title, f0, n0, n1
+        assert_eq!([0, 1, 2, 3].map(|i| child_index(&rows, i)), [1, 4, 5, 6]);
+        assert_eq!(group_of(&Row::Folder(0)), group_of(&Row::Note(0)));
     }
 
     #[test]

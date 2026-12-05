@@ -60,6 +60,13 @@ pub struct PageLayout {
     pub cat: CatMode,
 }
 
+/// Where a wide page's text starts: the composition (the text and the margin's reserve) centred in
+/// the pane, never nearer the left edge than the page's 98 px. At 1440 with the sidebar closed the
+/// text starts at 214, not at 98 with all the air on the right (B2-62).
+pub fn wide_left(pane_w: f32, content: f32, reserve: f32) -> f32 {
+    ((pane_w - content - reserve) / 2.).max(98.)
+}
+
 /// `cat`: the outline's measured width, `None` when there's none to show.
 /// A centred column never moves for the outline: the outline sits in the
 /// left margin when it fits there and floats over the text otherwise. A
@@ -294,12 +301,15 @@ impl Editor {
             self.cat_pinned,
         );
         self.layout.mr += reserve;
-        // design/mockup.html `.doc`: the text starts 98 px in (34 padding, 64 for the handles), the margin 52 px after it
+        // design/mockup.html `.doc`: the text starts 98 px in at the narrowest (34 padding, 64 for
+        // the handles), the margin 52 px after it; wider panes share the surplus with the right,
+        // so text and margin stay centred as one group (B2-62)
         if let Some(w) = self
             .column_max()
             .filter(|w| reserve > 0. && o >= 98. + w + reserve + 24.)
         {
-            (self.layout.ml, self.layout.content, self.layout.mr) = (98., w, o - 98. - w);
+            let left = wide_left(o, w, reserve);
+            (self.layout.ml, self.layout.content, self.layout.mr) = (left, w, o - left - w);
         }
         // phones and tablets (design-notes 11.2): the page anatomy of the layout, in the pane
         {
@@ -697,6 +707,18 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
+    use super::wide_left;
+
+    #[test]
+    fn a_wide_page_is_centred_and_never_hugs_the_left() {
+        // the design's own anatomy: 620 text and a 392 margin reserve (52 gap + 340 cards)
+        assert_eq!(wide_left(1440., 620., 392.), 214.);
+        assert_eq!(wide_left(1324., 620., 392.), 156.);
+        // the mockup's sidebar-open pane: the 98 px inset is the floor
+        assert_eq!(wide_left(1192., 620., 392.), 98.);
+        assert_eq!(wide_left(900., 620., 392.), 98.);
+    }
+
     use super::{CAT_MIN, CatMode, PageLayout, UNFOLD, cat_width, page_layout};
 
     #[test]
