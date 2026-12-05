@@ -319,6 +319,7 @@ impl Editor {
                 layout,
                 o,
                 crate::delu_mobile::metrics::current_shape(),
+                crate::delu_mobile::touch_density(),
             ) {
                 (self.layout.ml, self.layout.content, self.layout.mr) =
                     (c.text_x, c.text_w, (o - c.text_x - c.text_w).max(0.));

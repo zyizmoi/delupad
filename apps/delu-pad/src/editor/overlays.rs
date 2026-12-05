@@ -707,7 +707,7 @@ impl Editor {
         // Touch density (design/mockup-mobile.html): the phone docks the list over the keyboard
         // toolbar, tablets open a 340 px popover with 44 px rows; both show 30 px tiles.
         let env = crate::delu_mobile::env(cx);
-        let touch = env.layout != crate::delu_mobile::Layout::Wide && self.slash.is_some();
+        let touch = crate::delu_mobile::touch_targets() && self.slash.is_some();
         let phone = touch && env.layout == crate::delu_mobile::Layout::Compact;
         let (slash_w, row_h, tile_w, tile_h, label_px, md_px, sec_px) = if touch {
             (

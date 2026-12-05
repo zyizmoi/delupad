@@ -1,7 +1,7 @@
-//! Per-layout metrics from design-notes 11.2: the type scale, the document columns and the
-//! block spacing. Pure functions of the [`Layout`] and the pane width, so the web build and
-//! native Android lay the page out the same way. [`Layout::Wide`] has none: the desktop
-//! anatomy of section 4 stays as it is.
+//! Per-density metrics from design-notes 11.2: the type scale, the document columns and the
+//! block spacing. Pure functions of the [`Layout`], the pointer and the pane width, so the web
+//! build and native Android lay the page out the same way. A pointer above the phone has no
+//! type override and no column override: the desktop anatomy of section 4 stays as it is.
 
 use super::Layout;
 
@@ -41,13 +41,16 @@ pub(crate) struct Spacing {
     pub(crate) boxed: f32,
 }
 
-/// The type scale for a layout (`None` for [`Layout::Wide`], which keeps the theme's own).
+/// The type scale for a layout and a pointer (`None` keeps the theme's desktop scale, 20 px
+/// prose). The phone is always its own scale; above the phone, touch gets the tablet's 19 px and
+/// a pointer the desktop's, at every width (design-notes 11.12: density, not width).
 ///
 /// ```ignore
-/// assert_eq!(type_scale(Layout::Compact).unwrap().prose, 17.5);
-/// assert!(type_scale(Layout::Wide).is_none());
+/// assert_eq!(type_scale(Layout::Compact, true).unwrap().prose, 17.5);
+/// assert_eq!(type_scale(Layout::Docked, true).unwrap().prose, 19.);
+/// assert!(type_scale(Layout::Docked, false).is_none());
 /// ```
-pub(crate) fn type_scale(layout: Layout) -> Option<TypeScale> {
+pub(crate) fn type_scale(layout: Layout, touch: bool) -> Option<TypeScale> {
     match layout {
         Layout::Compact => Some(TypeScale {
             prose: 17.5,
@@ -65,7 +68,7 @@ pub(crate) fn type_scale(layout: Layout) -> Option<TypeScale> {
                 boxed: 16.,
             },
         }),
-        Layout::Medium | Layout::Expanded => Some(TypeScale {
+        Layout::Overlay | Layout::Docked if touch => Some(TypeScale {
             prose: 19.,
             prose_line: 19. * 1.55,
             h2: 23.,
@@ -81,12 +84,13 @@ pub(crate) fn type_scale(layout: Layout) -> Option<TypeScale> {
                 boxed: 20.,
             },
         }),
-        Layout::Wide => None,
+        Layout::Overlay | Layout::Docked => None,
     }
 }
 
-/// The note header's padding above the title, below the chips row and above the chips (design-notes
-/// 11.2; the mockup's `.doc` padding and `row--title`, `row--props` margins). `None` for Wide.
+/// The note header's padding above the title, below the chips row and above the chips
+/// (design-notes 11.2; the mockup's `.doc` padding and `row--title`, `row--props` margins).
+/// `None` when the desktop theme's own padding applies (a pointer above the phone).
 pub(crate) fn header_pad() -> Option<(f32, f32, f32)> {
     let t = current_scale()?;
     let top = if current() == Layout::Compact {
@@ -100,28 +104,28 @@ pub(crate) fn header_pad() -> Option<(f32, f32, f32)> {
 /// Which margin the layout shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MarginShape {
-    /// The marginalia column of the desktop (a 340 px column; 280 to 340 on Expanded).
+    /// The marginalia column of the desktop (a 340 px column; 280 to 340 when the pane is tight).
     Column,
     /// One kind glyph per note beside the text; the note opens in the flow or in a sheet.
     Gutter,
 }
 
-/// The layout's margin shape: the column where there is room (Wide, and Expanded with the
-/// library closed), the glyph gutter everywhere else (design-notes 11.4).
+/// The smallest pane that holds the column anatomy: 56 left pad, the 48 handle, 540 text,
+/// 32 gap, 280 margin and 72 right pad. A measured fit, not a screen class.
+pub(crate) const COLUMN_MIN_PANE: f32 = 56. + 48. + 540. + 32. + 280. + 72.;
+
+/// The margin shape: the column when the page pane itself has the room for it, the glyph gutter
+/// otherwise (design-notes 11.4: "the measure never shrinks to make room for chrome").
 ///
 /// The Connections panel takes the margin's place beside the text (idea-visualisation spec §6.2):
 /// while it is open the margin is the glyph gutter, so the 620 measure never shrinks for chrome.
-/// The workspace computes this once per frame, from the frame's own panel state, and records it
-/// ([`set_shape`]); the editor and the top bar read that one value.
-pub(crate) fn margin_shape(
-    layout: Layout,
-    library_pinned: bool,
-    connections_panel: bool,
-) -> MarginShape {
-    match layout {
-        Layout::Wide if !connections_panel => MarginShape::Column,
-        Layout::Expanded if !library_pinned && !connections_panel => MarginShape::Column,
-        _ => MarginShape::Gutter,
+/// The workspace computes this once per frame, from the frame's measured pane and panel state,
+/// and records it ([`set_shape`]); the editor and the top bar read that one value.
+pub(crate) fn margin_shape(pane_w: f32, connections_panel: bool) -> MarginShape {
+    if !connections_panel && pane_w >= COLUMN_MIN_PANE {
+        MarginShape::Column
+    } else {
+        MarginShape::Gutter
     }
 }
 
@@ -147,17 +151,23 @@ const HANDLE_TABLET: f32 = 48.;
 /// breaks after it; our glyph advances differ by a fraction of a pixel, so give the line a little room (8 px).
 const WRAP_SLACK: f32 = 8.;
 
-/// The columns for `layout` in a pane `pane_w` wide (design-notes 11.2). `None` for Wide, which
-/// the editor lays out itself.
+/// The columns for `layout` in a pane `pane_w` wide (design-notes 11.2). `None` when the
+/// editor's own desktop page layout draws them: a docked page with the margin column and a
+/// pointer, where the theme's 620 measure, 52 gap and 340 column apply.
 ///
 /// - Compact: handle 32, text = width - 64, gutter 32.
-/// - Medium (gutter): the composition of handle 48, text, gap 8 and gutter 44 is centred; the
-///   text is `clamp(440, width - 132, 620)`.
-/// - Expanded with the margin column: pad 56, handle 48, text 540 to 620, gap 32 to 52, margin
-///   280 to 340. With the library pinned the gutter composition is centred in what is left.
-pub(crate) fn columns(layout: Layout, pane_w: f32, shape: MarginShape) -> Option<Columns> {
+/// - Gutter (overlay, or docked without room): the composition of handle 48, text, gap 8 and
+///   gutter 44 is centred; the text is `clamp(440, width - 132, 620)`.
+/// - Docked with the margin column (touch): pad 56, handle 48, text 540 to 620, gap 32 to 52,
+///   margin 280 to 340.
+pub(crate) fn columns(
+    layout: Layout,
+    pane_w: f32,
+    shape: MarginShape,
+    touch: bool,
+) -> Option<Columns> {
     match (layout, shape) {
-        (Layout::Wide, _) => None,
+        (Layout::Docked, _) if !touch => None,
         (Layout::Compact, _) => {
             let text_w = (pane_w - HANDLE_PHONE - GUTTER_PHONE).max(1.);
             Some(Columns {
@@ -271,7 +281,7 @@ pub(crate) fn tail_room() -> f32 {
 }
 
 thread_local! {
-    static LAYOUT: std::cell::Cell<u8> = const { std::cell::Cell::new(3) };
+    static LAYOUT: std::cell::Cell<u8> = const { std::cell::Cell::new(Layout::Docked as u8) };
     static MARGIN_W: std::cell::Cell<f32> = const { std::cell::Cell::new(340.) };
     static BESIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SHAPE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -319,19 +329,18 @@ pub(crate) fn set_current(layout: Layout) {
     LAYOUT.with(|c| c.set(layout as u8));
 }
 
-/// The layout of the current frame ([`Layout::Wide`] before the first frame).
+/// The layout of the current frame ([`Layout::Docked`] before the first frame).
 pub(crate) fn current() -> Layout {
     match LAYOUT.with(std::cell::Cell::get) {
         0 => Layout::Compact,
-        1 => Layout::Medium,
-        2 => Layout::Expanded,
-        _ => Layout::Wide,
+        1 => Layout::Overlay,
+        _ => Layout::Docked,
     }
 }
 
-/// The type scale of the current frame's layout.
+/// The type scale of the current frame's layout and pointer.
 pub(crate) fn current_scale() -> Option<TypeScale> {
-    type_scale(current())
+    type_scale(current(), super::touch_density())
 }
 
 #[cfg(test)]
@@ -344,7 +353,7 @@ mod tests {
 
     #[test]
     fn phone_text_is_width_minus_64() {
-        let c = columns(Layout::Compact, 390., MarginShape::Gutter).unwrap();
+        let c = columns(Layout::Compact, 390., MarginShape::Gutter, true).unwrap();
         assert_eq!(
             (c.text_x, c.text_w, c.margin_x, c.margin_w),
             (32., 326., 358., 32.)
@@ -353,7 +362,7 @@ mod tests {
 
     #[test]
     fn tablet_portrait_matches_the_mockup() {
-        let c = columns(Layout::Medium, 820., MarginShape::Gutter).unwrap();
+        let c = columns(Layout::Overlay, 820., MarginShape::Gutter, true).unwrap();
         assert_eq!(
             (c.text_x, c.text_w, c.margin_x, c.margin_w),
             (98., 628., 726., 44.)
@@ -364,19 +373,19 @@ mod tests {
     #[test]
     fn tablet_text_is_fluid_between_440_and_620() {
         assert_eq!(
-            columns(Layout::Medium, 600., MarginShape::Gutter)
+            columns(Layout::Overlay, 600., MarginShape::Gutter, true)
                 .unwrap()
                 .text_w,
             476.
         );
         assert_eq!(
-            columns(Layout::Medium, 999., MarginShape::Gutter)
+            columns(Layout::Overlay, 999., MarginShape::Gutter, true)
                 .unwrap()
                 .text_w,
             628.
         );
         assert!(
-            columns(Layout::Medium, 500., MarginShape::Gutter)
+            columns(Layout::Overlay, 500., MarginShape::Gutter, true)
                 .unwrap()
                 .text_w
                 >= 400.
@@ -385,7 +394,7 @@ mod tests {
 
     #[test]
     fn landscape_column_matches_the_mockup() {
-        let c = columns(Layout::Expanded, 1180., MarginShape::Column).unwrap();
+        let c = columns(Layout::Docked, 1180., MarginShape::Column, true).unwrap();
         assert_eq!(
             (c.text_x, c.text_w, c.margin_x, c.margin_w),
             (104., 628., 768., 340.)
@@ -394,67 +403,54 @@ mod tests {
 
     #[test]
     fn landscape_with_the_library_pinned_centres_the_gutter() {
-        let c = columns(Layout::Expanded, 900., MarginShape::Gutter).unwrap();
+        let c = columns(Layout::Docked, 900., MarginShape::Gutter, true).unwrap();
         assert_eq!((c.text_x, c.text_w, c.margin_w), (138., 628., 44.));
     }
 
     #[test]
-    fn narrow_expanded_column_squeezes_margin_then_text() {
-        let c = columns(Layout::Expanded, 1000., MarginShape::Column).unwrap();
+    fn narrow_column_squeezes_margin_then_text() {
+        let c = columns(Layout::Docked, 1028., MarginShape::Column, true).unwrap();
         assert!(c.margin_w >= 280. && c.text_w >= 540.);
         // the floors (540 + 32 + 280) eat into the right padding, but never past 24 px of it
-        assert!(c.margin_x + c.margin_w <= 1000. - 24.);
+        assert!(c.margin_x + c.margin_w <= 1028. - 24.);
     }
 
     #[test]
-    fn wide_has_no_override() {
-        assert!(columns(Layout::Wide, 1440., MarginShape::Column).is_none());
-        assert!(type_scale(Layout::Wide).is_none());
+    fn a_pointer_keeps_the_desktop_page() {
+        // the theme's own 620 measure, 52 gap and 340 column
+        assert!(columns(Layout::Docked, 1440., MarginShape::Column, false).is_none());
+        // an overlay page keeps the tablet's measured columns even with a pointer
+        assert!(columns(Layout::Overlay, 1180., MarginShape::Column, false).is_some());
+        // and the desktop type scale, at both docked widths
+        assert!(type_scale(Layout::Docked, false).is_none());
+        assert!(type_scale(Layout::Overlay, false).is_none());
+        assert!(type_scale(Layout::Compact, false).is_some());
     }
 
     #[test]
-    fn the_margin_is_a_column_only_where_there_is_room() {
-        assert_eq!(margin_shape(Layout::Wide, true, false), MarginShape::Column);
+    fn touch_keeps_the_tablet_type_at_every_width_above_the_phone() {
+        assert_eq!(type_scale(Layout::Overlay, true).unwrap().prose, 19.);
+        assert_eq!(type_scale(Layout::Docked, true).unwrap().prose, 19.);
+        assert_eq!(type_scale(Layout::Compact, true).unwrap().prose, 17.5);
+    }
+
+    #[test]
+    fn the_margin_is_a_column_only_where_the_pane_has_the_room() {
+        assert_eq!(margin_shape(COLUMN_MIN_PANE, false), MarginShape::Column);
         assert_eq!(
-            margin_shape(Layout::Wide, false, false),
-            MarginShape::Column
-        );
-        assert_eq!(
-            margin_shape(Layout::Expanded, false, false),
-            MarginShape::Column
-        );
-        assert_eq!(
-            margin_shape(Layout::Expanded, true, false),
+            margin_shape(COLUMN_MIN_PANE - 0.1, false),
             MarginShape::Gutter
         );
-        assert_eq!(
-            margin_shape(Layout::Medium, false, false),
-            MarginShape::Gutter
-        );
-        assert_eq!(
-            margin_shape(Layout::Compact, false, false),
-            MarginShape::Gutter
-        );
+        assert_eq!(margin_shape(1440., false), MarginShape::Column);
+        assert_eq!(margin_shape(1000., false), MarginShape::Gutter);
         // the Connections panel is the margin's replacement: the gutter, so the measure holds
-        assert_eq!(margin_shape(Layout::Wide, false, true), MarginShape::Gutter);
-        assert_eq!(
-            margin_shape(Layout::Expanded, false, true),
-            MarginShape::Gutter
-        );
-        assert_eq!(
-            margin_shape(Layout::Expanded, true, true),
-            MarginShape::Gutter
-        );
+        assert_eq!(margin_shape(1440., true), MarginShape::Gutter);
+        assert_eq!(margin_shape(COLUMN_MIN_PANE, true), MarginShape::Gutter);
     }
 
     #[test]
     fn layout_round_trips_through_the_frame_record() {
-        for l in [
-            Layout::Compact,
-            Layout::Medium,
-            Layout::Expanded,
-            Layout::Wide,
-        ] {
+        for l in [Layout::Compact, Layout::Overlay, Layout::Docked] {
             set_current(l);
             assert_eq!(current(), l);
         }

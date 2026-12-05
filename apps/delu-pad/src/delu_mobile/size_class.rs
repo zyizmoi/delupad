@@ -1,47 +1,45 @@
-//! Width classes and the layout choice built on them (design-notes 11.1).
+//! The app's one set of width breakpoints (design-notes 11.1, narrowed by the owner on
+//! 6 Dec 2026 to the fewest the design supports).
+//!
+//! Two thresholds decide the layout and nothing else does: under [`PHONE_MAX`] the app is a
+//! phone, from [`DOCK_MIN`] the sidebar docks beside the page, and between them the sidebar
+//! overlays it. Type sizes and target sizes do **not** come from here: they come from the input
+//! mode (`delu_mobile::touch_density` and `touch_targets`, design-notes 11.12: "Sizes come from
+//! a `Density` value chosen by input mode, not from `Layout`"). A window at 1100 with a mouse
+//! and one at 1440 therefore have the same type; so do two touch tablets at 820 and 1180.
 //!
 //! GPUI has no media queries: the window's logical width is read in render and turned into one
 //! [`Layout`] here, so everything else matches on that. [`LayoutTracker`] adds the 20 px of
 //! hysteresis that keeps a window dragged across a boundary from flickering. Rotation is just a
 //! resize, so the same path handles it.
 
-/// Compact is a phone in portrait: under this width.
-pub(crate) const COMPACT_MAX: f32 = 600.;
-/// Expanded (two panes) starts here.
-pub(crate) const EXPANDED_MIN: f32 = 1000.;
-/// Three panes fit from here: 248 + 64 + 620 + 52 + 340 (design-notes 4).
-pub(crate) const WIDE_MIN: f32 = 1324.;
+/// Under this width the app is a phone: one screen, the library as the home screen, notes as a
+/// sheet or a card.
+pub(crate) const PHONE_MAX: f32 = 600.;
+/// From this width the sidebar docks beside the page; under it the library is a drawer.
+pub(crate) const DOCK_MIN: f32 = 1000.;
 /// A window shorter than this (a phone on its side) hides the dock and status strip.
 pub(crate) const SHORT_MAX: f32 = 500.;
-/// How far below a threshold the width must fall before the class steps down again.
+/// How far below a threshold the width must fall before the layout steps down again.
 pub(crate) const HYSTERESIS: f32 = 20.;
+/// A folder page's batch bar stacks under this content width. Not a screen class: it is the
+/// room the bar needs for its two halves, measured in the page pane.
+pub(crate) const BATCH_BAR_MIN: f32 = 640.;
+/// The page pane the Graph's full desktop bar needs (find, layout, scope and the tabs). Below
+/// it the bar uses its compact set instead: the controls, not a screen class, decide.
+pub(crate) const GRAPH_BAR_MIN: f32 = 1060.;
 
-/// How many panes there are and where the margin goes (design-notes 11.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-#[non_exhaustive]
-pub(crate) enum SizeClass {
-    /// Under 600: one pane, notes in a bottom sheet.
-    Compact,
-    /// 600 to 999: one pane, library as a drawer, notes in the flow.
-    #[default]
-    Medium,
-    /// 1000 and up: the editor plus a side pane.
-    Expanded,
-}
-
-/// [`SizeClass`] with the 1324 px three-pane threshold split out of Expanded.
+/// The layout of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 #[non_exhaustive]
 pub(crate) enum Layout {
-    /// Under 600.
+    /// Under [`PHONE_MAX`]: one screen; the library is the home screen.
     Compact,
-    /// 600 to 999.
+    /// [`PHONE_MAX`] to [`DOCK_MIN`]: one screen; the library is a drawer over it.
+    Overlay,
+    /// [`DOCK_MIN`] and up: the sidebar sits beside the page.
     #[default]
-    Medium,
-    /// 1000 to 1323.
-    Expanded,
-    /// 1324 and up: library, text and margin side by side.
-    Wide,
+    Docked,
 }
 
 impl Layout {
@@ -49,42 +47,35 @@ impl Layout {
     ///
     /// ```ignore
     /// assert_eq!(Layout::for_width(390.), Layout::Compact);
-    /// assert_eq!(Layout::for_width(820.), Layout::Medium);
-    /// assert_eq!(Layout::for_width(1180.), Layout::Expanded);
+    /// assert_eq!(Layout::for_width(820.), Layout::Overlay);
+    /// assert_eq!(Layout::for_width(1000.), Layout::Docked);
     /// ```
     pub(crate) fn for_width(width: f32) -> Self {
-        if width >= WIDE_MIN {
-            Self::Wide
-        } else if width >= EXPANDED_MIN {
-            Self::Expanded
-        } else if width >= COMPACT_MAX {
-            Self::Medium
+        if width >= DOCK_MIN {
+            Self::Docked
+        } else if width >= PHONE_MAX {
+            Self::Overlay
         } else {
             Self::Compact
         }
     }
 
-    /// The width class (Wide counts as Expanded).
-    pub(crate) fn size_class(self) -> SizeClass {
-        match self {
-            Self::Compact => SizeClass::Compact,
-            Self::Medium => SizeClass::Medium,
-            Self::Expanded | Self::Wide => SizeClass::Expanded,
-        }
+    /// The phone: one screen, no sidebar beside the page.
+    pub(crate) fn phone(self) -> bool {
+        self == Self::Compact
     }
 
-    /// Whether library, text and margin are all on screen at once.
-    pub(crate) fn three_pane(self) -> bool {
-        self == Self::Wide
+    /// The sidebar docks beside the page.
+    pub(crate) fn docked(self) -> bool {
+        self == Self::Docked
     }
 
     /// The lowest width of this layout.
     fn floor(self) -> f32 {
         match self {
             Self::Compact => 0.,
-            Self::Medium => COMPACT_MAX,
-            Self::Expanded => EXPANDED_MIN,
-            Self::Wide => WIDE_MIN,
+            Self::Overlay => PHONE_MAX,
+            Self::Docked => DOCK_MIN,
         }
     }
 }
@@ -140,25 +131,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn thresholds_are_600_1000_and_1324() {
+    fn thresholds_are_600_and_1000() {
         assert_eq!(Layout::for_width(0.), Layout::Compact);
         assert_eq!(Layout::for_width(599.9), Layout::Compact);
-        assert_eq!(Layout::for_width(600.), Layout::Medium);
-        assert_eq!(Layout::for_width(999.9), Layout::Medium);
-        assert_eq!(Layout::for_width(1000.), Layout::Expanded);
-        assert_eq!(Layout::for_width(1323.9), Layout::Expanded);
-        assert_eq!(Layout::for_width(1324.), Layout::Wide);
-        assert_eq!(Layout::for_width(4000.), Layout::Wide);
+        assert_eq!(Layout::for_width(600.), Layout::Overlay);
+        assert_eq!(Layout::for_width(999.9), Layout::Overlay);
+        assert_eq!(Layout::for_width(1000.), Layout::Docked);
+        assert_eq!(Layout::for_width(4000.), Layout::Docked);
     }
 
     #[test]
     fn reference_devices() {
-        assert_eq!(Layout::for_width(390.).size_class(), SizeClass::Compact);
-        assert_eq!(Layout::for_width(820.).size_class(), SizeClass::Medium);
-        assert_eq!(Layout::for_width(1180.).size_class(), SizeClass::Expanded);
-        assert!(!Layout::for_width(1180.).three_pane());
-        assert!(Layout::for_width(1440.).three_pane());
-        assert_eq!(Layout::for_width(1440.).size_class(), SizeClass::Expanded);
+        assert!(Layout::for_width(390.).phone());
+        assert_eq!(Layout::for_width(820.), Layout::Overlay);
+        assert!(Layout::for_width(1180.).docked());
+        assert!(Layout::for_width(1440.).docked());
+        // 1324 is no longer a class: the three-pane margin comes from the measured pane.
+        assert_eq!(Layout::for_width(1324.), Layout::Docked);
     }
 
     #[test]
@@ -172,14 +161,14 @@ mod tests {
     fn steps_up_at_once_and_down_after_the_dead_band() {
         let mut t = LayoutTracker::default();
         assert_eq!(t.update(500.), Layout::Compact);
-        assert_eq!(t.update(600.), Layout::Medium);
+        assert_eq!(t.update(600.), Layout::Overlay);
         // 590 is inside the 20 px band under 600: no flicker back.
-        assert_eq!(t.update(590.), Layout::Medium);
-        assert_eq!(t.update(581.), Layout::Medium);
+        assert_eq!(t.update(590.), Layout::Overlay);
+        assert_eq!(t.update(581.), Layout::Overlay);
         assert_eq!(t.update(579.), Layout::Compact);
         // and back up only at the threshold itself
         assert_eq!(t.update(599.), Layout::Compact);
-        assert_eq!(t.update(600.), Layout::Medium);
+        assert_eq!(t.update(600.), Layout::Overlay);
     }
 
     #[test]
@@ -190,19 +179,16 @@ mod tests {
             .iter()
             .map(|w| t.update(*w))
             .collect();
-        use Layout::{Expanded, Medium};
-        assert_eq!(
-            seq,
-            vec![Expanded, Expanded, Expanded, Expanded, Expanded, Medium]
-        );
+        use Layout::{Docked, Overlay};
+        assert_eq!(seq, vec![Docked, Docked, Docked, Docked, Docked, Overlay]);
     }
 
     #[test]
     fn rotation_jumps_straight_to_the_new_class() {
         let mut t = LayoutTracker::default();
-        assert_eq!(t.update(820.), Layout::Medium);
-        assert_eq!(t.update(1180.), Layout::Expanded);
-        assert_eq!(t.update(820.), Layout::Medium);
+        assert_eq!(t.update(820.), Layout::Overlay);
+        assert_eq!(t.update(1180.), Layout::Docked);
+        assert_eq!(t.update(820.), Layout::Overlay);
         assert_eq!(t.update(390.), Layout::Compact);
         assert_eq!(t.layout(), Layout::Compact);
     }
@@ -212,6 +198,6 @@ mod tests {
         let mut t = LayoutTracker::default();
         assert_eq!(t.update(590.), Layout::Compact);
         let mut t = LayoutTracker::default();
-        assert_eq!(t.update(1330.), Layout::Wide);
+        assert_eq!(t.update(1330.), Layout::Docked);
     }
 }

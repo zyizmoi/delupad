@@ -989,28 +989,24 @@ impl Workspace {
             .child(text.to_string())
     }
 
-    /// The sidebar's top strip: clear of the system's traffic lights on macOS (none on the web), the toggle at the right.
+    /// The sidebar's top strip: clear of the system's traffic lights on macOS (none on the web),
+    /// with the shared sidebar toggle at the left, as the mockup's `.sb-top` draws it and at the
+    /// same window position the page bar uses when the sidebar is closed.
     fn shell_sidebar_head(&self, cx: &mut Context<Self>) -> Div {
-        let toggle = crate::ui::header_icon("collapse-sidebar", "panel-left")
-            .size(px(28.))
-            .tip(
-                "Hide sidebar",
-                Some(crate::shortcuts::hint(
-                    "workspace::ToggleSidebar",
-                    "\u{2318} + \u{2325} + B",
-                )),
-            )
-            .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(false, cx)));
         div()
-            .h(px(crate::app::HEADER_H))
+            .h(px(crate::shell::chrome::bar_h()))
             .flex_none()
             .flex()
             .items_center()
             .pr(px(6.))
             .title_bar()
             .pl(px(crate::design::chrome::leading_inset()))
+            .child(crate::shell::chrome::sidebar_toggle(
+                self,
+                crate::shell::chrome::Toggle::Library,
+                cx,
+            ))
             .child(div().flex_1())
-            .child(toggle)
     }
 
     /// What the sidebar needs before it draws: the folders above the open note unfolded, its backlinks, and
@@ -1140,6 +1136,7 @@ impl Workspace {
     /// The sidebar of the mockup: library, search, Today / Inbox / Pinned, Notes, Linked here, footer.
     pub(crate) fn render_delu_sidebar(
         &mut self,
+        width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1621,7 +1618,7 @@ impl Workspace {
             );
 
         div()
-            .w(px(self.sidebar_w(window)))
+            .w(px(width))
             .flex_none()
             .h_full()
             .flex()
@@ -1673,12 +1670,8 @@ impl Workspace {
         let ink3 = c(Token::Ink3);
         let ids = self.sidebar_model.quick[kind.index()].clone();
         let n = ids.len();
-        let title = div()
-            .text_size(px(17.))
-            .line_height(px(24.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(kind.title());
-        let header = crate::trash::page_header_with(self, title, 18., cx);
+        let title = crate::shell::chrome::title(kind.title());
+        let header = crate::trash::page_header_with(self, title, cx);
         let intro = if n == 1 {
             "1 note".to_string()
         } else {
@@ -2113,13 +2106,11 @@ impl Workspace {
         let ghost = |id: &'static str| {
             div()
                 .id(id)
-                .h(px(
-                    if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Wide {
-                        28.
-                    } else {
-                        44.
-                    },
-                ))
+                .h(px(if crate::delu_mobile::touch_targets() {
+                    44.
+                } else {
+                    28.
+                }))
                 .px(px(10.))
                 .flex()
                 .items_center()
@@ -2127,13 +2118,11 @@ impl Workspace {
                 .rounded(px(6.))
                 .flex_none()
                 .cursor_default()
-                .text_size(px(
-                    if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Wide {
-                        12.5
-                    } else {
-                        14.5
-                    },
-                ))
+                .text_size(px(if crate::delu_mobile::touch_targets() {
+                    14.5
+                } else {
+                    12.5
+                }))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(ink2)
                 .whitespace_nowrap()
@@ -2143,8 +2132,8 @@ impl Workspace {
         let reader =
             self.current.is_some() && self.reader.path.is_some() && self.reader.bridge.is_some();
         let env = crate::delu_mobile::env(cx);
-        let touch = env.layout != crate::delu_mobile::Layout::Wide;
-        let medium = env.layout == crate::delu_mobile::Layout::Medium;
+        let touch = crate::delu_mobile::touch_targets();
+        let medium = env.layout == crate::delu_mobile::Layout::Overlay;
         // the frame's one shape: with the Connections panel open this is the gutter (B2-12)
         let wide = crate::delu_mobile::metrics::current_shape()
             == crate::delu_mobile::metrics::MarginShape::Column;
@@ -2168,7 +2157,7 @@ impl Workspace {
         let held = self.reader.consent_held && reader;
         let held_short = matches!(
             env.layout,
-            crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Medium
+            crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Overlay
         );
         let status = if held {
             if held_short {
@@ -2196,27 +2185,14 @@ impl Workspace {
                 .line_height(px(10.5))
                 .text_color(color)
         };
-        let toggle_touch = touch && (medium || !self.sidebar_open);
+        let show_toggle = !crate::shell::chrome::sidebar_owns_toggle();
         // what room the bar has beside the title: the left side as it is laid out below, the
         // right-hand controls (More, Check me with its key cap, the cadence, the mic) and the gap
         let arrows_on = !self.focus_mode.on();
-        let pair_w = if touch { 2. * 44. + 2. } else { 2. * 28. + 2. };
-        let lead = if touch {
-            (if toggle_touch { 4. + 48. + 6. } else { 20. })
-                + crate::design::chrome::bar_clear(crate::delu_mobile::metrics::beside())
-        } else {
-            f32::from(crate::design::chrome::bar_lead(
-                crate::delu_mobile::sidebar_at_left(self.sidebar_open),
-                20.,
-            ))
-        };
-        let left =
-            lead + if !touch && !self.sidebar_open {
-                36.
-            } else {
-                0.
-            } + if arrows_on { pair_w } else { 0. }
-                + if touch { 6. } else { 12. };
+        // the measured left side: the shared cluster (toggle, pair) and the gap before the title
+        let left = f32::from(crate::shell::chrome::lead())
+            + crate::shell::chrome::leading_w(show_toggle, arrows_on)
+            + f32::from(crate::shell::chrome::gap());
         // What the right side keeps in any case, and what goes as the room shortens, in the
         // design's order (design/navigation/desktop-medium.png): the mic's word, then the cadence
         // list, then the folder and the status words; the title keeps its minimum. Phones keep all.
@@ -2229,10 +2205,10 @@ impl Workspace {
         let gap = if touch { 6. } else { 10. };
         // Measured in the render tests: 100 px at the tablet size, 131 with the key cap the
         // two-pane touch bar shows, 113 on the desktop (the frames' 112).
-        let check_w = if touch && env.layout != crate::delu_mobile::Layout::Expanded {
-            100.
-        } else if touch {
+        let check_w = if touch && env.layout.docked() {
             131.
+        } else if touch {
+            100.
         } else {
             113.
         };
@@ -2286,7 +2262,7 @@ impl Workspace {
         };
         // At 1100 and up the title may give up its slack so the folder stays (QA 45 item 1).
         // Below that, and on touch layouts, the whole title still wins (QA 24 item 7).
-        let title_slack = if !touch && pane_w >= 1100. {
+        let title_slack = if !touch {
             (title_w - TITLE_FLOOR).max(0.)
         } else {
             0.
@@ -2341,7 +2317,7 @@ impl Workspace {
             chip_w,
             chip_count,
             extras,
-            env.layout == crate::delu_mobile::Layout::Wide,
+            env.layout.docked() && !touch,
         );
         if compact {
             (plan.cadence, plan.mic, plan.mic_label) = (true, true, true);
@@ -2352,7 +2328,6 @@ impl Workspace {
         let counter = (!show_status)
             .then(|| self.reader.live().count())
             .filter(|n| *n > 0);
-        let arrows = (!self.focus_mode.on()).then(|| self.nav_arrows(touch, cx));
         // The Connections pill (design/mockup.html `.cchip`): 26 high, pill, --paper-3, the graph
         // glyph at its left and the contradiction tile before the tension count (B2-42). Open, it
         // keeps an inset 1.5 px --rule-3 outline so nothing moves; pressed, it sits 1 px lower.
@@ -2384,6 +2359,7 @@ impl Workspace {
                 let text = if plan.chip {
                     Some(
                         div()
+                            .debug_selector(|| "tb-conn-full".into())
                             .flex()
                             .items_center()
                             .gap(px(6.))
@@ -2450,105 +2426,47 @@ impl Workspace {
             });
         div()
             .id("top-bar")
-            .h(px(if touch { 56. } else { crate::app::HEADER_H }))
+            .debug_selector(|| "top-bar".into())
+            .h(px(crate::shell::chrome::bar_h()))
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(if touch { 6. } else { 10. }))
-            .pr(px(if touch { 10. } else { 14. }))
+            .gap(crate::shell::chrome::gap())
+            .pr(crate::shell::chrome::bar_pr())
             .border_b_1()
             .border_color(c(Token::Rule))
-            .pl(if touch {
-                px(if toggle_touch { 4. } else { 20. }
-                    + crate::design::chrome::bar_clear(crate::delu_mobile::metrics::beside()))
-            } else {
-                crate::design::chrome::bar_lead(
-                    crate::delu_mobile::sidebar_at_left(self.sidebar_open),
-                    20.,
-                )
-            })
+            .pl(crate::shell::chrome::lead())
             .title_bar()
-            .when(toggle_touch, |d| {
-                d.child(
-                    div()
-                        .id("tb-sidebar")
-                        .size(px(48.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(10.))
-                        .cursor_pointer()
-                        .child(glyph("sidebar", ink2).size(px(20.)))
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            if medium {
-                                w.mobile.drawer = !w.mobile.drawer;
-                                cx.notify()
-                            } else {
-                                w.set_sidebar(true, cx)
-                            }
-                        })),
-                )
-            })
-            .when(!touch && !self.sidebar_open, |d| {
-                d.child(
-                    crate::design::Button::ghost("open-sidebar")
-                        .no_drag()
-                        .icon("sidebar")
-                        .tip(
-                            "Show sidebar",
-                            Some(crate::shortcuts::hint(
-                                "workspace::ToggleSidebar",
-                                "\u{2318} + \u{2325} + B",
-                            )),
-                        )
-                        .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx)))
-                        .mr(px(8.)),
-                )
-            })
-            .children(arrows)
-            // 12 px between the pair and the crumb
-            .child(div().flex_none().w(px(if touch { 0. } else { 2. })))
+            .child(crate::shell::chrome::leading(
+                self,
+                show_toggle.then_some(crate::shell::chrome::Toggle::Library),
+                arrows_on,
+                true,
+                cx,
+            ))
             .child(
-                div()
-                    // takes what the right side leaves, so the title is cut only when it really
-                    // does not fit (not by a content measure of the flex row)
+                // the shared crumb: 13 / 650 with a pointer, 14.5 at touch density, cut with an
+                // ellipsis; it takes what the right side leaves
+                crate::shell::chrome::crumb()
                     .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_size(px(if touch { 14.5 } else { UI }))
-                    .line_height(px(18.))
                     .children(show_folder.then(|| {
-                        div()
+                        crate::shell::chrome::crumb_word(folder.clone())
                             .id("top-bar-crumb")
                             .no_drag()
-                            .flex_none()
                             .px(px(4.))
                             .rounded(px(4.))
-                            .text_color(ink3)
                             .debug_selector(|| "top-bar-crumb".into())
                             .when_some(folder_page, |d, page| {
                                 d.cursor_pointer().hover(|s| s.text_color(ink)).on_click(
                                     cx.listener(move |w, _, window, cx| w.open(&page, window, cx)),
                                 )
                             })
-                            .child(folder)
                     }))
                     .children(show_folder.then(|| glyph("dl-chev-r", ink3)))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .font_weight(FontWeight(600.))
-                            .text_color(ink)
-                            .debug_selector(|| "top-bar-title".into())
-                            .child(title),
-                    ),
+                    .child(crate::shell::chrome::crumb_title_named(
+                        title,
+                        "top-bar-title",
+                    )),
             )
             // 16 px stay between the title and the reader status
             .child(div().flex_none().w(px(BAR_GAP)))
@@ -2654,13 +2572,13 @@ impl Workspace {
                         .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))
                         .child("Check me")
                         .children(
-                            (!touch
-                                || env.layout == crate::delu_mobile::Layout::Expanded
-                                || env.input.hardware_keyboard())
-                            .then(|| {
-                                kbd(c(Token::HlInk))
-                                    .child(crate::shortcuts::keys("\u{2318}\u{21b5}").to_string())
-                            }),
+                            (!touch || env.layout.docked() || env.input.hardware_keyboard()).then(
+                                || {
+                                    kbd(c(Token::HlInk)).child(
+                                        crate::shortcuts::keys("\u{2318}\u{21b5}").to_string(),
+                                    )
+                                },
+                            ),
                         ),
                 )
             })
