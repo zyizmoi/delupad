@@ -4854,6 +4854,9 @@ fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
         Some(crate::delu_consent::Action::VoiceTitle)
     );
     assert_eq!(mock.calls(), 0);
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), 1, "Turn on Delu runs the held title once");
 }
 
 /// The sheet and its pending request belong to the window that asked; a second window is not
