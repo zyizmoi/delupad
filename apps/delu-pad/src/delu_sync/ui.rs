@@ -203,7 +203,10 @@ impl Workspace {
     pub(crate) fn sync_top_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = prefs::get();
         let n = self.sync_items().len();
-        let line = self.sync.status.line(now_secs(), p.last_sync_secs, n);
+        let line = self
+            .sync
+            .status
+            .line(now_secs(), p.last_sync_secs, n, self.refused.len());
         if line.is_empty() {
             return None;
         }
@@ -340,6 +343,7 @@ impl Workspace {
                 ],
             ),
             ItemKind::Kept => ("kept", ["Got it", "", ""]),
+            ItemKind::NotUtf8 { .. } => ("kept", ["Got it", "", ""]),
         };
         let title = format!("{} ({} of {})", v.item.path, v.pos, v.total);
         let buttons = div()
@@ -387,6 +391,9 @@ impl Workspace {
             }
             ItemKind::Kept => {
                 "One device deleted this note and the other edited it. The edited note was kept."
+            }
+            ItemKind::NotUtf8 { .. } => {
+                "This file is not UTF-8. Delu Pad left it untouched; the other device's version is beside it as a copy."
             }
         };
         let dialog = Dialog::new("sync-merge")
@@ -519,6 +526,26 @@ impl Workspace {
                         .on_click(cx.listener(|w, _, _, cx| w.sync_open_merge(cx))),
                 ));
             }
+        }
+        // A fact about the library, so it shows with sync off too; it is where the sync report
+        // lives (§5).
+        if !self.refused.is_empty() {
+            let n = self.refused.len();
+            rows.push(row(
+                delu_doc::not_utf8::NOT_UTF8_LABEL,
+                if n == 1 {
+                    "1 file in the library was not opened or changed.".to_owned()
+                } else {
+                    format!("{n} files in the library were not opened or changed.")
+                },
+                crate::settings::button("sync-refused-show", "Show").on_click(cx.listener(
+                    |w, _, window, cx| {
+                        if let Some(f) = w.refused.first().map(|f| f.path.clone()) {
+                            w.show_refused_group(&f, window, cx);
+                        }
+                    },
+                )),
+            ));
         }
         vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
     }
