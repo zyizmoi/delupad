@@ -712,11 +712,11 @@ fn file_links(doc: &Document) -> Vec<String> {
     let mut out: Vec<String> = doc
         .links()
         .into_iter()
-        .filter(|l| layout::file_link(l) || l.starts_with("delu-wiki:"))
+        .filter(|l| layout::file_link(l))
         .collect();
     // `![[…]]` embeds name a page or file as `[[…]]` does: listed the same way.
     out.extend(
-        crate::markdown::wiki_embeds(&doc.blocks)
+        crate::markdown::wiki_links(doc)
             .into_iter()
             .map(|raw| format!("delu-wiki:{raw}")),
     );
@@ -3507,6 +3507,27 @@ impl Store {
         Ok(doc)
     }
 
+    /// The pages whose `[[…]]` links name `stem`: `[[stem]]`, `[[stem|alias]]` and the embed
+    /// `![[stem]]`, as Obsidian names a page by its file stem. Read from what the last listing
+    /// parsed (`Parsed::files`), so no file is read: the sidebar's "Linked here" at 5,000 notes
+    /// used to read every page on each open (75-100 ms).
+    ///
+    /// A heading link (`[[stem#Heading]]`) never matched this rule, and a link inside a code span
+    /// (` `[[stem]]` `) is not a link, so neither is here. Pages not listed yet (still loading) and
+    /// edits no listing has seen are not counted, as for [`Entry::links`](crate::store::Entry).
+    pub fn wiki_backlinks(&self, stem: &str) -> Vec<&str> {
+        self.parsed
+            .iter()
+            .filter(|(_, (_, _, p))| {
+                p.files.iter().any(|link| {
+                    link.strip_prefix("delu-wiki:")
+                        .is_some_and(|raw| crate::markdown::wiki_names_page(raw, stem))
+                })
+            })
+            .map(|(id, _)| id.as_str())
+            .collect()
+    }
+
     /// The libraries page `id` names its pictures from, innermost first: this one's top and every
     /// folder above the page holding a library of its own (`.delu/library/`). One top-level folder nested
     /// in another shares its pages with it; a page there reads and writes `.assets/x.png` the
@@ -5107,14 +5128,14 @@ impl Store {
             let stamp = md
                 .as_ref()
                 .and_then(|m| Some((m.modified().ok()?, m.len())));
+            // The listing's entry takes the file's time; the index keeps what the device files
+            // say (0 for a pin-only item), so this derived time is never written back into them:
+            // a device-file write here made the next list load the metadata again (main CI).
             if meta.modified == 0
                 && let Some((t, _)) = stamp
                 && let Ok(secs) = t.duration_since(UNIX_EPOCH)
             {
                 meta.modified = secs.as_secs();
-                if let Some(m) = self.index.get_mut(&id) {
-                    m.modified = meta.modified;
-                }
             }
             if meta.created == 0 {
                 meta.created = crate::vfs::file_times(&p).map_or(meta.modified, |(made, _)| made);
@@ -14047,6 +14068,38 @@ mod tests {
             text("Out.md"),
             "![p](P/img/p.png)\n\n[N](P/N.md) [C](P/sub/C.md)\n"
         );
+    }
+
+    /// "Linked here" comes from the listing's parsed `[[…]]` links, so opening a note reads no file:
+    /// `[[page]]`, `[[page|alias]]` and `![[page]]` count; a heading link and wiki syntax in a code
+    /// span do not, as the old whole-file text scan also did not (the code span, however, it did).
+    #[test]
+    fn wiki_backlinks_come_from_the_listing() {
+        let (_lib, mut s) = lib_with(
+            "wiki-backlinks",
+            &[
+                ("Target.md", "# Target\n"),
+                ("plain.md", "See [[Target]] and [[Target|the target]].\n"),
+                ("embed.md", "![[Target]]\n"),
+                ("heading.md", "See [[Target#Heading]].\n"),
+                ("code.md", "`[[Target]]` is code.\n"),
+                ("other.md", "[[Elsewhere]]\n"),
+            ],
+        );
+        s.list();
+        let ids: Vec<String> = s
+            .wiki_backlinks("Target")
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let listed = s.list();
+        let mut found: Vec<String> = listed
+            .iter()
+            .filter(|e| ids.contains(&e.id))
+            .map(|e| e.meta.rel.clone())
+            .collect();
+        found.sort();
+        assert_eq!(found, ["embed.md", "plain.md"]);
     }
 
     /// Plain links to files (#67), in DocxXML and in Markdown, follow a move

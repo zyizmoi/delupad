@@ -828,3 +828,66 @@ and a search of the key tables: nothing else uses ⌘⇧P or Ctrl+Shift+P). In V
 through untouched; off the Mac Vim sees Ctrl+Shift+P as an unknown Ctrl chord and ignores it in
 Normal, Visual and Insert (`editor::vim::tests::ctrl_shift_p_is_left_to_the_window`), so the window's
 binding still runs.
+
+## Opening a note: "Linked here" off the open path (5 Dec 2026)
+
+`latency.open_note_ms` was over its 100 ms target: 158-162 ms on the reference setup
+([gpui-sync audit](../audits/gpui-sync-native-2026-12-05.md)), and 150.8 ms on this machine before
+the change below. Temporary phase marks in `Workspace::render_root` (a throwaway devtools build,
+removed again) showed where it went: of the opening frame's root render, `sync_sidebar_state` took
+**75 to 126 ms** on the five benched opens (75.0, 87.0, 99.2, 108.5 and 126.1 ms), and the rest of
+`render_root` 0.3 ms. That call ran `shell_backlinks`, which read **every Markdown file in the
+library** to look for `[[the open note's name]]` with a whole-text search, on every open: 5,000 file
+reads per open in the perf vault.
+
+The listing already parses every note once and keeps its `[[…]]` links in `Parsed::files` (the
+`delu-wiki:` hrefs of `file_links`). `Store::wiki_backlinks` now reads those in memory (no file is
+read), `SharedStore::wiki_backlinks` takes them across the open top-level folders, and
+`shell_backlinks` filters the entries by them. A save drops the note from the listing's parse until
+the next list, so a note saved since then would have lost its links here: the sidebar's `Shell`
+keeps the `[[…]]` targets of the last 64 notes saved with links (`markdown::wiki_links`, a walk
+over its links and embeds, in the autosave's background task), each with the modified time its
+save wrote, and takes one only while its entry still says that time. An outside edit, or the next
+listing, puts the parse back in charge. The rule is the old one (`[[stem]]`, `[[stem|alias]]`, and
+the embed `![[stem]]`); wiki syntax in a code span no longer counts, because it is not a link. No structure
+grows with the library: the overlay is bounded, and an idle window still draws nothing.
+
+### Measurement
+
+Apple M5 Pro, 48 GiB, macOS 27.0.1, a busy machine (other agents built through the shared queue
+during the runs, so treat the frame figures as data points). Window 1280 × 800 pt, Craft theme, a
+fresh copy of the perf bench vault (`gen_library.py --vault 5000` plus "Perf Ten Thousand Words" and
+"Perf Short") per scene, `DELU_HOME` in a temp folder. Builds: `cargo build --release --locked -p
+delu-pad --bin delu-pad --features devtools`, one from the tree with the changes stashed (`e39d569b`)
+and one from the tree with them. `python3 tools/perf/perf_run.py bench --binary <build>`; the open
+median is the median of the five `step + frame` pairs, as the DAG computes `latency.open_note_ms`.
+
+| Metric (DAG key) | Before | After | Budget |
+|---|---:|---:|---|
+| Open a note, step plus first frame, median (`latency.open_note_ms`) | 150.82 ms | **10.89 ms** | < 100 ms |
+| Open, the five samples (ms) | 125.6, 137.5, 150.8, 164.3, 168.9 | 9.3, 9.8, 10.9, 12.1, 13.5 | |
+| Opening step alone, p50 (ms) | 2.89 to 4.61 | 1.96 to 2.57 | |
+| Typing frame p95 (`latency.typing_p95_ms`) | 5.84 ms | 4.39 ms | < 8 ms |
+| Typing key step p95 (`latency.typing_step_p95_ms`) | 0.33 ms | 0.25 ms | < 8 ms |
+| Note scroll, worst wheel p95 (`latency.note_scroll_p95_ms`) | 5.36 ms | 3.40 ms | ≤ 6 ms |
+| Scroll p95 (`latency.scroll_p95_ms`) | 2.10 ms | 2.16 ms | ≤ 16 ms |
+| Search keystroke (`latency.search_keystroke_ms`) | 4.50 ms | 3.76 ms | < 50 ms |
+| Autosave, worst window-thread slice | 9.2 ms | 9.0 ms | |
+| Idle draws, shell and Graph, and after typing | 0 | 0 | 0 |
+
+Opening fell about 14x, to a tenth of the budget. Typing and scrolling are not on the changed
+path; their moves (5.84 → 4.39 ms and 5.36 → 3.40 ms) are within the spread of a busy machine, and
+both stay well inside their budgets. The autosave's background task now walks the saved document
+once more for its `[[…]]` links, off the window's thread; the save's window-thread slices stayed at
+9.0 ms. Still on the first open of a window, outside this median: building the reader's mirror over
+up to 500 sibling notes (49 ms in the phase run). That is the reader's own open cost, not the
+sidebar's, and is not counted by `latency.open_note_ms`, which times the step and first frame after
+Enter.
+
+Reproduce:
+
+```sh
+cargo build --release --locked -p delu-pad --bin delu-pad --features devtools
+python3 tools/perf/perf_run.py bench --binary target/release/delu-pad
+# read the open rows: step p50 + frame p50, median of the five
+```
