@@ -568,3 +568,23 @@ mod tests {
         );
     }
 }
+
+// ---- the seed manifest (B7-2)
+
+/// The manifest this browser last took for `lib`, from localStorage: a few hundred bytes, per
+/// browser, never in the user's library (a returning browser compares its version with the build's).
+pub(crate) fn seed_manifest(lib: &str) -> Option<crate::seed::Manifest> {
+    let w = web_sys::window()?;
+    let s = w.local_storage().ok().flatten()?;
+    let json = s.get_item(&format!("delu.seed.{lib}")).ok().flatten()?;
+    serde_json::from_str(&json).ok()
+}
+
+pub(crate) fn save_seed_manifest(lib: &str, m: &crate::seed::Manifest) {
+    let Some(s) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+        return;
+    };
+    if let Ok(json) = serde_json::to_string(m) {
+        let _ = s.set_item(&format!("delu.seed.{lib}"), &json);
+    }
+}

@@ -550,16 +550,41 @@ pub fn apply_appearance(pref: &str) {
     let _ = pref;
 }
 
-/// Draw light or dark as the preference and the system say; true when the look changed.
-pub fn sync_dark(cx: &App) -> bool {
-    let on = match prefs().appearance.as_str() {
+/// Whether the app draws dark, from 外观 and the system's look.
+pub fn resolved_look(pref: &str, system_dark: bool) -> bool {
+    match pref {
         "light" => false,
         "dark" => true,
-        _ => matches!(
+        _ => system_dark,
+    }
+}
+
+/// The web page's first paint (the loader, before wasm) reads this hint. It is
+/// not a setting: preferences.json owns that; this only keeps the loader the
+/// look the app last drew with (B7-1).
+#[cfg(target_family = "wasm")]
+fn record_look(dark: bool) {
+    let Some(w) = web_sys::window() else { return };
+    let Ok(Some(storage)) = w.local_storage() else {
+        return;
+    };
+    let look = if dark { "dark" } else { "light" };
+    if storage.get_item("delu.look").ok().flatten().as_deref() != Some(look) {
+        let _ = storage.set_item("delu.look", look);
+    }
+}
+
+/// Draw light or dark as the preference and the system say; true when the look changed.
+pub fn sync_dark(cx: &App) -> bool {
+    let on = resolved_look(
+        &prefs().appearance,
+        matches!(
             cx.window_appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
-    };
+    );
+    #[cfg(target_family = "wasm")]
+    record_look(on);
     let old_paper = crate::delu_theme::color(crate::delu_theme::Token::Paper);
     let changed = theme::set_dark(on);
     if changed {
@@ -3303,7 +3328,7 @@ impl Workspace {
             .child(img(about_icon()).size(px(88.)))
             .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Delu Pad"))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), crate::buildinfo::display())))
-            .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Delu Pad is a writing app with an AI that questions your drafts but never writes a word. Your notes stay plain Markdown files in a folder you own."))))
+            .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Delu Pad is a writing app where Delu reads your drafts and asks questions, but never writes a word. Your notes stay plain Markdown files in a folder you own."))))
             // The welcome notes of this version beside the ones there are (a first launch's, maybe older).
             .child(group("group-guide", None, vec![row(tr("开始指南", "Welcome notes"), desc(tr("把这个版本的开始指南放进一个新文件夹，已有的指南和文档不变。", "Puts this version’s welcome notes in a new folder; your existing notes stay as they are.")),
                 button("import-guide", tr("导入最新的开始指南", "Import the welcome notes")).on_click(cx.listener(|w, _, window, cx| w.import_welcome(window, cx)))).into_any_element()]))
@@ -4584,5 +4609,19 @@ pub(crate) fn mac_reduce_motion() -> bool {
         }
         let on: objc::runtime::BOOL = msg_send![ws, accessibilityDisplayShouldReduceMotion];
         on != objc::runtime::NO
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::resolved_look;
+
+    #[test]
+    fn the_look_follows_the_preference_then_the_system() {
+        assert!(!resolved_look("light", true));
+        assert!(resolved_look("dark", false));
+        assert!(resolved_look("", true));
+        assert!(!resolved_look("", false));
+        assert!(resolved_look("system", true));
     }
 }
