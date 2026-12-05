@@ -3352,7 +3352,7 @@ fn a_background_save_lands_in_order_with_the_edits_typed_meanwhile(cx: &mut Test
 /// text must not be written over the newer, neither window may read as saved while the disk is stale, and
 /// quitting then loses nothing.
 #[gpui::test]
-fn a_background_save_never_writes_older_text_over_a_sibling_windows_newer_save(
+async fn a_background_save_never_writes_older_text_over_a_sibling_windows_newer_save(
     cx: &mut TestAppContext,
 ) {
     use delu_doc::editor::core::{Pos, Selection};
@@ -3361,12 +3361,14 @@ fn a_background_save_never_writes_older_text_over_a_sibling_windows_newer_save(
     let id = a.read_with(cx, |w, _| w.current.clone().expect("open"));
     let path = a.read_with(cx, |w, _| w.store.file_path(&id).expect("a file"));
     // the second window, on the same note
-    let b = cx.update(|_window, app| {
-        app.open_window(gpui::WindowOptions::default(), |window, app| {
-            gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+    let b = cx
+        .update(|_window, app| {
+            app.open_window(gpui::WindowOptions::default(), |window, app| {
+                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+            })
         })
-        .expect("a second window")
-    });
+        .await
+        .expect("a second window");
     b.update(cx, |w, window, cx| w.open(&id, window, cx))
         .expect("opened");
     cx.run_until_parked();
@@ -5708,19 +5710,21 @@ fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppContext) {
+async fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppContext) {
     let (a, cx) = open_with_note(cx);
     draw(cx, &a, (1360., 900.));
     ready_remote(&a, cx);
     draw(cx, &a, (1360., 900.));
     let mock_a = fake_bridge(&a, cx);
     let note = a.read_with(cx, |w, _| w.current.clone().expect("open"));
-    let b_handle = cx.update(|_window, app| {
-        app.open_window(gpui::WindowOptions::default(), |window, app| {
-            gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+    let b_handle = cx
+        .update(|_window, app| {
+            app.open_window(gpui::WindowOptions::default(), |window, app| {
+                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+            })
         })
-        .expect("a second window")
-    });
+        .await
+        .expect("a second window");
     b_handle
         .update(cx, |w, window, cx| w.open(&note, window, cx))
         .expect("opened");
@@ -5801,6 +5805,93 @@ fn the_sheet_confirms_the_provider_it_described(cx: &mut TestAppContext) {
     assert!(!google, "the provider changed behind the sheet is not");
 }
 
+/// Every automatic path after one `Not now`: each is called in turn and both the LLM double and
+/// the fake HTTP transport stay untouched. The table is the list of automatic triggers in
+/// `delu_consent.rs`; an explicit Check me or Argue back is covered by the tests above.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn every_automatic_path_after_not_now_sends_nothing(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, Debug)]
+    enum Automatic {
+        Read,
+        Relations,
+        VoiceRoute,
+        VoiceTitle,
+        FiledRead,
+    }
+
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    let (id, filed) = ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.voice.ai_routing = true;
+                p.voice.suggest_title = true;
+                p.voice.read_after_filing = true;
+            },
+            cx,
+        );
+        w.voice_test_card(WORDS, cx);
+        if let Some(ix) = w.voice.session.suggestion().and_then(|s| {
+            s.options
+                .iter()
+                .position(|o| o.target == delu_voice::Target::NewNote)
+        }) {
+            w.voice.card.selected = Some(ix);
+        }
+        w.voice.card.title_state = crate::voice::TitleState::Idle;
+        let (_, text) = w.reader_note(cx).expect("the open note");
+        (
+            w.current.clone().expect("open"),
+            delu_voice::Filed {
+                text: text.clone(),
+                range: 0..text.len(),
+                hash: delu_voice::hash_bytes(&text),
+                quote: String::new(),
+                first_block: None,
+            },
+        )
+    });
+
+    // One explicit request, declined: this is the state every automatic path must respect.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&ws, cx));
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    assert!(!consent_auto(&ws, cx), "Not now is recorded");
+    assert_eq!(http.seen().len(), 0, "the declined request sent HTTP");
+    assert_eq!(mock.calls(), 0, "the declined request called the model");
+
+    let cases = [
+        Automatic::Read,
+        Automatic::Relations,
+        Automatic::VoiceRoute,
+        Automatic::VoiceTitle,
+        Automatic::FiledRead,
+    ];
+    for case in cases {
+        ws.update(cx, |w, cx| match case {
+            Automatic::Read => w.reader_evaluate(cx),
+            Automatic::Relations => {
+                let asked_by = cx.entity_id();
+                w.graph
+                    .update(cx, |g, cx| g.start_library_pass(asked_by, cx));
+            }
+            Automatic::VoiceRoute => w.voice_route_ai(cx),
+            Automatic::VoiceTitle => w.voice_maybe_title(cx),
+            Automatic::FiledRead => w.voice_read_filed(&id, &filed, cx),
+        });
+        assert_eq!(
+            http.seen().len(),
+            0,
+            "{case:?} reached the HTTP transport after Not now"
+        );
+        assert_eq!(mock.calls(), 0, "{case:?} reached MockLlm after Not now");
+    }
+}
+
 #[gpui::test]
 fn a_filed_voice_read_waits_and_does_not_rearm_after_not_now(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -5841,7 +5932,7 @@ fn a_filed_voice_read_waits_and_does_not_rearm_after_not_now(cx: &mut TestAppCon
 /// Sheets are bounded by live windows: closing a window drops its state on the next draw, and
 /// opening and closing windows does not accumulate entries.
 #[gpui::test]
-fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
+async fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
     let (a, cx) = open_with_note(cx);
     draw(cx, &a, (1360., 900.));
     ready_remote(&a, cx);
@@ -5851,12 +5942,14 @@ fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
 
     let mut handles = Vec::new();
     for _ in 0..2 {
-        let h = cx.update(|_window, app| {
-            app.open_window(gpui::WindowOptions::default(), |window, app| {
-                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+        let h = cx
+            .update(|_window, app| {
+                app.open_window(gpui::WindowOptions::default(), |window, app| {
+                    gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+                })
             })
-            .expect("a window")
-        });
+            .await
+            .expect("a window");
         h.update(cx, |_, _, cx| crate::delu_consent::review(cx))
             .expect("review");
         handles.push(h);
@@ -5878,12 +5971,14 @@ fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
 
     // Repeating it does not grow the Vec: one entry per live window at most.
     for _ in 0..20 {
-        let h = cx.update(|_window, app| {
-            app.open_window(gpui::WindowOptions::default(), |window, app| {
-                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+        let h = cx
+            .update(|_window, app| {
+                app.open_window(gpui::WindowOptions::default(), |window, app| {
+                    gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+                })
             })
-            .expect("a window")
-        });
+            .await
+            .expect("a window");
         h.update(cx, |_, _, cx| crate::delu_consent::review(cx))
             .expect("review");
         h.update(cx, |_, window, _| window.remove_window())
