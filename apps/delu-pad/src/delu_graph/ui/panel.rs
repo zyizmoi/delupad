@@ -17,6 +17,11 @@ use crate::design::icon;
 
 pub(crate) const PANEL_W: f32 = 340.;
 
+/// The room the panel must leave beside it for the page: the 620 measure and the left pad, handle, gap
+/// and glyph gutter the desktop anatomy spends (about 848 px). Narrower than this, the panel is the
+/// sheet, as on a phone (B2-12).
+pub(crate) const PANEL_MIN_PANE: f32 = 848.;
+
 fn serif() -> &'static str {
     "Newsreader"
 }
@@ -1006,7 +1011,11 @@ impl Workspace {
     }
 
     /// The 340 px column beside the note: header, the compass (Graph mode), groups, footer.
-    pub(crate) fn gx_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    ///
+    /// `pane_w` is the page pane (the window less the sidebar). Where the panel would leave less than
+    /// the text measure's side of the pane it is the phone's sheet instead (owner, 5 Dec 2026), so the
+    /// measure never shrinks for the panel.
+    pub(crate) fn gx_panel(&mut self, pane_w: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.gx.panel {
             return None;
         }
@@ -1029,8 +1038,10 @@ impl Workspace {
                 .border_color(c(Token::Rule))
         });
         let seg_el = self.gx_list_graph(cx);
-        // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png)
-        let sheet = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png),
+        // and so it is wherever a column would eat into the measure (B2-12)
+        let sheet = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
+            || pane_w - PANEL_W < PANEL_MIN_PANE;
         Some(
             div()
                 .id("gx-panel")
@@ -1044,7 +1055,8 @@ impl Workspace {
                         .border_color(c(Token::Rule))
                 })
                 .when(sheet, |d| {
-                    d.absolute()
+                    d.debug_selector(|| "gx-panel-sheet".into())
+                        .absolute()
                         .left_0()
                         .right_0()
                         .bottom_0()

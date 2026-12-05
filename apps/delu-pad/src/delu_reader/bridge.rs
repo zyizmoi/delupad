@@ -769,13 +769,6 @@ impl Bridge {
         self.session.settings().mode
     }
 
-    /// Changes when the reader reads by itself.
-    pub(crate) fn set_mode(&mut self, mode: delu_ai::Mode) {
-        let mut s = self.session.settings().clone();
-        s.mode = mode;
-        self.session.set_settings(s);
-    }
-
     /// A note another program deleted leaves the reader's index (its annotation log stays).
     #[cfg_attr(
         target_arch = "wasm32",
