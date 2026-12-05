@@ -368,6 +368,10 @@ static THEMES_DIR: std::sync::Mutex<std::path::PathBuf> =
     std::sync::Mutex::new(std::path::PathBuf::new());
 
 fn apply(p: Preferences) {
+    // A test thread keeps its own copy, so tests running beside it cannot change what it reads
+    // back between a `set_pref` and the frame that acts on it (test_state::fresh starts from here).
+    #[cfg(test)]
+    TEST_PREFS.with(|t| *t.borrow_mut() = Some(p.clone()));
     FEISHU.store(p.feishu, Ordering::Relaxed);
     crate::model::set_untitled(localize(crate::model::UNTITLED));
     crate::design::motion::set_gentle(p.motion == "low");

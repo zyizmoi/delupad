@@ -696,6 +696,9 @@ impl Workspace {
         };
         let env = self.reader_sense().env_state();
         self.reader_sync_client(cx);
+        if crate::delu_consent::request(crate::delu_consent::Action::AutoRead, cx) {
+            return;
+        }
         let run = self.reader.bridge.as_mut().map(|b| {
             let _ = b.sync_note(&path, &md);
             b.filed(&path, first, count, env)

@@ -22,7 +22,7 @@ fn c(t: Token) -> Hsla {
 
 /// What opened the sheet, and so what runs once it is confirmed. `None` is a review or a key save:
 /// there is no request waiting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     /// Check me.
     CheckMe,
@@ -32,6 +32,13 @@ pub(crate) enum Action {
     Relations,
     /// A voice filing's "Ask your model which note".
     VoiceRoute,
+    /// Argue back: the author's words, sent once the sheet is confirmed.
+    Reply {
+        /// The note being answered.
+        id: String,
+        /// The author's reply.
+        body: String,
+    },
 }
 
 /// The sheet's state. Session only, except the answer it writes to the preferences.
@@ -76,7 +83,7 @@ pub(crate) fn auto_allowed(cx: &App) -> bool {
 /// The pending action, for the tests.
 #[cfg(test)]
 pub(crate) fn pending(cx: &App) -> Option<Action> {
-    cx.try_global::<ConsentUi>().and_then(|u| u.pending)
+    cx.try_global::<ConsentUi>().and_then(|u| u.pending.clone())
 }
 
 /// Opens the sheet for `action`, unless this provider is already confirmed. Returns true when it
@@ -166,7 +173,7 @@ impl Workspace {
                 Some(u) => u,
                 None => return,
             };
-            (ui.pending, ui.cadence)
+            (ui.pending.clone(), ui.cadence)
         };
         let p = crate::settings::prefs().reader.provider;
         self.set_pref(
@@ -187,6 +194,12 @@ impl Workspace {
                 self.graph.update(cx, |g, cx| g.start_library_pass(cx));
             }
             Some(Action::VoiceRoute) => self.voice_route_ai(cx),
+            Some(Action::Reply { id, body }) => {
+                self.reader_reply(&id, &body, cx);
+                self.reader
+                    .reply_field
+                    .update(cx, |f, cx| f.set_text("", cx));
+            }
             None => {}
         }
     }
