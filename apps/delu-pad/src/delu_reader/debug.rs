@@ -5,6 +5,9 @@
 //!   quote and the screen rectangle of the underline, plus the viewport.
 //! * `__delu.version()` returns the build's version (the page also has `<meta name="delu-version">`
 //!   and `version.json`).
+//! * `__delu.startup()` returns the startup marks as JSON: navigation, the wasm fetch, compile and
+//!   instantiate, the library restore (file count), the fonts, the app's init, the first render and
+//!   the first frame, with each mark's page time in ms (src/startup.rs).
 //! * `__delu.checkMe()` runs Check me.
 //! * `__delu.act(id, action, body?)` with `action` one of `accept`, `dismiss`, `pin`, `undo`,
 //!   `select`, `reply` (needs `body`), `fewer` or `keep`. Returns "ok" or an error message.
@@ -17,8 +20,8 @@
 use std::cell::RefCell;
 
 use gpui::{AsyncApp, WeakEntity};
-use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::Closure;
+use wasm_bindgen::{JsCast, JsValue};
 
 use super::bridge::Action;
 use crate::app::Workspace;
@@ -99,6 +102,17 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     let version = Closure::<dyn Fn() -> String>::new(crate::buildinfo::display);
     set("version", version.as_ref().clone());
     version.forget();
+    // startup(): the page's startup marks, from platforms/web/index.html and src/startup.rs.
+    let startup = Closure::<dyn Fn() -> String>::new(|| {
+        web_sys::window()
+            .and_then(|w| js_sys::Reflect::get(&w, &"__deluStartup".into()).ok())
+            .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+            .and_then(|f| f.call0(&JsValue::UNDEFINED).ok())
+            .and_then(|v| v.as_string())
+            .unwrap_or_else(|| "{}".into())
+    });
+    set("startup", startup.as_ref().clone());
+    startup.forget();
     let check =
         Closure::<dyn Fn() -> bool>::new(|| with_ws(|w, cx| w.reader_check_me(cx)).is_some());
     set("checkMe", check.as_ref().clone());

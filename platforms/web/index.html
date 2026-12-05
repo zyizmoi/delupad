@@ -14,6 +14,40 @@
 <meta name="theme-color" content="#f9f6f1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15120f" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
+<script>
+  // Startup marks (docs/architecture/PERFORMANCE.md, apps/delu-pad/src/startup.rs): the page time
+  // of each phase from navigation to the first frame, one performance.mark per phase for DevTools,
+  // one console summary line, and __delu.startup() for a probe. A few dozen calls a page load.
+  window.__deluMarks = [];
+  window.__deluMark = (name, detail) => {
+    window.__deluMarks.push([name, performance.now(), detail || ""]);
+    try { performance.mark("delu:" + name); } catch (e) {}
+  };
+  // The main window's first render (a debug build's wasm calls this): the summary line, at the
+  // next presented frame or after 1.5 s when the tab is not being composited.
+  window.__deluFirstRender = () => {
+    if (window.__deluFirstRender.done) return;
+    window.__deluFirstRender.done = true;
+    window.__deluMark("render:first");
+    let logged = false;
+    const summary = () => {
+      if (logged) return;
+      logged = true;
+      console.info("startup marks ms: " + window.__deluMarks
+        .map(([n, t, d]) => n + " " + Math.round(t) + (d ? " (" + d + ")" : "")).join(", "));
+    };
+    requestAnimationFrame(summary);
+    setTimeout(summary, 1500);
+  };
+  window.__deluStartup = () => JSON.stringify({
+    total: Math.round(performance.now()),
+    marks: window.__deluMarks.map(([name, ms, detail]) => ({ name, ms: Math.round(ms), detail })),
+    wasm: performance.getEntriesByType("resource")
+      .filter((e) => /delu_pad_bg\.wasm/.test(e.name))
+      .map((e) => ({ name: e.name, fetchStart: Math.round(e.startTime), responseEnd: Math.round(e.responseEnd),
+                     bytes: e.encodedBodySize, status: e.responseStatus })),
+  });
+</script>
 <meta name="delu-version" content="dev">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -50,13 +84,14 @@
   } catch (e) {}
 </script>
 <link rel="modulepreload" href="./delu_pad.js">
-<link rel="preload" as="fetch" crossorigin href="./delu_pad_bg.wasm" type="application/wasm">
+<meta name="delu-wasm" content="./delu_pad_bg.wasm">
 <script>
   // What src/web.rs fetches before the first frame, started now, alongside the wasm.
   // The library is ?lib=<name>, else window.DELU_LIBRARY when the page sets one (scripts/web-demo.sh), else the demo.
   { const ok = n => typeof n === "string" && /^[\w-]+$/.test(n); const lib = new URLSearchParams(location.search).get("lib");
     preload(`libraries/${ok(lib) ? lib : ok(window.DELU_LIBRARY) ? window.DELU_LIBRARY : "delu-demo"}.qmdb`); }
-  function preload(href) { const l = document.createElement("link"); l.rel = "preload"; l.as = "fetch"; l.crossOrigin = "anonymous"; l.href = href; document.head.append(l); }
+  // No crossorigin: the wasm fetches it with the page's own credentials, so the preload is that fetch.
+  function preload(href) { const l = document.createElement("link"); l.rel = "preload"; l.as = "fetch"; l.href = href; document.head.append(l); }
 </script>
 <style>
   /* 100dvh follows the visible viewport as mobile browser bars come and go; no rubber-banding or pull-to-refresh. */
@@ -110,7 +145,50 @@
 </script>
 <script type="module">
   import init from "./delu_pad.js";
-  init().catch(e => { document.getElementById("status").textContent = "This browser could not start the demo (" + e + ")."; console.error(e); });
+  // The wasm is compiled as it downloads (compileStreaming), so the page makes one pass over it
+  // instead of a download and then a compile. build.sh puts the content hash in the meta tag's
+  // URL; this fetch is the page's only request for the wasm (a preload of the same URL was not
+  // reused by the fetch, so the page downloaded 50 MB twice).
+  const wasmMeta = document.querySelector('meta[name="delu-wasm"]');
+  const wasmUrl = wasmMeta ? new URL(wasmMeta.content, location.href) : new URL("delu_pad_bg.wasm", location.href);
+  async function compileWasm() {
+    window.__deluMark("wasm:fetch");
+    const response = await fetch(wasmUrl);
+    window.__deluMark("wasm:headers");
+    if (!response.ok) throw new Error("the wasm did not load (HTTP " + response.status + ")");
+    if (WebAssembly.compileStreaming) {
+      try {
+        return await WebAssembly.compileStreaming(response);
+      } catch (e) {
+        // Wrong Content-Type on the host, or a stream the browser will not compile: compile the bytes.
+        console.warn("streaming compile failed; compiling the downloaded bytes:", e);
+      }
+    }
+    return WebAssembly.compile(await (await fetch(wasmUrl)).arrayBuffer());
+  }
+  // First frame: gpui_web's first draw gives the canvas its real backing size, which is its CSS
+  // box at the device pixel ratio (a fresh canvas is 300x150 until then). The release build has no
+  // Rust marks, so the page watches for it. Polling stops at the first frame or after 60 s.
+  (() => {
+    let spent = 0;
+    const check = () => {
+      const c = document.querySelector("canvas");
+      if (!c || c.clientWidth < 2 || c.clientHeight < 2) return false;
+      const dpr = devicePixelRatio || 1;
+      if (Math.abs(c.width - c.clientWidth * dpr) > 2 || Math.abs(c.height - c.clientHeight * dpr) > 2) return false;
+      window.__deluMark("frame:first");
+      return true;
+    };
+    if (check()) return;
+    const id = setInterval(() => {
+      spent += 25;
+      if (check() || spent >= 60000) clearInterval(id);
+    }, 25);
+  })();
+  compileWasm()
+    .then((module) => { window.__deluMark("wasm:compiled"); return init({ module_or_path: module }); })
+    .then(() => window.__deluMark("wasm:ready"))
+    .catch(e => { document.getElementById("status").textContent = "This browser could not start the demo (" + e + ")."; console.error(e); });
 </script>
 </body>
 </html>
