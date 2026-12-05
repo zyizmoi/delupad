@@ -141,3 +141,20 @@ pub(crate) fn log_call(call: Call) {
         l.push(call);
     });
 }
+
+/// The log as JSON, for the browser's `__delu.usageLog()` debug API.
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
+pub(crate) fn log_json() -> String {
+    LOG.with(|l| {
+        let rows: Vec<_> = l
+            .borrow()
+            .iter()
+            .map(|c| serde_json::json!({
+                "at": c.at_ms, "task": c.task, "model": c.model, "ms": c.ms,
+                "input": c.usage.input, "cache_read": c.usage.cache_read, "cache_write": c.usage.cache_write,
+                "output": c.usage.output, "reasoning": c.usage.reasoning, "cost_micro_usd": c.cost_micro, "error": c.error,
+            }))
+            .collect();
+        serde_json::Value::Array(rows).to_string()
+    })
+}

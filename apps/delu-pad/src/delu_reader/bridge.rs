@@ -128,6 +128,13 @@ pub(crate) struct Bridge {
     session: ReaderSession<Llm>,
     vault: SidecarVault,
     /// An embedder is set (asking the session would load a lazy model).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the desktop reader tracks whether an embedder is set without loading it"
+        )
+    )]
     embedder_set: bool,
     /// Where each note's annotations sat at each recent text of the note, so that an undo or redo
     /// that brings an earlier text back brings the anchors back with it.
@@ -770,6 +777,13 @@ impl Bridge {
     }
 
     /// A note another program deleted leaves the reader's index (its annotation log stays).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the desktop file watcher removes notes from the reader index"
+        )
+    )]
     pub(crate) fn remove_note(&mut self, path: &str) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
         self.ws.external_remove(&vp);
@@ -777,12 +791,26 @@ impl Bridge {
     }
 
     /// Earlier-note search by meaning (`Some`) or by keywords (`None`).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the desktop sync sets the reader embedder"
+        )
+    )]
     pub(crate) fn set_embedder(&mut self, embedder: Option<Arc<dyn delu_embed::Embedder>>) {
         self.embedder_set = embedder.is_some();
         self.session.set_embedder(embedder);
     }
 
     /// True while an embedder is set. Does not load a lazy model.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the desktop sync asks whether the reader holds an embedder"
+        )
+    )]
     pub(crate) fn uses_embeddings(&self) -> bool {
         self.embedder_set
     }
@@ -833,6 +861,13 @@ pub(crate) enum Action {
 
 impl Action {
     /// Parses the debug API's action names.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "debug-api")),
+        expect(
+            dead_code,
+            reason = "debug-api: only the browser's debug API parses action names"
+        )
+    )]
     #[cfg_attr(
         not(any(test, target_family = "wasm")),
         expect(
