@@ -73,9 +73,13 @@ impl Workspace {
         if self.preview.is_some() || !self.unsaved {
             return false;
         }
+        // Its file is not text any more: a save would write UTF-8 over it (§4.3).
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
             return false;
         };
+        if self.refused.iter().any(|f| f.id == id) {
+            return false;
+        }
         // A rename or move on its way lands first, as for `flush`.
         if self.tree_writes_pending() || self.store.file_task_busy() {
             return false;

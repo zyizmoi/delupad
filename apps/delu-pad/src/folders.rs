@@ -103,6 +103,14 @@ impl Workspace {
                         let f = ed.read(cx).focus.clone();
                         window.focus(&f, cx);
                     }
+                    // A new note starts in its empty title (audit #53): the name
+                    // is what the writer types first, and the title is not a block.
+                    ed.update(cx, |e, cx| {
+                        e.core.sel = delu_doc::editor::core::Selection::caret(
+                            delu_doc::editor::core::Pos::new(delu_doc::editor::core::TITLE, 0),
+                        );
+                        cx.notify();
+                    });
                 }
             }
             Err(e) => {
@@ -731,9 +739,100 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(header)
+            .children(self.folder_refusals(&id, cx))
             .when(!grid, |d| d.child(div().h(px(8.)).flex_none()))
             .child(body)
             .into_any_element()
+    }
+
+    /// The files the library cannot read that live directly in `folder` (owner decision on
+    /// `docs/design/non-utf8-warning.md` §10.3): a folder's page says so, as the library tree
+    /// does, even when the folder holds nothing else.
+    fn folder_refusals(&self, folder: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.refused.is_empty() {
+            return None;
+        }
+        let rel = match crate::shared_store::top_of_row(folder) {
+            // a top-level folder's own page: its files are at its top level
+            Some(_) => String::new(),
+            None => self
+                .entries
+                .iter()
+                .find(|e| e.id == folder)?
+                .meta
+                .rel
+                .clone(),
+        };
+        let here: Vec<&delu_doc::not_utf8::NotUtf8File> = self
+            .refused
+            .iter()
+            .filter(|f| {
+                let rest = if rel.is_empty() {
+                    f.rel.as_str()
+                } else {
+                    match f
+                        .rel
+                        .strip_prefix(rel.as_str())
+                        .and_then(|r| r.strip_prefix('/'))
+                    {
+                        Some(r) => r,
+                        None => return false,
+                    }
+                };
+                !rest.is_empty() && !rest.contains('/')
+            })
+            .collect();
+        if here.is_empty() {
+            return None;
+        }
+        let ink3 = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
+        let mut group = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .px(px(24.))
+            .pb(px(4.))
+            .when(cfg!(test), |d| {
+                d.debug_selector(|| "folder-refusals".into())
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(crate::sidebar_model::ROW_H))
+                    .pr(px(8.))
+                    .pb(px(4.))
+                    .flex()
+                    .items_end()
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .font_weight(FontWeight(600.))
+                    .text_color(ink3)
+                    .child(delu_doc::not_utf8::NOT_UTF8_LABEL)
+                    .child(
+                        div()
+                            .ml_auto()
+                            .font_family(crate::theme::MONO_FONT)
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(here.len().to_string()),
+                    ),
+            );
+        for f in here {
+            let rid = format!("page-refused:{}:{}", f.top, f.id);
+            group = group.child(self.shell_row(
+                "refused",
+                &rid,
+                f.rel.clone().into(),
+                8.,
+                None,
+                None,
+                false,
+                false,
+                Some(f),
+                cx,
+            ));
+        }
+        Some(group.into_any_element())
     }
 
     pub(crate) fn folder_row_menu(
@@ -812,12 +911,20 @@ impl Workspace {
                                 )
                             })
                             // as a page's row menu has it (after 新建, before the rest): its page in a window of its own
-                            .child(
-                                row("fr-window", "copy", crate::settings::text("在新窗口中打开"))
-                                    .on_click(cx.listener(move |w, _, window, cx| {
-                                        w.open_in_new_window(win.clone(), window, cx)
-                                    })),
-                            )
+                            .when(crate::quick_note::NEW_WINDOWS, |m| {
+                                m.child(
+                                    row(
+                                        "fr-window",
+                                        "copy",
+                                        crate::settings::text("在新窗口中打开"),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |w, _, window, cx| {
+                                            w.open_in_new_window(win.clone(), window, cx)
+                                        },
+                                    )),
+                                )
+                            })
                             .child(
                                 row("fr-rename", "pen-line", tr("重命名", "Rename")).on_click(
                                     cx.listener(move |w, _, window, cx| {

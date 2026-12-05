@@ -18,7 +18,8 @@ mod cli {
 
     const USAGE: &str = "usage: delu-dev-proxy [--port 8830] [--allow-port N]... [--service NAME]
                        [--upstream NAME=URL]...
-  --allow-port   only pages on these localhost ports may call the proxy (default: any localhost port)
+  --allow-port   only pages on these localhost ports may call the proxy (the binary's default is any
+                 localhost port; scripts/dev-proxy passes 8791, or PAGE_PORT, unless told otherwise)
   --service      keychain service name (default delu-pad-dev; tests use a throwaway one)
   --upstream     send /NAME/... to URL instead of the real provider (tests, the fake server)";
 

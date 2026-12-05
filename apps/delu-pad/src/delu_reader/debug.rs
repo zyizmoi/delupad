@@ -151,7 +151,12 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
                 return "{}".to_string();
             };
             let scope = w.gx.scope.scope.label();
-            let set = w.gx.scope.set(&scene, w.reader.path.as_deref(), w.gx.mask);
+            let set = w.gx.scope.set(
+                &scene,
+                w.reader.path.as_deref(),
+                w.gx.mask,
+                crate::delu_graph::ui::scope::today(),
+            );
             let (number, count, titles) = match &set {
                 Some((n, s)) => {
                     let titles: Vec<String> = s

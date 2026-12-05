@@ -39,11 +39,13 @@ pub(super) const MENU_W: f32 = crate::design::menu_w::MD;
 /// Table handle: 44.5 left of the grid, centred on the column-dot row 16.5 above it.
 const TABLE_HANDLE_DX: f32 = 44.5;
 const TABLE_HANDLE_DY: f32 = 16.5 + 13.;
-/// The selection toolbar's items (design::toolbar): T▾, |, ≡▾, |, six marks and 转为公式, A▾, |, 更多; Markdown
-/// documents drop ≡▾ and A▾ (and the rule after ≡▾).
-fn toolbar_widths(md: bool) -> Vec<f32> {
+/// The selection toolbar's items (design::toolbar): T▾, |, Highlight, Note,
+/// ≡▾, |, seven marks and 转为公式, A▾, |, 更多; Markdown documents drop ≡▾
+/// and A▾ (and the rule after ≡▾). Highlight and Note come first because they
+/// are what the app is for (DESIGN.md §7); their widths carry their labels.
+fn toolbar_widths(md: bool, highlight: f32, note: f32) -> Vec<f32> {
     use crate::design::toolbar::w;
-    let mut v = vec![w::DROPDOWN, w::SEPARATOR];
+    let mut v = vec![w::DROPDOWN, w::SEPARATOR, highlight, note];
     if !md {
         v.extend([w::DROPDOWN, w::SEPARATOR])
     }
@@ -53,6 +55,14 @@ fn toolbar_widths(md: bool) -> Vec<f32> {
     }
     v.extend([w::SEPARATOR, w::BUTTON]);
     v
+}
+
+/// The x of the colour split in the bar (a Markdown page draws none): after
+/// turn-into, Highlight, Note, align, the seven marks and the split.
+const COLOR_AT: usize = 13;
+
+fn color_x(at_x: &[f32]) -> f32 {
+    at_x.get(COLOR_AT).copied().unwrap_or(0.)
 }
 /// Callout hover bar: a toolbar with the palette button; it floats 9px
 /// above the callout, centred on it.
@@ -1006,10 +1016,7 @@ impl Editor {
             ))
         };
         let mut m = Popover::new("block-menu").menu().w(px(MENU_W));
-        let mut turn = shape.turn_items();
-        if self.markdown {
-            turn.retain(|t| !matches!((t.kind)(), BlockKind::Callout { .. }));
-        }
+        let turn = menus::visible_turn_items(shape, self.markdown);
         if !turn.is_empty() {
             // A callout's grid shows what its content is, next to 高亮块 itself.
             let current = |k: &BlockKind| match &kind {
@@ -1035,21 +1042,39 @@ impl Editor {
                     it.md,
                 );
                 grid = grid.child(
-                    tool(("turn", i), it.icon, active)
-                        .tip_md(tip, keys, md)
-                        .on_mouse_down(MouseButton::Left, act(BlockAct::Turn(k))),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(
+                            tool(("turn", i), it.icon, active)
+                                .tip_md(tip, keys, md)
+                                .on_mouse_down(MouseButton::Left, act(BlockAct::Turn(k))),
+                        )
+                        .when_some(keys, |d, keys| {
+                            d.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .line_height(px(12.))
+                                    .font_family(crate::theme::MONO_FONT)
+                                    .text_color(Theme::text_caption())
+                                    .child(keys.to_string()),
+                            )
+                        }),
                 );
             }
             m = m
                 .child(grid)
                 .child(separator_h().on_mouse_move(set_sub(None)));
         }
-        // Grid: 2 rows of 24 + 12 gap + 4+4 padding, then a separator.
+        // Grid: 2 rows of 24 tile + 2 + 12 key cap, 12 gap, 4+4 padding,
+        // then a separator.
         let indent_y = PAD
             + if turn.is_empty() {
                 0.
             } else {
-                4. + 24. * 2. + 12. + 4. + SEP_H
+                4. + (24. + 2. + 12.) * 2. + 12. + 4. + SEP_H
             };
         // Text blocks get 缩进和对齐 and 颜色; the rest only indent.
         let (indent_icon, indent_label) = if shape == menus::MenuShape::Text && !self.markdown {
@@ -1704,6 +1729,22 @@ impl Editor {
 
     // ---- floating text toolbar
 
+    /// A press outside the page hides the floating bar: a click on the sidebar
+    /// or the top bar keeps the editor focused (the root prevents its default),
+    /// so it used to leave the bar up over a selection it no longer looked at.
+    pub(crate) fn dismiss_floating_toolbar(
+        &mut self,
+        pos: Point<Pixels>,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.list.viewport_bounds().contains(&pos) {
+            self.toolbar_hidden = true;
+            self.menu = None;
+            cx.notify();
+        }
+    }
+
     fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dropdown = match &self.menu {
             None => None,
@@ -1735,7 +1776,16 @@ impl Editor {
         let pane_right = self.rel(point(viewport.right() - px(8.), px(0.))).x;
         // Keep the bar inside the pane on both sides: a selection near the right
         // edge used to push it, and its dropdowns, past the window (#95).
-        let (at_x, tw) = toolbar_layout(&toolbar_widths(self.markdown));
+        let g = crate::design::geo();
+        let weight = FontWeight::MEDIUM;
+        let hl_w = 10.
+            + 24.
+            + 6.
+            + crate::delu_shell::bar_text_w(window, "Highlight", g.text, weight)
+            + 10.;
+        let note_w =
+            10. + 16. + 6. + crate::delu_shell::bar_text_w(window, "Note", g.text, weight) + 10.;
+        let (at_x, tw) = toolbar_layout(&toolbar_widths(self.markdown, hl_w, note_w));
         let x = (hp.x - px(tw / 2.))
             .max(pane_left)
             .min((pane_right - px(tw)).max(pane_left));
@@ -1829,10 +1879,64 @@ impl Editor {
         let x_turn = at_x[0];
         let x_align = at_x[2];
         // a Markdown page has no colour button (nor the ones before it): nothing to place
-        let x_color = at_x
-            .get(11)
-            .map_or(0., |&x| f32::min(x, tw - CALLOUT_PANEL_W).max(0.));
+        let x_color = if self.markdown {
+            0.
+        } else {
+            f32::min(color_x(&at_x), tw - CALLOUT_PANEL_W).max(0.)
+        };
         let sep = ButtonGroupSeparator::new;
+        // Highlight and Note first: they are what the app is for (DESIGN.md §7).
+        // The pear tile is the highlighter's, as on the phone's bar.
+        let reader_btn = |id: &'static str, label: &'static str, w: f32, highlight: bool| {
+            let tile = if highlight {
+                div()
+                    .flex_none()
+                    .size(px(24.))
+                    .rounded(px(7.))
+                    .bg(crate::delu_theme::color(crate::delu_theme::Token::Hl))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(crate::design::icon(
+                        "marker",
+                        16.,
+                        crate::delu_theme::color(crate::delu_theme::Token::HlInk),
+                    ))
+                    .into_any_element()
+            } else {
+                crate::design::icon("note-bubble", 16., crate::design::color::foreground())
+                    .into_any_element()
+            };
+            div()
+                .id(id)
+                .when(cfg!(test), |d| d.debug_selector(move || id.into()))
+                .flex_none()
+                .h(px(32.))
+                .w(px(w))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(g.button_r))
+                .cursor_default()
+                .text_size(px(g.text))
+                .text_color(crate::design::color::foreground())
+                .hover(|s| s.bg(crate::design::color::muted()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |e, _, window, cx| {
+                        cx.stop_propagation();
+                        e.menu = None;
+                        if highlight {
+                            window.dispatch_action(Box::new(crate::delu_reader::Highlight), cx);
+                        } else {
+                            window.dispatch_action(Box::new(crate::delu_reader::MarginNote), cx);
+                        }
+                    }),
+                )
+                .child(tile)
+                .child(label)
+        };
         let bar = Toolbar::new("toolbar")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -1841,6 +1945,10 @@ impl Editor {
                     .on_mouse_down(MouseButton::Left, open(Menu::TurnInto)),
             )
             .child(sep())
+            .when(self.markdown, |d| {
+                d.child(reader_btn("tb-highlight", "Highlight", hl_w, true))
+                    .child(reader_btn("tb-note", "Note", note_w, false))
+            })
             .when(!self.markdown, |d| {
                 d.child(
                     trigger("tb-align", align_icon, Menu::Align)
@@ -2753,5 +2861,24 @@ impl Editor {
             Anchor::TopLeft,
             el,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{COLOR_AT, color_x, toolbar_widths};
+
+    /// The bar's slots: Highlight and Note sit right after turn-into, and the
+    /// colour split still starts at `COLOR_AT` (Markdown draws no colour split).
+    #[test]
+    fn the_bar_has_a_colour_slot_after_the_reader_buttons() {
+        let md = toolbar_widths(true, 100., 60.);
+        let rich = toolbar_widths(false, 100., 60.);
+        assert_eq!(md.len(), 13);
+        assert_eq!(rich.len(), 16);
+        assert_eq!((rich[2], rich[3]), (100., 60.));
+        let (at, _) = crate::design::toolbar::toolbar_layout(&rich);
+        assert_eq!(color_x(&at), at[COLOR_AT]);
+        assert_eq!(rich[COLOR_AT], crate::design::toolbar::w::SPLIT);
     }
 }

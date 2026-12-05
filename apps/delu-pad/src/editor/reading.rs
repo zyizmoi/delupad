@@ -24,7 +24,8 @@ impl Editor {
     }
 
     /// A change asked for while the page is read-only: 阅读模式 offers 编辑 (as the "E" key does); a
-    /// 版本历史 snapshot has no editing to switch to, only 返回当前.
+    /// 版本历史 snapshot has no editing to switch to, only 返回当前; a file the library cannot
+    /// read has no editing to offer at all (`docs/design/non-utf8-warning.md` §4.3).
     pub(super) fn read_only_toast(&mut self, cx: &mut Context<Self>) {
         let t = if self.preview {
             crate::design::Toast::new(
@@ -34,6 +35,15 @@ impl Editor {
             .description(crate::settings::tr(
                 "返回当前版本后可以编辑",
                 "Return to the current version to edit",
+            ))
+        } else if self.locked {
+            crate::design::Toast::new(
+                ToastKind::Info,
+                delu_doc::not_utf8::NOT_UTF8_LABEL,
+            )
+            .description(crate::settings::tr(
+                "这个文件不是 UTF-8 文本，Delu Pad 没有打开也没有改动它。在别的编辑器里转成 UTF-8 后，它会出现在文档库里。",
+                "This file is not UTF-8 text, so Delu Pad did not open or change it. Convert it to UTF-8 in another editor and it will appear in the library.",
             ))
         } else {
             let me = cx.entity().downgrade();
@@ -46,6 +56,19 @@ impl Editor {
             })
         };
         self.toast_with(t, cx);
+    }
+
+    /// The file cannot be read as text (§4.3): read-only for that reason, and `set_mode` cannot
+    /// take it back while it holds. Off again once the file is UTF-8.
+    pub fn set_locked(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.locked == on {
+            return;
+        }
+        self.locked = on;
+        if on {
+            self.set_read_only(true, cx);
+        }
+        cx.notify();
     }
 
     pub fn set_read_only(&mut self, on: bool, cx: &mut Context<Self>) {

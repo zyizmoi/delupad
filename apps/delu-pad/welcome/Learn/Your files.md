@@ -13,4 +13,4 @@ There is no account and no server. Sync the folder with whatever you already use
 Copy the folder and you have everything. Any other tool can read it. See [[Markdown basics]] for what the files look like.
 
 > [!NOTE]
-> On the web, notes are saved in your browser. Clearing site data erases them, so keep real work in a folder.
+> On the web, notes are saved in your browser. Browser storage is not encrypted; anything on the same site can read it. Clearing site data erases them, so keep real work in a folder.

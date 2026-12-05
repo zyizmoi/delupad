@@ -368,6 +368,7 @@ impl Workspace {
         let scope_rec = self.gx.scope.bounds.clone();
         let scope = div()
             .id("gx-scope")
+            .when(cfg!(test), |d| d.debug_selector(|| "gx-scope".into()))
             .relative()
             .cursor_pointer()
             .when(scope_open, |d| d.bg(c(Token::Paper3)))
@@ -452,7 +453,9 @@ impl Workspace {
             .title_bar()
             .children((!self.gx_touch()).then(|| self.nav_arrows(false, cx)))
             .child(crumb)
-            .child(scope)
+            // The phone puts the scope in its filter sheet (design/ideas/phone-graph-filters.png);
+            // the tablet and the desktop keep it here, as the tablet frame does.
+            .when(!self.gx_touch_phone(), |d| d.child(scope))
             .child(find)
             .child(layout)
             .child(div().flex_1())
@@ -572,14 +575,250 @@ impl Workspace {
         crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
     }
 
-    /// The phone's filters sheet: the relation chips (each carries its line, so it is also the legend),
-    /// the "Only tensions" preset, what is hidden, and Done.
-    fn gx_filter_sheet(&self, ready: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// One Scope row of the phone's filter sheet: a radio dot, the label, its
+    /// count. `disabled` is "Near this note" with no note open.
+    #[allow(clippy::too_many_arguments)]
+    fn gx_scope_row(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        probe: &'static str,
+        label: String,
+        count: usize,
+        on: bool,
+        disabled: bool,
+        scope: super::scope::Scope,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .when(cfg!(test) && !probe.is_empty(), |d| {
+                d.debug_selector(move || probe.into())
+            })
+            .h(px(48.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .when(disabled, |d| d.opacity(0.5))
+            .when(!disabled, |d| {
+                d.cursor_pointer().on_click(cx.listener(move |w, _, _, cx| {
+                    w.gx.scope.scope = scope.clone();
+                    w.gx.sheet_scope = None;
+                    cx.notify();
+                }))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(10.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if on {
+                        c(Token::HlEdge)
+                    } else {
+                        c(Token::Rule2)
+                    })
+                    .when(on, |d| d.bg(c(Token::Hl))),
+            )
+            .child(div().flex_1().text_size(px(14.)).child(label))
+            .child(
+                div()
+                    .font_family(mono())
+                    .text_size(px(12.))
+                    .text_color(c(Token::Ink3))
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    }
+
+    /// "A folder" / "A tag": opens its list in the sheet; a second press folds it.
+    fn gx_scope_toggle(
+        &self,
+        id: &'static str,
+        probe: &'static str,
+        label: &'static str,
+        count: usize,
+        open: bool,
+        tags: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .when(cfg!(test) && !probe.is_empty(), |d| {
+                d.debug_selector(move || probe.into())
+            })
+            .h(px(48.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .cursor_pointer()
+            .on_click(cx.listener(move |w, _, _, cx| {
+                w.gx.sheet_scope = if open { None } else { Some(tags) };
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(10.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if open {
+                        c(Token::Ink3)
+                    } else {
+                        c(Token::Rule2)
+                    }),
+            )
+            .child(div().flex_1().text_size(px(14.)).child(label))
+            .child(icon(
+                if open { "dl-chev-u" } else { "dl-chev-d" },
+                16.,
+                c(Token::Ink3),
+            ))
+            .child(
+                div()
+                    .font_family(mono())
+                    .text_size(px(12.))
+                    .text_color(c(Token::Ink3))
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    }
+
+    /// The sheet's Scope section: everything, one folder, one tag, the last 30 days,
+    /// each with its count (design/ideas/phone-graph-filters.png).
+    fn gx_scope_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
+        use super::scope::Scope;
+        let scene = self.gx.scene.clone();
+        let now = self.gx.scope.scope.clone();
+        let all = scene.as_deref().map_or(0, |s| s.by_path.len());
+        let today = super::scope::today();
+        let edited = Scope::EditedWithin { days: 30 };
+        let last30 = scene.as_deref().map_or(0, |s| {
+            let since = today.saturating_sub(30);
+            s.nodes
+                .iter()
+                .filter(|n| n.edited.is_some_and(|d| d >= since))
+                .count()
+        });
+        let mut folders: std::collections::BTreeMap<&str, usize> =
+            std::collections::BTreeMap::new();
+        for t in scene
+            .iter()
+            .flat_map(|s| s.by_path.keys().filter_map(|p| p.split_once('/')))
+        {
+            *folders.entry(t.0).or_default() += 1;
+        }
+        let tags: Vec<(&str, usize)> = scene.as_deref().map_or_else(Vec::new, |s| {
+            s.tag_notes
+                .iter()
+                .map(|(t, n)| (t.as_str(), n.len()))
+                .collect()
+        });
+        let mut list = div().flex().flex_col().child(
+            div()
+                .pb(px(2.))
+                .text_size(px(11.))
+                .font_family(mono())
+                .text_color(c(Token::Ink3))
+                .child("Scope"),
+        );
+        list = list
+            .child(self.gx_scope_row(
+                "gx-scope-all-sheet",
+                "sheet-scope-all",
+                "All notes".to_owned(),
+                all,
+                now == Scope::All,
+                false,
+                Scope::All,
+                cx,
+            ))
+            .child(self.gx_scope_toggle(
+                "gx-scope-folder-sheet",
+                "sheet-scope-folder",
+                "A folder",
+                folders.len(),
+                self.gx.sheet_scope == Some(false),
+                false,
+                cx,
+            ));
+        if self.gx.sheet_scope == Some(false) {
+            let mut rows = div()
+                .id("gx-scope-folder-list")
+                .flex()
+                .flex_col()
+                .max_h(px(240.))
+                .overflow_y_scroll();
+            for (i, (f, n)) in folders.iter().enumerate() {
+                rows = rows.child(self.gx_scope_row(
+                    ("gx-scope-sheet-f", i),
+                    "sheet-scope-folder-row",
+                    (*f).to_owned(),
+                    *n,
+                    now == Scope::Folder((*f).to_owned()),
+                    false,
+                    Scope::Folder((*f).to_owned()),
+                    cx,
+                ));
+            }
+            list = list.child(rows);
+        }
+        list = list.child(self.gx_scope_toggle(
+            "gx-scope-tag-sheet",
+            "sheet-scope-tag",
+            "A tag",
+            tags.len(),
+            self.gx.sheet_scope == Some(true),
+            true,
+            cx,
+        ));
+        if self.gx.sheet_scope == Some(true) {
+            let mut rows = div()
+                .id("gx-scope-tag-list")
+                .flex()
+                .flex_col()
+                .max_h(px(240.))
+                .overflow_y_scroll();
+            for (i, (t, n)) in tags.iter().enumerate() {
+                rows = rows.child(self.gx_scope_row(
+                    ("gx-scope-sheet-t", i),
+                    "sheet-scope-tag-row",
+                    format!("#{t}"),
+                    *n,
+                    now == Scope::Tag((*t).to_owned()),
+                    false,
+                    Scope::Tag((*t).to_owned()),
+                    cx,
+                ));
+            }
+            list = list.child(rows);
+        }
+        list = list.child(self.gx_scope_row(
+            "gx-scope-edited-sheet",
+            "sheet-scope-edited",
+            "Edited in the last 30 days".to_owned(),
+            last30,
+            now == edited,
+            false,
+            edited,
+            cx,
+        ));
+        list.into_any_element()
+    }
+
+    /// The phone's filters sheet: the scope, the relation chips (each carries its
+    /// line, so it is also the legend), the "Only tensions" preset, what is
+    /// hidden, and Done.
+    pub(crate) fn gx_filter_sheet(&self, ready: bool, cx: &mut Context<Self>) -> AnyElement {
         let hidden = Filter::ALL
             .iter()
             .filter(|f| self.gx.mask & f.bit() == 0)
             .count();
         let only = self.gx.only_tensions();
+        let scope_line = if self.gx.scope.scope == super::scope::Scope::All {
+            None
+        } else {
+            self.gx_scope_line()
+        };
         let summary = match hidden {
             0 => "Nothing hidden".to_owned(),
             1 => "1 type hidden".to_owned(),
@@ -587,6 +826,9 @@ impl Workspace {
         };
         div()
             .id("gx-filters-sheet")
+            .when(cfg!(test), |d| {
+                d.debug_selector(|| "gx-filters-sheet".into())
+            })
             .absolute()
             .left_0()
             .right_0()
@@ -620,6 +862,7 @@ impl Workspace {
                         },
                     ))),
             )
+            .child(self.gx_scope_sheet(cx))
             .child(
                 div()
                     .text_size(px(11.))
@@ -686,6 +929,15 @@ impl Workspace {
                             .text_color(c(Token::Ink2))
                             .child(summary),
                     )
+                    .when_some(scope_line, |d, line| {
+                        d.child(
+                            div()
+                                .font_family(mono())
+                                .text_size(px(11.5))
+                                .text_color(c(Token::Ink2))
+                                .child(line),
+                        )
+                    })
                     .child(div().flex_1())
                     .child(btn_primary("gx-filters-done", "Done").on_click(cx.listener(
                         |w, _, _, cx| {
@@ -729,10 +981,12 @@ impl Workspace {
             self.gx.drawn = None;
         }
         let animate = self.gx.revealing.get() || draw.is_some();
-        let scope = self
-            .gx
-            .scope
-            .set(&scene, self.reader.path.as_deref(), self.gx.mask);
+        let scope = self.gx.scope.set(
+            &scene,
+            self.reader.path.as_deref(),
+            self.gx.mask,
+            super::scope::today(),
+        );
         Some(Input {
             scene,
             selected,
@@ -1541,6 +1795,11 @@ impl Workspace {
     ) -> Stateful<Div> {
         let st = self.graph.read(cx).status();
         let mut left: Vec<String> = Vec::new();
+        // The hold is the one thing the strip says while it lasts: the reader is waiting for the
+        // consent sheet, not counting relations.
+        if self.reader.consent_held {
+            left.push("Delu \u{b7} held until you choose".to_owned());
+        }
         let frame = self.gx.frame.borrow();
         let hidden = Filter::ALL
             .iter()
@@ -1553,11 +1812,13 @@ impl Workspace {
             crate::delu_graph::model::Phase::Building { done, total } => Some((done, total)),
             _ => None,
         };
-        left.push(format!(
-            "{} note{}",
-            crate::delu_graph::ui::fmt_n(st.notes),
-            if st.notes == 1 { "" } else { "s" }
-        ));
+        if !self.reader.consent_held {
+            left.push(format!(
+                "{} note{}",
+                crate::delu_graph::ui::fmt_n(st.notes),
+                if st.notes == 1 { "" } else { "s" }
+            ));
+        }
         // when loose notes outnumber the connected ones the strip counts both sides
         if loose > connected && connected > 0 {
             left.push(format!(

@@ -387,13 +387,15 @@ impl Workspace {
                     })),
                 )
             })
-            .child(
-                item("rm-window", "copy", crate::settings::text("在新窗口中打开"))
-                    .on_hover(set_sub(false))
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.open_in_new_window(new_window.clone(), window, cx)
-                    })),
-            )
+            .when(crate::quick_note::NEW_WINDOWS, |d| {
+                d.child(
+                    item("rm-window", "copy", crate::settings::text("在新窗口中打开"))
+                        .on_hover(set_sub(false))
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.open_in_new_window(new_window.clone(), window, cx)
+                        })),
+                )
+            })
             .child(
                 item("rm-copy", "copy", crate::settings::text("创建副本"))
                     .on_hover(set_sub(false))

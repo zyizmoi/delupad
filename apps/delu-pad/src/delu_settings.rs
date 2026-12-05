@@ -368,6 +368,158 @@ impl Provider {
     fn secret_key(self) -> String {
         format!("reader.{}", self.name().to_lowercase().replace(' ', "-"))
     }
+
+    /// A provider whose text leaves this device: it takes a key or a sign-in. The mock, local
+    /// servers and the dev-proxy entries send nothing of their own (or are dev-only).
+    #[must_use]
+    pub fn is_remote(self) -> bool {
+        matches!(self.caps().auth, Auth::ApiKey | Auth::SignIn) || self.is_dev_proxy()
+    }
+
+    /// The host the provider's calls go to. Empty for a provider that keeps the text here.
+    #[must_use]
+    pub fn host(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "api.anthropic.com",
+            Provider::OpenAi | Provider::ChatGpt => "api.openai.com",
+            Provider::Google => "generativelanguage.googleapis.com",
+            Provider::OpenRouter => "openrouter.ai",
+            Provider::OpenCodeGo => "opencode.ai",
+            Provider::VercelGateway => "ai-gateway.vercel.sh",
+            Provider::Mock | Provider::Ollama | Provider::LmStudio | Provider::LocalFake => "",
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyAnthropic => Provider::Anthropic.host(),
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenAi => Provider::OpenAi.host(),
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenRouter => Provider::OpenRouter.host(),
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyVercelGateway => Provider::VercelGateway.host(),
+            #[cfg(feature = "dev-proxy")]
+            Provider::ProxyOpenCodeGo => Provider::OpenCodeGo.host(),
+        }
+    }
+
+    /// The name in the consent sheet and the facts (ChatGPT is OpenAI's, and says so).
+    #[must_use]
+    pub fn disclosure_name(self) -> &'static str {
+        match self {
+            Provider::ChatGpt => "OpenAI (ChatGPT)",
+            #[cfg(feature = "dev-proxy")]
+            p if p.is_dev_proxy() => p.proxy_for().unwrap_or(p).disclosure_name(),
+            _ => self.name(),
+        }
+    }
+
+    /// The second hop an aggregator adds, resolved from the model id's vendor prefix. The fallback
+    /// names the user's own choice rather than inventing a company.
+    #[must_use]
+    pub fn upstream(self, model: &str) -> Option<String> {
+        #[cfg(feature = "dev-proxy")]
+        if let Some(real) = self.proxy_for() {
+            return real.upstream(model);
+        }
+        if !matches!(
+            self,
+            Provider::OpenRouter | Provider::VercelGateway | Provider::OpenCodeGo
+        ) {
+            return None;
+        }
+        if self == Provider::VercelGateway {
+            let vendor = vendor_name(model).map_or_else(
+                || "the maker of the model you pick".to_owned(),
+                |v| v.to_owned(),
+            );
+            return Some(format!("The gateway passes the request to {vendor}."));
+        }
+        if self == Provider::OpenCodeGo {
+            return Some("OpenCode Go passes the request to its model provider.".to_owned());
+        }
+        let vendor = vendor_name(model).map_or_else(
+            || "the maker of the model you pick".to_owned(),
+            |v| v.to_owned(),
+        );
+        Some(format!("OpenRouter passes the request to {vendor}."))
+    }
+
+    /// The path line under the lead: the two hops the text takes, lower case as written.
+    #[must_use]
+    pub fn delivery_path(self, model: &str) -> String {
+        let host = self.host();
+        match self.upstream(model) {
+            Some(line) => {
+                let vendor = line
+                    .trim_end_matches('.')
+                    .rsplit_once(" to ")
+                    .map_or("the maker of the model you pick", |(_, v)| v);
+                format!("your draft \u{2192} {host} \u{2192} {vendor} \u{2192} notes in the margin")
+            }
+            None => format!("your draft \u{2192} {host} \u{2192} notes in the margin"),
+        }
+    }
+
+    /// Where this platform keeps a key, as the sheet and Settings say it.
+    #[must_use]
+    pub fn key_location() -> &'static str {
+        if cfg!(target_family = "wasm") {
+            "this tab's memory"
+        } else if cfg!(target_os = "macos") {
+            "the macOS Keychain"
+        } else if cfg!(target_os = "ios") {
+            "the iPhone Keychain"
+        } else if cfg!(target_os = "android") {
+            "the Android Keystore"
+        } else if cfg!(target_os = "windows") {
+            "Windows Credential Manager"
+        } else {
+            "your system keychain"
+        }
+    }
+
+    /// The "Your key" fact: where the key lives and the only host it goes to.
+    #[must_use]
+    pub fn key_line(self) -> String {
+        #[cfg(feature = "dev-proxy")]
+        if self.is_dev_proxy() {
+            return format!(
+                "Added by the development proxy from the developer's keychain. It goes only to {}.",
+                self.host()
+            );
+        }
+        let where_ = Self::key_location();
+        if self == Provider::ChatGpt {
+            return format!(
+                "Signing in keeps the account token in {where_}. The access token goes only to {}.",
+                self.host()
+            );
+        }
+        if cfg!(target_family = "wasm") {
+            format!(
+                "Kept in this tab's memory, never in your notes. It goes only to {}.",
+                self.host()
+            )
+        } else {
+            format!("Lives in {where_}. It goes only to {}.", self.host())
+        }
+    }
+}
+
+/// A model id's vendor prefix as a company name, when it carries one (`anthropic/…`). No table of
+/// every model: an unknown or absent prefix is left to the caller's own sentence.
+fn vendor_name(model: &str) -> Option<&'static str> {
+    let vendor = model.split('/').next()?;
+    Some(match vendor {
+        "anthropic" => "Anthropic",
+        "openai" => "OpenAI",
+        "google" => "Google",
+        "meta-llama" | "meta" => "Meta",
+        "deepseek" => "DeepSeek",
+        "mistralai" | "mistral" => "Mistral",
+        "qwen" => "Qwen",
+        "x-ai" => "xAI",
+        "cohere" => "Cohere",
+        _ => return None,
+    })
 }
 
 /// When Delu looks up.
@@ -426,8 +578,11 @@ pub struct ReaderPrefs {
     pub max_notes: u8,
     /// Which of [`KINDS`] are on.
     pub kinds: [bool; 5],
-    /// The user accepted the OpenCode Go terms warning.
+    /// True while the user accepted the OpenCode Go terms warning.
     pub opencode_terms: bool,
+    /// The remote providers whose consent sheet this device has confirmed. One choice per provider,
+    /// stored with the other local preferences; removing a key forgets it.
+    pub confirmed: Vec<Provider>,
     /// The most the reader may spend in a day, in cents. Automatic runs stop at it; Check me never does.
     pub daily_cap_cents: u32,
     /// Development options (the local fake provider). Set by hand in the settings file; the web
@@ -449,6 +604,7 @@ impl Default for ReaderPrefs {
             max_notes: 3,
             kinds: [true; 5],
             opencode_terms: false,
+            confirmed: Vec::new(),
             daily_cap_cents: 100,
             dev: false,
             spent_day: 0,
@@ -514,12 +670,76 @@ impl ReaderPrefs {
             .saturating_add_signed(delta)
             .clamp(1, MAX_NOTES);
     }
+
+    /// Whether this device has confirmed where this provider's text goes.
+    #[must_use]
+    pub fn is_confirmed(&self, p: Provider) -> bool {
+        self.confirmed.contains(&p)
+    }
+
+    /// Records the sheet's answer for `p`.
+    pub fn confirm(&mut self, p: Provider) {
+        if !self.is_confirmed(p) {
+            self.confirmed.push(p);
+        }
+    }
+
+    /// The key was removed, or the user asked to answer again: this provider's sheet returns.
+    pub fn forget(&mut self, p: Provider) {
+        self.confirmed.retain(|q| *q != p);
+    }
+}
+
+/// The hold: a remote provider is ready to send (it has a key or a sign-in) and this device has not
+/// confirmed where its text goes. Nothing leaves the device until it is.
+#[must_use]
+pub(crate) fn consent_held(
+    prefs: &ReaderPrefs,
+    choice: Option<&crate::delu_reader::provider::Choice>,
+) -> bool {
+    let p = prefs.provider;
+    p.is_remote()
+        && !prefs.is_confirmed(p)
+        && choice.is_some_and(|c| c.key.is_some() || c.chatgpt || p.is_dev_proxy())
+}
+
+/// [`consent_held`] from what Settings can see (the key store and the sign-in).
+#[must_use]
+pub(crate) fn settings_consent_held(
+    prefs: &ReaderPrefs,
+    secrets: &Secrets,
+    signed_in: bool,
+) -> bool {
+    let p = prefs.provider;
+    p.is_remote()
+        && !prefs.is_confirmed(p)
+        && (has_key(secrets, p)
+            || dev::present(p)
+            || (signed_in && p.caps().auth == Auth::SignIn)
+            || p.is_dev_proxy())
+}
+
+/// Whether `p` has what it needs to send: a saved key, a dev-keychain key in a debug build, or a
+/// ChatGPT sign-in. Settings asks this on key saves and provider picks (the sheet's trigger).
+pub(crate) fn provider_ready(cx: &mut App, p: Provider) -> bool {
+    let secrets = secrets(cx);
+    has_key(&secrets, p)
+        || dev::present(p)
+        || (p.caps().auth == Auth::SignIn && signin_account(&secrets).is_some())
+        || p.is_dev_proxy()
 }
 
 /// True when the development options (the local fake provider) are on: `?debug` in the page address
 /// on the web, the `dev` setting on desktop. Never an environment variable.
 #[must_use]
 pub fn dev_options(prefs: &ReaderPrefs) -> bool {
+    // A release build has none of this code or its text (audit F14): `?debug` is ignored there, and
+    // so is a hand-edited `dev` preference.
+    let compiled = cfg!(any(feature = "dev-seed", feature = "dev-proxy"))
+        || cfg!(all(feature = "dev-keys", debug_assertions));
+    if !compiled {
+        return false;
+    }
     #[cfg(target_family = "wasm")]
     {
         let _ = prefs;
@@ -558,6 +778,19 @@ pub(crate) fn preselect_dev_proxy(reader: &mut ReaderPrefs) {
     }
 }
 
+/// A throwaway secret store for a render test: never the app's real keychain entry.
+#[cfg(test)]
+pub(crate) fn use_test_secrets(cx: &mut App) {
+    cx.set_global(SharedSecrets(Secrets::Memory(MemorySecretStore::new())));
+}
+
+/// A key in that store, for the tests that need a provider ready to send.
+#[cfg(test)]
+pub(crate) fn save_test_key(cx: &mut App, p: Provider, key: &str) {
+    let store = secrets(cx);
+    put_key(&store, p, key);
+}
+
 /// The service name tests use: never the app's real keychain entry.
 #[cfg(test)]
 pub(crate) fn test_secret_service() -> &'static str {
@@ -591,11 +824,6 @@ impl Secrets {
             }
         }
         Secrets::Memory(MemorySecretStore::new())
-    }
-
-    /// True when keys outlive the session.
-    pub(crate) fn persistent(&self) -> bool {
-        !matches!(self, Secrets::Memory(_))
     }
 }
 
@@ -775,7 +1003,7 @@ pub fn mask(key: &str) -> String {
 /// What the last "Test" said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Test {
-    /// The mock accepted the key.
+    /// The mock's check ran: it proves nothing about the key, and says so.
     Mock,
     /// There is no key to test.
     NoKey,
@@ -801,8 +1029,8 @@ pub(crate) struct ReaderUi {
     field: Entity<TextField>,
     editing: bool,
     test: Option<Test>,
-    /// Providers whose mock check passed this session (shown "Connected").
-    tested: Vec<Provider>,
+    /// The key's Remove confirmation is open.
+    removing: bool,
     /// The signed-in ChatGPT account (desktop), read from the secret store.
     account: Option<String>,
     /// A sign-in is waiting for the browser.
@@ -933,18 +1161,21 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         f.placeholder_color = ink(Token::Ink4);
         f
     });
-    let sub = cx.subscribe(&field, |_, f, ev: &TextFieldEvent, cx| match ev {
+    let sub = cx.subscribe(&field, |w, f, ev: &TextFieldEvent, cx| match ev {
         TextFieldEvent::Submit => {
             let text = f.read(cx).text.trim().to_owned();
             let p = crate::settings::prefs().reader.provider;
             let secrets = cx.global::<ReaderUi>().secrets.clone();
             if !text.is_empty() {
                 put_key(&secrets, p, &text);
+                crate::delu_consent::key_saved(cx);
+                w.reader_apply_prefs(cx);
             }
             f.update(cx, |f, cx| f.set_text("", cx));
             let ui = cx.global_mut::<ReaderUi>();
             ui.editing = false;
             ui.test = None;
+            ui.removing = false;
             cx.notify();
         }
         TextFieldEvent::Cancel => {
@@ -959,7 +1190,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         field,
         editing: false,
         test: None,
-        tested: vec![],
+        removing: false,
         account,
         waiting: false,
         signin_error: None,
@@ -1016,7 +1247,10 @@ impl Workspace {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.waiting = false;
                 match result {
-                    Ok(who) => ui.account = Some(who),
+                    Ok(who) => {
+                        ui.account = Some(who);
+                        crate::delu_consent::key_saved(cx);
+                    }
                     Err(e) => ui.signin_error = Some(format!("Sign-in did not finish: {e}")),
                 }
                 w.reader_apply_prefs(cx);
@@ -1598,6 +1832,7 @@ impl Workspace {
             let field = {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.editing = true;
+                ui.removing = false;
                 ui.field.clone()
             };
             window.focus(&field.focus_handle(cx), cx);
@@ -1609,7 +1844,7 @@ impl Workspace {
     pub(crate) fn reader_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let (secrets, editing, test, model_open, field, tested, signed_in) = {
+        let (secrets, editing, test, model_open, field, removing, signed_in) = {
             let ui = cx.global::<ReaderUi>();
             (
                 ui.secrets.clone(),
@@ -1617,7 +1852,7 @@ impl Workspace {
                 ui.test,
                 ui.model_open,
                 ui.field.clone(),
-                ui.tested.clone(),
+                ui.removing,
                 ui.account.is_some(),
             )
         };
@@ -1652,28 +1887,20 @@ impl Workspace {
         }
         let rows: Vec<AnyElement> = order
             .into_iter()
-            .map(|q| self.provider_row(q, &prefs, &secrets, &tested, signed_in, cx))
+            .map(|q| self.provider_row(q, &prefs, &secrets, signed_in, cx))
             .collect();
-        let privacy = div()
-            .mt(px(18.))
-            .pt(px(14.))
-            .border_t_1()
-            .border_color(ink(Token::Rule))
-            .flex()
-            .gap(px(10.))
-            .text_size(px(if td() { 13. } else { 12.5 }))
-            .line_height(px(if td() { 19. } else { 18. }))
-            .text_color(ink(Token::Ink2))
-            .child(div().flex_none().mt(px(1.)).child(glyph("lock", 16., ink(Token::Ink3))))
-            .child(div().flex_1().min_w_0().child(if cx.has_global::<SharedSecrets>() && cx.global::<SharedSecrets>().0.persistent() {
-                "Your key lives in the system keychain, never in your notes folder. Drafts go straight to the provider you pick; Mock and local models send nothing anywhere."
-            } else {
-                "Your key is held in memory for this session only and is never written to your notes folder. Drafts go straight to the provider you pick; Mock and local models send nothing anywhere."
-            }));
-        let key = self.key_field(p, &prefs, &secrets, editing, test, &field, window, cx);
+        let held = settings_consent_held(&prefs, &secrets, signed_in);
+        let privacy = self.privacy_block(&prefs, &secrets, held, cx);
+        let key = self.key_field(
+            p, &prefs, &secrets, editing, test, removing, &field, window, cx,
+        );
         let model = self.model_field(&prefs, model_open, cx);
-        let when = self.when_it_reads(&prefs, cx);
-        let looks = self.what_it_looks_for(&prefs, cx);
+        let keyed = has_key(&secrets, p)
+            || dev::present(p)
+            || p.is_dev_proxy()
+            || (p.caps().auth == Auth::SignIn && signed_in);
+        let when = self.when_it_reads(&prefs, held, keyed, cx);
+        let looks = self.what_it_looks_for(&prefs, held, keyed, cx);
         let page = div()
             .id("reader-page")
             .size_full()
@@ -1701,7 +1928,7 @@ impl Workspace {
                 .child(gap(div()).child(label("Provider").mb(px(9.))).child(grid))
                 .child(gap(div()).child(key))
                 .child(gap(div()).child(model))
-                .child(privacy.mt(px(22.)))
+                .child(div().mt(px(22.)).child(privacy))
                 .child(gap(div()).child(when))
                 .child(gap(div()).child(looks))
                 .into_any_element();
@@ -1744,18 +1971,149 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// "What leaves this device": four short rows, no card (design §4.4). The host is named, and a
+    /// held provider says so before anything is sent.
+    fn privacy_block(
+        &self,
+        prefs: &ReaderPrefs,
+        secrets: &Secrets,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = prefs.provider;
+        let keyed = has_key(secrets, p)
+            || dev::present(p)
+            || p.is_dev_proxy()
+            || (p == Provider::ChatGpt
+                && cx
+                    .try_global::<ReaderUi>()
+                    .is_some_and(|ui| ui.account.is_some()));
+        let host = p.host();
+        let first: AnyElement = if p.is_remote() {
+            if held {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child("Nothing yet. Delu is held until you confirm where your draft goes.")
+                    .child(
+                        div()
+                            .id("privacy-review")
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight(650.))
+                            .text_color(ink(Token::Ink))
+                            .cursor_pointer()
+                            .child("Review")
+                            .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
+                    )
+                    .into_any_element()
+            } else if keyed {
+                div()
+                    .child("Delu sends the paragraphs it reads, and up to five short passages (800 characters each) from earlier notes when it looks for contradictions.")
+                    .into_any_element()
+            } else {
+                div()
+                    .child("Nothing. Add a key to use a model.")
+                    .into_any_element()
+            }
+        } else if p == Provider::Mock {
+            div()
+                .child("Nothing. The mock reader makes no network call.")
+                .into_any_element()
+        } else {
+            div()
+                .child(format!(
+                    "Nothing. This model runs on this machine ({}).",
+                    p.address()
+                ))
+                .into_any_element()
+        };
+        let goes: Option<String> = if p.is_remote() && !host.is_empty() {
+            Some(format!("It goes to {} ({}).", p.disclosure_name(), host))
+        } else if p.is_local() {
+            Some(format!("It goes to {} on this machine.", p.address()))
+        } else {
+            None
+        };
+        let key_line = p.is_remote().then(|| p.key_line());
+        let mut block = div()
+            .mt(px(18.))
+            .pt(px(14.))
+            .border_t_1()
+            .border_color(ink(Token::Rule))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .text_size(px(if td() { 13. } else { 12.5 }))
+            .line_height(px(if td() { 19. } else { 18. }))
+            .text_color(ink(Token::Ink2))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(16.8))
+                    .font_weight(FontWeight(650.))
+                    .text_color(ink(Token::Ink3))
+                    .child("What leaves this device"),
+            )
+            .child(first)
+            .children(goes)
+            .children(key_line)
+            .child("Delu never sends margin notes, highlights, the search index or the graph.")
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .id("privacy-guide")
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight(650.))
+                            .text_color(ink(Token::Ink))
+                            .cursor_pointer()
+                            .child("Network and privacy")
+                            .on_click(
+                                cx.listener(|w, _, window, cx| w.open_network_guide(window, cx)),
+                            ),
+                    )
+                    .children(prefs.is_confirmed(p).then(|| {
+                        div()
+                            .id("privacy-forget")
+                            .text_size(px(12.5))
+                            .text_color(ink(Token::Ink3))
+                            .cursor_pointer()
+                            .child("Forget this choice")
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.set_pref(|prefs| prefs.reader.forget(p), cx)
+                            }))
+                    })),
+            );
+        if p.is_remote() && held {
+            block = block.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(ink(Token::Ink3))
+                    .child(glyph("lock", 14., ink(Token::Ink3)))
+                    .child("No draft leaves this device until you choose."),
+            );
+        }
+        block.into_any_element()
+    }
+
     fn provider_row(
         &self,
         q: Provider,
         prefs: &ReaderPrefs,
         secrets: &Secrets,
-        tested: &[Provider],
         signed_in: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = q == prefs.provider;
         let keyed = has_key(secrets, q) || dev::present(q);
-        let checked = tested.contains(&q);
         let first = q.models().first().copied().unwrap_or("");
         let sub: String = match q {
             Provider::Mock => "Canned notes, no network".into(),
@@ -1763,7 +2121,6 @@ impl Workspace {
             #[cfg(feature = "dev-proxy")]
             p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
             Provider::Ollama => format!("Local \u{b7} {}", q.address()),
-            Provider::LmStudio if checked => "Local \u{b7} not running".into(),
             Provider::LmStudio => format!("Local \u{b7} {}", q.address()),
             Provider::ChatGpt if signed_in => {
                 if on {
@@ -1784,39 +2141,20 @@ impl Workspace {
                     first.to_owned()
                 }
             }
-            _ if keyed => "Key saved".into(),
+            _ if keyed => "Saved, not tested".into(),
             _ => "No key yet".into(),
-        };
-        // Connected is neutral: ink and a check, not a status colour.
-        let connected = || {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_color(ink(Token::Ink))
-                .child(glyph("check", 14., ink(Token::Ink)))
-                .child("Connected")
-                .into_any_element()
         };
         let state: AnyElement = match q {
             Provider::Mock => div().child("Default").into_any_element(),
             Provider::LocalFake => div().child("Dev").into_any_element(),
             #[cfg(feature = "dev-proxy")]
             p if p.is_dev_proxy() => div().child("Dev").into_any_element(),
-            Provider::Ollama if checked => div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(glyph("check", 14., ink(Token::Ink)))
-                .child("3 models")
-                .into_any_element(),
-            Provider::LmStudio if checked => div().child("Start it to use").into_any_element(),
-            Provider::Ollama | Provider::LmStudio => div().child("Not tested").into_any_element(),
-            Provider::ChatGpt if signed_in => connected(),
+            Provider::Ollama => div().child("Not tested").into_any_element(),
+            Provider::LmStudio => div().child("Not running").into_any_element(),
+            Provider::ChatGpt if signed_in => div().child("Saved, not tested").into_any_element(),
             Provider::ChatGpt => div().child("Sign in").into_any_element(),
-            _ if keyed && checked => connected(),
-            _ if keyed => div().child("Key saved").into_any_element(),
-            _ => div().child("Add key").into_any_element(),
+            _ if keyed => div().child("Saved, not tested").into_any_element(),
+            _ => div().child("No key yet").into_any_element(),
         };
         let t = td();
         let tile_mode = delu_mobile::metrics::current() == Layout::Compact;
@@ -1824,13 +2162,12 @@ impl Workspace {
             let ui = cx.global_mut::<ReaderUi>();
             ui.model_open = false;
             ui.editing = false;
-            // A provider already checked this session shows its result again.
-            ui.test = ui.tested.contains(&q).then_some(match q {
-                Provider::Ollama => Test::Found,
-                Provider::LmStudio => Test::Down,
-                _ => Test::Mock,
-            });
+            ui.test = None;
+            ui.removing = false;
             w.set_pref(|p| p.reader.pick_provider(q), cx);
+            if q.is_remote() && crate::delu_settings::provider_ready(cx, q) {
+                crate::delu_consent::key_saved(cx);
+            }
         });
         if tile_mode {
             // the phone's two-column cards (design: `.provgrid .pt`)
@@ -1964,6 +2301,7 @@ impl Workspace {
         secrets: &Secrets,
         editing: bool,
         test: Option<Test>,
+        removing: bool,
         field: &Entity<TextField>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -1975,12 +2313,13 @@ impl Workspace {
             Auth::SignIn => p.name().to_owned(),
             Auth::ApiKey => format!("{} API key", p.name()),
         };
+        let keyed =
+            has_key(secrets, p) || (p.caps().auth == Auth::SignIn && p == Provider::ChatGpt);
+        // A fact about the key, never a mood: no "Key works" without a live call.
         let (line, good): (Option<&'static str>, bool) = match test {
             Some(Test::Mock) => (
-                Some(
-                    "Key works (mock check: no network call was made). Model list refreshed just now.",
-                ),
-                true,
+                Some("No network call was made, so this key is still untested."),
+                false,
             ),
             Some(Test::NoKey) => (Some("No key yet. Paste one, then test it."), false),
             Some(Test::Found) => (
@@ -1991,7 +2330,9 @@ impl Workspace {
                 Some("Not running (mock check: no network call was made)."),
                 false,
             ),
-            None => (None, false),
+            None if p.is_local() => (Some("Not running. Start it, then test again."), false),
+            None if keyed => (Some("Saved, not tested."), false),
+            None => (Some("No key yet. Paste one, then test it."), false),
         };
         let status = |line: Option<&'static str>| {
             line.map(|l| {
@@ -2117,6 +2458,49 @@ impl Workspace {
         }
         // A key from the dev keychain is not shown, not editable and cannot be revealed.
         let from_dev = !p.is_local() && !has_key(secrets, p) && dev::present(p);
+        if removing && !from_dev {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(label(title))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(18.))
+                        .text_color(ink(Token::Ink2))
+                        .child("Remove this key? Delu stops until you add another."),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            button("reader-remove-yes", "Remove", 34.).on_click(cx.listener(
+                                move |w, _, _, cx| {
+                                    let secrets = cx.global::<ReaderUi>().secrets.clone();
+                                    put_key(&secrets, p, "");
+                                    w.set_pref(|prefs| prefs.reader.forget(p), cx);
+                                    let ui = cx.global_mut::<ReaderUi>();
+                                    ui.removing = false;
+                                    ui.test = None;
+                                    w.reader_apply_prefs(cx);
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .child(
+                            button("reader-remove-no", "Cancel", 34.).on_click(cx.listener(
+                                |_, _, _, cx| {
+                                    cx.global_mut::<ReaderUi>().removing = false;
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                )
+                .into_any_element();
+        }
         let face = if p.is_local() {
             input_face("reader-key")
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
@@ -2151,19 +2535,25 @@ impl Workspace {
                     cx.notify();
                 }))
         };
-        let mut row = div().flex().items_center().gap(px(8.)).child(face);
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(face);
         if !p.is_local() {
             row = row.child(button("reader-paste", "Paste", 34.).on_click(cx.listener(
-                move |_, _, _, cx| {
+                move |w, _, _, cx| {
                     if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
                         let t = t.trim().to_owned();
                         if !t.is_empty() {
                             let secrets = cx.global::<ReaderUi>().secrets.clone();
                             put_key(&secrets, p, &t);
+                            crate::delu_consent::key_saved(cx);
+                            w.reader_apply_prefs(cx);
                             let ui = cx.global_mut::<ReaderUi>();
                             ui.editing = false;
                             ui.test = None;
-                            ui.tested.retain(|q| *q != p);
                             cx.notify();
                         }
                     }
@@ -2193,12 +2583,17 @@ impl Workspace {
                 };
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.test = Some(result);
-                if !matches!(result, Test::NoKey) && !ui.tested.contains(&p) {
-                    ui.tested.push(p);
-                }
                 cx.notify();
             })),
         );
+        if keyed && !p.is_local() && !from_dev {
+            row = row.child(button("reader-remove", "Remove", 34.).on_click(cx.listener(
+                |_, _, _, cx| {
+                    cx.global_mut::<ReaderUi>().removing = true;
+                    cx.notify();
+                },
+            )));
+        }
         div()
             .flex()
             .flex_col()
@@ -2292,8 +2687,72 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn when_it_reads(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+    fn when_it_reads(
+        &self,
+        prefs: &ReaderPrefs,
+        held: bool,
+        keyed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = td();
+        let p = prefs.provider;
+        let hint: AnyElement = if held {
+            div()
+                .id("cadence-held")
+                .debug_selector(|| "cadence-held".into())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .text_size(px(12.))
+                .line_height(px(16.8))
+                .text_color(ink(Token::Ink3))
+                .child("Automatic reads are held. Nothing is sent until you confirm where your draft goes.")
+                .child(
+                    div()
+                        .id("cadence-review")
+                        .font_weight(FontWeight(650.))
+                        .text_color(ink(Token::Ink))
+                        .cursor_pointer()
+                        .child("Review")
+                        .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
+                )
+                .into_any_element()
+        } else if !p.is_remote() {
+            div()
+                .text_size(px(12.))
+                .line_height(px(16.8))
+                .text_color(ink(Token::Ink3))
+                .child(if p == Provider::Mock {
+                    "Canned notes. No network."
+                } else {
+                    "Runs on this machine. Nothing leaves this device."
+                })
+                .into_any_element()
+        } else if !keyed {
+            div()
+                .text_size(px(12.))
+                .line_height(px(16.8))
+                .text_color(ink(Token::Ink3))
+                .child("No key yet. Nothing is sent.")
+                .into_any_element()
+        } else {
+            let host = p.host();
+            div()
+                .text_size(px(12.))
+                .line_height(px(16.8))
+                .text_color(ink(Token::Ink3))
+                .child(match prefs.cadence {
+                    Cadence::Paragraph => format!(
+                        "Reads when a paragraph settles. Sends the paragraph, and earlier passages when it looks for contradictions, to {host}."
+                    ),
+                    Cadence::FiveMinutes => format!(
+                        "Reads while you write, at most every 5 minutes. Sends the paragraphs since the last read to {host}."
+                    ),
+                    Cadence::OnAsk => "Sends only when you press Check me.".to_owned(),
+                })
+                .into_any_element()
+        };
         let seg = div()
             .flex()
             .gap(px(if t { 3. } else { 2. }))
@@ -2303,7 +2762,11 @@ impl Workspace {
             .rounded(px(if t { 10. } else { 6. }))
             .bg(ink(Token::Paper2))
             .children(Cadence::ALL.iter().map(|&c| {
-                let on = prefs.cadence == c;
+                let on = if held {
+                    c == Cadence::OnAsk
+                } else {
+                    prefs.cadence == c
+                };
                 div()
                     .id(SharedString::from(format!("reader-cadence-{c:?}")))
                     .flex_1()
@@ -2336,15 +2799,23 @@ impl Workspace {
                         }])
                     })
                     .child(cadence_label(c))
+                    .when(held && c == Cadence::OnAsk, |d| {
+                        d.child(glyph("lock", 12., ink(Token::Ink3)))
+                    })
                     .when(
                         c == Cadence::OnAsk
                             && delu_mobile::env(cx).input.shortcut_hints()
                             && delu_mobile::metrics::current() == Layout::Expanded,
                         |d| d.child(kbd("\u{2318}\u{21b5}")),
                     )
-                    .on_click(
-                        cx.listener(move |w, _, _, cx| w.set_pref(|p| p.reader.cadence = c, cx)),
-                    )
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        if held {
+                            // the sheet owns the cadence while held; the segment is its trigger
+                            crate::delu_consent::review(cx);
+                        } else {
+                            w.set_pref(|p| p.reader.cadence = c, cx);
+                        }
+                    }))
             }));
         let opt = |first: bool| {
             div()
@@ -2426,6 +2897,7 @@ impl Workspace {
             .gap(px(8.))
             .child(label("When Delu reads"))
             .child(seg)
+            .child(hint)
             .child(
                 opt(true).child("Never while I am mid-sentence").child(
                     div()
@@ -2539,7 +3011,14 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn what_it_looks_for(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+    fn what_it_looks_for(
+        &self,
+        prefs: &ReaderPrefs,
+        held: bool,
+        keyed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = prefs.provider;
         let rows = KINDS.iter().enumerate().map(|(i, &(kind, name))| {
             let st = kinds::style(kind);
             let hue = st.hue();
@@ -2573,11 +3052,30 @@ impl Workspace {
                 );
             let t = td();
             let wide_sample = delu_mobile::metrics::current() == Layout::Expanded;
+            let contra = kind == Kind::Contradiction;
+            let sub: Option<String> = contra.then(|| {
+                if !prefs.kinds[i] {
+                    "Off. No passages from earlier notes are sent.".to_owned()
+                } else if p == Provider::Mock {
+                    "Canned notes. No network.".to_owned()
+                } else if p.is_local() {
+                    "Runs on this machine. Nothing leaves this device.".to_owned()
+                } else if held {
+                    "Held until you choose where your draft goes.".to_owned()
+                } else if !keyed {
+                    "No key yet. Nothing is sent.".to_owned()
+                } else {
+                    format!(
+                        "Up to 5 short passages (800 characters each) from earlier notes go to {} with the draft.",
+                        p.host()
+                    )
+                }
+            });
             div()
                 .flex()
                 .items_center()
                 .gap(px(if t { 14. } else { 10. }))
-                .min_h(px(if t { 48. } else { 30. }))
+                .min_h(px(if contra || t { 48. } else { 30. }))
                 .py(px(if t { 0. } else { 5. }))
                 .text_size(px(if t { 15. } else { 13. }))
                 .when(i > 0, |d| d.border_t_1().border_color(ink(Token::Rule)))
@@ -2592,7 +3090,21 @@ impl Workspace {
                         .bg(hue.tint)
                         .child(glyph(st.glyph, if t { 16. } else { 14. }, hue.ink)),
                 )
-                .child(name)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(name)
+                        .children(sub.map(|s| {
+                            div()
+                                .text_size(px(if t { 12.5 } else { 12. }))
+                                .line_height(px(16.8))
+                                .text_color(ink(Token::Ink3))
+                                .child(s)
+                        })),
+                )
                 .when(!t || wide_sample, |d| d.child(sample))
                 .child(
                     switch(
@@ -2616,6 +3128,154 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// Opens the built-in "Network and privacy" guide. The library's own copy when it has one;
+    /// otherwise a read-only viewer of the embedded note. It is never imported: the guide is not a
+    /// note the user asked for (owner decision, 5 Dec 2026).
+    pub(crate) fn open_network_guide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let found = self
+            .entries
+            .iter()
+            .find(|e| {
+                e.meta.folder.is_none()
+                    && (e.title == "Network and privacy"
+                        || e.meta.rel.ends_with("Learn/Network and privacy.md"))
+            })
+            .map(|e| e.id.clone());
+        if let Some(id) = found {
+            self.open(&id, window, cx);
+            return;
+        }
+        let text = delu_doc::welcome::FILES
+            .iter()
+            .find(|(name, _)| *name == "Learn/Network and privacy.md")
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default();
+        let blocks = crate::markdown::parse_file(&text, "", None).blocks;
+        self.guide = Some(std::rc::Rc::new(blocks));
+        cx.notify();
+    }
+
+    /// The read-only guide viewer, over the window.
+    pub(crate) fn render_network_guide(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::design::{Button, ButtonSize, Dialog};
+        let blocks = self.guide.clone()?;
+        let ws = cx.entity().downgrade();
+        let close = {
+            let ws = ws.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = ws.update(cx, |w, cx| {
+                    w.guide = None;
+                    cx.notify();
+                });
+            }
+        };
+        let esc = {
+            let ws = ws.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = ws.update(cx, |w, cx| {
+                    w.guide = None;
+                    cx.notify();
+                });
+            }
+        };
+        let body = blocks
+            .iter()
+            .enumerate()
+            .filter(|(i, b)| {
+                !(*i == 0 && matches!(b.kind, crate::model::BlockKind::Heading { level: 1, .. }))
+            })
+            .map(|(_, b)| crate::delu_graph::ui::compare::block_view(b, None));
+        let (w, h) = match delu_mobile::metrics::current() {
+            Layout::Compact => (348., 620.),
+            Layout::Medium => (520., 600.),
+            Layout::Expanded | Layout::Wide => (720., 640.),
+        };
+        let modal = Dialog::new("network-guide")
+            .keys(&self.dialog_focus, esc, None::<fn(&mut Window, &mut App)>)
+            .w(px(w))
+            .h(px(h))
+            .p_0()
+            .gap_0()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .closable(close)
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(64.))
+                    .px(px(24.))
+                    .flex()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(crate::design::color::border())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(px(16.))
+                                    .line_height(px(20.))
+                                    .child("Network and privacy"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .text_color(crate::design::color::muted_foreground())
+                                    .child("Read-only. Settings \u{203a} About can add the guides to your library."),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("network-guide-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(24.))
+                    .py(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(body),
+            )
+            .footer(
+                div().flex().justify_end().child(
+                    Button::outline("network-guide-close")
+                        .sized(ButtonSize::Sm)
+                        .label("Close")
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            let ws = cx.entity().downgrade();
+                            let _ = ws.update(cx, |w, cx| {
+                                w.guide = None;
+                                cx.notify();
+                            });
+                        })),
+                ),
+            );
+        Some(
+            deferred(
+                crate::design::scrim()
+                    .id("network-guide-mask")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| {
+                            let ws = cx.entity().downgrade();
+                            let _ = ws.update(cx, |w, cx| {
+                                w.guide = None;
+                                cx.notify();
+                            });
+                        }),
+                    )
+                    .child(modal),
+            )
+            .with_priority(6)
+            .into_any_element(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2632,6 +3292,80 @@ mod tests {
         assert!(p.battery_on_ask);
         assert_eq!(p.max_notes, 3);
         assert_eq!(p.kinds, [true; 5]);
+        assert!(
+            p.confirmed.is_empty(),
+            "nothing is confirmed on a new device"
+        );
+    }
+
+    #[test]
+    fn the_sheet_names_the_host_and_the_upstream_vendor() {
+        assert_eq!(Provider::Anthropic.host(), "api.anthropic.com");
+        assert_eq!(Provider::ChatGpt.disclosure_name(), "OpenAI (ChatGPT)");
+        assert_eq!(
+            Provider::OpenRouter
+                .upstream("anthropic/claude-haiku-5.5")
+                .as_deref(),
+            Some("OpenRouter passes the request to Anthropic.")
+        );
+        assert_eq!(
+            Provider::VercelGateway
+                .upstream("openai/gpt-6.1-terra")
+                .as_deref(),
+            Some("The gateway passes the request to OpenAI.")
+        );
+        assert_eq!(
+            Provider::OpenRouter.upstream("some-new/model").as_deref(),
+            Some("OpenRouter passes the request to the maker of the model you pick.")
+        );
+        assert_eq!(
+            Provider::OpenCodeGo
+                .upstream("deepseek-v4.1-flash")
+                .as_deref(),
+            Some("OpenCode Go passes the request to its model provider.")
+        );
+        assert_eq!(Provider::Anthropic.upstream("claude-haiku-5-5"), None);
+        assert_eq!(Provider::Mock.host(), "");
+    }
+
+    #[test]
+    fn the_hold_is_per_provider_and_a_key_makes_it_real() {
+        let mut p = ReaderPrefs {
+            provider: Provider::Anthropic,
+            ..ReaderPrefs::default()
+        };
+        let choice = |key: bool| crate::delu_reader::provider::Choice {
+            provider: Provider::Anthropic,
+            model: "claude-haiku-5-5".into(),
+            key: key.then(|| SecretValue::new("sk-test")),
+            chatgpt: false,
+        };
+        assert!(!consent_held(&p, Some(&choice(false))), "a key is needed");
+        assert!(consent_held(&p, Some(&choice(true))));
+        p.confirm(Provider::Anthropic);
+        assert!(!consent_held(&p, Some(&choice(true))));
+        p.forget(Provider::Anthropic);
+        assert!(consent_held(&p, Some(&choice(true))));
+        p.provider = Provider::Mock;
+        assert!(
+            !consent_held(&p, Some(&choice(true))),
+            "the mock never asks"
+        );
+    }
+
+    #[test]
+    fn release_builds_have_no_debug_options() {
+        if cfg!(any(feature = "dev-seed", feature = "dev-proxy"))
+            || cfg!(all(feature = "dev-keys", debug_assertions))
+        {
+            // A debug build carries the options; the release gate is the same `cfg`, checked in CI.
+            return;
+        }
+        let p = ReaderPrefs {
+            dev: true,
+            ..ReaderPrefs::default()
+        };
+        assert!(!dev_options(&p));
     }
 
     #[test]

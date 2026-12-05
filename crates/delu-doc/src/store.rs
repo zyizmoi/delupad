@@ -513,6 +513,20 @@ pub struct Store {
     /// the same: re-reading every document on each window activation stalled
     /// the main thread for seconds on big or iCloud-evicted libraries.
     parsed: HashMap<String, (web_time::SystemTime, u64, Parsed)>,
+    /// Files the last list (or an open) refused as non-UTF-8, by `rel`, with the stamp they
+    /// were read at: an unchanged refused file is not read again. Bounded by the files in
+    /// the library; cleared as they go or become UTF-8.
+    not_utf8: HashMap<
+        String,
+        (
+            Option<(web_time::SystemTime, u64)>,
+            crate::not_utf8::NotUtf8File,
+        ),
+    >,
+    /// `not_utf8` sorted by path, [`Self::not_utf8`]'s slice; built again only when it changed.
+    not_utf8_list: Vec<crate::not_utf8::NotUtf8File>,
+    /// `not_utf8_list` no longer matches `not_utf8`.
+    not_utf8_due: bool,
     /// `.xml` files looked inside (`shown::ours`) this session, by path:
     /// ours (`None`), or not as the file was then (its time and size).
     checked: HashMap<String, Option<(web_time::SystemTime, u64)>>,
@@ -827,7 +841,13 @@ pub struct ReadMarkdown {
 
 impl MarkdownLoad {
     pub fn run(self) -> Result<ReadMarkdown> {
-        let text = crate::vfs::read_to_string(&self.path)?;
+        let text = match crate::vfs::read_to_string(&self.path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(crate::not_utf8::NotUtf8.into());
+            }
+            Err(e) => return Err(e.into()),
+        };
         let doc = crate::markdown::parse_file(&text, &self.title, self.base.as_deref());
         Ok(ReadMarkdown {
             path: self.path,
@@ -2400,6 +2420,9 @@ impl Store {
             titled: Default::default(),
             copied: Default::default(),
             parsed: HashMap::new(),
+            not_utf8: HashMap::new(),
+            not_utf8_list: vec![],
+            not_utf8_due: false,
             checked: HashMap::new(),
             inodes: Default::default(),
             inodes_due: Default::default(),
@@ -4047,11 +4070,33 @@ impl Store {
                     ..Default::default()
                 },
                 None => {
+                    let rel = self.rel_of(&p);
+                    // A refused file whose bytes are as they were is not read again.
+                    if let Some(rel) = &rel
+                        && stamp.is_some()
+                        && self.not_utf8.get(rel).is_some_and(|(was, _)| *was == stamp)
+                    {
+                        continue;
+                    }
                     #[cfg(test)]
                     DOC_READS.with(|n| n.set(n.get() + 1));
-                    let Ok(text) = crate::vfs::read_to_string(&p) else {
-                        continue;
+                    let text = match crate::vfs::read_to_string(&p) {
+                        Ok(t) => t,
+                        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                            if let Some(rel) = rel {
+                                let was = self.index.get(&id).map_or(0, |m| m.modified);
+                                let f =
+                                    crate::not_utf8::record(&id, &rel, p.clone(), md.as_ref(), was);
+                                self.not_utf8.insert(rel, (stamp, f));
+                                self.not_utf8_due = true;
+                            }
+                            continue;
+                        }
+                        Err(_) => continue,
                     };
+                    if let Some(rel) = &rel {
+                        self.clear_not_utf8(rel);
+                    }
                     let doc = self.parse_doc(&id, &text).unwrap_or_default();
                     let body = doc.plain_text();
                     let parsed = Parsed {
@@ -4129,6 +4174,13 @@ impl Store {
         }
         let seen: HashSet<&str> = out.iter().map(|e| e.id.as_str()).collect();
         self.parsed.retain(|id, _| seen.contains(id.as_str()));
+        // A refusal never outlives the file at its path.
+        let left = self.not_utf8.len();
+        self.not_utf8.retain(|_, (_, f)| f.path.fs_exists());
+        if self.not_utf8.len() != left {
+            self.not_utf8_due = true;
+        }
+        self.rebuild_not_utf8();
         if dirty && locked {
             let _ = self.save_index();
         }
@@ -4670,6 +4722,110 @@ impl Store {
         self.writes.get()
     }
 
+    /// The files the last list (or an open) refused as non-UTF-8, sorted by path.
+    /// Empty when there are none. Never tries to read or decode them again.
+    pub fn not_utf8(&self) -> &[crate::not_utf8::NotUtf8File] {
+        &self.not_utf8_list
+    }
+
+    /// The refusal for a note id, for the pre-open check.
+    pub fn not_utf8_for(&self, id: &str) -> Option<&crate::not_utf8::NotUtf8File> {
+        self.not_utf8_list.iter().find(|f| f.id == id)
+    }
+
+    /// Records that `id`'s bytes are not UTF-8, without reading them: for an open that
+    /// failed outside the list (`Store::load`'s [`NotUtf8`](crate::not_utf8::NotUtf8)).
+    /// The index gives its path and name; `metadata` the stamp. `None` for an id the
+    /// index does not know.
+    pub fn mark_not_utf8(&mut self, id: &str) -> Option<crate::not_utf8::NotUtf8File> {
+        let meta = self.index.get(id)?.clone();
+        let path = self.path(id);
+        let rel = self.refusal_rel(&meta, &path);
+        if rel.is_empty() {
+            return None;
+        }
+        let md = crate::vfs::metadata(&path).ok();
+        let stamp = md
+            .as_ref()
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        let f = crate::not_utf8::record(id, &rel, path, md.as_ref(), meta.modified);
+        self.not_utf8.insert(rel, (stamp, f.clone()));
+        self.not_utf8_due = true;
+        self.rebuild_not_utf8();
+        Some(f)
+    }
+
+    /// Whether `id`'s file on disk is not UTF-8, for a save that must not write over it
+    /// (an editor with unsaved text is never read by `refresh_external`). The refusal is
+    /// recorded, so a second look at the same bytes reads nothing; `None` when it is text.
+    pub fn probe_not_utf8(&mut self, id: &str) -> Option<crate::not_utf8::NotUtf8File> {
+        let meta = self.index.get(id)?.clone();
+        let path = self.path(id);
+        let rel = self.refusal_rel(&meta, &path);
+        if rel.is_empty() {
+            return None;
+        }
+        let stamp = crate::vfs::metadata(&path)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        if stamp.is_some()
+            && self
+                .not_utf8
+                .get(&rel)
+                .is_some_and(|(was, _)| *was == stamp)
+        {
+            return self.not_utf8.get(&rel).map(|(_, f)| f.clone());
+        }
+        match self.read_doc_text(id) {
+            Err(e) if e.downcast_ref::<crate::not_utf8::NotUtf8>().is_some() => {
+                self.mark_not_utf8(id)
+            }
+            _ => None,
+        }
+    }
+
+    /// The file at `rel` read again as UTF-8: its refusal (if any) goes.
+    fn clear_not_utf8(&mut self, rel: &str) {
+        if self.not_utf8.remove(rel).is_some() {
+            self.not_utf8_due = true;
+        }
+    }
+
+    /// `not_utf8_list` built again when the set moved.
+    fn rebuild_not_utf8(&mut self) {
+        if !self.not_utf8_due {
+            return;
+        }
+        self.not_utf8_due = false;
+        let mut list: Vec<crate::not_utf8::NotUtf8File> =
+            self.not_utf8.values().map(|(_, f)| f.clone()).collect();
+        list.sort_by(|a, b| a.rel.cmp(&b.rel).then_with(|| a.name.cmp(&b.name)));
+        self.not_utf8_list = list;
+    }
+
+    /// `p`'s path relative to the library, `/`-separated; `None` outside it.
+    fn rel_of(&self, p: &Path) -> Option<String> {
+        let rel = p.strip_prefix(&self.top_dir).ok()?;
+        Some(
+            rel.components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/"),
+        )
+    }
+
+    /// The key and row title of a refused file: its `rel` in the library; a 本机文件's own
+    /// path (it has none); the old layout's path relative to the library.
+    fn refusal_rel(&self, meta: &Meta, p: &Path) -> String {
+        if !meta.rel.is_empty() {
+            return meta.rel.clone();
+        }
+        if let Some(local) = &meta.path {
+            return local.clone();
+        }
+        self.rel_of(p).unwrap_or_default()
+    }
+
     /// All documents found on disk. Files and folders made in the Finder are
     /// picked up; entries whose files are gone are dropped.
     pub fn list(&mut self) -> Vec<Entry> {
@@ -4948,11 +5104,37 @@ impl Store {
                     ..Default::default()
                 },
                 None => {
+                    let rel = self.refusal_rel(m, &p);
+                    // A refused file whose bytes are as they were is not read again.
+                    if stamp.is_some()
+                        && self
+                            .not_utf8
+                            .get(&rel)
+                            .is_some_and(|(was, _)| *was == stamp)
+                    {
+                        continue;
+                    }
                     #[cfg(test)]
                     DOC_READS.with(|n| n.set(n.get() + 1));
-                    let Ok(text) = crate::vfs::read_to_string(&p) else {
-                        continue;
+                    let text = match crate::vfs::read_to_string(&p) {
+                        Ok(t) => t,
+                        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                            let f = crate::not_utf8::record(
+                                &id,
+                                &rel,
+                                p.clone(),
+                                md.as_ref(),
+                                m.modified,
+                            );
+                            self.not_utf8.insert(rel, (stamp, f));
+                            self.not_utf8_due = true;
+                            continue;
+                        }
+                        Err(_) => continue,
                     };
+                    if self.not_utf8.remove(rel.as_str()).is_some() {
+                        self.not_utf8_due = true;
+                    }
                     let doc = self.parse_doc(&id, &text).unwrap_or_default();
                     let body = doc.plain_text();
                     let parsed = Parsed {
@@ -5029,6 +5211,14 @@ impl Store {
         subdocs::mark_notes(&self.folder_notes(), &mut out);
         let seen: HashSet<&str> = out.iter().map(|e| e.id.as_str()).collect();
         self.parsed.retain(|id, _| seen.contains(id.as_str()));
+        // A refusal never outlives the file at its path (a 本机文件 is not under `keys`).
+        let left = self.not_utf8.len();
+        self.not_utf8
+            .retain(|rel, (_, f)| keys.contains(rel) || f.path.fs_exists());
+        if self.not_utf8.len() != left {
+            self.not_utf8_due = true;
+        }
+        self.rebuild_not_utf8();
         // Files that went only leave stale paths behind, which the next launch skips.
         if reparsed {
             let _ = self.save_parsed();
@@ -5089,6 +5279,10 @@ impl Store {
             }
         }
         self.checked.extend(from.checked.drain());
+        // The writer walked the whole library: its refusals are the library's.
+        self.not_utf8 = std::mem::take(&mut from.not_utf8);
+        self.not_utf8_due = true;
+        self.rebuild_not_utf8();
         self.inodes.extend(std::mem::take(&mut from.inodes));
         from.inodes_due.set(false);
         self.inodes_due.set(true);
@@ -5351,6 +5545,10 @@ impl Store {
         let p = self.path(id);
         anyhow::ensure!(!crate::vfs::is_dataless(&p), NOT_DOWNLOADED);
         match crate::vfs::read_to_string(&p) {
+            // The bytes are not text this library can read: a different encoding, never decoded.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                Err(anyhow::Error::new(crate::not_utf8::NotUtf8))
+            }
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound
                     && layout::placeholder(&p).is_some_and(|ph| ph.fs_exists()) =>
@@ -12088,6 +12286,38 @@ mod tests {
         }
     }
 
+    /// A refused file whose bytes are as they were is not read again on the next list: the
+    /// refusal carries the same stamp the parse cache uses. Touched, it is read again.
+    #[test]
+    fn an_unchanged_refused_file_is_read_once() {
+        let lib = Lib::new("not-utf8-once");
+        crate::vfs::create_dir_all(&lib.0).unwrap();
+        let p = lib.0.join("Draft.md");
+        crate::vfs::write(&p, [0xff, 0xfe, b'D', 0, b'r', 0]).unwrap();
+        let mut s = lib.open();
+        DOC_READS.with(|n| n.set(0));
+        let _ = s.list();
+        assert_eq!(s.not_utf8().len(), 1);
+        assert_eq!(DOC_READS.with(|n| n.get()), 1);
+        let _ = s.list();
+        assert_eq!(
+            DOC_READS.with(|n| n.get()),
+            1,
+            "the same bytes are not read again"
+        );
+        assert_eq!(s.not_utf8().len(), 1);
+        // A new stamp (a byte more) is read again, and still refused.
+        crate::vfs::write(&p, [0xff, 0xfe, b'D', 0, b'r', 0, b'a', 0]).unwrap();
+        let _ = s.list();
+        assert_eq!(DOC_READS.with(|n| n.get()), 2);
+        assert_eq!(s.not_utf8().len(), 1);
+        // Text again: the refusal goes and the file is listed.
+        crate::vfs::write(&p, b"# Draft\n").unwrap();
+        let entries = s.list();
+        assert!(s.not_utf8().is_empty());
+        assert!(entries.iter().any(|e| e.meta.rel == "Draft.md"));
+    }
+
     /// 恢复 into a folder gone from the disk meanwhile: at the top, not an error (#6).
     #[test]
     fn restoring_into_a_folder_gone_lands_at_the_top() {
@@ -12374,6 +12604,9 @@ mod tests {
             titled: Default::default(),
             copied: Default::default(),
             parsed: HashMap::new(),
+            not_utf8: HashMap::new(),
+            not_utf8_list: vec![],
+            not_utf8_due: false,
             checked: HashMap::new(),
             inodes: Default::default(),
             inodes_due: Default::default(),
