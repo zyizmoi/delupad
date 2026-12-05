@@ -544,7 +544,9 @@ pub fn callout(emoji: Option<&str>) -> BlockKind {
         bg: None,
         border: None,
         text_color: None,
-        md: None,
+        // The callout is `> [!note]` in the file: without the type a reload reads
+        // a plain quote and the callout is lost.
+        md: Some("note".into()),
     }
 }
 
@@ -753,7 +755,7 @@ mod tests {
             bg: None,
             border: None,
             text_color: None,
-            md: None,
+            md: Some("note".into()),
         };
         assert_eq!(callout(None), plain);
         assert_eq!(
@@ -763,7 +765,7 @@ mod tests {
                 bg: None,
                 border: None,
                 text_color: None,
-                md: None,
+                md: Some("note".into()),
             }
         );
     }
