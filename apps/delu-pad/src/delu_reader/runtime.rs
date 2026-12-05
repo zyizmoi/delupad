@@ -198,6 +198,13 @@ impl Sensed {
     }
 
     /// True when the power gates (battery, low power) are what is holding automatic runs back.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only: the battery-gate tests check the power rule"
+        )
+    )]
     pub(crate) fn power_blocked(self, battery_manual_only: bool) -> bool {
         self.low_power == Some(true) || (battery_manual_only && self.on_battery == Some(true))
     }

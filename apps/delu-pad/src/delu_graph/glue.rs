@@ -217,6 +217,13 @@ impl Workspace {
     }
 
     /// Quitting: the cache and the small state files are written.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(
+            dead_code,
+            reason = "web-only: the browser flushes the graph cache on page unload"
+        )
+    )]
     pub(crate) fn graph_on_quit(&mut self, cx: &mut Context<Self>) {
         self.graph.update(cx, |g, _| g.flush_cache());
     }

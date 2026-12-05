@@ -23,7 +23,6 @@ const MINUTE: i64 = 60_000;
 const SLOT: i64 = 30 * MINUTE;
 /// A whole-day reminder is due at 23:59:59 of its day.
 const DAY_END: i64 = DAY - 1000;
-const WEEK: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 /// The weekday on its own (`WEEK` is also the calendar's column heads, too short for "This …" elsewhere).
 const WEEKDAY: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 

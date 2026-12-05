@@ -176,10 +176,6 @@ pub fn active(cx: &App) -> bool {
 pub fn cover(cx: &App) -> f32 {
     cx.try_global::<Load>().map_or(0., Load::cover)
 }
-/// A folder being added: the sidebar keeps its rows.
-pub fn adding(cx: &App) -> bool {
-    cx.try_global::<Load>().is_some_and(|l| l.over)
-}
 
 /// The entries a new window starts with: listed here when quick enough,
 /// else none for now (`None`): the listing goes on in the background and
@@ -435,49 +431,6 @@ pub fn note_layer(
                         .children(bar),
                 ),
         )
-}
-
-/// Grey rows where the sidebar's will be, a light passing down them.
-pub fn sidebar_rows(phase: Phase, t: f32) -> Div {
-    // Widths as shares of the row, so it reads as titles of different lengths.
-    const ROWS: [f32; 12] = [
-        0.62, 0.48, 0.74, 0.55, 0.68, 0.41, 0.58, 0.71, 0.46, 0.64, 0.52, 0.38,
-    ];
-    let mut list = div()
-        .flex()
-        .flex_col()
-        .pt(px(6.))
-        .gap(px(2.))
-        .opacity(phase.content());
-    list = list.child(
-        div().h(px(28.)).flex().items_center().pl(px(10.)).child(
-            div()
-                .w(px(56.))
-                .h(px(8.))
-                .rounded(px(4.))
-                .bg(Theme::sidebar_hover().opacity(1.8)),
-        ),
-    );
-    for (i, w) in ROWS.iter().enumerate() {
-        let lit = 0.5 + 0.5 * (std::f32::consts::TAU * (t * 0.6 - i as f32 * 0.07)).cos();
-        let fill = Theme::sidebar_hover().opacity(1.4 + 0.9 * lit);
-        list = list.child(
-            div()
-                .h(px(34.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .pl(px(10.))
-                .pr(px(16.))
-                .child(div().size(px(16.)).flex_none().rounded(px(4.)).bg(fill))
-                .child(
-                    div()
-                        .flex_1()
-                        .child(div().h(px(9.)).rounded(px(4.5)).bg(fill).w(relative(*w))),
-                ),
-        );
-    }
-    div().opacity(phase.cover()).child(list)
 }
 
 /// The loading layer's backdrop: soft light on a near-white page, frosted

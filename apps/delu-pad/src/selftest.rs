@@ -682,30 +682,6 @@ impl Run {
         Ok(())
     }
 
-    /// Frames until nothing more is invalidated (images, layout), at most 2s.
-    async fn settle(&mut self) -> Step {
-        let end = Instant::now() + Duration::from_secs(2);
-        loop {
-            let dirty = self
-                .any
-                .update(&mut self.cx, |_, window, cx| {
-                    let d = window.needs_draw();
-                    if d {
-                        window.draw(cx).clear(cx);
-                    }
-                    d
-                })
-                .map_err(|e| e.to_string())?;
-            if !dirty || Instant::now() > end {
-                return Ok(());
-            }
-            self.cx
-                .background_executor()
-                .timer(Duration::from_millis(16))
-                .await;
-        }
-    }
-
     /// Launch 2: the document typed in launch 1 opens with its text, and the
     /// library was not seeded again.
     async fn reopen(&mut self) -> Step {

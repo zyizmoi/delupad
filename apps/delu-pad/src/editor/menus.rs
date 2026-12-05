@@ -1,6 +1,5 @@
 //! Static menu data: slash items with their search keywords, turn-into
 //! targets, code languages and callout emoji (behavior-spec §3, §8, §9).
-#![allow(dead_code)] // Delu Pad's slash menu data stays, to keep merges small; Delu Pad lists `DELU_SLASH`
 
 use crate::model::BlockKind;
 
@@ -30,21 +29,44 @@ pub enum SlashKind {
 
 pub struct SlashItem {
     pub kind: SlashKind,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only: the slash-menu tests match rows by label"
+        )
+    )]
     pub label: &'static str,
+    #[expect(
+        dead_code,
+        reason = "slash-row metadata: kept with the table so the icon strip can return without re-adding every entry"
+    )]
     pub icon: &'static str,
     /// Slash-menu icons are tinted per block family.
+    #[expect(
+        dead_code,
+        reason = "slash-row tint: kept with the table so the icon strip can return without re-adding every entry"
+    )]
     pub color: u32,
     pub group: usize,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only: the slash-menu tests filter rows by keyword"
+        )
+    )]
     pub keywords: &'static [&'static str],
 }
 
+#[cfg(test)]
 pub struct SlashGroup {
     pub title: &'static str,
     pub keywords: &'static [&'static str],
 }
 
-/// Icons per row in the basic group's icon grid.
 pub const GRID_COLS: usize = 6;
+#[cfg(test)]
 pub const GROUPS: [SlashGroup; 4] = [
     SlashGroup {
         title: "Basic",
@@ -289,53 +311,9 @@ pub fn markdown_ok(kind: SlashKind) -> bool {
     )
 }
 
-/// Whether a basic-group item shows in the icon grid. Text shows only where
-/// the new block isn't already a text line (add below, "/" after text), and
-/// To-do takes its place on an empty line; To-do and Callout also sit in Common, so
-/// a filtered list keeps just those copies.
-pub fn basic_visible(kind: SlashKind, grid: bool, with_text: bool) -> bool {
-    match kind {
-        SlashKind::Text => !grid || with_text,
-        SlashKind::Todo => grid && !with_text,
-        SlashKind::Callout => grid,
-        _ => true,
-    }
-}
-
-/// Shortcut and Markdown hint for a basic item's grid tooltip.
-pub fn basic_tip(kind: SlashKind) -> (Option<&'static str>, Option<&'static str>) {
-    let turn = |label: &str| {
-        TURN_ITEMS
-            .iter()
-            .find(|t| t.label == label)
-            .map(|t| (t.keys.map(|k| crate::shortcuts::hint(t.action, k)), t.md))
-    };
-    match kind {
-        SlashKind::Text => turn("Text"),
-        SlashKind::Heading(l) => turn(
-            [
-                "Heading 1",
-                "Heading 2",
-                "Heading 3",
-                "Heading 4",
-                "Heading 5",
-            ][(l.clamp(1, 5) - 1) as usize],
-        ),
-        SlashKind::Ordered => turn("Numbered list"),
-        SlashKind::Bullet => turn("Bulleted list"),
-        SlashKind::Code => turn("Code block"),
-        SlashKind::Quote => turn("Quote"),
-        SlashKind::Divider => Some((
-            Some(crate::shortcuts::hint("editor::InsertDivider", "⌘ + ⌥ + S")),
-            Some("---"),
-        )),
-        SlashKind::Link => Some((None, None)),
-        _ => None,
-    }
-    .unwrap_or((None, None))
-}
 /// Rank: item prefix > group prefix > item contains > group contains; ties
 /// keep table order. Returns indices into `SLASH_ITEMS`.
+#[cfg(test)]
 pub fn filter_slash(query: &str) -> Vec<usize> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
@@ -693,11 +671,6 @@ pub const DELU_SLASH: [DeluSlash; 10] = [
 /// The row for `kind`, if the menu offers it.
 pub fn delu_row(kind: SlashKind) -> Option<&'static DeluSlash> {
     DELU_SLASH.iter().find(|r| r.kind == kind)
-}
-
-/// Which section (0 Basic, 1 Rich) lists `kind`.
-pub fn section_of(kind: SlashKind) -> usize {
-    delu_row(kind).map_or(1, |r| r.section)
 }
 
 /// The indexes into [`SLASH_ITEMS`] of the rows that match `query`, in menu order.

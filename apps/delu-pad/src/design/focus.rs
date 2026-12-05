@@ -137,12 +137,6 @@ pub fn keyboard_click(
     }
 }
 
-/// A control that still answers the pointer but leaves the tab order (disabled, or one of a group
-/// the arrow keys move through).
-pub fn skip<E: InteractiveElement>(e: E) -> E {
-    e.tab_stop(false)
-}
-
 /// The keyboard is on a button (`control`): ↩ is that button's, not the dialog's default. A dialog's
 /// or a view's ↩ handler asks first and lets the key through (`cx.propagate()`), so GPUI clicks it.
 pub fn on_button(window: &Window) -> bool {
@@ -308,9 +302,6 @@ impl Scope {
     pub fn stay(mut self) -> Self {
         self.first = false;
         self
-    }
-    pub fn is_open(&self) -> bool {
-        self.open
     }
     pub fn sync(&mut self, open: bool, window: &mut Window, cx: &mut App) {
         if open == self.open {

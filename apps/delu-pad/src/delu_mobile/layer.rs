@@ -564,17 +564,4 @@ impl Workspace {
                 .into_any_element()
         })
     }
-
-    /// A long press at `p` (debug API and tests).
-    pub(crate) fn mobile_long_press(
-        &mut self,
-        p: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.mobile
-            .layer
-            .clone()
-            .is_some_and(|(_, l)| l.update(cx, |l, cx| l.long_press(p, window, cx)))
-    }
 }

@@ -63,12 +63,6 @@ impl GraphPrefs {
         u32::from(self.checks_per_hour.clamp(CHECKS_RANGE.0, CHECKS_RANGE.1))
     }
 
-    /// True when anything needs the embedding model.
-    #[must_use]
-    pub fn wants_vectors(&self) -> bool {
-        self.similar || self.same_question
-    }
-
     /// Moves "similar notes per note" by `steps`, kept in range.
     pub fn step_per_note(&mut self, steps: i32) {
         let v = i32::from(self.per_note() as u8) + steps;

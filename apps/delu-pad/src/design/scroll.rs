@@ -115,11 +115,6 @@ pub fn unsettled(f: impl FnOnce()) -> bool {
     UNSETTLED.with(|u| u.replace(prev))
 }
 
-/// The thumb's colour at `alpha` (shadcn `bg-border`).
-pub fn thumb_color(alpha: f32) -> Hsla {
-    thumb_tone(0., alpha)
-}
-
 /// The thumb under the pointer: half way from `border` to `ring`.
 pub const HOVER: f32 = 0.5;
 /// The thumb held for a drag: `ring`, kept until the button goes up wherever the pointer is.
@@ -277,57 +272,6 @@ impl Fade {
             wake(window, cx, wait);
         }
         a
-    }
-}
-
-/// A thumb a box lays out and drags itself (the data table's grid, which scrolls by offsets of its
-/// own, not a `ScrollHandle`): `ScrollBar`'s fade, tone and colour for it, so it shows, darkens under
-/// the pointer and darkest while held as every other thumb does.
-#[derive(Default)]
-pub struct Thumb {
-    fade: Fade,
-    tone: Tone,
-    on: Cell<bool>,
-}
-
-impl Thumb {
-    /// Paints the thumb at `thumb`, its band `zone` (the `BAR` that takes the press) lit under the
-    /// pointer; `active`: the pointer is over the box or a thumb is held; `held`: this one is;
-    /// `offset`: the scroll position along its way.
-    pub fn paint(
-        self: &std::rc::Rc<Self>,
-        thumb: Bounds<Pixels>,
-        zone: Bounds<Pixels>,
-        active: bool,
-        held: bool,
-        offset: f32,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let on = zone.contains(&window.mouse_position());
-        self.on.set(on);
-        let a = self.fade.step(active || held, offset, window, cx);
-        let tone = self.tone.step(
-            if held {
-                HELD
-            } else if on {
-                HOVER
-            } else {
-                0.
-            },
-            window,
-            cx,
-        );
-        if a > 0. {
-            paint_thumb(window, thumb, thumb_tone(tone, a));
-        }
-        let (me, view) = (self.clone(), window.current_view());
-        // onto or off the thumb: its tone moves
-        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && zone.contains(&ev.position) != me.on.get() {
-                redraw(view, window, cx);
-            }
-        });
     }
 }
 
@@ -622,12 +566,6 @@ pub fn room(key: &'static str, inset: f32) -> Pixels {
 /// `key`'s box `el`, given its room (`ScrollBar::make_room`); `inset` as `room` takes it.
 pub fn make_room<E: Styled>(el: E, key: &'static str, inset: f32) -> E {
     of(key).make_room(el, inset)
-}
-
-/// `key`'s scrollbar, as `bar` keeps it.
-/// `key`'s scrollbar lies over a picture, not a surface (`solid_tone`).
-pub fn solid(key: &'static str) {
-    of(key).solid.set(true);
 }
 
 fn of(key: &'static str) -> std::rc::Rc<ScrollBar> {

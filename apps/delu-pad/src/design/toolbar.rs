@@ -124,6 +124,13 @@ impl Toggle {
         self.disabled = on;
         self
     }
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(
+            dead_code,
+            reason = "web-only: the browser's toolbar builds icon-only toggles"
+        )
+    )]
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
         self.icon = Some((name.into(), false));
         self
@@ -236,11 +243,6 @@ impl ButtonGroup {
             }
             e.into_any_element()
         }));
-        self
-    }
-    /// A `ButtonGroupSeparator` (or any piece the corners leave alone).
-    pub fn separator(mut self, s: ButtonGroupSeparator) -> Self {
-        self.items.push(Box::new(move |_, _| s.into_any_element()));
         self
     }
 }
@@ -385,4 +387,3 @@ pub fn block_handle(key: u64, glyph: Option<Svg>, w: f32, open: bool) -> Statefu
 }
 /// The handle's height and its type glyph's half (the grip's half is the rest of its 42).
 pub const HANDLE_H: f32 = 26.;
-const HANDLE_GLYPH_W: f32 = 24.;

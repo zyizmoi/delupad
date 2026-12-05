@@ -337,31 +337,6 @@ impl Workspace {
         result
     }
 
-    /// Fold `changes` into the newest record when it made one of `ids`: a
-    /// drop places what it imported, and one undo takes both back.
-    pub(crate) fn amend_file_record(&mut self, ids: &[String], changes: Vec<FileDelta>) {
-        let Some(record) = self
-            .file_history
-            .undo
-            .last_mut()
-            .filter(|r| r.changes.iter().any(|c| ids.contains(&c.id)))
-        else {
-            return;
-        };
-        let mut merged = std::mem::take(&mut record.changes);
-        for delta in changes {
-            match merged.iter_mut().find(|c| c.id == delta.id) {
-                Some(c) => c.after = delta.after,
-                None => merged.push(delta),
-            }
-        }
-        merged.retain(|c| c.before != c.after);
-        let entries = self.file_record_entries(&merged);
-        let record = self.file_history.undo.last_mut().unwrap();
-        record.changes = merged;
-        record.entries = entries;
-    }
-
     /// Step `token` also took top-level folders `tops` off the sidebar (`delete_docs`).
     pub(crate) fn file_change_took_tops(
         &mut self,
