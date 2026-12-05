@@ -641,7 +641,10 @@ impl Workspace {
                     }
                     Act::Focus => self.toggle_focus(window, cx),
                     Act::Sidebar => window.dispatch_action(Box::new(crate::app::ToggleSidebar), cx),
-                    Act::Settings => window.dispatch_action(Box::new(crate::app::OpenSettings), cx),
+                    // not a dispatched action: closing the palette leaves the focus where the layer
+                    // it came from was, and on the Graph page an action dispatched there reached no
+                    // handler (QA 47 item 2: Open settings stayed on the Graph)
+                    Act::Settings => self.open_settings(crate::settings::Page::General, cx),
                     Act::Trash => self.show_view(crate::app::View::Trash, cx),
                     // not a dispatched action: the editor of a hidden note took the focus back, and an action
                     // dispatched from there reaches no handler on the Trash or a folder page

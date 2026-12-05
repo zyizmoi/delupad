@@ -841,6 +841,7 @@ impl Workspace {
                     self.sidebar_w(window),
                 ),
                 self.shell.check_hop(window),
+                window,
                 cx,
             ))
             .into_any_element()
@@ -2362,8 +2363,12 @@ impl Workspace {
         self.row_menu = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let _task_guard = task_guard;
             let (done, lists) = task.await;
+            // The delete's file task is done: let the page it opens be read. Held through the
+            // update below, the guard made the open of the neighbour fail silently
+            // (`save_before` refuses while a file task runs), and the window kept the deleted
+            // note's crumbs and an empty page (QA 47 item 7).
+            drop(task_guard);
             let _ = this.update_in(cx, |w, window, cx| {
                 let mut listed = ListedDocs {
                     root: String::new(),
@@ -2482,6 +2487,37 @@ impl Workspace {
             cx,
         );
         cx.notify();
+    }
+
+    /// Gives the caret back to the open note after a surface closes, or a step lands on it: the
+    /// editor's focus handle takes the focus, which draws the caret and, on Android, registers the
+    /// text input handler again — `reconcile_keyboard` in
+    /// `vendor/zed/crates/gpui_android/src/android/window.rs` then shows the IME, so a writer who
+    /// was typing before Settings keeps typing after it. The same call on every platform, as a tap
+    /// on the text does: GPUI routes focus through each platform's `focus` (web: the hidden
+    /// textarea in `vendor/zed/crates/gpui_web/src/ime_mirror.rs`; Android: the input connection).
+    /// A palette, a dialog or a rename keeps its focus, since it owns the keyboard while it is
+    /// open. Nothing happens off a note.
+    pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.view != View::Doc
+            || self.search_open
+            || self.confirm.is_some()
+            || self.doc_info.is_some()
+            || self.doc_props.is_some()
+            || self.export_md.is_some()
+            || self.import_apps.is_some()
+            || self.rename.is_some()
+        {
+            return false;
+        }
+        let Some(editor) = self.editor.clone() else {
+            return false;
+        };
+        let focus = editor.read(cx).focus.clone();
+        if !focus.is_focused(window) {
+            window.focus(&focus, cx);
+        }
+        true
     }
 
     /// Switch the main pane to a page (the default one, 回收站, 设置) or back to the document.
