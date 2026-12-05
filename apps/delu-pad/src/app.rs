@@ -354,6 +354,16 @@ pub fn bind_keys(cx: &mut App) {
     // Ctrl+Shift+D there (written cmd-shift-d, mapped by `pc_binding`): Ctrl+Alt reads as AltGr on Windows (#290).
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([KeyBinding::new("cmd-shift-d", ToggleDarkMode, None)]);
+    // The Perf HUD (feature `perf-hud`): ⌘⇧P, Ctrl+Shift+P on PCs. It only acts while developer
+    // mode is on, and the HUD never asks for a frame of its own.
+    #[cfg(feature = "perf-hud")]
+    cx.bind_keys([KeyBinding::new(
+        "cmd-shift-p",
+        crate::perf_hud::TogglePerfHud,
+        None,
+    )]);
+    #[cfg(feature = "perf-hud")]
+    cx.on_action(|_: &crate::perf_hud::TogglePerfHud, cx| crate::perf_hud::toggle(cx));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -567,6 +577,9 @@ pub struct Workspace {
     /// The failed change: (action, message); an empty action is page-wide.
     pub shortcut_error: Option<(String, String)>,
     pub settings_page: crate::settings::Page,
+    /// The Perf HUD's frame ring, text and process sampler (feature `perf-hud`).
+    #[cfg(feature = "perf-hud")]
+    pub(crate) perf_hud: crate::perf_hud::Hud,
     /// 版本历史: snapshots kept per document (1–30), cached for the settings page.
     pub history_limit: u32,
     /// 外观's theme dropdown while open: the theme its preview shows.
@@ -950,6 +963,8 @@ impl Workspace {
             Frame::Quick
         };
         crate::settings::load();
+        #[cfg(feature = "perf-hud")]
+        crate::perf_hud::init(cx);
         crate::settings::check_fonts(cx);
         // 文档字体's download list shows progress and what arrived.
         cx.observe_global::<crate::font_downloads::Tick>(|ws, cx| {
@@ -1277,6 +1292,8 @@ impl Workspace {
             shortcut_strokes: vec![],
             shortcut_error: None,
             settings_page: Default::default(),
+            #[cfg(feature = "perf-hud")]
+            perf_hud: Default::default(),
             history_limit,
             theme_menu: None,
             theme_anchor: Default::default(),
@@ -3349,8 +3366,19 @@ impl Workspace {
                     Ok(())
                 });
                 crate::changelog::migrated(&report);
-                crate::open_main_window(crate::devtools::scripted(), Some(window.bounds()), cx);
-                window.remove_window();
+                // The new window is a task; the old one closes once it exists,
+                // so the app never has no window (which quits it on some platforms).
+                let at = window.bounds();
+                let old = window.window_handle();
+                let opened = crate::open_main_window(crate::devtools::scripted(), Some(at), cx);
+                cx.spawn(async move |_this, cx| {
+                    if opened.await.is_ok() {
+                        cx.update(|cx| {
+                            let _ = old.update(cx, |_, window, _| window.remove_window());
+                        });
+                    }
+                })
+                .detach();
             }
         }
     }
@@ -4118,6 +4146,10 @@ impl Workspace {
             }));
         // Tab / ⇧Tab walk the window's controls; a key shows the focused one's ring, a click hides it
         // "DocView" scopes ⌘↵ (Check me) to a note: on the Graph, Tensions and the other pages it does nothing
+        #[cfg(feature = "perf-hud")]
+        let perf_hud = self.perf_hud.render(window, cx);
+        #[cfg(not(feature = "perf-hud"))]
+        let perf_hud: Option<AnyElement> = None;
         let key_ctx = if self.view == View::Doc {
             "Workspace DocView"
         } else {
@@ -4682,6 +4714,7 @@ impl Workspace {
             .children(toast)
             // the theme blink (design/motion.md): a flat veil for 240 ms after a theme change, then nothing
             .children(crate::design::motion::veil(window))
+            .children(perf_hud)
             .children(crate::devtools::frame_probe())
     }
 }
@@ -4702,72 +4735,88 @@ pub(crate) fn check_save_safety(phase: &str, cx: &mut App) {
     };
     if phase == "setup" {
         let mut store = cx.global::<SharedStore>().clone();
-        let mut windows = vec![];
-        for name in ["A", "B", "C"] {
-            let id = store.create_from(&doc(name)).unwrap();
-            let open_id = id.clone();
-            let handle = cx
-                .open_window(
-                    crate::devtools::parked(
-                        WindowOptions {
-                            focus: false,
-                            ..Default::default()
-                        },
-                        cx,
-                    ),
-                    |window, cx| {
-                        cx.new(|cx| Workspace::new_document_window(Some(open_id), None, window, cx))
-                    },
-                )
-                .unwrap();
-            handle
-                .update(cx, |ws, _, cx| {
-                    ws.editor.as_ref().unwrap().update(cx, |e, cx| {
-                        e.receive_document(
-                            &crate::editor::core::Core::new(doc(&format!("local-{name}"))),
+        // GPUI opens windows as tasks now; the checks run once the last one exists.
+        cx.spawn(async move |cx| {
+            let mut windows = vec![];
+            for name in ["A", "B", "C"] {
+                let id = store.create_from(&doc(name)).unwrap();
+                let open_id = id.clone();
+                let opened = cx.update(|cx| {
+                    cx.open_window(
+                        crate::devtools::parked(
+                            WindowOptions {
+                                focus: false,
+                                ..Default::default()
+                            },
                             cx,
-                        )
-                    });
-                    ws.unsaved = true;
-                    ws.edits += 1;
-                })
-                .unwrap();
-            if name != "C" {
-                delu_doc::vfs::write(
-                    store.file_path(&id).unwrap(),
-                    crate::docxml::serialize(&doc(&format!("disk-{name}"))),
-                )
-                .unwrap();
+                        ),
+                        |window, cx| {
+                            cx.new(|cx| {
+                                Workspace::new_document_window(Some(open_id), None, window, cx)
+                            })
+                        },
+                    )
+                });
+                let Ok(handle) = opened.await else {
+                    eprintln!("save-safety: a window could not be opened");
+                    return;
+                };
+                cx.update(|cx| {
+                    handle
+                        .update(cx, |ws, _, cx| {
+                            ws.editor.as_ref().unwrap().update(cx, |e, cx| {
+                                e.receive_document(
+                                    &crate::editor::core::Core::new(doc(&format!(
+                                        "local-{name}"
+                                    ))),
+                                    cx,
+                                )
+                            });
+                            ws.unsaved = true;
+                            ws.edits += 1;
+                        })
+                        .unwrap()
+                });
+                if name != "C" {
+                    delu_doc::vfs::write(
+                        store.file_path(&id).unwrap(),
+                        crate::docxml::serialize(&doc(&format!("disk-{name}"))),
+                    )
+                    .unwrap();
+                }
+                windows.push((handle, id));
             }
-            windows.push((handle, id));
-        }
-        quit(cx);
-        for (handle, _) in &windows[..2] {
-            handle
-                .update(cx, |ws, _, _| {
-                    assert!(ws.unsaved && matches!(ws.confirm, Some(Confirm::SaveFailed)))
-                })
-                .unwrap();
-        }
-        assert_eq!(store.load(&windows[2].1).unwrap().title.text, "local-C");
-        windows[0]
-            .0
-            .update(cx, |ws, window, cx| {
-                ws.resolve_save_failed(true, window, cx);
-                assert!(ws.unsaved);
-                ws.confirm = None;
-                ws.resolve_save_failed(false, window, cx);
-                assert!(!ws.unsaved);
-                assert_eq!(
-                    ws.editor.as_ref().unwrap().read(cx).core.doc.title.text,
-                    "disk-A"
+            cx.update(|cx| {
+                quit(cx);
+                for (handle, _) in &windows[..2] {
+                    handle
+                        .update(cx, |ws, _, _| {
+                            assert!(ws.unsaved && matches!(ws.confirm, Some(Confirm::SaveFailed)))
+                        })
+                        .unwrap();
+                }
+                assert_eq!(store.load(&windows[2].1).unwrap().title.text, "local-C");
+                windows[0]
+                    .0
+                    .update(cx, |ws, window, cx| {
+                        ws.resolve_save_failed(true, window, cx);
+                        assert!(ws.unsaved);
+                        ws.confirm = None;
+                        ws.resolve_save_failed(false, window, cx);
+                        assert!(!ws.unsaved);
+                        assert_eq!(
+                            ws.editor.as_ref().unwrap().read(cx).core.doc.title.text,
+                            "disk-A"
+                        );
+                    })
+                    .unwrap();
+                cx.set_global(SaveSafetyQa(windows));
+                eprintln!(
+                    "save-safety: all windows checked; successful sibling saved; retry and reload checked"
                 );
-            })
-            .unwrap();
-        cx.set_global(SaveSafetyQa(windows));
-        eprintln!(
-            "save-safety: all windows checked; successful sibling saved; retry and reload checked"
-        );
+            });
+        })
+        .detach();
     } else {
         let windows = cx.global::<SaveSafetyQa>().0.clone();
         windows[1]

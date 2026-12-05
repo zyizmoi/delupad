@@ -11,7 +11,7 @@ use crate::feedback::Feedback;
 use crate::ids::{BlockId, ByteRange};
 use crate::prompt::{BlockText, EarlierBlock};
 use crate::schema::{Confidence, FallacyName, Kind, Severity, Source};
-use crate::text::{find_quote, fingerprint, normalise_key, truncate_words};
+use crate::text::{find_quote, fingerprint, normalise_key, strip_url_schemes, truncate_words};
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const MAX_ITEMS: usize = 50;
@@ -23,6 +23,12 @@ const QUESTION_WORDS: usize = 40;
 
 /// Phrases that mean the model is offering wording, or has been steered by
 /// injected text. Annotations containing them are dropped.
+///
+/// This is a heuristic, not a boundary. It catches the common phrasings; a model or an injected
+/// note can put the same offer in words the list does not carry. What holds is structural: no
+/// path takes model text into a note (Article 5), every quote must be found verbatim in the
+/// user's block, and the margin draws model text as plain words. Do not cite the list as the
+/// defence, and do not grow it instead of keeping those properties.
 const FORBIDDEN: [&str; 19] = [
     "you could say",
     "you could write",
@@ -110,12 +116,15 @@ fn extract_json(raw: &str) -> Result<Value, ProcessError> {
     }
 }
 
+/// Model text as the margin stores it: whitespace and controls or `<` `>` dropped (so it cannot
+/// forge prompt tags or markup), URL schemes dropped (so no renderer can linkify it), cut to
+/// `max_words` words.
 fn clean(s: &str, max_words: usize) -> String {
     let filtered: String = s
         .chars()
         .filter(|c| c.is_whitespace() || !(c.is_control() || matches!(c, '<' | '>')))
         .collect();
-    truncate_words(&filtered, max_words)
+    truncate_words(&strip_url_schemes(&filtered), max_words)
 }
 
 fn proposes_wording(text: &str) -> bool {
@@ -410,6 +419,19 @@ mod tests {
         assert_eq!(out[0].range.slice(TEXT), Some("this plan.  It will"));
         assert_eq!(out[0].run_id, 7);
         assert_eq!(out[0].created_at_ms, 99);
+    }
+
+    #[test]
+    fn a_url_in_model_text_is_kept_as_plain_words() {
+        let p = plan();
+        let mut item = ann("b1", "this plan. It will", "question", "major", "high");
+        item["title"] = json!("Source https://example.com/a");
+        item["body"] = json!("<b> HTTP://example.com/b </b> says so.");
+        let out = run(&p, vec![item], &Feedback::default());
+        assert_eq!(out.len(), 1);
+        // No scheme (no renderer can linkify it) and no angle brackets (no markup).
+        assert_eq!(out[0].title, "Source example.com/a");
+        assert_eq!(out[0].body, "b example.com/b /b says so.");
     }
 
     #[test]
