@@ -11,6 +11,7 @@ use delu_doc::top_folders::{AddError, RenameError, TopFolder, TopFolders};
 use delu_doc::vfs::PathExt as _;
 use std::{
     cell::RefCell,
+    collections::HashSet,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -537,6 +538,19 @@ impl SharedStore {
                 f(s);
             }
         }
+    }
+
+    /// The ids of the pages whose `[[…]]` links name `stem`, in every open top-level folder, from
+    /// the libraries' last listings (`Store::wiki_backlinks`): no file is read.
+    pub fn wiki_backlinks(&self, stem: &str) -> HashSet<String> {
+        let sh = self.0.borrow();
+        let mut out = HashSet::new();
+        for r in &sh.tops.folders {
+            if let Some(s) = &r.store {
+                out.extend(s.wiki_backlinks(stem).into_iter().map(str::to_owned));
+            }
+        }
+        out
     }
 
     pub fn take_warnings(&self) -> Vec<String> {
