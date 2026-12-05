@@ -55,7 +55,7 @@ platforms/web/build.sh target/web-out        # web profile + wasm-opt -Oz
 
 `cargo check -p delu-pad --target wasm32-unknown-unknown` and the matching `cargo clippy` pass with zero warnings. `delu_cli` compiles to an empty binary there (its body is in `apps/delu-cli/src/lib.rs` behind `cfg(not(target_family = "wasm"))`).
 
-Time: about 4 m 30 s when the web profile changes; wasm size is tracked in [APP.md](docs/architecture/APP.md#download-size-web-release) and CONSTITUTION Article 1. The page loads `libraries/<name>.qmdb`; Delu Pad bundles `platforms/web/delu-library/` (plain Markdown) as `libraries/delu.qmdb` and opens it by default. Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
+Time: about 4 m 30 s when the web profile changes; wasm size is tracked in [APP.md](docs/architecture/APP.md#download-size-web-release) and CONSTITUTION Article 1. The page loads `libraries/<name>.qmdb`; with no `?lib=` it opens the show-off demo (`platforms/web/delu-demo`, packed as `libraries/delu-demo.qmdb`), and `?lib=delu` opens the 412-note mockup library (`platforms/web/delu-library/` plus filler). Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
 
 ### Android build
 
