@@ -198,14 +198,19 @@ pub fn export(doc: &Document, opts: &Options) -> Export {
 }
 
 /// A text opening with a `---` line (a divider first) would read back as front matter
-/// when a second `---` line follows: the first is written `***`.
+/// when a second `---` line follows: the first is written `***`. Both EOLs are recognised.
 fn not_front_matter(text: String) -> String {
-    match text
-        .strip_prefix("---\n")
-        .filter(|_| !front_matter(&text).0.is_empty())
-    {
-        Some(rest) => format!("***\n{rest}"),
-        None => text,
+    let (eol, rest) = if let Some(rest) = text.strip_prefix("---\r\n") {
+        ("\r\n", rest)
+    } else if let Some(rest) = text.strip_prefix("---\n") {
+        ("\n", rest)
+    } else {
+        return text;
+    };
+    if front_matter(&text).0.is_empty() {
+        text
+    } else {
+        format!("***{eol}{rest}")
     }
 }
 
@@ -1089,14 +1094,33 @@ fn link_target(s: &str) -> String {
 
 /// Splits off a leading YAML front matter block (`---` … `---`), kept
 /// verbatim and written back unchanged.
+///
+/// A note without front matter is all body. With one, the closing fence's own line
+/// ending and the blank body lines right after it stay with the front string: that is
+/// the product behaviour the properties sheet has always had (`FrontMatterEnd` names
+/// the offset where the remaining body starts).
 pub fn front_matter(text: &str) -> (&str, &str) {
-    // one parser for the block, the one the reader and the graph use (`delu_md::frontmatter_end`)
-    let Some(at) = delu_md::frontmatter_end(text) else {
-        return ("", text);
-    };
-    let tail = &text[at..];
+    split_front(&delu_md::locate(text))
+}
+
+/// `front_matter`, on a layout the caller already has.
+pub(crate) fn split_front<'a>(layout: &delu_md::NoteLayout<'a>) -> (&'a str, &'a str) {
+    if layout.front_matter.is_none() {
+        return ("", layout.bytes);
+    }
+    let at = layout.front_matter_end().0.0;
+    let tail = layout.bytes.get(at..).unwrap_or("");
     let blank = tail.len() - tail.trim_start_matches(['\n', '\r']).len();
-    (&text[..at + blank], &text[at + blank..])
+    (
+        layout.bytes.get(..at + blank).unwrap_or(""),
+        layout.bytes.get(at + blank..).unwrap_or(""),
+    )
+}
+
+/// The front matter of `layout`, without a leading BOM.
+pub(crate) fn front_matter_without_bom<'a>(layout: &delu_md::NoteLayout<'a>) -> &'a str {
+    let front = split_front(layout).0;
+    front.strip_prefix('\u{feff}').unwrap_or(front)
 }
 
 /// When front matter (`front_matter`'s first part) says its page was made
@@ -1809,10 +1833,9 @@ fn walk_names(vault: &Path, hidden: bool) -> Names {
 /// the folder of a file outside the library, which relative images resolve
 /// against.
 pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
-    let text = text.trim_start_matches('\u{feff}');
-    let (front, body) = front_matter(text);
+    let layout = delu_md::locate(text);
     let mut blocks = crate::paste::markdown_to_blocks(
-        body,
+        layout.body(),
         crate::paste::Off {
             file: true,
             alt: true,
@@ -1826,7 +1849,7 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
         blocks.push(Block::text(""));
     }
     Document {
-        title: RichText::plain(full_title(front, title)),
+        title: RichText::plain(full_title(layout.front_matter_text().unwrap_or(""), title)),
         icon: None,
         cover: None,
         blocks,
@@ -1857,19 +1880,22 @@ pub fn full_title(front: &str, stem: &str) -> String {
 /// `front_with_title`).
 pub const DELU_TITLE: &str = "delu-title";
 
-/// The dominant line ending of a file's text (its first line break's).
-pub fn line_ending(text: &str) -> &'static str {
-    match text.find('\n') {
-        Some(i) if i > 0 && text.as_bytes()[i - 1] == b'\r' => "\r\n",
-        _ => "\n",
-    }
+/// The EOL a new front-matter line in `layout` uses: the block's own opening EOL, else the
+/// first body line's, else `\n`.
+fn front_eol(layout: &delu_md::NoteLayout<'_>) -> &'static str {
+    layout
+        .front_matter
+        .as_ref()
+        .map_or_else(|| layout.neighbour_eol(layout.body_start.0), |f| f.open_eol)
+        .as_str()
 }
 
 /// `front` (a file's front matter, `front_matter`'s first part) with the page's whole `title`
 /// kept in it when the file name cannot hold it: `:` and `/` swapped, spaces folded, or the
 /// name cut at 120 bytes. `stem` is the name now; `local`, a 本机文件 (named by another
 /// rule); `wrote`, the value Delu put in the key earlier and the rename has not followed yet;
-/// `eol`, the file's line ending, for a block made new.
+/// `layout`, the file's one layout: a new block takes the opening EOL of its front matter,
+/// else the first body line's EOL.
 ///
 /// Delu edits only what it wrote. A `title:` key that is absent, or one-line, that the name
 /// cannot say whole and that is the slug of `stem` (or is `wrote`) is Delu's: it holds the title.
@@ -1883,10 +1909,11 @@ pub fn front_with_title<'a>(
     stem: &str,
     local: bool,
     wrote: Option<&str>,
-    eol: &str,
+    layout: &delu_md::NoteLayout<'_>,
 ) -> std::borrow::Cow<'a, str> {
     use delu_md::KeyValue;
     use std::borrow::Cow;
+    let eol = front_eol(layout);
     let title = title.trim();
     if title.is_empty() {
         return Cow::Borrowed(front);
@@ -1896,10 +1923,19 @@ pub fn front_with_title<'a>(
     // its last key does, and the blank lines the file began with stay
     let without = |front: &str, key: &str| -> String {
         let out = delu_md::frontmatter_remove(front, key);
-        let bare = format!("---{eol}---{eol}{eol}");
-        match out.strip_prefix(bare.as_str()) {
-            Some(rest) => rest.to_string(),
-            None => out,
+        // Removing the last key drops the block itself (§8.6). Of the folded blank lines
+        // that followed it, one separated Delu's block from the body; the rest were the
+        // file's own and stay, so the note goes back to the bytes it started with.
+        if delu_md::locate(&out).front_matter.is_none() {
+            if let Some(rest) = out.strip_prefix("\r\n") {
+                rest.to_string()
+            } else if let Some(rest) = out.strip_prefix('\n') {
+                rest.to_string()
+            } else {
+                out
+            }
+        } else {
+            out
         }
     };
     let delu = delu_md::frontmatter_key(front, DELU_TITLE);
@@ -1967,6 +2003,18 @@ pub fn write_file(doc: &Document, front: &str, base: Option<&Path>) -> String {
 /// `write_file` with the copies to make beside a 本机文件 (`Export::files`,
 /// relative to the file's folder).
 pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
+    let layout = delu_md::locate(opts.original.unwrap_or(""));
+    write_file_with_layout(doc, front, opts, &layout)
+}
+
+/// `write_file_with` with the file's layout already parsed, so one save parses its
+/// envelope once.
+pub(crate) fn write_file_with_layout(
+    doc: &Document,
+    front: &str,
+    opts: &Options,
+    layout: &delu_md::NoteLayout<'_>,
+) -> Export {
     let opts = Options {
         in_place: true,
         file: true,
@@ -1992,8 +2040,8 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
     // Those the file being saved ends with are its own, though (`&nbsp;` written last; a line of
     // spaces is none).
     let blank = |p: &Piece| p.text.lines().all(|l| l.trim() == BLANK);
-    let own = opts.original.map_or(0, |o| {
-        front_matter(o.trim_start_matches('\u{feff}'))
+    let own = opts.original.map_or(0, |_| {
+        split_front(layout)
             .1
             .lines()
             .map(str::trim)
@@ -2014,15 +2062,15 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
     // not even then where the fresh form misreads too (a construct the writer
     // cannot say): the file's untouched lines are worth more than a form that is wrong anyway.
     let body = match opts.original {
-        Some(original) => [(false, true), (true, true), (false, false), (true, false)]
+        Some(_) => [(false, true), (true, true), (false, false), (true, false)]
             .into_iter()
-            .map(|(strict, least)| preserve(original, &pieces, &opts, strict, least))
+            .map(|(strict, least)| preserve(layout, &pieces, &opts, strict, least))
             .find(|body| reads_as(body, &canonical, &opts))
             .unwrap_or_else(|| {
                 if reads_as(&canonical, &canonical, &opts) {
                     canonical
                 } else {
-                    preserve(original, &pieces, &opts, false, true)
+                    preserve(layout, &pieces, &opts, false, true)
                 }
             }),
         None => canonical,
@@ -2032,13 +2080,24 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
     } else {
         body
     };
-    // (front matter whose closing `---` ends the file has no line break after it to start the body on)
+    // (front matter whose closing `---` ends the file has no line break after it to start the
+    // body on: use its own EOL, never a hardcoded one)
     let text = if body.trim().is_empty() {
         front.to_string()
-    } else if front.is_empty() || front.ends_with('\n') {
+    } else if front.is_empty()
+        || front == "\u{feff}"
+        || front
+            .strip_prefix('\u{feff}')
+            .unwrap_or(front)
+            .ends_with('\n')
+    {
         format!("{front}{body}")
     } else {
-        format!("{front}\n{body}")
+        let eol = layout
+            .front_matter
+            .as_ref()
+            .map_or(delu_md::Eol::Lf, |f| f.close_eol.unwrap_or(f.open_eol));
+        format!("{front}{}{body}", eol.as_str())
     };
     Export {
         text,
@@ -2051,10 +2110,67 @@ pub fn write_file_with(doc: &Document, front: &str, opts: &Options) -> Export {
 /// that matches one of the file's blocks (same text when written) is that
 /// block's lines as they are; between two such neighbours the file's own
 /// blank lines stay too. Only changed blocks take the written form.
-fn preserve(original: &str, pieces: &[Piece], opts: &Options, strict: bool, least: bool) -> String {
-    let (_, body) = front_matter(original.trim_start_matches('\u{feff}'));
-    let crlf = body.contains("\r\n");
-    let norm = body.replace("\r\n", "\n");
+fn preserve(
+    layout: &delu_md::NoteLayout<'_>,
+    pieces: &[Piece],
+    opts: &Options,
+    strict: bool,
+    least: bool,
+) -> String {
+    // The BOM is not body data: the caller reattaches it (store) or carries it in `front`
+    // (merge_file), so the preserve walk starts at the first body byte.
+    let full_body = split_front(layout).1;
+    let body = full_body.strip_prefix('\u{feff}').unwrap_or(full_body);
+    let norm = body.replace("\r\n", "\n").replace('\r', "\n");
+    // Every line of the body keeps its own bytes: content and the terminator it came with.
+    // Only lines written fresh pick an EOL, from their neighbour.
+    let mut lines: Vec<&str> = Vec::new();
+    let mut eols: Vec<&str> = Vec::new();
+    {
+        let bytes = body.as_bytes();
+        let (mut start, mut i) = (0usize, 0usize);
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => {
+                    lines.push(body.get(start..i).unwrap_or(""));
+                    eols.push("\n");
+                    i += 1;
+                    start = i;
+                }
+                b'\r' => {
+                    lines.push(body.get(start..i).unwrap_or(""));
+                    if bytes.get(i + 1) == Some(&b'\n') {
+                        eols.push("\r\n");
+                        i += 2;
+                    } else {
+                        eols.push("\n");
+                        i += 1;
+                    }
+                    start = i;
+                }
+                _ => i += 1,
+            }
+        }
+        lines.push(body.get(start..).unwrap_or(""));
+        eols.push("");
+    }
+    let default_eol = eols
+        .iter()
+        .copied()
+        .find(|e| !e.is_empty())
+        .unwrap_or(front_eol(layout));
+    let eol_before = |k: usize| -> &str {
+        if k > 0 {
+            let e = eols.get(k - 1).copied().unwrap_or("");
+            if !e.is_empty() {
+                return e;
+            }
+        }
+        eols.get(k)
+            .copied()
+            .filter(|e| !e.is_empty())
+            .unwrap_or("\n")
+    };
     let (mut blocks, spans) = crate::paste::markdown_to_blocks_with_lines(
         &norm,
         crate::paste::Off {
@@ -2123,22 +2239,32 @@ fn preserve(original: &str, pieces: &[Piece], opts: &Options, strict: bool, leas
             prev_list = list;
         }
     }
-    let lines: Vec<&str> = norm.split('\n').collect();
-    let text_of = |(a, b): (usize, usize)| lines[a..b].join("\n");
-    // Lines `[a, b)` as the text between two blocks (each line plus its newline).
+    let text_of = |(a, b): (usize, usize)| -> String {
+        let mut out = String::new();
+        for i in a..b {
+            out.push_str(lines.get(i).copied().unwrap_or(""));
+            if i + 1 < b {
+                out.push_str(eols.get(i).copied().unwrap_or(""));
+            }
+        }
+        out
+    };
+    // Lines `[a, b)` as the bytes between two blocks, each with its own terminator.
     let gap = |a: usize, b: usize| -> String {
-        std::iter::once("\n".to_string())
-            .chain(lines[a..b].iter().map(|l| format!("{l}\n")))
-            .collect()
+        let mut out = String::new();
+        if a > 0 {
+            out.push_str(eols.get(a - 1).copied().unwrap_or(""));
+        }
+        for i in a..b {
+            out.push_str(lines.get(i).copied().unwrap_or(""));
+            out.push_str(eols.get(i).copied().unwrap_or(""));
+        }
+        out
     };
     // Paragraphs `k - 1` and `k` of the file set off by one line break, as
     // Obsidian writes lines: a paragraph edited or added there is too (#463).
     let tight_at = |k: usize| {
-        k > 0
-            && k < old.len()
-            && old[k - 1].2
-            && old[k].2
-            && gap(old[k - 1].1.1, old[k].1.0) == "\n"
+        k > 0 && k < old.len() && old[k - 1].2 && old[k].2 && old[k].1.0 == old[k - 1].1.1
     };
     let matched = match_pieces(
         &old.iter().map(|o| o.0.as_str()).collect::<Vec<_>>(),
@@ -2156,6 +2282,7 @@ fn preserve(original: &str, pieces: &[Piece], opts: &Options, strict: bool, leas
         });
     }
     let mut out = String::new();
+    let mut last_eol = default_eol;
     for (j, p) in pieces.iter().enumerate() {
         let m = matched[j];
         // A changed paragraph after a paragraph, where the file's are tight:
@@ -2174,13 +2301,15 @@ fn preserve(original: &str, pieces: &[Piece], opts: &Options, strict: bool, leas
         } else {
             p.sep
         };
+        let written_eol = at[j].map_or(last_eol, eol_before);
+        let sep_written = sep.replace('\n', written_eol);
         match (j, at[j]) {
-            (0, Some(0)) => out.push_str(
-                &lines[..old[0].1.0]
-                    .iter()
-                    .map(|l| format!("{l}\n"))
-                    .collect::<String>(),
-            ),
+            (0, Some(0)) => {
+                for i in 0..old[0].1.0 {
+                    out.push_str(lines.get(i).copied().unwrap_or(""));
+                    out.push_str(eols.get(i).copied().unwrap_or(""));
+                }
+            }
             (0, _) => {}
             (_, Some(k)) if k > 0 && at[j - 1] == Some(k - 1) => {
                 // The file's spacing, when it means the same: tight (one
@@ -2188,60 +2317,75 @@ fn preserve(original: &str, pieces: &[Piece], opts: &Options, strict: bool, leas
                 // line or more) where it is loose. Otherwise `- a` and a new
                 // paragraph `b` would join, or one list read back as two.
                 let g = gap(old[k - 1].1.1, old[k].1.0);
-                let (lines, tight) = (g.matches('\n').count(), sep == "\n");
+                let break_count = 1 + old[k].1.0.saturating_sub(old[k - 1].1.1);
+                let tight = break_count == 1;
                 let edited = m.is_none() || matched[j - 1].is_none();
                 // Two lists the file set apart (`* a`, blank, `+ b`; `1)` then `1.`) stay apart: Obsidian reads them as two.
                 let lists = pieces[j - 1].list && p.list;
                 let keep = if strict {
-                    (lines == 1) == tight
+                    (break_count == 1) == tight
                 } else {
-                    !edited || ((!tight || lists) && lines >= 2)
+                    !edited || ((!tight || lists) && break_count >= 2)
                 };
-                out.push_str(if keep { &g } else { sep });
+                out.push_str(if keep { &g } else { &sep_written });
             }
-            _ => out.push_str(sep),
+            _ => out.push_str(&sep_written),
         }
         match m {
-            Some(k) => out.push_str(&text_of(old[k].1)),
+            Some(k) => {
+                out.push_str(&text_of(old[k].1));
+                let end = old[k].1.1;
+                last_eol = if end > 0 {
+                    eol_before(end)
+                } else {
+                    default_eol
+                };
+            }
             None if least => {
                 let was = at[j].map(|k| text_of(old[k].1)).unwrap_or_default();
-                out.push_str(&least_escaped(
-                    &as_written(&p.text, &was, opts),
-                    &p.text,
-                    &was,
-                    opts,
-                ));
+                out.push_str(
+                    &least_escaped(&as_written(&p.text, &was, opts), &p.text, &was, opts)
+                        .replace('\n', written_eol),
+                );
             }
-            None => out.push_str(&p.text),
+            None => out.push_str(&p.text.replace('\n', written_eol)),
         }
     }
     // The file's own ending when its last block is still last.
     match (at.last().copied().flatten(), old.last()) {
         (Some(k), Some((_, (_, end), _))) if k + 1 == old.len() => {
-            let tail = lines[*end..].join("\n");
-            out.push('\n');
-            out.push_str(&tail);
+            if *end > 0 {
+                out.push_str(eol_before(*end));
+            }
+            for i in *end..lines.len() {
+                out.push_str(lines.get(i).copied().unwrap_or(""));
+                out.push_str(eols.get(i).copied().unwrap_or(""));
+            }
             if !out.ends_with('\n') {
-                out.push('\n');
+                out.push_str(default_eol);
             }
         }
         _ if out.is_empty() => {}
         _ => {
             let n = out.trim_end().len();
             out.truncate(n);
-            out.push('\n');
+            out.push_str(default_eol);
         }
     }
     // A file that did not end in a line break still does not.
-    if !norm.trim().is_empty()
-        && !norm.ends_with('\n')
-        && out.ends_with('\n')
-        && !out.ends_with("\n\n")
-    {
-        out.pop();
-    }
-    if crlf {
-        out = out.replace('\n', "\r\n");
+    if !body.trim().is_empty() && !body.ends_with(['\n', '\r']) && out.ends_with('\n') {
+        let two = out.ends_with("\n\n")
+            || out.ends_with("\r\n\r\n")
+            || out.ends_with("\n\r\n")
+            || out.ends_with("\r\n\n");
+        if !two {
+            if out.ends_with("\r\n") {
+                let n = out.len() - 2;
+                out.truncate(n);
+            } else {
+                out.pop();
+            }
+        }
     }
     out
 }
