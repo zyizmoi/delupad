@@ -28,10 +28,15 @@ const MAX_HITS: usize = 6;
 
 /// How the choice question is asked.
 enum How {
-    /// The decision model (Jev): one forward pass, no text. The address and the key.
-    Jev(String, delu_ports::SecretValue),
+    /// The decision model (Jev): one forward pass, no text. The gated HTTP client, the address and
+    /// the key.
+    Jev(
+        crate::delu_egress::SharedClient,
+        String,
+        delu_ports::SecretValue,
+    ),
     /// The user's own model, thinking off.
-    Model(crate::delu_reader::provider::SharedClient, ModelRef),
+    Model(crate::delu_egress::SharedClient, ModelRef),
 }
 
 type Routed = (Result<Suggestion, String>, Usage, Option<u64>, String);
@@ -86,13 +91,16 @@ impl Workspace {
         if crate::delu_consent::request_auto(crate::delu_consent::Action::VoiceRoute, cx) {
             return;
         }
+        if crate::delu_consent::live_held(cx) {
+            return;
+        }
+        let Some((egress, session_model)) = self.reader.llm.clone() else {
+            return;
+        };
         let how = if let Some(d) = self.reader.decider.as_ref() {
-            How::Jev(d.gate.url.clone(), d.key.clone())
+            How::Jev(egress, d.gate.url.clone(), d.key.clone())
         } else if !self.reader.mock && self.reader.refusal.is_none() {
-            match self.reader.llm.clone() {
-                Some((client, model)) => How::Model(client, model),
-                None => return,
-            }
+            How::Model(egress, session_model)
         } else {
             return;
         };
@@ -100,10 +108,9 @@ impl Workspace {
             let t0 = crate::delu_reader::clock::now_ms();
             let ask = async {
                 match how {
-                    How::Jev(url, key) => {
-                        let http = delu_llm::FetchHttp::new();
+                    How::Jev(egress, url, key) => {
                         let q = delu_voice::choice_question(&local, &t);
-                        let (r, u) = delu_ai::JevChoice::ask_at(&http, &url, &key, &q).await;
+                        let (r, u) = delu_ai::JevChoice::ask_at(&*egress, &url, &key, &q).await;
                         let usage = u
                             .as_ref()
                             .map(crate::delu_reader::decide::as_usage)
@@ -248,6 +255,9 @@ impl Workspace {
         self.reader_sync_client(cx);
         // Nothing leaves the device while the consent sheet is unanswered; the sheet is the ask.
         if crate::delu_consent::request_auto(crate::delu_consent::Action::VoiceTitle, cx) {
+            return;
+        }
+        if crate::delu_consent::live_held(cx) {
             return;
         }
         if self.reader.mock || self.reader.refusal.is_some() {

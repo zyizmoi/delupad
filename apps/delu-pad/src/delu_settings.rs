@@ -1186,7 +1186,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
             let secrets = cx.global::<ReaderUi>().secrets.clone();
             if !text.is_empty() {
                 put_key(&secrets, p, &text);
-                crate::delu_consent::key_saved(cx);
+                crate::delu_consent::key_saved(w, cx);
                 w.reader_apply_prefs(cx);
             }
             f.update(cx, |f, cx| f.set_text("", cx));
@@ -1267,7 +1267,7 @@ impl Workspace {
                 match result {
                     Ok(who) => {
                         ui.account = Some(who);
-                        crate::delu_consent::key_saved(cx);
+                        crate::delu_consent::key_saved(w, cx);
                     }
                     Err(e) => ui.signin_error = Some(format!("Sign-in did not finish: {e}")),
                 }
@@ -2184,7 +2184,7 @@ impl Workspace {
             ui.removing = false;
             w.set_pref(|p| p.reader.pick_provider(q), cx);
             if q.is_remote() && crate::delu_settings::provider_ready(cx, q) {
-                crate::delu_consent::key_saved(cx);
+                crate::delu_consent::key_saved(w, cx);
             }
         });
         if tile_mode {
@@ -2567,7 +2567,7 @@ impl Workspace {
                         if !t.is_empty() {
                             let secrets = cx.global::<ReaderUi>().secrets.clone();
                             put_key(&secrets, p, &t);
-                            crate::delu_consent::key_saved(cx);
+                            crate::delu_consent::key_saved(w, cx);
                             w.reader_apply_prefs(cx);
                             let ui = cx.global_mut::<ReaderUi>();
                             ui.editing = false;

@@ -27,7 +27,7 @@ use delu_graph::{
     AreaView, EdgeId, EdgeType, GraphEngine, Hop, Layout, LayoutConfig, LayoutInput, LayoutPlan,
     NoteKey, Path as GraphPath, Point, Power, RelationGate, Tension, plan_layout,
 };
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task, WeakEntity};
+use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task, WeakEntity};
 
 #[cfg(target_family = "wasm")]
 use super::build::Step;
@@ -36,8 +36,8 @@ use super::checks::{self, Checked, RelationMock};
 use super::core::{ActionError, Confirmation, GraphCore, ProposalCard};
 use super::prefs::GraphPrefs;
 use super::usage::{UsageLedger, UsageRecord};
+use crate::delu_egress::Egress;
 use crate::delu_reader::clock::{UlidIds, now_ms};
-use crate::delu_reader::provider::Llm;
 use crate::delu_reader::runtime::{Sensed, SharedSpend};
 #[cfg(target_family = "wasm")]
 use delu_graph::LayoutProgress;
@@ -77,8 +77,8 @@ pub(crate) enum GraphEvent {
     /// Confirm or undo wrote this note (a path in the library): the editor reloads it, keeping the caret.
     NoteWritten(String),
     /// A manual relation check was asked for while the consent sheet is unanswered: the window
-    /// opens its sheet and the pass waits.
-    Consent,
+    /// that asked opens its sheet and the pass waits.
+    Consent(EntityId),
     /// What the relation checks spent today changed: (day, micro-dollars), to save with the reader's.
     Spend(u64, u64),
 }
@@ -99,7 +99,7 @@ pub(crate) enum Phase {
 /// The reader's provider as the relation checks use it.
 #[derive(Clone)]
 pub(crate) struct LlmHandle {
-    pub(crate) client: delu_reader::SharedLlm<Llm>,
+    pub(crate) client: delu_reader::SharedLlm<Egress>,
     pub(crate) model: ModelRef,
     pub(crate) mock: bool,
     pub(crate) refusal: Option<String>,
@@ -129,7 +129,7 @@ pub(crate) struct GraphStatus {
 
 enum Runner {
     Mock,
-    Real(delu_reader::SharedLlm<Llm>),
+    Real(delu_reader::SharedLlm<Egress>),
 }
 
 async fn run_check(r: Runner, req: CompletionRequest) -> Result<CompletionResponse, LlmError> {
@@ -1180,9 +1180,9 @@ impl GraphModel {
     }
 
     /// Starts the first pass over the whole library, inside the same two caps.
-    pub(crate) fn start_library_pass(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn start_library_pass(&mut self, asked_by: EntityId, cx: &mut Context<Self>) {
         if self.llm.as_ref().is_some_and(|l| l.disclosure_held) {
-            cx.emit(GraphEvent::Consent);
+            cx.emit(GraphEvent::Consent(asked_by));
             return;
         }
         self.library_pass = true;
