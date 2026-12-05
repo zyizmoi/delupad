@@ -159,19 +159,29 @@ impl RenderOnce for Switch {
                 } else {
                     at
                 };
-                // the thumb pops across on the pop spring (design/motion.md, "Settings"); with reduced
-                // motion it is there at once
-                let k = if super::motion::full() {
-                    at.map_or(1., |at| {
-                        (at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.)
-                    })
+                // the thumb pops across on the pop spring at Playful; Gentle slides it on a short
+                // ease; Off puts it there at once (design/motion.md, "Settings")
+                let level = super::motion::level();
+                let dur = if level == super::motion::Level::Playful {
+                    SLIDE
                 } else {
+                    super::motion::SHORT
+                };
+                let k = if level == super::motion::Level::Off {
                     1.
+                } else {
+                    at.map_or(1., |at| {
+                        (at.elapsed().as_secs_f32() / dur.as_secs_f32()).min(1.)
+                    })
                 };
                 if k < 1. {
                     window.request_animation_frame();
                 }
-                let e = super::motion::spring_pop(k);
+                let e = if level == super::motion::Level::Playful {
+                    super::motion::spring_pop(k)
+                } else {
+                    super::motion::ease_out(k)
+                };
                 if on { e } else { 1. - e }
             }
             None => {

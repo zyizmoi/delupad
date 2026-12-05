@@ -159,7 +159,7 @@ impl Shell {
         };
         let t = crate::design::motion::since(at).as_secs_f32()
             / crate::design::motion::BEAT.as_secs_f32();
-        if t >= 1. || !crate::design::motion::full() {
+        if t >= 1. || !crate::design::motion::playful() {
             self.check_at.set(None);
             return 0.;
         }

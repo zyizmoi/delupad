@@ -39,11 +39,6 @@ pub fn feishu() -> bool {
 pub(crate) fn set_base(feishu: bool) {
     FEISHU.store(feishu, Ordering::Relaxed);
 }
-/// Motion is at the Full level (Settings > Motion is "Playful" and the system does not ask for
-/// less): folding, the selection and hover animate too (else they answer at once).
-pub fn motion_high() -> bool {
-    crate::design::motion::full()
-}
 /// 打字机模式 is on (typewriter.rs).
 pub fn typewriter() -> bool {
     TYPEWRITER.load(Ordering::Relaxed)
@@ -130,8 +125,8 @@ pub struct Preferences {
     pub appearance: String,
     /// The last version that opened this library (changelog.rs).
     pub seen_version: String,
-    /// Motion (design/motion.md): "low" is Gentle (fades only); empty, the default, and the older
-    /// "high" are Playful.
+    /// Motion (design/motion.md): "off" is Off, "low" is Gentle, and empty (the default) or the
+    /// older "high" are Playful. The OS reduced-motion setting overrides all three with Off.
     pub motion: String,
     /// 快捷新建 (⌘N) 的默认类型: "doc", "markdown", or empty to repeat the last one.
     pub new_default: String,
@@ -419,7 +414,11 @@ fn apply(p: Preferences) {
     TEST_PREFS.with(|t| *t.borrow_mut() = Some(p.clone()));
     FEISHU.store(p.feishu, Ordering::Relaxed);
     crate::model::set_untitled(localize(crate::model::UNTITLED));
-    crate::design::motion::set_gentle(p.motion == "low");
+    crate::design::motion::set_level(match p.motion.as_str() {
+        "off" => crate::design::motion::Level::Off,
+        "low" => crate::design::motion::Level::Gentle,
+        _ => crate::design::motion::Level::Playful,
+    });
     TYPEWRITER.store(p.typewriter, Ordering::Relaxed);
     PARAGRAPH_FOCUS.store(p.paragraph_focus, Ordering::Relaxed);
     VIM.store(p.vim, Ordering::Relaxed);
@@ -3140,9 +3139,9 @@ impl Workspace {
                         segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
                             |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
                     }).into_any_element(),
-                    row(tr("动画", "Motion"), Some(tr("柔和：只有淡入淡出。活泼：界面会动，Delu 也会有反应。", "Gentle: fades only, nothing travels or bounces. Playful: things move, and Delu reacts to what you do.").into()),
-                        segmented("motion", &[tr("柔和", "Gentle"), tr("活泼", "Playful")], usize::from(prefs().motion != "low"),
-                            |w, i, cx| w.set_pref(|p| p.motion = ["low", ""][i].into(), cx), cx)).into_any_element(),
+                    row(tr("动画", "Motion"), Some(tr("关闭：界面不动，直接到终态。柔和：短暂的淡入淡出和一点点位移，没有弹簧。活泼：有弹簧、错落的入场，Delu 也会有反应。", "Off: nothing moves, surfaces are simply there. Gentle: short fades and a small nudge, no springs. Playful: springs, staggered entrances, and Delu reacts to what you do.").into()),
+                        segmented("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
+                            |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
                 ]))
                 // 界面, then 文档: each font before its size, and the document theme last, right above
                 // the sample it shapes (the user's order, 2026-11-25)

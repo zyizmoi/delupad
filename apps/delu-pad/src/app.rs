@@ -3797,7 +3797,7 @@ impl Workspace {
         let sb_pres = crate::design::motion::presence("sidebar", 0, self.sidebar_open, window);
         let sb_leaving = sb_pres
             .leaving()
-            .filter(|_| self.sidebar_user && crate::design::motion::full());
+            .filter(|_| self.sidebar_user && crate::design::motion::animating());
         let sb_on = self.sidebar_open || sb_leaving.is_some();
         let sidebar = match layout {
             // phones have the library screen, overlay widths the drawer (below)
@@ -3836,7 +3836,7 @@ impl Workspace {
         // shown by the user: it slides in from its own width; leaving, it is an overlay over the page
         let (sidebar_flow, sidebar_ghost) = {
             let part = sidebar.map(|s| {
-                let anim = self.sidebar_user && crate::design::motion::full();
+                let anim = self.sidebar_user && crate::design::motion::animating();
                 let arriving =
                     crate::design::motion::arrive(("sidebar-arrive", self.sidebar_epoch), s)
                         .travel(crate::design::motion::Travel::OwnWidthLeft)
@@ -3909,8 +3909,8 @@ impl Workspace {
         };
         let mode_menu = self.render_mode_menu(window, cx);
         // Leaving Settings: it fades out over the place already drawn underneath (design/motion.md,
-        // "Navigation"); instant at the Reduced level. Nothing is kept once it is gone.
-        let settings_leave = if crate::design::motion::full() {
+        // "Navigation"); Off draws it gone at once. Nothing is kept once it is gone.
+        let settings_leave = if crate::design::motion::animating() {
             crate::design::motion::presence(
                 "settings-leave",
                 0,
