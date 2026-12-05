@@ -85,8 +85,15 @@ impl Workspace {
         props: usize,
         tens: usize,
         find_on: bool,
+        pane_w: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        // the full desktop bar (find, layout, scope, tabs) needs GRAPH_BAR_MIN; a narrower pane
+        // (a docked sidebar, or a tablet) gets the compact set below. Density still comes from
+        // the pointer, not this measurement.
+        let wide_bar = crate::delu_mobile::metrics::current().docked()
+            && !crate::delu_mobile::touch_targets()
+            && pane_w >= crate::delu_mobile::size_class::GRAPH_BAR_MIN;
         let mode = self.gx.mode;
         // Cut to the open note, the chip says how many there are in all, as the page does.
         let tens_text = match self.gx_scope() {
@@ -189,40 +196,18 @@ impl Workspace {
         // the first segment goes back to the graph, as Esc does
         let table = mode == Mode::Table;
         let layout_class = crate::delu_mobile::metrics::current();
-        if layout_class != crate::delu_mobile::Layout::Wide {
-            let phone = layout_class == crate::delu_mobile::Layout::Compact;
-            let back = div()
-                .id("gx-back")
-                .no_drag()
-                .size(px(44.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(10.))
-                .cursor_pointer()
-                .child(icon(
-                    if layout_class == crate::delu_mobile::Layout::Compact {
-                        "sidebar"
-                    } else {
-                        "chevron-left"
-                    },
-                    20.,
-                    c(Token::Ink2),
-                ))
-                .on_click(cx.listener(|w, _, window, cx| {
-                    // a phone opens the library drawer; a tablet goes back
-                    if w.layout_seen == crate::delu_mobile::Layout::Compact {
-                        w.toggle_drawer(cx)
-                    } else {
-                        w.gx_close(window, cx)
-                    }
-                }));
+        if !wide_bar {
+            let phone = layout_class.phone();
+            let toggle = (!crate::shell::chrome::sidebar_owns_toggle())
+                .then_some(crate::shell::chrome::Toggle::Library);
+            let leading = crate::shell::chrome::leading(self, toggle, !phone, true, cx);
+            // the phone's view switch lives in its filter sheet, so its bar keeps the title
+            // and its empty strip drags the window (owner's chrome rule); a tablet keeps the tabs
             let tabs = div()
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .when(props > 0, |d| {
+                .when(!phone && props > 0, |d| {
                     d.child(tchip(
                         "tb-props",
                         "Proposed",
@@ -233,36 +218,33 @@ impl Workspace {
                         cx,
                     ))
                 })
-                .child(tchip(
-                    "tb-tens",
-                    "Tensions",
-                    tens_text.clone(),
-                    mode == Mode::Tensions,
-                    true,
-                    Mode::Tensions,
-                    cx,
-                ));
+                .when(!phone, |d| {
+                    d.child(tchip(
+                        "tb-tens",
+                        "Tensions",
+                        tens_text.clone(),
+                        mode == Mode::Tensions,
+                        true,
+                        Mode::Tensions,
+                        cx,
+                    ))
+                });
             return div()
                 .id("gx-top")
                 .debug_selector(|| "gx-top".into())
                 .w_full()
-                .h(px(super::page::top_h(true)))
+                .h(px(crate::shell::chrome::bar_h()))
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .pl(px(4.
-                    + crate::design::chrome::bar_clear(
-                        crate::delu_mobile::metrics::beside(),
-                    )))
-                .pr(px(10.))
+                .gap(crate::shell::chrome::gap())
+                .pl(crate::shell::chrome::lead())
+                .pr(crate::shell::chrome::bar_pr())
                 .border_b_1()
                 .border_color(c(Token::Rule))
                 .title_bar()
-                .child(back)
-                // a phone's bar has no room for the crumb between the drawer and the close: the
-                // selected tab names the page, and the canvas names the Graph
-                .when(!phone, |d| d.child(crumb_touch(mode)))
+                .child(leading)
+                .child(crumb_touch(mode, cx))
                 .child(div().flex_1())
                 // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
                 // in its filter sheet (design/ideas/phone-graph-filters.png)
@@ -285,7 +267,11 @@ impl Workspace {
                             .id("gx-table-toggle")
                             .no_drag()
                             .debug_selector(|| "gx-pill-table".into())
-                            .h(px(36.))
+                            .h(px(if crate::delu_mobile::touch_targets() {
+                                36.
+                            } else {
+                                24.
+                            }))
                             .px(px(12.))
                             .flex()
                             .items_center()
@@ -298,7 +284,11 @@ impl Workspace {
                             } else {
                                 c(Token::Raised)
                             })
-                            .text_size(px(13.))
+                            .text_size(px(if crate::delu_mobile::touch_targets() {
+                                13.
+                            } else {
+                                12.
+                            }))
                             .font_weight(FontWeight(600.))
                             .cursor_pointer()
                             .child(icon("dl-table", 14., c(Token::Ink2)))
@@ -309,7 +299,7 @@ impl Workspace {
                     )
                 })
                 .child(tabs)
-                .child(self.surface_close_sized(44., "graph-close", cx));
+                .child(crate::shell::chrome::close(self, "graph-close", cx));
         }
         let layout = div()
             .flex()
@@ -437,24 +427,24 @@ impl Workspace {
                 .child(icon("dl-chev-r", 16., c(Token::Ink3)))
                 .child(div().font_weight(FontWeight(650.)).child("Proposed")),
         };
+        let toggle = (!crate::shell::chrome::sidebar_owns_toggle())
+            .then_some(crate::shell::chrome::Toggle::Library);
+        let leading = crate::shell::chrome::leading(self, toggle, true, true, cx);
         div()
             .id("gx-top")
             .debug_selector(|| "gx-top".into())
             .w_full()
-            .h(px(super::page::top_h(false)))
+            .h(px(crate::shell::chrome::bar_h()))
             .flex_none()
             .flex()
             .items_center()
             .gap(px(10.))
-            .pl(crate::design::chrome::bar_lead(
-                crate::delu_mobile::sidebar_at_left(self.sidebar_open),
-                20.,
-            ))
-            .pr(px(14.))
+            .pl(crate::shell::chrome::lead())
+            .pr(crate::shell::chrome::bar_pr())
             .border_b_1()
             .border_color(c(Token::Rule))
             .title_bar()
-            .children((!self.gx_touch()).then(|| self.nav_arrows(false, cx)))
+            .child(leading)
             .child(crumb)
             // The phone puts the scope in its filter sheet (design/ideas/phone-graph-filters.png);
             // the tablet and the desktop keep it here, as the tablet frame does.
@@ -484,7 +474,7 @@ impl Workspace {
             ))
             .child(icon_btn("gx-more", "dots"))
             .child(div().w(px(6.)).flex_none())
-            .child(self.surface_close(false, "graph-close", cx))
+            .child(self.surface_close("graph-close", cx))
     }
 
     pub(super) fn gx_filter_row(&self, ready: bool, cx: &mut Context<Self>) -> Div {
@@ -865,6 +855,84 @@ impl Workspace {
                         },
                     ))),
             )
+            .child({
+                let (props, tens) = self.gx_counts(cx);
+                let mode = self.gx.mode;
+                let view = |id: &'static str,
+                            label: String,
+                            on: bool,
+                            to: Mode,
+                            cx: &mut Context<Self>| {
+                    div()
+                        .id(id)
+                        .h(px(36.))
+                        .px(px(12.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(if on { c(Token::Rule3) } else { c(Token::Rule2) })
+                        .bg(if on {
+                            c(Token::Paper3)
+                        } else {
+                            c(Token::Raised)
+                        })
+                        .text_size(px(14.))
+                        .font_weight(FontWeight(600.))
+                        .text_color(if on { c(Token::Ink) } else { c(Token::Ink2) })
+                        .cursor_pointer()
+                        .child(label)
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.gx.filters = false;
+                            w.gx_set_mode(to, cx);
+                            cx.notify();
+                        }))
+                };
+                let mut row = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .pb(px(10.))
+                    .child(
+                        div()
+                            .font_family(mono())
+                            .text_size(px(11.))
+                            .text_color(c(Token::Ink3))
+                            .child("View"),
+                    )
+                    .child(view(
+                        "gx-view-graph",
+                        "Links".into(),
+                        mode == Mode::Graph,
+                        Mode::Graph,
+                        cx,
+                    ))
+                    .child(view(
+                        "gx-view-table",
+                        "Table".into(),
+                        mode == Mode::Table,
+                        Mode::Table,
+                        cx,
+                    ))
+                    .child(view(
+                        "gx-view-tens",
+                        format!("Tensions {tens}"),
+                        mode == Mode::Tensions,
+                        Mode::Tensions,
+                        cx,
+                    ));
+                if props > 0 {
+                    row = row.child(view(
+                        "gx-view-props",
+                        format!("Proposed {props}"),
+                        mode == Mode::Proposed,
+                        Mode::Proposed,
+                        cx,
+                    ));
+                }
+                row
+            })
             .child(self.gx_scope_sheet(cx))
             .child(
                 div()
@@ -954,11 +1022,11 @@ impl Workspace {
 
     /// Medium width (portrait tablet): one pane, so the selected note's panel is a drawer.
     pub(crate) fn gx_drawer(&self) -> bool {
-        crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Medium
+        crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Overlay
     }
 
     pub(crate) fn gx_touch(&self) -> bool {
-        crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide
+        crate::delu_mobile::touch_targets()
     }
 
     /// What the canvas draws: the scene and what a frame depends on. The canvas pulls it from here when it renders
@@ -1418,6 +1486,8 @@ impl Workspace {
             .flex_col()
             .child(
                 div()
+                    .min_w_0()
+                    .overflow_hidden()
                     .text_size(px(17.))
                     .font_weight(FontWeight(650.))
                     .line_height(px(20.))
@@ -1978,7 +2048,24 @@ impl Workspace {
         let second = match mode {
             // the phone has no chip row: the same chips sit in the filters sheet
             Mode::Graph | Mode::Table if self.gx_touch_phone() => div().into_any_element(),
-            Mode::Graph | Mode::Table => self.gx_cached_chips(cx),
+            Mode::Graph | Mode::Table => {
+                let chips = self.gx_cached_chips(cx);
+                // The chip row belongs to the canvas column: when the side panel is open, the
+                // row stops at its left edge instead of running under it (owner's screenshot,
+                // native, 6 Dec 2026). The design's edge fades say the rest scroll into view.
+                let side_open =
+                    !self.gx_drawer() && scene.as_ref().is_some_and(|s| self.gx_has_side(s));
+                if side_open {
+                    div()
+                        .w_full()
+                        .debug_selector(|| "gx-chips-column".into())
+                        .pr(px(super::panel::PANEL_W))
+                        .child(chips)
+                        .into_any_element()
+                } else {
+                    chips
+                }
+            }
             Mode::Tensions | Mode::Proposed => self.gx_view_row(cx).into_any_element(),
         };
         let body: AnyElement = match (mode, scene.clone()) {
@@ -2101,6 +2188,7 @@ impl Workspace {
                 .left(px(20.))
                 .top(px(top))
                 .w(px(320.))
+                .debug_selector(|| "gx-onboarding".into())
                 .p(px(16.))
                 .rounded(px(10.))
                 .border_1()
@@ -2122,6 +2210,9 @@ impl Workspace {
                         )))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .debug_selector(|| "gx-onboarding-title".into())
                                 .text_size(px(14.5))
                                 .line_height(px(20.))
                                 .font_weight(FontWeight(650.))
@@ -2131,6 +2222,7 @@ impl Workspace {
                 )
                 .child(
                     div()
+                        .min_w_0()
                         .text_size(px(13.))
                         .line_height(px(19.))
                         .text_color(c(Token::Ink2))
@@ -2314,29 +2406,30 @@ pub(crate) fn fmt_n(n: usize) -> String {
 }
 
 /// The breadcrumb of the touch top bar: "Graph", then the view when it is not the graph itself.
-fn crumb_touch(mode: Mode) -> Div {
+fn crumb_touch(mode: Mode, cx: &mut Context<Workspace>) -> Div {
     let tail = match mode {
         Mode::Tensions => Some("Tensions"),
         Mode::Proposed => Some("Proposed"),
         Mode::Graph | Mode::Table => None,
     };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .text_size(px(16.))
-        .font_weight(FontWeight(650.))
-        .child(
-            div()
-                .text_color(if tail.is_some() {
-                    c(Token::Ink3)
-                } else {
-                    c(Token::Ink)
-                })
-                .child("Graph"),
-        )
-        .children(tail.map(|_| icon("dl-chev-r", 16., c(Token::Ink3))))
-        .children(tail.map(|t| div().child(t)))
+    let crumb = crate::shell::chrome::crumb();
+    match tail {
+        None => crumb.child(crate::shell::chrome::crumb_title("Graph")),
+        Some(t) => crumb
+            .child(
+                crate::shell::chrome::crumb_word("Graph")
+                    .id("gx-crumb-graph")
+                    .no_drag()
+                    .rounded(px(4.))
+                    .px(px(4.))
+                    .mx(px(-4.))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(c(Token::Ink)))
+                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx))),
+            )
+            .child(crate::shell::chrome::crumb_sep())
+            .child(crate::shell::chrome::crumb_title(t)),
+    }
 }
 
 fn _unused(_: &str) -> (String, usize) {

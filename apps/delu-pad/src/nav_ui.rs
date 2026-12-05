@@ -106,31 +106,16 @@ impl Workspace {
     /// home; the tooltip names the place it goes back to, so it never lies: "Back to Parking
     /// reform (Esc)". It is the same one step as Back, Esc and ⌘W (navigation spec 9.2; DESIGN.md
     /// 10b). A chevron inside Settings still means "the page list", never this.
-    pub(crate) fn surface_close(
-        &self,
-        touch: bool,
-        id: &'static str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        // the phone's bar is 48 and the note's controls are 48; a tablet's 44; the desktop's 28
-        let size = if touch {
-            if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
-                48.
-            } else {
-                44.
-            }
-        } else {
-            28.
-        };
-        self.surface_close_sized(size, id, cx)
+    pub(crate) fn surface_close(&self, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        self.surface_close_at(id, crate::shell::chrome::target(), cx)
     }
 
-    /// [`Self::surface_close`] at `size`: a crowded bar (the Graph on a phone) keeps every control
-    /// in sight with 44 rather than the phone bar's 48.
-    pub(crate) fn surface_close_sized(
+    /// [`Self::surface_close`] at `size`: the one component, sized by the same density rule as the
+    /// sidebar toggle and the note's controls (48 phone, 44 touch, 28 pointer).
+    pub(crate) fn surface_close_at(
         &self,
-        size: f32,
         id: &'static str,
+        size: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = self.back_name();

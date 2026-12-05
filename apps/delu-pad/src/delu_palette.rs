@@ -378,8 +378,10 @@ impl Pm {
             stack: false,
             hints,
         };
-        match env.layout {
-            Layout::Wide => Self {
+        // density from the pointer, never the width (design-notes 11.12)
+        let touch_density = env.input.mode() == delu_mobile::InputMode::Touch;
+        if !touch_density && !env.layout.phone() {
+            return Self {
                 width: Some(WIDTH),
                 top: TOP,
                 input_h: 54.,
@@ -392,13 +394,15 @@ impl Pm {
                 icon: 16.,
                 stack: false,
                 hints: true,
-            },
-            Layout::Expanded => Self {
+            };
+        }
+        match env.layout {
+            Layout::Docked => Self {
                 width: Some(680.),
                 top: 64. + env.safe.top,
                 ..touch
             },
-            Layout::Medium => touch,
+            Layout::Overlay => touch,
             Layout::Compact => Self {
                 width: None,
                 top: 0.,
@@ -1460,12 +1464,23 @@ mod tests {
     use core::prelude::v1::test;
 
     #[test]
-    fn the_palette_measures_follow_the_layout() {
+    fn the_palette_measures_follow_the_pointer_and_the_phone() {
         let mut env = delu_mobile::Env::default();
-        env.layout = Layout::Wide;
-        let wide = Pm::of(&env);
-        assert_eq!((wide.width, wide.top, wide.row_h), (Some(WIDTH), TOP, 40.));
-        env.layout = Layout::Medium;
+        env.layout = Layout::Docked;
+        let desktop = Pm::of(&env);
+        assert_eq!(
+            (desktop.width, desktop.top, desktop.row_h),
+            (Some(WIDTH), TOP, 40.)
+        );
+        // the same type at overlay widths with a mouse
+        env.layout = Layout::Overlay;
+        let narrow = Pm::of(&env);
+        assert_eq!(
+            (narrow.width, narrow.top, narrow.row_h),
+            (Some(WIDTH), TOP, 40.)
+        );
+        // touch keeps the tablet's 48 px rows
+        env.input = delu_mobile::InputState::new(true);
         env.safe.top = 28.;
         let tablet = Pm::of(&env);
         assert_eq!(
