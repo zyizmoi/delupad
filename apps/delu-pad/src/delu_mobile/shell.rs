@@ -121,7 +121,7 @@ impl Workspace {
     }
 
     /// Opens the row menu of `id` at `pos` (a long press, a right-click or its "...").
-    fn open_touch_row_menu(
+    pub(crate) fn open_touch_row_menu(
         &mut self,
         id: &str,
         pos: gpui::Point<gpui::Pixels>,
@@ -165,7 +165,6 @@ impl Workspace {
         // a library row has its menu: a "..." that is always drawn (a touch screen has no hover), a
         // long press (design-notes: Library row, 500 ms) and a right-click
         let menu = (key == "doc").then(|| {
-            let ws = cx.entity();
             let (slot, lookup, mid) = (
                 format!("touch-more-{id}"),
                 self.more_bounds.clone(),
@@ -215,24 +214,18 @@ impl Workspace {
                     );
                     w.open_touch_row_menu(&mid, pos, corner, window, cx);
                 }));
-            // the long press anywhere on the row
+            // The row's box, for the drawer's long press: one listener at the drawer asks which
+            // row a finger is on. A listener on every row's own canvas was not delivered on the
+            // web build (QA 47 item 3): the drawer's canvas is painted every frame either way.
             let lid = menu_id.clone();
+            let rows = self.mobile.press_rows.clone();
             let press = canvas(
                 |b, _, _| b,
-                move |b, _, window, _| {
-                    window.on_mouse_event(move |ev: &LongPressEvent, phase, window, cx| {
-                        if phase.bubble()
-                            && ev.phase == TouchPhase::Started
-                            && b.contains(&ev.start_position)
-                        {
-                            let (id, at) = (lid.clone(), ev.start_position);
-                            ws.update(cx, |w, cx| {
-                                w.open_touch_row_menu(&id, at, gpui::Anchor::TopLeft, window, cx)
-                            });
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    });
+                move |b, _, _, _| {
+                    let mut rows = rows.borrow_mut();
+                    if rows.len() < 512 {
+                        rows.push((lid.clone(), b));
+                    }
                 },
             )
             .absolute()
@@ -951,6 +944,8 @@ impl Workspace {
         let out = pres.leaving();
         // 320 on a tablet; on a phone it leaves the scrim a strip to tap
         let width = (super::env(cx).size.0 * 0.86).min(320.);
+        // The rows record their boxes as they paint; this frame's list replaces the last one.
+        self.mobile.press_rows.borrow_mut().clear();
         let side = self.render_touch_sidebar(width, window, cx);
         if opening && let Some(y) = self.mobile.active_y {
             let room = f32::from(window.viewport_size().height) * 0.3;
@@ -992,6 +987,7 @@ impl Workspace {
                             .bottom_0()
                             .occlude()
                             .shadow(crate::design::shadow::popover())
+                            .child(self.drawer_long_press(cx))
                             // a swipe left shuts it (touch pans arrive as scroll events)
                             .on_scroll(cx.listener(move |w, ev: &gpui::ScrollEvent, window, cx| {
                                 let d = match ev.delta {
@@ -1023,6 +1019,41 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The drawer's one long press: a press held on a library row opens that row's menu. It is a
+    /// single listener on the drawer's canvas, hit-testing the boxes `touch_row` recorded, rather
+    /// than a listener on every row: the per-row canvases were not delivered on the web build
+    /// (QA 47 item 3: a long press did nothing there while the same test passed natively).
+    fn drawer_long_press(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (ws, rows) = (cx.entity(), self.mobile.press_rows.clone());
+        canvas(
+            |b, _, _| b,
+            move |_, _, window, _| {
+                window.on_mouse_event(move |ev: &LongPressEvent, phase, window, cx| {
+                    if !phase.bubble() || ev.phase != TouchPhase::Started {
+                        return;
+                    }
+                    let id = rows
+                        .borrow()
+                        .iter()
+                        .find(|(_, r)| r.contains(&ev.start_position))
+                        .map(|(id, _)| id.clone());
+                    let Some(id) = id else {
+                        return;
+                    };
+                    let at = ev.start_position;
+                    ws.update(cx, |w, cx| {
+                        w.open_touch_row_menu(&id, at, gpui::Anchor::TopLeft, window, cx)
+                    });
+                    window.prevent_default();
+                    cx.stop_propagation();
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
     }
 
     /// The top-left control of a phone page: the sidebar glyph, labelled "Show sidebar". It opens the
