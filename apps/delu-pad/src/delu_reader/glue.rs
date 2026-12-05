@@ -1426,7 +1426,8 @@ impl Workspace {
         self.reader_refresh(cx);
     }
 
-    fn reader_submit_reply(&mut self, cx: &mut Context<Self>) {
+    /// The reply field's ↩, and the touch card's send arrow (QA 50 P2-2).
+    pub(crate) fn reader_submit_reply(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.reader.replying.clone() else {
             return;
         };
