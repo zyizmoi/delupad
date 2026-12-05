@@ -3638,6 +3638,7 @@ impl Render for Workspace {
 
 impl Workspace {
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::startup::first_render();
         crate::devtools::frame_begin();
         // delu_mobile: size class, input mode, safe areas and keyboard height for this frame
         let layout = crate::delu_mobile::sync(window, cx).layout;

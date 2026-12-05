@@ -104,13 +104,23 @@ async function removePath(root, path) {
 }
 
 // changes: [{op: "rm" | "dir" | "file", path, bytes?}], removals first. Idempotent.
+// A whole-tree save is a few hundred files: writes go out a few at a time instead of one
+// createWritable/close round trip after another, which on a first visit would take seconds
+// while the page waits. The bound keeps the memory and the open-writable count small.
+const WRITE_PARALLEL = 8;
 export async function applyChanges(target, name, changes) {
   const root = await treeRoot(target, name, true);
-  for (const c of changes) {
-    if (c.op === "rm") await removePath(root, c.path);
-    else if (c.op === "dir") await putDir(root, c.path);
-    else await putFile(root, c.path, c.bytes);
-  }
+  for (const c of changes) if (c.op === "rm") await removePath(root, c.path);
+  for (const c of changes) if (c.op === "dir") await putDir(root, c.path);
+  const files = changes.filter((c) => c.op === "file");
+  let next = 0;
+  const write = async () => {
+    while (next < files.length) {
+      const c = files[next++];
+      await putFile(root, c.path, c.bytes);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(WRITE_PARALLEL, files.length) }, write));
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".git", ".obsidian", ".trash", ".DS_Store"]);
@@ -143,6 +153,8 @@ export async function readTree(target, name, skip, real) {
   }
   await walk(root, "");
   out.sort((a, b) => (a.path < b.path ? -1 : 1));
+  // Startup mark (src/startup.rs): the browser side of the restore, split from the wasm's seeding.
+  window.__deluMark?.("restore:browser", out.length + " files");
   return out;
 }
 export async function folderIsEmpty(handle) {
