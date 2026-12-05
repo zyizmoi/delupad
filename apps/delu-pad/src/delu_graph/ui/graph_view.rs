@@ -2111,6 +2111,7 @@ impl Workspace {
         };
         let strip = self.gx_cached_strip(cx);
         let toast = self.gx_toast(cx);
+        let slide = crate::delu_mobile::metrics::slide();
         div()
             .relative()
             .flex_1()
@@ -2120,8 +2121,11 @@ impl Workspace {
             .flex_col()
             .bg(c(Token::Paper))
             .child(top)
-            .child(second)
-            .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+            .child(crate::design::motion::slide_x(slide, second))
+            .child(crate::design::motion::slide_x(
+                slide,
+                div().flex_1().min_h_0().flex().flex_col().child(body),
+            ))
             .child(strip)
             .children(toast)
             .into_any_element()

@@ -62,9 +62,7 @@ impl Workspace {
     pub(crate) fn set_sidebar(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.sidebar_open != open {
             self.sidebar_user = true;
-            if open {
-                self.sidebar_epoch = self.sidebar_epoch.wrapping_add(1);
-            }
+            self.sidebar_toggles = self.sidebar_toggles.wrapping_add(1);
         }
         self.sidebar_open = open;
         if crate::settings::prefs().sidebar_closed == open {

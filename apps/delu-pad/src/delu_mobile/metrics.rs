@@ -285,6 +285,18 @@ thread_local! {
     static MARGIN_W: std::cell::Cell<f32> = const { std::cell::Cell::new(340.) };
     static BESIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SHAPE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static SLIDE: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+}
+
+/// Records the page's x offset this frame: the sidebar's room moving, in px (motion-v2 step 3).
+/// The page's layout stays at the width it had; only its paint moves.
+pub(crate) fn set_slide(dx: f32) {
+    SLIDE.with(|c| c.set(dx));
+}
+
+/// The page's x offset this frame, for the content that glides with the sidebar.
+pub(crate) fn slide() -> f32 {
+    SLIDE.with(std::cell::Cell::get)
 }
 
 /// Records the width of the margin column the editor laid out this frame (340 when the desktop
