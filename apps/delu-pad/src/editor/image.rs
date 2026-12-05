@@ -3391,8 +3391,17 @@ fn refusal(url: &str) -> bool {
 }
 
 /// The addresses curl may use for `url`: `https` to a host whose every address is public.
-/// `None` refuses the fetch; an empty list means the host is an IP literal (nothing to pin).
-fn public_pins(url: &str) -> Option<Vec<(String, u16, std::net::IpAddr)>> {
+/// `None` refuses the fetch; an empty list means there is nothing to pin: the host is an IP
+/// literal, or (the web build) a name the browser resolves at the request.
+///
+/// `resolve`: this machine's resolver, or `None` when the build cannot resolve (the web: the
+/// browser does the DNS lookup at the request, so the app checks only what it can see — the
+/// scheme, a literal address, and the names that are this machine's by definition). Sec B7-2
+/// keeps the strict answer for the native curl path; the web's name is its browser's to check.
+fn public_pins_with(
+    url: &str,
+    resolve: Option<&dyn Fn(&str) -> Vec<std::net::IpAddr>>,
+) -> Option<Vec<(String, u16, std::net::IpAddr)>> {
     let (host, port, https) = host_of(url)?;
     if !https {
         return None;
@@ -3400,13 +3409,35 @@ fn public_pins(url: &str) -> Option<Vec<(String, u16, std::net::IpAddr)>> {
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         return is_public(ip).then(Vec::new);
     }
-    let addrs = public_addrs(host, resolve_host);
-    (!addrs.is_empty()).then(|| {
-        addrs
-            .into_iter()
-            .map(|ip| (host.to_owned(), port, ip))
-            .collect()
-    })
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    if name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local") {
+        return None;
+    }
+    match resolve {
+        // the browser resolves the name itself, and its own policy applies to the request
+        None => Some(Vec::new()),
+        Some(resolve) => {
+            let addrs = public_addrs(host, resolve);
+            (!addrs.is_empty()).then(|| {
+                addrs
+                    .into_iter()
+                    .map(|ip| (host.to_owned(), port, ip))
+                    .collect()
+            })
+        }
+    }
+}
+
+fn public_pins(url: &str) -> Option<Vec<(String, u16, std::net::IpAddr)>> {
+    #[cfg(target_family = "wasm")]
+    {
+        public_pins_with(url, None)
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let resolve: &dyn Fn(&str) -> Vec<std::net::IpAddr> = &resolve_host;
+        public_pins_with(url, Some(resolve))
+    }
 }
 
 /// The host, port and whether it is `https` in a URL; `None` for anything else: another
@@ -3484,6 +3515,7 @@ fn public_addrs(
 }
 
 /// The addresses `host` resolves to here, as curl would get them (empty when it fails).
+#[cfg(not(target_family = "wasm"))]
 fn resolve_host(host: &str) -> Vec<std::net::IpAddr> {
     use std::net::ToSocketAddrs as _;
     (host, 0)
@@ -4112,6 +4144,61 @@ mod tests {
             }
         });
         port
+    }
+
+    /// QA 51 F1, Sec B7-2: on the web the browser resolves the name at the request, so the app
+    /// lets an https name (and a public IP literal) through, and refuses only what it can see:
+    /// another scheme, a private or loopback literal, and this machine's own names.
+    #[test]
+    fn the_web_allows_public_https_names_and_literals() {
+        let web = |url| super::public_pins_with(url, None);
+        for url in [
+            "https://example.com/qa-pic.png",
+            "https://sub.example.co.uk/a.png",
+            "https://1.1.1.1/a.png",
+            "https://[2606:4700:4700::1111]/a.png",
+        ] {
+            assert!(web(url).is_some(), "{url}");
+        }
+        for url in [
+            "http://example.com/a.png",
+            "https://192.168.1.20/a.png",
+            "https://10.0.0.5/a.png",
+            "https://172.16.4.2/a.png",
+            "https://127.0.0.1/a.png",
+            "https://[::1]/a.png",
+            "https://localhost/a.png",
+            "https://nas.local/a.png",
+            "https://x.localhost/a.png",
+            "ftp://example.com/a.png",
+        ] {
+            assert!(web(url).is_none(), "{url}");
+        }
+    }
+
+    /// The native curl path resolves the name here and refuses a private answer (Sec B7-2).
+    #[test]
+    fn the_native_refuses_a_name_that_resolves_privately() {
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        let one = |s: &str| vec![ip(s)];
+        let here = |url, addrs: Vec<std::net::IpAddr>| {
+            let f = move |_: &str| addrs.clone();
+            super::public_pins_with(url, Some(&f))
+        };
+        assert!(here("https://example.com/a.png", one("8.8.8.8")).is_some());
+        assert!(here("https://example.com/a.png", one("192.168.1.5")).is_none());
+        assert!(here("https://example.com/a.png", one("127.0.0.1")).is_none());
+        assert!(here("https://example.com/a.png", Vec::new()).is_none());
+        assert!(
+            here(
+                "https://example.com/a.png",
+                vec![ip("8.8.8.8"), ip("10.0.0.1")]
+            )
+            .is_none(),
+            "a mixed answer is refused"
+        );
+        assert!(here("http://example.com/a.png", one("8.8.8.8")).is_none());
+        assert!(here("https://1.1.1.1/a.png", one("10.0.0.1")).is_some());
     }
 
     /// Sec B7, QA 49 E2: plain http and private addresses are never fetched. The note keeps a
