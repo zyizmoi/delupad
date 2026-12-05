@@ -7232,11 +7232,10 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     );
 }
 
-// ---- QA 55: a control must hit where it is painted after a resize (QA 54, shifted layout)
+// ---- a control must hit where it is painted (QA 54)
 
-/// QA 54 F1's shifted layout: after a width change the Settings page painted its controls in one
-/// place and answered clicks about 33 px above them. A click at the painted center of a control
-/// must reach that control.
+/// After a width change the Settings page must still answer a click at the painted center of a
+/// control.
 #[gpui::test]
 fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -7253,11 +7252,9 @@ fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppCo
     let b = cx
         .debug_bounds("reader-cadence-five")
         .expect("the segment is drawn");
-    eprintln!("QA55 segment bounds: {b:?}");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     let cadence = crate::settings::prefs().reader.cadence;
-    eprintln!("QA55 cadence after click: {cadence:?}");
     assert_eq!(
         cadence,
         crate::delu_settings::Cadence::FiveMinutes,
@@ -7265,10 +7262,8 @@ fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppCo
     );
 }
 
-/// QA 54 F1: the Delu page's hint grows when the provider starts holding (one line to the held
-/// sentence with Review), moving every control below it down. A click at the painted segment must
-/// still reach the segment.
-#[ignore = "repro for the Settings hitbox drift; un-ignored by its fix"]
+/// The Delu page's hint grows when the provider starts holding (one line to the held sentence with
+/// Review), moving every control below it down. A click at the painted segment must still reach it.
 #[gpui::test]
 fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -7290,7 +7285,10 @@ fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &m
     let b = cx
         .debug_bounds("reader-cadence-five")
         .expect("the segment is drawn");
-    eprintln!("QA55b segment bounds: {b:?}");
+    assert!(
+        cx.debug_bounds("cadence-held").is_some(),
+        "the page shows the held hint after the key is saved"
+    );
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert!(
