@@ -23,10 +23,267 @@ pub struct Frontmatter {
     pub raw: String,
 }
 
+/// Absolute byte offset into the full note string (BOM included).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ByteOffset(pub usize);
+
+/// Absolute half-open byte range into the full note string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteSpan {
+    /// First byte of the span.
+    pub start: ByteOffset,
+    /// One past the last byte of the span.
+    pub end: ByteOffset,
+}
+
+/// The front-matter fence markers only (see [`FrontMatter::range`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontMatterRange(pub NoteSpan);
+
+/// Absolute offset of the first body byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyStart(pub ByteOffset);
+
+/// Absolute offset just after the closing fence's line ending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrontMatterEnd(pub ByteOffset);
+
+/// One line ending. Exactly these two are modelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Eol {
+    /// `\n`.
+    Lf,
+    /// `\r\n`.
+    Crlf,
+}
+
+impl Eol {
+    /// The bytes of this line ending.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::Crlf => "\r\n",
+        }
+    }
+
+    /// Length in bytes: 1 or 2.
+    #[must_use]
+    #[allow(
+        clippy::len_without_is_empty,
+        reason = "a line ending is never empty; its length is 1 or 2 bytes"
+    )]
+    pub fn len(self) -> usize {
+        if matches!(self, Self::Lf) { 1 } else { 2 }
+    }
+
+    /// The EOL of the line ending at byte `at` (the bytes just before `at`).
+    ///
+    /// ```
+    /// use delu_md::Eol;
+    /// assert_eq!(Eol::before("a\r\n", 3), Some(Eol::Crlf));
+    /// assert_eq!(Eol::before("a\n", 2), Some(Eol::Lf));
+    /// assert_eq!(Eol::before("ab", 2), None);
+    /// ```
+    #[must_use]
+    pub fn before(bytes: &str, at: usize) -> Option<Self> {
+        let b = bytes.as_bytes();
+        if at == 0 || b.get(at - 1) != Some(&b'\n') {
+            return None;
+        }
+        if at >= 2 && b.get(at - 2) == Some(&b'\r') {
+            Some(Self::Crlf)
+        } else {
+            Some(Self::Lf)
+        }
+    }
+}
+
+/// The front-matter block of a note, as offsets into the whole note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontMatter {
+    /// Absolute range of the fence markers: first byte of the opening `---` through the
+    /// last byte of the closing `---`/`...` marker, with that closing line's own EOL
+    /// **excluded**.
+    pub range: FrontMatterRange,
+    /// EOL after the opening `---`.
+    pub open_eol: Eol,
+    /// EOL that ends the closing-fence line and starts the body. `None` when the closing
+    /// fence is the last line of the file.
+    pub close_eol: Option<Eol>,
+    // Deliberately NOT stored: each key line's own EOL. It is read from `bytes[range]`
+    // on demand and never normalised.
+}
+
+/// The one layout of a note: `[BOM?][front matter block?][body]`.
+///
+/// Every offset is an absolute UTF-8 byte offset into the full note, BOM included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteLayout<'a> {
+    /// The full note bytes.
+    pub bytes: &'a str,
+    /// 3 iff `bytes` starts with EF BB BF, else 0.
+    pub bom_len: usize,
+    /// The leading front-matter block, if the note has one.
+    pub front_matter: Option<FrontMatter>,
+    /// Absolute offset of the first body byte.
+    pub body_start: BodyStart,
+}
+
+impl<'a> NoteLayout<'a> {
+    /// The UTF-8 BOM bytes, or `""`.
+    #[must_use]
+    pub fn bom(&self) -> &'a str {
+        self.bytes.get(..self.bom_len).unwrap_or("")
+    }
+
+    /// Everything after the front matter (the closing fence's EOL first, when there is one).
+    #[must_use]
+    pub fn body(&self) -> &'a str {
+        self.bytes.get(self.body_start.0.0..).unwrap_or("")
+    }
+
+    /// The front-matter bytes from the opening to the closing fence (closing EOL excluded).
+    #[must_use]
+    pub fn front_matter_text(&self) -> Option<&'a str> {
+        let f = self.front_matter.as_ref()?;
+        self.bytes.get(f.range.0.start.0..f.range.0.end.0)
+    }
+
+    /// Absolute offset just after the closing fence's line ending (see [`FrontMatterEnd`]).
+    #[must_use]
+    pub fn front_matter_end(&self) -> FrontMatterEnd {
+        match &self.front_matter {
+            Some(f) => FrontMatterEnd(ByteOffset(
+                f.range.0.end.0 + f.close_eol.map_or(0, Eol::len),
+            )),
+            None => FrontMatterEnd(ByteOffset(self.bom_len)),
+        }
+    }
+
+    /// The EOL a new line at `at` should use: the EOL of the line ending at `at`, else the
+    /// EOL of the line starting at `at`, else the front matter's `open_eol`, else `Lf`.
+    #[must_use]
+    pub fn neighbour_eol(&self, at: ByteOffset) -> Eol {
+        if let Some(eol) = Eol::before(self.bytes, at.0) {
+            return eol;
+        }
+        let line = self.bytes.get(at.0..).unwrap_or("");
+        if let Some(i) = line.find('\n') {
+            return if i > 0 && line.as_bytes().get(i - 1) == Some(&b'\r') {
+                Eol::Crlf
+            } else {
+                Eol::Lf
+            };
+        }
+        match &self.front_matter {
+            Some(f) if at.0 <= self.body_start.0.0 => f.open_eol,
+            _ => Eol::Lf,
+        }
+    }
+
+    /// Absolute offset just after the opening fence line.
+    pub(crate) fn open_end(&self) -> usize {
+        let Some(f) = &self.front_matter else {
+            return self.bom_len;
+        };
+        self.bytes
+            .get(f.range.0.start.0..)
+            .and_then(|rest| rest.find('\n'))
+            .map_or(f.range.0.start.0, |i| f.range.0.start.0 + i + 1)
+    }
+
+    /// Absolute offset of the closing fence line's first byte.
+    pub(crate) fn close_start(&self) -> usize {
+        let Some(f) = &self.front_matter else {
+            return self.bom_len;
+        };
+        self.bytes
+            .get(..f.range.0.end.0)
+            .and_then(|head| head.rfind('\n'))
+            .map_or(f.range.0.start.0, |i| i + 1)
+    }
+
+    pub(crate) fn to_frontmatter(&self) -> Option<Frontmatter> {
+        let f = self.front_matter.as_ref()?;
+        Some(Frontmatter {
+            range: f.range.0.start.0..f.range.0.end.0,
+            raw: self
+                .bytes
+                .get(self.open_end()..self.close_start())
+                .unwrap_or("")
+                .to_string(),
+        })
+    }
+}
+
+/// The single parser. Total: a note always has a BOM decision and a body.
+///
+/// ```
+/// use delu_md::locate;
+///
+/// let l = locate("\u{feff}---\ntitle: T\n---\nBody");
+/// assert_eq!(l.bom_len, 3);
+/// assert_eq!(l.body_start.0.0, 19);
+/// assert_eq!(l.body(), "\nBody");
+/// assert_eq!(l.front_matter_text(), Some("---\ntitle: T\n---"));
+/// ```
+#[must_use]
+pub fn locate(bytes: &str) -> NoteLayout<'_> {
+    let bom_len = usize::from(bytes.as_bytes().starts_with(&[0xEF, 0xBB, 0xBF])) * 3;
+    let front_matter = parse_front_matter(bytes, bom_len);
+    let body_start = front_matter.as_ref().map_or(bom_len, |f| f.range.0.end.0);
+    NoteLayout {
+        bytes,
+        bom_len,
+        front_matter,
+        body_start: BodyStart(ByteOffset(body_start)),
+    }
+}
+
+fn parse_front_matter(bytes: &str, start: usize) -> Option<FrontMatter> {
+    let src = bytes.get(start..)?;
+    let first_end = src.find('\n')?;
+    let first = src.get(..first_end)?;
+    if first.trim_end_matches([' ', '\t', '\r']) != "---" {
+        return None;
+    }
+    let open_eol = if first.ends_with('\r') {
+        Eol::Crlf
+    } else {
+        Eol::Lf
+    };
+    let mut pos = start + first_end + 1;
+    for line in src.get(first_end + 1..)?.split_inclusive('\n') {
+        let content = trim_eol(line);
+        let t = content.trim_end_matches([' ', '\t']);
+        if t == "---" || t == "..." {
+            let close_end = pos + content.len();
+            let rest = bytes.get(close_end..).unwrap_or("");
+            let close_eol = if rest.starts_with("\r\n") {
+                Some(Eol::Crlf)
+            } else if rest.starts_with('\n') {
+                Some(Eol::Lf)
+            } else {
+                None
+            };
+            return Some(FrontMatter {
+                range: FrontMatterRange(NoteSpan {
+                    start: ByteOffset(start),
+                    end: ByteOffset(close_end),
+                }),
+                open_eol,
+                close_eol,
+            });
+        }
+        pos += line.len();
+    }
+    None
+}
+
 /// Byte layout of the frontmatter block. Every offset is into the original `src`, BOM included.
 pub(crate) struct Layout {
-    /// Start of the opening fence (after a BOM, when there is one).
-    pub start: usize,
     /// Start of the first line after the opening fence.
     pub open_end: usize,
     /// Start of the closing fence line.
@@ -34,15 +291,6 @@ pub(crate) struct Layout {
     /// End of the closing fence line, line ending excluded.
     pub close_end: usize,
     pub eol: &'static str,
-}
-
-impl Layout {
-    pub(crate) fn to_frontmatter(&self, src: &str) -> Frontmatter {
-        Frontmatter {
-            range: self.start..self.close_end,
-            raw: src[self.open_end..self.close_start].to_string(),
-        }
-    }
 }
 
 /// The dominant line ending of `src`, judged by its first line break.
@@ -59,40 +307,22 @@ fn trim_eol(s: &str) -> &str {
 
 /// Finds a leading frontmatter block (`---` ... `---` or `...`), if the note has one. A UTF-8 BOM
 /// before the opening fence is not part of the block, but must not hide it from the body scan.
-pub(crate) fn locate(src: &str) -> Option<Layout> {
-    let start = usize::from(src.starts_with('\u{feff}')) * 3;
-    let src = src.get(start..)?;
-    let first_end = src.find('\n')?;
-    if src[..first_end].trim_end_matches([' ', '\t', '\r']) != "---" {
-        return None;
-    }
-    let eol = if src[..first_end].ends_with('\r') {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let open_end = start + first_end + 1;
-    let mut pos = open_end;
-    for line in src[first_end + 1..].split_inclusive('\n') {
-        let content = trim_eol(line);
-        let t = content.trim_end_matches([' ', '\t']);
-        if t == "---" || t == "..." {
-            return Some(Layout {
-                start,
-                open_end,
-                close_start: pos,
-                close_end: pos + content.len(),
-                eol,
-            });
-        }
-        pos += line.len();
-    }
-    None
+///
+/// Legacy during the migration: [`locate`] is the single public parser.
+pub(crate) fn legacy_locate(src: &str) -> Option<Layout> {
+    let layout = locate(src);
+    let f = layout.front_matter.as_ref()?;
+    Some(Layout {
+        open_end: layout.open_end(),
+        close_start: layout.close_start(),
+        close_end: f.range.0.end.0,
+        eol: f.open_eol.as_str(),
+    })
 }
 
 /// Byte offset where the Markdown body begins (after the frontmatter, or 0).
 pub(crate) fn body_start(src: &str) -> usize {
-    locate(src).map_or(0, |l| l.close_end)
+    legacy_locate(src).map_or(0, |l| l.close_end)
 }
 
 /// A top-level `key: value` line inside the frontmatter.
@@ -270,7 +500,7 @@ fn unquote(raw: &str) -> String {
 /// frontmatter, the key is missing, or its value is empty, a block scalar or a block list.
 #[must_use]
 pub fn frontmatter_get(src: &str, key: &str) -> Option<String> {
-    let layout = locate(src)?;
+    let layout = legacy_locate(src)?;
     let k = find_key(src, &layout, key)?;
     let raw = &src[k.value];
     if raw.is_empty() || raw.starts_with(['|', '>']) {
@@ -325,7 +555,7 @@ fn format_scalar(v: &str) -> String {
 #[must_use]
 pub fn frontmatter_set(src: &str, key: &str, value: &str) -> String {
     let v = format_scalar(value);
-    let Some(layout) = locate(src) else {
+    let Some(layout) = legacy_locate(src) else {
         let eol = detect_eol(src);
         let bom = if src.starts_with('\u{feff}') {
             &src[..3]
@@ -392,7 +622,7 @@ pub enum KeyValue {
 /// ```
 #[must_use]
 pub fn frontmatter_key(src: &str, key: &str) -> KeyValue {
-    let Some(layout) = locate(src) else {
+    let Some(layout) = legacy_locate(src) else {
         return KeyValue::Absent;
     };
     let Some(k) = find_key(src, &layout, key) else {
@@ -414,7 +644,7 @@ pub fn frontmatter_key(src: &str, key: &str) -> KeyValue {
 /// ```
 #[must_use]
 pub fn frontmatter_end(src: &str) -> Option<usize> {
-    let l = locate(src)?;
+    let l = legacy_locate(src)?;
     let rest = &src[l.close_end..];
     Some(
         l.close_end
@@ -435,7 +665,7 @@ pub fn frontmatter_end(src: &str) -> Option<usize> {
 /// ```
 #[must_use]
 pub fn frontmatter_remove(src: &str, key: &str) -> String {
-    let Some(layout) = locate(src) else {
+    let Some(layout) = legacy_locate(src) else {
         return src.to_string();
     };
     let Some(k) = find_key(src, &layout, key) else {
@@ -449,7 +679,7 @@ pub fn frontmatter_remove(src: &str, key: &str) -> String {
 
 /// Tags declared in the frontmatter `tags:` (or `tag:`) key: flow list, block list or scalar.
 pub(crate) fn tags(src: &str) -> Vec<Tag> {
-    let Some(layout) = locate(src) else {
+    let Some(layout) = legacy_locate(src) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -530,11 +760,11 @@ mod tests {
 
     #[test]
     fn locate_handles_crlf_and_dots() {
-        let l = locate("---\r\na: 1\r\n...\r\nx").unwrap();
+        let l = legacy_locate("---\r\na: 1\r\n...\r\nx").unwrap();
         assert_eq!(l.eol, "\r\n");
         assert_eq!(l.close_end, 14);
-        assert!(locate("---").is_none());
-        assert!(locate("--\n---\n").is_none());
+        assert!(legacy_locate("---").is_none());
+        assert!(legacy_locate("--\n---\n").is_none());
     }
 
     #[test]
@@ -578,6 +808,167 @@ mod tests {
                     "{v:?} in {src:?} became {out:?}"
                 );
             }
+        }
+    }
+
+    // ---- the envelope model (§1.4) ----
+
+    fn check_partition(src: &str) {
+        let l = locate(src);
+        let rebuilt = format!(
+            "{}{}{}",
+            l.bom(),
+            l.front_matter_text().unwrap_or(""),
+            l.body()
+        );
+        assert_eq!(rebuilt, src, "partition of {src:?}");
+        assert!(l.bom_len == 0 || l.bom_len == 3);
+        assert_eq!(
+            l.bom_len == 3,
+            src.as_bytes().starts_with(&[0xEF, 0xBB, 0xBF]),
+            "bom_len of {src:?}"
+        );
+        if let Some(f) = &l.front_matter {
+            assert_eq!(
+                f.range.0.start.0, l.bom_len,
+                "front matter starts at bom_len"
+            );
+            assert_eq!(l.body_start.0.0, f.range.0.end.0, "body_start");
+            assert!(f.range.0.end.0 <= src.len());
+            assert!(l.open_end() >= f.range.0.start.0 + 4);
+            assert!(l.close_start() >= f.range.0.start.0);
+        } else {
+            assert_eq!(l.body_start.0.0, l.bom_len);
+        }
+        let _ = l.front_matter_end();
+        let _ = l.neighbour_eol(ByteOffset(l.body_start.0.0));
+    }
+
+    #[test]
+    fn locate_partitions_every_note_shape() {
+        for src in [
+            "",
+            "\u{feff}",
+            "body",
+            "body\n",
+            "---\na: 1\n---",
+            "---\na: 1\n---\n",
+            "---\na: 1\n---\n\nbody",
+            "\u{feff}---\na: 1\n---\nbody",
+            "---\r\na: 1\r\n...\r\n\r\nbody\r\n",
+            "---\ntitle: T\n---\n\r\nOne.\r\nTwo.\nThree.\r\n",
+            "---",
+            "---\nnot closed\n",
+            "a\u{feff}b\u{feff}",
+            "\u{feff}\u{feff}",
+        ] {
+            check_partition(src);
+        }
+    }
+
+    #[test]
+    fn empty_and_bom_only_notes_are_valid() {
+        let l = locate("");
+        assert_eq!(l.bom_len, 0);
+        assert!(l.front_matter.is_none());
+        assert_eq!(l.body_start, BodyStart(ByteOffset(0)));
+        assert_eq!(l.body(), "");
+        assert_eq!(l.front_matter_end(), FrontMatterEnd(ByteOffset(0)));
+        let l = locate("\u{feff}");
+        assert_eq!(l.bom_len, 3);
+        assert!(l.front_matter.is_none());
+        assert_eq!(l.body_start, BodyStart(ByteOffset(3)));
+        assert_eq!(l.body(), "");
+        assert_eq!(l.bom(), "\u{feff}");
+    }
+
+    #[test]
+    fn only_front_matter_ends_the_file() {
+        let src = "---\na: 1\n---";
+        let l = locate(src);
+        let f = l.front_matter.clone().expect("front matter");
+        assert_eq!(l.body_start.0.0, src.len());
+        assert_eq!(f.close_eol, None);
+        assert_eq!(l.body(), "");
+        assert_eq!(l.front_matter_end(), FrontMatterEnd(ByteOffset(src.len())));
+        assert_eq!(l.front_matter_text(), Some(src));
+        // A closing EOL is body data, so a note with one starts the body there.
+        let src = "---\na: 1\n---\n";
+        let l = locate(src);
+        assert_eq!(l.front_matter_end(), FrontMatterEnd(ByteOffset(src.len())));
+        assert_eq!(l.body(), "\n");
+    }
+
+    #[test]
+    fn the_three_regions_are_exact_in_a_bom_note() {
+        let src = "\u{feff}---\r\ntitle: T\r\n---\r\n\r\nBody\r\n";
+        let l = locate(src);
+        assert_eq!(l.bom_len, 3);
+        let f = l.front_matter.clone().expect("front matter");
+        assert_eq!(f.range.0.start, ByteOffset(3));
+        assert_eq!(f.open_eol, Eol::Crlf);
+        assert_eq!(f.close_eol, Some(Eol::Crlf));
+        assert_eq!(l.front_matter_text(), Some("---\r\ntitle: T\r\n---"));
+        assert_eq!(l.body(), "\r\n\r\nBody\r\n");
+        assert_eq!(l.front_matter_end(), FrontMatterEnd(ByteOffset(23)));
+    }
+
+    #[test]
+    fn mixed_eols_are_per_line() {
+        let src = "---\ntitle: T\n---\n\r\nOne. Two.\r\n";
+        let l = locate(src);
+        let f = l.front_matter.clone().expect("front matter");
+        assert_eq!(f.open_eol, Eol::Lf);
+        assert_eq!(f.close_eol, Some(Eol::Lf));
+        assert!(l.body().starts_with("\n\r\nOne. Two.\r\n"));
+    }
+
+    #[test]
+    fn a_mid_file_fe_ff_is_ordinary_text() {
+        let src = "One. \u{feff}Two.\n";
+        let l = locate(src);
+        assert_eq!(l.bom_len, 0);
+        assert!(l.front_matter.is_none());
+        assert_eq!(l.body(), src);
+        let src = "---\ntitle: \u{feff}X\n---\nBody \u{feff}\n";
+        let l = locate(src);
+        assert_eq!(l.bom_len, 0);
+        assert!(l.front_matter.is_some());
+        assert_eq!(l.body(), "\nBody \u{feff}\n");
+    }
+
+    #[test]
+    fn neighbour_eol_reads_the_line_before_then_after() {
+        let crlf = locate("a\r\nb\r\n");
+        assert_eq!(neighbour_of(&crlf, 3), Eol::Crlf);
+        let lf = locate("a\nb\n");
+        assert_eq!(neighbour_of(&lf, 2), Eol::Lf);
+        let mixed = locate("---\nt: 1\n---\n\r\nb\r\n");
+        // At the body start the closing fence's LF is the neighbour.
+        assert_eq!(neighbour_of(&mixed, mixed.body_start.0.0), Eol::Lf);
+        let mixed = locate("---\r\nt: 1\r\n---\r\n\nb\n");
+        assert_eq!(neighbour_of(&mixed, mixed.body_start.0.0), Eol::Crlf);
+        // Nothing before or after: the front matter's opening EOL.
+        let only = locate("---\r\n---");
+        assert_eq!(neighbour_of(&only, only.body_start.0.0), Eol::Crlf);
+        let empty = locate("");
+        assert_eq!(neighbour_of(&empty, 0), Eol::Lf);
+    }
+
+    fn neighbour_of(l: &NoteLayout<'_>, at: usize) -> Eol {
+        l.neighbour_eol(ByteOffset(at))
+    }
+
+    #[test]
+    fn a_utf16_bom_cannot_reach_the_core() {
+        for bytes in [
+            vec![0xFF, 0xFE, b'h', 0x00, b'i', 0x00],
+            vec![0xFE, 0xFF, 0x00, b'h', 0x00, b'i'],
+        ] {
+            assert!(
+                std::str::from_utf8(&bytes).is_err(),
+                "a UTF-16 file must not decode as UTF-8"
+            );
         }
     }
 

@@ -6,7 +6,7 @@
 //! touch only that key and return a [`FrontmatterEdit`]: one contiguous splice that can be applied,
 //! inverted and undone, so every other byte of the note stays exactly as it was.
 
-use super::{KeyLine, detect_eol, find_key, locate, trim_eol};
+use super::{KeyLine, detect_eol, find_key, legacy_locate, trim_eol};
 use crate::MdError;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -87,7 +87,7 @@ impl FrontmatterEdit {
         if self.inserted.is_empty() {
             return Err(MdError::EditMismatch);
         }
-        let layout = locate(after).ok_or(MdError::EditMismatch)?;
+        let layout = legacy_locate(after).ok_or(MdError::EditMismatch)?;
         let fm = after.get(..layout.close_end).ok_or(MdError::EditMismatch)?;
         let mut found = fm.match_indices(self.inserted.as_str());
         match (found.next(), found.next()) {
@@ -198,7 +198,7 @@ fn key_text<'a>(src: &'a str, k: &KeyLine) -> &'a str {
 pub fn frontmatter_links(src: &str, key: &str) -> Vec<String> {
     let src = strip_bom(src).1;
     let mut out = Vec::new();
-    if let Some(layout) = locate(src)
+    if let Some(layout) = legacy_locate(src)
         && let Some(k) = find_key(src, &layout, key)
     {
         scan_links(key_text(src, &k), &mut out);
@@ -283,7 +283,7 @@ fn add_inner(src: &str, key: &str, target: &str) -> Result<Option<FrontmatterEdi
     check_key(key)?;
     check_target(target)?;
     let item = format!("\"[[{target}]]\"");
-    let Some(layout) = locate(src) else {
+    let Some(layout) = legacy_locate(src) else {
         let eol = detect_eol(src);
         let text = format!("---{eol}{key}:{eol}  - {item}{eol}---{eol}");
         return Ok(Some(FrontmatterEdit::insertion(0, text)));
@@ -431,7 +431,7 @@ pub fn frontmatter_link_remove(
 fn remove_inner(src: &str, key: &str, target: &str) -> Result<Option<FrontmatterEdit>, MdError> {
     check_key(key)?;
     check_target(target)?;
-    let Some(layout) = locate(src) else {
+    let Some(layout) = legacy_locate(src) else {
         return Ok(None);
     };
     let Some(k) = find_key(src, &layout, key) else {

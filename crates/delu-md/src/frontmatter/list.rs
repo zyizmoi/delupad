@@ -3,7 +3,7 @@
 //! Each list value is read with a small cursor over its own text, so a malformed value yields
 //! `None` instead of a partial list.
 
-use super::{find_key, locate, trim_eol, unquote};
+use super::{find_key, legacy_locate, trim_eol, unquote};
 
 /// Reads a list value from the frontmatter key `key`.
 ///
@@ -32,7 +32,7 @@ use super::{find_key, locate, trim_eol, unquote};
 /// ```
 #[must_use]
 pub fn frontmatter_get_list(src: &str, key: &str) -> Option<Vec<String>> {
-    let layout = locate(src)?;
+    let layout = legacy_locate(src)?;
     let line = find_key(src, &layout, key)?;
     let raw = src.get(line.value.clone())?;
     if raw.is_empty() {
