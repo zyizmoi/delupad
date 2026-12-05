@@ -416,21 +416,14 @@ impl Workspace {
         } else {
             520.
         };
-        // The scrim covers this frame's viewport, not the deferred layer's inherited box: a layer
-        // that outlived a window resize laid the phone sheet out for the old height, which put
-        // Turn on Delu and Not now below the screen (QA 50 P2-3).
         let (vw, vh) = (
             f32::from(window.viewport_size().width),
             f32::from(window.viewport_size().height),
         );
         let scrim = div()
             .id("consent-scrim")
-            .debug_selector(|| "consent-scrim".into())
             .absolute()
-            .top_0()
-            .left_0()
-            .w(px(vw))
-            .h(px(vh))
+            .inset_0()
             .bg(crate::delu_palette::scrim_color())
             .occlude()
             .on_mouse_down(
