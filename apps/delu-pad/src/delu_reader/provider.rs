@@ -10,6 +10,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use delu_ai::{
     CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, MockLlm, ModelRef,
@@ -42,17 +43,64 @@ pub(crate) type Shared = SharedLlm<dyn LlmClient>;
 /// The built client, shared.
 pub(crate) type SharedClient = SharedLlm<Llm>;
 
+/// The one switch every remote client passes through: while the consent sheet is unanswered, the
+/// client refuses without reaching the provider. UI paths open the sheet before they call; this
+/// makes a path that forgets unable to send.
+#[derive(Clone, Default)]
+pub(crate) struct HoldFlag(Arc<AtomicBool>);
+
+impl HoldFlag {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+    pub(crate) fn set(&self, held: bool) {
+        self.0.store(held, Ordering::Relaxed);
+    }
+    pub(crate) fn held(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// The session's client type: one concrete wrapper, so the session need not be generic over the
-/// provider and can switch it at run time.
+/// provider and can switch it at run time. The inner client is private: every call goes through
+/// the hold check above.
 #[derive(Clone)]
-pub(crate) struct Llm(pub(crate) Shared);
+pub(crate) struct Llm {
+    inner: Shared,
+    hold: HoldFlag,
+}
+
+impl Llm {
+    fn new(inner: Shared, hold: HoldFlag) -> Self {
+        Self { inner, hold }
+    }
+
+    /// A gated client over a test double (the counting `MockLlm` the hold tests use).
+    #[cfg(test)]
+    pub(crate) fn test_client(inner: Shared, held: bool) -> Self {
+        let hold = HoldFlag::new();
+        hold.set(held);
+        Self::new(inner, hold)
+    }
+
+    /// The gate of a test client, to flip it when the sheet is confirmed.
+    #[cfg(test)]
+    pub(crate) fn test_hold(&self) -> HoldFlag {
+        self.hold.clone()
+    }
+}
 
 impl LlmClient for Llm {
     fn complete(
         &self,
         req: CompletionRequest,
     ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
-        self.0.complete(req)
+        if self.hold.held() {
+            return Box::pin(futures::future::ready(Err(LlmError::Unsupported(
+                "Delu is waiting for you to confirm where your draft goes".to_owned(),
+            ))));
+        }
+        self.inner.complete(req)
     }
 
     fn complete_stream<'a>(
@@ -60,7 +108,12 @@ impl LlmClient for Llm {
         req: CompletionRequest,
         sink: &'a mut delu_ai::StreamSink<'a>,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
-        self.0.complete_stream(req, sink)
+        if self.hold.held() {
+            return Box::pin(futures::future::ready(Err(LlmError::Unsupported(
+                "Delu is waiting for you to confirm where your draft goes".to_owned(),
+            ))));
+        }
+        self.inner.complete_stream(req, sink)
     }
 }
 
@@ -94,6 +147,8 @@ pub(crate) struct Built {
     pub(crate) mock: bool,
     /// Why this choice cannot run (no key, ...). Check me shows it; automatic runs stay calm.
     pub(crate) refusal: Option<String>,
+    /// The consent gate every call of this client passes through.
+    pub(crate) hold: HoldFlag,
 }
 
 /// The backend, its endpoint override and the credential for `c`. `None` for the mock.
@@ -187,11 +242,15 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>) -> Built {
         provider: ProviderKind::Ollama,
         model: "mock".into(),
     };
-    let mock = |refusal: Option<String>| Built {
-        client: SharedLlm::new(Llm(SharedLlm::new(MockLlm::new()))),
-        model: mock_model.clone(),
-        mock: true,
-        refusal,
+    let mock = |refusal: Option<String>| {
+        let hold = HoldFlag::new();
+        Built {
+            client: SharedLlm::new(Llm::new(SharedLlm::new(MockLlm::new()), hold.clone())),
+            model: mock_model.clone(),
+            mock: true,
+            refusal,
+            hold,
+        }
     };
     match target(c) {
         Ok(None) => mock(None),
@@ -206,12 +265,16 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>) -> Built {
                 },
             };
             match new_client(&t, &model.model, bearer) {
-                Ok(client) => Built {
-                    client: SharedLlm::new(Llm(client)),
-                    model,
-                    mock: false,
-                    refusal: None,
-                },
+                Ok(client) => {
+                    let hold = HoldFlag::new();
+                    Built {
+                        client: SharedLlm::new(Llm::new(client, hold.clone())),
+                        model,
+                        mock: false,
+                        refusal: None,
+                        hold,
+                    }
+                }
                 Err(e) => Built {
                     refusal: Some(e),
                     ..mock(None)
@@ -275,6 +338,35 @@ fn new_chatgpt(_: &ProviderConfig, _: Option<&Bearer>) -> Result<delu_llm::Boxed
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_client_gate_blocks_every_completion_while_held() {
+        let mock = Arc::new(MockLlm::new());
+        let shared: Arc<dyn LlmClient + Send + Sync> = mock.clone();
+        let hold = HoldFlag::new();
+        hold.set(true);
+        let client = Llm::new(shared, hold.clone());
+        let req = || {
+            CompletionRequest::new(
+                ModelRef {
+                    provider: ProviderKind::Anthropic,
+                    model: "claude-haiku-5-5".into(),
+                },
+                "",
+                Vec::new(),
+            )
+        };
+        let blocked = futures::executor::block_on(client.complete(req())).unwrap_err();
+        assert!(
+            blocked
+                .to_string()
+                .contains("confirm where your draft goes")
+        );
+        assert_eq!(mock.calls(), 0, "the gate reached the provider");
+        hold.set(false);
+        let _ = futures::executor::block_on(client.complete(req())).unwrap();
+        assert_eq!(mock.calls(), 1);
+    }
 
     fn choice(provider: Provider, key: Option<&str>) -> Choice {
         Choice {
