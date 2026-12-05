@@ -483,7 +483,7 @@ impl Render for TouchLayer {
             root = root
                 .children(handle(k.0, sx, sy, slh, "hs"))
                 .children(handle(k.1, ex, ey, elh, "he"));
-            let compact = env.size_class() == super::SizeClass::Compact;
+            let compact = env.layout.phone();
             let slots = selection::bar_slots(compact, self.more);
             let (w, tight) = selection::fit(&slots, vw);
             let mid = if (sy - ey).abs() < 1. {

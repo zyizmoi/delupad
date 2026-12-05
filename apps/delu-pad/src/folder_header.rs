@@ -15,12 +15,12 @@ pub(crate) const TB_MORE: &str = "tb-more";
 
 impl Workspace {
     fn main_w(&self, window: &Window) -> f32 {
-        f32::from(window.viewport_size().width)
-            - if self.sidebar_open {
-                self.sidebar_w(window)
-            } else {
-                0.
-            }
+        crate::delu_mobile::pane_width(
+            self.layout_seen,
+            f32::from(window.viewport_size().width),
+            self.sidebar_open,
+            self.sidebar_w(window),
+        )
     }
 
     /// Folder `folder`'s header; in 批量管理 the whole row is its toolbar. Its "…" and "+" are its
@@ -45,7 +45,11 @@ impl Workspace {
             .overflow_hidden()
             .flex()
             .items_center()
-            .child(self.folder_crumbs(folder, main < 640., cx));
+            .child(self.folder_crumbs(
+                folder,
+                main < crate::delu_mobile::size_class::BATCH_BAR_MIN,
+                cx,
+            ));
         let icon_btn = crate::ui::header_icon;
         // Menu state at render: a popover's outside press clears it on mouse-down, before a click would fire.
         let view_open = self.folder_page.view_menu;
@@ -171,15 +175,10 @@ impl Workspace {
             .child(search)
             .child(more)
             .child(self.folder_page.track("tb-right"));
-        crate::trash::page_header_with(self, left, 18., cx)
+        crate::trash::page_header_with(self, left, cx)
             .child(div().w(px(16.)).flex_none())
             .child(right)
-            .child(div().w(px(8.)).flex_none())
-            .child(self.surface_close(
-                self.layout_seen != crate::delu_mobile::Layout::Wide,
-                "folder-close",
-                cx,
-            ))
+            .child(crate::shell::chrome::close(self, "folder-close", cx))
             .into_any_element()
     }
 
@@ -196,7 +195,7 @@ impl Workspace {
             && ids
                 .iter()
                 .all(|id| self.batch.as_ref().is_some_and(|s| s.contains(id)));
-        let compact = main < 640.;
+        let compact = main < crate::delu_mobile::size_class::BATCH_BAR_MIN;
         let left = div()
             .flex()
             .items_center()
@@ -292,7 +291,7 @@ impl Workspace {
                         cx.notify();
                     })),
             );
-        crate::trash::page_header_with(self, left, 18., cx)
+        crate::trash::page_header_with(self, left, cx)
             .child(right)
             .into_any_element()
     }

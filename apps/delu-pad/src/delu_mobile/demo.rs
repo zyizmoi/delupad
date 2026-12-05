@@ -241,9 +241,9 @@ impl Render for MobileDemo {
         let sheet_h = height(self.detent, vh, content_h, env.safe.top + 8.);
 
         let readout = format!(
-            "layout {:?} | class {:?} | input {:?} | hw keyboard {} | hints {} | {:.0} x {:.0} | safe t{:.0} b{:.0} | keyboard {:.0}",
+            "layout {:?} | touch {} | input {:?} | hw keyboard {} | hints {} | {:.0} x {:.0} | safe t{:.0} b{:.0} | keyboard {:.0}",
             env.layout,
-            env.size_class(),
+            super::touch_targets(),
             env.input.mode(),
             env.input.hardware_keyboard(),
             env.input.shortcut_hints(),

@@ -199,9 +199,6 @@ pub(super) struct Env {
 const TEXT_PLACEHOLDER: &str = "输入“/”快速插入内容";
 /// 打字机模式 holds the caret's line this far down the page (0.5: the middle).
 pub(super) const TYPEWRITER_LINE: f32 = 0.5;
-/// 段落聚焦: the other paragraphs' opacity, and how long a change of paragraph eases (s).
-const FOCUS_DIM: f32 = 0.3;
-const FOCUS_FADE: f32 = 0.15;
 
 pub(super) fn margins(b: &Block, env: Env) -> (f32, f32) {
     if env.cell {
@@ -353,7 +350,12 @@ impl R<'_> {
                 .filter(|(b, _)| *b == id && !self.ghost)
                 .map(|(_, r)| r.clone()),
             cache: self.cache.clone(),
-            show_caret: caret_here && self.focused && self.ed.caret_visible && !self.ed.read_only,
+            // W2: the gliding caret (the overlay) is the only one drawn while it travels.
+            show_caret: caret_here
+                && self.focused
+                && self.ed.caret_visible
+                && !self.ed.read_only
+                && !self.ed.fx.hides_caret(),
             block_caret: !self.ghost && self.ed.vim_block_caret(),
             line_select: visual && self.ed.vim.is_visual_line(),
             highlight: None,
@@ -2044,13 +2046,23 @@ impl Editor {
         };
         let targets = r.targets.into_inner();
         self.handle_targets.extend(targets);
-        let a = self.item_opacity(ix);
+        // W3: the paper fog over the paragraphs the caret is not in.
+        let fog = self.item_fog(ix);
         let padded = div()
+            .relative()
             .w_full()
             .pl(px(self.layout.ml))
             .pr(px(self.layout.mr))
-            .when(a < 1., |d| d.opacity(a))
-            .child(content);
+            .child(content)
+            .when(fog > 0., |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(Theme::bg_body().opacity(fog))
+                        .debug_selector(|| "paragraph-fog".into()),
+                )
+            });
         padded.into_any_element()
     }
 
@@ -2177,10 +2189,15 @@ impl Editor {
         )
     }
 
-    /// 段落聚焦: the rows that stay clear, first to last (the title is row 0):
-    /// the caret's, or every one the selection spans. `None` dims nothing.
+    /// 段落聚焦 (W3, "Paragraph fog"): the rows that stay at full ink, first to
+    /// last (the title is row 0): the caret's, or every one the selection spans.
+    /// `None` fogs nothing. The motion level Off (the OS's reduced motion, or
+    /// Settings) has no fog either: Off is the static state.
     fn lit_rows(&self) -> Option<(usize, usize)> {
-        if !crate::settings::paragraph_focus() || self.read_only {
+        if !crate::settings::paragraph_focus()
+            || self.read_only
+            || !crate::design::motion::animating()
+        {
             return None;
         }
         let (a, b) = match self.core.block_sel {
@@ -2191,39 +2208,36 @@ impl Editor {
         Some((a.min(b), a.max(b)))
     }
 
-    /// 段落聚焦's opacity for row `ix`, easing over `FOCUS_FADE` from the rows
-    /// lit before (丰富 motion; 克制 switches at once).
-    fn item_opacity(&self, ix: usize) -> f32 {
-        let Some(now) = self.lit else { return 1. };
-        let at = |r: (usize, usize)| {
-            if (r.0..=r.1).contains(&ix) {
-                1.
-            } else {
-                FOCUS_DIM
-            }
-        };
+    /// The paper fog over row `ix` (W3): 0 for the caret's paragraph, up to
+    /// [`motion::FOG_ALPHA`] for the rest, crossfading over
+    /// [`motion::FOG_FADE`] from the rows lit before. Gentle switches at once.
+    fn item_fog(&self, ix: usize) -> f32 {
+        let Some(now) = self.lit else { return 0. };
+        let lit = |r: (usize, usize)| (r.0..=r.1).contains(&ix);
         match self.lit_fade {
-            Some((before, t0)) => {
-                let k = (t0.elapsed().as_secs_f32() / FOCUS_FADE).min(1.);
-                let (from, to) = (at(before), at(now));
-                from + (to - from) * (1. - (1. - k).powi(3))
-            }
-            None => at(now),
+            // A fade only starts at the Full level (`sync_lit`), so elapsed is full.
+            Some((before, t0)) => super::effects::fog_alpha(
+                !lit(now),
+                !lit(before),
+                Some(crate::design::motion::since(t0)),
+                true,
+            ),
+            None => super::effects::fog_alpha(!lit(now), false, None, false),
         }
     }
 
     /// Follows the selection to the rows 段落聚焦 keeps clear (before the list
-    /// draws). Turning it on or off eases too: off is every row lit.
+    /// draws). Turning it on or off eases too: off is every row at full ink.
     fn sync_lit(&mut self, window: &mut Window) {
         const ALL: (usize, usize) = (0, usize::MAX);
         let (to, from) = (self.lit_rows().unwrap_or(ALL), self.lit.unwrap_or(ALL));
         if to != from {
             self.lit_fade =
-                crate::design::motion::animating().then(|| (from, web_time::Instant::now()));
+                crate::design::motion::playful().then(|| (from, crate::design::motion::now()));
             self.lit = Some(to);
         }
         if let Some((_, t0)) = self.lit_fade {
-            if t0.elapsed().as_secs_f32() < FOCUS_FADE {
+            if crate::design::motion::since(t0) < crate::design::motion::FOG_FADE {
                 window.request_animation_frame();
                 return;
             }
@@ -2468,6 +2482,9 @@ impl Editor {
             }
             window.request_animation_frame();
         }
+        // W2: start or land a caret glide from last frame's layout, before it is cleared.
+        let cache = self.cache.clone();
+        self.poll_caret_effects(&cache, window);
         self.cache.borrow_mut().clear_text();
         if !self.block_bounds.borrow().is_empty() {
             *self.margin.last_bounds.borrow_mut() = self.block_bounds.borrow().clone();
@@ -2843,6 +2860,10 @@ impl Editor {
         .left_0()
         .size_full();
 
+        // W2 and W5: the gliding caret and the typographer's hint, painted over
+        // the list (and clipped by it) after its items.
+        let hint = self.typography_hint_el(window);
+        let caret_glide = self.caret_glide_el();
         let root = div()
             .key_context(if read_only {
                 "EditorRO"
@@ -2894,7 +2915,9 @@ impl Editor {
                     .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_click))
                     .on_drag_move(cx.listener(Self::file_drag_move))
                     .on_drop(cx.listener(Self::drop_files))
-                    .child(list(self.list.clone(), cx.processor(Self::render_item)).size_full()),
+                    .child(list(self.list.clone(), cx.processor(Self::render_item)).size_full())
+                    .children(caret_glide)
+                    .children(hint),
             )
             .child(self.page_scrollbar())
             // The text column's box, for the layout tests (`page-text`): where the wide page

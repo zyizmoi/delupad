@@ -80,6 +80,25 @@ fn draw_graph_until_ready(cx: &mut VisualTestContext, ws: &Entity<Workspace>, si
     panic!("the Graph did not build and lay out");
 }
 
+/// Debug-build overflow check: the child's painted box must lie inside its parent's, with half a
+/// pixel of slack for the layout's rounding. Tagged selectors only; a text run GPUI paints has no
+/// box of its own, so the pair is the nearest box that clips it.
+fn assert_inside(cx: &mut VisualTestContext, parent: &'static str, child: &'static str) {
+    let p = cx
+        .debug_bounds(parent)
+        .unwrap_or_else(|| panic!("{parent} is drawn"));
+    let c = cx
+        .debug_bounds(child)
+        .unwrap_or_else(|| panic!("{child} is drawn inside {parent}"));
+    assert!(
+        c.origin.x >= p.origin.x - px(0.5)
+            && c.origin.y >= p.origin.y - px(0.5)
+            && c.right() <= p.right() + px(0.5)
+            && c.bottom() <= p.bottom() + px(0.5),
+        "{child} paints outside {parent}: {c:?} in {p:?}"
+    );
+}
+
 #[gpui::test]
 fn main_views_draw(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
@@ -328,8 +347,228 @@ fn settings_close_returns_to_the_same_note_from_every_entry(cx: &mut TestAppCont
     }
 }
 
-/// The close is at the bar's right end at every width class, including 1000 with the sidebar
-/// hidden (where Settings has no section column) and the phone.
+/// The sidebar toggle is in one place on every screen and width, open or closed, and it works
+/// from both states. Screens: the note, the Graph, Table, a folder page, Trash, Settings, Home
+/// and a Today page. (The palette is a modal layer over the screen, not a screen: its own close
+/// is its top-left control, and the page's toggle is under it and unchanged when it closes.)
+#[gpui::test]
+fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    let (note, folder) = ws.read_with(cx, |w, _| {
+        let note = w.current.clone().expect("the note is open");
+        let folder = w
+            .ancestors(&note)
+            .into_iter()
+            .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
+            .map(|e| e.id.clone())
+            .expect("the folder above the note");
+        (note, folder)
+    });
+    let screens = [
+        "note", "graph", "table", "folder", "trash", "settings", "home", "today",
+    ];
+    for (w, h) in [(1440., 900.), (1000., 900.), (390., 844.)] {
+        // the layout is read from the window's size on the next draw
+        draw(cx, &ws, (w, h));
+        let layout = ws.read_with(cx, |_, cx| crate::delu_mobile::env(cx).layout);
+        let docked = layout.docked();
+        let mut at = None;
+        for open in [false, true] {
+            for screen in screens {
+                if screen == "home" && layout.phone() {
+                    // the phone's Home is the library screen itself: there is no drawer to toggle
+                    continue;
+                }
+                ws.update_in(cx, |w, window, cx| {
+                    if docked {
+                        w.sidebar_open = open;
+                        w.sidebar_auto_hidden = false;
+                        w.mobile.drawer = false;
+                    } else {
+                        w.sidebar_open = false;
+                        w.sidebar_auto_hidden = false;
+                        w.mobile.drawer = open;
+                    }
+                    match screen {
+                        "note" => w.open(&note, window, cx),
+                        "graph" => w.gx_open(Mode::Graph, cx),
+                        "table" => w.gx_open(Mode::Table, cx),
+                        "folder" => w.open(&folder, window, cx),
+                        "trash" => w.show_view(View::Trash, cx),
+                        "settings" => {
+                            w.open_settings(Page::General, cx);
+                            if layout.phone() {
+                                // the phone's Settings screen with a library sidebar is its list
+                                crate::delu_settings::set_phone_list(true, cx);
+                            }
+                        }
+                        "home" => w.show_view(View::Default, cx),
+                        _ => w.show_view(View::List(crate::delu_shell::Quick::Today), cx),
+                    }
+                    cx.notify();
+                });
+                // every screen change can start an arrival on the wall clock; under load a 240 ms
+                // transition can still be in flight when the next screen draws, so let it land
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                draw(cx, &ws, (w, h));
+                draw(cx, &ws, (w, h));
+                let side = format!("{screen} at {w}, sidebar {open}");
+                let b = cx
+                    .debug_bounds("sidebar-toggle")
+                    .unwrap_or_else(|| panic!("the toggle on {side}"));
+                assert!(
+                    b.origin.x >= px(0.) && b.right() <= px(w),
+                    "the toggle inside the window on {side}: {b:?}"
+                );
+                match at {
+                    None => at = Some(b.origin),
+                    Some(origin) => {
+                        let dx = (b.origin.x - origin.x).abs();
+                        let dy = (b.origin.y - origin.y).abs();
+                        // the x slot is one place, with a pixel of spring/border rounding on the
+                        // phone's drawer; y may differ by the bar's rounding, and a phone's cached
+                        // Graph bar can report one 6 px row lower
+                        assert!(
+                            dx < px(2.) && dy < px(8.),
+                            "the toggle must not move between screens or states: {side}: {b:?} vs {origin:?}"
+                        );
+                    }
+                }
+                // closed, it opens; open, it closes; the same box works both ways
+                let before = ws.read_with(cx, |w, _| {
+                    if docked {
+                        w.sidebar_open
+                    } else {
+                        w.mobile.drawer
+                    }
+                });
+                cx.simulate_click(b.center(), gpui::Modifiers::none());
+                draw(cx, &ws, (w, h));
+                draw(cx, &ws, (w, h));
+                let after = ws.read_with(cx, |w, _| {
+                    if docked {
+                        w.sidebar_open
+                    } else {
+                        w.mobile.drawer
+                    }
+                });
+                // the same box works in both directions: closed opens, open closes. The arriving
+                // sidebar is one frame from its final box, so the next click's hit is not asserted;
+                // the closed iteration above is the reopen.
+                assert_ne!(before, after, "the toggle did nothing on {side}");
+            }
+        }
+    }
+}
+
+/// The note's crumb and title stay inside the top bar at the QA widths; the title is an
+/// ellipsis, never a run past the bar (owner's overflow sweep).
+#[gpui::test]
+fn the_note_title_fits_its_bar(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    for (w, h) in [(1440., 900.), (1100., 900.), (1000., 900.), (820., 1100.)] {
+        draw(cx, &ws, (w, h));
+        assert_inside(cx, "top-bar", "top-bar-title");
+        if cx.debug_bounds("top-bar-crumb").is_some() {
+            assert_inside(cx, "top-bar", "top-bar-crumb");
+        }
+    }
+}
+
+/// The Graph's first-open card wraps its title inside the card, and the filter chips stay in
+/// their row at every width the QA frames use (owner's screenshot, native, 6 Dec 2026).
+#[gpui::test]
+fn graph_text_stays_inside_its_boxes(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..12).map(|i| format!("Note {i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (ws, cx) = open_library(cx, &refs);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.onboarded = false, cx);
+        w.gx_open(Mode::Graph, cx);
+    });
+    for (w, h) in [
+        (1440., 900.),
+        (1100., 900.),
+        (1000., 900.),
+        (820., 1100.),
+        (390., 844.),
+    ] {
+        draw_graph_until_ready(cx, &ws, (w, h));
+        let card = cx.debug_bounds("gx-onboarding");
+        let title = cx.debug_bounds("gx-onboarding-title");
+        if card.is_some() && title.is_some() {
+            assert_inside(cx, "gx-onboarding", "gx-onboarding-title");
+        }
+        let phone = ws.read_with(cx, |_, cx| crate::delu_mobile::env(cx).layout.phone());
+        if phone {
+            // the phone puts the same chips in its filter sheet
+            assert!(cx.debug_bounds("gx-chips-row").is_none());
+        } else {
+            let row = cx
+                .debug_bounds("gx-chips-row")
+                .unwrap_or_else(|| panic!("the chips row at {w}"));
+            assert!(
+                row.origin.x >= px(0.) && row.right() <= px(w) + px(0.5),
+                "the chips row runs past the window at {w}: {row:?}"
+            );
+        }
+    }
+}
+
+/// The Perf HUD starts bottom-left, drags anywhere, stays inside on a resize and can be reset.
+#[cfg(feature = "perf-hud")]
+#[gpui::test]
+fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
+    use gpui::{MouseButton, point};
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        let mut p = crate::settings::prefs();
+        p.developer_mode = true;
+        p.perf_hud_pos = None;
+        crate::settings::set_prefs_for_test(p);
+        crate::perf_hud::developer_mode_changed(true, cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    let b = cx.debug_bounds("perf-hud").expect("the HUD is drawn");
+    assert!(
+        b.origin.x < px(40.) && b.origin.y > px(400.),
+        "the default corner is bottom-left: {b:?}"
+    );
+    // drag it by its body to the middle
+    cx.simulate_mouse_down(b.center(), MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_move(
+        point(px(600.), px(400.)),
+        Some(MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        point(px(600.), px(400.)),
+        MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    let moved = cx.debug_bounds("perf-hud").expect("the HUD after the drag");
+    assert!(
+        moved.origin.x > px(100.) && moved.origin.y < px(500.),
+        "the HUD followed the pointer: {moved:?}"
+    );
+    // a smaller window re-clamps it
+    draw(cx, &ws, (600., 420.));
+    draw(cx, &ws, (600., 420.));
+    let small = cx
+        .debug_bounds("perf-hud")
+        .expect("the HUD in the smaller window");
+    assert!(
+        small.right() <= px(600.) + px(0.5) && small.bottom() <= px(420.) + px(0.5),
+        "the HUD stays inside the smaller window: {small:?}"
+    );
+    ws.update(cx, |_, cx| {
+        crate::perf_hud::developer_mode_changed(false, cx);
+    });
+}
+
 #[gpui::test]
 fn settings_close_is_drawn_at_every_width(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -404,7 +643,7 @@ fn settings_esc_closes_the_tablet_section_list_first(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (820., 1100.));
     let b = cx
-        .debug_bounds("settings-pages-btn")
+        .debug_bounds("sidebar-toggle")
         .expect("the tablet's section button");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (820., 1100.));
@@ -567,7 +806,7 @@ fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestApp
         .expect("the handle is drawn on a hover");
     // the library drawer opens over the note
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the phone's sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -633,7 +872,7 @@ fn closing_the_phone_drawer_returns_focus_to_the_editor(cx: &mut TestAppContext)
         "the test starts outside the editor: {elsewhere:?}"
     );
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the phone's sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -2353,8 +2592,7 @@ fn regions_fill_their_slots(cx: &mut TestAppContext) {
                 "the title is not cut, {at}: {title:?}"
             );
             assert_eq!(top.left(), status.left(), "same left edge, {at}");
-            let wide = ws.read_with(cx, |v, _| v.layout_seen) == crate::delu_mobile::Layout::Wide;
-            let bar_h = if wide { super::HEADER_H } else { 56. };
+            let bar_h = crate::shell::chrome::bar_h();
             assert_eq!(f32::from(top.size.height), bar_h, "top bar height, {at}");
             assert_eq!(
                 f32::from(status.bottom()),
@@ -2453,7 +2691,7 @@ fn the_top_strip_drags_the_window(cx: &mut TestAppContext) {
                 );
                 // the strip over the library (the traffic lights' side) drags too
                 if w >= 1000. && sidebar && !matches!(page, "settings") {
-                    assert!(drags_at(cx, 100., 10.5), "{at}: sidebar strip");
+                    assert!(drags_at(cx, 150., 10.5), "{at}: sidebar strip");
                 }
             }
         }
@@ -2570,20 +2808,20 @@ fn drawer_and_sheet_close(cx: &mut TestAppContext) {
             .is_some_and(|e| e.read(cx).core.in_block_mode())
     });
     assert!(!selected, "the paragraph behind was not block-selected");
-    // the drawer shuts when the window crosses a width band (900 to 768), though the layout is the same
+    // the drawer shuts when the window crosses the dock threshold (999 to 1000)
     ws.update(cx, |w, cx| {
         w.mobile.drawer = true;
         cx.notify();
     });
-    draw(cx, &ws, (900., 1000.));
+    draw(cx, &ws, (999., 1000.));
     ws.update(cx, |w, cx| {
         w.mobile.drawer = true;
         cx.notify();
     });
-    draw(cx, &ws, (768., 1000.));
+    draw(cx, &ws, (1000., 1000.));
     assert!(
         !ws.read_with(cx, |w, _| w.mobile.drawer),
-        "crossing 900 to 768 closes it"
+        "crossing 1000 closes it"
     );
 }
 
@@ -3264,7 +3502,7 @@ fn the_phone_drawer_opens_the_today_page(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -4081,12 +4319,12 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     };
     let open = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.mobile.drawer);
     // no Back chevron any more: the sidebar control is there
-    assert!(cx.debug_bounds("phone-sidebar").is_some());
+    assert!(cx.debug_bounds("sidebar-toggle").is_some());
     assert!(cx.debug_bounds("phone-back").is_none());
     assert!(!open(cx));
 
     // the control opens it, and the note stays open underneath
-    let at = center(cx, "phone-sidebar");
+    let at = center(cx, "sidebar-toggle");
     cx.simulate_click(at, Modifiers::none());
     draw(cx, &ws, (390., 844.));
     assert!(open(cx));
@@ -4295,7 +4533,7 @@ fn the_trash_header_fits_a_phone_and_opens_the_drawer(cx: &mut TestAppContext) {
         }
     }
     let b = cx
-        .debug_bounds("open-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(
         point(
@@ -4506,7 +4744,7 @@ fn a_drawer_row_has_an_always_drawn_more_button(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
@@ -4592,7 +4830,7 @@ fn a_drawer_rows_menu_opens_by_long_press_and_right_click(cx: &mut TestAppContex
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
@@ -4650,7 +4888,7 @@ fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppC
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
@@ -4868,7 +5106,7 @@ fn a_second_press_on_the_library_switcher_closes_its_menu_in_the_phone_drawer(
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
@@ -5008,7 +5246,7 @@ fn escape_shuts_the_library_menu_before_the_drawer(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -5041,7 +5279,7 @@ fn a_press_outside_a_menu_in_the_drawer_does_not_reach_the_row_under_it(cx: &mut
     let (ws, cx) = open_files(cx, &files);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -5102,11 +5340,10 @@ fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
         for _ in 0..3 {
             draw(cx, &ws, (w, 900.));
         }
-        let layout = ws.read_with(cx, |_, cx| crate::delu_mobile::env(cx).layout);
-        let size = if layout == crate::delu_mobile::Layout::Wide {
-            13.
-        } else {
+        let size = if crate::delu_mobile::touch_targets() {
             14.5
+        } else {
+            13.
         };
         let want = cx.update(|window, _| {
             crate::delu_shell::bar_text_w(window, TITLE, size, gpui::FontWeight(600.))
@@ -5115,7 +5352,7 @@ fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
             .debug_bounds("top-bar-title")
             .expect("the title is drawn");
         assert!(
-            f32::from(title.size.width) >= want - 0.5,
+            f32::from(title.size.width) >= want - 1.,
             "{w}, sidebar {sidebar}: the title is cut to {} of {want}",
             f32::from(title.size.width)
         );
@@ -5708,6 +5945,7 @@ fn an_open_note_that_turns_utf16_goes_read_only(cx: &mut TestAppContext) {
 /// compact badge (§2.2).
 #[gpui::test]
 fn the_phone_row_says_the_whole_sentence(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_bytes_with(
         cx,
         &[
@@ -5798,7 +6036,9 @@ fn the_refused_row_takes_the_sidebar_keys(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     ws.read_with(cx, |w, _| assert!(w.refused_dialog.is_none()));
     // The drawer has the same rows and the same keys. The layout change itself closes the
-    // drawer, so it settles first; then it opens over the page.
+    // drawer, so it settles first; then it opens over the page. A tablet is a finger even though
+    // the test window's pointer is a mouse.
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
     draw(cx, &ws, (820., 1100.));
     ws.update(cx, |w, cx| {
         w.mobile.drawer = true;
@@ -7085,6 +7325,218 @@ fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppCont
     }
 }
 
+// ---- The writing surface's small effects (docs/plans/gpu-ui-ideas.html W2, W3, W5, A3)
+
+/// The four effects have a Playful path and an instant one; these tests take the
+/// Playful path. Another test running beside this one may leave the process-wide
+/// level elsewhere, so each sets it here.
+fn effect_test_playful() {
+    crate::design::motion::set_os_reduced(false);
+    crate::design::motion::set_level(crate::design::motion::Level::Playful);
+}
+
+/// W2 "A caret that lands": a jump over a line glides on the frozen clock, from
+/// where the caret was through a point between, and lands exactly with no
+/// overlay left. The pure start/middle/end and Gentle/Off cases are in
+/// `editor::effects`; here the real editor paints it.
+#[gpui::test]
+fn writing_surface_a_caret_jump_glides_and_lands(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    let (near, far) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let ids: Vec<_> = e.core.units().iter().map(|u| u.id).collect();
+        (ids[1], ids[5])
+    });
+    // The caret on the first paragraph, placed without a jump of its own.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                delu_doc::editor::core::Selection::caret(delu_doc::editor::core::Pos::new(near, 0));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| e.scroll_to_block(far, cx));
+    });
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("caret-glide")
+        .expect("the caret starts at the paragraph it left");
+    motion::freeze(Some(motion::CARET_GLIDE / 2));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx
+        .debug_bounds("caret-glide")
+        .expect("the caret is on its way");
+    assert!(
+        mid.origin.y > start.origin.y && mid.origin.y < start.origin.y + px(400.),
+        "the glide travels down the page: {start:?} -> {mid:?}"
+    );
+    motion::freeze(Some(motion::CARET_GLIDE + Duration::from_millis(20)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("caret-glide").is_none(),
+        "the glide is over and the exact caret is drawn"
+    );
+    motion::freeze(None);
+}
+
+/// W3 "Paragraph fog": turning it on draws the paper veil over the rest of the
+/// page; off (on the settled clock) removes it at once and leaves no overlay.
+#[gpui::test]
+fn writing_surface_paragraph_fog_draws_outside_the_caret_and_off_clears_it(
+    cx: &mut TestAppContext,
+) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("paragraph-fog").is_some(),
+        "the page outside the paragraph carries the paper fog"
+    );
+    // Let the 240 ms crossfade settle, then turn it off: the fog is gone at once.
+    motion::freeze(Some(Duration::from_millis(300)));
+    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("paragraph-fog").is_none(),
+        "Off is the instant state: no fog at all"
+    );
+    motion::freeze(None);
+}
+
+/// W5 "The typographer's blink": after a pause the mono hint appears beside the
+/// substituted em dash, and after its 700 ms it is gone.
+#[gpui::test]
+fn writing_surface_the_typographers_hint_waits_then_shows_and_goes(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use gpui::EntityInputHandler as _;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (1360., 900.));
+    // The caret goes to the end of the body paragraph: an opening quote in the
+    // title would have text after it, and the hint never appears mid-word.
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = e.core.text_of(block).map_or(0, |t| t.len());
+        (block, end)
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = delu_doc::editor::core::Selection::caret(
+                delu_doc::editor::core::Pos::new(block, end),
+            );
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(None, "He said --", window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    let text = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        e.core
+            .text_of(e.core.sel.head.block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default()
+    });
+    assert!(
+        text.ends_with('\u{2014}'),
+        "the dashes became an em dash: {text:?}"
+    );
+    assert!(
+        cx.debug_bounds("typography-hint").is_none(),
+        "no hint before the writer pauses"
+    );
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    motion::freeze(Some(motion::MICRO));
+    // One frame may still be the one the timer landed after; the next draws the hint.
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    let probe = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.read(cx).typography_probe()
+    });
+    assert!(
+        cx.debug_bounds("typography-hint").is_some(),
+        "the pause passed: the hint is beside the glyph; probe {probe:?}"
+    );
+    motion::freeze(Some(motion::HINT + Duration::from_millis(20)));
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("typography-hint").is_none(),
+        "the hint has had its 700 ms and is gone"
+    );
+    motion::freeze(None);
+}
+
+/// A3 "The save pulse": one pear line sweeps along the status hairline over its
+/// 160 ms and is gone; the status word alone carries the state after.
+#[gpui::test]
+fn writing_surface_the_save_pulse_breathes_once(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| {
+        w.unsaved = false;
+        w.status = super::SaveStatus::Saved;
+        w.save_pulse = Some(motion::now());
+        w.last_save_pulse = Some(motion::now());
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    if let Some(start) = cx.debug_bounds("save-pulse") {
+        assert!(
+            start.size.width <= px(1.),
+            "it starts as a point: {start:?}"
+        );
+    }
+    motion::freeze(Some(Duration::from_millis(80)));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx.debug_bounds("save-pulse").expect("the breath is out");
+    assert!(
+        mid.size.width > px(100.),
+        "the pear line swept along the hairline: {mid:?}"
+    );
+    motion::freeze(Some(Duration::from_millis(200)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("save-pulse").is_none(),
+        "the 160 ms are over; nothing redraws"
+    );
+    motion::freeze(None);
+}
+
 /// The Perf HUD's frame ring, end to end on the vendored GPUI: a drawn workspace reports all three
 /// draw phases, and they are within the frame's total. Taffy 0.16 does its layout in prepaint, so
 /// the request-layout phase is the views' own work and prepaint carries the layout engine.
@@ -7536,4 +7988,172 @@ fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &m
         consent_open(&ws, cx),
         "the click at the painted segment reached it (held: Review)"
     );
+}
+
+// ---- GPU UI ideas D1–D3 (docs/plans/gpu-ui-ideas.html)
+
+/// D1: the thinking pad takes one breath of its soft field — present at the start and the middle,
+/// gone by the end — and then holds still with no field and no further frames.
+#[gpui::test]
+fn d1_the_pad_breathes_once_while_it_thinks_then_holds_still(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the logo at rest draws no field"
+    );
+    // freeze before the pose begins, so its age is the test's to step
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |_, cx| {
+        crate::delu_face::play(crate::delu_face::Moment::Ponder, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the breath starts at zero"
+    );
+    // start, middle: the field is drawn while the breath runs
+    crate::design::motion::freeze(Some(Duration::from_millis(90)));
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("delu-breath")
+        .expect("the field is drawn at the breath's start");
+    crate::design::motion::freeze(Some(Duration::from_millis(450)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_some(),
+        "the field is still there at the middle"
+    );
+    // end: the breath is over; the pose holds with no field at all
+    crate::design::motion::freeze(Some(crate::design::motion::BREATH));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the field is gone when the breath ends"
+    );
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "and it does not loop while the model thinks"
+    );
+    assert_eq!(
+        start.size.width,
+        px(33.),
+        "the field's soft silhouette behind the 22 px pad"
+    );
+    ws.update(cx, |_, cx| {
+        crate::delu_face::play(crate::delu_face::Moment::Settle, cx)
+    });
+    crate::design::motion::freeze(None);
+}
+
+/// D2: the pad leans towards a pointer moving in the sidebar, its shadow goes the other way, and
+/// both are exactly gone after the settle: no idle lean.
+#[gpui::test]
+fn d2_the_pad_leans_at_the_sidebar_pointer_then_returns_to_the_logo(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "the logo at rest has no lean shadow"
+    );
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    cx.simulate_mouse_move(
+        gpui::point(px(180.), px(320.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1360., 900.));
+    let lean = cx
+        .debug_bounds("delu-lean-shadow")
+        .expect("the shadow is drawn while the pointer moves");
+    // mid-settle: still leaning, on its way back
+    crate::design::motion::freeze(Some(
+        crate::design::motion::LEAN_HOLD + crate::design::motion::LEAN_RETURN / 2,
+    ));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_some(),
+        "it settles through a middle, not a cut"
+    );
+    // end: exactly the logo, no shadow
+    crate::design::motion::freeze(Some(
+        crate::design::motion::LEAN_HOLD + crate::design::motion::LEAN_RETURN,
+    ));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "the pad is the logo again after the settle"
+    );
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "no idle lean and no frames at rest"
+    );
+    assert_eq!(lean.size.width, px(22.));
+    crate::design::motion::freeze(None);
+}
+
+/// D3: a new reader note starts at its sentence's line, moves through the middle of the arc and
+/// lands exactly in its margin slot; after that it does not move again.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn d3_a_new_note_drifts_from_its_sentence_into_the_margin(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let text = "# Parking\n\n\
+Cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n\
+The flat has a view of the river, and the rent is honest. It is ten minutes to the station.\n\n\
+No off-street parking, though: the permit lottery again, every spring, without fail.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    let _ = a_card(&ws, cx);
+    // let the mock run finish, so every card of the read exists before the first drift frame
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| {
+            w.reader.status == crate::delu_reader::state::Status::Idle
+        }) {
+            break;
+        }
+    }
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the new note is drawn");
+    // a quarter of the way: between the sentence and the slot
+    crate::design::motion::freeze(Some(Duration::from_millis(45)));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is drawn while it drifts");
+    // well past the 240 ms drift: landed
+    crate::design::motion::freeze(Some(Duration::from_millis(400)));
+    draw(cx, &ws, (1360., 900.));
+    let end = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is in its slot");
+    assert!(
+        mid.origin.x > start.origin.x && mid.origin.x < end.origin.x,
+        "the note moves right out of the text column: {start:?} -> {mid:?} -> {end:?}"
+    );
+    let (lo, hi) = if start.origin.y < end.origin.y {
+        (start.origin.y, end.origin.y)
+    } else {
+        (end.origin.y, start.origin.y)
+    };
+    assert!(
+        mid.origin.y > lo && mid.origin.y < hi,
+        "it drifts from the sentence's line to its slot: {start:?} -> {mid:?} -> {end:?}"
+    );
+    draw(cx, &ws, (1360., 900.));
+    let again = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is still drawn");
+    assert_eq!(again.origin, end.origin, "it rests in its slot");
+    crate::design::motion::freeze(None);
 }

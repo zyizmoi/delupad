@@ -199,6 +199,37 @@ impl Camera {
     }
 }
 
+/// The Graph's depth planes (G5): while the camera moves, the edge plane and the label plane slide a few pixels
+/// against the note plane, so a pan or a zoom reads with a little depth. At rest both are zero and the frame is
+/// the same picture as before. Cost: one offset per line group and per label, only on the moving frames.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Depth {
+    /// The screen point a zoom grows from.
+    pub(crate) anchor: [f32; 2],
+    /// How much more the camera will zoom (`to.zoom / now.zoom - 1`): 0 when the move is a pan.
+    pub(crate) zoom: f32,
+    /// The node plane's screen shift over this step (a pan), px.
+    pub(crate) pan: [f32; 2],
+}
+
+impl Depth {
+    /// Nothing moves: every plane is at its true place.
+    pub(crate) fn is_zero(self) -> bool {
+        self.zoom == 0. && self.pan == [0., 0.]
+    }
+
+    /// The screen offset of `plane` (0.92 edges, 1 notes, 1.06 labels) at screen point `p`, capped at
+    /// [`crate::design::motion::GRAPH_PARALLAX`].
+    pub(crate) fn offset(self, plane: f32, p: [f32; 2]) -> [f32; 2] {
+        let k = plane - 1.;
+        let max = crate::design::motion::GRAPH_PARALLAX;
+        [
+            (self.pan[0] * k + (p[0] - self.anchor[0]) * self.zoom * k).clamp(-max, max),
+            (self.pan[1] * k + (p[1] - self.anchor[1]) * self.zoom * k).clamp(-max, max),
+        ]
+    }
+}
+
 /// The scene of one build of the graph.
 #[derive(Debug, Default)]
 pub(crate) struct Scene {
@@ -592,6 +623,8 @@ pub(crate) struct DrawLabel {
     /// A note the user scoped the Graph to: when labels collide, this one moves to another side of
     /// its note before it is dropped.
     pub(crate) scoped: bool,
+    /// How far its stage has arrived (0 to 1): a semantic-zoom label fades in across its threshold.
+    pub(crate) alpha: f32,
 }
 
 /// What is drawn this frame.
@@ -644,12 +677,58 @@ pub(crate) struct Params<'a> {
     pub(crate) hover: Option<(&'a HashSet<u32>, f32)>,
     /// A relation just confirmed and how far its line is drawn in (0 to 1): dashed becomes solid along the line.
     pub(crate) draw: Option<(&'a EdgeId, f32)>,
+    /// The depth planes while the camera moves (G5); zero at rest.
+    pub(crate) depth: Depth,
 }
 
 const AREA_OPEN_PX: f32 = 160.;
 const MAX_LABELS: usize = 80;
 /// A drawn-line budget (spec 6.7).
 const MAX_EDGES: usize = 3000;
+
+/// G5 semantic zoom: the zoom (px per layout unit) at which hub notes are named, then every note. The mockup's own
+/// threshold is 0.80 for labels, fully arrived at 0.96; hubs come one step earlier so the graph names itself before
+/// the leaves arrive, the way area discs give way to the notes inside them.
+pub(crate) const HUB_ZOOM: f32 = 0.42;
+/// Every visible note is named from here.
+pub(crate) const NOTE_ZOOM: f32 = 0.80;
+/// The zoom band over which a stage arrives (a label fades rather than pops). `NOTE_ZOOM + STAGE_BAND` is the
+/// mockup's 0.96.
+pub(crate) const STAGE_BAND: f32 = 0.16;
+/// A note with this many relations or more is a hub: its label arrives at [`HUB_ZOOM`] and it stays at full ink while
+/// leaves thin to faint dots below [`NOTE_ZOOM`].
+const HUB_DEG: u16 = 4;
+
+/// How far through a stage `zoom` is (0 to 1), over [`STAGE_BAND`] from `at`.
+fn stage(zoom: f32, at: f32) -> f32 {
+    let t = ((zoom - at) / STAGE_BAND).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The benchmarks measure the Graph before and after G5 in one binary: this draws the picture the old label,
+    /// node and line rules drew (semantic stages off, all planes flat).
+    static BASELINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: draw the pre-G5 frame, for the before/after frame-cost comparison. Thread-local; never in a release build.
+#[cfg(test)]
+pub(crate) fn baseline_frame(on: bool) {
+    BASELINE.with(|b| b.set(on));
+}
+
+/// Whether the benchmarks asked for the pre-G5 picture.
+fn baseline_frame_on() -> bool {
+    #[cfg(test)]
+    {
+        BASELINE.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
 
 /// A scene's identity for caches: every build gets its own.
 fn next_scene_id() -> u64 {
@@ -745,6 +824,26 @@ impl Scene {
             f.dim_keep = keep.clone();
         }
 
+        // G5 semantic zoom: areas (already folded above), then hubs, then every note. A small graph is always at the
+        // near stage: every note it has fits, so nothing thins.
+        let small = self.connected() <= 24;
+        let baseline = baseline_frame_on();
+        let (hub_at, note_at) = if small || baseline {
+            (1., 1.)
+        } else {
+            (stage(p.cam.zoom, HUB_ZOOM), stage(p.cam.zoom, NOTE_ZOOM))
+        };
+        // the leaves stay faint until their labels are half arrived, so the ink does not pop at the threshold
+        let thin_stage = !baseline && !small && note_at < 0.5;
+        let named_node = |i: u32| {
+            p.selected == Some(i)
+                || on_path(i)
+                || (focused && in_focus(i))
+                || p.scope.is_some_and(|s| s.contains(&i))
+        };
+        let hub_node = |i: u32| self.nodes[i as usize].deg >= HUB_DEG;
+        let thin_node = |i: u32| thin_stage && !hub_node(i) && !named_node(i);
+
         // Notes in view, outside collapsed areas.
         let mut shown: Vec<u32> = Vec::new();
         for (i, n) in self.nodes.iter().enumerate() {
@@ -768,7 +867,7 @@ impl Scene {
                 } else {
                     NodeStyle::Dim
                 }
-            } else if (focused || p.path.is_some()) && !in_focus(i) {
+            } else if (focused || p.path.is_some()) && !in_focus(i) || thin_node(i) {
                 NodeStyle::Dim
             } else {
                 NodeStyle::Normal
@@ -776,6 +875,9 @@ impl Scene {
             let r = match style {
                 NodeStyle::Current => 6.,
                 NodeStyle::OnPath => 3.5,
+                // A leaf at the hub stage is one of the faint small dots that fill in as you zoom (spec 6.10:
+                // "2.5 px minimum when zoomed out")
+                NodeStyle::Dim if thin_node(i) => 2.5,
                 _ => radius(n.deg),
             };
             f.nodes.push(DrawNode {
@@ -808,12 +910,14 @@ impl Scene {
                 p: s,
                 style: LabelStyle::Count,
                 scoped: false,
+                alpha: 1.,
             });
             f.labels.push(DrawLabel {
                 text: a.label.clone(),
                 p: [s[0], s[1] + r + 6.],
                 style: LabelStyle::Area,
                 scoped: false,
+                alpha: 1.,
             });
             if !a.keywords.is_empty() {
                 f.labels.push(DrawLabel {
@@ -827,6 +931,7 @@ impl Scene {
                     p: [s[0], s[1] + r + 22.],
                     style: LabelStyle::Keywords,
                     scoped: false,
+                    alpha: 1.,
                 });
             }
         }
@@ -842,6 +947,7 @@ impl Scene {
                     p: [s[0], s[1] - r - 12.],
                     style: LabelStyle::Area,
                     scoped: false,
+                    alpha: 1.,
                 });
             }
         }
@@ -862,6 +968,16 @@ impl Scene {
                 cb.and_then(|a| area_c.get(&a))
                     .map_or_else(|| sc(self.pos(e.b as usize)), |a| sc(a.c)),
             );
+            // G5: the line plane sits behind the notes while the camera zooms (a pan leaves the cached paths alone)
+            let (pa, pb) = if p.depth.zoom == 0. {
+                (pa, pb)
+            } else {
+                let at = |q: [f32; 2]| {
+                    let o = p.depth.offset(crate::design::motion::GRAPH_PLANE_EDGE, q);
+                    [q[0] + o[0], q[1] + o[1]]
+                };
+                (at(pa), at(pb))
+            };
             let vis = on(pa[0], pa[1]) || on(pb[0], pb[1]) || seg_hits(pa, pb, w, h, 0.);
             if !vis
                 && !(p.line_margin > 0.
@@ -938,16 +1054,31 @@ impl Scene {
             } else {
                 edge_style(ty, near)
             };
+            // G5: below the note stage, a line to a leaf thins to a faint rule (the leaves are small dots there);
+            // a hub's own lines and every tension keep their ink, so the shape of the graph still reads.
+            let (ea, eb) = (self.edges[ei as usize].a, self.edges[ei as usize].b);
+            let style = if !is_path
+                && !p.show_all
+                && style != EdgeStyle::Tension
+                && (thin_node(ea) || thin_node(eb))
+            {
+                EdgeStyle::Dim
+            } else {
+                style
+            };
             let arrow = (near || is_path)
                 && ty.is_directed()
                 && !matches!(ty, EdgeType::Tagged | EdgeType::Cites);
-            let tile = if near || is_path || p.cam.zoom > 1.2 || ty == EdgeType::PullsAgainst {
+            let tile = if near
+                || is_path
+                || ty == EdgeType::PullsAgainst
+                || (note_at >= 1. && p.cam.zoom > 1.2)
+            {
                 tile_of(ty, proposed)
             } else {
                 None
             };
             let at = f.edges.len();
-            let (ea, eb) = (self.edges[ei as usize].a, self.edges[ei as usize].b);
             if p.hover
                 .is_some_and(|(keep, t)| t > 0. && !(keep.contains(&ea) && keep.contains(&eb)))
             {
@@ -993,6 +1124,26 @@ impl Scene {
         f.lines = f.edges.iter().filter(|e| e.vis).count();
 
         // Labels, ranked: selected, its neighbours, the path, then by degree. One per 120 x 32 cell, at most 80.
+        // G5: their stage sets how far each has arrived — a hub's label at HUB_ZOOM, every note's at NOTE_ZOOM, the
+        // selected note, its neighbours and the scope's own notes at any zoom (their labels are the way back in).
+        let label_alpha = |i: u32| {
+            if baseline {
+                let n = &self.nodes[i as usize];
+                let big = radius(n.deg) >= 6. || n.deg >= 5;
+                return if named_node(i) || small || big || p.cam.zoom > 1.6 {
+                    1.
+                } else {
+                    0.
+                };
+            }
+            if small || named_node(i) {
+                1.
+            } else if hub_node(i) {
+                hub_at
+            } else {
+                note_at
+            }
+        };
         let mut ranked: Vec<(u8, u16, u32, bool)> = shown
             .iter()
             .filter_map(|&i| {
@@ -1017,9 +1168,7 @@ impl Scene {
                 } else {
                     3
                 };
-                let big = radius(n.deg) >= 6. || n.deg >= 5;
-                (tier < 3 || big || p.cam.zoom > 1.6 || self.nodes.len() - self.loose.len() <= 24)
-                    .then_some((tier, u16::MAX - n.deg, i, scoped))
+                (tier < 3 || label_alpha(i) > 0.).then_some((tier, u16::MAX - n.deg, i, scoped))
             })
             .collect();
         ranked.sort_unstable();
@@ -1052,6 +1201,7 @@ impl Scene {
                 p: [dn.p[0] + dn.r + 5., dn.p[1]],
                 style,
                 scoped,
+                alpha: label_alpha(i),
             });
         }
         if p.scope.is_some() {
@@ -1062,6 +1212,15 @@ impl Scene {
             f.labels = scoped_first;
         } else {
             f.labels.extend(labels);
+        }
+        // G5: the label plane sits in front of the notes while the camera moves
+        if !p.depth.is_zero() {
+            for l in &mut f.labels {
+                let o = p
+                    .depth
+                    .offset(crate::design::motion::GRAPH_PLANE_LABEL, l.p);
+                l.p = [l.p[0] + o[0], l.p[1] + o[1]];
+            }
         }
         declutter(&mut f.labels, w, h);
         f
@@ -1273,6 +1432,7 @@ mod tests {
             touch: false,
             hover: None,
             draw: None,
+            depth: Default::default(),
         }
     }
 
@@ -1354,6 +1514,7 @@ mod tests {
             touch: false,
             hover: None,
             draw: None,
+            depth: Default::default(),
         };
         let f = s.frame(&p);
         for n in &f.nodes {
@@ -1663,24 +1824,28 @@ mod tests {
                 p: [100., 100.],
                 style: LabelStyle::NoteBold,
                 scoped: false,
+                alpha: 1.,
             },
             DrawLabel {
                 text: "Parking mandates".into(),
                 p: [110., 104.],
                 style: LabelStyle::Note,
                 scoped: false,
+                alpha: 1.,
             },
             DrawLabel {
                 text: "Far away note".into(),
                 p: [100., 200.],
                 style: LabelStyle::Note,
                 scoped: false,
+                alpha: 1.,
             },
             DrawLabel {
                 text: "Runs off the right edge".into(),
                 p: [300., 50.],
                 style: LabelStyle::Note,
                 scoped: false,
+                alpha: 1.,
             },
         ];
         declutter(&mut v, 400., 400.);
@@ -1968,5 +2133,122 @@ mod tests {
         let before = c.to_world(at, size);
         let after = c.zoom_at(1.7, at, size).to_world(at, size);
         assert!((before[0] - after[0]).abs() < 1e-3 && (before[1] - after[1]).abs() < 1e-3);
+    }
+
+    /// A hub with `n - 1` leaves, on a circle: enough notes that the semantic stages apply.
+    fn star(n: usize) -> Scene {
+        let mut g = GraphData::default();
+        let mut pos = Vec::new();
+        let ids: Vec<_> = (0..n)
+            .map(|i| {
+                let k = NoteKey::new(format!("n{i}.md")).unwrap();
+                let a = i as f32 / (n - 1) as f32 * std::f32::consts::TAU;
+                let r = if i == 0 { 0. } else { 400. };
+                pos.push((k.clone(), [a.cos() * r, a.sin() * r]));
+                g.add_note(k, format!("Note {i}"), 10, i as u64, false)
+            })
+            .collect();
+        for i in 1..n {
+            let id = EdgeId::derive(EdgeType::LinksTo, "n0", &format!("n{i}"), "");
+            g.add_edge(Edge::new(
+                EdgeType::LinksTo,
+                ids[0],
+                ids[i],
+                Origin::Authored,
+                id,
+            ));
+        }
+        Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new())
+    }
+
+    /// G5: below its threshold nothing is named, then hubs arrive at HUB_ZOOM, then every note at NOTE_ZOOM; the
+    /// leaves between the two are faint small dots and their lines are faint rules.
+    #[test]
+    fn semantic_zoom_names_hubs_then_every_note() {
+        let s = star(30);
+        let mut p = params(1.);
+        p.cam = Camera {
+            x: 0.,
+            y: 0.,
+            zoom: 0.30,
+        };
+        let f = s.frame(&p);
+        assert!(f.labels.is_empty(), "{:?}", f.labels);
+        assert_eq!(f.nodes.len(), 30, "the dots stay, they only thin");
+        let leaf = f.nodes.iter().find(|n| n.ix == 1).unwrap();
+        assert_eq!(leaf.style, NodeStyle::Dim);
+        assert!(leaf.r <= 2.5, "a leaf thins to a small dot: {}", leaf.r);
+        assert!(
+            f.nodes
+                .iter()
+                .any(|n| n.ix == 0 && n.style == NodeStyle::Normal),
+            "the hub keeps its ink"
+        );
+        assert!(f.edges.iter().all(|e| e.style == EdgeStyle::Dim));
+
+        p.cam.zoom = 0.50;
+        let f = s.frame(&p);
+        let hub = f
+            .labels
+            .iter()
+            .find(|l| l.text == "Note 0")
+            .expect("the hub is named first");
+        assert!(
+            hub.alpha > 0. && hub.alpha < 1.,
+            "the hub fades in at its threshold: {}",
+            hub.alpha
+        );
+        assert!(!f.labels.iter().any(|l| l.text == "Note 1"));
+
+        p.cam.zoom = NOTE_ZOOM + STAGE_BAND;
+        let f = s.frame(&p);
+        let notes: Vec<&DrawLabel> = f
+            .labels
+            .iter()
+            .filter(|l| l.text.starts_with("Note "))
+            .collect();
+        assert!(notes.len() > 1, "{notes:?}");
+        assert!(notes.iter().all(|l| l.alpha == 1.), "{notes:?}");
+        let leaf = f.nodes.iter().find(|n| n.ix == 1).unwrap();
+        assert_eq!(leaf.style, NodeStyle::Normal);
+        assert!(leaf.r > 2.5, "the leaf grows back: {}", leaf.r);
+        assert!(f.edges.iter().any(|e| e.style != EdgeStyle::Dim));
+    }
+
+    /// G5: at rest the depth planes are zero; in motion the notes stay put, the lines sit behind and the labels in
+    /// front, each by at most the parallax cap.
+    #[test]
+    fn depth_planes_move_lines_and_labels_but_never_the_notes() {
+        let s = ring(6, 0);
+        let mut p = params(0.6);
+        let rest = s.frame(&p);
+        p.depth = Depth {
+            anchor: [500., 350.],
+            zoom: 0.25,
+            pan: [20., -8.],
+        };
+        let moving = s.frame(&p);
+        assert_eq!(
+            rest.nodes.iter().map(|n| (n.ix, n.p)).collect::<Vec<_>>(),
+            moving.nodes.iter().map(|n| (n.ix, n.p)).collect::<Vec<_>>()
+        );
+        assert!(moving.labels.iter().any(|l| {
+            let was = rest.labels.iter().find(|r| r.text == l.text).unwrap();
+            let d = (l.p[0] - was.p[0]).hypot(l.p[1] - was.p[1]);
+            d > 0. && d <= crate::design::motion::GRAPH_PARALLAX * 2.
+        }));
+        assert!(rest.labels.iter().any(|r| {
+            moving
+                .labels
+                .iter()
+                .any(|l| (l.p[0] - r.p[0]).abs() > 0.1 || (l.p[1] - r.p[1]).abs() > 0.1)
+        }));
+        assert_ne!(rest.edges[0].a, moving.edges[0].a);
+        // the note plane never moves, and the cap holds on both axes
+        assert_eq!(p.depth.offset(1., [0., 0.]), [0., 0.]);
+        let far = p.depth.offset(1.06, [4000., -4000.]);
+        assert!(far[0].abs() <= crate::design::motion::GRAPH_PARALLAX);
+        assert!(far[1].abs() <= crate::design::motion::GRAPH_PARALLAX);
+        assert!(Depth::default().is_zero());
     }
 }
