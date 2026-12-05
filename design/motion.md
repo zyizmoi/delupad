@@ -18,7 +18,7 @@ This file is the motion system: principles, tokens, what each surface does, and 
 
 **Cheap to draw.** Opacity and a short translate. No blur, no gradient, no animated shadow, no layout animation of the text column. An animation repaints only what GPUI already repaints for the surface it is on.
 
-**Reduced means gentler, not broken.** With reduced motion every move becomes a fade of the same length or shorter, and Delu's moments stop. Things that follow a finger still follow it.
+**Three levels, and Off costs nothing.** Playful (the default) plays everything. Gentle plays short ease-outs and a small nudge, with no overshoot. Off is the static end state: every surface is simply there, nothing fades or travels, and no frame is asked for. The OS reduced-motion setting means Off, over any choice in Settings. At every level, things that follow a finger still follow it.
 
 ## 2. Tokens
 
@@ -70,10 +70,11 @@ A sheet and the drawer travel their own size. Nothing else travels further than 
 
 | Level | When | What plays |
 |---|---|---|
-| Full | Settings › Motion is "Playful" (the default) and the OS does not ask for less | Everything in this file |
-| Reduced | Settings › Motion is "Gentle", or the OS asks for reduced motion (`prefers-reduced-motion` on the web) | Fades only, at the same or a shorter time. No translate, no spring, no stagger, no Delu moment, no underline draw. Finger-following stays. The graph appears settled |
+| Off | The OS asks for reduced motion (`prefers-reduced-motion` on the web, Reduce Motion on macOS), over any setting; or Settings › Motion is "Off" | The static end state. No fade, no travel, no spring, no stagger, no Delu moment, no underline draw, and no frame scheduled. The graph appears settled. Finger-following stays |
+| Gentle | Settings › Motion is "Gentle" and the OS does not ask for less | Short ease-outs on `--ease-out`: a fade and at most an 8 px nudge, 90 to 200 ms. No spring, no stagger, no Delu moment, no underline draw (it fades instead). The graph appears settled and a released sheet eases back. Finger-following stays |
+| Playful | Settings › Motion is "Playful" (the default) and the OS does not ask for less | Everything in this file: springs, stagger, Delu's moments, the graph settle |
 
-Code asks `motion::level()` and never reads the setting itself.
+Code asks `motion::level()` and never reads the setting itself: `motion::animating()` is Gentle or Playful, `motion::playful()` is Playful only, and `motion::Level::Off` asks for no frame.
 
 ## 3. Rules
 
@@ -452,7 +453,7 @@ DESIGN.md §9 said "no springs, no overshoot" and allowed 90 and 160 ms only. Th
 - `--spring-pop` for small marks and `--spring-hop` for Delu and the pear button;
 - underlines that are drawn instead of faded;
 - Delu's ten moments, and its poses in the voice surfaces (§5, "Delu while you speak");
-- the default level is Full. "Gentle" in settings, or the OS setting, gives fades only.
+- three levels. **Playful** (the default) plays everything; **Gentle** is short ease-outs and an 8 px nudge, with no springs, no stagger and no Delu moments; **Off** — which the OS reduced-motion setting selects on its own — is a static end state that schedules no frames.
 
 Still true: no loops, no idle animation, no blur or gradients, no layout animation of the text, focus rings instant, working state is text.
 
@@ -461,7 +462,7 @@ Still true: no loops, no idle animation, no blur or gradients, no layout animati
 - Idle: after any animation ends the window requests no frames. `cicd/perf.yaml` (`idle` step) must still read 0 % at 2,000 notes.
 - Frame time: the harness (`app/tools/harness`) during a sheet open and the graph settle, inside 8 ms native and 16 ms web.
 - Static frames: `scripts/design-diff.py` at 1438×1098 compares settled frames, so motion must end on the designed frame exactly.
-- Reduced: set the OS setting, or Motion to "Gentle", and walk the surfaces. Nothing may translate.
+- Levels: set Motion to Off, Gentle and Playful in turn (and turn on the OS Reduce Motion, which must select Off) and walk the surfaces. Off draws every end state at once and schedules no frame; Gentle never overshoots; Playful plays the table above.
 - Unit tests in `design::motion`: curves start at 0 and end at 1, overshoot is bounded, every token is finite, the rate limiter drops what it should.
 
 ## 8. What is built in the app
@@ -470,7 +471,7 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 
 | Surface | State |
 | --- | --- |
-| Tokens, curves, springs, Full and Reduced levels, OS reduce-motion (web, macOS) | Built. The curves are tested against the mockup's own formulas at five points |
+| Tokens, curves, springs, the Off/Gentle/Playful levels and the OS reduced-motion override (web, macOS) | Built. The curves are tested against the mockup's own formulas at five points |
 | Delu's moments with the rate limiter; live face in the sidebar, touch sidebar and phone library | Built, with the mouth (§5, "The mouth"): `Pose::mouth` and `mouth_dx` in `delu_face.rs` |
 | The one-colour face (§5, "One colour where Delu is a character") | Built: `Coat::Mono` in `delu_face.rs`, used by the voice header, the filed toast and the first-run hello. The still mark is `assets/icons/delu-mark.svg` |
 | Worried (§5, "Worried") | Built: `Moment::Worry`, `Held::Worried`, `worried_at` and `mark` in `delu_face.rs`. The reader status (top bar, phone count, phone dock pill) swaps to `delu-mark-error` while `State::troubled`; a failed read plays Worry on the sidebar pad; the failed voice surface and the "so I left it" toasts carry the worried face. Not built: errors of the graph panels and of sync carry no Delu mark, so they have no worried face |
@@ -502,4 +503,4 @@ The caret blinks for 10 blinks (10 s) after a key, a click or focus, then stays 
 
 ### Checking motion deterministically (dev builds)
 
-`motion::freeze` pins the age of every animation that begins after it, so a screenshot lands on an exact frame; whatever was already on screen keeps its real age and stays settled. It exists only in tests and in the quick web builds (`dev-seed`, `devtools`); release builds read `start.elapsed()`. Zed's pattern is a test clock that only the test advances (`vendor/zed/crates/scheduler/src/clock.rs`, `advance_clock` in `vendor/zed/crates/gpui/src/executor.rs`); the app reads `web_time::Instant` directly, so the switch sits behind `motion::since`. In the page: `?motion_t=<ms>`, `?motion=gentle|reduced`, and `window.deluMotion.freeze(ms)` (negative thaws), `.play(name)` (any moment, past the limiter), `.level("full"|"gentle"|"reduced")`. To capture a strip: `freeze(0)`, trigger the surface, then `freeze(t)` and screenshot for each `t`. Strips are in `docs/screenshots/motion/`.
+`motion::freeze` pins the age of every animation that begins after it, so a screenshot lands on an exact frame; whatever was already on screen keeps its real age and stays settled. It exists only in tests and in the quick web builds (`dev-seed`, `devtools`); release builds read `start.elapsed()`. Zed's pattern is a test clock that only the test advances (`vendor/zed/crates/scheduler/src/clock.rs`, `advance_clock` in `vendor/zed/crates/gpui/src/executor.rs`); the app reads `web_time::Instant` directly, so the switch sits behind `motion::since`. In the page: `?motion_t=<ms>`, `?motion=off|gentle|playful|reduced` (`reduced` sets the OS flag), and `window.deluMotion.freeze(ms)` (negative thaws), `.play(name)` (any moment, past the limiter), `.level("off"|"gentle"|"playful"|"reduced")`. To capture a strip: `freeze(0)`, trigger the surface, then `freeze(t)` and screenshot for each `t`. Strips are in `docs/screenshots/motion/`.

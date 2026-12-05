@@ -532,8 +532,6 @@ struct Aim {
     /// -1 (above the pad) to 1 (below).
     down: f32,
     centre: (f32, f32),
-    /// The system asked for reduced motion when the pointer last moved: then there is no lean.
-    off: bool,
 }
 
 thread_local! {
@@ -549,7 +547,6 @@ pub(crate) fn aim(position: Point<Pixels>) {
         let (cx, cy) = a.centre;
         a.across = ((x - cx) / motion::LEAN_REACH).clamp(-1., 1.);
         a.down = ((y - cy) / motion::LEAN_DROP).clamp(-1., 1.);
-        a.off = motion::still();
         a.at = Some(Instant::now());
     });
 }
@@ -561,8 +558,8 @@ fn place_centre(centre: Point<Pixels>) {
 
 /// The lean `age` after the pointer last moved, at `across`/`down` (-1 to 1). None at rest, and at
 /// Gentle or Off (the logo, still). Pure, so the start, middle, end and Off are tests.
-fn lean_pose(across: f32, down: f32, age: Duration, full: bool, off: bool) -> Option<Lean> {
-    if !full || off {
+fn lean_pose(across: f32, down: f32, age: Duration, level: motion::Level) -> Option<Lean> {
+    if level != motion::Level::Playful {
         return None;
     }
     let k = if age < motion::LEAN_HOLD {
@@ -588,9 +585,8 @@ fn lean_pose(across: f32, down: f32, age: Duration, full: bool, off: bool) -> Op
 /// [`lean_pose`] for the last pointer move, and the frames its settle needs. At rest it forgets the
 /// move, so the window stops asking for frames.
 fn lean_now() -> Option<Lean> {
-    let (across, down, off, at) =
-        AIM.with_borrow(|a| a.at.map(|at| (a.across, a.down, a.off, at)))?;
-    let lean = lean_pose(across, down, motion::since(at), motion::full(), off);
+    let (across, down, at) = AIM.with_borrow(|a| a.at.map(|at| (a.across, a.down, at)))?;
+    let lean = lean_pose(across, down, motion::since(at), motion::level());
     if lean.is_none() {
         AIM.with_borrow_mut(|a| a.at = None);
     }
@@ -620,21 +616,21 @@ pub(crate) fn typed() {
 /// Asks Delu for a moment. It plays unless the limiter says no, or motion is Reduced (then only
 /// the nap's still state changes). Windows are redrawn once so the first frame starts.
 pub(crate) fn play(m: Moment, cx: &mut App) {
-    let full = motion::full();
-    // Off (the system's reduced motion) is the still state: no thinking pose, no breath, no lean
-    let off = motion::os_reduced();
+    let level = motion::level();
+    let playful = level == motion::Level::Playful;
     let started = FACE.with_borrow_mut(|f| {
         let was_thinking = f.thinking;
         match m {
             Moment::Nap if f.asleep => return false,
             Moment::Wake if !f.asleep => return false,
             Moment::Ponder if f.thinking => return false,
-            Moment::Ponder if off => return false,
+            // Off is the still state: no thinking pose and no breath
+            Moment::Ponder if level == motion::Level::Off => return false,
             Moment::Settle if !f.thinking => return false,
             Moment::Ponder => {
                 f.thinking = true;
                 // one breath of the field as it enters the pose; the pose then holds still (D1)
-                if full {
+                if playful {
                     f.breath = Some(Instant::now());
                 }
             }
@@ -654,7 +650,7 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
         );
         // a worry the limiter drops, or that may not move, still ends the thinking pose
         let ended_thinking = m == Moment::Worry && was_thinking;
-        if !full {
+        if !playful {
             // the still drawing changes; nothing moves
             return state || ended_thinking;
         }
@@ -680,7 +676,7 @@ pub(crate) fn hello() {
     thread_local! {
         static SAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
-    if SAID.replace(true) || !motion::full() {
+    if SAID.replace(true) || !motion::playful() {
         return;
     }
     FACE.with_borrow_mut(|f| f.playing = Some((Moment::Hello, motion::now())));
@@ -782,7 +778,7 @@ pub(crate) fn face(s: f32, window: &mut Window) -> Div {
 pub(crate) fn face_in(s: f32, coat: Coat, window: &mut Window) -> Div {
     let (pose, breath) = FACE.with_borrow_mut(|f| {
         // one breath of the field when the thinking pose begins, then none (D1)
-        let breath = if f.thinking && !f.asleep && motion::full() {
+        let breath = if f.thinking && !f.asleep && motion::playful() {
             f.breath.and_then(|at| {
                 let t = motion::since(at).as_secs_f32() / BREATH.as_secs_f32();
                 if t >= 1. {
@@ -808,7 +804,7 @@ pub(crate) fn face_in(s: f32, coat: Coat, window: &mut Window) -> Div {
             return (held(f), breath);
         };
         let t = motion::since(at).as_secs_f32() / m.length().as_secs_f32();
-        if t >= 1. || !motion::full() {
+        if t >= 1. || !motion::playful() {
             f.playing = None;
             return (held(f), breath);
         }
@@ -861,7 +857,7 @@ pub(crate) fn held(
 ) -> Div {
     let mut t = 1.;
     if let Some(entry) = h.entry()
-        && motion::full()
+        && motion::playful()
         && let Some(at) = entered
     {
         let k = at.elapsed().as_secs_f32() / entry.as_secs_f32();
@@ -878,7 +874,7 @@ pub(crate) fn held(
 pub(crate) fn glad_hop(s: f32, born: Instant, coat: Coat) -> Div {
     let k = (born.elapsed().as_secs_f32() - 0.12) / BEAT.as_secs_f32();
     let mut p = Held::Glad.pose(1.);
-    if motion::full() && (0.0..1.0).contains(&k) {
+    if motion::playful() && (0.0..1.0).contains(&k) {
         p = Pose {
             glad: true,
             mouth: p.mouth,
@@ -897,7 +893,11 @@ pub(crate) const WORRY_WAIT: Duration = Duration::from_millis(120);
 /// frames. At the Reduced level the wave is there from the first frame and nothing moves.
 pub(crate) fn worried_at(s: f32, born: Instant, coat: Coat) -> Div {
     let k = (born.elapsed().as_secs_f32() - WORRY_WAIT.as_secs_f32()) / MEDIUM.as_secs_f32();
-    let t = if motion::full() { k.clamp(0., 1.) } else { 1. };
+    let t = if motion::playful() {
+        k.clamp(0., 1.)
+    } else {
+        1.
+    };
     draw(s, Held::Worried.pose(t), coat, Extra::NONE)
 }
 
@@ -1495,8 +1495,9 @@ mod tests {
     /// Gentle and Off have no lean at all.
     #[test]
     fn the_pad_leans_while_the_pointer_moves_and_settles() {
+        use super::motion::Level;
         let (hold, back) = (super::motion::LEAN_HOLD, super::motion::LEAN_RETURN);
-        let at = |age| super::lean_pose(1., -0.5, age, true, false);
+        let at = |age| super::lean_pose(1., -0.5, age, Level::Playful);
         let start = at(std::time::Duration::ZERO).expect("leaning");
         assert!((start.rot - super::motion::LEAN_TILT).abs() < 1e-6);
         assert!(
@@ -1513,7 +1514,7 @@ mod tests {
         // and exactly the logo after the settle
         assert_eq!(at(hold + back), None);
         // Gentle and Off: no lean ever
-        assert_eq!(super::lean_pose(1., 0., hold / 2, false, false), None);
-        assert_eq!(super::lean_pose(1., 0., hold / 2, true, true), None);
+        assert_eq!(super::lean_pose(1., 0., hold / 2, Level::Gentle), None);
+        assert_eq!(super::lean_pose(1., 0., hold / 2, Level::Off), None);
     }
 }

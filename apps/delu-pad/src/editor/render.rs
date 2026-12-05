@@ -2219,7 +2219,7 @@ impl Editor {
         let (to, from) = (self.lit_rows().unwrap_or(ALL), self.lit.unwrap_or(ALL));
         if to != from {
             self.lit_fade =
-                crate::settings::motion_high().then(|| (from, web_time::Instant::now()));
+                crate::design::motion::animating().then(|| (from, web_time::Instant::now()));
             self.lit = Some(to);
         }
         if let Some((_, t0)) = self.lit_fade {
@@ -2352,7 +2352,7 @@ impl Editor {
             // re-aimed each frame as the text moves); 克制 jumps, and so does a
             // jump of more than a page (a big paste, undo far away).
             let step = match tw
-                && crate::settings::motion_high()
+                && crate::design::motion::animating()
                 && !snap
                 && d.abs() <= view.size.height
             {
