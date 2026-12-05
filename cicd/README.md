@@ -72,6 +72,7 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 | `app-clippy` (after app-build, in `app/`) | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
 | `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin delu-pad -- -D warnings` |
 | `app-clippy-wasm-dev` (after `app-clippy-wasm`) | the same with `--features dev-proxy,dev-seed,debug-api`, the quick web build's features |
+| `app-check-android` (after clippy) | `zsh scripts/android-check.sh`: `cargo check` for `aarch64-linux-android` with the APK build's target, profile and features, so a target-only cfg break fails CI; prints a notice and passes where the NDK, cargo-ndk or the target is missing |
 | `app-test-fdl` (after app-build, in `app/`) | `cargo test -p delu-doc --locked` |
 | `app-test` (after app-build, in `app/`) | `cargo test -p delu-pad --locked`: the whole suite |
 | `token-report` (after evals) | `delu-evals --usage-out`, then `scripts/token-report.py` against `evals/results/token-baseline.json`: fails when tokens or cost per run (median or p95) rise by more than 5 % or the cache hit rate falls |
