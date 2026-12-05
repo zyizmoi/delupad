@@ -6,7 +6,7 @@ Build with --release --features devtools, then run this file. Two top-level fold
   pin_new     Alpha, Gamma, Beta pinned in turn (row menu, "Pin"): each new pin on top (Beta, Gamma, Alpha) in
               the libraries' files, across both
   legacy      a 0.1.14 library (FORMAT 4, one top-level folder): its pins first, last changed first,
-              then its 收藏, latest first, as it opens and is upgraded
+              then its 收藏, latest first, as it opens and is upgraded (read from the sidebar's Pinned list)
 
 The Delu sidebar has no 置顶 heading and its rows cannot be dragged, so the drag and undo cases
 (pin_drag, pin_undo, top_drag, top_undo) are gone; the order is read from the files, not the screen.
@@ -36,14 +36,14 @@ def two_folders(src):
     return src
 
 
-def run(name, script, src, tops=True):
+def run(name, script, src, tops=True, rows=False):
     out = work / name
     out.mkdir(parents=True)
     lib = out / "lib"
     shutil.copytree(src, lib)
     folders = out / "folders.json"
     if tops: folders.write_text(json.dumps({"v": 1, "folders": [{"key": "k-one", "path": str(lib / "One"), "added": 1}, {"key": "k-two", "path": str(lib / "Two"), "added": 2}]}))
-    (out / "s.txt").write_text("resize 1300 850\nwait 300\nmove 700 500\nwait 1200\n" + script + "\nquit\n")
+    (out / "s.txt").write_text("resize 1300 850\nwait 300\nmove 700 500\nwait 1200\n" + script + ("\nhoverrow __rows__\n" if rows else "") + "\nquit\n")
     binary = os.environ.get("FDL_BIN") or str(here.parent.parent / "target" / "release" / "delu-pad")
     env = {"HOME": os.path.expanduser("~"), "DELU_HOME": str(lib / "One" if tops else lib), "FDL_SCRIPT": str(out / "s.txt"), "FDL_SHOTS": str(out),
            "PATH": "/usr/bin:/bin", "FDL_NOBLINK": "1", "FDL_ANIMATE": "1"}
@@ -51,7 +51,8 @@ def run(name, script, src, tops=True):
     if "TMPDIR" in os.environ: env["TMPDIR"] = os.environ["TMPDIR"]
     code = subprocess.run(binary, env=env, cwd=out, stdout=open(out / "log", "w"), stderr=subprocess.STDOUT, timeout=180).returncode
     log = (out / "log").read_text(errors="replace")
-    assert code == 0, log[-800:]
+    # `rows`: the script ends on a `hoverrow` that finds nothing, which logs the rows as drawn and exits with 3
+    assert code == (3 if rows else 0), log[-800:]
     return lib, folders, log
 
 
@@ -116,8 +117,12 @@ def legacy():
         index[f"{t}.xml"] = e
     (src / ".delu/library" / "index.json").write_text(json.dumps(index))
     names = ["P1", "P2", "S1", "S2"]
-    lib, _, log = run("legacy", "shot legacy\n", src, tops=False)
-    assert pins_on_disk(lib) == ["P2", "P1", "S2", "S1"], pins_on_disk(lib)
+    # An upgraded pin has no `pin_order` on disk (it is placed by when it was pinned, until one is moved), so the order
+    # is read from the sidebar's Pinned list, unfolded.
+    lib, _, log = run("legacy", "row Pinned\nwait 500\nshot legacy\n", src, tops=False, rows=True)
+    shown = json.loads(re.search(r'titled "__rows__"; shown: (\[.*\])', log).group(1))
+    listed = shown[shown.index("Pinned") + 1:shown.index("Graph")]
+    assert listed == ["P2", "P1", "S2", "S1"], (listed, shown)
     assert (lib / ".delu/library" / "index.json.v4").is_file()
 
 

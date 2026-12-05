@@ -2,7 +2,7 @@
 //! picker. Rendering reuses the editor's rich text element.
 
 use crate::editor::core::{next_word, prev_word};
-use crate::editor::text::{LayoutCache, RichTextElement, TextSpec};
+use crate::editor::text::{RichTextElement, SharedLayoutCache, TextSpec};
 use crate::model::{Align, BlockId, RichText};
 use crate::theme::Theme;
 use gpui::*;
@@ -116,7 +116,7 @@ pub struct TextField {
     reversed: bool,
     marked: Option<Range<usize>>,
     placeholder: SharedString,
-    cache: LayoutCache,
+    cache: SharedLayoutCache,
     id: BlockId,
     pub size: f32,
     pub line_height: f32,

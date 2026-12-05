@@ -6,6 +6,7 @@
 
 use super::core::{BlockSel, DropPlace, Seg, block_at, siblings_at};
 use super::render::{Env, Item, R, TOP, flattens, margins, visible_with_gaps};
+use super::text::LayoutCache;
 use super::view::Editor;
 use crate::feishu_theme::{self as theme, Theme};
 use crate::model::*;
@@ -1366,7 +1367,7 @@ impl Editor {
             selected: Rc::new(HashSet::new()),
             targets: RefCell::new(vec![]),
             flat: None,
-            cache: Rc::new(RefCell::new(HashMap::new())),
+            cache: Rc::new(RefCell::new(LayoutCache::default())),
             bounds: Rc::new(RefCell::new(HashMap::new())),
             ghost: true,
         };
