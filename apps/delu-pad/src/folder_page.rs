@@ -1783,7 +1783,10 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(header)
-            .child(self.empty_main(window, cx))
+            .child(crate::design::motion::slide_x(
+                crate::delu_mobile::metrics::slide(),
+                self.empty_main(window, cx),
+            ))
             .into_any_element()
     }
 
