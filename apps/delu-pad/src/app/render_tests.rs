@@ -37,6 +37,26 @@ fn draw(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) 
     cx.run_until_parked();
 }
 
+/// QA 49: a fixed number of draws is not a wait. The Graph builds and lays out on the background
+/// executor, so a loaded machine can still be mid-build when a test reads the canvas. Draw until
+/// the model is ready and its layout has landed (bounded; a 1 ms real sleep lets the layout thread
+/// run between draws).
+fn draw_graph_until_ready(cx: &mut VisualTestContext, ws: &Entity<Workspace>, size: (f32, f32)) {
+    use crate::delu_graph::model::Phase;
+    for _ in 0..1000 {
+        draw(cx, ws, size);
+        let settled = ws.read_with(cx, |w, cx| {
+            let g = w.graph.read(cx);
+            g.status().phase == Phase::Ready && !g.layout_holds_scene() && !g.positions().is_empty()
+        });
+        if settled {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("the Graph did not build and lay out");
+}
+
 #[gpui::test]
 fn main_views_draw(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
@@ -4905,6 +4925,33 @@ fn f6_lands_on_the_open_notes_row_then_leaves_the_tree(cx: &mut TestAppContext) 
     assert_eq!(header.1, None, "and the tree shows no lit row");
 }
 
+/// QA 49 B10: a portrait tablet (820) keeps the scope in the Graph's top bar, as the desktop
+/// does; the phone's scope lives in its filter sheet.
+#[gpui::test]
+fn the_tablet_graph_top_bar_keeps_the_scope(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw(cx, &ws, (820., 1100.));
+    let b = cx
+        .debug_bounds("gx-scope")
+        .expect("the scope in the tablet's top bar");
+    assert!(f32::from(b.size.width) > 20., "a real button: {b:?}");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-scope").is_some(),
+        "the desktop's scope, where it always was"
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-scope").is_none(),
+        "the phone's scope is in its filter sheet, not the bar"
+    );
+}
+
 /// QA 48 C17: a scope names exactly the notes it singles out. The drawn canvas is read, not the
 /// scene's plan: every note in the folder is named, and a note outside it is not.
 #[gpui::test]
@@ -4928,9 +4975,7 @@ fn a_scoped_folder_names_its_notes_and_no_others(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(cx, &files);
     draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
-    for _ in 0..3 {
-        draw(cx, &ws, (1440., 900.));
-    }
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| {
         w.gx.scope.scope = crate::delu_graph::ui::scope::Scope::Folder("Snailbox".to_owned());
         if let Some(canvas) = w.gx.canvas.clone() {

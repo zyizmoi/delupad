@@ -2594,8 +2594,9 @@ impl Workspace {
         self.cancel_shortcut_recording(cx);
         #[cfg(target_family = "wasm")]
         if view != self.view {
-            // a visit of Settings begins or ends: its one list stop is fresh again
-            self.nav.clear_settings_stop();
+            // a visit of Settings begins or ends: the phone's list button follows history only
+            // for a page pushed inside this visit
+            self.nav.set_settings_page_entry(false);
         }
         self.close_history(cx);
         // the place being left keeps its position on its history entry (a note's scroll and
