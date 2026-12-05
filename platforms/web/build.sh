@@ -78,7 +78,7 @@ text = text.replace("delu_pad_bg.wasm", f"delu_pad_bg.wasm?v={ver}")
 open(js, "w", encoding="utf-8").write(text)
 html = out + "/index.html"
 text = open(html, encoding="utf-8").read()
-text = text.replace('href="./delu_pad_bg.wasm"', f'href="./delu_pad_bg.wasm?v={ver}"')
+text = text.replace('content="./delu_pad_bg.wasm"', f'content="./delu_pad_bg.wasm?v={ver}"')
 open(html, "w", encoding="utf-8").write(text)
 PYHASH
 # The page's default library is the show-off demo (the same seed the desktop and Android first launches

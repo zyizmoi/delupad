@@ -171,6 +171,7 @@ mod shortcuts;
 mod sidebar;
 mod sidebar_drag;
 mod sidebar_model;
+mod startup;
 mod theme;
 mod themes;
 mod transfer;
@@ -370,10 +371,12 @@ fn start(
         });
     })
     .detach();
+    startup::mark("app:start");
 }
 
 /// Fonts, keys, preferences and theme: the same for the desktop and the web build.
 pub(crate) fn init_app(cx: &mut App) {
+    startup::mark("app:init");
     // The editor and fields hide the pointer themselves while typing
     // (`pointer_hidden`); GPUI would also hide it for shortcuts.
     cx.set_cursor_hide_mode(CursorHideMode::Never);
@@ -381,6 +384,7 @@ pub(crate) fn init_app(cx: &mut App) {
     editor::emoji::load_font(cx);
     editor::math::load_fonts(cx);
     delu_fonts::load(cx);
+    startup::mark("fonts");
     font_downloads::init(cx);
     editor::image::init_pictures(cx);
     delu_mobile::init(cx);
@@ -399,6 +403,7 @@ pub(crate) fn init_app(cx: &mut App) {
     settings::check_fonts(cx);
     cx.observe_global::<font_downloads::Changed>(settings::font_changed)
         .detach();
+    startup::mark("app:init-done");
 }
 
 #[cfg(target_family = "wasm")]
