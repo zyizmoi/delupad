@@ -66,7 +66,7 @@ impl ScopeUi {
     /// `today` is the local day (days since the epoch): the pure code reads no clock.
     pub(crate) fn set(
         &self,
-        scene: &Rc<Scene>,
+        scene: &Scene,
         open: Option<&str>,
         mask: u16,
         today: u32,
@@ -117,6 +117,16 @@ impl ScopeUi {
         let set = Rc::new(set);
         *self.cache.borrow_mut() = Some((sid, self.scope.clone(), open, today, n, set.clone()));
         Some((n, set))
+    }
+}
+
+impl Workspace {
+    /// The notes a narrowed scope keeps and the number that changes with them, from the scene
+    /// (the loose list follows the same scope as the canvas, QA 51 F3).
+    pub(crate) fn gx_scope_notes(&self, scene: &Scene) -> Option<(u64, Rc<HashSet<u32>>)> {
+        self.gx
+            .scope
+            .set(scene, self.reader.path.as_deref(), self.gx.mask, today())
     }
 }
 

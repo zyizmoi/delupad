@@ -5093,6 +5093,55 @@ fn a_scoped_folder_names_its_notes_and_no_others(cx: &mut TestAppContext) {
     );
 }
 
+/// QA 51 F3: the loose-notes list follows the Graph's scope, as the canvas does: a narrowed
+/// Graph names only the loose notes it keeps.
+#[gpui::test]
+fn the_loose_list_follows_the_graph_scope(cx: &mut TestAppContext) {
+    let files = [
+        ("Essays/A".to_owned(), "# A\n\n[[B]]\n".to_owned()),
+        ("Essays/B".to_owned(), "# B\n\nSee [[A]].\n".to_owned()),
+        (
+            "Essays/Loose in".to_owned(),
+            "# Loose in\n\nAlone.\n".to_owned(),
+        ),
+        (
+            "Inbox/Loose out".to_owned(),
+            "# Loose out\n\nAlone.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    let rows = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let scene = w.gx.scene.clone().expect("the scene");
+            let mut p: Vec<String> = w
+                .gx_loose_rows(&scene)
+                .iter()
+                .map(|r| r.path.clone())
+                .collect();
+            p.sort();
+            p
+        })
+    };
+    assert_eq!(
+        rows(&ws, cx),
+        ["Essays/Loose in.md", "Inbox/Loose out.md"],
+        "no scope names every loose note"
+    );
+    ws.update(cx, |w, cx| {
+        w.gx.scope.scope = crate::delu_graph::ui::scope::Scope::Folder("Essays".to_owned());
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        rows(&ws, cx),
+        ["Essays/Loose in.md"],
+        "the scope narrows the loose list too"
+    );
+}
+
 /// QA 48 C12: the margin card's earlier note is drawn with its date when the library's file has
 /// one (the bundled fixture had lost it; the browser keeps a saved copy across builds, which the
 /// sample refresh in web.rs replaces). The drawn source line is asserted, not the lookup.
