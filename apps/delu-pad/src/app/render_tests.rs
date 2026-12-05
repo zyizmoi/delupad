@@ -6741,3 +6741,155 @@ mod perf_hud_frame {
         gpui::render_counts::set_frame_recording(false);
     }
 }
+
+// ---- QA 53: what Turn on Delu sends, and Back closing the guide (Web QA 53, 5 Dec 2026)
+
+/// QA 53 step 5: after Turn on Delu, three proxy POSTs where one held action was expected. Two of
+/// them are the automatic read that was due before the choice: its Jev decision (a provider call),
+/// then the read. The held reply is one send, once. This counts all three on a typical note.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn confirming_sends_the_held_reply_once_and_the_read_that_was_due(cx: &mut TestAppContext) {
+    const TEXT: &str = "# Parking\n\n\
+Cities keep copying the same parking quota from each other and nobody checks the numbers, so \
+every new café opens with more spaces than seats and the rent carries the bill for all of us.\n\
+\n\
+A second paragraph also has enough words for the reader's engine to consider it as a paragraph \
+worth reading on its own, which keeps the note typical rather than special; it says nothing much, \
+and that is the point of a typical note.\n";
+    let (ws, cx) = open_with_text(cx, TEXT);
+    draw(cx, &ws, (1360., 900.));
+    let id = a_card(&ws, cx);
+    ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    // the QA's window was focused; the test platform reports its window inactive
+    ws.update(cx, |w, _| w.reader.window_active = true);
+
+    // Replace most of a sentence and leave the paragraph while held: the engine settles it at once
+    // (the caret moved on), which is the automatic read the sheet is holding when the reply goes.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    select_words(
+        &ws,
+        cx,
+        "it says nothing much, and that is the point of a typical note",
+    );
+    cx.simulate_input(
+        "the point of a typical note is that it says very little about anything at all",
+    );
+    draw(cx, &ws, (1360., 900.));
+    select_words(&ws, cx, "Cities keep copying the same parking quota");
+    for _ in 0..6 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    assert!(
+        consent_open(&ws, cx),
+        "the due read opened the sheet while held"
+    );
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::AutoRead)
+    );
+
+    // Argue back while that read is due: the sheet holds the reply instead (the person's send).
+    ws.update(cx, |w, cx| w.reader_reply(&id, "my own words", cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::Reply {
+            id: id.clone(),
+            body: "my own words".to_owned(),
+        })
+    );
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    for _ in 0..12 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+    }
+    cx.run_until_parked();
+
+    let seen = http.seen();
+    assert_eq!(
+        seen.len() - http_before,
+        1,
+        "one decision call for the read: {seen:?}"
+    );
+    assert!(
+        seen.last().is_some_and(|r| r.url.contains("/systemone")),
+        "the decision endpoint, and no other host: {seen:?}"
+    );
+    assert_eq!(
+        mock.calls() - calls_before,
+        2,
+        "the held reply and the read, once each: no duplicate"
+    );
+    assert_eq!(
+        (mock.calls() - calls_before) + (seen.len() - http_before),
+        3,
+        "the three sends of QA 53: the held reply, the decision for the due read, then the read"
+    );
+    ws.read_with(cx, |w, _| {
+        let card = w
+            .reader
+            .cards
+            .iter()
+            .find(|c| c.id == id)
+            .expect("the card the reply answered");
+        assert_eq!(
+            card.thread.iter().filter(|l| l.mine).count(),
+            1,
+            "the author's words join the thread once"
+        );
+    });
+}
+
+/// QA 53 finding 2: browser Back closes the top overlay first, as Esc and Android Back do. The
+/// read-only guide is part of that order at every width (owner decision): the layer closes and the
+/// Settings page under it stays, so Back does not step the route behind the guide.
+#[gpui::test]
+fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        ws.update(cx, |w, cx| {
+            w.open_settings(Page::General, cx);
+        });
+        draw(cx, &ws, (w, h));
+        assert!(
+            !ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{w}: the Settings page alone is no layer"
+        );
+        ws.update_in(cx, |w, window, cx| w.open_network_guide(window, cx));
+        draw(cx, &ws, (w, h));
+        assert!(
+            ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{w}: the guide is the layer Back closes"
+        );
+        ws.update_in(cx, |w, window, cx| w.nav_close_layer(window, cx));
+        draw(cx, &ws, (w, h));
+        assert!(
+            ws.read_with(cx, |w, _| w.guide.is_none()),
+            "{w}: Back closed the guide"
+        );
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Settings,
+            "{w}: and left the page under it"
+        );
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.settings_page),
+            Page::General,
+            "{w}: the page did not step behind the guide"
+        );
+        assert!(
+            !ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{w}: the layer is gone"
+        );
+    }
+}
