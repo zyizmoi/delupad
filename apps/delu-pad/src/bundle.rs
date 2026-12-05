@@ -1,12 +1,15 @@
 //! Unpacking a library bundle (`.qmdb`, written by web/bundle.py): a run of
 //! `[u32 LE path length][path][u32 LE data length][data]`, paths relative to the library
 //! folder; `QMZ1` and a zlib stream of that run when it is packed. The Android build seeds
-//! its demo library from one, like the web build (src/web.rs has its own copy that writes
-//! into the in-memory file system; the two can share this at the next merge).
+//! its demo library from one, so does a native first launch (src/welcome.rs), and the web
+//! build unpacks its own into memory (src/web.rs; the two can share more at the next merge).
+#![cfg_attr(
+    target_family = "wasm",
+    allow(dead_code, reason = "the web build unpacks its bundle in src/web.rs")
+)]
 
 /// Calls `put(relative path, data)` for every file in the bundle; returns how many.
 /// A path that climbs out of the library (`..`) is skipped.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn unpack(bytes: &[u8], mut put: impl FnMut(&str, Vec<u8>)) -> Result<usize, String> {
     let inflated;
     let bytes = match bytes.strip_prefix(b"QMZ1") {
@@ -43,6 +46,36 @@ pub(crate) fn unpack(bytes: &[u8], mut put: impl FnMut(&str, Vec<u8>)) -> Result
         count += 1;
     }
     Ok(count)
+}
+
+/// A demo sidecar writes a time as `@NOW-<ms>@` ("2 minutes ago"); each becomes that long
+/// before `now` (Unix ms), so a demo library reads the same however old the bundle is. Text
+/// with no marker comes back as it is.
+pub(crate) fn relative_times(data: Vec<u8>, now: u64) -> Vec<u8> {
+    let Ok(text) = String::from_utf8(data) else {
+        return Vec::new();
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(i) = rest.find("@NOW-") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 5..];
+        match tail
+            .find('@')
+            .and_then(|j| Some((j, tail[..j].parse::<u64>().ok()?)))
+        {
+            Some((j, ms)) => {
+                out.push_str(&now.saturating_sub(ms).to_string());
+                rest = &tail[j + 1..];
+            }
+            None => {
+                out.push_str("@NOW-");
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.into_bytes()
 }
 
 #[cfg(test)]
@@ -93,5 +126,27 @@ mod tests {
         let mut b = bundle(&[("a.md", b"hello")]);
         b.truncate(b.len() - 2);
         assert!(unpack(&b, |_, _| {}).is_err());
+    }
+
+    #[test]
+    fn relative_times_become_a_time_before_now() {
+        let data = br#"{"at":"@NOW-180000@","later":"@NOW-60000@"}"#.to_vec();
+        assert_eq!(
+            String::from_utf8(super::relative_times(data, 1_800_000_000_000)).unwrap(),
+            r#"{"at":"1799999820000","later":"1799999940000"}"#
+        );
+    }
+
+    #[test]
+    fn text_without_markers_is_unchanged() {
+        let data = br#"{"at":1764806400000}"#.to_vec();
+        assert_eq!(super::relative_times(data, 1), br#"{"at":1764806400000}"#);
+    }
+
+    /// A marker with no number is left alone rather than swallowing the rest of the file.
+    #[test]
+    fn a_broken_marker_is_kept() {
+        let data = b"@NOW-x@ and @NOW-".to_vec();
+        assert_eq!(super::relative_times(data, 5), b"@NOW-x@ and @NOW-");
     }
 }

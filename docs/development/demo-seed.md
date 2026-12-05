@@ -8,7 +8,9 @@ It lives in [`platforms/web/delu-demo/`](../../platforms/web/delu-demo). `platfo
 folder, checks every wikilink, heading and margin-note quote, and stages it with the annotation and graph sidecars.
 `platforms/web/build.sh` then packs the staged folder as `libraries/delu-demo.qmdb` for the quick web builds;
 `scripts/web-demo.sh` serves it on 8792 and `scripts/mac-demo.sh` copies it into `target/demo-home` for the native
-demo. Open it as `?lib=delu-demo`, or run `just web-demo` / `just dev-demo`.
+demo. Open it as `?lib=delu-demo`, or run `just web-demo` / `just dev-demo`. It is also the first-launch library of
+the desktop and Android builds (`apps/delu-pad/demo/demo.qmdb`, packed by `platforms/web/demo_bundle.py`; see
+Wiring below).
 
 Last update: 5 December 2026.
 
@@ -148,7 +150,9 @@ For a full staging and packing smoke test, without a Rust or web build:
 ```sh
 python3 platforms/web/demo_library.py /tmp/demo-seed-stage
 python3 platforms/web/bundle.py /tmp/demo-seed-stage /tmp/demo-seed.qmdb
-# 175 files, 2 pictures in /tmp/demo-seed; QMZ1 bundle, 0.07 MB packed
+# 175 files, 2 pictures in /tmp/demo-seed; QMZ1 bundle, 0.08 MB packed
+python3 platforms/web/demo_bundle.py --verify apps/delu-pad/demo/demo.qmdb
+# apps/delu-pad/demo/demo.qmdb: 179 files match the seed
 ```
 
 Checked on 5 December 2026: all 637 wikilinks resolve (including heading links), all 9 Markdown note links resolve
@@ -165,23 +169,53 @@ out), including all seven live tests and the demo-area layout test. No web build
 need no manifest or file list; `build.sh` already bundles that staged folder for the quick web builds. Nothing in
 Rust knows the note count.
 
-**The first-launch "Demo" library is not wired here.** Today the default web/Android `delu` bundle is
-`platforms/web/delu-library` padded to 412 files by `platforms/web/demo_filler.py`. To make this seed the first-launch
-Demo library, a later dev worker can either:
+**The first launch of the native desktop and Android builds is this seed.** `platforms/web/demo_bundle.py` stages
+it and packs it with `bundle.py --inline-pictures` (a disk has no lazy picture fetcher) as
+`apps/delu-pad/demo/demo.qmdb`:
 
-1. bundle this staged folder as `libraries/delu.qmdb` in `platforms/web/build.sh`, replacing the
-   `delu-library` + `demo_filler.py` step, and let the existing `delu` name carry through the web entry and the
-   Android `assets/delu.qmdb` seed (`apps/delu-pad/src/bundle.rs`, `src/android.rs`): a build/data change, no Rust;
-   or
-2. add a new bundle name and point the web default and the Android first-launch seed at it: a Rust change in
-   `apps/delu-pad/src/web.rs` and the Android seed path.
+- **Desktop.** The build embeds that bundle (`apps/delu-pad/src/welcome.rs`, `include_bytes!`). On a first launch
+  with no library it unpacks it into a library of its own, `Demo` in the user's Documents (`Store::demo_dir`,
+  chosen in `src/main.rs`), and opens it. A library that is there is never touched, merged into or overwritten; two
+  launches at once seed it in turn; one that stops halfway resumes, because the library is staged in
+  `.welcome-pending/` and checked against the bundle's `.web/seed.json` before it is published (notes and folders
+  first, `.delu/` last). The `@NOW-<ms>@` markers and `.web/times` become real at unpack, so the demo reads as
+  written over the last months whatever the build's age.
+- **Android.** `scripts/android-build.sh` copies the same file into the APK's assets (`assets/demo.qmdb`) and the
+  first launch unpacks it into `files/Demo` (`src/android.rs`, the same `welcome::seed`). The old
+  `assets/delu.qmdb` (the raw `platforms/web/delu-library`) is gone.
 
-If the seed replaces `delu`, `demo_filler.py` must stop adding its filler notes (Essays 3, Reading notes 31,
-Life admin 10, Archive 138, Journal 205), or they will sit on top of this library and take it back to 412 files.
+The bundle is committed, so a seed edit needs one regeneration:
+
+```sh
+python3 platforms/web/demo_bundle.py apps/delu-pad/demo/demo.qmdb
+python3 platforms/web/demo_bundle.py --verify apps/delu-pad/demo/demo.qmdb
+```
+
+`--verify` stages and packs into a temporary folder and compares every file with the committed bundle
+(`.web/times` by path only: its ages are relative to the day it was packed). CI runs it as the `demo-seed` step in
+`cicd/ci.yaml`, so a stale bundle fails there, not in a shipped build.
+
+The **web** first launch still ships `platforms/web/delu-library` padded to 412 files by
+`platforms/web/demo_filler.py` as `libraries/delu.qmdb`, because those counts are the design mockup's
+(`design/mockup.html`). Replacing it is a separate change: if it happens, `demo_filler.py` must go, or its 260
+filler notes would sit on top of this library.
 
 `platforms/web/demo_filler.py` and `platforms/web/graph_variant.py` still create a `Journal` for the separate
-`delu-library` and `delu-graph` bundles. They were left alone because those bundles match the mockup; they are not
-used on this seed. If the later worker replaces the default `delu` bundle, update those fixtures at the same time.
+`delu-library` and `delu-graph` bundles: those bundles match the mockup. They are not used on this seed.
+
+### Rust tests
+
+`apps/delu-pad/src/welcome.rs` covers the seed end to end in a temporary folder: 152 notes with every wikilink
+resolving, the six folders, both pictures, 18 margin-note sidecars (27 margin notes), 5 proposals and the pins; an
+existing library left byte-identical; a seeded Demo never seeded again; four launches at once leaving one library;
+and the Graph's density (it prints the numbers).
+
+Measured on 5 December 2026 on a seeded temporary library, through `delu_graph::build_graph` (the app's pipeline):
+**152 notes, 635 note↔note edges** (585 links to, 1 embed, and the 49 frontmatter relations: 17 related,
+16 supports, 10 expands on, 4 same question, 2 pulls against), **277 note→tag edges**, 521 distinct note pairs
+(counted unordered, where the table above counts directed ones), and 47 notes citing a `Reading notes` source.
+The Graph's resolver does not follow the nine file-relative `[…](../…)` Markdown links or the two image links, so
+those pairs are missing there; the app's own link index follows them.
 
 ### Rust live tests
 
@@ -196,9 +230,9 @@ whole bin suite. They can also be run on demand with
 
 ## Open questions for the owner
 
-1. **First launch and `demo_filler`.** The first-launch Demo still needs the bundle/Android wiring above. If it
-   reuses this seed, the filler must be removed or it will add 412 notes; the 412-file mockup parity is the only
-   reason it still exists.
+1. **Web first launch and `demo_filler`.** The desktop and Android builds now start from this seed; the web build
+   still starts from `delu-library` + `demo_filler.py` for the mockup's 412-file counts. Say if the web first launch
+   should take this seed too; then the filler goes and the mockup parity libraries carry those counts alone.
 2. **Reading-note titles.** Nine reading notes carry `author:`/`title:`; the seven older ones keep their
    author–title file names and no `title:` key. Say if the old seven should be made consistent; that changes their
    Graph labels but not their files' display titles.
