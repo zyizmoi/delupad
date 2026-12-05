@@ -265,7 +265,17 @@ def md_library(out):
         s += [md_tasks(), "", md_callout(), "", md_olist(), "", md_para(), ""]
     with open(f"{out}/Perf Scroll Note.md", "w") as fh:
         fh.write("\n".join(s))
-    print(f"Perf Million {n:,} chars in {ch} chapters; Perf Scroll Note {len(s)} lines")
+    # A typical short note, about 5 KB (perf-scroll-5kb.txt): a few paragraphs, a list, a table, a quote and some code.
+    # Made last, so the two notes above come out as before.
+    k = ["# Perf Five KB", "", md_para(), ""]
+    cycle = (md_list, md_para, md_table, md_quote, md_para, md_code, md_tasks, md_para, md_para, md_olist, md_para)
+    i = 0
+    while len("\n".join(k).encode()) < 5000:
+        k += [f"## {R.choice(OBJ)}", "", cycle[i % len(cycle)](), ""]
+        i += 1
+    with open(f"{out}/Perf Five KB.md", "w") as fh:
+        fh.write("\n".join(k))
+    print(f"Perf Million {n:,} chars in {ch} chapters; Perf Scroll Note {len(s)} lines; Perf Five KB {len(chr(10).join(k).encode()):,} bytes")
 
 if md:
     md_library(out)

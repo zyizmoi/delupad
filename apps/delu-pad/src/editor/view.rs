@@ -5,7 +5,7 @@
 use super::core::{self, Core, Pos, Selection, TITLE};
 use super::keymap as k;
 use super::menus::{self, SlashKind};
-use super::text::{LayoutCache, hit_test};
+use super::text::{SharedLayoutCache, hit_test};
 use crate::docxml;
 use crate::input::{TextField, TextFieldEvent, clamp_range, from16, live_marked, to16};
 use crate::model::*;
@@ -218,7 +218,7 @@ pub(crate) struct FollowKey {
 pub struct Editor {
     pub core: Core,
     pub focus: FocusHandle,
-    pub cache: LayoutCache,
+    pub cache: SharedLayoutCache,
     /// Window bounds of every rendered block wrapper (last frame).
     pub block_bounds: BoundsMap,
     /// Delu's underlines (src/delu_reader/).
@@ -227,6 +227,8 @@ pub struct Editor {
     /// (plus the title header and the click area below), so only what is on
     /// screen is laid out and painted.
     pub list: ListState,
+    /// The item range whose glyphs are in the atlas ahead of the scroll.
+    pub(super) warm: super::render::GlyphWarm,
     pub(super) items: Vec<super::render::Item>,
     /// Per-item change keys of the last frame, diffed to re-measure only the
     /// items that changed.
@@ -624,6 +626,7 @@ impl Editor {
             mention_scroll: ScrollHandle::new(),
             links: Default::default(),
             mention: None,
+            warm: Default::default(),
             content_origin: Rc::new(Cell::new(Point::default())),
             probes: RefCell::new(vec![]),
             marked: None,
