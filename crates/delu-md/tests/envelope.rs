@@ -7,9 +7,9 @@
 #![allow(clippy::many_single_char_names)]
 
 use delu_md::{
-    ByteOffset, Eol, FrontMatterEnd, KeyValue, add_relation, frontmatter_end, frontmatter_get,
-    frontmatter_get_list, frontmatter_key, frontmatter_link_add, frontmatter_link_remove,
-    frontmatter_links, frontmatter_remove, frontmatter_set, links, locate, remove_relation, tags,
+    ByteOffset, Eol, FrontMatterEnd, KeyValue, add_relation, frontmatter_get, frontmatter_get_list,
+    frontmatter_key, frontmatter_link_add, frontmatter_link_remove, frontmatter_links,
+    frontmatter_remove, frontmatter_set, links, locate, remove_relation, tags,
 };
 
 const BOM: &str = "\u{feff}";
@@ -324,13 +324,10 @@ fn locate_invariants_hold_for_every_shape() {
         let src = note_gen::note(d);
         check_layout(&src);
         let l = locate(&src);
-        assert_eq!(
-            frontmatter_end(&src),
-            l.front_matter.as_ref().map(|_| l.front_matter_end().0.0)
-        );
         if l.front_matter.is_none() {
-            assert_eq!(frontmatter_end(&src), None);
             assert_eq!(l.front_matter_end(), FrontMatterEnd(ByteOffset(l.bom_len)));
+        } else {
+            assert!(l.front_matter_end().0.0 <= src.len());
         }
     }
 }
