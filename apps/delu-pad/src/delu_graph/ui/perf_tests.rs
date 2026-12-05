@@ -505,7 +505,7 @@ fn a_camera_move_starts_middles_and_settles(cx: &mut TestAppContext) {
         zoom: from.zoom * 1.5,
     };
     motion::freeze(Some(std::time::Duration::ZERO));
-    rig.canvas.update(vcx, |c, cx| c.move_camera(to, cx));
+    rig.canvas.update(vcx, |c, cx| c.ease_to(to, cx));
     vcx.run_until_parked();
     let start = rig.cells.cam.get().unwrap();
     assert!((start.x - from.x).abs() < 0.01, "{start:?} {from:?}");
@@ -545,7 +545,7 @@ fn off_lands_the_camera_at_once(cx: &mut TestAppContext) {
         zoom: from.zoom * 2.,
     };
     super::canvas::force_camera_off(true);
-    rig.canvas.update(vcx, |c, cx| c.move_camera(to, cx));
+    rig.canvas.update(vcx, |c, cx| c.ease_to(to, cx));
     vcx.run_until_parked();
     assert_eq!(rig.cells.cam.get().unwrap(), to);
     assert!(!rig.canvas.read_with(vcx, |c, _| c.is_flying()));
