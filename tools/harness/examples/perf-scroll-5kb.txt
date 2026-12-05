@@ -1,0 +1,15 @@
+# Wheel scrolling through a typical short note (tools/perf/gen_library.py --md, "Perf Five KB", about 5 KB).
+# Down by mouse wheel notches and trackpad steps, then back up.
+resize 1280 800
+wait 4000
+key cmd-k
+type Perf Five KB
+wait 600
+key enter
+wait 2500
+shot five-top
+bench 60 wheel 640 450 30
+bench 60 wheel 640 450 -30
+bench 100 wheel 640 450 14 2
+bench 100 wheel 640 450 -14
+shot five-back

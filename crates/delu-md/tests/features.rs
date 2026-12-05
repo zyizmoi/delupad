@@ -149,6 +149,17 @@ fn frontmatter_block_is_found() {
 }
 
 #[test]
+fn a_bom_before_the_opening_fence_keeps_front_matter_out_of_the_body() {
+    let src = "\u{feff}---\nrelated: \"[[Front]]\"\n---\nBody [[After]]\n";
+    let found = links(src);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(&src[found[0].range.clone()], "[[After]]");
+    let doc = parse(src);
+    let fm = doc.frontmatter().expect("front matter after a BOM");
+    assert_eq!(&src[fm.range.clone()], "---\nrelated: \"[[Front]]\"\n---");
+}
+
+#[test]
 fn frontmatter_get_values() {
     let src = "---\n# c\ntitle: \"Quoted: x\"  # note\nsingle: 'it''s'\nplain: hello world # c\nempty:\nlist:\n  - a\nblock: |\n  text\nnum: 42\n---\n";
     assert_eq!(frontmatter_get(src, "title").as_deref(), Some("Quoted: x"));

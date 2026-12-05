@@ -27,6 +27,8 @@ mod clipboard;
 mod devtools;
 mod quick_note;
 mod shared_store;
+#[cfg(test)]
+mod test_state;
 mod welcome;
 /// Without the `devtools` feature (release builds) nothing reads FDL_SCRIPT;
 /// only the built-in release self-test (`selftest.rs`) runs unattended.
