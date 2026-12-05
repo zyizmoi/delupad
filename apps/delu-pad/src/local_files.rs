@@ -520,8 +520,9 @@ impl Incoming {
                         let Some(target) = target else {
                             if self.only_markdown() {
                                 crate::open_main_window_for_files(crate::devtools::scripted(), cx)
+                                    .detach()
                             } else {
-                                crate::open_main_window(false, None, cx)
+                                crate::open_main_window(false, None, cx).detach()
                             }
                             return;
                         };
