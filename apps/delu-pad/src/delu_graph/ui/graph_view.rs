@@ -1134,7 +1134,7 @@ impl Workspace {
     ) -> Vec<AnyElement> {
         // a library with no areas keeps its loose notes in a row along the bottom (expanded and wide windows);
         // otherwise they wait in the pill
-        let loose = scene.loose.len();
+        let loose = self.gx_loose_rows(scene).len();
         let as_row = scene.areas.is_empty() && !self.gx_touch() && scene.connected() > 0;
         let zb = |id: &'static str, name: &'static str, f: Option<f32>, cx: &mut Context<Self>| {
             div()
