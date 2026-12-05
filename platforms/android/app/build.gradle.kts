@@ -1,7 +1,7 @@
 // `:app` packages the Rust cdylib into the APK.
 //
 // The library (libdelu_pad.so) is built by scripts/android-build.sh with cargo-ndk and copied into
-// apps/delu-pad/src/main/jniLibs/<abi>/ first, together with the demo library (assets/delu.qmdb). Gradle never
+// apps/delu-pad/src/main/jniLibs/<abi>/ first, together with the demo library (assets/demo.qmdb). Gradle never
 // runs cargo: the Rust build stays incremental and independent of Gradle.
 
 import java.util.Properties

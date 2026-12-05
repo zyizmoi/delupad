@@ -1,7 +1,7 @@
 //! The welcome notes built into the binaries (apps/delu-pad/welcome, embedded by
-//! crates/delu-doc/build.rs): the app seeds a new library with them (its `welcome.rs`),
-//! and `delu guide import` and Settings › About put them into a folder of their own
-//! (`Store::import_welcome`).
+//! crates/delu-doc/build.rs): `delu guide import` and Settings › About put them into a
+//! folder of their own (`Store::import_welcome`). A new library starts from the demo seed
+//! instead (apps/delu-pad/src/welcome.rs, apps/delu-pad/demo).
 
 include!(concat!(env!("OUT_DIR"), "/welcome.rs"));
 
