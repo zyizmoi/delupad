@@ -1000,12 +1000,13 @@ impl Workspace {
         self.android_sync_back(window, cx);
     }
 
-    /// Whether a transient layer is open on a phone-sized window: the full-screen palette, the note
-    /// sheet, a menu, a dialog. Esc and the system back close these before touching history
-    /// (spec 5.3, 6.3).
-    #[cfg(any(target_family = "wasm", target_os = "android"))]
+    /// Whether a transient layer is open: the full-screen palette, the note sheet, a menu, a
+    /// dialog. Esc, the system back and the browser's Back close these before touching history
+    /// (spec 5.3, 6.3). The read-only guide is a dialog at every width (owner decision, QA 53).
+    #[cfg(any(target_family = "wasm", target_os = "android", test))]
     pub(crate) fn nav_layer_open(&self) -> bool {
-        self.nav_menu.is_some()
+        self.guide.is_some()
+            || self.nav_menu.is_some()
             || self.search_open
             || self.doc_menu
             || self.mode_menu
@@ -1016,9 +1017,12 @@ impl Workspace {
     }
 
     /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
-    #[cfg(any(target_family = "wasm", target_os = "android"))]
+    #[cfg(any(target_family = "wasm", target_os = "android", test))]
     pub(crate) fn nav_close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirm.is_some() {
+        if self.guide.is_some() {
+            // the guide is the top deferral (priority 6): Back closes it before anything under it
+            self.guide = None;
+        } else if self.confirm.is_some() {
             self.confirm = None;
         } else if self.nav_menu.is_some() {
             self.nav_menu = None;
@@ -1268,12 +1272,14 @@ impl Workspace {
         true
     }
 
-    /// Each frame: a layer opened on a phone-sized page gets its own browser entry, so the browser's
-    /// Back (and Android Chrome's back gesture) closes it instead of leaving the note; a layer closed
-    /// another way removes that entry again. Desktop-width layers do not (spec 8.6).
+    /// Each frame: a transient layer gets its own browser entry, so the browser's Back (and Android
+    /// Chrome's back gesture) closes it instead of leaving the page; a layer closed another way
+    /// removes that entry again. The read-only guide gets one at every width (owner decision, QA 53:
+    /// Back closes the top overlay first, as Esc does); other desktop-width layers do not (spec 8.6).
     pub(crate) fn web_sync_layer(&mut self) {
         let want = self.nav_layer_open()
-            && crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+            && (self.guide.is_some()
+                || crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact);
         match (want, self.web_layer) {
             (true, false) => {
                 if let Some(seq) = self.nav.seq() {
