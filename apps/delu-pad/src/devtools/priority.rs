@@ -98,7 +98,7 @@ pub(super) fn step(
                         cx.new(|cx| Workspace::new_document_window(Some(id), None, window, cx))
                     },
                 )
-                .unwrap();
+                .detach();
             });
         }
         "external" => {
