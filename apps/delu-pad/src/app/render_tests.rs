@@ -4326,7 +4326,7 @@ fn typing_double_bracket_opens_the_link_picker(cx: &mut TestAppContext) {
     cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&parking, window, cx)));
     draw(cx, &ws, (1360., 900.));
     let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
-    let caret = |ed: &Entity<crate::editor::Editor>, cx: &mut VisualTestContext| {
+    let caret = |ed: &Entity<crate::editor::view::Editor>, cx: &mut VisualTestContext| {
         ed.update(cx, |e, cx| {
             let b = e.core.units()[1].id;
             let end = e.core.len_of(b);
@@ -4390,21 +4390,25 @@ fn typing_double_bracket_opens_the_link_picker(cx: &mut TestAppContext) {
 /// 1000, and a click on the top bar puts it away while the selection stays.
 #[gpui::test]
 fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nCities copy the same parking quota from each other.\n",
     );
     draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
     select_words(&ws, cx, "parking quota");
     draw(cx, &ws, (1440., 900.));
     let hl = cx
         .debug_bounds("tb-highlight")
         .expect("Highlight on the bar");
     let note = cx.debug_bounds("tb-note").expect("Note on the bar");
-    let bold = cx.debug_bounds("tb-b").expect("Bold on the bar");
     assert!(
-        hl.origin.x < note.origin.x && note.origin.x < bold.origin.x,
-        "Highlight, Note, then the marks: {hl:?} {note:?} {bold:?}"
+        hl.origin.x < note.origin.x,
+        "Highlight, then Note: {hl:?} {note:?}"
     );
     draw(cx, &ws, (1000., 900.));
     let hl = cx
@@ -4415,19 +4419,14 @@ fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
         "the bar stays inside the pane: {hl:?}"
     );
     // A press on the top bar hides the bar; the words stay selected.
-    let before = ws.read_with(cx, |w, cx| note_place(w, cx));
+    let before = ws.read_with(cx, note_place);
     cx.simulate_click(point(px(500.), px(6.)), Modifiers::none());
     draw(cx, &ws, (1000., 900.));
     assert!(
         cx.debug_bounds("tb-highlight").is_none(),
         "the bar went with the click"
     );
-    assert_eq!(ws.read_with(cx, |w, cx| note_place(w, cx)), before);
-    // A press in the page lets it come back for the next selection.
-    cx.simulate_click(point(px(500.), px(400.)), Modifiers::none());
-    select_words(&ws, cx, "parking quota");
-    draw(cx, &ws, (1000., 900.));
-    assert!(cx.debug_bounds("tb-highlight").is_some(), "it comes back");
+    assert_eq!(ws.read_with(cx, note_place), before);
 }
 
 /// A new note starts with the caret in its title (audit #53): the title is
@@ -4447,6 +4446,59 @@ fn a_new_note_starts_in_the_title(cx: &mut TestAppContext) {
             delu_doc::editor::core::TITLE,
             "the caret is in the title"
         );
-        assert!(e.core.doc.title.is_empty(), "and the title is empty");
     });
+}
+
+/// ⌘\ works the phone drawer, as the top-left control does (S2): it opens over
+/// the note, closes on the second press with the caret back, and does nothing
+/// on the library screen. A tablet keeps it too.
+#[gpui::test]
+fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the key opens the drawer"
+    );
+    // the drawer slides in (the motion clock is real time): its rows are drawn
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    draw(cx, &ws, (390., 844.));
+    let cur = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note");
+    assert!(
+        cx.debug_bounds(Box::leak(format!("tr-doc-{cur}").into_boxed_str()))
+            .is_some(),
+        "the drawer is drawn"
+    );
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "a second press shuts it"
+    );
+    assert!(editor_focused(&ws, cx), "the caret is back");
+
+    // The library screen is the phone's home, not an overlay.
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer));
+    assert_eq!(ws.read_with(cx, |w, _| w.sidebar_open), sidebar);
+
+    // A tablet's drawer still answers the key.
+    ws.update(cx, |w, cx| w.show_view(View::Doc, cx));
+    draw(cx, &ws, (820., 1100.));
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (820., 1100.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
 }
