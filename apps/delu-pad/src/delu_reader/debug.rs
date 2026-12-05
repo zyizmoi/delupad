@@ -143,6 +143,79 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     });
     set("longPress", lp.as_ref().clone());
     lp.forget();
+    // graph(): the Graph's scope and the labels its canvas painted, for QA probes (ids and titles
+    // the canvas draws anyway, never note text)
+    let gx = Closure::<dyn Fn() -> String>::new(|| {
+        with_ws(|w, cx| {
+            let Some(scene) = w.gx.scene.clone() else {
+                return "{}".to_string();
+            };
+            let scope = w.gx.scope.scope.label();
+            let set = w.gx.scope.set(
+                &scene,
+                w.reader.path.as_deref(),
+                w.gx.mask,
+                crate::delu_graph::ui::scope::today(),
+            );
+            let (number, count, titles) = match &set {
+                Some((n, s)) => {
+                    let titles: Vec<String> = s
+                        .iter()
+                        .take(8)
+                        .filter_map(|i| scene.nodes.get(*i as usize).map(|n| n.title.clone()))
+                        .collect();
+                    (Some(*n), Some(s.len()), titles)
+                }
+                None => (None, None, vec![]),
+            };
+            let drawn: Vec<u32> =
+                w.gx.canvas
+                    .as_ref()
+                    .map(|c| c.read(cx).painted_nodes())
+                    .unwrap_or_default();
+            let scoped: Vec<serde_json::Value> = set
+                .as_ref()
+                .map(|(_, s)| s.iter().collect::<Vec<_>>())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|i| {
+                    let n = scene.nodes.get(*i as usize)?;
+                    Some(serde_json::json!({
+                        "title": n.title,
+                        "area": n.area,
+                        "deg": n.deg,
+                        "drawn": drawn.contains(i),
+                    }))
+                })
+                .collect();
+            let (labels, canvas_scope) =
+                w.gx.canvas
+                    .as_ref()
+                    .map(|c| {
+                        let c = c.read(cx);
+                        let scope = c
+                            .input
+                            .as_ref()
+                            .map(|i| i.scope.as_ref().map_or(0, |s| s.1.len()));
+                        (c.painted_labels(), scope)
+                    })
+                    .unwrap_or_default();
+            serde_json::json!({
+                "scope": scope,
+                "set": number,
+                "count": count,
+                "titles": titles,
+                "nodes": scene.nodes.len(),
+                "labels": labels,
+                "canvasScope": canvas_scope,
+                "scoped": scoped,
+            })
+            .to_string()
+        })
+        .unwrap_or_default()
+    });
+    set("graph", gx.as_ref().clone());
+    gx.forget();
     // select(quote): selects the first occurrence in the editor; highlight() and note() press the keys' actions.
     let sel = Closure::<dyn Fn(JsValue) -> bool>::new(|q: JsValue| {
         with_ws(|w, cx| w.reader_debug_select(&q.as_string().unwrap_or_default(), cx))

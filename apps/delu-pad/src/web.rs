@@ -212,17 +212,41 @@ pub fn main() {
         let root = store::Store::active_dir();
         let url = library_url();
         let restored = storage::restore(&name, &root).await;
-        // Seed from the bundle only when nothing was saved yet.
-        if restored == storage::Restored::Fresh {
-            match fetch(&url).await.and_then(|b| unpack(&b, &root)) {
-                Ok(n) => log::info!("{n} files from {url}"),
-                Err(e) => {
-                    status(&e);
-                    log::error!("{e}");
-                    return;
+        let fresh = restored == storage::Restored::Fresh;
+        // The served bundle: unpacked on a first visit, and again when a new build's bundle differs
+        // from the copy this browser holds (the samples are part of the build). A saved copy whose
+        // fetch fails still opens: the site keeps working offline.
+        match fetch(&url).await {
+            Ok(bytes) => {
+                let stamp = crate::bundle_stamp::of(&bytes);
+                let new_bundle = fresh
+                    || crate::bundle_stamp::needs_refresh(
+                        crate::bundle_stamp::saved(&root).as_deref(),
+                        &stamp,
+                    );
+                if new_bundle {
+                    match unpack(&bytes, &root) {
+                        Ok(n) => log::info!("{n} files from {url}"),
+                        Err(e) => {
+                            status(&e);
+                            log::error!("{e}");
+                            if fresh {
+                                return;
+                            }
+                        }
+                    }
+                    if let Err(e) = crate::bundle_stamp::record(&root, &stamp) {
+                        log::warn!("could not record the sample's stamp: {e}");
+                    }
+                    storage::save_all().await;
                 }
             }
-            storage::save_first_run().await;
+            Err(e) if fresh => {
+                status(&e);
+                log::error!("{e}");
+                return;
+            }
+            Err(e) => log::warn!("{e}; the saved copy opens"),
         }
         register_lazy(&root, url.trim_end_matches(".qmdb"));
         status("");

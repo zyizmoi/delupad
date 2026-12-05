@@ -318,6 +318,16 @@ pub fn load() {
         p.doc_family = look.doc_family.unwrap_or(d.doc_family);
         p.doc_size = look.doc_size.unwrap_or(d.doc_size);
     }
+    // The web keeps a key in the tab's memory only, so a page load starts a new key session: the
+    // consent answer does not outlive the key (design §4.1). Later loads in the same page (a top
+    // folder coming to the front) keep the answer.
+    #[cfg(target_family = "wasm")]
+    {
+        static CLEARED: AtomicBool = AtomicBool::new(false);
+        if !CLEARED.swap(true, Ordering::Relaxed) {
+            p.reader.confirmed.clear();
+        }
+    }
     #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
     crate::delu_settings::preselect_dev_proxy(&mut p.reader);
     apply(p);
@@ -368,6 +378,10 @@ static THEMES_DIR: std::sync::Mutex<std::path::PathBuf> =
     std::sync::Mutex::new(std::path::PathBuf::new());
 
 fn apply(p: Preferences) {
+    // A test thread keeps its own copy, so tests running beside it cannot change what it reads
+    // back between a `set_pref` and the frame that acts on it (test_state::fresh starts from here).
+    #[cfg(test)]
+    TEST_PREFS.with(|t| *t.borrow_mut() = Some(p.clone()));
     FEISHU.store(p.feishu, Ordering::Relaxed);
     crate::model::set_untitled(localize(crate::model::UNTITLED));
     crate::design::motion::set_gentle(p.motion == "low");
@@ -2621,6 +2635,11 @@ impl Workspace {
 
     pub(crate) fn open_settings(&mut self, page: Page, cx: &mut Context<Self>) {
         self.cancel_shortcut_recording(cx);
+        // a page asked for inside Settings is a browser entry of its own on the web, so Back
+        // lands on the list (the phone) or the page before it (QA 48 A12)
+        #[cfg(target_family = "wasm")]
+        let inside = self.view == View::Settings
+            && (self.settings_page != page || crate::delu_settings::phone_list_open(cx));
         self.settings_page = page;
         self.theme_menu = None;
         self.pref_menu = None;
@@ -2631,6 +2650,10 @@ impl Workspace {
         }
         // a page was asked for, by a deep link or a row of the phone's list
         crate::delu_settings::set_phone_list(false, cx);
+        #[cfg(target_family = "wasm")]
+        if inside {
+            self.web_mirror_settings_page(cx);
+        }
         cx.notify();
     }
 
@@ -2672,6 +2695,10 @@ impl Workspace {
             };
             div()
                 .id("settings-content")
+                // tests: which page a settings address drew
+                .when(cfg!(test), |d| {
+                    d.debug_selector(move || format!("settings-page-{page:?}"))
+                })
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.settings_scroll)

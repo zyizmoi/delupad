@@ -1711,10 +1711,18 @@ impl Workspace {
             self.set_sidebar(true, cx);
             return;
         }
-        // a tablet has the library as a drawer (no sidebar beside the page): the key opens it
+        // A phone or a tablet has the library as a drawer (no sidebar beside the
+        // page): there the key works the drawer, as the top-left control does.
+        // The phone's library screen is the home screen, not an overlay, so the
+        // key does nothing there.
+        if self.layout_seen == crate::delu_mobile::Layout::Compact {
+            if self.view != View::Default {
+                self.toggle_drawer(cx);
+            }
+            return;
+        }
         if self.layout_seen == crate::delu_mobile::Layout::Medium && self.view != View::Settings {
-            self.mobile.drawer = !self.mobile.drawer;
-            cx.notify();
+            self.toggle_drawer(cx);
             return;
         }
         let open = !self.sidebar_open;
@@ -2566,6 +2574,11 @@ impl Workspace {
     /// Switch the main pane to a page (the default one, 回收站, 设置) or back to the document.
     pub fn show_view(&mut self, view: View, cx: &mut Context<Self>) {
         self.cancel_shortcut_recording(cx);
+        #[cfg(target_family = "wasm")]
+        if view != self.view {
+            // a visit of Settings begins or ends: its one list stop is fresh again
+            self.nav.clear_settings_stop();
+        }
         self.close_history(cx);
         // the place being left keeps its position on its history entry (a note's scroll and
         // caret, the Graph's focus and camera)
@@ -3549,6 +3562,11 @@ impl Workspace {
                 || self.layout_seen == crate::delu_mobile::Layout::Compact;
             self.layout_seen = layout;
             self.mobile.drawer = false;
+            if phone {
+                // The Graph's cached page holds the top bar, and the phone's has no
+                // scope button: a size class crossing the phone threshold rebuilds it.
+                self.gx.page = Default::default();
+            }
             if phone && self.reader.selected.is_some() {
                 self.reader_select(None, window, cx);
             }
@@ -4077,7 +4095,14 @@ impl Workspace {
             // root takes focus; anything inside that takes focus did so first.
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|w, _, window, cx| {
+                cx.listener(|w, ev: &MouseDownEvent, window, cx| {
+                    if w.view == View::Doc
+                        && let Some(ed) = w.editor.clone()
+                    {
+                        ed.update(cx, |e, cx| {
+                            e.dismiss_floating_toolbar(ev.position, window, cx)
+                        });
+                    }
                     if w.view == View::Doc
                         && w.editor
                             .as_ref()

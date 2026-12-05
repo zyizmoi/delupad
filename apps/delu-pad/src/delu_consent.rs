@@ -22,7 +22,7 @@ fn c(t: Token) -> Hsla {
 
 /// What opened the sheet, and so what runs once it is confirmed. `None` is a review or a key save:
 /// there is no request waiting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     /// Check me.
     CheckMe,
@@ -32,28 +32,49 @@ pub(crate) enum Action {
     Relations,
     /// A voice filing's "Ask your model which note".
     VoiceRoute,
+    /// Delu's title suggestion for a filed voice note.
+    VoiceTitle,
+    /// The automatic read of the paragraphs a voice filing added (and its retry).
+    VoiceRead {
+        /// The voice note's id.
+        id: String,
+        /// What filing changed, to read the new paragraphs again.
+        filed: delu_voice::Filed,
+    },
+    /// Argue back: the author's words, sent once the sheet is confirmed.
+    Reply {
+        /// The note being answered.
+        id: String,
+        /// The author's reply.
+        body: String,
+    },
 }
 
-/// The sheet's state. Session only, except the answer it writes to the preferences.
-pub(crate) struct ConsentUi {
+/// One window's sheet. An App can hold several windows; each has its own pending request, cadence
+/// and banner, and the sheet is drawn only in the window that opened it.
+struct Sheet {
     open: bool,
     pending: Option<Action>,
     /// The choice shown in the sheet; confirming writes it to the saved cadence.
     cadence: Cadence,
+    /// The provider the sheet described when it opened. Confirm binds to this one, not to whatever
+    /// another window may have picked since.
+    provider: Provider,
     /// The banner's × hides it for this run; a new launch brings it back while the hold remains.
-    pub(crate) banner_hidden: bool,
+    banner_hidden: bool,
     /// An automatic read may open the sheet. `Not now` clears it: after that only the user's own
     /// Check me, Review or a new key opens the sheet (design §2.1).
     auto_open: bool,
     scope: Option<crate::design::focus::Scope>,
 }
 
-impl Default for ConsentUi {
-    fn default() -> Self {
+impl Sheet {
+    fn new() -> Self {
         Self {
             open: false,
             pending: None,
             cadence: Cadence::default(),
+            provider: Provider::default(),
             banner_hidden: false,
             auto_open: true,
             scope: None,
@@ -61,38 +82,90 @@ impl Default for ConsentUi {
     }
 }
 
-impl Global for ConsentUi {}
-
-/// Whether the sheet is on screen (the root takes Esc and ↩ before the layers under it).
-pub(crate) fn is_open(cx: &App) -> bool {
-    cx.try_global::<ConsentUi>().is_some_and(|u| u.open)
+/// The app's sheets, one per window (keyed by its Workspace entity).
+#[derive(Default)]
+pub(crate) struct ConsentUi {
+    sheets: Vec<(EntityId, Sheet)>,
 }
 
-/// Whether automatic work may open the sheet (false after `Not now`).
-pub(crate) fn auto_allowed(cx: &App) -> bool {
-    cx.try_global::<ConsentUi>().is_none_or(|u| u.auto_open)
+fn sheet_mut(ui: &mut ConsentUi, id: EntityId) -> &mut Sheet {
+    let at = ui.sheets.iter().position(|(w, _)| *w == id);
+    let at = at.unwrap_or_else(|| {
+        ui.sheets.push((id, Sheet::new()));
+        ui.sheets.len() - 1
+    });
+    &mut ui.sheets[at].1
+}
+
+fn sheet(ui: &ConsentUi, id: EntityId) -> Option<&Sheet> {
+    ui.sheets.iter().find(|(w, _)| *w == id).map(|(_, s)| s)
+}
+
+impl Global for ConsentUi {}
+
+fn ensure(cx: &mut App) {
+    if !cx.has_global::<ConsentUi>() {
+        cx.set_global(ConsentUi::default());
+    }
+}
+
+/// Whether this window's sheet is on screen (the root takes Esc and ↩ before the layers under it).
+pub(crate) fn is_open(cx: &App, id: EntityId) -> bool {
+    cx.try_global::<ConsentUi>()
+        .and_then(|u| sheet(u, id))
+        .is_some_and(|s| s.open)
+}
+
+/// Whether automatic work may open this window's sheet (false after `Not now`).
+pub(crate) fn auto_allowed(cx: &App, id: EntityId) -> bool {
+    cx.try_global::<ConsentUi>()
+        .and_then(|u| sheet(u, id))
+        .is_none_or(|s| s.auto_open)
+}
+
+/// The banner's ×, for the tests.
+#[cfg(test)]
+pub(crate) fn hide_banner(cx: &mut App, id: EntityId) {
+    ensure(cx);
+    let ui = cx.global_mut::<ConsentUi>();
+    sheet_mut(ui, id).banner_hidden = true;
 }
 
 /// The pending action, for the tests.
 #[cfg(test)]
-pub(crate) fn pending(cx: &App) -> Option<Action> {
-    cx.try_global::<ConsentUi>().and_then(|u| u.pending)
+pub(crate) fn pending(cx: &App, id: EntityId) -> Option<Action> {
+    cx.try_global::<ConsentUi>()
+        .and_then(|u| sheet(u, id))
+        .and_then(|s| s.pending.clone())
 }
 
-/// Opens the sheet for `action`, unless this provider is already confirmed. Returns true when it
-/// opened (the caller must not send).
+/// Opens the sheet for a request the user made (Check me, Review, Argue back, Check relations).
+/// Returns true when it opened (the caller must not send).
 pub(crate) fn request(action: Action, cx: &mut Context<Workspace>) -> bool {
     if !live_held(cx) {
         return false;
     }
-    open(Some(action), cx);
+    let id = cx.entity_id();
+    open_app(Some(action), true, id, cx);
+    true
+}
+
+/// Opens the sheet for a send that became due by itself (an automatic read, voice routing, a
+/// title). After `Not now` these never reopen it. Returns true when it opened.
+pub(crate) fn request_auto(action: Action, cx: &mut Context<Workspace>) -> bool {
+    let id = cx.entity_id();
+    if !auto_allowed(cx, id) || !live_held(cx) {
+        return false;
+    }
+    open_app(Some(action), false, id, cx);
     true
 }
 
 /// Opens the sheet for the banner's Review: no request is waiting.
 pub(crate) fn review(cx: &mut Context<Workspace>) {
     if live_held(cx) {
-        open(None, cx);
+        let id = cx.entity_id();
+        open_app(None, true, id, cx);
     }
 }
 
@@ -104,33 +177,26 @@ fn live_held(cx: &mut App) -> bool {
     crate::delu_settings::consent_held(&prefs, Some(&choice))
 }
 
-fn open(pending: Option<Action>, cx: &mut Context<Workspace>) {
-    open_app(pending, cx);
-    if is_open(cx) {
-        cx.notify();
-    }
-}
-
-/// Opens the sheet from a context that is not the workspace (the Graph's relation checks).
-pub(crate) fn request_relations(cx: &mut App) {
-    if !cx.has_global::<ConsentUi>() {
-        cx.set_global(ConsentUi::default());
-    }
-    open_app(Some(Action::Relations), cx);
-}
-
-fn open_app(pending: Option<Action>, cx: &mut App) {
+fn open_app(pending: Option<Action>, explicit: bool, id: EntityId, cx: &mut App) {
     let prefs = crate::settings::prefs().reader;
     if !prefs.provider.is_remote() || prefs.is_confirmed(prefs.provider) {
         return;
     }
+    ensure(cx);
     let ui = cx.global_mut::<ConsentUi>();
-    ui.open = true;
-    if pending.is_some() {
-        ui.pending = pending;
+    let sheet = sheet_mut(ui, id);
+    if !sheet.open {
+        sheet.open = true;
+        sheet.cadence = prefs.cadence;
+        sheet.provider = prefs.provider;
     }
-    ui.cadence = prefs.cadence;
-    ui.auto_open = true;
+    if pending.is_some() {
+        sheet.pending = pending;
+    }
+    if explicit {
+        // A person asked, so automatic work may ask again if they dismiss this one.
+        sheet.auto_open = true;
+    }
 }
 
 /// The key was saved or the sign-in finished: the sheet opens (no request yet).
@@ -140,7 +206,8 @@ pub(crate) fn key_saved(cx: &mut Context<Workspace>) {
         && !prefs.is_confirmed(prefs.provider)
         && crate::delu_settings::provider_ready(cx, prefs.provider)
     {
-        open(None, cx);
+        let id = cx.entity_id();
+        open_app(None, true, id, cx);
     }
 }
 
@@ -148,7 +215,7 @@ impl Workspace {
     /// Esc and ↩ on the root, before the editor, a menu or the voice card sees them. True when the
     /// sheet consumed the key.
     pub(crate) fn consent_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        if !is_open(cx) {
+        if !is_open(cx, cx.entity_id()) {
             return false;
         }
         match key {
@@ -159,26 +226,33 @@ impl Workspace {
         true
     }
 
-    /// Records the sheet's choice, closes it, and runs the request it held back, once.
+    /// Records the sheet's choice for the provider it described, closes it, and runs the request it
+    /// held back, once.
     pub(crate) fn consent_confirm(&mut self, cx: &mut Context<Self>) {
-        let (pending, cadence) = {
-            let ui = match cx.try_global::<ConsentUi>() {
-                Some(u) => u,
-                None => return,
+        let id = cx.entity_id();
+        let (pending, cadence, provider) = {
+            let Some(ui) = cx.try_global::<ConsentUi>() else {
+                return;
             };
-            (ui.pending, ui.cadence)
+            let Some(sheet) = sheet(ui, id) else { return };
+            if !sheet.open {
+                return;
+            }
+            (sheet.pending.clone(), sheet.cadence, sheet.provider)
         };
-        let p = crate::settings::prefs().reader.provider;
         self.set_pref(
             move |prefs| {
-                prefs.reader.confirm(p);
+                prefs.reader.confirm(provider);
                 prefs.reader.cadence = cadence;
             },
             cx,
         );
-        let ui = cx.global_mut::<ConsentUi>();
-        ui.open = false;
-        ui.pending = None;
+        if cx.try_global::<ConsentUi>().is_some() {
+            let ui = cx.global_mut::<ConsentUi>();
+            let sheet = sheet_mut(ui, id);
+            sheet.open = false;
+            sheet.pending = None;
+        }
         cx.notify();
         match pending {
             Some(Action::CheckMe) => self.reader_check_me(cx),
@@ -187,6 +261,14 @@ impl Workspace {
                 self.graph.update(cx, |g, cx| g.start_library_pass(cx));
             }
             Some(Action::VoiceRoute) => self.voice_route_ai(cx),
+            Some(Action::VoiceTitle) => self.voice_maybe_title(cx),
+            Some(Action::VoiceRead { id, filed }) => self.voice_read_filed(&id, &filed, cx),
+            Some(Action::Reply { id, body }) => {
+                self.reader_reply(&id, &body, cx);
+                self.reader
+                    .reply_field
+                    .update(cx, |f, cx| f.set_text("", cx));
+            }
             None => {}
         }
     }
@@ -194,11 +276,15 @@ impl Workspace {
     /// Not now (also Esc, the scrim and the system back): no consent, the hold stays, the request
     /// that opened it is dropped. The sheet reopens only when the user asks again.
     pub(crate) fn consent_dismiss(&mut self, cx: &mut Context<Self>) {
-        let ui = cx.global_mut::<ConsentUi>();
-        ui.open = false;
-        ui.pending = None;
-        // Automatic work never opens it again on its own; Check me, Review or a new key does.
-        ui.auto_open = false;
+        let id = cx.entity_id();
+        if cx.try_global::<ConsentUi>().is_some() {
+            let ui = cx.global_mut::<ConsentUi>();
+            let sheet = sheet_mut(ui, id);
+            sheet.open = false;
+            sheet.pending = None;
+            // Automatic work never opens it again on its own; Check me, Review or a new key does.
+            sheet.auto_open = false;
+        }
         cx.notify();
     }
 
@@ -208,23 +294,44 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if !cx.has_global::<ConsentUi>() {
-            cx.set_global(ConsentUi::default());
+        ensure(cx);
+        let id = cx.entity_id();
+        if !cx
+            .try_global::<ConsentUi>()
+            .is_some_and(|u| sheet(u, id).is_some())
+        {
+            return Vec::new();
         }
-        let open = cx.global::<ConsentUi>().open;
+        let (open, scope) = {
+            let ui = cx.global_mut::<ConsentUi>();
+            let sheet = sheet_mut(ui, id);
+            (sheet.open, sheet.scope.take())
+        };
         // The scope is taken out for `sync` (it needs the window and the app at once), then put back.
-        let mut scope = cx
-            .global_mut::<ConsentUi>()
-            .scope
-            .take()
-            .unwrap_or_else(|| crate::design::focus::Scope::new(cx).stay());
+        let mut scope = scope.unwrap_or_else(|| crate::design::focus::Scope::new(cx).stay());
         scope.sync(open, window, cx);
         let handle = scope.handle.clone();
-        cx.global_mut::<ConsentUi>().scope = Some(scope);
+        if let Some((_, sheet)) = cx
+            .global_mut::<ConsentUi>()
+            .sheets
+            .iter_mut()
+            .find(|(w, _)| *w == id)
+        {
+            sheet.scope = Some(scope);
+        }
         if !open {
             return Vec::new();
         }
-        let prefs = crate::settings::prefs().reader;
+        let (provider, cadence) = {
+            let ui = cx.global::<ConsentUi>();
+            let sheet = sheet(ui, id).expect("the sheet is open");
+            (sheet.provider, sheet.cadence)
+        };
+        let mut prefs = crate::settings::prefs().reader;
+        if prefs.provider != provider {
+            prefs.provider = provider;
+            prefs.model.clear();
+        }
         let layout = delu_mobile::metrics::current();
         let phone = layout == Layout::Compact;
         let medium = layout == Layout::Medium;
@@ -248,6 +355,7 @@ impl Workspace {
             );
         let card = self.consent_card(
             &prefs,
+            cadence,
             phone,
             medium,
             touch,
@@ -327,6 +435,7 @@ impl Workspace {
     fn consent_card(
         &self,
         prefs: &ReaderPrefs,
+        cadence: Cadence,
         phone: bool,
         medium: bool,
         touch: bool,
@@ -342,9 +451,6 @@ impl Workspace {
             (provider == Provider::ChatGpt).then(|| "Signing in uses auth.openai.com.".to_owned());
         let path = provider.delivery_path(model);
         let voice_on = crate::settings::prefs().voice.ai_routing;
-        let cadence = cx
-            .try_global::<ConsentUi>()
-            .map_or(prefs.cadence, |u| u.cadence);
         let what_sent = if phone {
             "The paragraphs Delu reads. For contradictions, up to five short passages (800 characters each) from earlier notes.".to_owned()
         } else {
@@ -586,7 +692,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Div {
         let pick = |c: Cadence, cx: &mut Context<Self>| {
-            cx.global_mut::<ConsentUi>().cadence = c;
+            let id = cx.entity_id();
+            ensure(cx);
+            if cx.try_global::<ConsentUi>().is_some() {
+                sheet_mut(cx.global_mut::<ConsentUi>(), id).cadence = c;
+            }
             cx.notify();
         };
         if phone {
@@ -724,7 +834,8 @@ impl Workspace {
             || !self.reader.consent_held
             || cx
                 .try_global::<ConsentUi>()
-                .is_some_and(|u| u.banner_hidden)
+                .and_then(|u| sheet(u, cx.entity_id()))
+                .is_some_and(|s| s.banner_hidden)
         {
             return None;
         }
@@ -784,8 +895,9 @@ impl Workspace {
                         .text_color(c(Token::Ink3))
                         .child("\u{d7}")
                         .on_click(cx.listener(|_, _, _, cx| {
+                            let id = cx.entity_id();
                             if cx.try_global::<ConsentUi>().is_some() {
-                                cx.global_mut::<ConsentUi>().banner_hidden = true;
+                                sheet_mut(cx.global_mut::<ConsentUi>(), id).banner_hidden = true;
                             }
                             cx.notify();
                         })),
