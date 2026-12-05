@@ -9,7 +9,7 @@ The website's example notebooks (`site/public/notebooks/`, not in this repo) run
 - **Fonts.** The browser cannot enumerate system fonts, and asking for a family it doesn't have panics (so the Chinese punctuation face, `ui::CJK_PUNCT_FONT`, is off). The page draws with the embedded Delu fonts (`assets/fonts/delu`) and uses browser fallback for Chinese (`CanvasFontFallback::EmojiAndCjk`). Arabic and Hebrew have no Canvas path (Arabic joins), so `assets/fonts/script` carries two small subsets, embedded for wasm only and registered on the first note that shows the script (`src/script_fonts.rs`); a Latin page never parses them. Vendor patch 0029 maps `.SystemUIFont` to the app's UI font.
 - **Images.** The bundle excludes `.assets/`. Images sit alongside it and download on first display via `vfs::add_lazy`, with a loading indicator while pending.
 - **Shortcuts.** Mac browsers use macOS bindings (⌘), and other platforms use PC bindings (`shortcuts::mac()`).
-- **Startup.** The web app opens on Home (desktop reopens the last document), so visitors see the whole notebook first.
+- **Startup.** The web app opens on Home (desktop reopens the last document), so visitors see the whole notebook first. The page measures its own startup (`performance.mark`s in `platforms/web/index.html` and `apps/delu-pad/src/startup.rs`); `__delu.startup()` in a debug-api build returns every phase, and a debug build logs one summary line. `docs/architecture/PERFORMANCE.md` (Web startup) has the numbers and the budget.
 - Global hotkeys, automatic updates, printing, system notifications, Quick Look and Show in Finder are desktop-only. The web entry point is `src/web.rs`.
 
 ## Build
@@ -21,7 +21,7 @@ platforms/web/build.sh site/public/demo          # Production: web profile and w
 FAST=1 platforms/web/build.sh <directory>        # Debugging: release profile, skip wasm-opt
 ```
 
-The generated `site/public/demo/` directory stays outside version control and deploys with the site (`cd site && npx wrangler@4 deploy`). Compressed transfers are about 7 MB of Wasm (Brotli) and 2 MB of fonts. Startup waits only for the five fonts the first screen needs (regular and monospace, preloaded in `platforms/web/index.html` alongside the Wasm and the bundle); italics and the rest load once the window is up. The site's home page prefetches the Wasm when idle.
+The generated `site/public/demo/` directory stays outside version control and deploys with the site (`cd site && npx wrangler@4 deploy`). Compressed transfers are about 7 MB of Wasm (Brotli) and 2 MB of fonts. The fonts are embedded in the Wasm (`assets/fonts/delu`) and registered with the text system before the first frame, so startup waits on no font request: the page preloads only the Wasm and the library bundle, and the dev server `scripts/web-serve.py` (started by `scripts/web-dev.sh`) marks every response no-cache (QA 56 E1) while the Wasm URL carries a content hash. The site's home page prefetches the Wasm when idle.
 
 ## Example libraries
 

@@ -153,6 +153,18 @@
     "source": "CONSTITUTION Article 4, manual in the Orca browser",
     "measured": null
   },
+  "web.startup_cold_ms": {
+    "max": 3000,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 4 latency: first render of the release web build on a fresh origin (empty storage, nothing cached). Manual in the Orca browser; docs/architecture/PERFORMANCE.md, Web startup",
+    "measured": 210
+  },
+  "web.startup_warm_ms": {
+    "max": 1500,
+    "status": "proposed",
+    "source": "CONSTITUTION Article 4 latency: first render of the release web build on a warm origin (saved library, cached wasm). Manual in the Orca browser; docs/architecture/PERFORMANCE.md, Web startup",
+    "measured": 92
+  },
   "ai.truncated_rate": {
     "max": 0.01,
     "status": "measured",
