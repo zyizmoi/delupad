@@ -668,7 +668,7 @@ impl Workspace {
             .overflow_hidden()
             .flex()
             .items_center()
-            .text_size(px(crate::ui::CRUMB_SIZE))
+            .text_size(px(crate::ui::crumb_size()))
             .line_height(px(20.))
             .when(!own, |d| d.child(first));
         for (i, e) in path.iter().enumerate() {

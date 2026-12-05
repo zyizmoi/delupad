@@ -108,6 +108,7 @@ impl Host {
     /// What a touch-density bar adds to its own padding to clear the lights: only a bar at the
     /// window's left edge (no sidebar beside it) needs it.
     #[must_use]
+    #[cfg(test)]
     pub fn bar_clear(self, beside: bool) -> f32 {
         WindowControls::new(self, beside).left_padding(0.)
     }
@@ -136,11 +137,13 @@ impl Host {
 
 /// Which window controls a row at the window's top-left must clear (Zed's `SidebarWindowControls`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub struct WindowControls {
     /// The system's traffic lights sit at this row's left.
     pub traffic_lights: bool,
 }
 
+#[cfg(test)]
 impl WindowControls {
     /// For a row with a sidebar `beside` it (or not), on `host`.
     #[must_use]
@@ -189,6 +192,7 @@ pub fn bar_lead(beside: bool, beside_px: f32) -> Pixels {
 
 /// [`Host::bar_clear`] for this window.
 #[must_use]
+#[cfg(test)]
 pub fn bar_clear(beside: bool) -> f32 {
     Host::current().bar_clear(beside)
 }

@@ -1091,6 +1091,12 @@ pub(crate) fn pages_popup_open(cx: &App) -> bool {
     cx.has_global::<PagesOpen>() && cx.global::<PagesOpen>().0
 }
 
+/// Opens or closes the tablet portrait's section list.
+pub(crate) fn toggle_pages_popup(cx: &mut App) {
+    let open = pages_popup_open(cx);
+    cx.set_global(PagesOpen(!open));
+}
+
 /// Closes the tablet portrait's section list, if it is open.
 pub(crate) fn close_pages_popup(cx: &mut App) {
     if pages_popup_open(cx) {
@@ -1103,23 +1109,16 @@ pub(crate) fn set_phone_list(on: bool, cx: &mut App) {
     cx.set_global(PhoneList(on));
 }
 
-/// Height of the settings sidebar's top row: its own (44 on the desktop, the safe area plus 14 at
-/// touch density), and never less than the window controls need (Zed's pattern: the sidebar's
-/// header is as tall as the title bar, `design::chrome`).
-pub(crate) fn nav_top_h(touch: bool, safe_top: f32, host: crate::design::chrome::Host) -> f32 {
-    (if touch { safe_top + 14. } else { 44. }).max(host.top_clear())
-}
-
 /// Touch density (design/mockup-mobile.html `.dev`): bigger controls on phones and tablets.
 fn td() -> bool {
-    delu_mobile::metrics::current() != Layout::Wide
+    delu_mobile::touch_targets()
 }
 
 /// The phone's shorter segment labels.
 fn cadence_label(c: Cadence) -> &'static str {
     if !matches!(
         delu_mobile::metrics::current(),
-        Layout::Compact | Layout::Medium
+        Layout::Compact | Layout::Overlay
     ) {
         return c.label();
     }
@@ -1458,6 +1457,26 @@ impl Workspace {
         let t = td();
         let top = delu_mobile::env(cx).safe.top;
         let exit = Some(self.settings_exit_row(cx));
+        // the header owns the toggle while the column is open; built before the rows so the
+        // listeners' borrow of `cx` does not overlap
+        let head = div()
+            .h(px(top + crate::shell::chrome::bar_h()))
+            .flex_none()
+            .flex()
+            .items_end()
+            .title_bar()
+            .child(
+                div()
+                    .h(px(crate::shell::chrome::bar_h()))
+                    .flex()
+                    .items_center()
+                    .pl(px((crate::design::chrome::leading_inset() - 8.).max(0.)))
+                    .child(crate::shell::chrome::sidebar_toggle(
+                        self,
+                        crate::shell::chrome::Toggle::SettingsSections,
+                        cx,
+                    )),
+            );
         let rows = crate::settings::NAV.iter().flatten().map(|&page| {
             let on = page == current;
             let reader = page == crate::settings::Page::Reader;
@@ -1500,19 +1519,7 @@ impl Workspace {
             .border_color(ink(Token::Rule))
             .px(px(8.))
             .font_family(theme::UI_FONT)
-            .child(
-                div()
-                    .h(px(nav_top_h(
-                        t,
-                        top,
-                        crate::design::chrome::Host::current(),
-                    )))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .pl(px(8.))
-                    .title_bar(),
-            )
+            .child(head)
             .children(exit)
             .child(
                 div()
@@ -1565,236 +1572,160 @@ impl Workspace {
             .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)))
     }
 
-    /// The 44 px bar over a settings page: the crumb and the pair.
+    /// The bar over a Settings page: the shared leading cluster, the crumb and the close, on
+    /// every layout (DESIGN.md 10b, "One rule for every full-page view").
     pub(crate) fn settings_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::shell::chrome::{self, Toggle};
         let env = delu_mobile::env(cx);
-        if matches!(env.layout, Layout::Compact | Layout::Medium) {
-            // phone: "‹ Settings"; tablet portrait: "‹ Settings > page" (design: `.dev .tb`)
-            let phone = env.layout == Layout::Compact;
-            // the phone has a list screen of its own; the tablet's list is the popup
-            let open = !phone && cx.has_global::<PagesOpen>() && cx.global::<PagesOpen>().0;
-            let list = phone_list_open(cx);
-            let exit = (!phone && open).then(|| self.settings_exit_row(cx));
-            let pages = open.then(|| {
-                let rows = crate::settings::NAV.iter().flatten().map(|&page| {
-                    div()
-                        .id(SharedString::from(format!("settings-page-{page:?}")))
-                        .h(px(44.))
-                        .px(px(12.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .text_size(px(15.5))
-                        .text_color(ink(Token::Ink))
-                        .when(page == self.settings_page, |d| {
-                            d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.))
-                        })
-                        .child(page.title_en())
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            cx.set_global(PagesOpen(false));
-                            w.open_settings(page, cx);
-                        }))
-                });
-                deferred(
-                    div()
-                        .absolute()
-                        .top(px(env.safe.top + 48.))
-                        .left(px(12.))
-                        .w(px(if phone { 260. } else { 320. }))
-                        .p(px(6.))
-                        .bg(ink(Token::Raised))
-                        .border_1()
-                        .border_color(ink(Token::Rule2))
-                        .rounded(px(12.))
-                        .shadow(crate::delu_palette::pop_shadow())
-                        .occlude()
-                        .children(exit)
-                        .children(rows),
-                )
-                .with_priority(2)
-            });
-            return div()
-                .flex_none()
-                .relative()
-                .children(pages)
-                .border_b_1()
-                .border_color(ink(if phone { Token::Paper2 } else { Token::Rule }))
-                .when(phone, |d| d.border_color(gpui::transparent_black()))
-                .font_family(theme::UI_FONT)
-                .child(
-                    div()
-                        .h(px(if phone { 48. } else { 55. }))
-                        .pl(px(4.
-                            + crate::design::chrome::bar_clear(
-                                delu_mobile::metrics::beside(),
-                            )))
-                        .pr(px(14.))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .title_bar()
-                        .map(|d| {
-                            if phone {
-                                // "‹ place": the chevron has a name beside it (DESIGN.md 10b). On a
-                                // page it goes to the list ("‹ Settings"); on the list, to the place
-                                // before (navigation spec 9.2)
-                                // (owner's change, 5 Dec 2026: the list's control opens the library drawer)
-                                let name = "Settings".to_string();
-                                d.child(
-                                    div()
-                                        .id("settings-back")
-                                        .no_drag()
-                                        .h(px(48.))
-                                        .min_w_0()
-                                        .pr(px(12.))
-                                        .flex()
-                                        .items_center()
-                                        .rounded(px(10.))
-                                        .cursor_pointer()
-                                        .child(
-                                            div()
-                                                .size(px(48.))
-                                                .flex_none()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(glyph(
-                                                    if list { "sidebar" } else { "chevron-left" },
-                                                    20.,
-                                                    ink(Token::Ink),
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_size(px(15.5))
-                                                .font_weight(FontWeight(600.))
-                                                .text_color(ink(Token::Ink))
-                                                .child(name),
-                                        )
-                                        .on_click(cx.listener(move |w, _, _window, cx| {
-                                            if list {
-                                                w.toggle_drawer(cx)
-                                            } else {
-                                                // a page pushed from the list goes back to it in
-                                                // the browser's history too (QA 49 D1); a deep
-                                                // link's page only moves the address to the list
-                                                #[cfg(target_family = "wasm")]
-                                                {
-                                                    if w.web_settings_list(cx) {
-                                                        return;
-                                                    }
-                                                    w.web_apply_settings_hash("#/settings", cx);
-                                                }
-                                                set_phone_list(true, cx);
-                                                cx.notify();
-                                            }
-                                        })),
-                                )
-                                .child(div().flex_1())
-                                .child(self.surface_close(true, "settings-close", cx))
-                                .into_any_element()
-                            } else {
-                                // tablet portrait: the bar of a note. The sidebar button opens the
-                                // sections drawer (its first row is the named exit), then the pair,
-                                // then the crumb (owner's nod, 4 Dec 2026; navigation spec 11.3, 8)
-                                d.child(
-                                    div()
-                                        .id("tb-sidebar")
-                                        .debug_selector(|| "settings-pages-btn".into())
-                                        .no_drag()
-                                        .size(px(48.))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(10.))
-                                        .cursor_pointer()
-                                        .child(glyph("sidebar", 20., ink(Token::Ink2)))
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.set_global(PagesOpen(!open));
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(self.nav_arrows(true, cx))
-                                .child(
-                                    div()
-                                        .ml(px(8.))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .text_size(px(16.))
-                                        .child(div().text_color(ink(Token::Ink3)).child("Settings"))
-                                        .child(glyph("chevron-right", 16., ink(Token::Ink3)))
-                                        .child(
-                                            div()
-                                                .font_weight(FontWeight(650.))
-                                                .text_color(ink(Token::Ink))
-                                                .child(self.settings_page.title_en()),
-                                        ),
-                                )
-                                .child(div().flex_1())
-                                .child(self.surface_close(true, "settings-close", cx))
-                                .into_any_element()
-                            }
-                        }),
-                )
-                .into_any_element();
-        }
-        div()
-            .h(px(44.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .pl(crate::design::chrome::bar_lead(
-                delu_mobile::sidebar_at_left(self.sidebar_open),
-                20.,
-            ))
-            .pr(px(14.))
-            .border_b_1()
-            .border_color(ink(Token::Rule))
-            .font_family(theme::UI_FONT)
-            .text_size(px(13.))
-            .text_color(ink(Token::Ink3))
-            .title_bar()
-            // the sidebar is hidden: the way back to it waits at the bar's start, as on the document
-            .when(!self.sidebar_open, |d| {
-                d.child(
-                    crate::design::Button::ghost("open-sidebar")
-                        .no_drag()
-                        .icon("sidebar")
-                        .tip(
-                            "Show sidebar",
-                            Some(crate::shortcuts::hint(
-                                "workspace::ToggleSidebar",
-                                "\u{2318} + \u{2325} + B",
-                            )),
-                        )
-                        .on_click(cx.listener(|w, _, _, cx| w.set_sidebar(true, cx))),
-                )
-            })
-            .child(self.nav_arrows(false, cx))
-            .child(
+        let layout = env.layout;
+        let phone = layout.phone();
+        let list = phone && phone_list_open(cx);
+        // the tablet portrait's section list is a popup under the bar; the phone's is its own screen
+        let popup_open = !phone && layout == Layout::Overlay && pages_popup_open(cx);
+        let exit = (!phone && popup_open).then(|| self.settings_exit_row(cx));
+        let pages = popup_open.then(|| {
+            let row_h = if delu_mobile::touch_targets() {
+                44.
+            } else {
+                36.
+            };
+            let rows = crate::settings::NAV.iter().flatten().map(|&page| {
                 div()
+                    .id(SharedString::from(format!("settings-page-{page:?}")))
+                    .h(px(row_h))
+                    .px(px(12.))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child("Settings")
-                    .child(glyph("chevron-right", 16., ink(Token::Ink3)))
-                    .child(
-                        div()
-                            .font_weight(FontWeight(650.))
-                            .text_color(ink(Token::Ink))
-                            .child(self.settings_page.title_en()),
-                    ),
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .text_size(px(if delu_mobile::touch_targets() {
+                        15.5
+                    } else {
+                        13.5
+                    }))
+                    .text_color(ink(Token::Ink))
+                    .when(page == self.settings_page, |d| {
+                        d.bg(ink(Token::Paper3)).font_weight(FontWeight(650.))
+                    })
+                    .child(page.title_en())
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        cx.set_global(PagesOpen(false));
+                        w.open_settings(page, cx);
+                    }))
+            });
+            deferred(
+                div()
+                    .absolute()
+                    .top(px(chrome::bar_h()))
+                    .left(px(12.))
+                    .w(px(320.))
+                    .p(px(6.))
+                    .bg(ink(Token::Raised))
+                    .border_1()
+                    .border_color(ink(Token::Rule2))
+                    .rounded(px(12.))
+                    .shadow(crate::delu_palette::pop_shadow())
+                    .occlude()
+                    .children(exit)
+                    .children(rows),
             )
-            .child(div().flex_1())
-            .child(self.surface_close(false, "settings-close", cx))
+            .with_priority(2)
+        });
+        // The phone's list has no page to name, so its first control is the sidebar toggle; a
+        // phone page keeps the design's named "‹ Settings" back (DESIGN.md 10b).
+        let toggle = (!chrome::sidebar_owns_toggle() && !(phone && !list))
+            .then_some(Toggle::SettingsSections);
+        let leading = if phone && !list {
+            let name = "Settings".to_string();
+            div()
+                .flex_none()
+                .child(
+                    div()
+                        .id("settings-back")
+                        .no_drag()
+                        .h(px(chrome::target()))
+                        .min_w_0()
+                        .pr(px(12.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(10.))
+                        .cursor_pointer()
+                        .child(
+                            div()
+                                .size(px(chrome::target()))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(glyph("chevron-left", 20., ink(Token::Ink))),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(if delu_mobile::touch_targets() {
+                                    14.5
+                                } else {
+                                    13.
+                                }))
+                                .font_weight(FontWeight(600.))
+                                .text_color(ink(Token::Ink))
+                                .child(name),
+                        )
+                        .on_click(cx.listener(move |w, _, _window, cx| {
+                            #[cfg(not(target_family = "wasm"))]
+                            let _ = &w;
+                            // a page pushed from the list goes back to it in the browser's
+                            // history too (QA 49 D1); a deep link's page only moves the address
+                            #[cfg(target_family = "wasm")]
+                            {
+                                if w.web_settings_list(cx) {
+                                    return;
+                                }
+                                w.web_apply_settings_hash("#/settings", cx);
+                            }
+                            set_phone_list(true, cx);
+                            cx.notify();
+                        })),
+                )
+                .child(div().flex_none().w(px(chrome::TITLE_GAP)))
+                .into_any_element()
+        } else {
+            chrome::leading(self, toggle, !phone, cx).into_any_element()
+        };
+        let title = if phone && !list {
+            div().flex_1()
+        } else if phone {
+            chrome::title("Settings")
+        } else {
+            chrome::crumb()
+                .child(chrome::crumb_word("Settings"))
+                .child(chrome::crumb_sep())
+                .child(chrome::crumb_title(self.settings_page.title_en()))
+        };
+        div()
+            .flex_none()
+            .relative()
+            .children(pages)
+            .border_b_1()
+            .border_color(ink(if phone { Token::Paper2 } else { Token::Rule }))
+            .font_family(theme::UI_FONT)
+            .child(
+                div()
+                    .h(px(chrome::bar_h()))
+                    .pl(chrome::lead())
+                    .pr(chrome::bar_pr())
+                    .flex()
+                    .items_center()
+                    .gap(chrome::gap())
+                    .title_bar()
+                    .child(leading)
+                    .child(title)
+                    .child(div().flex_1())
+                    .child(chrome::close(self, "settings-close", cx)),
+            )
             .into_any_element()
     }
 
@@ -1902,11 +1833,11 @@ impl Workspace {
 
         let layout = delu_mobile::metrics::current();
         // The two-column page needs room for the provider list, the gutter and the fields.
-        let narrow_medium = layout == Layout::Medium
+        let narrow_medium = layout == Layout::Overlay
             && f32::from(window.viewport_size().width) < delu_mobile::TWO_COLUMN_MIN;
         let (compact, medium) = (
             layout == Layout::Compact || narrow_medium,
-            layout == Layout::Medium && !narrow_medium,
+            layout == Layout::Overlay && !narrow_medium,
         );
         let heading = div()
             .mb(px(if compact { 2. } else { 22. }))
@@ -2859,7 +2790,8 @@ impl Workspace {
                     .when(
                         c == Cadence::OnAsk
                             && delu_mobile::env(cx).input.shortcut_hints()
-                            && delu_mobile::metrics::current() == Layout::Expanded,
+                            && delu_mobile::touch_density()
+                            && delu_mobile::metrics::current().docked(),
                         |d| d.child(kbd("\u{2318}\u{21b5}")),
                     )
                     .on_click(cx.listener(move |w, _, _, cx| {
@@ -3108,7 +3040,7 @@ impl Workspace {
                     .size_full(),
                 );
             let t = td();
-            let wide_sample = delu_mobile::metrics::current() == Layout::Expanded;
+            let wide_sample = delu_mobile::touch_density() && delu_mobile::metrics::current().docked();
             let contra = kind == Kind::Contradiction;
             let sub: Option<String> = contra.then(|| {
                 if !prefs.kinds[i] {
@@ -3245,8 +3177,8 @@ impl Workspace {
             .map(|(_, b)| crate::delu_graph::ui::compare::block_view(b, None));
         let (w, h) = match delu_mobile::metrics::current() {
             Layout::Compact => (348., 620.),
-            Layout::Medium => (520., 600.),
-            Layout::Expanded | Layout::Wide => (720., 640.),
+            Layout::Overlay => (520., 600.),
+            Layout::Docked => (720., 640.),
         };
         let modal = Dialog::new("network-guide")
             .keys(&self.dialog_focus, esc, None::<fn(&mut Window, &mut App)>)

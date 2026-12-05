@@ -309,7 +309,7 @@ impl Workspace {
         use crate::delu_mobile::{self, Layout};
         use crate::delu_theme::{Token, color};
         let env = delu_mobile::env(cx);
-        if env.layout != Layout::Wide {
+        if crate::delu_mobile::touch_targets() {
             // touch layouts (design/mockup-mobile.html `.fbar`): a pill that leaves focus, with the
             // pinned note's glyph beside it on tablets
             let phone = env.layout == Layout::Compact;

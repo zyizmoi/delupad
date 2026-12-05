@@ -9,12 +9,7 @@ use super::chrome::{Host, TITLE_BAR_HEIGHT, WindowControls};
 use crate::app::View;
 use crate::delu_mobile::{Layout, sidebar_beside};
 
-const LAYOUTS: [Layout; 4] = [
-    Layout::Compact,
-    Layout::Medium,
-    Layout::Expanded,
-    Layout::Wide,
-];
+const LAYOUTS: [Layout; 3] = [Layout::Compact, Layout::Overlay, Layout::Docked];
 
 /// (x, y) where a surface's first content starts, in window coordinates.
 type Start = (f32, f32);
@@ -45,10 +40,6 @@ struct Surface {
     start: fn(Host, Layout, bool) -> Option<Start>,
 }
 
-fn touch(layout: Layout) -> bool {
-    layout != Layout::Wide
-}
-
 const SURFACES: &[Surface] = &[
     Surface {
         name: "main sidebar header",
@@ -62,49 +53,28 @@ const SURFACES: &[Surface] = &[
         arrows: Arrows::NotABar,
         bar: false,
         file: "delu_mobile/shell.rs",
-        start: |h, _, _| Some((0., h.top_clear())),
+        start: |h, _, _| Some((h.row_lead(), 0.)),
     },
     Surface {
         name: "settings sidebar",
         arrows: Arrows::NotABar,
         bar: false,
         file: "delu_settings.rs",
-        start: |h, l, open| {
-            sidebar_beside(l, open).then(|| (8., crate::delu_settings::nav_top_h(touch(l), 0., h)))
-        },
+        start: |h, l, open| sidebar_beside(l, open).then(|| (h.row_lead(), 0.)),
     },
     Surface {
-        name: "settings top bar, desktop",
+        name: "settings top bar",
         arrows: Arrows::Pair,
         bar: true,
         file: "delu_settings.rs",
-        start: |h, l, open| (!touch(l)).then(|| (h.bar_lead(sidebar_beside(l, open), 20.), 0.)),
-    },
-    Surface {
-        name: "settings top bar, touch",
-        arrows: Arrows::Pair,
-        bar: true,
-        file: "delu_settings.rs",
-        start: |h, l, open| touch(l).then(|| (4. + h.bar_clear(sidebar_beside(l, open)), 0.)),
-    },
-    Surface {
-        name: "document header, folder and empty page header, trash header",
-        arrows: Arrows::No(
-            "the old document header: nothing calls it, the document bar is the shell top bar",
-        ),
-        bar: true,
-        file: "app.rs",
-        start: |h, l, open| {
-            (!touch(l) || l == Layout::Expanded)
-                .then(|| (h.bar_lead(sidebar_beside(l, open), 18.), 0.))
-        },
+        start: |h, l, open| Some((h.bar_lead(sidebar_beside(l, open), 20.), 0.)),
     },
     Surface {
         name: "page header (trash, folder, empty library)",
         arrows: Arrows::Pair,
         bar: true,
         file: "trash.rs",
-        start: |h, l, open| Some((h.bar_lead(sidebar_beside(l, open), 18.), 0.)),
+        start: |h, l, open| Some((h.bar_lead(sidebar_beside(l, open), 20.), 0.)),
     },
     Surface {
         name: "graph header",
@@ -118,22 +88,17 @@ const SURFACES: &[Surface] = &[
         arrows: Arrows::Pair,
         bar: true,
         file: "delu_shell.rs",
-        start: |h, l, open| {
-            let beside = sidebar_beside(l, open);
-            Some(if touch(l) {
-                (4. + h.bar_clear(beside), 0.)
-            } else {
-                (h.bar_lead(beside, 20.), 0.)
-            })
-        },
+        start: |h, l, open| Some((h.bar_lead(sidebar_beside(l, open), 20.), 0.)),
     },
     Surface {
         name: "phone top bar",
-        arrows: Arrows::No("the phone has one chevron that names where Back goes (spec 6.1)"),
+        arrows: Arrows::No(
+            "the phone has no Forward: history is the system back and the entries (spec 6.1)",
+        ),
         bar: true,
         file: "delu_mobile/shell.rs",
         start: |h, l, open| {
-            (l == Layout::Compact).then(|| (4. + h.bar_clear(sidebar_beside(l, open)), 0.))
+            (l == Layout::Compact).then(|| (h.bar_lead(sidebar_beside(l, open), 20.), 0.))
         },
     },
     // The focus bar only has controls at its right; its lights are hidden with the bar.
@@ -152,7 +117,6 @@ const SURFACES: &[Surface] = &[
 fn surfaces_of(view: View) -> &'static [&'static str] {
     match view {
         View::Doc => &[
-            "document header, folder and empty page header, trash header",
             "shell top bar, desktop and touch",
             "phone top bar",
             "focus bar",
@@ -161,11 +125,7 @@ fn surfaces_of(view: View) -> &'static [&'static str] {
             "page header (trash, folder, empty library)",
             "touch sidebar, drawer, phone library",
         ],
-        View::Settings => &[
-            "settings sidebar",
-            "settings top bar, desktop",
-            "settings top bar, touch",
-        ],
+        View::Settings => &["settings sidebar", "settings top bar"],
         View::Graph => &["graph header"],
         View::List(_) => &[
             "page header (trash, folder, empty library)",
@@ -319,8 +279,8 @@ fn only_chrome_knows_the_lights() {
 /// test below until it is listed here, and listed as a surface with its arrows decided.
 const DRAG_REGIONS: &[(&str, usize)] = &[
     ("delu_graph/ui/graph_view.rs", 2),
-    ("delu_mobile/shell.rs", 1),
-    ("delu_settings.rs", 3),
+    ("delu_mobile/shell.rs", 2),
+    ("delu_settings.rs", 2),
     ("delu_shell.rs", 2),
     ("focus.rs", 1),
     ("trash.rs", 1),
@@ -355,9 +315,11 @@ fn every_top_bar_has_the_arrows_or_says_why_not() {
             .filter(|s| s.file == file && matches!(s.arrows, Arrows::Pair))
             .count();
         let text = std::fs::read_to_string(src.join(file)).expect("registered file");
+        // the bars call the pair directly or through `chrome::leading`, which owns the slot
+        let pair_calls = count_in(&text, "nav_arrows(") + count_in(&text, "chrome::leading(");
         assert!(
-            count_in(&text, "nav_arrows(") >= pairs,
-            "{file}: {pairs} bars are registered with the arrow pair but it calls nav_arrows( fewer times"
+            pair_calls >= pairs,
+            "{file}: {pairs} bars are registered with the arrow pair but it calls nav_arrows( or chrome::leading( fewer times"
         );
     }
     // a drag region nobody registered is a bar the registry has not seen

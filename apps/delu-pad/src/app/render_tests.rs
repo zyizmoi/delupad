@@ -60,6 +60,25 @@ fn draw_graph_until_ready(cx: &mut VisualTestContext, ws: &Entity<Workspace>, si
     panic!("the Graph did not build and lay out");
 }
 
+/// Debug-build overflow check: the child's painted box must lie inside its parent's, with half a
+/// pixel of slack for the layout's rounding. Tagged selectors only; a text run GPUI paints has no
+/// box of its own, so the pair is the nearest box that clips it.
+fn assert_inside(cx: &VisualTestContext, parent: &str, child: &str) {
+    let p = cx
+        .debug_bounds(parent)
+        .unwrap_or_else(|| panic!("{parent} is drawn"));
+    let c = cx
+        .debug_bounds(child)
+        .unwrap_or_else(|| panic!("{child} is drawn inside {parent}"));
+    assert!(
+        c.origin.x >= p.origin.x - px(0.5)
+            && c.origin.y >= p.origin.y - px(0.5)
+            && c.right() <= p.right() + px(0.5)
+            && c.bottom() <= p.bottom() + px(0.5),
+        "{child} paints outside {parent}: {c:?} in {p:?}"
+    );
+}
+
 #[gpui::test]
 fn main_views_draw(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
@@ -308,8 +327,230 @@ fn settings_close_returns_to_the_same_note_from_every_entry(cx: &mut TestAppCont
     }
 }
 
-/// The close is at the bar's right end at every width class, including 1000 with the sidebar
-/// hidden (where Settings has no section column) and the phone.
+/// The sidebar toggle is in one place on every screen and width, open or closed, and it works
+/// from both states. Screens: the note, the Graph, Table, a folder page, Trash, Settings, Home
+/// and a Today page. (The palette is a modal layer over the screen, not a screen: its own close
+/// is its top-left control, and the page's toggle is under it and unchanged when it closes.)
+#[gpui::test]
+fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    let (note, folder) = ws.read_with(cx, |w, _| {
+        let note = w.current.clone().expect("the note is open");
+        let folder = w
+            .ancestors(&note)
+            .into_iter()
+            .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
+            .map(|e| e.id.clone())
+            .expect("the folder above the note");
+        (note, folder)
+    });
+    let screens = [
+        "note", "graph", "table", "folder", "trash", "settings", "home", "today",
+    ];
+    for (w, h) in [(1440., 900.), (1000., 900.), (390., 844.)] {
+        // the layout is read from the window's size on the next draw
+        draw(cx, &ws, (w, h));
+        let layout = ws.read_with(cx, |_, cx| crate::delu_mobile::env(cx).layout);
+        let docked = layout.docked();
+        let mut at = None;
+        for open in [false, true] {
+            for screen in screens {
+                if screen == "home" && layout.phone() {
+                    // the phone's Home is the library screen itself: there is no drawer to toggle
+                    continue;
+                }
+                ws.update_in(cx, |w, window, cx| {
+                    if docked {
+                        w.sidebar_open = open;
+                        w.sidebar_auto_hidden = false;
+                        w.mobile.drawer = false;
+                    } else {
+                        w.sidebar_open = false;
+                        w.sidebar_auto_hidden = false;
+                        w.mobile.drawer = open;
+                    }
+                    match screen {
+                        "note" => w.open(&note, window, cx),
+                        "graph" => w.gx_open(Mode::Graph, cx),
+                        "table" => w.gx_open(Mode::Table, cx),
+                        "folder" => w.open(&folder, window, cx),
+                        "trash" => w.show_view(View::Trash, cx),
+                        "settings" => {
+                            w.open_settings(Page::General, cx);
+                            if layout.phone() {
+                                // the phone's Settings screen with a library sidebar is its list
+                                crate::delu_settings::set_phone_list(true, cx);
+                            }
+                        }
+                        "home" => w.show_view(View::Default, cx),
+                        _ => w.show_view(View::List(crate::delu_shell::Quick::Today), cx),
+                    }
+                    cx.notify();
+                });
+                draw(cx, &ws, (w, h));
+                draw(cx, &ws, (w, h));
+                let side = format!("{screen} at {w}, sidebar {open}");
+                let b = cx
+                    .debug_bounds("sidebar-toggle")
+                    .unwrap_or_else(|| panic!("the toggle on {side}"));
+                assert!(
+                    b.origin.x >= px(0.) && b.right() <= px(w),
+                    "the toggle inside the window on {side}: {b:?}"
+                );
+                match at {
+                    None => at = Some(b.origin),
+                    Some(origin) => assert_eq!(
+                        b.origin, origin,
+                        "the toggle must not move between screens or states: {side}"
+                    ),
+                }
+                // closed, it opens; open, it closes; the same box works both ways
+                let before = ws.read_with(cx, |w, _| {
+                    if docked {
+                        w.sidebar_open
+                    } else {
+                        w.mobile.drawer
+                    }
+                });
+                cx.simulate_click(b.center(), gpui::Modifiers::none());
+                draw(cx, &ws, (w, h));
+                draw(cx, &ws, (w, h));
+                let after = ws.read_with(cx, |w, _| {
+                    if docked {
+                        w.sidebar_open
+                    } else {
+                        w.mobile.drawer
+                    }
+                });
+                assert_ne!(before, after, "the toggle did nothing on {side}");
+                // and back, from the box the other state draws at the same place
+                let again = cx
+                    .debug_bounds("sidebar-toggle")
+                    .unwrap_or_else(|| panic!("the toggle after one click on {side}"));
+                cx.simulate_click(again.center(), gpui::Modifiers::none());
+                draw(cx, &ws, (w, h));
+                draw(cx, &ws, (w, h));
+                let back = ws.read_with(cx, |w, _| {
+                    if docked {
+                        w.sidebar_open
+                    } else {
+                        w.mobile.drawer
+                    }
+                });
+                assert_eq!(back, before, "the same box reopens the sidebar on {side}");
+            }
+        }
+    }
+}
+
+/// The note's crumb and title stay inside the top bar at the QA widths; the title is an
+/// ellipsis, never a run past the bar (owner's overflow sweep).
+#[gpui::test]
+fn the_note_title_fits_its_bar(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    for (w, h) in [(1440., 900.), (1100., 900.), (1000., 900.), (820., 1100.)] {
+        draw(cx, &ws, (w, h));
+        assert_inside(cx, "top-bar", "top-bar-title");
+        if cx.debug_bounds("top-bar-crumb").is_some() {
+            assert_inside(cx, "top-bar", "top-bar-crumb");
+        }
+    }
+}
+
+/// The Graph's first-open card wraps its title inside the card, and the filter chips stay in
+/// their row at every width the QA frames use (owner's screenshot, native, 6 Dec 2026).
+#[gpui::test]
+fn graph_text_stays_inside_its_boxes(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..12).map(|i| format!("Note {i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (ws, cx) = open_library(cx, &refs);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.onboarded = false, cx);
+        w.gx_open(Mode::Graph, cx);
+    });
+    for (w, h) in [
+        (1440., 900.),
+        (1100., 900.),
+        (1000., 900.),
+        (820., 1100.),
+        (390., 844.),
+    ] {
+        draw_graph_until_ready(cx, &ws, (w, h));
+        let card = cx.debug_bounds("gx-onboarding");
+        let title = cx.debug_bounds("gx-onboarding-title");
+        if card.is_some() && title.is_some() {
+            assert_inside(cx, "gx-onboarding", "gx-onboarding-title");
+        }
+        let phone = ws.read_with(cx, |_, cx| crate::delu_mobile::env(cx).layout.phone());
+        if phone {
+            // the phone puts the same chips in its filter sheet
+            assert!(cx.debug_bounds("gx-chips-row").is_none());
+        } else {
+            let row = cx
+                .debug_bounds("gx-chips-row")
+                .unwrap_or_else(|| panic!("the chips row at {w}"));
+            assert!(
+                row.origin.x >= px(0.) && row.right() <= px(w) + px(0.5),
+                "the chips row runs past the window at {w}: {row:?}"
+            );
+        }
+    }
+}
+
+/// The Perf HUD starts bottom-left, drags anywhere, stays inside on a resize and can be reset.
+#[cfg(feature = "perf-hud")]
+#[gpui::test]
+fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
+    use gpui::{MouseButton, point};
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        let mut p = crate::settings::prefs();
+        p.developer_mode = true;
+        p.perf_hud_pos = None;
+        crate::settings::set_prefs_for_test(p);
+        crate::perf_hud::developer_mode_changed(true, cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    let b = cx.debug_bounds("perf-hud").expect("the HUD is drawn");
+    assert!(
+        b.origin.x < px(40.) && b.origin.y > px(400.),
+        "the default corner is bottom-left: {b:?}"
+    );
+    // drag it by its body to the middle
+    cx.simulate_mouse_down(b.center(), MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_move(
+        point(px(600.), px(400.)),
+        Some(MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        point(px(600.), px(400.)),
+        MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    let moved = cx.debug_bounds("perf-hud").expect("the HUD after the drag");
+    assert!(
+        moved.origin.x > px(100.) && moved.origin.y < px(500.),
+        "the HUD followed the pointer: {moved:?}"
+    );
+    // a smaller window re-clamps it
+    draw(cx, &ws, (600., 420.));
+    draw(cx, &ws, (600., 420.));
+    let small = cx
+        .debug_bounds("perf-hud")
+        .expect("the HUD in the smaller window");
+    assert!(
+        small.right() <= px(600.) + px(0.5) && small.bottom() <= px(420.) + px(0.5),
+        "the HUD stays inside the smaller window: {small:?}"
+    );
+    ws.update(cx, |_, cx| {
+        crate::perf_hud::developer_mode_changed(false, cx);
+    });
+}
+
 #[gpui::test]
 fn settings_close_is_drawn_at_every_width(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -384,7 +625,7 @@ fn settings_esc_closes_the_tablet_section_list_first(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (820., 1100.));
     let b = cx
-        .debug_bounds("settings-pages-btn")
+        .debug_bounds("sidebar-toggle")
         .expect("the tablet's section button");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (820., 1100.));
@@ -545,7 +786,7 @@ fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestApp
         .expect("the handle is drawn on a hover");
     // the library drawer opens over the note
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the phone's sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -611,7 +852,7 @@ fn closing_the_phone_drawer_returns_focus_to_the_editor(cx: &mut TestAppContext)
         "the test starts outside the editor: {elsewhere:?}"
     );
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the phone's sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -2331,8 +2572,7 @@ fn regions_fill_their_slots(cx: &mut TestAppContext) {
                 "the title is not cut, {at}: {title:?}"
             );
             assert_eq!(top.left(), status.left(), "same left edge, {at}");
-            let wide = ws.read_with(cx, |v, _| v.layout_seen) == crate::delu_mobile::Layout::Wide;
-            let bar_h = if wide { super::HEADER_H } else { 56. };
+            let bar_h = crate::shell::chrome::bar_h();
             assert_eq!(f32::from(top.size.height), bar_h, "top bar height, {at}");
             assert_eq!(
                 f32::from(status.bottom()),
@@ -2431,7 +2671,7 @@ fn the_top_strip_drags_the_window(cx: &mut TestAppContext) {
                 );
                 // the strip over the library (the traffic lights' side) drags too
                 if w >= 1000. && sidebar && !matches!(page, "settings") {
-                    assert!(drags_at(cx, 100., 10.5), "{at}: sidebar strip");
+                    assert!(drags_at(cx, 150., 10.5), "{at}: sidebar strip");
                 }
             }
         }
@@ -3241,7 +3481,7 @@ fn the_phone_drawer_opens_the_today_page(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -4058,12 +4298,12 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     };
     let open = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.mobile.drawer);
     // no Back chevron any more: the sidebar control is there
-    assert!(cx.debug_bounds("phone-sidebar").is_some());
+    assert!(cx.debug_bounds("sidebar-toggle").is_some());
     assert!(cx.debug_bounds("phone-back").is_none());
     assert!(!open(cx));
 
     // the control opens it, and the note stays open underneath
-    let at = center(cx, "phone-sidebar");
+    let at = center(cx, "sidebar-toggle");
     cx.simulate_click(at, Modifiers::none());
     draw(cx, &ws, (390., 844.));
     assert!(open(cx));
@@ -4272,7 +4512,7 @@ fn the_trash_header_fits_a_phone_and_opens_the_drawer(cx: &mut TestAppContext) {
         }
     }
     let b = cx
-        .debug_bounds("open-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(
         point(
@@ -4483,7 +4723,7 @@ fn a_drawer_row_has_an_always_drawn_more_button(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
@@ -4569,7 +4809,7 @@ fn a_drawer_rows_menu_opens_by_long_press_and_right_click(cx: &mut TestAppContex
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
@@ -4627,7 +4867,7 @@ fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppC
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
@@ -4845,7 +5085,7 @@ fn a_second_press_on_the_library_switcher_closes_its_menu_in_the_phone_drawer(
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
@@ -4985,7 +5225,7 @@ fn escape_shuts_the_library_menu_before_the_drawer(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -5018,7 +5258,7 @@ fn a_press_outside_a_menu_in_the_drawer_does_not_reach_the_row_under_it(cx: &mut
     let (ws, cx) = open_files(cx, &files);
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("phone-sidebar")
+        .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -5079,11 +5319,10 @@ fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
         for _ in 0..3 {
             draw(cx, &ws, (w, 900.));
         }
-        let layout = ws.read_with(cx, |_, cx| crate::delu_mobile::env(cx).layout);
-        let size = if layout == crate::delu_mobile::Layout::Wide {
-            13.
-        } else {
+        let size = if crate::delu_mobile::touch_targets() {
             14.5
+        } else {
+            13.
         };
         let want = cx.update(|window, _| {
             crate::delu_shell::bar_text_w(window, TITLE, size, gpui::FontWeight(600.))

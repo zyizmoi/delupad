@@ -1775,7 +1775,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let header = crate::trash::page_header_with(self, div(), 18., cx);
+        let header = crate::trash::page_header_with(self, crate::shell::chrome::title("Notes"), cx);
         div()
             .flex_1()
             .min_w_0()
