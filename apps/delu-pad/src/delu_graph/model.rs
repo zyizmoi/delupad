@@ -100,6 +100,8 @@ pub(crate) struct LlmHandle {
     pub(crate) model: ModelRef,
     pub(crate) mock: bool,
     pub(crate) refusal: Option<String>,
+    /// The consent sheet has not been answered for this provider: no check may send.
+    pub(crate) disclosure_held: bool,
 }
 
 /// What the status chip and the queue's status strip say.
@@ -408,6 +410,16 @@ impl GraphModel {
         self.llm = llm;
         self.spend = Some(spend);
         self.battery_on_ask = battery_on_ask;
+        self.evaluate_checks(cx);
+    }
+
+    /// The consent sheet's answer changed (or the hold first became real).
+    pub(crate) fn set_disclosure_held(&mut self, held: bool, cx: &mut Context<Self>) {
+        let Some(llm) = &mut self.llm else { return };
+        if llm.disclosure_held == held {
+            return;
+        }
+        llm.disclosure_held = held;
         self.evaluate_checks(cx);
     }
 
@@ -977,6 +989,7 @@ impl GraphModel {
             self.sensed,
             self.battery_on_ask,
             self.prefs.ai_relations,
+            self.llm.as_ref().is_some_and(|l| l.disclosure_held),
             self.llm.as_ref().and_then(|l| l.refusal.as_deref()),
         );
         if held != self.held {
@@ -1165,6 +1178,12 @@ impl GraphModel {
 
     /// Starts the first pass over the whole library, inside the same two caps.
     pub(crate) fn start_library_pass(&mut self, cx: &mut Context<Self>) {
+        if self.llm.as_ref().is_some_and(|l| l.disclosure_held) {
+            crate::delu_consent::request_relations(cx);
+            cx.emit(GraphEvent::Changed);
+            cx.notify();
+            return;
+        }
         self.library_pass = true;
         self.evaluate_checks(cx);
     }

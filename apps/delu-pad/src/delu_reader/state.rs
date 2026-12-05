@@ -442,6 +442,8 @@ pub(crate) struct DeluReader {
     pub(crate) llm: Option<(super::provider::SharedClient, delu_ai::ModelRef)>,
     /// Why automatic runs are held right now ("" when none).
     pub(crate) held: &'static str,
+    /// A remote provider is ready but this device has not confirmed where its text goes.
+    pub(crate) consent_held: bool,
     /// The window is in front (GPUI activation), tracked from its events.
     pub(crate) window_active: bool,
     pub(crate) subs: Vec<Subscription>,
@@ -511,6 +513,7 @@ impl DeluReader {
             mock: true,
             llm: None,
             held: "",
+            consent_held: false,
             window_active: true,
             subs: Vec::new(),
         }
@@ -532,6 +535,9 @@ impl DeluReader {
     pub(crate) fn status_text(&self) -> String {
         if self.read_only {
             return delu_annot::UPDATE_NOTICE.into();
+        }
+        if self.consent_held {
+            return "held until you choose".into();
         }
         if self.status == Status::Reading {
             return self

@@ -421,10 +421,13 @@ pub(crate) fn held_reason(
     sensed: Sensed,
     battery_on_ask: bool,
     opted_in: bool,
+    disclosure_held: bool,
     refusal: Option<&str>,
 ) -> &'static str {
     if !opted_in {
         "off"
+    } else if disclosure_held {
+        "held until you choose"
     } else if !sensed.focused {
         "window not focused"
     } else if sensed.low_power == Some(true) {
@@ -678,22 +681,32 @@ mod tests {
             on_battery: Some(battery),
             low_power: Some(low),
         };
-        assert_eq!(held_reason(s(true, false, false), true, false, None), "off");
         assert_eq!(
-            held_reason(s(false, false, false), true, true, None),
+            held_reason(s(true, false, false), true, false, false, None),
+            "off"
+        );
+        assert_eq!(
+            held_reason(s(false, false, false), true, true, false, None),
             "window not focused"
         );
         assert_eq!(
-            held_reason(s(true, true, false), true, true, None),
+            held_reason(s(true, true, false), true, true, false, None),
             "on battery"
         );
-        assert_eq!(held_reason(s(true, true, false), false, true, None), "");
         assert_eq!(
-            held_reason(s(true, false, true), false, true, None),
+            held_reason(s(true, true, false), false, true, false, None),
+            ""
+        );
+        assert_eq!(
+            held_reason(s(true, false, false), false, true, true, None),
+            "held until you choose"
+        );
+        assert_eq!(
+            held_reason(s(true, false, true), false, true, false, None),
             "low-power mode"
         );
         assert_eq!(
-            held_reason(s(true, false, false), true, true, Some("no key")),
+            held_reason(s(true, false, false), true, true, false, Some("no key")),
             "no provider ready"
         );
     }
