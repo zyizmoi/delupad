@@ -1,10 +1,12 @@
 //! The one egress for every remote send.
 //!
-//! `Egress` owns the raw LLM client and the raw HTTP client in private fields and checks the
-//! consent hold before either can write to a socket. The reader, the relation checks, the voice
-//! router and the Jev decision gate all send through it; a path that forgets the UI gate still
-//! cannot send. This module is the only one in `apps/delu-pad/src` allowed to construct a raw
-//! client (see the source scan in the tests).
+//! `Egress` owns the raw LLM client and the raw HTTP client in private fields and checks its gate
+//! before either can write to a socket. Draft-bearing sends use the consent hold; the ChatGPT
+//! sign-in, the pinned model download and the fixed-text web probe use an explicit no-user-content
+//! gate, because they carry no draft and must work before a note exists. The reader, the relation
+//! checks, the voice router and the Jev decision gate all send through it; a path that forgets the
+//! UI gate still cannot send. This module is the only one in `apps/delu-pad/src` allowed to
+//! construct a raw client (see the source scan in the tests).
 //!
 //! Nothing here is new network surface: the hosts and switches are the ones in
 //! `docs/architecture/network.md`. `docs/plans/consent-egress.md` is the design.
@@ -72,17 +74,61 @@ impl HoldFlag {
     }
 }
 
+/// What an egress carries. Draft content is held until the person confirms where it goes; OAuth,
+/// the model download and the fixed-text debug probe carry no draft and are always allowed through
+/// the same transport.
+#[derive(Clone)]
+enum Gate {
+    /// A draft-bearing send, held by the consent sheet.
+    Consent(HoldFlag),
+    /// A protocol or asset request with no user content; gating it on the draft consent would stop
+    /// sign-in and the model download before they can work.
+    #[cfg(any(not(target_family = "wasm"), feature = "debug-api"))]
+    NoUserContent,
+}
+
+impl Gate {
+    fn held(&self) -> bool {
+        match self {
+            Self::Consent(hold) => hold.held(),
+            #[cfg(any(not(target_family = "wasm"), feature = "debug-api"))]
+            Self::NoUserContent => false,
+        }
+    }
+}
+
 /// One remote send, gated. The inner clients are private: every completion and every HTTP send
-/// passes the hold first.
+/// passes its gate first.
 pub(crate) struct Egress {
-    hold: HoldFlag,
+    gate: Gate,
     llm: Shared,
     http: HttpArc,
 }
 
 impl Egress {
     fn new(hold: HoldFlag, llm: Shared, http: HttpArc) -> Self {
-        Self { hold, llm, http }
+        Self {
+            gate: Gate::Consent(hold),
+            llm,
+            http,
+        }
+    }
+
+    /// An egress for a request that carries no user content, with the same private transport as
+    /// every other send.
+    #[cfg(any(not(target_family = "wasm"), feature = "debug-api"))]
+    fn no_user_content(llm: Shared, http: HttpArc) -> Self {
+        Self {
+            gate: Gate::NoUserContent,
+            llm,
+            http,
+        }
+    }
+
+    /// The HTTP-only egress used by sign-in and the model download; its LLM half is never called.
+    #[cfg(not(target_family = "wasm"))]
+    fn http_only(http: HttpArc) -> Self {
+        Self::no_user_content(SharedLlm::new(MockLlm::new()), http)
     }
 
     /// A gated LLM and HTTP client over test doubles, for the Jev and title tests.
@@ -109,7 +155,11 @@ impl Egress {
     /// The gate of a test client, to flip it when the sheet is confirmed.
     #[cfg(test)]
     pub(crate) fn test_hold(&self) -> HoldFlag {
-        self.hold.clone()
+        match &self.gate {
+            Gate::Consent(hold) => hold.clone(),
+            #[cfg(any(not(target_family = "wasm"), feature = "debug-api"))]
+            Gate::NoUserContent => HoldFlag::new(),
+        }
     }
 }
 
@@ -118,7 +168,7 @@ impl LlmClient for Egress {
         &self,
         req: CompletionRequest,
     ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
-        if self.hold.held() {
+        if self.gate.held() {
             return Box::pin(futures::future::ready(Err(LlmError::Unsupported(
                 "Delu is waiting for you to confirm where your draft goes".to_owned(),
             ))));
@@ -131,7 +181,7 @@ impl LlmClient for Egress {
         req: CompletionRequest,
         sink: &'a mut delu_ai::StreamSink<'a>,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
-        if self.hold.held() {
+        if self.gate.held() {
             return Box::pin(futures::future::ready(Err(LlmError::Unsupported(
                 "Delu is waiting for you to confirm where your draft goes".to_owned(),
             ))));
@@ -142,7 +192,7 @@ impl LlmClient for Egress {
 
 impl HttpClient for Egress {
     fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
-        if self.hold.held() {
+        if self.gate.held() {
             return Box::pin(futures::future::ready(Err(PortError::Unsupported(
                 "Delu is waiting for you to confirm where your draft goes".to_owned(),
             ))));
@@ -263,13 +313,15 @@ fn new_chatgpt(_: &ProviderConfig, _: Option<&Bearer>) -> Result<delu_llm::Boxed
 /// The one HTTP client for a ChatGPT sign-in or token refresh.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn oauth_http() -> HttpArc {
-    Arc::new(delu_llm::NativeHttp::new())
+    Arc::new(Egress::http_only(Arc::new(delu_llm::NativeHttp::new())))
 }
 
 /// The one HTTP client for the pinned embedding-model download.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn model_http() -> HttpArc {
-    Arc::new(delu_llm::NativeHttp::following_https_redirects())
+    Arc::new(Egress::http_only(Arc::new(
+        delu_llm::NativeHttp::following_https_redirects(),
+    )))
 }
 
 /// The web debug probe (`__delu.ai`): one rig call with fixed text, through the one egress module.
@@ -295,10 +347,12 @@ pub(crate) async fn probe(provider: &str, base_url: &str, key: &str) -> String {
     if secrets.set(&id, SecretValue::new(key)).await.is_err() {
         return "{\"error\":\"secret store\"}".into();
     }
-    let client = match delu_llm::client_for(&config, secrets, &crate::buildinfo::user_agent()) {
-        Ok(c) => c,
-        Err(e) => return serde_json::json!({ "error": e.to_string() }).to_string(),
-    };
+    let client: Shared =
+        match delu_llm::client_for(&config, secrets, &crate::buildinfo::user_agent()) {
+            Ok(c) => SharedLlm::from(c),
+            Err(e) => return serde_json::json!({ "error": e.to_string() }).to_string(),
+        };
+    let egress = Egress::no_user_content(client, lazy_http());
     let mut req = CompletionRequest::new(
         config.model_ref(),
         "You critique notes.",
@@ -316,7 +370,7 @@ pub(crate) async fn probe(provider: &str, base_url: &str, key: &str) -> String {
     req.json_schema = Some(
         serde_json::json!({"type":"object","properties":{"mood":{"type":"string"},"score":{"type":"number"}},"required":["mood","score"],"additionalProperties":false}),
     );
-    match client.complete(req).await {
+    match egress.complete(req).await {
         Ok(r) => serde_json::json!({ "text": r.text, "usage": r.usage }).to_string(),
         Err(e) => serde_json::json!({ "error": format!("{e:?}") }).to_string(),
     }
@@ -370,21 +424,61 @@ mod tests {
         assert_eq!(http.seen().len(), 1);
     }
 
-    /// The one allowlisted file. Everything else in `src` must reach the network through it.
+    /// The no-user-content gate is deliberate: sign-in and the model download must not wait for a
+    /// draft consent answer, but they still cross the one egress.
+    #[test]
+    fn the_no_user_content_gate_sends_without_a_consent_answer() {
+        let http = delu_ports::ReplayHttp::new();
+        let egress = Egress::http_only(Arc::new(http.clone()));
+        let req = HttpRequest::new(delu_ports::HttpMethod::Get, "https://example.test/model");
+        let _ = futures::executor::block_on(egress.send(req));
+        assert_eq!(http.seen().len(), 1);
+    }
+
+    /// The egress itself, and the two inbound/dev-only surfaces named below, may mention a raw
+    /// client. Everything else in `src` must reach the network through `delu_egress.rs`.
+    const ALLOWED: [&str; 3] = [
+        "delu_egress.rs", // the one egress: constructs the raw clients and gates every send
+        "web.rs",         // inbound static bundle fetch before the egress; carries no draft
+        "hot.rs",         // dev-only rebuild WebSocket; the dev server, no user content
+    ];
+
+    /// Tokens that would build or import a raw network client. Bare type names catch alias imports
+    /// such as `use delu_llm::FetchHttp as F`; `reqwest` catches both `reqwest::Client` and a
+    /// grouped import that renames it.
+    const BANNED: [&str; 8] = [
+        "FetchHttp",
+        "NativeHttp",
+        "fetch_with_str",
+        "WebSocket",
+        "reqwest",
+        "client_for(",
+        "client_for_dev_proxy(",
+        "client_with_bearer(",
+    ];
+
+    /// The guard reads real source lines, so a fixture proves that aliases cannot slip past the
+    /// bare tokens before the whole tree scan runs.
+    #[test]
+    fn the_guard_sees_alias_imports() {
+        for line in [
+            "use delu_llm::FetchHttp as F;",
+            "use web_sys::{WebSocket as Socket};",
+            "use reqwest::{Client as C};",
+            "window.fetch_with_str(url)",
+        ] {
+            assert!(
+                BANNED.iter().any(|token| line.contains(token)),
+                "an alias import escaped the guard: {line}"
+            );
+        }
+    }
+
+    /// Everything in `src` reaches the network through the one egress, except the named inbound
+    /// and dev-only surfaces. The check uses full relative paths: a same-named file elsewhere in
+    /// the tree is not allowlisted by accident.
     #[test]
     fn only_egress_builds_raw_clients() {
-        const BANNED: [&str; 10] = [
-            "FetchHttp::new",
-            "FetchHttp::default",
-            "NativeHttp::new",
-            "NativeHttp::following_https_redirects",
-            "client_for(",
-            "client_for_dev_proxy(",
-            "client_with_bearer(",
-            "delu_llm::FetchHttp",
-            "delu_llm::NativeHttp",
-            "delu_llm::client_for*",
-        ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut stack = vec![root.clone()];
         let mut found = Vec::new();
@@ -401,7 +495,9 @@ mod tests {
                 if path.extension().and_then(|e| e.to_str()) != Some("rs") {
                     continue;
                 }
-                if path.file_name().and_then(|n| n.to_str()) == Some("delu_egress.rs") {
+                let rel = path.strip_prefix(&root).unwrap_or(&path);
+                let rel = rel.to_string_lossy().replace('\\', "/");
+                if ALLOWED.contains(&rel.as_str()) {
                     continue;
                 }
                 let Ok(text) = std::fs::read_to_string(&path) else {
@@ -411,8 +507,7 @@ mod tests {
                     let code = line.split("//").next().unwrap_or("");
                     for token in BANNED {
                         if code.contains(token) {
-                            let rel = path.strip_prefix(&root).unwrap_or(&path);
-                            found.push(format!("{}:{}: {token}", rel.display(), n + 1));
+                            found.push(format!("{rel}:{}: {token}", n + 1));
                         }
                     }
                 }
@@ -420,7 +515,7 @@ mod tests {
         }
         assert!(
             found.is_empty(),
-            "raw clients outside delu_egress.rs: {found:?}"
+            "raw clients outside the egress allowlist: {found:?}"
         );
     }
 }
