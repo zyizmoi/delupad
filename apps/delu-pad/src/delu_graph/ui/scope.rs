@@ -336,6 +336,7 @@ mod tests {
     #[test]
     fn a_tag_scope_reads_the_scene_and_caches_it() {
         let mut scene = Scene::default();
+        scene.id = 1;
         for i in 0..3 {
             let mut n = note(None);
             n.key = NoteKey::new(format!("n{i}.md")).unwrap();
@@ -357,7 +358,9 @@ mod tests {
             .unwrap();
         assert_eq!(n, n2);
         assert!(Rc::ptr_eq(&set, &set2), "the cache hands back the same set");
-        let other = Rc::new(Scene::default());
+        let mut other = Scene::default();
+        other.id = 2;
+        let other = Rc::new(other);
         let (n3, _) = ui
             .set(&other, None, super::super::scene::ALL_ON, 1)
             .unwrap();
