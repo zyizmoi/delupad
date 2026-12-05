@@ -3123,19 +3123,20 @@ fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
     );
 }
 
-/// QA 55 D2: at 820 the Connections pill keeps its count when the words do not fit, as the
-/// phone's chip does (idea-visualisation §6.13), instead of dropping to a bare glyph.
+/// QA 55 D2 / QA 56 P3-3: at 820 the folder leaves the crumb by design, so it must take no room;
+/// the Connections pill then shows its words when they fit and its count when they do not — never
+/// a bare glyph (idea-visualisation §6.13).
 #[gpui::test]
-fn a_narrow_bar_keeps_the_connection_count(cx: &mut TestAppContext) {
+fn a_narrow_bar_does_not_drop_to_a_bare_connection_glyph(cx: &mut TestAppContext) {
     let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Parking");
     draw(cx, &ws, (820., 1180.));
+    let chip = cx
+        .debug_bounds("tb-conn")
+        .expect("the Connections pill is drawn");
+    // the count is ~46 wide and the bare glyph ~33; either the words or the count is showing
     assert!(
-        cx.debug_bounds("tb-conn").is_some(),
-        "the Connections pill is drawn"
-    );
-    assert!(
-        cx.debug_bounds("tb-conn-count").is_some(),
-        "it shows the count, not a bare glyph"
+        cx.debug_bounds("tb-conn-count").is_some() || f32::from(chip.size.width) > 40.,
+        "the pill shows its count or its words, not the bare glyph"
     );
 }
 

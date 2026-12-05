@@ -759,9 +759,15 @@ impl Scene {
                 NodeStyle::Current
             } else if on_path(i) {
                 NodeStyle::OnPath
-            } else if (focused || p.path.is_some()) && !in_focus(i)
-                || p.scope.is_some_and(|s| !s.contains(&i))
-            {
+            } else if let Some(scope) = p.scope {
+                // The scope is the ink (QA 56 P3-2, owner's decision): its notes keep full
+                // strength and the rest dim, even when the open note focuses the canvas.
+                if scope.contains(&i) {
+                    NodeStyle::Normal
+                } else {
+                    NodeStyle::Dim
+                }
+            } else if (focused || p.path.is_some()) && !in_focus(i) {
                 NodeStyle::Dim
             } else {
                 NodeStyle::Normal
@@ -919,7 +925,12 @@ impl Scene {
                 EdgeStyle::Path
             } else if p.show_all && cands_over(f.guard, self.edges.len(), budget) {
                 EdgeStyle::All
-            } else if (focused || p.path.is_some()) && !in_f || out_of_scope {
+            } else if out_of_scope {
+                EdgeStyle::Dim
+            } else if p.scope.is_some() {
+                // An in-scope line keeps its own style; the focus no longer dims it (QA 56 P3-2).
+                edge_style(ty, near)
+            } else if (focused || p.path.is_some()) && !in_f {
                 EdgeStyle::Dim
             } else if ty == EdgeType::SimilarTo && !near && p.selected.is_none() {
                 continue; // never drawn globally unless a note is focused
@@ -990,14 +1001,17 @@ impl Scene {
                     0
                 } else if on_path(i) {
                     1
+                } else if p.scope.is_some() {
+                    // The scope names its notes, focused or not (QA 56 P3-2); the others get no
+                    // label at all, so a narrowed canvas reads as narrowed.
+                    if scoped {
+                        2
+                    } else {
+                        return None;
+                    }
                 } else if focused && in_focus(i) {
                     2
                 } else if p.focus.is_some() && !in_focus(i) {
-                    return None;
-                } else if scoped {
-                    // the notes in the scope are named, the others are only dots
-                    2
-                } else if p.scope.is_some() {
                     return None;
                 } else {
                     3
@@ -1298,6 +1312,48 @@ mod tests {
         // the notes in it are named, the others are not
         assert!(f.labels.iter().any(|l| l.text == "Note 0"));
         assert!(!f.labels.iter().any(|l| l.text == "Note 4"));
+    }
+
+    /// QA 56 P3-2, owner's decision: the scope is the ink. With the open note focusing the
+    /// canvas, the notes the scope names keep full strength and labels; the rest dim and are
+    /// unlabelled. The focus no longer hides the scope's own notes.
+    #[test]
+    fn a_scope_keeps_its_notes_full_and_labelled_while_a_note_is_focused() {
+        let s = ring(6, 0);
+        let keep: HashSet<u32> = [0, 1].into_iter().collect();
+        let focus: HashSet<u32> = [2].into_iter().collect();
+        let p = Params {
+            line_margin: 0.,
+            cam: Camera {
+                x: 0.,
+                y: 0.,
+                zoom: 1.,
+            },
+            size: [1000., 700.],
+            mask: ALL_ON,
+            selected: Some(2),
+            focus: Some(&focus),
+            scope: Some(&keep),
+            path: None,
+            show_all: false,
+            touch: false,
+            hover: None,
+            draw: None,
+        };
+        let f = s.frame(&p);
+        for n in &f.nodes {
+            let want = match n.ix {
+                0 | 1 => NodeStyle::Normal,
+                2 => NodeStyle::Current,
+                _ => NodeStyle::Dim,
+            };
+            assert_eq!(n.style, want, "note {}", n.ix);
+        }
+        assert!(f.labels.iter().any(|l| l.text == "Note 0"));
+        assert!(f.labels.iter().any(|l| l.text == "Note 1"));
+        assert!(!f.labels.iter().any(|l| l.text == "Note 4"));
+        assert!(f.edges.iter().any(|e| e.style != EdgeStyle::Dim));
+        assert!(f.edges.iter().any(|e| e.style == EdgeStyle::Dim));
     }
 
     /// QA 49 D4: a scope opens the areas that hold its notes, so a count bubble never hides a

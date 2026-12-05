@@ -63,6 +63,24 @@ hashes = [
 html = html.replace("__SCRIPT_HASHES__", " ".join(hashes)).replace(" __DEV_CONNECT__", (" " + dev) if dev else "")
 open(path, "w", encoding="utf-8").write(html)
 PY
+# A content hash in the wasm URL (QA 56 E1): the dev server marks the page and the JS no-cache,
+# and a newer wasm can never share a browser cache entry with an older one. The query is part of
+# the URL a host caches by; the static hosts ignore it for the file itself. Hash after wasm-opt,
+# so the name changes with the bytes actually shipped.
+wasm_hash=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()[:12])' "$out/delu_pad_bg.wasm")
+python3 - "$out" "$wasm_hash" <<'PYHASH'
+import sys
+out, ver = sys.argv[1], sys.argv[2]
+js = out + "/delu_pad.js"
+text = open(js, encoding="utf-8").read()
+# wasm-bindgen's own default: new URL('delu_pad_bg.wasm', import.meta.url).
+text = text.replace("delu_pad_bg.wasm", f"delu_pad_bg.wasm?v={ver}")
+open(js, "w", encoding="utf-8").write(text)
+html = out + "/index.html"
+text = open(html, encoding="utf-8").read()
+text = text.replace('href="./delu_pad_bg.wasm"', f'href="./delu_pad_bg.wasm?v={ver}"')
+open(html, "w", encoding="utf-8").write(text)
+PYHASH
 # the demo library plus filler notes (counts as in design/mockup.html), staged outside the repo
 stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
 python3 "$here/bundle.py" "$stage" "$out/libraries/delu.qmdb"
