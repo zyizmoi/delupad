@@ -49,6 +49,9 @@ pub(crate) enum Act {
     TextBigger,
     TextSmaller,
     TextActual,
+    /// History: the place Back or Forward goes to (DESIGN.md 10b: both commands, each named).
+    Back,
+    Forward,
 }
 
 /// One command row.
@@ -76,7 +79,24 @@ impl Cmd {
 }
 
 /// The commands, in the order of the palette.
-pub(crate) const COMMANDS: [Cmd; 18] = [
+pub(crate) const COMMANDS: [Cmd; 20] = [
+    Cmd {
+        title: "Go back",
+        // The place's name goes under it at draw time (the history's own words).
+        sub: None,
+        icon: "arrow-left",
+        keys: &["\u{2318}", "["],
+        act: Act::Back,
+        action: Some("nav_history::GoBack"),
+    },
+    Cmd {
+        title: "Go forward",
+        sub: None,
+        icon: "arrow-right",
+        keys: &["\u{2318}", "]"],
+        act: Act::Forward,
+        action: Some("nav_history::GoForward"),
+    },
     Cmd {
         title: "Check me",
         sub: Some("Ask Delu to read now"),
@@ -596,6 +616,19 @@ impl Workspace {
         }
     }
 
+    /// The place a history command goes to, named as the sidebar names it: the grey words under
+    /// "Go back" and "Go forward" (DESIGN.md 10b).
+    pub(crate) fn palette_dest(&self, act: Act) -> Option<String> {
+        let dir = match act {
+            Act::Back => crate::nav_history::Dir::Back,
+            Act::Forward => crate::nav_history::Dir::Forward,
+            _ => return None,
+        };
+        self.nav_dest(dir)
+            .map(|place| self.place_title(&place))
+            .filter(|title| !title.is_empty())
+    }
+
     fn compute_palette_rows(&self, ctx: CmdCtx, cx: &App) -> Vec<Row> {
         let raw = self.search.read(cx).text.trim().to_owned();
         // "#tag" lists the notes carrying that tag; ">" only commands.
@@ -618,10 +651,25 @@ impl Workspace {
         }
         let only_commands = raw.starts_with('>');
         let q = raw.trim_start_matches('>').trim().to_lowercase();
-        let mut rows: Vec<Row> = matching_commands_in(&raw, ctx)
-            .into_iter()
-            .map(Row::Command)
-            .collect();
+        let mut cmds = matching_commands_in(&raw, ctx);
+        if !q.is_empty() {
+            // "Go back" and "Go forward" carry the place's name, so that name is searched too
+            // (DESIGN.md 10b: each row shows where it goes; Cmd::sub is searched).
+            for (i, c) in COMMANDS.iter().enumerate() {
+                if cmds.contains(&i) || !matches!(c.act, Act::Back | Act::Forward) {
+                    continue;
+                }
+                if (ctx == CmdCtx::Note || c.ctx() == CmdCtx::Always)
+                    && self
+                        .palette_dest(c.act)
+                        .is_some_and(|place| place.to_lowercase().contains(&q))
+                {
+                    cmds.push(i);
+                }
+            }
+            cmds.sort_unstable();
+        }
+        let mut rows: Vec<Row> = cmds.into_iter().map(Row::Command).collect();
         if !only_commands {
             // folders are rows of their own and never take a note's place (B3-50)
             if !q.is_empty() {
@@ -751,6 +799,8 @@ impl Workspace {
                     Act::TextBigger => self.zoom_text(Some(true), cx),
                     Act::TextSmaller => self.zoom_text(Some(false), cx),
                     Act::TextActual => self.zoom_text(None, cx),
+                    Act::Back => self.go(crate::nav_history::Dir::Back, window, cx),
+                    Act::Forward => self.go(crate::nav_history::Dir::Forward, window, cx),
                 }
             }
             None => {}
@@ -1121,15 +1171,20 @@ impl Workspace {
                     |a| crate::shortcuts::caps(a, cmd.keys),
                 );
                 let title = tight(div()).child(text(cmd.title.to_owned(), hits(cmd.title, q)));
-                let sub = cmd.sub.map(|s| {
+                // a history command names the place it goes to, in the place's own words
+                let sub_text = cmd
+                    .sub
+                    .map(str::to_owned)
+                    .or_else(|| self.palette_dest(cmd.act));
+                let sub = sub_text.map(|s| {
                     div()
                         .ml(px(ml))
                         .text_size(px(pm.sub))
                         .line_height(px(16.))
                         .text_color(ink(Token::Ink3))
                         .child(marked(
-                            s.to_owned(),
-                            &hits(s, q),
+                            s.clone(),
+                            &hits(&s, q),
                             theme::UI_FONT,
                             400.,
                             ink(Token::Ink3),

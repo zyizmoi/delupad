@@ -1867,6 +1867,65 @@ fn every_palette_command_runs_from_trash_graph_and_settings(cx: &mut TestAppCont
     }
 }
 
+/// QA 55: the palette has "Go back" and "Go forward", each named by the place it goes to, and
+/// running it is a history step (DESIGN.md 10b).
+#[gpui::test]
+fn the_palette_goes_back_and_forward_by_name(cx: &mut TestAppContext) {
+    use crate::delu_palette::{Act, COMMANDS, Row};
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1440., 900.));
+    // the library opens its first note by name ("Newsletter" sorts before "Parking"); open the
+    // other, so Back has somewhere to go
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the other note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.palette_dest(Act::Back).as_deref(), Some("Newsletter"));
+        assert_eq!(w.palette_dest(Act::Forward), None);
+        assert!(w.palette_dest(Act::Graph).is_none());
+        let _ = cx;
+    });
+    // typing the command's name lists it, with the place under it
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("go back", cx));
+            let rows = w.palette_rows(cx);
+            let ix = rows
+                .iter()
+                .position(|r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Go back"))
+                .expect("Go back is a command row");
+            w.run_palette_row(ix, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        let open = w
+            .current
+            .as_deref()
+            .and_then(|id| w.entries.iter().find(|e| e.id == id))
+            .map(|e| e.title.as_str());
+        assert_eq!(
+            open,
+            Some("Newsletter"),
+            "Go back returned to the first note"
+        );
+        let _ = cx;
+    });
+    // and Forward now names the note it left
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.palette_dest(Act::Forward).as_deref(), Some("Parking"));
+        let _ = cx;
+    });
+}
+
 /// The note's ⋯ menu, opened with the caret in the note, takes the keys: ↑ ↓ move its highlight, as
 /// the sidebar's right-click menu does (QA 29).
 #[gpui::test]
@@ -3008,7 +3067,8 @@ fn escape_on_the_block_menu_closes_it_and_deselects(cx: &mut TestAppContext) {
 /// B2-42: the Connections pill is 26 high and shows its open state as an inset outline.
 #[gpui::test]
 fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
+    // a note in Essays: the crumb is a folder's name, not a temporary library's long path
+    let (ws, cx, _dir) = open_in_subfolder(cx);
     ws.update(cx, |w, cx| {
         // connections to draw a chip for
         w.gx.panel = false;
@@ -3030,6 +3090,22 @@ fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("tb-conn-open").is_some(),
         "the inset outline marks it open"
+    );
+}
+
+/// QA 55 D2: at 820 the Connections pill keeps its count when the words do not fit, as the
+/// phone's chip does (idea-visualisation §6.13), instead of dropping to a bare glyph.
+#[gpui::test]
+fn a_narrow_bar_keeps_the_connection_count(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Parking");
+    draw(cx, &ws, (820., 1180.));
+    assert!(
+        cx.debug_bounds("tb-conn").is_some(),
+        "the Connections pill is drawn"
+    );
+    assert!(
+        cx.debug_bounds("tb-conn-count").is_some(),
+        "it shows the count, not a bare glyph"
     );
 }
 
@@ -4570,10 +4646,12 @@ fn clicking_a_folder_row_puts_arrows_on_the_tree(cx: &mut TestAppContext) {
     cx.simulate_click(at, gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
-    // the first click folds the folder; the second opens it again so ↓ has a row to go to
-    cx.simulate_click(at, gpui::Modifiers::none());
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
+    // the name opens the folder's page and unfolds it (navigation spec §14 Q1), so ↓ has a row
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, crate::app::View::Folder);
+        assert_eq!(w.folder_current.as_deref(), Some(essays.as_str()));
+        assert!(w.expanded.contains(&essays), "the folder unfolded");
+    });
     let before = ws.read_with(cx, |w, _| w.tree_cursor.clone());
     assert_eq!(before.as_deref(), Some(essays.as_str()));
     cx.simulate_keystrokes("down");
@@ -5045,7 +5123,8 @@ fn f6_lands_on_the_open_notes_row_then_leaves_the_tree(cx: &mut TestAppContext) 
     ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
     draw(cx, &ws, (1440., 900.));
 
-    // the arrow keys walk to another row first, as in the QA run
+    // the arrow keys walk to another row first, as in the QA run. The folder's name opens its
+    // page now (QA 55 item 1), so Back returns to the note before F6.
     cx.simulate_click(
         gpui::point(essays_row.left() - px(60.), essays_row.center().y),
         gpui::Modifiers::none(),
@@ -5058,6 +5137,11 @@ fn f6_lands_on_the_open_notes_row_then_leaves_the_tree(cx: &mut TestAppContext) 
         Some(parking.as_str()),
         "the cursor was moved off the open note"
     );
+    ws.update_in(cx, |w, window, cx| {
+        w.go(crate::nav_history::Dir::Back, window, cx)
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
 
     // back into the note, then F6
     cx.simulate_click(gpui::point(px(700.), px(420.)), gpui::Modifiers::none());
