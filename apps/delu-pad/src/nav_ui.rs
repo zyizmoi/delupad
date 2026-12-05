@@ -101,6 +101,60 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// The ✕ that leaves a surface which replaced the note (Settings, the Graph, Trash, a folder
+    /// page). Always drawn at the bar's right end, on every layout, so there is one obvious way
+    /// home; the tooltip names the place it goes back to, so it never lies: "Back to Parking
+    /// reform (Esc)". It is the same one step as Back, Esc and ⌘W (navigation spec 9.2; DESIGN.md
+    /// 10b). A chevron inside Settings still means "the page list", never this.
+    pub(crate) fn surface_close(
+        &self,
+        touch: bool,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // the phone's bar is 48 and the note's controls are 48; a tablet's 44; the desktop's 28
+        let size = if touch {
+            if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact {
+                48.
+            } else {
+                44.
+            }
+        } else {
+            28.
+        };
+        self.surface_close_sized(size, id, cx)
+    }
+
+    /// [`Self::surface_close`] at `size`: a crowded bar (the Graph on a phone) keeps every control
+    /// in sight with 44 rather than the phone bar's 48.
+    pub(crate) fn surface_close_sized(
+        &self,
+        size: f32,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name = self.back_name();
+        let touch = size >= 44.;
+        div()
+            .id(id)
+            .debug_selector(move || id.to_string())
+            .no_drag()
+            .relative()
+            .flex_none()
+            .size(px(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(if touch { 10. } else { 6. }))
+            .cursor_pointer()
+            .hover(|s| s.bg(c(Token::Paper3)))
+            .active(|s| s.top(px(1.)))
+            .child(icon("x", 18., c(Token::Ink2)))
+            .tip(&format!("Back to {name}"), Some("Esc"))
+            .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)))
+            .into_any_element()
+    }
+
     fn nav_arrow(&self, dir: Dir, touch: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let dest = self.nav_dest(dir);
         let enabled = dest.is_some();

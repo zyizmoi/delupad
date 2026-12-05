@@ -583,6 +583,26 @@ impl MarginView {
                         .text_size(px(12.))
                         .text_color(ink(Token::Ink3))
                         .child(format!("{} of {}", pos.0, pos.1)),
+                )
+                .child(
+                    div()
+                        .id("sheet-close")
+                        .debug_selector(|| "sheet-close".into())
+                        .ml(px(8.))
+                        .size(px(32.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(ink(Token::Paper3)))
+                        .child(icon("x", 16., ink(Token::Ink3)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let _ = this
+                                .ws
+                                .update(cx, |w, cx| w.reader_select(None, window, cx));
+                        })),
                 );
             let quote = full.then(|| {
                 div()

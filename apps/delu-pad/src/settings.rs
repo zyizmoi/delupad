@@ -2642,9 +2642,10 @@ impl Workspace {
         self.settings_nav(cx)
     }
 
-    /// Close is Back: leaves 设置 (or 回收站) to the place before it, at its exact position; with
-    /// nothing before, to the default page (navigation spec 9.2).
-    pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Close is Back: leaves 设置 (or 回收站, the Graph, a folder page) to the place before it, at
+    /// its exact position; with nothing before, to the default page (navigation spec 9.2).
+    /// The close control, Esc and ⌘W are this one step.
+    pub(crate) fn close_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.go(crate::nav_history::Dir::Back, window, cx);
     }
 
