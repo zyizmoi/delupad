@@ -62,88 +62,40 @@ fn remaining(deleted: u64, days: u64) -> String {
 }
 
 /// The page header, as tall as the document's so the header pills sit in
-/// the same place: a 17pt semibold view title, and the open-sidebar
-/// button when the sidebar is hidden.
+/// the same place: the shared leading cluster (sidebar toggle, pair) and a 13 / 650 crumb.
 pub(crate) fn page_header(
     ws: &Workspace,
     title: &'static str,
-    left: f32,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_with(
-        ws,
-        div()
-            .text_size(px(17.))
-            .line_height(px(24.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(crate::settings::label(title)),
-        left,
-        cx,
-    )
+    page_header_with(ws, crate::shell::chrome::title(title), cx)
 }
 
-/// `page_header` with any title element (a folder page puts its breadcrumbs there).
+/// `page_header` with any title element (a folder page puts its breadcrumbs there). The caller
+/// styles it with [`crate::shell::chrome::crumb`]; everything to its left is the shared cluster.
 pub(crate) fn page_header_with(
     ws: &Workspace,
     title: impl IntoElement,
-    left: f32,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    let phone = ws.layout_seen == crate::delu_mobile::Layout::Compact;
+    use crate::shell::chrome::{self, Toggle};
+    let phone = crate::delu_mobile::metrics::current().phone();
+    // Trash keeps the library sidebar (navigation spec 9.4), so the toggle is the document's.
+    // Beside a docked sidebar the sidebar's own header draws it, at the same window position.
+    let toggle = (!chrome::sidebar_owns_toggle()).then_some(Toggle::Library);
     div()
         .id("page-header")
         .debug_selector(|| "page-header".into())
-        .h(px(crate::app::HEADER_H))
+        .h(px(chrome::bar_h()))
         .flex_none()
         .flex()
         .items_center()
+        .gap(chrome::gap())
         // Clear of the traffic lights, like the document header.
-        .pl(crate::design::chrome::bar_lead(
-            crate::delu_mobile::sidebar_at_left(ws.sidebar_open),
-            left,
-        ))
-        .pr(px(crate::ui::header_right_inset()))
+        .pl(chrome::lead())
+        .pr(chrome::bar_pr())
         .title_bar()
-        // Trash keeps the library sidebar (navigation spec 9.4), so the toggle is the document's.
-        .when(!ws.sidebar_open || phone, |d| {
-            d.child(
-                div()
-                    .flex_none()
-                    .debug_selector(|| "open-sidebar".into())
-                    .child(
-                        Button::ghost("open-sidebar")
-                            .no_drag()
-                            .ml(px(4.))
-                            .icon("sidebar")
-                            .tip(
-                                crate::settings::tr("展开侧栏", "Show sidebar"),
-                                Some(crate::shortcuts::hint(
-                                    "workspace::ToggleSidebar",
-                                    "⌘ + ⌥ + B",
-                                )),
-                            )
-                            .on_click(cx.listener(|w, _, _, cx| {
-                                // a phone opens the library as a drawer
-                                if w.layout_seen == crate::delu_mobile::Layout::Compact {
-                                    w.toggle_drawer(cx)
-                                } else {
-                                    w.set_sidebar(true, cx)
-                                }
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .mx(px(12.))
-                    .child(crate::design::Separator::new().vertical().h(px(18.))),
-            )
-        })
-        // The phone has no Forward button (design §10b): Back lives on the system gesture and the
-        // history entries, and the bar's room goes to the page's controls and the close.
-        .when(!phone, |d| {
-            d.child(ws.nav_arrows(false, cx))
-                .child(div().flex_none().w(px(12.)))
-        })
+        .child(chrome::leading(ws, toggle, !phone, true, cx))
         .child(title)
         .child(div().flex_1())
 }
@@ -272,13 +224,10 @@ impl Workspace {
             .flex_none()
             .debug_selector(|| "trash-days-box".into())
             .child(auto);
-        let touch = self.layout_seen != crate::delu_mobile::Layout::Wide;
-        let close = self.surface_close(touch, "trash-close", cx);
+        let close = self.surface_close("trash-close", cx);
         let (header, tools) = if phone {
             (
-                page_header(self, "回收站", 26., cx)
-                    .child(search)
-                    .child(close),
+                page_header(self, "回收站", cx).child(search).child(close),
                 Some(
                     div()
                         .id("trash-tools")
@@ -296,7 +245,7 @@ impl Workspace {
             )
         } else {
             (
-                page_header(self, "回收站", 26., cx)
+                page_header(self, "回收站", cx)
                     .child(auto)
                     .children(empty)
                     .child(search)

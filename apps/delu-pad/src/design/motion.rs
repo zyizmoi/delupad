@@ -49,6 +49,52 @@ pub const STAGGER: Duration = Duration::from_millis(45);
 /// Rows after this one arrive with it.
 pub const STAGGER_STEPS: usize = 6;
 
+/// W2 "A caret that lands": a jump's travel, one [`MICRO`] (90 ms). A typed
+/// letter never travels.
+pub const CARET_GLIDE: Duration = MICRO;
+/// W3 "Paragraph fog": the paper veil's crossfade when the caret changes
+/// paragraph, one [`MEDIUM`] (240 ms). Gentle switches at once.
+pub const FOG_FADE: Duration = MEDIUM;
+/// W3: how much paper covers the blocks outside the caret's paragraph. The card
+/// caps body fog at 40 % for contrast; 34 % still reads as the same page.
+pub const FOG_ALPHA: f32 = 0.34;
+/// W5 "The typographer's blink": the pause after a substitution before its hint
+/// may show, so it never nags mid-word.
+pub const HINT_DELAY: Duration = Duration::from_millis(400);
+/// W5: how long the hint stays once it shows.
+pub const HINT: Duration = Duration::from_millis(700);
+/// W5: at most one hint in this long, so it stays a blink and never becomes noise.
+pub const HINT_GAP: Duration = Duration::from_secs(10);
+/// A3 "The save pulse": one pear breath along the status hairline when a write
+/// reaches disk, one [`SHORT`] (160 ms).
+pub const SAVE_PULSE: Duration = SHORT;
+/// A3: a burst of writes pulses at most once per this long.
+pub const SAVE_PULSE_GAP: Duration = Duration::from_secs(2);
+/// One breath of the pad's soft field while Delu thinks (GPU UI ideas D1): in, hold, out, once.
+pub const BREATH: Duration = Duration::from_millis(900);
+/// How long the pad keeps its lean after the pointer last moved in the sidebar (D2).
+pub const LEAN_HOLD: Duration = Duration::from_millis(120);
+/// How long the lean takes to settle back to the logo after [`LEAN_HOLD`].
+pub const LEAN_RETURN: Duration = SHORT;
+/// The pad's full lean (1.5 degrees), radians.
+pub const LEAN_TILT: f32 = 0.026;
+/// How far from the pad's centre a pointer reaches the full lean, px.
+pub const LEAN_REACH: f32 = 50.;
+/// How far below or above the pad's centre a pointer reaches the full vertical follow, px.
+pub const LEAN_DROP: f32 = 60.;
+/// The pad follows the pointer by this many px at a full lean (D2).
+pub const LEAN_SHIFT: f32 = 1.4;
+/// The pad follows the pointer vertically by this many px at a full lean (D2).
+pub const LEAN_FOLLOW_Y: f32 = 1.2;
+/// A new margin note drifts from its sentence into its card over this long (D3).
+pub const DRIFT: Duration = MEDIUM;
+/// New notes of one read leave this far apart (D3).
+pub const DRIFT_GAP: Duration = Duration::from_millis(80);
+/// At most this many notes drift in per read (D3); the rest are simply there.
+pub const DRIFT_MAX: usize = 3;
+/// The longest way a drifting note travels from its slot, px (D3).
+pub const DRIFT_REACH: f32 = 60.;
+
 /// A press (`--nudge`), px.
 pub const NUDGE: f32 = 1.;
 /// Menus, tooltips, rows (`--shift-s`), px.
@@ -72,6 +118,14 @@ pub fn ease_in(t: f32) -> f32 {
 pub fn ease_move(t: f32) -> f32 {
     bezier(0.65, 0., 0.35, 1., t)
 }
+
+/// The Graph's depth planes at Playful (G5): edges sit behind the note plane and labels in front of it, so a pan or
+/// zoom has a few pixels of depth. At rest every plane is at its true place.
+pub const GRAPH_PLANE_EDGE: f32 = 0.92;
+/// Labels, in front of the note plane (1.0) by this share.
+pub const GRAPH_PLANE_LABEL: f32 = 1.06;
+/// The most a depth plane slides on screen during a move, px (parallax past about 6 px reads as motion sickness).
+pub const GRAPH_PARALLAX: f32 = 4.;
 
 /// `--spring-soft`: damping ratio 0.82, 1 % overshoot. Lands what the user was dragging.
 #[cfg_attr(

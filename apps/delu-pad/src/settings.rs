@@ -201,6 +201,11 @@ pub struct Preferences {
     #[cfg(feature = "perf-hud")]
     #[serde(default)]
     pub developer_mode: bool,
+    /// The Perf HUD's top-left corner in window coordinates (dev preference, not note data);
+    /// `None` is its default corner, bottom-left above the status bar.
+    #[cfg(feature = "perf-hud")]
+    #[serde(default)]
+    pub perf_hud_pos: Option<(f32, f32)>,
     /// 打字机模式 (typewriter.rs): the caret's line stays in the middle of the page.
     pub typewriter: bool,
     /// 段落聚焦 (typewriter.rs): the paragraph being written stays clear, the others fade.
@@ -278,6 +283,8 @@ impl Default for Preferences {
             quick_note_drop_empty: false,
             #[cfg(feature = "perf-hud")]
             developer_mode: false,
+            #[cfg(feature = "perf-hud")]
+            perf_hud_pos: None,
             typewriter: false,
             paragraph_focus: false,
             vim: false,
@@ -2858,7 +2865,7 @@ impl Workspace {
                     }))).into_any_element(),
                 row(tr("性能浮层", "Performance overlay"),
                     Some(tr("帧时间、输入延迟、CPU、内存、唤醒次数和缓存命中率，在窗口右上角。开发者模式打开时，按 {key} 开关它。",
-                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, in a top corner. Use {key} to toggle it while developer mode is on.").replace("{key}", key).into()),
+                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, bottom-left above the status bar. Drag it anywhere; double-click or its reset control puts it back. Use {key} to toggle it while developer mode is on.").replace("{key}", key).into()),
                     keycap("perf-hud-key", key, false)).into_any_element(),
             ]))
             .into_any_element()
@@ -3183,6 +3190,13 @@ impl Workspace {
                     }).into_any_element(),
                     row(tr("文档大纲", "Outline"), desc(tr("在正文左侧显示标题目录。", "Shows the headings beside the text.")),
                         switch("pref-outline", !prefs().hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
+                    // W3 段落雾: the paragraph being written stays at full ink, the rest
+                    // recedes into paper. The "…" menu's switch and ⌘⇧F set the same pref.
+                    row(tr("段落雾", "Paragraph fog"), desc(tr("正在写的段落保持全墨，其余文字退到纸色后面。", "The paragraph you are in stays at full ink; the rest recedes into the paper.")),
+                        switch("pref-fog", crate::settings::paragraph_focus()).on_click(cx.listener(|w, _, _, cx| {
+                            let on = !crate::settings::paragraph_focus();
+                            w.set_paragraph_focus(on, false, cx);
+                        }))).into_any_element(),
                     row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
                     sample.into_any_element(),
                 ].into_iter().chain(THEME_CSS.then(|| {

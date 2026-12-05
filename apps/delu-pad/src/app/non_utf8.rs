@@ -127,7 +127,7 @@ impl Workspace {
                 // the group is the last thing before the footer
                 self.list_scroll.scroll_to_bottom();
             }
-            crate::delu_mobile::Layout::Medium => {
+            crate::delu_mobile::Layout::Overlay => {
                 if self.focus_mode.on() {
                     self.leave_focus(window, cx);
                 }

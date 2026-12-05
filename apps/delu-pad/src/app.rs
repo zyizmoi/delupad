@@ -646,9 +646,6 @@ pub struct Workspace {
     widen_from: Option<f32>,
     /// The layout last frame: a drawer or the phone's note sheet does not survive a change of it.
     pub(crate) layout_seen: crate::delu_mobile::Layout,
-    /// Which of the width bands (600, 768, 900, 1000, 1324) the window was in last frame: the
-    /// drawer closes when the window crosses one of them.
-    width_band: u8,
     /// The keyboard's height last frame (iOS): when it grows, the caret is scrolled back into view.
     keyboard_inset: f32,
     /// Narrowing the window hid the sidebar (not the user): widening it until
@@ -807,6 +804,10 @@ pub struct Workspace {
     pub(crate) unsaved: bool,
     /// Counts the edits (and mirrored edits) that left `unsaved` set: a save that landed clears it only if none came since its text was taken.
     pub(crate) edits: u64,
+    /// A3 "The save pulse": when the pear breath along the status hairline
+    /// started, and the last one, so a burst of writes pulses once per 2 s.
+    pub(crate) save_pulse: Option<Instant>,
+    pub(crate) last_save_pulse: Option<Instant>,
     /// The save on its way off this thread (`autosave.rs`).
     pub(crate) autosave: Option<crate::autosave::SaveJob>,
     /// Held back by a failed save: runs after 重试 succeeds or 放弃修改.
@@ -1329,8 +1330,7 @@ impl Workspace {
             reminders_from: crate::time::now_ms() as i64,
             reminders_wake: None,
             widen_from: None,
-            layout_seen: crate::delu_mobile::Layout::Wide,
-            width_band: 0,
+            layout_seen: crate::delu_mobile::Layout::Docked,
             keyboard_inset: 0.,
             sidebar_auto_hidden: false,
             for_files: false,
@@ -1420,6 +1420,8 @@ impl Workspace {
             dirty_since: None,
             unsaved: false,
             edits: 0,
+            save_pulse: None,
+            last_save_pulse: None,
             autosave: None,
             after_save: None,
             editor_sub: None,
@@ -1761,7 +1763,7 @@ impl Workspace {
             }
             return;
         }
-        if self.layout_seen == crate::delu_mobile::Layout::Medium && self.view != View::Settings {
+        if self.layout_seen == crate::delu_mobile::Layout::Overlay && self.view != View::Settings {
             self.toggle_drawer(cx);
             return;
         }
@@ -3249,6 +3251,20 @@ impl Workspace {
             self.status = SaveStatus::Saved;
             self.unsaved = false;
         }
+        // A3: one pear breath along the status hairline when a write reaches
+        // disk. Gentle and Off carry the word "saved" alone; a burst of saves
+        // pulses at most once per 2 s.
+        if crate::design::motion::playful() {
+            let now = crate::design::motion::now();
+            if self
+                .last_save_pulse
+                .is_none_or(|t| now.duration_since(t) >= crate::design::motion::SAVE_PULSE_GAP)
+            {
+                self.last_save_pulse = Some(now);
+                self.save_pulse = Some(now);
+                cx.notify();
+            }
+        }
         self.sort();
     }
 
@@ -3640,15 +3656,7 @@ impl Workspace {
                 self.reader_select(None, window, cx);
             }
         }
-        let width_band = [600., 768., 900., 1000., 1324.]
-            .iter()
-            .filter(|b| f32::from(window.viewport_size().width) >= **b)
-            .count() as u8;
-        if self.width_band != width_band {
-            self.width_band = width_band;
-            self.mobile.drawer = false;
-        }
-        let compact = layout == crate::delu_mobile::Layout::Compact;
+        let compact = layout.phone();
         // layers on a phone-sized page get a browser entry; Android's back stays the app's
         #[cfg(target_family = "wasm")]
         self.web_sync_layer();
@@ -3767,10 +3775,7 @@ impl Workspace {
         if self.sidebar_open {
             self.sidebar_auto_hidden = false;
         }
-        if !window.is_fullscreen()
-            && !cfg!(target_family = "wasm")
-            && layout == crate::delu_mobile::Layout::Wide
-        {
+        if !window.is_fullscreen() && !cfg!(target_family = "wasm") && layout.docked() {
             let need = DOC_MIN_W + self.sidebar_w(window);
             if self.sidebar_open && vw < need - 0.5 {
                 if !self.sidebar_was_open {
@@ -3795,10 +3800,10 @@ impl Workspace {
             }
         }
         // the tablet document's "Linked here" strip reads the list the sidebar keeps
-        if layout != crate::delu_mobile::Layout::Wide {
+        if !layout.docked() {
             self.sync_sidebar_state(cx);
         }
-        if layout != crate::delu_mobile::Layout::Wide
+        if !layout.docked()
             && mobile_env.input.mode() == crate::delu_mobile::InputMode::Touch
             && crate::delu_mobile::metrics::first_touch_frame()
         {
@@ -3806,7 +3811,7 @@ impl Workspace {
         }
         self.sidebar_was_open = self.sidebar_open;
         self.sync_focus(window, cx);
-        let touch = layout != crate::delu_mobile::Layout::Wide;
+        let touch = crate::delu_mobile::touch_targets();
         // Trash keeps the library sidebar (navigation spec 9.4); only Settings swaps it
         let settings_view = self.view == View::Settings;
         // the sidebar slides out over a page that has already taken its room (design/motion.md, "Shell")
@@ -3816,15 +3821,18 @@ impl Workspace {
             .filter(|_| self.sidebar_user && crate::design::motion::animating());
         let sb_on = self.sidebar_open || sb_leaving.is_some();
         let sidebar = match layout {
-            // phones have the library screen, tablets the drawer (below)
-            crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Medium => None,
-            crate::delu_mobile::Layout::Expanded if sb_on && !settings_view => {
-                Some(if crate::devtools::baseline() {
-                    self.render_touch_sidebar(280., window, cx)
+            // phones have the library screen, overlay widths the drawer (below)
+            crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Overlay => None,
+            crate::delu_mobile::Layout::Docked if sb_on && !settings_view => Some(if touch {
+                if crate::devtools::baseline() {
+                    self.render_touch_sidebar(crate::delu_mobile::TOUCH_SIDEBAR_W, window, cx)
                 } else {
-                    self.cached_touch_sidebar(crate::shell::TOUCH_SIDEBAR_W, cx)
-                })
-            }
+                    self.cached_touch_sidebar(crate::delu_mobile::TOUCH_SIDEBAR_W, cx)
+                }
+            } else {
+                let width = self.sidebar_w(window);
+                self.cached_sidebar(width, cx)
+            }),
             _ if sb_on => Some(if settings_view {
                 self.render_settings_sidebar(window, cx)
             } else {
@@ -3839,7 +3847,7 @@ impl Workspace {
         ));
         // phone pages other than the library screen open it as a drawer too (owner's change, 5 Dec 2026)
         self.sync_drawer(window, cx);
-        let drawer = if (layout == crate::delu_mobile::Layout::Medium && !settings_view)
+        let drawer = if (layout == crate::delu_mobile::Layout::Overlay && !settings_view)
             || (compact && self.view != View::Default)
         {
             self.mobile_drawer(window, cx)
@@ -3934,18 +3942,17 @@ impl Workspace {
         } else {
             None
         };
-        // The margin's shape is one value for the frame: the Connections panel takes the margin's
-        // place beside the note, so the 620 measure never shrinks for chrome (B2-12). Computed before
-        // the bars and the editor, which both lay out for it.
-        crate::delu_mobile::metrics::set_shape(crate::delu_mobile::metrics::margin_shape(
-            layout,
-            self.sidebar_open,
-            // the panel draws only over the note it reads; without one it takes no room
-            self.view == View::Doc && self.gx.panel && self.reader.path.is_some(),
-        ));
         // the page pane: the window less the sidebar (the Connections panel takes its own 340)
         let pane_w =
             crate::delu_mobile::pane_width(layout, vw, self.sidebar_open, self.sidebar_w(window));
+        // The margin's shape is one value for the frame, from the measured pane: the Connections
+        // panel takes the margin's place beside the note, so the 620 measure never shrinks for
+        // chrome (B2-12). Computed before the bars and the editor, which both lay out for it.
+        crate::delu_mobile::metrics::set_shape(crate::delu_mobile::metrics::margin_shape(
+            pane_w,
+            // the panel draws only over the note it reads; without one it takes no room
+            self.view == View::Doc && self.gx.panel && self.reader.path.is_some(),
+        ));
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
@@ -4024,7 +4031,7 @@ impl Workspace {
                                         .then(|| self.opening_placeholder(cx))
                                         .flatten(),
                                 )
-                                .children(self.render_margin(window, layout, cx))
+                                .children(self.render_margin(window, cx))
                                 .children(
                                     (!compact).then(|| self.reader_focus_footer(cx)).flatten(),
                                 ),

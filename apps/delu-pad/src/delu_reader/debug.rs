@@ -143,7 +143,7 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
         let env = HANDLE
             .with(|h| h.borrow().clone())
             .map(|(_, cx)| cx.update(|a| crate::delu_mobile::env(a)));
-        let e = env.map(|e| serde_json::json!({"layout": format!("{:?}", e.layout), "class": format!("{:?}", e.size_class()), "input": format!("{:?}", e.input.mode()), "hardwareKeyboard": e.input.hardware_keyboard(), "hints": e.input.shortcut_hints(), "size": [e.size.0, e.size.1], "safe": [e.safe.top, e.safe.right, e.safe.bottom, e.safe.left], "keyboard": e.keyboard}));
+        let e = env.map(|e| serde_json::json!({"layout": format!("{:?}", e.layout), "touch": crate::delu_mobile::touch_targets(), "input": format!("{:?}", e.input.mode()), "hardwareKeyboard": e.input.hardware_keyboard(), "hints": e.input.shortcut_hints(), "size": [e.size.0, e.size.1], "safe": [e.safe.top, e.safe.right, e.safe.bottom, e.safe.left], "keyboard": e.keyboard}));
         serde_json::json!({"env": e}).to_string()
     });
     set("mobile", mobile.as_ref().clone());
