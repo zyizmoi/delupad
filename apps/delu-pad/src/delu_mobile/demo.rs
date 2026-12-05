@@ -226,9 +226,10 @@ impl MobileDemo {
 
 /// Opens the demo window (web: `?demo=mobile`).
 pub(crate) fn open(cx: &mut App) {
-    let _ = cx.open_window(gpui::WindowOptions::default(), |_, cx| {
+    cx.open_window(gpui::WindowOptions::default(), |_, cx| {
         cx.new(|_| MobileDemo::new())
-    });
+    })
+    .detach();
 }
 
 impl Render for MobileDemo {
