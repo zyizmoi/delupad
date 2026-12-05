@@ -1102,18 +1102,7 @@ impl Workspace {
         }
         let app_step = self.nav.take_app_step();
         if let Some(place) = seq.and_then(|s| self.nav.target_seq(s)) {
-            // QA 48 A12: the browser's Back from an inner Settings page stops once on the phone's
-            // list of pages, instead of leaving Settings in one step. The app's own Back, the
-            // close and Esc go through the history and keep their one step (A11, A7).
-            let inner = self.view == crate::app::View::Settings
-                && (crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Compact
-                    || !crate::delu_settings::phone_list_open(cx));
-            if inner && place != Place::Settings && !app_step && !self.nav.take_settings_stop() {
-                self.nav.cancel_step();
-                if let Some(s) = self.nav.seq() {
-                    crate::web::nav::push(s, "#/settings");
-                }
-                self.web_apply_settings_hash("#/settings", cx);
+            if self.web_settings_stop(&place, app_step, cx) {
                 return;
             }
             self.open_place(place, window, cx);
@@ -1124,13 +1113,47 @@ impl Workspace {
         let route = route_from_hash(hash, |id| entries.iter().any(|e| e.id == id));
         match route {
             Route::Open(p) => {
+                // the entry's sequence may be one the app's history no longer holds (a reload
+                // between, a layer closed): the address still names where this lands
+                if self.web_settings_stop(&p, app_step, cx) {
+                    return;
+                }
                 self.web_replace = true;
                 self.open_place(p, window, cx);
                 self.web_apply_settings_hash(hash, cx);
             }
-            Route::Missing => self.web_missing(false, window, cx),
+            Route::Missing => {
+                if self.web_settings_stop(&Place::Default, app_step, cx) {
+                    return;
+                }
+                self.web_missing(false, window, cx);
+            }
             Route::None => {}
         }
+    }
+
+    /// QA 48 A12: the browser's Back from an inner Settings page stops once on the phone's list of
+    /// pages, instead of leaving Settings in one step. The app's own Back, the close and Esc go
+    /// through the history (`app_step`) and keep their one step (A11, A7). True when this step was
+    /// taken by the stop.
+    fn web_settings_stop(
+        &mut self,
+        landing: &Place,
+        app_step: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let inner = self.view == crate::app::View::Settings
+            && (crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Compact
+                || !crate::delu_settings::phone_list_open(cx));
+        if !inner || *landing == Place::Settings || app_step || self.nav.take_settings_stop() {
+            return false;
+        }
+        self.nav.cancel_step();
+        if let Some(s) = self.nav.seq() {
+            crate::web::nav::push(s, "#/settings");
+        }
+        self.web_apply_settings_hash("#/settings", cx);
+        true
     }
 
     /// A page chosen inside Settings keeps the place's one browser entry; its address follows the
