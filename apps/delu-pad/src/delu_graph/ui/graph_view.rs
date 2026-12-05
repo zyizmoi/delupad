@@ -1205,6 +1205,17 @@ impl Workspace {
         self.gx_move_to(cam.zoom_at(f, at, size), cx);
     }
 
+    /// The Fit button: back to the whole graph, as a camera move (G5).
+    pub(crate) fn gx_fit(&mut self, cx: &mut Context<Self>) {
+        match self.gx.canvas.clone() {
+            Some(canvas) => canvas.update(cx, |c, cx| c.fit_camera(cx)),
+            None => {
+                self.gx.cam.set(None);
+                cx.notify();
+            }
+        }
+    }
+
     /// The overlays on the canvas: zoom buttons, the loose notes pill.
     pub(super) fn gx_overlays(
         &self,
@@ -1229,7 +1240,7 @@ impl Workspace {
                 .on_click(cx.listener(move |w, _, _, cx| match f {
                     Some(f) => w.gx_zoom(f, None, cx),
                     None => {
-                        w.gx.cam.set(None);
+                        w.gx_fit(cx);
                         w.gx.selected = None;
                         cx.notify();
                     }

@@ -119,6 +119,14 @@ pub fn ease_move(t: f32) -> f32 {
     bezier(0.65, 0., 0.35, 1., t)
 }
 
+/// The Graph's depth planes at Playful (G5): edges sit behind the note plane and labels in front of it, so a pan or
+/// zoom has a few pixels of depth. At rest every plane is at its true place.
+pub const GRAPH_PLANE_EDGE: f32 = 0.92;
+/// Labels, in front of the note plane (1.0) by this share.
+pub const GRAPH_PLANE_LABEL: f32 = 1.06;
+/// The most a depth plane slides on screen during a move, px (parallax past about 6 px reads as motion sickness).
+pub const GRAPH_PARALLAX: f32 = 4.;
+
 /// `--spring-soft`: damping ratio 0.82, 1 % overshoot. Lands what the user was dragging.
 #[cfg_attr(
     not(any(test, target_family = "wasm")),
