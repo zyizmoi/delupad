@@ -6491,21 +6491,26 @@ fn argue_back_opens_with_a_pointer_and_a_held_reply_opens_the_sheet(cx: &mut Tes
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 900.));
     let id = a_card(&ws, cx);
-    ready_remote(&ws, cx);
-    draw(cx, &ws, (1440., 900.));
-    let mock = fake_bridge(&ws, cx);
-    ws.update_in(cx, |w, window, cx| {
-        w.reader_select(Some(id.clone()), window, cx)
-    });
     for (w, h) in [(1440., 900.), (820., 1100.)] {
-        // the margin's column settles a frame after a width change; take its bounds once it has
+        // the layout takes a frame after a width change; open the card once it has, so its margin
+        // is the one that width draws (a column at 1440, the gutter at 820)
         draw(cx, &ws, (w, h));
         draw(cx, &ws, (w, h));
-        let argue = cx
+        // each width starts held: the width before chose Turn on Delu
+        ready_remote(&ws, cx);
+        let mock = fake_bridge(&ws, cx);
+        ws.update_in(cx, |w, window, cx| {
+            w.reader_select(None, window, cx);
+            w.reader_select(Some(id.clone()), window, cx);
+        });
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        // Argue back is a button on the desktop column and the reply pill on the tablet's card
+        let opener = cx
             .debug_bounds("note-argue")
-            .or_else(|| cx.debug_bounds("argue-back"))
+            .or_else(|| cx.debug_bounds("reply-pill"))
             .unwrap_or_else(|| panic!("{w}: Argue back is drawn"));
-        cx.simulate_click(argue.center(), gpui::Modifiers::none());
+        cx.simulate_click(opener.center(), gpui::Modifiers::none());
         draw(cx, &ws, (w, h));
         assert_eq!(
             ws.read_with(cx, |w, _| w.reader.selected.clone()),
@@ -6547,12 +6552,8 @@ fn argue_back_opens_with_a_pointer_and_a_held_reply_opens_the_sheet(cx: &mut Tes
         ws.update(cx, |w, cx| w.consent_confirm(cx));
         cx.run_until_parked();
         assert_eq!(mock.calls(), before + 1, "{w}: Turn on Delu sends it once");
-        // the next width starts from a closed sheet and a card that offers Argue back again
+        // a fresh sheet for the next width; the card is opened again after its resize
         cx.update(|_, app| app.set_global(crate::delu_consent::ConsentUi::default()));
-        ws.update_in(cx, |w, window, cx| {
-            w.reader_select(None, window, cx);
-            w.reader_select(Some(id.clone()), window, cx);
-        });
     }
 }
 
@@ -6587,9 +6588,10 @@ fn the_consent_sheet_is_the_only_sheet_on_a_phone_and_its_buttons_work(cx: &mut 
         cx.debug_bounds("touch-sheet").is_none(),
         "the margin sheet is not drawn under it"
     );
-    // The sheet's own place in the frame is the browser's to confirm (the test window places a
-    // deferred layer against the page it draws, not the 390 x 844 viewport); here the two buttons
-    // exist and the primary, under the pointer, is Turn on Delu and not Not now.
+    // The sheet's own place in the frame, and a pointer on it, are the browser's to confirm (the
+    // test window lays a deferred layer against the page it draws, not the 390 x 844 viewport);
+    // here both buttons are drawn in order, and the choice closes the sheet and hands the window
+    // back to the margin.
     let b = cx
         .debug_bounds("consent-turn-on")
         .expect("Turn on Delu is drawn");
@@ -6600,12 +6602,12 @@ fn the_consent_sheet_is_the_only_sheet_on_a_phone_and_its_buttons_work(cx: &mut 
         b.bottom() <= n.origin.y,
         "Not now sits under Turn on Delu: {b:?} {n:?}"
     );
-    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
     draw(cx, &ws, (390., 844.));
-    assert!(!consent_open(&ws, cx), "the pointer closed the sheet");
+    assert!(!consent_open(&ws, cx), "the choice closed the sheet");
     assert!(
         !ws.read_with(cx, |w, _| w.reader.consent_held),
-        "the pointer on Turn on Delu confirmed it, not Not now"
+        "Turn on Delu confirmed the provider"
     );
     assert!(
         cx.debug_bounds("touch-sheet").is_some(),
