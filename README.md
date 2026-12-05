@@ -68,7 +68,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 |---|---|---|
 | `just mac` | Debug run of the mac app on a scratch library: `LIB` (default `target/dev-library`), seeded from the demo library with its filler counts. Never your own notes | `scripts/mac-dev.sh` |
 | `just dev` | The same, with watch: rebuilds and relaunches when `apps/delu-pad/src`, `apps/delu-pad/assets`, `vendor`, `crates/` or a Cargo file changes. Output in `target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
-| `just dev-demo` | Debug run of the mac app on the show-off library (`platforms/web/delu-demo`: 59 linked notes with margin notes, tensions, proposals and pins), copied into `target/demo-home`. `RESET=1` copies it again, `WATCH=1` rebuilds on change | `scripts/mac-demo.sh` |
+| `just dev-demo` | Debug run of the mac app on the show-off library (`platforms/web/delu-demo`: 152 linked notes with margin notes, tensions, proposals and pins), copied into `target/demo-home`. `RESET=1` copies it again, `WATCH=1` rebuilds on change | `scripts/mac-demo.sh` |
 | `just app` | Release build bundled as `target/delu-mac/Delu Pad.app` (ad-hoc signed), then opened. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
 | `just web` | Web dev build on `http://127.0.0.1:8791` (`PORT` changes it), rebuilt on changes. The open page reloads when a build lands | `scripts/web-dev.sh` with `WATCH=1` |
 | `just web-demo` | The show-off library as the default library of the quick web build, on `http://127.0.0.1:8792` (`PORT` changes it). Shares `target/web-dev` with `just web` and skips its own build while that one watches; `SKIP_BUILD=1` only serves. The browser keeps its copy of the library: `/reset` starts it again | `scripts/web-demo.sh` |
