@@ -5027,6 +5027,9 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
         crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
     });
     assert!(!reopened && !consent_open(&ws, cx));
+    // A send the person asks for again does reopen it.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&ws, cx));
 }
 
 /// An automatic read opens the sheet once; after Not now it never reopens by itself.
