@@ -1558,9 +1558,22 @@ impl Editor {
     // ---- links, languages, colors
 
     /// The toolbar's 转为公式 (#192): the selected text becomes an inline
-    /// equation and its editor opens; other selections get a hint.
+    /// equation and its editor opens. A selection with no formula in it stays
+    /// the writer's prose (QA 56 P2); other selections get a hint.
     pub(super) fn selection_to_equation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.core.clear_block_sel();
+        if let Some(src) = self.core.selection_equation_source()
+            && !core::looks_like_math(&src)
+        {
+            return self.toast_kind(
+                crate::editor_ui::ToastKind::Info,
+                crate::settings::tr(
+                    "选中文字没有公式符号，没有转换；先加入 =、^ 或 \\ 等符号",
+                    "The selection has no formula symbols, so it was not converted; add =, ^ or \\ first",
+                ),
+                cx,
+            );
+        }
         let Some(p) = self.core.selection_to_equation() else {
             return self.toast_kind(
                 crate::editor_ui::ToastKind::Info,

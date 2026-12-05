@@ -1368,9 +1368,15 @@ impl Core {
     }
 
     /// Turn the selected text into an inline equation with it as the source
-    /// (one undo step); returns the equation's position.
+    /// (one undo step); returns the equation's position. Only a selection that
+    /// reads as a formula converts: a sentence stays the writer's prose, so a
+    /// stray click on the toolbar's 转为公式 cannot turn it into math whose
+    /// spaces and hyphens then read as a formula (QA 56 P2).
     pub fn selection_to_equation(&mut self) -> Option<Pos> {
         let src = self.selection_equation_source()?;
+        if !looks_like_math(&src) {
+            return None;
+        }
         let (s, e) = self.ordered();
         let mut marks = self
             .text_of(s.block)?
@@ -4317,6 +4323,39 @@ fn md_boundary(c: Option<char>) -> bool {
     c.is_none_or(|c| c.is_whitespace() || "，。；：！？、）】》”’".contains(c))
 }
 
+/// Whether `src` reads as a formula rather than a sentence: a command (`\alpha`), a script or
+/// group (`x^2`, `H_2O`, `{a}`), a relation or operator (`=`, `<`, `>`, `|`, `&`, `+`, `*`,
+/// `/`, `%`), or a dash between digits. Prose is not one, whatever its punctuation: turning
+/// "Second line, with a link-free sentence." into `$…$` loses its spaces and its hyphen in the
+/// math renderer (QA 56 P2).
+#[must_use]
+pub fn looks_like_math(src: &str) -> bool {
+    let dash_between_numbers = || {
+        let chars: Vec<char> = src.chars().collect();
+        chars.iter().enumerate().any(|(i, c)| {
+            *c == '-'
+                && chars[..i]
+                    .iter()
+                    .rev()
+                    .find(|c| !c.is_whitespace())
+                    .is_some_and(char::is_ascii_digit)
+                && chars[i + 1..]
+                    .iter()
+                    .find(|c| !c.is_whitespace())
+                    .is_some_and(char::is_ascii_digit)
+        })
+    };
+    src.chars().any(|c| {
+        matches!(
+            c,
+            '\\' | '^' | '_' | '{' | '}' | '=' | '<' | '>' | '|' | '&' | '+' | '*' | '/' | '%'
+        )
+    }) || src
+        .chars()
+        .any(|c| matches!(c, '×' | '÷' | '≤' | '≥' | '≠' | '≈' | '∑' | '√'))
+        || dash_between_numbers()
+}
+
 /// The equation source of `delim` at `open`, the text up to `close` and
 /// `delim` again, when that reads as one: not empty, not an amount
 /// (`$5 and $`), on boundaries, not in code or around an inline object.
@@ -6203,6 +6242,30 @@ mod tests {
         assert_eq!(xml(&c), after);
         c.undo();
         assert_eq!(xml(&c), before);
+    }
+
+    /// QA 56 P2: the toolbar's 转为公式 must not turn a line of prose into math. The line keeps
+    /// its marks and its words; a formula still converts.
+    #[test]
+    fn prose_is_not_turned_into_an_equation() {
+        assert!(looks_like_math("x^2"));
+        assert!(looks_like_math("E = mc^2"));
+        assert!(looks_like_math("\\alpha"));
+        assert!(looks_like_math("100 - 30"));
+        assert!(!looks_like_math("Second line, with a link-free sentence."));
+        assert!(!looks_like_math("a lone number 2"));
+        let mut c = doc("<title>T</title><p>Second line, with a link-free sentence.</p>");
+        let b = id(&c, 1);
+        let len = c.text_of(b).unwrap().len();
+        c.sel = Selection {
+            anchor: Pos::new(b, 0),
+            head: Pos::new(b, len),
+        };
+        c.toggle_mark(|m| m.italic, |m, v| m.italic = v);
+        c.toggle_mark(|m| m.underline, |m, v| m.underline = v);
+        let styled = xml(&c);
+        assert!(c.selection_to_equation().is_none());
+        assert_eq!(xml(&c), styled, "the prose and its marks are untouched");
     }
 
     #[test]

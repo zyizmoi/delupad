@@ -1,5 +1,6 @@
 use crate::{
     app::{View, Workspace},
+    model::{BlockKind, Document},
     store::{Entry, FileDelta, FileState},
 };
 use gpui::*;
@@ -422,6 +423,36 @@ impl Workspace {
         self.run_file_history(window, cx);
     }
 
+    /// The title of a note this step's undo would take to the 回收站 although the writer has
+    /// added something since its creation (see [`note_has_writing`]); `None` when the undo is safe.
+    /// Only a creation is guarded: undoing a Restore or an Import takes back something that had
+    /// text before and comes back with Redo, and the 回收站 is its intended home meanwhile.
+    fn undo_would_trash_writing(&self, record: &Record, cx: &App) -> Option<String> {
+        if !creates_a_note(record.label) {
+            return None;
+        }
+        record.changes.iter().find_map(|c| {
+            let (None, Some(after)) = (&c.before, &c.after) else {
+                return None;
+            };
+            if after.folder {
+                return None;
+            }
+            // The open editor's buffer may be ahead of the file (a save still pending).
+            if self.current.as_deref() == Some(c.id.as_str())
+                && let Some(ed) = &self.editor
+                && note_has_writing(&ed.read(cx).core.doc, &after.title)
+            {
+                return Some(after.title.clone());
+            }
+            match self.store.load(&c.id) {
+                Ok(doc) if !note_has_writing(&doc, &after.title) => None,
+                // A page that will not read is kept too: nothing proves it is the empty one made.
+                Ok(_) | Err(_) => Some(after.title.clone()),
+            }
+        })
+    }
+
     /// 撤销 on a toast: takes back the folders' step `token` made, if it is still the
     /// latest (the toast is short-lived; anything newer is undone with ⌘Z in order).
     pub(crate) fn undo_file_change(
@@ -480,6 +511,22 @@ impl Workspace {
             self.file_history.requests.clear();
             return;
         };
+        // The folders' undo is app-level (a note's creation, a move, a delete), but it may never
+        // take a note the writer has written in to the 回收站 (QA 56 P3-1): a stray ⌘Z outside the
+        // editor must not lose text. The step stays, so the toast can still offer it later.
+        if !redo && let Some(title) = self.undo_would_trash_writing(&record, cx) {
+            self.file_history.requests.clear();
+            self.show_toast(
+                &crate::localized_format!(
+                    "「{}」已经写了字，没有撤销它的创建；要删除请用 ⋯ 菜单。",
+                    "“{}” has writing in it, so its creation was not undone; delete it from its ⋯ menu.",
+                    crate::settings::display_title(&title)
+                ),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         if record.changes.is_empty() && record.across.is_empty() && record.tops.is_empty() {
             let done = self.apply_places(&record.places, redo, cx);
             if redo {
@@ -772,10 +819,60 @@ fn files_take_undo(field: bool, doc_keys: bool) -> bool {
     !field && !doc_keys
 }
 
+/// Whether `label` is a note's creation step (the folders' 新建 Markdown / 新建文档), the only
+/// app-level undo that can delete words the writer typed.
+fn creates_a_note(label: &str) -> bool {
+    // Both spellings: the label was fixed in the language of the step, which may have changed
+    // before ⌘Z (the tr table's other language still names it).
+    matches!(
+        label,
+        "新建 Markdown" | "New Markdown" | "新建文档" | "New document"
+    )
+}
+
+/// Whether `doc` holds more than the page its creation made: body text, a child or a block that
+/// is not an empty paragraph, a table's cells, a picture, an icon or cover, or a title other than
+/// the one it was created with. A fresh page is one empty paragraph and the generated title.
+fn note_has_writing(doc: &Document, created_title: &str) -> bool {
+    doc.icon.is_some()
+        || doc.cover.is_some()
+        || doc.title.text.trim() != created_title.trim()
+        || !matches!(
+            doc.blocks.as_slice(),
+            [b] if matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()
+        )
+}
+
 #[cfg(test)]
 mod tests {
     // (`test` here is GPUI's, through the glob)
     use super::*;
+
+    /// QA 56 P3-1: ⌘Z outside the editor undoes a note's creation, but never a note the writer
+    /// has written in: its text would be lost to the 回收站 behind a single key.
+    #[core::prelude::v1::test]
+    fn an_undo_keeps_a_note_that_has_writing() {
+        let fresh = Document {
+            title: crate::model::RichText::plain("Untitled"),
+            ..Default::default()
+        };
+        assert!(!note_has_writing(&fresh, "Untitled"));
+        let mut typed = fresh.clone();
+        typed.blocks[0].text = crate::model::RichText::plain("Second line");
+        assert!(note_has_writing(&typed, "Untitled"));
+        let mut named = fresh.clone();
+        named.title = crate::model::RichText::plain("My title");
+        assert!(note_has_writing(&named, "Untitled"));
+        let mut pictured = fresh.clone();
+        pictured.blocks[0].kind = BlockKind::Divider;
+        assert!(note_has_writing(&pictured, "Untitled"));
+        // only a creation is guarded: a Restore's undo may take its note back to the 回收站
+        assert!(creates_a_note(crate::settings::tr(
+            "新建 Markdown",
+            "New Markdown"
+        )));
+        assert!(!creates_a_note(crate::settings::tr("恢复", "Restore")));
+    }
 
     /// The report (2026-11-27): 创建副本 on a folder's page, the copy opened and edited,
     /// ⌘Z undid the 创建副本. Whatever the folders did last, the document's keys keep its ⌘Z, its own
