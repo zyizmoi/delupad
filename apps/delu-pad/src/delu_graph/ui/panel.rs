@@ -1138,28 +1138,12 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// Whether the Connections panel is drawn as the phone's sheet this frame: on a compact layout,
-    /// or where the 340 px column would take room from the text measure (B2-12).
-    fn gx_panel_is_sheet(&self, window: &Window) -> bool {
-        let layout = crate::delu_mobile::metrics::current();
-        let vw = f32::from(window.viewport_size().width);
-        let pane_w =
-            crate::delu_mobile::pane_width(layout, vw, self.sidebar_open, self.sidebar_w(window));
-        layout == crate::delu_mobile::Layout::Compact || pane_w - PANEL_W < PANEL_MIN_PANE
-    }
-
-    /// Esc closes the Connections sheet before the note behind it: the sheet is the top layer, so a
-    /// block selection is cleared only on the next Esc (QA 52 F4). True when it closed one.
-    pub(crate) fn close_connections_sheet(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.view == crate::app::View::Doc
-            && self.gx.panel
-            && self.reader.path.is_some()
-            && self.gx_panel_is_sheet(window)
-        {
+    /// Esc closes the Connections panel before the note behind it — the phone's sheet and the
+    /// margin's place at 1440 alike (the spec's "close (Esc)", QA 54 F): the panel is the top
+    /// layer, so a block selection is cleared only on the next Esc (QA 52 F4). True when it
+    /// closed one.
+    pub(crate) fn close_connections(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.view == crate::app::View::Doc && self.gx.panel && self.reader.path.is_some() {
             self.gx.panel = false;
             cx.notify();
             return true;

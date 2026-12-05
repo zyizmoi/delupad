@@ -48,6 +48,43 @@ pub fn load(cx: &App) {
 mod tests {
     use super::*;
 
+    /// QA 54 G: the document's bold is a face of its own, not the regular drawn again. The web's
+    /// text system is fontdb (gpui_wgpu): it must pick a different face for the bold weight, and
+    /// for the prose weights the design asks for (the dark look's 370 too).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn every_bundled_weight_is_a_face_of_its_family() {
+        use gpui::{FontWeight, PlatformTextSystem as _};
+        let ts = gpui_wgpu::CosmicTextSystem::new_without_system_fonts("sans-serif");
+        ts.add_fonts(embedded().map(Cow::Borrowed).collect())
+            .unwrap();
+        let id = |family: &str, weight: f32| {
+            let mut font = gpui::font(family.to_string());
+            font.weight = FontWeight(weight);
+            ts.font_id(&font).unwrap()
+        };
+        for (family, regular, bold) in [
+            ("Newsreader", 400., 600.),
+            ("Bricolage Grotesque", 400., 700.),
+        ] {
+            assert_ne!(
+                id(family, regular),
+                id(family, bold),
+                "{family}: the bold weight is a face of its own"
+            );
+        }
+        assert_ne!(
+            id("Newsreader", 370.),
+            id("Newsreader", 400.),
+            "the dark look's prose weight is a face of its own"
+        );
+        assert_ne!(
+            id("Newsreader", 400.),
+            id("Newsreader", 600.),
+            "the semibold face is chosen for 600"
+        );
+    }
+
     #[test]
     fn every_font_is_embedded_and_a_truetype_file() {
         assert_eq!(embedded().count(), FILES.len());
