@@ -281,7 +281,8 @@ bytes. The following re-derivations are deleted in the migration (§5):
     read in `delu-doc`), a non-UTF-8 file is **left untouched** and reported, never
     decoded, never partially merged, never written. For git three-way merge the
     existing conflict-copy path (`:144-146`, `:169-176`) is the refusal. Where the app
-    surfaces the refusal to the user is an owner question (§8.1).
+    surfaces the refusal is decided in §8.1 and designed in
+    [docs/design/non-utf8-warning.md](../design/non-utf8-warning.md).
   - Decode-and-re-encode is **out of scope** (§7).
 
 ---
@@ -806,7 +807,9 @@ implementation; the notes below keep the reasoning of each.
    "Not UTF-8 — left untouched" on that file's row, or once as a toast when sync or
    open meets it. Never silent: silence looks like data loss, and a file the user can
    see but the app will not touch must say why. The refusal path stays as §2 describes
-   (git keeps the conflict copy; no decode, no partial merge, no write).
+   (git keeps the conflict copy; no decode, no partial merge, no write). The surfaces
+   (row, toast, open dialog, sync report) are designed in
+   [docs/design/non-utf8-warning.md](../design/non-utf8-warning.md).
 2. **Generator: Decided — hand-rolled.** §6.1 keeps the ~40-line deterministic `mod gen`
    duplicated in the test files. `proptest` would be a new dev-dependency for four crates
    (Article 6 review plus a binary/wasm delta note) for no coverage this generator does
