@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stages the show-off library (platforms/web/delu-demo, about 60 plain Markdown notes) with what Delu
+"""Stages the show-off library (platforms/web/delu-demo, about 150 plain Markdown notes) with what Delu
 would have left behind after a few weeks of use, so it looks alive before any AI call:
 
 - margin notes and contradictions as annotation sidecars (.delu/annotations/<note id>.jsonl)
