@@ -6,13 +6,13 @@ file cases QA keeps asking for.
 
 It lives in [`platforms/web/delu-demo/`](../../platforms/web/delu-demo). `platforms/web/demo_library.py` reads that
 folder, checks every wikilink, heading and margin-note quote, and stages it with the annotation and graph sidecars.
-`platforms/web/build.sh` then packs the staged folder as `libraries/delu-demo.qmdb` for the quick web builds;
-`scripts/web-demo.sh` serves it on 8792 and `scripts/mac-demo.sh` copies it into `target/demo-home` for the native
-demo. Open it as `?lib=delu-demo`, or run `just web-demo` / `just dev-demo`. It is also the first-launch library of
-the desktop and Android builds (`apps/delu-pad/demo/demo.qmdb`, packed by `platforms/web/demo_bundle.py`; see
-Wiring below).
+`platforms/web/build.sh` then packs the staged folder as `libraries/delu-demo.qmdb` for every web build, and it is
+the page's default library (no `?lib=` in the address); `scripts/web-demo.sh` serves it on 8792 and the Mac dev recipes
+(`just dev`, `just mac`, `just dev-demo`) copy it into `target/demo-home` for the native app. `?lib=delu-demo` opens it
+explicitly, and `just web-demo` / `just dev-demo` work as before. It is also the first-launch library of the desktop and
+Android builds (`apps/delu-pad/demo/demo.qmdb`, packed by `platforms/web/demo_bundle.py`; see Wiring below).
 
-Last update: 5 December 2026.
+Last update: 6 December 2026.
 
 ## Inventory
 
@@ -195,10 +195,10 @@ python3 platforms/web/demo_bundle.py --verify apps/delu-pad/demo/demo.qmdb
 (`.web/times` by path only: its ages are relative to the day it was packed). CI runs it as the `demo-seed` step in
 `cicd/ci.yaml`, so a stale bundle fails there, not in a shipped build.
 
-The **web** first launch still ships `platforms/web/delu-library` padded to 412 files by
+The **web** default (no `?lib=`) is this Demo library too: `platforms/web/build.sh` packs it as
+`libraries/delu-demo.qmdb`. The mockup's 412-file library is built from `platforms/web/delu-library` padded by
 `platforms/web/demo_filler.py` as `libraries/delu.qmdb`, because those counts are the design mockup's
-(`design/mockup.html`). Replacing it is a separate change: if it happens, `demo_filler.py` must go, or its 260
-filler notes would sit on top of this library.
+(`design/mockup.html`); it stays reachable only as `?lib=delu`.
 
 `platforms/web/demo_filler.py` and `platforms/web/graph_variant.py` still create a `Journal` for the separate
 `delu-library` and `delu-graph` bundles: those bundles match the mockup. They are not used on this seed.
@@ -231,9 +231,9 @@ whole bin suite. They can also be run on demand with
 
 ## Open questions for the owner
 
-1. **Web first launch and `demo_filler`.** The desktop and Android builds now start from this seed; the web build
-   still starts from `delu-library` + `demo_filler.py` for the mockup's 412-file counts. Say if the web first launch
-   should take this seed too; then the filler goes and the mockup parity libraries carry those counts alone.
+1. **Mockup parity library.** The web default (no `?lib=`) is now this seed; `delu-library` + `demo_filler.py`
+   remains only as `?lib=delu` for the mockup's 412-file counts. Say if that parity bundle should stay in release
+   builds or move to quick builds only.
 2. **Reading-note titles.** Nine reading notes carry `author:`/`title:`; the seven older ones keep their
    author–title file names and no `title:` key. Say if the old seven should be made consistent; that changes their
    Graph labels but not their files' display titles.
