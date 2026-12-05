@@ -311,46 +311,34 @@ impl Workspace {
     /// The tree's rows as shown (folded folders' insides left out), each with its depth, for the
     /// keys (`tree_keys`).
     pub(crate) fn tree_rows(&self) -> Vec<(String, usize)> {
-        self.drag_rows()
+        self.sidebar_model
+            .rows
             .iter()
-            .map(|r| (r.entry.id.clone(), r.depth))
+            .map(|r| (r.id.clone(), r.depth))
             .collect()
     }
     /// Whether row `id` opens (a folder, a page with child pages).
     pub(crate) fn tree_opens(&self, id: &str) -> bool {
-        self.folder_drag.has_children(id)
-            || self
-                .entries
-                .iter()
-                .any(|e| e.id == id && e.meta.folder.is_some())
+        self.sidebar_model
+            .rows
+            .iter()
+            .any(|r| r.id == id && r.folder)
+            || self.entries.iter().any(|e| {
+                e.meta.parent.as_deref() == Some(id) || (e.id == id && e.meta.folder.is_some())
+            })
     }
-    /// Row `i`'s box in the window as last laid out, the list scrolled as it is now.
+    /// Where row `i`'s "..." button sat when it was last drawn: the keyboard's menu hangs from it. The
+    /// button is laid out at every row, hidden or not.
     pub(crate) fn tree_row_box(&self, i: usize) -> Option<Bounds<Pixels>> {
-        let rows = self.drag_rows();
-        let g = group_gaps(&rows);
-        let b = self.folder_drag.bounds.get()?;
-        let top = b.top()
-            + (self.list_scroll.offset().y - self.folder_drag.measured_offset.get())
-            + px(i as f32 * PITCH + g.get(i + 1).copied().unwrap_or(0.));
-        Some(Bounds::new(
-            point(b.left(), top),
-            size(b.size.width, px(crate::sidebar::ROW_H)),
-        ))
+        let id = &self.sidebar_model.rows.get(i)?.id;
+        self.more_bounds.borrow().get(&format!("doc-{id}")).copied()
     }
-    /// Scrolls the list so row `i` shows whole.
+    /// Scrolls the list so row `i` shows (Zed's project panel does the same with
+    /// `scroll_to_item`, vendor/zed/crates/project_panel/src/project_panel.rs).
     pub(crate) fn tree_reveal(&mut self, i: usize) {
-        let (Some(r), sb) = (self.tree_row_box(i), self.list_scroll.bounds()) else {
-            return;
-        };
-        let mut o = self.list_scroll.offset();
-        if r.top() < sb.top() {
-            o.y += sb.top() - r.top();
-        } else if r.bottom() > sb.bottom() {
-            o.y -= r.bottom() - sb.bottom();
-        } else {
-            return;
-        }
-        self.list_scroll.set_offset(o);
+        self.sidebar_model
+            .scroll
+            .scroll_to_item(i, gpui::ScrollStrategy::Nearest);
     }
 
     fn drag_rows(&self) -> Rc<Vec<Row>> {
