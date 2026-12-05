@@ -843,6 +843,10 @@ pub struct Workspace {
     pub(crate) unsaved: bool,
     /// Counts the edits (and mirrored edits) that left `unsaved` set: a save that landed clears it only if none came since its text was taken.
     pub(crate) edits: u64,
+    /// A3 "The save pulse": when the pear breath along the status hairline
+    /// started, and the last one, so a burst of writes pulses once per 2 s.
+    pub(crate) save_pulse: Option<Instant>,
+    pub(crate) last_save_pulse: Option<Instant>,
     /// The save on its way off this thread (`autosave.rs`).
     pub(crate) autosave: Option<crate::autosave::SaveJob>,
     /// Held back by a failed save: runs after 重试 succeeds or 放弃修改.
@@ -1458,6 +1462,8 @@ impl Workspace {
             dirty_since: None,
             unsaved: false,
             edits: 0,
+            save_pulse: None,
+            last_save_pulse: None,
             autosave: None,
             after_save: None,
             editor_sub: None,
@@ -3286,6 +3292,20 @@ impl Workspace {
         if clean {
             self.status = SaveStatus::Saved;
             self.unsaved = false;
+        }
+        // A3: one pear breath along the status hairline when a write reaches
+        // disk. Gentle and Off carry the word "saved" alone; a burst of saves
+        // pulses at most once per 2 s.
+        if crate::design::motion::playful() {
+            let now = crate::design::motion::now();
+            if self
+                .last_save_pulse
+                .is_none_or(|t| now.duration_since(t) >= crate::design::motion::SAVE_PULSE_GAP)
+            {
+                self.last_save_pulse = Some(now);
+                self.save_pulse = Some(now);
+                cx.notify();
+            }
         }
         self.sort();
     }

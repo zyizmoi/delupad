@@ -369,6 +369,10 @@ impl Workspace {
             self.gx.focus_auto = self.gx.selected.is_some();
         }
         self.gx.cam.set(None);
+        // a camera move left over from the last visit must not fly the new one somewhere
+        if let Some(canvas) = self.gx.canvas.clone() {
+            canvas.update(cx, |c, _| c.cancel_drag());
+        }
         self.gx.touched.set(false);
         self.gx.shown.set(None);
         self.gx.restored = None;

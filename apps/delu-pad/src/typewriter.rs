@@ -5,8 +5,8 @@
 //! (`Editor::apply_reveal`); this holds the switch.
 //!
 //! 段落聚焦 is its own switch beside it (⌘⇧F, Ctrl+Shift+F), off by default: the paragraph being
-//! written (every one a selection spans) stays clear and the others fade
-//! (`Editor::item_opacity`), as iA Writer's and Typora's focus do.
+//! written (every one a selection spans) stays at full ink and the others recede into paper
+//! (`Editor::item_fog`, the W3 paragraph fog), as iA Writer's and Typora's focus do.
 use crate::app::Workspace;
 use gpui::*;
 

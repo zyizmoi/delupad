@@ -458,6 +458,7 @@ impl Editor {
     /// A `#heading` link: the outline's jump, with the caret at the heading.
     pub(super) fn go_to_heading(&mut self, id: BlockId, cx: &mut Context<Self>) {
         self.jump_to_heading(id, cx);
+        self.fx.arm_jump();
         self.core.sel = super::core::Selection::caret(super::core::Pos::new(id, 0));
     }
 

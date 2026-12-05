@@ -3201,6 +3201,13 @@ impl Workspace {
                     }).into_any_element(),
                     row(tr("文档大纲", "Outline"), desc(tr("在正文左侧显示标题目录。", "Shows the headings beside the text.")),
                         switch("pref-outline", !prefs().hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
+                    // W3 段落雾: the paragraph being written stays at full ink, the rest
+                    // recedes into paper. The "…" menu's switch and ⌘⇧F set the same pref.
+                    row(tr("段落雾", "Paragraph fog"), desc(tr("正在写的段落保持全墨，其余文字退到纸色后面。", "The paragraph you are in stays at full ink; the rest recedes into the paper.")),
+                        switch("pref-fog", crate::settings::paragraph_focus()).on_click(cx.listener(|w, _, _, cx| {
+                            let on = !crate::settings::paragraph_focus();
+                            w.set_paragraph_focus(on, false, cx);
+                        }))).into_any_element(),
                     row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
                     sample.into_any_element(),
                 ].into_iter().chain(THEME_CSS.then(|| {
