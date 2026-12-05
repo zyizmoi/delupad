@@ -186,6 +186,26 @@ impl GraphCanvas {
         self._follow = Some(cx.observe(ws, |_, _, cx| cx.notify()));
     }
 
+    /// Tests and the web QA probe: the labels of the frame this canvas last painted — what is
+    /// drawn, not what was asked for. Empty before the first paint.
+    #[cfg(any(test, all(target_family = "wasm", feature = "debug-api")))]
+    pub(crate) fn painted_labels(&self) -> Vec<String> {
+        self.last
+            .as_ref()
+            .map(|(_, f)| f.labels.iter().map(|l| l.text.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The web QA probe: the node indexes the last painted frame drew (folded areas are
+    /// `u32::MAX - area`).
+    #[cfg(all(target_family = "wasm", feature = "debug-api"))]
+    pub(crate) fn painted_nodes(&self) -> Vec<u32> {
+        self.last
+            .as_ref()
+            .map(|(_, f)| f.nodes.iter().map(|n| n.ix).collect())
+            .unwrap_or_default()
+    }
+
     #[cfg(test)]
     pub(crate) fn path_cache(&self) -> &PathCache {
         &self.paths

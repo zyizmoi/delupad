@@ -19,6 +19,7 @@ pub(crate) mod scope;
 pub(crate) use graph_view::fmt_n;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{AppContext as _, Context, ScrollHandle, Window};
@@ -228,6 +229,8 @@ pub(crate) struct GraphUi {
     pub(crate) fit_next: bool,
     /// The model changed; the scene is rebuilt as soon as the engine answers (the last one stays on screen meanwhile).
     pub(crate) dirty: bool,
+    /// Each note's local edit day, built once per change of the library (not per scene rebuild).
+    pub(crate) days: RefCell<Option<(u64, std::rc::Rc<HashMap<delu_graph::NoteKey, u32>>)>>,
     /// The user panned or zoomed: a new layout no longer refits the view.
     pub(crate) touched: Rc<Cell<bool>>,
     /// The camera of the last drawn frame, relative to its layout (see `Cells::shown`).
@@ -236,6 +239,8 @@ pub(crate) struct GraphUi {
     pub(crate) picked: bool,
     /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
     pub(crate) filters: bool,
+    /// The sheet's Scope section: None (the lists folded in), Some(false) folders, Some(true) tags.
+    pub(crate) sheet_scope: Option<bool>,
     /// The page's cached views (top bar, chips, overlay, side panel, strip).
     pub(crate) page: page::PageViews,
     /// The camera Back restored, as kept in the history, and what it came to: while the camera is
@@ -264,6 +269,7 @@ impl Default for GraphUi {
             card: 0,
             only_this: false,
             scope: scope::ScopeUi::default(),
+            days: RefCell::default(),
             sort: (1, false),
             peek: None,
             peek_hold: false,
@@ -290,6 +296,7 @@ impl Default for GraphUi {
             shown: Rc::default(),
             picked: false,
             filters: false,
+            sheet_scope: None,
             page: page::PageViews::default(),
             restored: None,
         }
@@ -457,8 +464,26 @@ impl Workspace {
                 return self.gx.scene.clone();
             }
             let areas = g.areas();
+            let days = {
+                let generation = self.entries.generation();
+                let cached = self
+                    .gx
+                    .days
+                    .borrow()
+                    .as_ref()
+                    .filter(|(g, _)| *g == generation)
+                    .map(|(_, d)| d.clone());
+                match cached {
+                    Some(d) => d,
+                    None => {
+                        let d = Rc::new(self.gx_note_days());
+                        *self.gx.days.borrow_mut() = Some((generation, d.clone()));
+                        d
+                    }
+                }
+            };
             // a layout that moved the notes settles them from where they were (design/motion.md, "Graph")
-            let s = Scene::build(data, g.positions(), &areas, |k| g.area_of(k))
+            let s = Scene::build(data, g.positions(), &areas, |k| g.area_of(k), &days)
                 .settle_from(self.gx.scene.as_deref());
             // a camera Back restored follows a layout that came out at another scale or place
             if let Some((rel, cam)) = self.gx.restored
@@ -472,6 +497,25 @@ impl Workspace {
             self.gx.dirty = false;
         }
         self.gx.scene.clone()
+    }
+
+    /// The local edit day of each note in the library, keyed as the graph keys notes.
+    fn gx_note_days(&self) -> HashMap<delu_graph::NoteKey, u32> {
+        let root = crate::store::Store::active_dir();
+        let off = crate::time::local_offset();
+        self.entries
+            .iter()
+            .filter(|e| e.meta.folder.is_none())
+            .filter_map(|e| {
+                let p = self.store.file_path(&e.id)?;
+                let rel = p.strip_prefix(&root).ok()?;
+                let key =
+                    delu_graph::NoteKey::new(rel.to_string_lossy().replace('\\', "/")).ok()?;
+                let day = ((e.meta.modified as i64 + off).div_euclid(86_400))
+                    .clamp(0, i64::from(u32::MAX)) as u32;
+                Some((key, day))
+            })
+            .collect()
     }
 
     /// The model changed: the scene is rebuilt on the next draw.
