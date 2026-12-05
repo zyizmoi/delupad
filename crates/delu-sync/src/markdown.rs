@@ -2,6 +2,7 @@
 
 use crate::diff3::{Chunk, merge_words, merge3};
 use crate::frontmatter::{self, Fm, KeyConflict};
+use delu_md::{Eol, NoteLayout, locate};
 use std::fmt::Write as _;
 use std::ops::Range;
 
@@ -65,8 +66,8 @@ impl MergeOutcome {
 ///   other, different insertions at the same spot) become a conflict: both versions are kept in
 ///   a `> [!conflict]` callout (see the crate docs) and listed in [`MergeOutcome::conflicts`].
 /// * Frontmatter is merged key by key; list values such as `tags` are merged as sets.
-/// * If the three texts do not share one line-ending style, the merge runs on LF text and the
-///   result uses the line endings of `ours`.
+/// * Every line keeps its own bytes: the opening fence, the key lines, the closing fence and
+///   every body line are copied verbatim, never normalised to one line ending.
 ///
 /// ```
 /// use delu_sync::merge_markdown;
@@ -86,24 +87,13 @@ pub fn merge_markdown(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
     if ours == base {
         return MergeOutcome::clean(theirs);
     }
-    let crlf = |s: &str| s.contains("\r\n");
-    if crlf(base) == crlf(ours) && crlf(ours) == crlf(theirs) {
-        return merge_same_eol(base, ours, theirs, if crlf(ours) { "\r\n" } else { "\n" });
-    }
-    let lf = |s: &str| s.replace("\r\n", "\n");
-    let mut out = merge_same_eol(&lf(base), &lf(ours), &lf(theirs), "\n");
-    if crlf(ours) {
-        let map = |off: usize| off + out.text.get(..off).map_or(0, |s| s.matches('\n').count());
-        for c in &mut out.conflicts {
-            c.range = map(c.range.start)..map(c.range.end);
-        }
-        out.text = out.text.replace('\n', "\r\n");
-    }
-    out
+    merge_same_eol(base, ours, theirs)
 }
 
 /// A note split into its frontmatter and the body segments that follow it.
 struct Parts<'a> {
+    /// The one layout the whole split was built from.
+    layout: &'a NoteLayout<'a>,
     /// A leading UTF-8 BOM, kept separate from the frontmatter range (which starts after it).
     bom: &'a str,
     fm: Option<Fm<'a>>,
@@ -112,18 +102,14 @@ struct Parts<'a> {
     segments: Vec<&'a str>,
 }
 
-fn split(src: &str) -> Parts<'_> {
-    let bom = if src.starts_with('\u{feff}') {
-        &src[..3]
-    } else {
-        ""
-    };
-    let doc = delu_md::parse(src);
+fn split<'a>(layout: &'a NoteLayout<'a>) -> Parts<'a> {
+    let src = layout.bytes;
+    let bom = layout.bom();
+    let doc = delu_md::parse_with_layout(layout);
     // Without front matter the body starts after the BOM, not at byte 0; the BOM is written
     // separately, so leaving it in the segments would double it on every merge.
-    let body_start = doc.frontmatter().map_or(bom.len(), |f| f.range.end);
-    let fm = doc.frontmatter().and_then(|f| {
-        let head = src.get(f.range.clone())?;
+    let body_start = layout.body_start.0.0;
+    let fm = layout.front_matter_text().and_then(|head| {
         let inner = head.get(head.find('\n')? + 1..)?;
         let raw = inner.get(..inner.rfind('\n').map_or(0, |i| i + 1))?;
         Some(Fm { head, raw })
@@ -142,7 +128,31 @@ fn split(src: &str) -> Parts<'_> {
         .filter_map(|w| src.get(*w.first()?..*w.get(1)?))
         .filter(|s| !s.is_empty())
         .collect();
-    Parts { bom, fm, segments }
+    Parts {
+        layout,
+        bom,
+        fm,
+        segments,
+    }
+}
+
+/// The EOL that follows the front matter: the closing fence's, else its opening one.
+fn head_eol(layout: &NoteLayout<'_>) -> Eol {
+    layout.front_matter.as_ref().map_or_else(
+        || layout.neighbour_eol(layout.body_start.0),
+        |f| f.close_eol.unwrap_or(f.open_eol),
+    )
+}
+
+/// The first line ending in `text`, if it has one.
+fn first_eol(text: &str) -> Option<Eol> {
+    text.find('\n').map(|i| {
+        if i > 0 && text.as_bytes().get(i - 1) == Some(&b'\r') {
+            Eol::Crlf
+        } else {
+            Eol::Lf
+        }
+    })
 }
 
 fn leading_ws(s: &str) -> &str {
@@ -183,17 +193,20 @@ fn callout(title: &str, ours: &str, theirs: &str, eol: &str) -> String {
     out
 }
 
-fn merge_same_eol(base: &str, ours: &str, theirs: &str, eol: &str) -> MergeOutcome {
-    let (pb, po, pt) = (split(base), split(ours), split(theirs));
-    let (head, key_conflicts) = frontmatter::merge(pb.fm, po.fm, pt.fm, eol);
-    // The BOM is not part of the frontmatter range or the rebuilt head; follow ours, as for eol.
+fn merge_same_eol(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
+    let (lb, lo, lt) = (locate(base), locate(ours), locate(theirs));
+    let (pb, po, pt) = (split(&lb), split(&lo), split(&lt));
+    let (head, key_conflicts) =
+        frontmatter::merge(pb.fm, pb.layout, po.fm, po.layout, pt.fm, pt.layout);
+    // The BOM is not part of the frontmatter range or the rebuilt head; follow ours.
     let mut text = po.bom.to_string();
     if let Some(head) = head {
         text.push_str(&head);
     }
     let mut conflicts = Vec::new();
     if !key_conflicts.is_empty() {
-        text.push_str(eol);
+        let eol = head_eol(po.layout);
+        text.push_str(eol.as_str());
         for KeyConflict {
             key,
             base,
@@ -203,7 +216,7 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str, eol: &str) -> MergeOutco
         {
             let title = format!("Property `{key}` changed on two devices");
             let start = text.len();
-            text.push_str(&callout(&title, &ours, &theirs, eol));
+            text.push_str(&callout(&title, &ours, &theirs, eol.as_str()));
             conflicts.push(ConflictRegion {
                 location: ConflictLocation::Property(key),
                 base,
@@ -211,9 +224,10 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str, eol: &str) -> MergeOutco
                 theirs,
                 range: start..text.len(),
             });
-            text.push_str(eol);
+            text.push_str(eol.as_str());
         }
     }
+    let body_eol = po.layout.neighbour_eol(po.layout.body_start.0);
     let chunks = merge3(&pb.segments, &po.segments, &pt.segments);
     for (n, chunk) in chunks.iter().enumerate() {
         match chunk {
@@ -225,8 +239,11 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str, eol: &str) -> MergeOutco
                     continue;
                 }
                 text.push_str(leading_ws(&b));
+                let eol = Eol::before(&text, text.len())
+                    .or_else(|| first_eol(&b).or_else(|| first_eol(&t)))
+                    .unwrap_or(body_eol);
                 let start = text.len();
-                text.push_str(&callout("Edited on two devices", &o, &t, eol));
+                text.push_str(&callout("Edited on two devices", &o, &t, eol.as_str()));
                 let range = start..text.len();
                 // A callout must be followed by a blank line or the next block would join it.
                 let next = chunks.get(n + 1).and_then(|c| match c {
@@ -237,7 +254,7 @@ fn merge_same_eol(base: &str, ours: &str, theirs: &str, eol: &str) -> MergeOutco
                     Some(next) if !next.trim().is_empty() => {
                         let breaks = leading_ws(next).matches('\n').count();
                         for _ in breaks..2 {
-                            text.push_str(eol);
+                            text.push_str(eol.as_str());
                         }
                     }
                     _ => {}

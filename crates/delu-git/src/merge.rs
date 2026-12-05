@@ -65,6 +65,11 @@ fn mode(m: i32) -> FileMode {
     }
 }
 
+/// The blob as UTF-8, or `None` for a non-UTF-8 file.
+///
+/// This is the UTF-16 refusal boundary (`docs/architecture/note-envelope.md` §2): a note
+/// that does not decode as UTF-8 is never partially merged and never rewritten. `merge_trees`
+/// keeps both sides with a conflict copy instead. Never lossy-decode here.
 fn text(repo: &Repository, id: Oid) -> Result<Option<String>, Error> {
     Ok(String::from_utf8(repo.find_blob(id)?.content().to_vec()).ok())
 }

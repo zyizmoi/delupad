@@ -1,7 +1,7 @@
 //! Wikilinks, markdown links to notes, and tags.
 
 use crate::blocks::options;
-use crate::frontmatter;
+use crate::frontmatter::{self, NoteLayout};
 use pulldown_cmark::{Event, LinkType, Parser, Tag as MdTag, TagEnd};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -139,7 +139,11 @@ fn markdown_link(dest: &str, embed: bool, range: Range<usize>) -> Option<WikiLin
 /// ```
 #[must_use]
 pub fn links(src: &str) -> Vec<WikiLink> {
-    let start = frontmatter::body_start(src);
+    links_in(src, &frontmatter::locate(src))
+}
+
+fn links_in(src: &str, layout: &NoteLayout<'_>) -> Vec<WikiLink> {
+    let start = layout.body_start.0.0;
     let body = src.get(start..).unwrap_or("");
     let mut out = Vec::new();
     for (ev, r) in Parser::new_ext(body, options()).into_offset_iter() {
@@ -210,8 +214,12 @@ fn scan_text(s: &str, base: usize, mut prev: Option<char>, out: &mut Vec<Tag>) {
 /// ```
 #[must_use]
 pub fn tags(src: &str) -> Vec<Tag> {
-    let mut out = frontmatter::tags(src);
-    let start = frontmatter::body_start(src);
+    tags_in(src, &frontmatter::locate(src))
+}
+
+fn tags_in(src: &str, layout: &NoteLayout<'_>) -> Vec<Tag> {
+    let mut out = frontmatter::tags_in(src, layout);
+    let start = layout.body_start.0.0;
     let body = src.get(start..).unwrap_or("");
     let mut skip = 0usize;
     for (ev, r) in Parser::new_ext(body, options()).into_offset_iter() {

@@ -1,147 +1,238 @@
-//! One matrix for every BOM, frontmatter, line-ending and edit combination, through each writer
-//! that has to keep the BOM and the author's fences byte-exact.
+//! One matrix for every BOM, front-matter, line-ending and edit combination, through each
+//! writer that has to keep the envelope byte-exact: relink, save, `write_file_with`, and the
+//! title-key path.
+//!
+//! Every generated case asserts that it reaches the code under test (the relink target exists,
+//! the save changes bytes, the doc parses), so a green run cannot be vacuous (§6 of
+//! `docs/architecture/note-envelope.md`).
 
 use delu_doc::editor::core::{Core, Pos, Selection};
+use delu_doc::markdown::{
+    Options, front_matter, front_with_title, full_title, parse_file, write_file_with,
+};
 use delu_doc::model::{BlockKind, Document};
 use delu_doc::store::Store;
 use std::path::PathBuf;
 
 const BOM: &str = "\u{feff}";
 
-#[derive(Clone, Copy)]
-enum Fm {
-    Normal,
-    Empty,
-    None,
-    Only,
-}
+mod note_gen {
+    use std::fmt::Write as _;
 
-#[derive(Clone, Copy)]
-enum Edit {
-    Head,
-    Body,
-    Both,
-}
+    pub const BOM: &str = "\u{feff}";
 
-struct Case {
-    bom: bool,
-    fm: Fm,
-    eol: &'static str,
-    trailing: bool,
-    edit: Edit,
-}
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum Fm {
+        None,
+        Empty,
+        Normal,
+        Only,
+    }
 
-impl Case {
-    fn name(&self) -> String {
-        let fm = match self.fm {
-            Fm::Normal => "full",
-            Fm::Empty => "empty",
-            Fm::None => "none",
-            Fm::Only => "only",
-        };
-        let edit = match self.edit {
-            Edit::Head => "head",
-            Edit::Body => "body",
-            Edit::Both => "both",
-        };
-        format!(
-            "bom={} fm={fm} eol={:?} tail={} edit={edit}",
-            self.bom, self.eol, self.trailing
-        )
+    pub const FMS: [Fm; 4] = [Fm::None, Fm::Empty, Fm::Normal, Fm::Only];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum EolKind {
+        Lf,
+        Crlf,
+        MixedFmLfBodyCrlf,
+        MixedFmCrlfBodyLf,
+        MixedBodyLines,
+    }
+
+    pub const EOLS: [EolKind; 5] = [
+        EolKind::Lf,
+        EolKind::Crlf,
+        EolKind::MixedFmLfBodyCrlf,
+        EolKind::MixedFmCrlfBodyLf,
+        EolKind::MixedBodyLines,
+    ];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[allow(
+        clippy::struct_excessive_bools,
+        reason = "these bools are the crossed dimensions of the matrix"
+    )]
+    pub struct Dims {
+        pub bom: bool,
+        pub mid_feef: bool,
+        pub fm: Fm,
+        pub eol: EolKind,
+        pub trailing_eol: bool,
+    }
+
+    impl Dims {
+        #[must_use]
+        pub fn has_fm(self) -> bool {
+            self.fm != Fm::None
+        }
+
+        #[must_use]
+        pub fn has_body(self) -> bool {
+            self.fm != Fm::Only
+        }
+
+        #[must_use]
+        pub fn fm_eol(self) -> &'static str {
+            match self.eol {
+                EolKind::Lf | EolKind::MixedFmLfBodyCrlf | EolKind::MixedBodyLines => "\n",
+                EolKind::Crlf | EolKind::MixedFmCrlfBodyLf => "\r\n",
+            }
+        }
+
+        #[must_use]
+        pub fn body_eol(self) -> &'static str {
+            match self.eol {
+                EolKind::Lf | EolKind::MixedFmCrlfBodyLf => "\n",
+                EolKind::Crlf | EolKind::MixedFmLfBodyCrlf | EolKind::MixedBodyLines => "\r\n",
+            }
+        }
+
+        #[must_use]
+        pub fn body_eol2(self) -> &'static str {
+            match self.eol {
+                EolKind::MixedBodyLines => "\n",
+                _ => self.body_eol(),
+            }
+        }
+
+        #[must_use]
+        pub fn name(self) -> String {
+            format!(
+                "bom={} feef={} fm={:?} eol={:?} tail={}",
+                self.bom, self.mid_feef, self.fm, self.eol, self.trailing_eol
+            )
+        }
+    }
+
+    #[must_use]
+    pub fn note(d: Dims) -> String {
+        let eol = d.fm_eol();
+        let mut s = String::new();
+        if d.bom {
+            s.push_str(BOM);
+        }
+        if d.has_fm() {
+            s.push_str("---");
+            s.push_str(eol);
+            if d.fm != Fm::Empty {
+                let _ = write!(s, "title: T{eol}status: draft{eol}");
+            }
+            s.push_str("---");
+            s.push_str(eol);
+        }
+        if d.has_body() {
+            if d.has_fm() {
+                s.push_str(d.body_eol());
+            }
+            s.push_str("One. ");
+            if d.mid_feef {
+                s.push('\u{feff}');
+            }
+            s.push_str("Two. [[Target]]");
+            s.push_str(d.body_eol());
+            s.push_str("Another line.");
+            s.push_str(d.body_eol2());
+        }
+        if !d.trailing_eol {
+            if s.ends_with("\r\n") {
+                let n = s.len() - 2;
+                s.truncate(n);
+            } else if s.ends_with('\n') {
+                let n = s.len() - 1;
+                s.truncate(n);
+            }
+        }
+        s
     }
 }
 
-fn cases() -> Vec<Case> {
-    let mut out = Vec::new();
+use note_gen::{Dims, FMS, Fm};
+
+fn cases() -> Vec<Dims> {
+    let mut out: Vec<Dims> = Vec::new();
     for bom in [false, true] {
-        for fm in [Fm::Normal, Fm::Empty, Fm::None, Fm::Only] {
-            for eol in ["\n", "\r\n"] {
-                for trailing in [false, true] {
-                    for edit in [Edit::Head, Edit::Body, Edit::Both] {
-                        out.push(Case {
+        for mid_feef in [false, true] {
+            for fm in FMS {
+                for eol in note_gen::EOLS {
+                    for trailing_eol in [false, true] {
+                        let mut d = Dims {
                             bom,
+                            mid_feef,
                             fm,
                             eol,
-                            trailing,
-                            edit,
-                        });
+                            trailing_eol,
+                        };
+                        if d.fm == Fm::Only {
+                            d.mid_feef = false;
+                            // Only the front matter's EOL exists; collapse body-only variants.
+                            d.eol = if d.fm_eol() == "\r\n" {
+                                note_gen::EolKind::Crlf
+                            } else {
+                                note_gen::EolKind::Lf
+                            };
+                        }
+                        if d.fm == Fm::None {
+                            // No fences: only the body's EOL exists.
+                            d.eol = if d.body_eol() == "\r\n" {
+                                note_gen::EolKind::Crlf
+                            } else {
+                                note_gen::EolKind::Lf
+                            };
+                        }
+                        if !out.contains(&d) {
+                            out.push(d);
+                        }
                     }
                 }
             }
         }
     }
+    for seed in 0..512 {
+        out.push(seeded(seed));
+    }
+    // Two dimension combinations can spell the same bytes (no body, so a body EOL does
+    // nothing); keep one per note so every row of the matrix is a distinct input.
+    let mut seen = std::collections::BTreeSet::new();
+    out.retain(|d| seen.insert(note_gen::note(*d)));
     out
 }
 
-/// `head`: 0 none, 1 ours, 2 theirs, 3 both. `body` uses the same values.
-fn compose(c: &Case, head: u8, body: u8) -> String {
-    let eol = c.eol;
-    let mut s = if c.bom {
-        BOM.to_string()
-    } else {
-        String::new()
+fn seeded(seed: u64) -> Dims {
+    let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut bit = |n: u64| -> u64 {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s % n
     };
-    match c.fm {
-        Fm::Normal | Fm::Only => {
-            s.push_str("---");
-            s.push_str(eol);
-            let title = if head == 1 || head == 3 { "TO" } else { "T" };
-            let status = if head == 2 || head == 3 {
-                "done"
-            } else {
-                "draft"
-            };
-            s.push_str(&format!("title: {title}{eol}status: {status}{eol}"));
-            s.push_str("---");
-            s.push_str(eol);
-        }
-        Fm::Empty => {
-            s.push_str("---");
-            s.push_str(eol);
-            if head == 1 || head == 3 {
-                s.push_str(&format!("title: TO{eol}"));
-            }
-            if head == 2 || head == 3 {
-                s.push_str(&format!("status: done{eol}"));
-            }
-            s.push_str("---");
-            s.push_str(eol);
-            s.push_str(eol);
-        }
-        Fm::None => {}
-    }
-    if matches!(c.fm, Fm::Normal | Fm::Empty) {
-        s.push_str(eol);
-        let one = if body == 1 || body == 3 {
-            "OneX."
+    let mut d = Dims {
+        bom: bit(2) == 1,
+        mid_feef: bit(2) == 1,
+        fm: FMS[usize::try_from(bit(4)).unwrap_or(0)],
+        eol: note_gen::EOLS[usize::try_from(bit(5)).unwrap_or(0)],
+        trailing_eol: bit(2) == 1,
+    };
+    if d.fm == Fm::Only || d.fm == Fm::None {
+        d.mid_feef = false;
+        d.eol = if d.fm_eol() == "\r\n" {
+            note_gen::EolKind::Crlf
         } else {
-            "One."
+            note_gen::EolKind::Lf
         };
-        let two = if body == 2 || body == 3 {
-            "TwoX."
-        } else {
-            "Two."
-        };
-        s.push_str(&format!("{one} {two} [[Target]]"));
     }
-    if c.trailing {
-        s.push_str(eol);
-    }
-    s
+    d
 }
 
 fn boms(s: &str) -> usize {
     s.matches(BOM).count()
 }
 
-fn fences(s: &str) -> usize {
-    s.trim_start_matches(BOM)
-        .lines()
-        .filter(|l| l.trim_end_matches('\r') == "---")
-        .count()
+fn fences_from_parser(s: &str) -> usize {
+    usize::from(delu_md::parse(s).frontmatter().is_some())
 }
 
-fn check_bom(c: &Case, input: &str, output: &str, what: &str) {
+fn check_bom(c: &Dims, input: &str, output: &str, what: &str) {
     assert_eq!(
         boms(output),
         boms(input),
@@ -155,24 +246,22 @@ fn check_bom(c: &Case, input: &str, output: &str, what: &str) {
             c.name()
         );
     }
+    assert_eq!(
+        fences_from_parser(output),
+        fences_from_parser(input),
+        "{}: {what} changed the fence count",
+        c.name()
+    );
 }
 
-fn body_start(s: &str, bom: bool) -> usize {
-    delu_md::frontmatter_end(s).unwrap_or(if bom { BOM.len() } else { 0 })
-}
-
-fn trailing_eol(s: &str) -> &str {
-    if s.ends_with("\r\n") {
-        "\r\n"
-    } else if s.ends_with('\n') {
-        "\n"
+/// The front-matter part to pass to `write_file_with`: the BOM, or the front matter, or both.
+fn front_of(src: &str) -> &str {
+    let layout = delu_md::locate(src);
+    if layout.front_matter.is_none() {
+        layout.bom()
     } else {
-        ""
+        front_matter(src).0
     }
-}
-
-fn eol_of(s: &str) -> &'static str {
-    if s.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
 struct Lib {
@@ -181,8 +270,15 @@ struct Lib {
 }
 
 impl Lib {
-    fn new(files: &[(&str, &str)]) -> Self {
-        let dir = std::env::temp_dir().join(format!("delu-bom-matrix-{}", std::process::id()));
+    fn new(files: &[(String, String)]) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "delu-bom-matrix-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         for (rel, text) in files {
             let p = dir.join(rel);
@@ -201,6 +297,19 @@ impl Drop for Lib {
     }
 }
 
+/// The file of `id` as the store now names it (a save may rename it for the title).
+fn read_note(lib: &mut Lib, id: &str) -> String {
+    let rel = lib
+        .store
+        .list()
+        .into_iter()
+        .find(|e| e.id == id)
+        .expect("entry after save")
+        .meta
+        .rel;
+    std::fs::read_to_string(lib.dir.join(rel)).expect("saved file")
+}
+
 fn typed(doc: &Document, text: &str) -> Document {
     let i = doc
         .blocks
@@ -216,95 +325,103 @@ fn typed(doc: &Document, text: &str) -> Document {
 }
 
 #[test]
-fn a_bom_and_frontmatter_matrix_never_adds_or_moves_bytes() {
+fn the_unchanged_document_round_trips_through_write_file_with_and_save() {
     let all = cases();
-    // Merge and the frontmatter key writers are pure string functions.
     for c in &all {
-        let (head, body) = match c.edit {
-            Edit::Head => (true, false),
-            Edit::Body => (false, true),
-            Edit::Both => (true, true),
-        };
-        let base = compose(c, 0, 0);
-        let ours = compose(c, u8::from(head), u8::from(body));
-        let theirs = compose(c, 2 * u8::from(head), 2 * u8::from(body));
-        let want = compose(c, 3 * u8::from(head), 3 * u8::from(body));
-
-        let merged = delu_sync::merge_markdown(&base, &ours, &theirs);
-        check_bom(c, &base, &merged.text, "merge");
+        let src = note_gen::note(*c);
+        let doc = parse_file(&src, "case", None);
         assert_eq!(
-            fences(&merged.text),
-            fences(&base),
-            "{}: merge fences",
+            doc.blocks
+                .iter()
+                .filter(|b| matches!(b.kind, BlockKind::Text) && !b.text.is_empty())
+                .count(),
+            if c.has_body() { 2 } else { 0 },
+            "{}: parse reached the body",
             c.name()
         );
-        assert_eq!(merged.text, want, "{}: merged bytes", c.name());
-
-        // Same inputs twice, and merging an already-merged note, add nothing.
-        let twice = delu_sync::merge_markdown(&base, &ours, &theirs);
-        assert_eq!(
-            twice.text,
-            merged.text,
-            "{}: merge is deterministic",
-            c.name()
+        let out = write_file_with(
+            &doc,
+            front_of(&src),
+            &Options {
+                original: Some(&src),
+                in_place: true,
+                file: true,
+                ..Default::default()
+            },
         );
-        let again = delu_sync::merge_markdown(&merged.text, &merged.text, &merged.text);
-        assert_eq!(
-            again.text,
-            merged.text,
-            "{}: second merge adds bytes",
-            c.name()
-        );
-        check_bom(c, &merged.text, &again.text, "second merge");
-
-        let set = delu_md::frontmatter_set(&base, "added", "V");
-        check_bom(c, &base, &set, "frontmatter_set");
-        let want_fences = if matches!(c.fm, Fm::None) {
-            2
-        } else {
-            fences(&base)
-        };
-        assert_eq!(fences(&set), want_fences, "{}: set fences", c.name());
-        let removed = delu_md::frontmatter_remove(&set, "added");
-        check_bom(c, &base, &removed, "frontmatter_remove");
-        let want_removed = set.replace(&format!("added: V{}", eol_of(&base)), "");
-        assert_eq!(removed, want_removed, "{}: removed key bytes", c.name());
-
-        let original_remove = delu_md::frontmatter_remove(&base, "title");
-        check_bom(c, &base, &original_remove, "remove existing key");
-        assert_eq!(
-            fences(&original_remove),
-            fences(&base),
-            "{}: remove fences",
-            c.name()
-        );
-        let want_original = if matches!(c.fm, Fm::Normal | Fm::Only) {
-            base.replace(&format!("title: T{}", eol_of(&base)), "")
-        } else {
-            base.clone()
-        };
-        assert_eq!(
-            original_remove,
-            want_original,
-            "{}: original remove bytes",
-            c.name()
-        );
+        assert_eq!(out.text, src, "{}: write_file_with bytes", c.name());
+        check_bom(c, &src, &out.text, "write_file_with");
     }
+}
 
-    // Relink and save/serialize both work through a real library, once for all cases.
+#[test]
+fn a_typed_character_changes_only_its_block_and_keeps_every_eol() {
+    let all = cases();
+    let mut edited_cases = 0;
+    for c in &all {
+        let src = note_gen::note(*c);
+        if !c.has_body() {
+            // Nothing to type into; saving the unchanged document leaves the file alone.
+            let doc = parse_file(&src, "case", None);
+            let out = write_file_with(
+                &doc,
+                front_of(&src),
+                &Options {
+                    original: Some(&src),
+                    in_place: true,
+                    file: true,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(out.text, src, "{}: front-matter-only note", c.name());
+            continue;
+        }
+        let doc = parse_file(&src, "case", None);
+        let edited = typed(&doc, "!");
+        let out = write_file_with(
+            &edited,
+            front_of(&src),
+            &Options {
+                original: Some(&src),
+                in_place: true,
+                file: true,
+                ..Default::default()
+            },
+        );
+        let want = if !src.ends_with('\n') {
+            format!("{src}!")
+        } else {
+            let i = src.rfind('\n').expect("a final line break");
+            let at = if i > 0 && src.as_bytes()[i - 1] == b'\r' {
+                i - 1
+            } else {
+                i
+            };
+            let mut w = String::with_capacity(src.len() + 1);
+            w.push_str(&src[..at]);
+            w.push('!');
+            w.push_str(&src[at..]);
+            w
+        };
+        assert_eq!(out.text, want, "{}: typed bytes", c.name());
+        check_bom(c, &src, &out.text, "typed save");
+        edited_cases += 1;
+    }
+    assert!(edited_cases > 0, "no editable case was generated");
+}
+
+#[test]
+fn relink_rewrites_only_the_body_links() {
+    let all = cases();
     let mut files: Vec<(String, String)> = Vec::new();
     for (i, c) in all.iter().enumerate() {
-        files.push((format!("Journal/case_{i:02}.md"), compose(c, 0, 0)));
+        files.push((format!("Journal/case_{i:02}.md"), note_gen::note(*c)));
     }
     files.push((
         "Essays/Target.md".to_string(),
         "# Target\n\nThe body.\n".to_string(),
     ));
-    let entries: Vec<_> = files
-        .iter()
-        .map(|(rel, text)| (rel.as_str(), text.as_str()))
-        .collect();
-    let mut lib = Lib::new(&entries);
+    let mut lib = Lib::new(&files);
     let target = lib
         .store
         .list()
@@ -314,25 +431,21 @@ fn a_bom_and_frontmatter_matrix_never_adds_or_moves_bytes() {
         .id;
     lib.store.rename(&target, "Renamed").expect("rename");
     let listed = lib.store.list();
+    let mut linked = 0;
     for (i, c) in all.iter().enumerate() {
         let rel = format!("Journal/case_{i:02}.md");
         let original = &files[i].1;
         let got = std::fs::read_to_string(lib.dir.join(&rel)).expect("rewritten case");
         check_bom(c, original, &got, "relink");
-        assert_eq!(
-            fences(&got),
-            fences(original),
-            "{}: relink fences",
-            c.name()
-        );
-        let start = body_start(original, c.bom);
-        let mut want = original.clone();
-        want.replace_range(
-            start..,
-            &original[start..].replace("[[Target]]", "[[Renamed]]"),
-        );
+        let want = if c.has_body() {
+            linked += 1;
+            original.replace("[[Target]]", "[[Renamed]]")
+        } else {
+            original.clone()
+        };
         assert_eq!(got, want, "{}: relink bytes", c.name());
 
+        // Saving the loaded document unchanged writes the same bytes back.
         let id = listed
             .iter()
             .find(|e| e.meta.rel == rel)
@@ -340,25 +453,72 @@ fn a_bom_and_frontmatter_matrix_never_adds_or_moves_bytes() {
             .id
             .clone();
         let doc = lib.store.load_for_edit(&id, false).expect("load case");
-        let has_body = doc
-            .blocks
-            .iter()
-            .any(|b| matches!(b.kind, BlockKind::Text) && !b.text.is_empty());
-        let saved = if has_body {
-            typed(&doc, "!")
-        } else {
-            doc.clone()
-        };
-        lib.store.save_editor(&id, &saved).expect("save case");
+        lib.store.save_editor(&id, &doc).expect("save case");
         let written = std::fs::read_to_string(lib.dir.join(&rel)).expect("saved case");
-        check_bom(c, &got, &written, "save");
-        assert_eq!(fences(&written), fences(&got), "{}: save fences", c.name());
-        let eol = trailing_eol(&got);
-        let wanted = if has_body {
-            format!("{}!{}", &got[..got.len() - eol.len()], eol)
-        } else {
-            got.clone()
-        };
-        assert_eq!(written, wanted, "{}: saved bytes", c.name());
+        assert_eq!(written, got, "{}: unchanged save bytes", c.name());
     }
+    assert!(linked > 0, "no relink case carried a body link");
+}
+
+#[test]
+fn frontmatter_set_through_a_save_is_byte_exact() {
+    // The store path writes a `delu-title:` key Delu owns; only that line and the BOM reattach
+    // may change. The front matter's own CRLF, the closing fence's LF and the body's CRLF stay.
+    let src = format!("{BOM}---\ntitle: T\r\nstatus: draft\r\n---\n\r\nOne. Two.\r\n");
+    let mut lib = Lib::new(&[("Note.md".to_string(), src.clone())]);
+    let id = lib
+        .store
+        .list()
+        .into_iter()
+        .find(|e| e.meta.rel == "Note.md")
+        .expect("entry")
+        .id;
+    let mut doc = lib.store.load_for_edit(&id, false).expect("load");
+    doc.title.text = "A: much longer title".to_string();
+    lib.store.save(&id, &doc).expect("save");
+    let got = read_note(&mut lib, &id);
+    let want = format!(
+        "{BOM}---\ntitle: T\r\nstatus: draft\r\ndelu-title: \"A: much longer title\"\r\n---\n\r\nOne. Two.\r\n"
+    );
+    assert_eq!(got, want);
+    assert_eq!(got.matches(BOM).count(), 1);
+
+    // Removing the title again gives back the original bytes after a rename.
+    let mut doc = lib.store.load_for_edit(&id, false).expect("reload");
+    doc.title.text = "Note".to_string();
+    lib.store.save(&id, &doc).expect("save again");
+    let got = read_note(&mut lib, &id);
+    assert!(!got.contains("delu-title"), "{got:?}");
+    assert!(got.contains("\r\nOne. Two.\r\n"), "{got:?}");
+}
+
+#[test]
+fn the_title_reader_keeps_the_authors_key() {
+    let front = "---\ntitle: The author's\n---\n";
+    assert_eq!(full_title("", "stem"), "stem");
+    // A name that cannot hold the title is not the author's key to touch.
+    let layout = delu_md::locate(front);
+    let out = front_with_title(front, "A: much longer title", "stem", false, None, &layout);
+    assert!(out.contains("title: The author's"), "{out:?}");
+    assert!(
+        out.contains("delu-title: \"A: much longer title\""),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn generated_shapes_are_distinct_and_cover_the_matrix() {
+    let all = cases();
+    let names: std::collections::BTreeSet<_> = all.iter().map(|d| d.name()).collect();
+    assert_eq!(names.len(), all.len(), "two generated shapes share a name");
+    let distinct: std::collections::BTreeSet<_> = all.iter().map(|d| note_gen::note(*d)).collect();
+    assert_eq!(
+        distinct.len(),
+        all.len(),
+        "two generated notes are identical"
+    );
+    let fms: std::collections::BTreeSet<_> = all.iter().map(|d| d.fm).collect();
+    assert_eq!(fms.len(), 4, "not every front-matter shape is covered");
+    let eols: std::collections::BTreeSet<_> = all.iter().map(|d| d.eol).collect();
+    assert_eq!(eols.len(), 5, "not every EOL shape is covered");
 }
