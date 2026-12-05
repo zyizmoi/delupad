@@ -69,6 +69,9 @@ impl Workspace {
                 self.gx_changed(cx)
             }
             GraphEvent::NoteWritten(_) => {}
+            GraphEvent::Consent => {
+                let _ = crate::delu_consent::request(crate::delu_consent::Action::Relations, cx);
+            }
         }
     }
 

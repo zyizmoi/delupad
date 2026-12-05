@@ -75,7 +75,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `just web-release` | Release web build in `target/web-release` | `scripts/web-build.sh` |
 | `just android` | Debug APK on an emulator: builds, boots `AVD` (default `delu_phone`) if no device is attached, installs, launches `app.delu.pad` and follows its logcat. `ATTACH_ORCA=1` also runs `orca emulator attach` | `scripts/android-dev.sh` |
 | `just apk` | Debug APK only, into `target/android/delu-pad-debug.apk` | `scripts/android-build.sh` |
-| `just proxy` | Dev proxy for live AI in the web build, on `http://127.0.0.1:8830`; reads the `delu-pad-dev` keychain key. Flags pass through: `just proxy --allow-port 8791` | `scripts/dev-proxy` |
+| `just proxy` | Dev proxy for live AI in the web build, on `http://127.0.0.1:8830`; reads the `delu-pad-dev` keychain key. Serves only the app's endpoints, and only pages on the web dev page's port (8791 unless `PAGE_PORT` says otherwise); `--allow-port` overrides. Flags pass through: `just proxy --allow-port 8840` | `scripts/dev-proxy` |
 | `just web-ai` | Dev proxy plus the web dev build together; prints `http://127.0.0.1:8791/?debug&ai=proxy`, which preselects "OpenCode Go via dev proxy". Reuses a proxy already running, stops its own on exit. `PORT`, `PROXY_PORT`, `WATCH=0` | `scripts/web-ai.sh` |
 | `just fake-llm` | Fake LLM server on `http://127.0.0.1:8819` (`just fake-llm --port 8820` to change it) | `scripts/fake-llm-server.py` |
 | `just keys` | Dev API keys in the Keychain: `just keys set anthropic`, `list`, `rm` (see [API keys](#api-keys-for-development)) | `scripts/keys.sh` |
@@ -107,11 +107,11 @@ cargo run -p delu-evals -- --client live --provider anthropic --model claude-hai
     --replay evals/cassettes/haiku                         # offline and free, no key needed
 
 just proxy / just web-ai           # the same through just; web-ai also serves the page
-scripts/dev-proxy                  # web build: http://127.0.0.1:8830, adds the key to /anthropic, /openai, ...
+scripts/dev-proxy                  # web build: http://127.0.0.1:8830, the app's endpoints for the page on 8791
 ```
 
 - **Native debug app:** when Settings has no key of its own for a provider, the key comes from the dev keychain. The key row reads "From dev keychain" and cannot be revealed. A pasted key takes precedence.
-- **Web debug build:** a browser cannot read the Keychain, and the key must not reach the page. Start `scripts/dev-proxy`, open a quick web build (`scripts/web-dev.sh`, which builds with the `dev-proxy` cargo feature) with `?debug` and pick "<Provider> via dev proxy". The release web build (`scripts/web-build.sh`) is built without that feature and has none of this code or text. The proxy listens on 127.0.0.1 only, accepts pages on localhost only, drops the page's own credentials, and logs a method, a path and a status (never headers or bodies).
+- **Web debug build:** a browser cannot read the Keychain, and the key must not reach the page. Start `scripts/dev-proxy`, open a quick web build (`scripts/web-dev.sh`, which builds with the `dev-proxy` cargo feature) with `?debug` and pick "<Provider> via dev proxy". The release web build (`scripts/web-build.sh`) is built without that feature and has none of this code or text. The proxy listens on 127.0.0.1 only, accepts pages on the web dev page's port only (8791 unless `PAGE_PORT` names another), forwards only the endpoints the app calls, drops the page's own credentials, and logs a method, a path and a status (never headers or bodies).
 - **Release builds** never read dev keys: the reader is compiled in only with the `dev-keys` feature and `debug_assertions`. `cargo xtask guard no-dev-keys` proves a release build carries no trace.
 - Cassettes hold replies and token counts only, never keys or headers; a test scans them.
 - Check the setup without real keys: `scripts/test-dev-keys.sh` (throwaway keychain service and the fake LLM server).

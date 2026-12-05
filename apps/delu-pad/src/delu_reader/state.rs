@@ -444,6 +444,8 @@ pub(crate) struct DeluReader {
     pub(crate) held: &'static str,
     /// A remote provider is ready but this device has not confirmed where its text goes.
     pub(crate) consent_held: bool,
+    /// The gate inside the provider client, shared with the graph and the voice surfaces.
+    pub(crate) hold: Option<super::provider::HoldFlag>,
     /// The window is in front (GPUI activation), tracked from its events.
     pub(crate) window_active: bool,
     pub(crate) subs: Vec<Subscription>,
@@ -514,6 +516,7 @@ impl DeluReader {
             llm: None,
             held: "",
             consent_held: false,
+            hold: None,
             window_active: true,
             subs: Vec::new(),
         }

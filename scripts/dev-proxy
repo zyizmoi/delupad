@@ -2,7 +2,8 @@
 # Development only: the localhost proxy that lets a debug web build call real providers with the
 # dev keychain key, without the key ever reaching the page. Listens on 127.0.0.1:8830.
 #
-#   scripts/dev-proxy                  # forwards /anthropic /openai /openrouter ... to the real APIs
+#   scripts/dev-proxy                    # forwards the app's endpoints for the web dev page on 8791
+#   PAGE_PORT=3000 scripts/dev-proxy     # the page is served on 3000 instead
 #   scripts/dev-proxy --allow-port 8080  # only pages on localhost:8080 may call it
 #
 # Keys come from the same place as everything else: scripts/keys.sh set <name>. It runs a debug
@@ -12,12 +13,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 # Port guard (docs/development/ports.md): fail fast if the port is taken, or AUTO_PORT=1 picks the next free one.
-port=8830; out=(); want=
+port=8830; out=(); want=; allow=
 for a in "$@"; do
   if [ -n "$want" ]; then port=$a; want=; out+=(--port PORT_SLOT); continue; fi
   case "$a" in
     --port) want=1 ;;
     --port=*) port=${a#--port=}; out+=(--port PORT_SLOT) ;;
+    --allow-port|--allow-port=*) allow=1; out+=("$a") ;;
     *) out+=("$a") ;;
   esac
 done
@@ -26,4 +28,7 @@ final=()
 # ${out[@]+"${out[@]}"}: an empty array is "unbound" under set -u in macOS bash 3.2.
 for a in ${out[@]+"${out[@]}"}; do [ "$a" = PORT_SLOT ] && a=$port; final+=("$a"); done
 case " ${final[*]+"${final[*]}"} " in (*" --port "*) ;; (*) final+=(--port "$port") ;; esac
+# Fail closed: with no --allow-port the proxy would accept any localhost page. The web dev page
+# is on 8791; another page says so with PAGE_PORT.
+[ -n "$allow" ] || final+=(--allow-port "${PAGE_PORT:-8791}")
 exec cargo run -q -p delu-dev-proxy -- ${final[@]+"${final[@]}"}

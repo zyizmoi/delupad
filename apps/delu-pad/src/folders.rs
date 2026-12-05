@@ -103,6 +103,14 @@ impl Workspace {
                         let f = ed.read(cx).focus.clone();
                         window.focus(&f, cx);
                     }
+                    // A new note starts in its empty title (audit #53): the name
+                    // is what the writer types first, and the title is not a block.
+                    ed.update(cx, |e, cx| {
+                        e.core.sel = delu_doc::editor::core::Selection::caret(
+                            delu_doc::editor::core::Pos::new(delu_doc::editor::core::TITLE, 0),
+                        );
+                        cx.notify();
+                    });
                 }
             }
             Err(e) => {
@@ -903,12 +911,20 @@ impl Workspace {
                                 )
                             })
                             // as a page's row menu has it (after 新建, before the rest): its page in a window of its own
-                            .child(
-                                row("fr-window", "copy", crate::settings::text("在新窗口中打开"))
-                                    .on_click(cx.listener(move |w, _, window, cx| {
-                                        w.open_in_new_window(win.clone(), window, cx)
-                                    })),
-                            )
+                            .when(crate::quick_note::NEW_WINDOWS, |m| {
+                                m.child(
+                                    row(
+                                        "fr-window",
+                                        "copy",
+                                        crate::settings::text("在新窗口中打开"),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |w, _, window, cx| {
+                                            w.open_in_new_window(win.clone(), window, cx)
+                                        },
+                                    )),
+                                )
+                            })
                             .child(
                                 row("fr-rename", "pen-line", tr("重命名", "Rename")).on_click(
                                     cx.listener(move |w, _, window, cx| {
