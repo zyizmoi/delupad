@@ -7,6 +7,12 @@
 use crate::app::{RowMenu, Workspace};
 use gpui::*;
 
+/// The keyboard's row id for a refused file, as its row draws with it (`refused:<top>:<id>`):
+/// no note id has that shape, so the two kinds of row cannot be confused.
+pub(crate) fn refused_key(f: &delu_doc::not_utf8::NotUtf8File) -> String {
+    format!("refused:{}:{}", f.top, f.id)
+}
+
 /// Where `key` takes the cursor at `at` among rows of `depths`; `opens(i)` / `open(i)`: row `i` has
 /// rows inside, and they show. `Err(true)`: open row `at`; `Err(false)`: shut it.
 pub fn tree_step(
@@ -49,6 +55,11 @@ pub fn tree_step(
 }
 
 impl Workspace {
+    /// The refused file a keyboard row id stands for (see [`refused_key`]).
+    pub(crate) fn refused_row(&self, id: &str) -> Option<&delu_doc::not_utf8::NotUtf8File> {
+        self.refused.iter().find(|f| refused_key(f) == id)
+    }
+
     /// The row the cursor is on, among `rows`: where it was, else the open page's or folder's, else none.
     fn tree_at(&self, rows: &[(String, usize)]) -> Option<usize> {
         let pick = |id: &Option<String>| {
@@ -81,7 +92,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.sidebar_open
+        // The drawer is the sidebar on a tablet, and has the same rows.
+        if !(self.sidebar_open || self.mobile.drawer)
             || self.focus_mode.on()
             || self.rename.is_some()
             || self.row_menu.is_some()
@@ -103,6 +115,17 @@ impl Workspace {
                 let id = id_at(at.unwrap());
                 match k.key.as_str() {
                     "f2" => self.start_rename(&id, window, cx),
+                    // a refused file opens its explanation, not a document (§2.3)
+                    _ if self.refused_row(&id).is_some() => {
+                        if let Some(path) = self
+                            .refused
+                            .iter()
+                            .find(|f| refused_key(f) == id)
+                            .map(|f| f.path.clone())
+                        {
+                            self.open_refused(&path, cx);
+                        }
+                    }
                     "space" => {
                         self.sidebar_click(&id, window, cx);
                         window.focus(&self.focus, cx);

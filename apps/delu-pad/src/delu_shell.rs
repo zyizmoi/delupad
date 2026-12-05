@@ -486,7 +486,7 @@ impl Workspace {
         let group = SharedString::from(format!("dl-row-{key}-{id}"));
         let count_group = (key == "doc").then(|| group.clone());
         // the row the keys are on while the keyboard moved last (`tree_keys`)
-        let ringed = key == "doc" && self.tree_lit.as_deref() == Some(id);
+        let ringed = (key == "doc" || key == "refused") && self.tree_lit.as_deref() == Some(id);
         let is_doc = key == "doc";
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
             .then(|| self.shell_row_buttons(group.clone(), id, key, folder, cx));
@@ -1276,7 +1276,7 @@ impl Workspace {
                                 let Some(f) = w.refused.get(k) else {
                                     return div().into_any_element();
                                 };
-                                let rid = format!("{}:{}", f.top, f.id);
+                                let rid = crate::tree_keys::refused_key(f);
                                 w.shell_row(
                                     "refused",
                                     &rid,
