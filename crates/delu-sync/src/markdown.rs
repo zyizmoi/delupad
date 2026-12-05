@@ -119,8 +119,9 @@ fn split(src: &str) -> Parts<'_> {
         ""
     };
     let doc = delu_md::parse(src);
-    // Absolute in `src`: the frontmatter range starts after a BOM, but ends where the body starts.
-    let body_start = doc.frontmatter().map_or(0, |f| f.range.end);
+    // Without front matter the body starts after the BOM, not at byte 0; the BOM is written
+    // separately, so leaving it in the segments would double it on every merge.
+    let body_start = doc.frontmatter().map_or(bom.len(), |f| f.range.end);
     let fm = doc.frontmatter().and_then(|f| {
         let head = src.get(f.range.clone())?;
         let inner = head.get(head.find('\n')? + 1..)?;

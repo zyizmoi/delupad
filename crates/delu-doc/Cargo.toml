@@ -44,6 +44,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 uuid = { workspace = true, features = ["js"] }
 js-sys = "0.3"
 
+[dev-dependencies]
+delu-sync = { workspace = true }
+
 # The document engine: unsafe is denied; the two platform calls (F_BARRIERFSYNC, the NTFS file index)
 # opt in with a scoped allow. Style lints are relaxed as in the app tier (see the
 # workspace lint note in the root Cargo.toml).
