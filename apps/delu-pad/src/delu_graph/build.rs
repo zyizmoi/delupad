@@ -24,6 +24,7 @@ use delu_graph::{
 use super::library::read_note;
 
 /// Notes read and parsed per step when a job runs to the end in one go (bounds the text held at once).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CHUNK: usize = 256;
 
 /// Everything a build reads. Owned, so a job can move to another thread.
@@ -258,6 +259,7 @@ impl BuildJob {
     }
 
     /// Runs to the end.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn run(mut self) -> Built {
         loop {
             if let Step::Done(b) = self.step(CHUNK) {
