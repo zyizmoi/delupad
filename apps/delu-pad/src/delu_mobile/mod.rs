@@ -137,6 +137,9 @@ pub(crate) fn set_touch_for_test(cx: &mut App, touch: bool) {
     }
     let mut env = *cx.global::<Env>();
     env.input = InputState::new(touch);
+    // a fresh Env would take the window's own (mouse) pointer on its first sync
+    env.started = true;
+    TOUCH.with(|t| t.set(touch));
     cx.set_global(env);
 }
 
