@@ -609,12 +609,24 @@ fn open_in_subfolder(
     &mut VisualTestContext,
     std::path::PathBuf,
 ) {
+    open_in_subfolder_titled(cx, "Parking")
+}
+
+/// [`open_in_subfolder`] with a chosen title for the note in Essays.
+fn open_in_subfolder_titled<'a>(
+    cx: &'a mut TestAppContext,
+    title: &str,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    std::path::PathBuf,
+) {
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(dir.join("Essays")).expect("temp library");
     std::fs::write(
         dir.join("Essays/Parking.md"),
-        "# Parking\n\nCities copy the same parking quota.\n",
+        format!("# {title}\n\nCities copy the same parking quota.\n"),
     )
     .expect("note");
     cx.update(|cx| {
@@ -987,8 +999,14 @@ fn a_hash_in_the_palette_lists_the_tags(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_sidebar_folder_row_has_a_plus_and_a_more_button(cx: &mut TestAppContext) {
     let (ws, cx, _dir) = open_in_subfolder(cx);
-    draw(cx, &ws, (1360., 900.));
-    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1360., 900.));
+    }
     let essays = ws.read_with(cx, |w, _| {
         w.entries
             .iter()
@@ -1034,6 +1052,9 @@ fn an_empty_pane_keeps_no_chip_of_the_deleted_note(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(ws.read_with(cx, |w, cx| w.reader.path.is_some()
         && w.gx_chip(cx).is_some()));
+    for slot in ["status-saved", "status-words", "status-format"] {
+        assert!(cx.debug_bounds(slot).is_some(), "{slot} with a note open");
+    }
     ws.update(cx, |w, cx| {
         w.current = None;
         w.editor = None;
@@ -1041,6 +1062,10 @@ fn an_empty_pane_keeps_no_chip_of_the_deleted_note(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1360., 900.));
     assert!(ws.read_with(cx, |w, cx| w.gx_chip(cx).is_none()), "no chip");
+    // QA 45 item 5: no dangling "saved", "0 words" or "Markdown" with no note open
+    for slot in ["status-saved", "status-words", "status-format"] {
+        assert!(cx.debug_bounds(slot).is_none(), "{slot} after the delete");
+    }
 }
 
 /// The palette's "New note" makes a note from any page, the Trash included (QA 42).
@@ -2909,10 +2934,231 @@ fn clicking_the_top_bars_folder_crumb_opens_the_folder(cx: &mut TestAppContext) 
     });
 }
 
+/// The folder crumb is drawn whenever it fits, and the title is cut before the folder goes
+/// (QA 45 item 1: it was dropped at 1440 and 1100 with room to spare).
+#[gpui::test]
+fn the_folder_crumb_stays_at_1440_and_1100(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) =
+        open_in_subfolder_titled(cx, "Stop making cities build parking for everyone");
+    for (w, sidebar) in [(1440., true), (1440., false), (1100., true), (1100., false)] {
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = sidebar;
+            v.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        for _ in 0..3 {
+            draw(cx, &ws, (w, 900.));
+        }
+        let at = format!("{w}, sidebar {sidebar}");
+        assert!(cx.debug_bounds("top-bar-crumb").is_some(), "crumb at {at}");
+        let title = cx.debug_bounds("top-bar-title").expect("title drawn");
+        assert!(f32::from(title.size.width) >= 50., "title at {at}");
+    }
+}
+
+/// QA 45 item 2: a drawer row has a "..." that is always drawn (no hover on touch), and it opens
+/// the row menu; a second press closes it.
+#[gpui::test]
+fn a_drawer_row_has_an_always_drawn_more_button(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    let slot = format!("touch-more-{id}");
+    let more = ws
+        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
+        .expect("the row's more button is drawn without hover");
+    assert!(f32::from(more.size.width) >= 32., "a touch target");
+    cx.simulate_click(more.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.row_menu.as_ref().map(|m| m.id.as_str()),
+            Some(id.as_str())
+        );
+    });
+    cx.simulate_click(more.center(), gpui::Modifiers::none());
+    ws.read_with(cx, |w, _| {
+        assert!(w.row_menu.is_none(), "a second press closes it")
+    });
+}
+
+/// QA 45 item 3: the arrow keys walk the sidebar's rows, and the row the keys are on is lit (its
+/// ring and its buttons).
+#[gpui::test]
+fn arrows_light_a_sidebar_row(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    ws.update(cx, |v, cx| {
+        v.sidebar_open = true;
+        v.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    ws.update_in(cx, |w, window, cx| {
+        let n = w.sidebar_model.rows.len();
+        assert!(
+            w.enter_tree(window, cx),
+            "the keys go to the tree: {n} rows, open {}",
+            w.sidebar_open
+        );
+    });
+    draw(cx, &ws, (1440., 900.));
+    let first = ws.read_with(cx, |w, _| w.tree_lit.clone());
+    assert!(first.is_some(), "the cursor row is lit after F6");
+    cx.simulate_keystrokes("down");
+    draw(cx, &ws, (1440., 900.));
+    let (lit, cursor) = ws.read_with(cx, |w, _| (w.tree_lit.clone(), w.tree_cursor.clone()));
+    assert!(lit.is_some() && lit == cursor, "{lit:?} {cursor:?}");
+}
+
+/// QA 45 item 3: a click puts the keyboard's cursor on the row, and ↓ then moves it without F6.
+#[gpui::test]
+fn clicking_a_folder_row_puts_arrows_on_the_tree(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the Essays folder")
+    });
+    let slot = format!("doc-{essays}");
+    let more = ws
+        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
+        .expect("the Essays row is drawn");
+    let at = gpui::point(more.left() - px(60.), more.center().y);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    // the first click folds the folder; the second opens it again so ↓ has a row to go to
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let before = ws.read_with(cx, |w, _| w.tree_cursor.clone());
+    assert_eq!(before.as_deref(), Some(essays.as_str()));
+    cx.simulate_keystrokes("down");
+    draw(cx, &ws, (1440., 900.));
+    let (lit, after) = ws.read_with(cx, |w, _| (w.tree_lit.clone(), w.tree_cursor.clone()));
+    assert!(
+        after.is_some() && after != before,
+        "↓ moved: {before:?} {after:?}"
+    );
+    assert_eq!(lit, after, "the row the keys are on is ringed");
+}
+
+/// QA 45 item 5: the ⋯ has the mockup's gap from the title, not its last glyph.
+#[gpui::test]
+fn a_sidebar_rows_more_button_keeps_its_gap(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the Essays folder")
+    });
+    let slot = format!("doc-{id}");
+    ws.update_in(cx, |w, window, cx| {
+        w.tree_cursor = Some(id.clone());
+        crate::design::focus::show(window);
+        window.focus(&w.focus.clone(), cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let label = cx
+        .debug_bounds("sidebar-label-focused")
+        .expect("the focused row's title is measured");
+    let more = ws
+        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
+        .expect("the more button is drawn");
+    assert!(
+        f32::from(more.left()) - f32::from(label.right()) >= 6.,
+        "a gap, not {:.1} px: {label:?} {more:?}",
+        f32::from(more.left()) - f32::from(label.right())
+    );
+}
+
+/// QA 45 aside: a folder hidden from the sidebar by `.delu/folder-order` is hidden from its page too.
+#[gpui::test]
+fn the_root_folder_page_uses_the_sidebars_folder_rule(cx: &mut TestAppContext) {
+    let files = [
+        ("Archive/Old".to_owned(), "# Old\n\nOld.\n".to_owned()),
+        (
+            "Essays/Parking".to_owned(),
+            "# Parking\n\nCars.\n".to_owned(),
+        ),
+        (
+            ".delu/folder-order".to_owned(),
+            "Essays\n- Archive\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    let (sidebar, page): (Vec<String>, Vec<String>) = ws.read_with(cx, |w, _| {
+        let root = w
+            .entries
+            .iter()
+            .find(|e| crate::shared_store::top_of_row(&e.id).is_some())
+            .map(|e| e.id.clone())
+            .expect("the library's root row");
+        (
+            w.sidebar_model
+                .rows
+                .iter()
+                .filter(|r| r.folder)
+                .map(|r| r.title.to_string())
+                .collect(),
+            w.level_entries(Some(&root))
+                .iter()
+                .filter(|e| e.meta.folder.is_some() && e.note.is_none())
+                .map(|e| e.title.clone())
+                .collect(),
+        )
+    });
+    assert_eq!(sidebar, ["Essays"], "the sidebar {sidebar:?}");
+    assert_eq!(page, sidebar, "the root folder page {page:?}");
+}
+
 /// The library switcher at the top of the sidebar opens the library menu, on a desktop window and a tablet.
 #[gpui::test]
 fn a_second_press_on_the_library_switcher_closes_its_menu(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
     for size in [(1360., 900.), (1100., 800.)] {
         second_press_closes(
             &ws,
