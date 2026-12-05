@@ -226,6 +226,10 @@ pub(crate) struct Drag {
 pub(crate) struct SidebarDrag {
     pub active: Option<Drag>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    #[expect(
+        dead_code,
+        reason = "the measured drag offset is kept for sidebar gesture debugging; neither shell reads it yet"
+    )]
     measured_offset: Rc<Cell<Pixels>>,
     springs: FxHashMap<String, Spring>,
     fx: FxHashMap<String, RowFx>,

@@ -45,6 +45,13 @@ use delu_graph::LayoutProgress;
 /// A graph of at most this many notes is updated on the UI thread: the update is budgeted at 50 ms
 /// there (CONSTITUTION article 4), and no frame ever sees the graph missing. Bigger ones update on the
 /// background executor.
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the browser slices graph updates by note count instead of this threshold"
+    )
+)]
 const INLINE_UPDATE_NOTES: usize = 2_500;
 /// A save settles this long before the build starts, so a burst of saves is one build.
 const DEBOUNCE: Duration = Duration::from_secs(3);
