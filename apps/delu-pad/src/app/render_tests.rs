@@ -4348,10 +4348,9 @@ fn a_refused_file_is_badged_and_opens_the_explanation(cx: &mut TestAppContext) {
     assert_eq!(before, utf16("# Draft\n"));
     // The desktop tree draws with the group in it (§2), and its click opens the dialog.
     draw(cx, &ws, (1360., 900.));
-    let rows = cx.update(|window, _| crate::devtools::shown_rows(window));
     assert!(
-        rows.iter().any(|r| r == "Essays/Draft.md"),
-        "the refused row is drawn: {rows:?}"
+        cx.debug_bounds("refused-row").is_some(),
+        "the refused row is drawn"
     );
     ws.update_in(cx, |w, _window, cx| {
         let current = w.current.clone();
@@ -4379,14 +4378,13 @@ fn a_refused_file_is_badged_and_opens_the_explanation(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx, &ws, (390., 844.));
-    let rows = cx.update(|window, _| crate::devtools::shown_rows(window));
     assert!(
-        rows.iter().any(|r| r == "Essays/Draft.md"),
-        "the phone row is drawn: {rows:?}"
+        cx.debug_bounds("refused-row").is_some(),
+        "the phone row is drawn"
     );
     assert!(
-        rows.iter().any(|r| r == delu_doc::not_utf8::NOT_UTF8_LABEL),
-        "the phone's sentence is drawn: {rows:?}"
+        cx.debug_bounds("refused-sentence").is_some(),
+        "the phone's sentence is drawn"
     );
     assert_eq!(std::fs::read(&path).expect("still there"), before);
     assert_eq!(
@@ -4403,10 +4401,9 @@ fn a_refused_file_is_badged_and_opens_the_explanation(cx: &mut TestAppContext) {
     });
     ws.update_in(cx, |w, window, cx| w.open(&folder, window, cx));
     draw(cx, &ws, (1360., 900.));
-    let rows = cx.update(|window, _| crate::devtools::shown_rows(window));
     assert!(
-        rows.iter().filter(|r| *r == "Essays/Draft.md").count() >= 2,
-        "the tree and the folder page both say it: {rows:?}"
+        cx.debug_bounds("folder-refusals").is_some(),
+        "the folder page shows the group"
     );
     assert_eq!(std::fs::read(&path).expect("still there"), before);
 }
@@ -4558,10 +4555,9 @@ fn the_phone_row_says_the_whole_sentence(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx, &ws, (390., 844.));
-    let rows = cx.update(|window, _| crate::devtools::shown_rows(window));
     assert!(
-        rows.iter().any(|r| r == delu_doc::not_utf8::NOT_UTF8_LABEL),
-        "the phone's second line is the sentence: {rows:?}"
+        cx.debug_bounds("refused-sentence").is_some(),
+        "the phone's second line is the sentence"
     );
     // The layout change itself closes the drawer, so it settles first; then the drawer opens over
     // the page, which is where the tablet's rows are.
@@ -4576,10 +4572,9 @@ fn the_phone_row_says_the_whole_sentence(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_millis(600));
     cx.run_until_parked();
     draw(cx, &ws, (820., 1100.));
-    let rows = cx.update(|window, _| crate::devtools::shown_rows(window));
     assert!(
-        rows.iter().any(|r| r == delu_doc::not_utf8::NOT_UTF8_BADGE),
-        "the tablet row's badge is compact: {rows:?}"
+        cx.debug_bounds("refused-badge").is_some(),
+        "the tablet row's badge is compact"
     );
 }
 

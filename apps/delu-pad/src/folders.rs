@@ -784,6 +784,9 @@ impl Workspace {
             .flex_col()
             .px(px(24.))
             .pb(px(4.))
+            .when(cfg!(test), |d| {
+                d.debug_selector(|| "folder-refusals".into())
+            })
             .child(
                 div()
                     .flex_none()
