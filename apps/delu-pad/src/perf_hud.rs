@@ -20,11 +20,14 @@ use crate::delu_theme::{self, Token};
 use crate::design::alpha;
 use crate::theme;
 use gpui::prelude::FluentBuilder;
-use gpui::*;
+use gpui::{
+    AnyElement, App, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, actions,
+    div, px,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use web_time::{Duration, Instant};
 
-actions!(perf_hud, [TogglePerfHud]);
+actions!(workspace, [TogglePerfHud]);
 
 /// The HUD's text is rebuilt at this interval, inside the 2–4 Hz the constitution asks for.
 const REFRESH: Duration = Duration::from_millis(320);
@@ -51,7 +54,12 @@ fn visible() -> bool {
 
 /// Turn GPUI's sampling on with the HUD and off with it, so a hidden HUD records nothing.
 fn apply_recording(cx: &mut App) {
-    gpui::render_counts::set_frame_recording(visible());
+    let on = visible();
+    gpui::render_counts::set_frame_recording(on);
+    // One line, in the dev build's log: a probe run can tell an overlay-on run from an overlay-off one.
+    if on {
+        eprintln!("perf-hud: overlay shown");
+    }
     cx.refresh_windows();
 }
 
@@ -330,8 +338,8 @@ impl Hud {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use gpui::render_counts::FrameSample;
+    use super::{Figures, hit_rate};
+    use gpui::render_counts::{FRAME_SAMPLES, FrameSample};
 
     fn sample(draw_ms: u32, interval_ms: u32, input_ms: u32) -> FrameSample {
         FrameSample {
@@ -352,11 +360,11 @@ mod tests {
             sample(30, 16, 0),
             sample(4, 16, 9),
         ];
-        let mut scratch = [0; gpui::render_counts::FRAME_SAMPLES];
+        let mut scratch = [0; FRAME_SAMPLES];
         let f = Figures::of(&samples, &mut scratch, 16_666_667);
         assert_eq!(f.frames, 4);
         assert_eq!((f.min_ns, f.max_ns), (1_000_000, 30_000_000));
-        assert!((f.avg_ns - 12_250_000.).abs() < 1.);
+        assert!((f.avg_ns - 9_250_000.).abs() < 1.);
         // Zed's overlay formula: (len - 1) * p / 100.
         assert_eq!(f.p95_ns, 4_000_000);
         assert_eq!(f.p99_ns, 4_000_000);
@@ -368,7 +376,7 @@ mod tests {
 
     #[test]
     fn no_frames_is_no_figures() {
-        let mut scratch = [0; gpui::render_counts::FRAME_SAMPLES];
+        let mut scratch = [0; FRAME_SAMPLES];
         let f = Figures::of(&[], &mut scratch, 16_666_667);
         assert_eq!(f.frames, 0);
         assert_eq!(f.fps, None);
