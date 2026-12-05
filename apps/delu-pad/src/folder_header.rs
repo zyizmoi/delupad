@@ -174,6 +174,12 @@ impl Workspace {
         crate::trash::page_header_with(self, left, 18., cx)
             .child(div().w(px(16.)).flex_none())
             .child(right)
+            .child(div().w(px(8.)).flex_none())
+            .child(self.surface_close(
+                self.layout_seen != crate::delu_mobile::Layout::Wide,
+                "folder-close",
+                cx,
+            ))
             .into_any_element()
     }
 

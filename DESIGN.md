@@ -434,7 +434,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 <a href="design/settings-general.png"><img src="design/settings-general.png" width="420" alt="General: one column of flat rows"></a>
 <a href="design/settings-appearance.png"><img src="design/settings-appearance.png" width="420" alt="Appearance: rows on the left, the sample page on the right"></a>
 
-**Leaving Settings** (decided 4 Dec 2026, audit 35). The way out is the first row of the section column, named after the place you came from, with the `esc` key cap. It is designed with navigation (§10b, frames in `design/navigation/`). "esc back to writing" at the far top right is retired, not doubled: the right side of the settings top bar is empty. A frame that still shows it there was drawn before this.
+**Leaving Settings** (decided 4 Dec 2026, audit 35; amended 5 Dec 2026). Two controls, one step, two jobs. The way out is the first row of the section column, named after the place you came from, with the `esc` key cap. A second, always-visible close sits at the right end of the settings top bar on every layout, including the narrow ones where the section column is hidden (1000 with the sidebar closed, a phone): a 28 px ghost ✕ (44 on touch, 48 on the phone bar) with the tooltip "Back to *the note's title* (Esc)". It is a close, not a step inside Settings: the phone's "‹ Settings" chevron alone goes from a page to the page list. Both leave through the same history step as Back, ⌘W and Esc. It is designed with navigation (§10b, frames in `design/navigation/`). "esc back to writing" stays retired: the close says where it goes, not which mode it leaves.
 
 ### Switches
 
@@ -678,7 +678,7 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 
 <a href="design/navigation/desktop-history-menu.png"><img src="design/navigation/desktop-history-menu.png" width="420" alt="The history list under the Back arrow: eight places, the nearest first"></a>
 
-**The settings exit.** Settings replaces the library sidebar with its own column, so the way out is the first row of that column, where the eye already is. "esc back to writing" no longer sits at the top right; the right side of the settings top bar is empty.
+**The settings exit.** Settings replaces the library sidebar with its own column, so the way out is the first row of that column, where the eye already is. "esc back to writing" no longer sits at the top right. Since 5 Dec 2026 an always-visible close is added at the right end of the bar on every layout (see below); the exit row stays as the named, in-column way out.
 
 <a href="design/navigation/exit-states.png"><img src="design/navigation/exit-states.png" width="560" alt="The settings exit row in every state"></a>
 
@@ -688,7 +688,7 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 - States: hover is the row fill at 60 %, pressed is `--paper-3` and 1 px down, focus is the 2 px ring. It is the first stop in the column's tab order.
 - On touch the row is 44 high and the key cap waits for a hardware key (§7 Key caps).
 
-**One rule for every full-page view.** A view that replaces the sidebar puts its exit in the first row of the column that replaced it. A view that keeps the sidebar (the Graph, Trash) needs no exit row: the pair, Esc, ⌘W and a click on any note all leave it. In a full-page view Back is never greyed: with nothing before, it goes to the default page, as the exit row says.
+**One rule for every full-page view.** A view that replaces the sidebar puts its exit in the first row of the column that replaced it. At the right end of every bar, on every layout, sits its close: a 28 px ghost ✕ (44 on touch), tooltip "Back to *the place you came from* (Esc)". Settings, the Graph, Trash and a folder page all get it, so a view that replaces the note never traps you. A view that keeps the sidebar (the Graph, Trash) keeps the pair too; Esc, ⌘W, the close and a click on any note all leave it. In a full-page view Back is never greyed: with nothing before, it goes to the default page, as the exit row says.
 
 **Settings on a tablet and a phone.** Landscape has the column, so it has the row. In portrait the sidebar button and the pair stay where they are in a note; the button opens the section list as the 320 drawer, with the same exit row first. On a phone Settings is a list of pages with "‹ *place*" above it, and each page says "‹ Settings". This is the design for discrepancy 32.
 
@@ -698,18 +698,18 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 
 **The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>`. The tab says "Delu Pad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
 
-**Keys.** ⌘[ and ⌘] step back and forward. Esc leaves Settings, the Graph or Trash when nothing is open on top. ⌘W in one of those three closes the view and goes back; a second ⌘W, or ⌘W in a note, closes the window. The palette has "Go back" and "Go forward", each with the place's name under it.
+**Keys.** ⌘[ and ⌘] step back and forward. Esc closes the top layer first (a menu, a dialog, a sheet), then a phone page goes to the Settings list, then it leaves Settings, the Graph or Trash. ⌘W in one of those three closes the view and goes back; a second ⌘W, or ⌘W in a note, closes the window. The palette has "Go back" and "Go forward", each with the place's name under it.
 
 Do:
 
 - Keep both arrows in the bar when they are greyed.
-- Name the place on every exit.
+- Name the place on every exit and in the close's tooltip.
 - Put Back in the same slot in every view at a given size.
 
 Don't:
 
-- Write "Back", "Close", "Done" or "Back to writing" on an exit. Say where it goes.
-- Use × to leave a page. × closes a layer: a dialog, a sheet, the palette.
+- Write "Back", "Close", "Done" or "Back to writing" on an exit. Say where it goes; a bare ✕ carries the place in its tooltip.
+- Use × to close a dialog, a sheet or the palette where a chevron would do. A full-page surface that replaced the note is the one exception: one × at its bar's right end, always, is its close (owner, 5 Dec 2026). It never steps inside the surface.
 - Draw the history pair as chevrons, or give a chevron no name.
 - Slide a page on Back or Forward, or show which way it "came from". See motion.md §4.
 - Put a count, a dot or the pear on the arrows, or give Delu a reaction to a step.
