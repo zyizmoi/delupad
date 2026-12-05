@@ -105,8 +105,62 @@ pub(crate) struct Extras {
 
 /// The widest title the bar keeps whole before it takes anything else away.
 const TITLE_MAX: f32 = 420.;
+/// A line of the bar's own text, measured by the text system at the size and weight it is drawn
+/// with. The plan's per-character figures were read from the design frames on the desktop font;
+/// the web build shapes the same text with the same embedded font through another text system, and
+/// the scripts' proportions are not the constants' (QA 47: a title cut at 1000 although the plan
+/// said it fit). Measuring is exact on both and costs one shaped line per distinct string.
+/// Bounded: the bar asks for a handful of short strings and clears the list past [`BAR_TEXT_CACHE`].
+pub(crate) fn bar_text_w(window: &Window, text: &str, size: f32, weight: FontWeight) -> f32 {
+    thread_local! {
+        static WIDTHS: std::cell::RefCell<Vec<((String, u32, u16), f32)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let key = (
+        text.to_owned(),
+        (size * 10.) as u32,
+        (weight.0 / 50.) as u16,
+    );
+    if let Some(w) = WIDTHS.with_borrow(|c| c.iter().find(|(k, _)| *k == key).map(|(_, w)| *w)) {
+        return w;
+    }
+    let mut f = font(crate::theme::ui_family());
+    f.weight = weight;
+    let run = TextRun {
+        len: text.len(),
+        font: f,
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let w = f32::from(
+        window
+            .text_system()
+            .shape_line(SharedString::from(text.to_owned()), px(size), &[run], None)
+            .width,
+    );
+    WIDTHS.with_borrow_mut(|c| {
+        if c.len() >= BAR_TEXT_CACHE {
+            c.clear();
+        }
+        c.push((key, w));
+    });
+    w
+}
+/// How many measured strings the bar keeps.
+const BAR_TEXT_CACHE: usize = 16;
+/// What the bar's flex row spends that the plan's fixed widths do not name: the 6 px gaps
+/// between the controls beside the one [`BAR_GAP`] counts, the checker's 1 px border and the
+/// controls' rounding. Measured against the laid-out frames in
+/// `the_top_bars_title_is_whole_at_900_to_1440`; it is a reserve, so a little too much only drops
+/// an optional control earlier, while too little cuts the title.
+const BAR_EDGE: f32 = 40.;
+
 /// The room a title needs: 6.6 px a character at 13 px semibold (frames: 201 for 32), 7.4 at the
-/// touch size; never under [`TITLE_MIN`], never over [`TITLE_MAX`].
+/// touch size; never under [`TITLE_MIN`], never over [`TITLE_MAX`]. The frames' figures, for the
+/// plan tests; the bar measures the drawn string itself ([`bar_text_w`]).
+#[cfg(test)]
 pub(crate) fn title_need(chars: usize, touch: bool) -> f32 {
     (chars as f32 * if touch { 7.4 } else { 6.9 }).clamp(TITLE_MIN, TITLE_MAX)
 }
@@ -123,15 +177,18 @@ const COUNTER_W: f32 = 48.;
 const COUNTER_TEXT: f32 = 24.;
 /// The width of the crumb's folder and its separator: 6.6 px a character at 13 px, plus the
 /// chevron and two 8 px gaps (frames: "Essays" 76, "Reading notes" 119).
+#[cfg(test)]
 pub(crate) fn folder_w(name: &str) -> f32 {
     6.6 * name.chars().count() as f32 + 32.
 }
 /// The status words: the mark, its gap and 5.6 px a character at 12.5 px (frames: 147 for
 /// "4 notes · 1 open point", 162 for "Delu · read to ¶3 · 1 note"); touch text is 14.5 px.
+#[cfg(test)]
 pub(crate) fn words_w(chars: usize, touch: bool) -> f32 {
     26. + chars as f32 * if touch { 6.5 } else { 5.6 }
 }
 /// The Connections chip with its gap (frames: "6 connections" 125 + 10).
+#[cfg(test)]
 pub(crate) fn chip_w(chars: usize) -> f32 {
     38. + chars as f32 * 7.4
 }
@@ -1496,6 +1553,7 @@ impl Workspace {
         &self,
         pane_w: f32,
         check_dy: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let title = self
@@ -1612,19 +1670,21 @@ impl Workspace {
             } + if arrows_on { pair_w } else { 0. }
                 + if touch { 6. } else { 12. };
         let gx_chip = self.gx_chip(cx).filter(|_| !touch);
-        let chip_chars = gx_chip.map_or(0, |(n, t, p)| {
-            let parts = crate::plural::chip_parts(n, t, p);
-            parts.iter().map(String::len).sum::<usize>() + 3 * (parts.len() - 1)
-        });
+        let chip_text =
+            gx_chip.map(|(n, t, p)| crate::plural::chip_parts(n, t, p).join(" \u{b7} "));
         // What the right side keeps in any case, and what goes as the room shortens, in the
         // design's order (design/navigation/desktop-medium.png): the mic's word, then the cadence
         // list, then the folder and the status words; the title keeps its minimum. Phones keep all.
         let compact = env.layout == crate::delu_mobile::Layout::Compact;
         let gap = if touch { 6. } else { 10. };
+        // Measured in the render tests: 100 px at the tablet size, 131 with the key cap the
+        // two-pane touch bar shows, 113 on the desktop (the frames' 112).
         let check_w = if touch && env.layout != crate::delu_mobile::Layout::Expanded {
-            99.
+            100.
+        } else if touch {
+            131.
         } else {
-            112.
+            113.
         };
         let cadence_w = (if touch { 203. } else { 171. }) + gap;
         let mic_full = if touch { 98. } else { 88. };
@@ -1649,7 +1709,18 @@ impl Workspace {
             } else {
                 0.
             };
-        let room = pane_w - left - right_base - BAR_GAP - title_need(title.chars().count(), touch);
+        // Measured, not estimated: the same string is laid out by the same font at the same size
+        // (QA 47: the estimate said the title fit at 1000 and the web's font cut it).
+        let size = if touch { 14.5 } else { UI };
+        let title_w =
+            bar_text_w(window, &title, size, FontWeight(600.)).clamp(TITLE_MIN, TITLE_MAX);
+        let crumb_w = if folder.is_empty() {
+            0.
+        } else {
+            // the folder, its 4 px padding, the 8 px gaps around the chevron and the chevron itself
+            bar_text_w(window, &folder, size, FontWeight::NORMAL) + 40.
+        };
+        let room = pane_w - left - right_base - BAR_GAP - BAR_EDGE - title_w;
         let extras = if reader && !compact {
             Extras {
                 cadence: cadence_w,
@@ -1662,30 +1733,34 @@ impl Workspace {
         // At 1100 and up the title may give up its slack so the folder stays (QA 45 item 1).
         // Below that, and on touch layouts, the whole title still wins (QA 24 item 7).
         let title_slack = if !touch && pane_w >= 1100. {
-            (title_need(title.chars().count(), touch) - TITLE_FLOOR).max(0.)
+            (title_w - TITLE_FLOOR).max(0.)
         } else {
             0.
         };
-        let mut plan = bar_plan(
-            room,
-            title_slack,
-            folder_w(&folder),
-            if reader {
-                (words_w(
-                    status.chars().count() + if long_status { 7 } else { 0 },
-                    touch,
-                ) - COUNTER_W)
-                    .max(0.)
+        // The status words beyond the folded counter, and the chip, measured at their own size.
+        let words_extra = if reader {
+            let n = self.reader.live().count();
+            let counter = if n == 1 {
+                "1 note".to_owned()
             } else {
-                0.
-            },
-            if chip_chars > 0 {
-                chip_w(chip_chars)
+                format!("{n} notes")
+            };
+            let full = if long_status {
+                format!("Delu \u{b7} {status}")
             } else {
-                0.
-            },
-            extras,
-        );
+                status.clone()
+            };
+            let size = if touch { 13.5 } else { 12.5 };
+            (bar_text_w(window, &full, size, FontWeight(600.))
+                - bar_text_w(window, &counter, size, FontWeight(600.)))
+            .max(0.)
+        } else {
+            0.
+        };
+        let chip_w = chip_text
+            .as_deref()
+            .map_or(0., |t| bar_text_w(window, t, 12.5, FontWeight(600.)) + 38.);
+        let mut plan = bar_plan(room, title_slack, crumb_w, words_extra, chip_w, extras);
         if compact {
             (plan.cadence, plan.mic, plan.mic_label) = (true, true, true);
         }

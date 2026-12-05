@@ -70,10 +70,12 @@ try:
             "01JET5W3CQ8M2K4N6P7R9S0TW2", "The permit is the only thing keeping our street usable for residents.", "Both can be true if you mean different streets. Which do you mean?")
     boring = "Essays/In defence of boring software.md"
     habits = "Essays/Why I quit tracking habits.md"
-    for rel, nid, line in ((boring, "01JET5W3CQ8M2K4N6P7R9S0TW4", "Pick the dull tool and keep it for ten years."), (habits, "01JET5W3CQ8M2K4N6P7R9S0TW5", "I kept the tool for six weeks. Switching is half the fun.")):
+    # an earlier note a contradiction quotes needs its id and a date: the margin card names it
+    # "Why I quit tracking habits · 19 Sep" (QA 47 item 6; the base notes carry neither)
+    for rel, nid, made, line in ((boring, "01JET5W3CQ8M2K4N6P7R9S0TW4", "2026-11-28", "Pick the dull tool and keep it for ten years."), (habits, "01JET5W3CQ8M2K4N6P7R9S0TW5", "2026-09-19", "I kept the tool for six weeks. Switching is half the fun.")):
         p = os.path.join(stage, "lib", rel)
         t = open(p, encoding="utf-8").read()
-        t = t.replace("---\n", "---\nid: " + nid + "\n", 1) + "\n" + line + "\n"
+        t = t.replace("---\n", "---\nid: " + nid + "\ncreated: " + made + "\n", 1) + "\n" + line + "\n"
         open(p, "w", encoding="utf-8").write(t)
     tension(1, "01JET5W3CQ8M2K4N6P7R9S0TW4", boring, "Pick the dull tool and keep it for ten years.",
             "01JET5W3CQ8M2K4N6P7R9S0TW5", "I kept the tool for six weeks. Switching is half the fun.", "Is the habit tracker an exception, or is the ten-year rule softer than it sounds?")

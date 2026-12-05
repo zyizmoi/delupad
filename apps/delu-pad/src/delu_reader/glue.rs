@@ -1688,7 +1688,10 @@ impl Workspace {
 
     /// The title and date of the note with frontmatter `id`, from the library itself, for a source the mirror's
     /// sample does not hold. Every note of the open library is read once (only the ones with an id are kept).
-    fn library_title_of(&self, id: &str) -> Option<(String, Option<String>)> {
+    /// A source may sit in a folder (`meta.folder`): the earlier notes of the demo library all do, and
+    /// filtering them out left the card without its date (QA 47 item 6). `top` still keeps it to the
+    /// library the reader works in.
+    pub(crate) fn library_title_of(&self, id: &str) -> Option<(String, Option<String>)> {
         let mut cache = self.reader.lib_ids.borrow_mut();
         let ids = cache.get_or_insert_with(|| {
             let top = self.reader.top.as_deref();
@@ -1699,7 +1702,6 @@ impl Workspace {
                         Some(e.top.as_str()) == top
                             && e.meta.markdown
                             && !e.meta.local()
-                            && e.meta.folder.is_none()
                             && e.meta.kind.is_doc()
                     })
                     .filter_map(|e| {

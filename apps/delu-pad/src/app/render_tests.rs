@@ -1114,8 +1114,10 @@ fn open_in_subfolder_titled<'a>(
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(dir.join("Essays")).expect("temp library");
+    // the title is the file's name in this library (a note's Markdown keeps no title in front
+    // matter), so a long title means a long file name, as the demo library's fixture has
     std::fs::write(
-        dir.join("Essays/Parking.md"),
+        dir.join(format!("Essays/{title}.md")),
         format!("# {title}\n\nCities copy the same parking quota.\n"),
     )
     .expect("note");
@@ -1136,7 +1138,7 @@ fn open_in_subfolder_titled<'a>(
             let id = w
                 .entries
                 .iter()
-                .find(|e| e.meta.rel.ends_with("Parking.md"))
+                .find(|e| e.meta.rel.ends_with(&format!("/{title}.md")))
                 .map(|e| e.id.clone())
                 .expect("the note is listed");
             w.open(&id, window, cx);
@@ -1583,6 +1585,31 @@ fn the_palettes_new_note_works_on_the_trash_page(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, _| {
         assert_eq!(w.entries.len(), before + 1, "a note was made");
         assert!(w.current.is_some(), "and it is open");
+    });
+}
+
+/// QA 47 item 2: "Open settings" from the Graph page, through the palette as it is used (⌘K, the
+/// query typed, ↩), stayed on the Graph. The action is dispatched once the palette has closed and
+/// the workspace root has the keys; the direct row call in the test above never typed the query.
+#[gpui::test]
+fn open_settings_from_the_graph_through_the_palettes_enter(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_input("Open settings");
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.view,
+            View::Settings,
+            "the palette's Enter opened Settings"
+        );
+        assert!(!w.search_open, "and closed the palette");
     });
 }
 
@@ -3461,12 +3488,117 @@ fn clicking_the_top_bars_folder_crumb_opens_the_folder(cx: &mut TestAppContext) 
     });
 }
 
+/// QA 47 item 7: deleting the open note left its crumb, `saved`, `0 words` and `Markdown` in the
+/// bar and the status bar (and the editor gone): the window was between notes. A neighbour opens
+/// and the bars are its own.
+#[gpui::test]
+fn deleting_the_open_note_opens_a_neighbour_without_leftovers(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "Umbrella".to_owned(),
+            "# Umbrella\n\nOne two three.\n".to_owned(),
+        ),
+        ("Two".to_owned(), "# Two\n\nTwo.\n".to_owned()),
+        ("Three".to_owned(), "# Three\n\nThree.\n".to_owned()),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1360., 900.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    ws.update_in(cx, |w, window, cx| {
+        w.delete_docs(std::slice::from_ref(&id), window, cx)
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let (now, editor, in_entries) = ws.read_with(cx, |w, _| {
+        (
+            w.current.clone(),
+            w.editor.is_some(),
+            w.current
+                .as_ref()
+                .is_some_and(|c| w.entries.iter().any(|e| &e.id == c)),
+        )
+    });
+    assert!(editor, "a note is open after the delete");
+    assert!(
+        now.as_deref() != Some(id.as_str()) && in_entries,
+        "the neighbour is open, not the deleted id: {now:?}"
+    );
+    for slot in ["status-saved", "status-words", "status-format"] {
+        assert!(cx.debug_bounds(slot).is_some(), "{slot} with the neighbour");
+    }
+    assert!(
+        cx.debug_bounds("top-bar-title").is_some(),
+        "the neighbour's title is drawn"
+    );
+    let title_w = cx
+        .debug_bounds("top-bar-title")
+        .map_or(0., |b| f32::from(b.size.width));
+    assert!(title_w > 10., "not an empty title: {title_w}");
+}
+
+/// QA 47 item 8: a root note's Trash row said it would go back to "My documents" instead of the
+/// library's own name. The row reads the live parent when there is one, else the library.
+#[gpui::test]
+fn a_root_notes_trash_row_names_the_library(cx: &mut TestAppContext) {
+    let files = [
+        ("Umbrella".to_owned(), "# Umbrella\n\nOne.\n".to_owned()),
+        ("Two".to_owned(), "# Two\n\nTwo.\n".to_owned()),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let (id, library) = ws.read_with(cx, |w, _| {
+        (
+            w.current.clone().expect("a note is open"),
+            w.front_top_name(),
+        )
+    });
+    assert!(
+        !library.is_empty() && library != "My documents",
+        "the library has a name of its own: {library:?}"
+    );
+    ws.update_in(cx, |w, window, cx| w.delete_docs(&[id], window, cx));
+    cx.run_until_parked();
+    let (row, at) = ws.read_with(cx, |w, _| {
+        let t = w.trash.first().expect("the note is in the Trash");
+        (w.trash_location(t), t.parent.clone())
+    });
+    assert_eq!(at, None, "a root note's parent is the library itself");
+    assert_eq!(row, library, "the row names the library, not My documents");
+}
+
+/// QA 47 item 6: the contradiction card on *In defence of boring software* named its source
+/// *Why I quit tracking habits* without its date. Both live in `Essays/`; the library lookup
+/// filtered `meta.folder.is_none()`, so every note in a folder was skipped and the card fell back
+/// to the mirror's copy, which had no `created`. The source's date comes from its library file.
+#[gpui::test]
+fn a_sources_date_comes_from_its_library_file_inside_a_folder(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "Essays/In defence of boring software".to_owned(),
+            "# In defence of boring software\n\nPick the dull tool and keep it.\n".to_owned(),
+        ),
+        (
+            "Essays/Why I quit tracking habits".to_owned(),
+            "---\nid: 01SRCDATE\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let got = ws.read_with(cx, |w, _| w.library_title_of("01SRCDATE"));
+    assert_eq!(
+        got,
+        Some((
+            "Why I quit tracking habits".to_owned(),
+            Some("19 Sep".to_owned())
+        )),
+        "a note in Essays/ is looked up like one at the root"
+    );
+}
+
 /// The folder crumb is drawn whenever it fits, and the title is cut before the folder goes
 /// (QA 45 item 1: it was dropped at 1440 and 1100 with room to spare).
 #[gpui::test]
 fn the_folder_crumb_stays_at_1440_and_1100(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) =
-        open_in_subfolder_titled(cx, "Stop making cities build parking for everyone");
+    // the demo's fixture title (QA 47: "for everyone" was never in its display title)
+    let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Stop making cities build parking");
     for (w, sidebar) in [(1440., true), (1440., false), (1100., true), (1100., false)] {
         ws.update(cx, |v, cx| {
             v.sidebar_open = sidebar;
@@ -3494,6 +3626,7 @@ fn a_drawer_row_has_an_always_drawn_more_button(cx: &mut TestAppContext) {
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
+    // the drawer's 160 ms presence runs on the wall clock (design::motion), not the test clock
     std::thread::sleep(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
@@ -3513,6 +3646,115 @@ fn a_drawer_row_has_an_always_drawn_more_button(cx: &mut TestAppContext) {
     cx.simulate_click(more.center(), gpui::Modifiers::none());
     ws.read_with(cx, |w, _| {
         assert!(w.row_menu.is_none(), "a second press closes it")
+    });
+}
+
+/// QA 47 item 4: a click on a sidebar row gives the tree the arrow keys and the row its ring, on
+/// a touch tap (the web's route) as with a mouse: the key handlers need the window's own focus.
+#[gpui::test]
+fn a_touch_tap_on_a_folder_row_puts_arrows_on_the_tree(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder(cx);
+    ws.update(cx, |v, cx| {
+        v.sidebar_open = true;
+        v.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    let (essays, row) = ws.read_with(cx, |w, _| {
+        let id = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the Essays folder");
+        let b = w
+            .more_bounds
+            .borrow()
+            .get(&format!("doc-{id}"))
+            .copied()
+            .expect("the row is drawn");
+        (id, b)
+    });
+    let at = gpui::point(row.left() - px(60.), row.center().y);
+    // the tap the browser sends: a touch start and end, which the recognizer turns into a click
+    for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(7),
+            phase,
+            position: at,
+            predicted_position: None,
+            force: None,
+        });
+    }
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let focused = cx.update(|window, cx| ws.read_with(cx, |w, _| w.focus.is_focused(window)));
+    assert!(focused, "the tap gave the window's own keys back");
+    cx.simulate_keystrokes("down");
+    draw(cx, &ws, (1440., 900.));
+    let (lit, cursor) = ws.read_with(cx, |w, _| (w.tree_lit.clone(), w.tree_cursor.clone()));
+    assert!(lit.is_some(), "the cursor row is ringed: {cursor:?}");
+    assert_eq!(lit, cursor);
+    assert!(cursor.is_some(), "why {essays}");
+}
+
+/// QA 47 item 3: in the 390 drawer a long press and a right-click both open the row's menu. The
+/// route is the real one: a touch start (the gesture recognizer's 500 ms timer) and a right mouse
+/// down, not a call into the row.
+#[gpui::test]
+fn a_drawer_rows_menu_opens_by_long_press_and_right_click(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    // the drawer's 160 ms presence runs on the wall clock (design::motion), not the test clock
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    let slot = format!("touch-more-{id}");
+    let more = ws
+        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
+        .expect("the row is drawn");
+    let at = gpui::point(more.left() - px(40.), more.center().y);
+    // a long press, from the touch the browser sends to the timer the recognizer sets
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(1),
+        phase: gpui::TouchPhase::Started,
+        position: at,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.row_menu.as_ref().map(|m| m.id.as_str()),
+            Some(id.as_str()),
+            "a long press opens the row menu"
+        );
+    });
+    // the menu's own commands are elsewhere; close it and try the right button on the row
+    ws.update(cx, |w, cx| {
+        w.row_menu = None;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.row_menu.as_ref().map(|m| m.id.as_str()),
+            Some(id.as_str()),
+            "a right-click opens the row menu"
+        );
     });
 }
 
@@ -3911,4 +4153,56 @@ fn a_press_outside_a_menu_in_the_drawer_does_not_reach_the_row_under_it(cx: &mut
         );
         assert!(w.mobile.drawer, "the drawer stays");
     });
+}
+
+/// QA 47 item 5: at 1000 the top bar cut the title while keeping the folder crumb (`Essays ›
+/// Stop making cities build pa…`). The title keeps its whole width first: it is measured in the
+/// bar's own font, so the plan cannot be wrong about a string the web shapes differently, and the
+/// crumb stays only when the measured title and crumb fit beside the controls.
+#[gpui::test]
+fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
+    const TITLE: &str = "Stop making cities build parking";
+    let (ws, cx, _dir) = open_in_subfolder_titled(cx, TITLE);
+    for (w, sidebar) in [
+        (820., true),
+        (900., true),
+        (1000., true),
+        (1000., false),
+        (1100., true),
+        (1100., false),
+        (1440., true),
+        (1440., false),
+    ] {
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = sidebar;
+            v.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        for _ in 0..3 {
+            draw(cx, &ws, (w, 900.));
+        }
+        let layout = ws.read_with(cx, |_, cx| crate::delu_mobile::env(cx).layout);
+        let size = if layout == crate::delu_mobile::Layout::Wide {
+            13.
+        } else {
+            14.5
+        };
+        let want = cx.update(|window, _| {
+            crate::delu_shell::bar_text_w(window, TITLE, size, gpui::FontWeight(600.))
+        });
+        let title = cx
+            .debug_bounds("top-bar-title")
+            .expect("the title is drawn");
+        assert!(
+            f32::from(title.size.width) >= want - 0.5,
+            "{w}, sidebar {sidebar}: the title is cut to {} of {want}",
+            f32::from(title.size.width)
+        );
+        let crumb = cx.debug_bounds("top-bar-crumb").is_some();
+        match w {
+            900. => assert!(!crumb, "{w}: no folder crumb at the medium width"),
+            1100. | 1440. => assert!(crumb, "{w}, sidebar {sidebar}: the crumb fits"),
+            _ => {}
+        }
+    }
 }
