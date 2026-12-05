@@ -2621,6 +2621,11 @@ impl Workspace {
 
     pub(crate) fn open_settings(&mut self, page: Page, cx: &mut Context<Self>) {
         self.cancel_shortcut_recording(cx);
+        // a page asked for inside Settings is a browser entry of its own on the web, so Back
+        // lands on the list (the phone) or the page before it (QA 48 A12)
+        #[cfg(target_family = "wasm")]
+        let inside = self.view == View::Settings
+            && (self.settings_page != page || crate::delu_settings::phone_list_open(cx));
         self.settings_page = page;
         self.theme_menu = None;
         self.pref_menu = None;
@@ -2631,6 +2636,10 @@ impl Workspace {
         }
         // a page was asked for, by a deep link or a row of the phone's list
         crate::delu_settings::set_phone_list(false, cx);
+        #[cfg(target_family = "wasm")]
+        if inside {
+            self.web_mirror_settings_page(cx);
+        }
         cx.notify();
     }
 
@@ -2672,6 +2681,10 @@ impl Workspace {
             };
             div()
                 .id("settings-content")
+                // tests: which page a settings address drew
+                .when(cfg!(test), |d| {
+                    d.debug_selector(move || format!("settings-page-{page:?}"))
+                })
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.settings_scroll)

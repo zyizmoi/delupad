@@ -21,6 +21,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) 
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
         super::bind_keys(cx);
+        crate::regions::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
         cx.set_global(SharedStore::with_top_folders(
             delu_doc::top_folders::TopFolders::transient(),
@@ -726,6 +727,7 @@ fn open_files_with<'a>(
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
         super::bind_keys(cx);
+        crate::regions::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
         cx.set_global(SharedStore::with_top_folders(
             delu_doc::top_folders::TopFolders::transient(),
@@ -1185,6 +1187,7 @@ fn open_in_subfolder_titled<'a>(
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
         super::bind_keys(cx);
+        crate::regions::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
         cx.set_global(SharedStore::with_top_folders(
             delu_doc::top_folders::TopFolders::transient(),
@@ -4265,4 +4268,236 @@ fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
             _ => {}
         }
     }
+}
+
+/// QA 48 A12: Browser Back from an inner Settings page left Settings in one step; the phone's list
+/// of pages was never a stop. Each page is a browser entry of its own and `#/settings` is the
+/// list's address: this drives the address the browser reaches and asserts the screen drawn.
+#[gpui::test]
+fn a_settings_address_draws_its_page_and_the_phone_list(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(View::Settings, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("settings-phone-list").is_some(),
+        "the phone opens on the list"
+    );
+
+    // an inner page's address, as Back and Forward reach it
+    ws.update(cx, |w, cx| {
+        w.web_apply_settings_hash("#/settings/editor", cx)
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("settings-phone-list").is_none(),
+        "a page, not the list"
+    );
+    assert!(
+        cx.debug_bounds("settings-page-Editor").is_some(),
+        "the page the address names is drawn"
+    );
+
+    // Back, onto the list's address: the list is drawn, Settings stays open
+    ws.update(cx, |w, cx| w.web_apply_settings_hash("#/settings", cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("settings-phone-list").is_some(),
+        "Back lands on the list of pages"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+}
+
+/// QA 48 C10: the first F6 rang a row the arrow keys had walked earlier, not the open note, and the
+/// second kept the tree's ring. The ring is asserted on the drawn row, then its absence.
+#[gpui::test]
+fn f6_lands_on_the_open_notes_row_then_leaves_the_tree(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "Essays/Parking".to_owned(),
+            "# Parking\n\nCities copy the same parking quota.\n".to_owned(),
+        ),
+        (
+            "Essays/Zzz other".to_owned(),
+            "# Zzz other\n\nAnother page in the folder.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |v, cx| {
+        v.sidebar_open = true;
+        v.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let (parking, essays_row) = ws.read_with(cx, |w, _| {
+        let parking = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the open note");
+        let essays = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the Essays folder");
+        let row = w
+            .more_bounds
+            .borrow()
+            .get(&format!("doc-{essays}"))
+            .copied()
+            .expect("the folder row is drawn");
+        (parking, row)
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    draw(cx, &ws, (1440., 900.));
+
+    // the arrow keys walk to another row first, as in the QA run
+    cx.simulate_click(
+        gpui::point(essays_row.left() - px(60.), essays_row.center().y),
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_keystrokes("down");
+    draw(cx, &ws, (1440., 900.));
+    let walked = ws.read_with(cx, |w, _| w.tree_cursor.clone());
+    assert_ne!(
+        walked.as_deref(),
+        Some(parking.as_str()),
+        "the cursor was moved off the open note"
+    );
+
+    // back into the note, then F6
+    cx.simulate_click(gpui::point(px(700.), px(420.)), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("f6");
+    draw(cx, &ws, (1440., 900.));
+    let lit = cx
+        .debug_bounds("sidebar-label-focused")
+        .expect("the cursor row is ringed");
+    let open_row = ws.read_with(cx, |w, _| {
+        w.more_bounds
+            .borrow()
+            .get(&format!("doc-{parking}"))
+            .copied()
+    });
+    let open_row = open_row.expect("the open note's row is drawn");
+    assert!(
+        (f32::from(lit.center().y) - f32::from(open_row.center().y)).abs() < 4.,
+        "F6 rings the open note's row, not the walked one: {} vs {}",
+        f32::from(lit.center().y),
+        f32::from(open_row.center().y)
+    );
+
+    // the second F6 leaves the tree: no ring, the header has the keys
+    cx.simulate_keystrokes("f6");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("sidebar-label-focused").is_none(),
+        "the tree's ring is gone"
+    );
+    let header = cx.update(|window, cx| {
+        ws.read_with(cx, |w, _| {
+            (
+                w.parts.header.contains_focused(window, cx),
+                w.tree_lit.clone(),
+            )
+        })
+    });
+    assert!(header.0, "the header part has the keys");
+    assert_eq!(header.1, None, "and the tree shows no lit row");
+}
+
+/// QA 48 C17: a scope names exactly the notes it singles out. The drawn canvas is read, not the
+/// scene's plan: every note in the folder is named, and a note outside it is not.
+#[gpui::test]
+fn a_scoped_folder_names_its_notes_and_no_others(cx: &mut TestAppContext) {
+    let mut files: Vec<(String, String)> = (1..=6)
+        .map(|i| {
+            let links: Vec<String> = (1..=6)
+                .filter(|j| *j != i)
+                .map(|j| format!("[[S{j}]]"))
+                .collect();
+            (
+                format!("Snailbox/S{i}"),
+                format!("# S{i}\n\nA note in the folder. {}\n", links.join(" ")),
+            )
+        })
+        .collect();
+    files.push((
+        "Cities/C1".to_owned(),
+        "# C1\n\nA note outside the scope. [[S1]]\n".to_owned(),
+    ));
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    ws.update(cx, |w, cx| {
+        w.gx.scope.scope = crate::delu_graph::ui::scope::Scope::Folder("Snailbox".to_owned());
+        if let Some(canvas) = w.gx.canvas.clone() {
+            canvas.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    let labels = ws.read_with(cx, |w, cx| {
+        w.gx.canvas
+            .as_ref()
+            .map(|c| c.read(cx).painted_labels())
+            .unwrap_or_default()
+    });
+    for i in 1..=6 {
+        assert!(
+            labels.iter().any(|l| l == &format!("S{i}")),
+            "S{i} is drawn: {labels:?}"
+        );
+    }
+    assert!(
+        !labels.iter().any(|l| l == "C1"),
+        "a note outside the scope is not named: {labels:?}"
+    );
+}
+
+/// QA 48 C12: the margin card's earlier note is drawn with its date when the library's file has
+/// one (the bundled fixture had lost it; the browser keeps a saved copy across builds, which the
+/// sample refresh in web.rs replaces). The drawn source line is asserted, not the lookup.
+#[gpui::test]
+fn a_dated_margin_source_is_drawn_with_its_date(cx: &mut TestAppContext) {
+    let note = "# In defence of boring software\n\nPick the dull tool and keep it for ten years.\n";
+    let annotation = r#"{"type":"created","event_id":"ev1","at":1,"annotation":{"id":"01QA48CARD00000000000000001","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{"exact":"Pick the dull tool and keep it for ten years.","prefix":"","suffix":"","start":36,"end":85},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{"note_id":"01QA48SRC","block_id":"b1","quote":"I kept the tool for six weeks."}]}}"#;
+    let files = [
+        (
+            "Essays/In defence of boring software".to_owned(),
+            format!("---\nid: 01QA48SELF\n---\n{note}"),
+        ),
+        (
+            "Essays/Why I quit tracking habits".to_owned(),
+            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
+                .to_owned(),
+        ),
+        (
+            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+            format!("{annotation}\n"),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "In defence of boring software")
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(
+        cx.debug_bounds("margin-source-dated").is_some(),
+        "the card's earlier note is drawn with its date"
+    );
 }

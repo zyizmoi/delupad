@@ -186,6 +186,16 @@ impl GraphCanvas {
         self._follow = Some(cx.observe(ws, |_, _, cx| cx.notify()));
     }
 
+    /// Tests: the labels of the frame this canvas last painted — what is drawn, not what was asked
+    /// for. `None` before the first paint.
+    #[cfg(test)]
+    pub(crate) fn painted_labels(&self) -> Vec<String> {
+        self.last
+            .as_ref()
+            .map(|(_, f)| f.labels.iter().map(|l| l.text.clone()).collect())
+            .unwrap_or_default()
+    }
+
     #[cfg(test)]
     pub(crate) fn path_cache(&self) -> &PathCache {
         &self.paths

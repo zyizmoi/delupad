@@ -249,7 +249,7 @@ pub(crate) async fn restore(lib: &str, root: &Path) -> Restored {
             state(|s| s.enabled = true);
             // Loaded under a new folder name: only edits would be saved there, so write the whole tree out now.
             if MIGRATED.with(|m| m.replace(false)) {
-                save_first_run().await;
+                save_all().await;
             }
             r
         }
@@ -312,8 +312,9 @@ async fn restore_inner(lib: &str, root: &Path) -> Result<Restored, StorageError>
     })
 }
 
-/// After the sample library was seeded on a first run: write it all out and mark the copy complete.
-pub(crate) async fn save_first_run() {
+/// Write the whole library out and mark the copy complete: the first run's seed, a reload under a
+/// new folder name, and a refreshed sample (a new build's bundle).
+pub(crate) async fn save_all() {
     if !state(|s| s.enabled) {
         return;
     }

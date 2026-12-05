@@ -144,8 +144,13 @@ impl Workspace {
                 window.focus(&f, cx);
                 crate::design::focus::show(window);
             }
-            // nothing to Tab to there: the window's keys (the sidebar's rows)
-            None => window.focus(&self.focus, cx),
+            // nothing to Tab to there: the part's own container has the keys, so the next F6 goes
+            // on to the following part. Focusing the window took the keys back to the sidebar and
+            // kept its ring (QA 48 C10: a second F6 left the tree unfocused).
+            None => {
+                window.focus(&handle, cx);
+                crate::design::focus::show(window);
+            }
         }
         cx.notify();
     }
