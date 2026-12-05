@@ -859,6 +859,22 @@ impl Core {
         hit
     }
 
+    /// Links a move rewrote on disk (`Store::follow_relinks`: links to files, `[[…]]` links and
+    /// embeds), in the document and across the undo / redo history, outside the edit history, so
+    /// neither writes the old link back. What was typed stays. Whether the document changed.
+    pub fn relink(&mut self, relinks: &crate::store::Relinks) -> bool {
+        for s in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            if relinks.touches(&s.doc) {
+                relinks.apply(&mut std::sync::Arc::make_mut(s).doc);
+            }
+        }
+        let hit = relinks.apply(&mut self.doc);
+        if hit {
+            self.generation += 1;
+        }
+        hit
+    }
+
     /// Every file source this editor can still bring back: the cover, images,
     /// attachments (inline ones too) of the open document, and
     /// of the undo and redo snapshots behind it. The unused-asset sweep reads

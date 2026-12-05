@@ -9,15 +9,112 @@ use std::path::{Path, PathBuf};
 pub const DIR_NAME: &str = "delu-pad";
 
 /// The folder the platform keeps per-user application data in.
+#[cfg(not(feature = "test-state-root"))]
 fn base() -> PathBuf {
     dirs::data_local_dir().unwrap_or_else(vfs::temp_dir)
 }
 
+/// Test-only roots. Enabled by Delu Pad's bin tests as a dev-dependency feature: nothing an app
+/// test resolves about this computer lands in the user's home. Each test asks for a fresh root;
+/// paths are temp-dir paths and a debug assertion names any path that escapes.
+#[cfg(feature = "test-state-root")]
+mod test_state {
+    use super::*;
+    use crate::vfs::PathExt as _;
+    use std::{
+        cell::RefCell,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    thread_local! {
+        static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// A fresh temp root, named after the test that uses it.
+    pub fn reset(name: &str) -> PathBuf {
+        let safe: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("delu-pad-test-{}-{safe}-{n}", vfs::process_id()));
+        set(root.clone());
+        root
+    }
+
+    /// Use this root on this test thread.
+    pub fn set(root: PathBuf) {
+        check(&root);
+        let _ = std::fs::create_dir_all(&root);
+        ROOT.with(|r| *r.borrow_mut() = Some(root));
+    }
+
+    /// The test thread's root, or a fresh one for a thread that never asked for one.
+    pub fn root() -> PathBuf {
+        ROOT.with(|r| r.borrow().clone())
+            .unwrap_or_else(|| reset("thread"))
+    }
+
+    /// Debug assertion: a state path outside the temp dir is a test writing the user's state.
+    pub fn check(path: &Path) {
+        let temp = canonical(&std::env::temp_dir());
+        let got = canonical(path);
+        debug_assert!(
+            got.starts_with(&temp),
+            "test state path outside temp dir: {}",
+            path.display()
+        );
+    }
+
+    fn canonical(path: &Path) -> PathBuf {
+        if let Ok(p) = path.fs_canonicalize() {
+            return p;
+        }
+        path.parent()
+            .and_then(|p| p.fs_canonicalize().ok())
+            .map(|p| p.join(path.file_name().unwrap_or_default()))
+            .unwrap_or_else(|| path.to_path_buf())
+    }
+}
+
+#[cfg(feature = "test-state-root")]
+pub use test_state::{check, reset as reset_test_root, set as set_test_root};
+
 static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// The application data folder. Cached: the path is worked out once per run.
+/// The application data folder. Cached once per run in normal builds; each test gets its own temp root.
 pub fn data_dir() -> PathBuf {
+    #[cfg(feature = "test-state-root")]
+    {
+        let root = test_state::root();
+        test_state::check(&root);
+        root
+    }
+    #[cfg(not(feature = "test-state-root"))]
     DIR.get_or_init(|| base().join(DIR_NAME)).clone()
+}
+
+/// The folder for caches this computer keeps (the parsed-note list, models, and so on).
+pub fn cache_dir() -> PathBuf {
+    #[cfg(feature = "test-state-root")]
+    {
+        let dir = test_state::root().join("cache");
+        test_state::check(&dir);
+        dir
+    }
+    #[cfg(not(feature = "test-state-root"))]
+    dirs::cache_dir()
+        .unwrap_or_else(vfs::temp_dir)
+        .join(DIR_NAME)
 }
 
 /// Uses `dir` as the data folder for this run. False when it is too late: the folder was

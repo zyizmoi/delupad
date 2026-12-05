@@ -91,10 +91,10 @@
     "measured": null
   },
   "latency.note_scroll_p95_ms": {
-    "max": 8,
-    "status": "proposed",
-    "source": "CONSTITUTION Article 4: smooth scrolling (worst wheel step's frame p95 in perf-note-scroll.txt, a mixed-block note, release build)",
-    "measured": null
+    "max": 6,
+    "status": "measured",
+    "source": "CONSTITUTION Article 4: worst wheel-step frame p95 across the three note-scroll scenes (perf-note-scroll.txt, perf-scroll-million.txt and perf-scroll-5kb.txt), release build. 5 Dec 2026: 4.30 ms, after the glyph-atlas warm-up and bounded laid-out-line cache; the 5 KB note went from 5.86 to 2.51 ms",
+    "measured": 4.3
   },
   "latency.scroll_p95_ms": {
     "max": 16,

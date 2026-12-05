@@ -144,6 +144,7 @@ impl TopFolders {
     /// `DELU_FOLDERS` says (test runs with several top-level folders, which must not
     /// touch this computer's list).
     pub fn list_file() -> PathBuf {
+        #[cfg(not(feature = "test-state-root"))]
         if let Some(f) = std::env::var_os("DELU_FOLDERS") {
             return PathBuf::from(f);
         }
@@ -154,10 +155,18 @@ impl TopFolders {
     /// when `folders.json` is not there yet, and left in place (older builds
     /// read it; it is also the way back). Drop the reading after 0.1.16.
     fn old_list_file() -> Option<PathBuf> {
+        #[cfg(not(feature = "test-state-root"))]
         if std::env::var_os("DELU_FOLDERS").is_some() {
             return None;
         }
-        Some(crate::app_dirs::data_dir().join("roots.json"))
+        #[cfg(feature = "test-state-root")]
+        {
+            None
+        }
+        #[cfg(not(feature = "test-state-root"))]
+        {
+            Some(crate::app_dirs::data_dir().join("roots.json"))
+        }
     }
 
     /// The list in `path`, if it is there and reads.
@@ -171,35 +180,13 @@ impl TopFolders {
     /// builds before it used, and the folders it had opened in place. With
     /// `DELU_HOME`, that folder alone (test runs touch nothing else).
     pub fn entries() -> (Vec<TopFolderEntry>, bool) {
-        // Several top-level folders in a test run: the list in its own file, `DELU_HOME` first when it is new.
-        if std::env::var_os("DELU_FOLDERS").is_some() {
+        #[cfg(feature = "test-state-root")]
+        {
             if let Some(v) = Self::read_list(&Self::list_file()) {
                 return (v, false);
             }
-            let home = std::env::var_os("DELU_HOME").map(|h| TopFolderEntry {
-                key: new_key(),
-                path: PathBuf::from(h),
-                bookmark: None,
-                added: now(),
-            });
-            return (home.into_iter().collect(), false);
-        }
-        if let Some(home) = std::env::var_os("DELU_HOME") {
-            // Named by its path, so two test runs never share what this computer keeps.
-            let path = PathBuf::from(home);
-            return (
-                vec![TopFolderEntry {
-                    key: crate::store::library_key(&path),
-                    path,
-                    bookmark: None,
-                    added: 0,
-                }],
-                true,
-            );
-        }
-        if cfg!(target_family = "wasm") {
             let path = Store::default_dir();
-            return (
+            (
                 vec![TopFolderEntry {
                     key: crate::store::library_key(&path),
                     path,
@@ -207,18 +194,60 @@ impl TopFolders {
                     added: 0,
                 }],
                 true,
-            );
+            )
         }
-        if let Some(v) = Self::read_list(&Self::list_file()) {
-            return (v, false);
+        #[cfg(not(feature = "test-state-root"))]
+        {
+            // Several top-level folders in a test run: the list in its own file, `DELU_HOME` first when it is new.
+            if std::env::var_os("DELU_FOLDERS").is_some() {
+                if let Some(v) = Self::read_list(&Self::list_file()) {
+                    return (v, false);
+                }
+                let home = std::env::var_os("DELU_HOME").map(|h| TopFolderEntry {
+                    key: new_key(),
+                    path: PathBuf::from(h),
+                    bookmark: None,
+                    added: now(),
+                });
+                return (home.into_iter().collect(), false);
+            }
+            if let Some(home) = std::env::var_os("DELU_HOME") {
+                // Named by its path, so two test runs never share what this computer keeps.
+                let path = PathBuf::from(home);
+                return (
+                    vec![TopFolderEntry {
+                        key: crate::store::library_key(&path),
+                        path,
+                        bookmark: None,
+                        added: 0,
+                    }],
+                    true,
+                );
+            }
+            if cfg!(target_family = "wasm") {
+                let path = Store::default_dir();
+                return (
+                    vec![TopFolderEntry {
+                        key: crate::store::library_key(&path),
+                        path,
+                        bookmark: None,
+                        added: 0,
+                    }],
+                    true,
+                );
+            }
+            if let Some(v) = Self::read_list(&Self::list_file()) {
+                return (v, false);
+            }
+            if let Some(v) = Self::old_list_file().and_then(|p| Self::read_list(&p)) {
+                return (v, false);
+            }
+            (Self::from_legacy(), false)
         }
-        if let Some(v) = Self::old_list_file().and_then(|p| Self::read_list(&p)) {
-            return (v, false);
-        }
-        (Self::from_legacy(), false)
     }
 
     /// The library and opened folders builds before top-level folders kept.
+    #[cfg(not(feature = "test-state-root"))]
     fn from_legacy() -> Vec<TopFolderEntry> {
         let lib = Store::legacy_dir();
         let mut out = vec![];
