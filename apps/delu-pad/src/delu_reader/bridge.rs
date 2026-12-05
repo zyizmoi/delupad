@@ -526,11 +526,6 @@ impl Bridge {
         self.session.hold_unread();
     }
 
-    /// The model every run asks.
-    pub(crate) fn model_name(&self) -> String {
-        self.session.model().model.clone()
-    }
-
     /// Sends a run to the model and waits for the reply, without borrowing the bridge.
     pub(crate) fn client(&self) -> SharedLlm<Llm> {
         self.session.client()
@@ -710,19 +705,6 @@ impl Bridge {
         Ok(())
     }
 
-    /// Argue back: the author's reply and the mock reader's answer.
-    pub(crate) fn reply(
-        &mut self,
-        path: &str,
-        id: &AnnotationId,
-        body: &str,
-    ) -> Result<ReplyOutcome, BridgeError> {
-        let vp = Self::path(path)?;
-        let now = now_ms();
-        Ok(drive(self.session.reply(&self.ws, &vp, id, body, now))
-            .ok_or(BridgeError::NotReady)??)
-    }
-
     /// Argue back, first half: stores the author's reply and builds the model request.
     pub(crate) fn start_reply(
         &mut self,
@@ -851,6 +833,13 @@ pub(crate) enum Action {
 
 impl Action {
     /// Parses the debug API's action names.
+    #[cfg_attr(
+        not(any(test, target_family = "wasm")),
+        expect(
+            dead_code,
+            reason = "web-only: the browser's debug API parses action names"
+        )
+    )]
     pub(crate) fn parse(s: &str) -> Option<Self> {
         match s {
             "accept" | "fair" | "fair_point" => Some(Self::Accept),
@@ -860,9 +849,6 @@ impl Action {
         }
     }
 }
-
-/// Notes by path, for building a bridge from a map.
-pub(crate) type Notes = HashMap<String, String>;
 
 #[cfg(test)]
 mod tests {

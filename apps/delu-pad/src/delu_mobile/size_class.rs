@@ -118,6 +118,13 @@ impl LayoutTracker {
     }
 
     /// The layout chosen by the last [`Self::update`].
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only: the size-class tests assert the tracked layout"
+        )
+    )]
     pub(crate) fn layout(&self) -> Layout {
         self.current
     }

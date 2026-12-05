@@ -979,7 +979,6 @@ impl Workspace {
             Confirm::SaveFailed => self.resolve_save_failed(true, window, cx),
             Confirm::Migrate(_) => self.migrate_library(window, cx),
             Confirm::RemoveFolder(key, _) => self.remove_folder(&key, window, cx),
-            Confirm::Import { what, target } => self.import_dropped(what, target, window, cx),
             Confirm::Convert { id, markdown, .. } => self.convert_doc(&id, markdown, window, cx),
             Confirm::AddFolder(ask) => self.add_asked_folder(ask, window, cx),
         }
@@ -1117,19 +1116,6 @@ impl Workspace {
                 crate::settings::tr("转换", "Convert"),
                 false,
             ),
-            Confirm::Import { what, target } => {
-                let place = self.drop_place(target);
-                let what_s = match what {
-                    crate::app::DropImport::Files(p) if p.len() == 1 => crate::localized_format!("「{}」", "“{}”", p[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
-                    crate::app::DropImport::Files(p) => crate::localized_format!("这 {} 项", "these {} items", p.len()),
-                };
-                (
-                    crate::localized_format!("是否将{}导入到「{}」？", "Import {} into “{}”?", what_s, place),
-                    crate::settings::tr("会复制一份到文档库里，原文件不会改动。", "A copy goes into the library; the original file is left as it is.").to_string(),
-                    crate::settings::tr("导入", "Import"),
-                    false,
-                )
-            }
             Confirm::AddFolder(ask) => {
                 let name = ask[0].0.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let why = match ask[0].1 {

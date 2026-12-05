@@ -121,6 +121,10 @@ impl Workspace {
     }
 
     /// The background save finished.
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(dead_code, reason = "native-only: the browser build never reaches it")
+    )]
     fn autosave_landed(&mut self, cx: &mut Context<Self>) {
         let Some(job) = self.autosave.take() else {
             return;

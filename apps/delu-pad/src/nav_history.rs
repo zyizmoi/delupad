@@ -139,6 +139,7 @@ impl NavHistory {
     }
 
     /// The sequence number of the entry on screen.
+    #[cfg(any(target_family = "wasm", test))]
     pub fn seq(&self) -> Option<u64> {
         self.at.as_ref().map(|e| e.seq)
     }
@@ -245,17 +246,20 @@ impl NavHistory {
     }
 
     /// Whether the last `visit` made a new entry (the web pushes one then).
+    #[cfg(target_family = "wasm")]
     pub fn moved(&self) -> bool {
         self.moved
     }
 
     /// The steps from here to the `n`th reachable entry (what the browser's `history.go` takes).
+    #[cfg(target_family = "wasm")]
     pub fn steps(&self, dir: Dir, n: usize, exists: impl Fn(&Place) -> bool) -> Option<usize> {
         self.reachable(dir, exists).nth(n).map(|(s, _)| s)
     }
 
     /// A step to the entry with sequence number `seq` (the browser's `popstate`), wherever it is
     /// and whatever it holds. `None` when it is older than the mirror.
+    #[cfg(target_family = "wasm")]
     pub fn target_seq(&mut self, seq: u64) -> Option<Place> {
         let find = |s: &VecDeque<Entry>| s.iter().rev().position(|e| e.seq == seq);
         let (dir, i) = if let Some(i) = find(&self.back) {
@@ -441,6 +445,8 @@ mod mirror {
 
 /// What the browser's `popstate` means: the direction to the entry with sequence
 /// number `to` from the one on screen. `None` when it is the same one.
+#[cfg(any(target_family = "wasm", test))]
+#[cfg(test)]
 pub fn web_direction(current: u64, to: u64) -> Option<Dir> {
     match to.cmp(&current) {
         std::cmp::Ordering::Less => Some(Dir::Back),
@@ -453,6 +459,7 @@ pub fn web_direction(current: u64, to: u64) -> Option<Dir> {
 /// note or folder id is in the library. An unknown id or a malformed hash opens the default page;
 /// an unknown note id also says so with a toast.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(any(target_family = "wasm", test))]
 pub enum Route {
     Open(Place),
     /// The default page, with the toast "That note isn't in this library."
@@ -461,6 +468,7 @@ pub enum Route {
     None,
 }
 
+#[cfg(any(target_family = "wasm", test))]
 pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
     let h = hash.trim_start_matches('#');
     if h.is_empty() {
@@ -487,6 +495,7 @@ pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
 }
 
 /// The hash for a place: ids only, never a title or a path (spec 8.2; privacy article 6).
+#[cfg(any(target_family = "wasm", test))]
 pub fn hash_for(place: &Place, settings_page: &str) -> String {
     match place {
         Place::Note(id) => format!("#/n/{id}"),
@@ -503,6 +512,8 @@ pub fn hash_for(place: &Place, settings_page: &str) -> String {
 
 /// What Android's system back does, in order (spec 6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(any(target_family = "wasm", test))]
+#[cfg(any(target_os = "android", test))]
 pub enum BackStep {
     CloseLayer,
     /// From a settings page to the Settings list (phone).
@@ -514,6 +525,8 @@ pub enum BackStep {
     Unhandled,
 }
 
+#[cfg(any(target_family = "wasm", test))]
+#[cfg(any(target_os = "android", test))]
 pub fn back_step(
     layer_open: bool,
     settings_page_open: bool,

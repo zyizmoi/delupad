@@ -9,12 +9,6 @@ use std::{cell::Cell, collections::HashSet, rc::Rc};
 use web_time::Instant;
 
 const PITCH: f32 = crate::sidebar::ROW_H + crate::sidebar::ROW_GAP;
-/// Whether clicking a folder open or shut animates (the drawer below): 外观 ›
-/// 动画 › 丰富. Otherwise rows appear and go in the same frame. Lifting and
-/// dropping an open folder keep their drawers either way.
-fn animate_folding() -> bool {
-    crate::settings::motion_high()
-}
 /// Where a row at tree depth `depth` is drawn: a top-level folder is a group heading at the left
 /// edge, and what it holds starts there too (no indent for the heading's level).
 fn vx(depth: usize) -> f32 {
@@ -66,7 +60,6 @@ struct RowCache {
     order: Option<crate::folder_page::Order>,
     expanded: HashSet<String>,
     rows: Rc<Vec<Row>>,
-    by_id: Rc<Vec<usize>>,
     parents: HashSet<String>,
 }
 
@@ -189,19 +182,13 @@ impl Fade {
 }
 
 const SHOW: Fade = Fade::new(1., 260., 30.);
-const HOVER_IN: (f32, f32) = (1100., 66.);
-const HOVER_OUT: (f32, f32) = (300., 35.);
-/// The row the pointer just left for another one: gone in about 80 ms.
-const HOVER_SWITCH: (f32, f32) = (2500., 100.);
 pub(crate) const QUICK: Fade = Fade::new(0., 520., 46.);
-const VANISH: Fade = Fade::new(0., 900., 60.);
 
 /// Everything a row animates besides its place: entering, hover wash, the glow
 /// after landing, the icon's bounce and the card it sinks back from.
 #[derive(Clone, Copy)]
 struct RowFx {
     show: Fade,
-    hover: Fade,
     glow: Fade,
     pop: Fade,
     lift: Fade,
@@ -210,106 +197,11 @@ impl RowFx {
     fn new() -> Self {
         Self {
             show: SHOW,
-            hover: Fade::new(0., HOVER_IN.0, HOVER_IN.1),
             glow: Fade::new(0., 22., 9.4),
             pop: Fade::new(1., 600., 15.),
             lift: Fade::new(0., 170., 26.),
         }
     }
-    fn step(&mut self, dt: f32) -> bool {
-        let mut m = false;
-        for f in [
-            &mut self.show,
-            &mut self.hover,
-            &mut self.glow,
-            &mut self.pop,
-            &mut self.lift,
-        ] {
-            m |= f.step(dt);
-        }
-        m
-    }
-}
-
-/// A row that just left the list some other way than its folder closing (it was
-/// deleted, or lifted with a dragged folder): it fades out where it stood.
-struct Leaving {
-    row: Row,
-    pos: Spring,
-    alpha: Fade,
-}
-
-/// A folder opening or closing, as one drawer: a clip under the folder's row
-/// that grows or shrinks, its rows already in their final places inside, so
-/// the edge reveals them in reading order and nothing ever overlaps. The rows
-/// below ride on the edge. `folder: None`: the whole list as one drawer;
-/// `anchor`: a lifted folder has no row on screen, so its drawer closes at
-/// that row index instead (the slot the row left).
-///
-/// Timed, not sprung: the edge only travels the part of the drawer that can
-/// be seen (the rest appears or goes at once), in a time that grows with that
-/// distance — a couple of rows in 0.15 s, a screenful in 0.25 s — on an
-/// ease-out, so it starts at once and stops without a crawl. Closing takes
-/// four fifths of that. Reversing starts a new run from where the edge is.
-struct Drawer {
-    folder: Option<String>,
-    rows: Vec<Row>,
-    opening: bool,
-    anchor: Option<usize>,
-    h: f32,
-    from: f32,
-    t: f32,
-    dur: Option<f32>,
-    done: bool,
-}
-impl Drawer {
-    fn new(
-        folder: Option<String>,
-        rows: Vec<Row>,
-        opening: bool,
-        anchor: Option<usize>,
-        h: f32,
-    ) -> Self {
-        Self {
-            folder,
-            rows,
-            opening,
-            anchor,
-            h,
-            from: h,
-            t: 0.,
-            dur: None,
-            done: false,
-        }
-    }
-    /// One frame: `span` is how far the edge can travel on screen, `full` the drawer's whole height.
-    fn step(&mut self, dt: f32, span: f32, full: f32) {
-        let span = span.clamp(PITCH.min(full), full.max(0.));
-        let goal = if self.opening { span } else { 0. };
-        let dur = *self.dur.get_or_insert_with(|| {
-            self.from = self.h.min(span);
-            let open = (0.13 + 0.012 * (goal - self.from).abs() / PITCH).clamp(0.15, 0.25);
-            if self.opening { open } else { open * 0.8 }
-        });
-        self.t += dt;
-        let x = (self.t / dur).min(1.);
-        self.h = self.from + (goal - self.from) * (1. - (1. - x).powi(3));
-        if x >= 1. {
-            self.done = true;
-            if self.opening {
-                self.h = full;
-            }
-        }
-    }
-}
-
-/// The selection: drawn under its row, moving with it (folders opening, rows
-/// making room in a drag). A click moves it to the new row at once; with
-/// 动画 › 丰富 it glides there instead.
-struct Pill {
-    id: String,
-    pos: Spring,
-    travel: bool,
 }
 
 pub(crate) struct Drag {
@@ -336,24 +228,12 @@ pub(crate) struct SidebarDrag {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     measured_offset: Rc<Cell<Pixels>>,
     springs: FxHashMap<String, Spring>,
-    last_frame: Option<Instant>,
     fx: FxHashMap<String, RowFx>,
-    shown: Rc<Vec<Row>>,
     /// Width and hovered row when every row spring reached rest in the ordinary tree layout.
     settled: Option<(f32, Option<String>)>,
-    leaving: FxHashMap<String, Leaving>,
-    hovered: Option<String>,
-    primed: bool,
-    pill: Option<Pill>,
-    zone: Option<(Spring<4>, Fade)>,
     slot: Option<(Spring, Fade)>,
-    drawers: Vec<Drawer>,
-    /// The folders open last frame, to notice one opening or closing.
-    was_open: HashSet<String>,
     /// A dropped folder whose rows should open back out under it.
     reopen: Option<String>,
-    /// The rename field fading in over its row.
-    rename_fx: Option<(String, Fade)>,
     /// The press that is about to click a row landed on a folder's icon
     /// (its chevron), and whether ⌥ was down: that folds the whole subtree.
     pub icon_press: bool,
@@ -365,23 +245,8 @@ pub(crate) struct SidebarDrag {
 }
 
 impl SidebarDrag {
-    /// How far a row's hover has faded in (0–1): drives its wash and its buttons.
-    pub(crate) fn reveal(&self, id: &str) -> f32 {
-        self.fx.get(id).map_or(0., |f| f.hover.unit())
-    }
-    /// The folder icon's scale (rests at 1, bounces when kicked).
-    pub(crate) fn pop(&self, id: &str) -> f32 {
-        self.fx.get(id).map_or(1., |f| f.pop.p.max(0.5))
-    }
     pub(crate) fn has_children(&self, id: &str) -> bool {
         self.rows.borrow().parents.contains(id)
-    }
-    /// How far the rename field on `id` has faded in (0–1).
-    pub(crate) fn rename_in(&self, id: &str) -> f32 {
-        self.rename_fx
-            .as_ref()
-            .filter(|(r, _)| r == id)
-            .map_or(1., |(_, f)| f.unit())
     }
     pub(crate) fn kick(&mut self, id: &str, v: f32) {
         if let Some(f) = self.fx.get_mut(id) {
@@ -516,7 +381,6 @@ impl Workspace {
             let mut by_id: Vec<usize> = (0..c.rows.len()).collect();
             by_id.sort_by(|&a, &b| c.rows[a].entry.id.cmp(&c.rows[b].entry.id));
             *c = RowCache {
-                by_id: by_id.into(),
                 key,
                 order: Some(order),
                 expanded: self.expanded.clone(),
@@ -534,41 +398,6 @@ impl Workspace {
                 .cloned()
                 .collect(),
         )
-    }
-
-    pub(crate) fn arm_folder_drag(&mut self, id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let rows = self.drag_rows();
-        let Some(index) = rows.iter().position(|r| r.entry.id == id) else {
-            return;
-        };
-        let Some(bounds) = self.folder_drag.bounds.get() else {
-            return;
-        };
-        let Some(s) = self.folder_drag.springs.get(id) else {
-            return;
-        };
-        let origin = bounds.origin + point(px(s.p[0]), px(s.p[1]));
-        self.folder_drag.active = Some(Drag {
-            id: id.to_string(),
-            start: at,
-            at,
-            offset: at - origin,
-            started: false,
-            excluded: crate::tree::Tree::new(&self.entries)
-                .subtree(id)
-                .into_iter()
-                .collect(),
-            index,
-            depth: rows[index].depth,
-            initial_depth: rows[index].depth,
-            parent: rows[index].entry.meta.parent.clone(),
-            original_index: index,
-            original_depth: rows[index].depth,
-            hover: None,
-            ghost: Spring::new([f32::from(origin.x), f32::from(origin.y), s.p[2]]),
-            lift: Fade::new(0., 520., 24.),
-        });
-        cx.notify();
     }
 
     pub(crate) fn move_folder_drag(
@@ -691,81 +520,6 @@ impl Workspace {
         d.index = index;
         d.depth = depth;
         d.parent = parent;
-    }
-
-    /// Where something dragged in from outside the tree lands at `at`: into the
-    /// folder row under it (`takes_drop`), or a slot between rows (as a row being moved gets),
-    /// beside the row below it.
-    /// tree, not back in its own section.
-    pub(crate) fn sidebar_target(
-        &self,
-        at: Point<Pixels>,
-    ) -> Option<crate::sidebar_drop::SidebarDropAt> {
-        use crate::sidebar_drop::SidebarDropAt;
-        if !self.list_scroll.bounds().contains(&at) {
-            return None;
-        }
-        let Some(b) = self.folder_drag.bounds.get() else {
-            return Some(SidebarDropAt::top());
-        };
-        let rows = self.drag_rows();
-        let y = f32::from(at.y - b.top());
-        let g = group_gaps(&rows);
-        // Below the tree: the end of 我的文档.
-        if y > (rows.len() + 1) as f32 * PITCH + g[rows.len()] + 6. {
-            return Some(SidebarDropAt {
-                parent: None,
-                slot: Some((rows.len(), 0)),
-                before: None,
-            });
-        }
-        // Rows where they stand with the open slot, as for a row being moved: the hit stays put while they make room.
-        let cur = self.sidebar_drop.as_ref().and_then(|t| t.slot).map(|s| s.0);
-        let top_of =
-            |i: usize| (i + usize::from(cur.is_some_and(|c| i >= c))) as f32 * PITCH + g[i + 1];
-        if let Some((_, r)) = rows
-            .iter()
-            .enumerate()
-            .find(|(i, r)| takes_drop(&r.entry) && y > top_of(*i) + 5. && y < top_of(*i) + 26.)
-        {
-            return Some(SidebarDropAt {
-                parent: Some(r.entry.id.clone()),
-                slot: None,
-                before: None,
-            });
-        }
-        let index = rows
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| y > top_of(*i) + crate::sidebar::ROW_H / 2.)
-            .count();
-        Some(match rows.get(index) {
-            Some(r) => SidebarDropAt {
-                parent: r.entry.meta.parent.clone(),
-                slot: Some((index, r.depth)),
-                before: Some(r.entry.id.clone()),
-            },
-            None => SidebarDropAt {
-                parent: None,
-                slot: Some((index, 0)),
-                before: None,
-            },
-        })
-    }
-
-    pub(crate) fn folder_drop_target(&self, id: &str) -> bool {
-        self.sidebar_drop
-            .as_ref()
-            .is_some_and(|t| t.parent.as_deref() == Some(id))
-            || self.folder_drag.active.as_ref().is_some_and(|d| {
-                let b = self.list_scroll.bounds();
-                d.started
-                    && d.parent.as_deref() == Some(id)
-                    && d.at.x >= b.left()
-                    && d.at.x <= b.right()
-                    && d.at.y >= b.top()
-                    && d.at.y <= b.bottom()
-            })
     }
 
     pub(crate) fn end_folder_drag(&mut self, cancel: bool, cx: &mut Context<Self>) {

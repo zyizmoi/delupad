@@ -193,6 +193,13 @@ impl Workspace {
     }
 
     /// The top bar's "Sync · synced 3 min ago", when sync is on.
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(
+            dead_code,
+            reason = "web-only: only the browser's shell shows the sync top bar"
+        )
+    )]
     pub(crate) fn sync_top_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = prefs::get();
         let n = self.sync_items().len();

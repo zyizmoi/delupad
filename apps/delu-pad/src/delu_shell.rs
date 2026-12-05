@@ -1310,7 +1310,8 @@ impl Workspace {
         was
     }
 
-    /// Where the library switcher's button was drawn last.
+    /// Where the library switcher's button was drawn last (the render tests read it).
+    #[cfg(test)]
     pub(crate) fn library_trigger_bounds(&self) -> Option<Bounds<Pixels>> {
         self.shell.lib_bounds.get()
     }

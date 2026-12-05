@@ -634,21 +634,6 @@ impl UiText {
         self
     }
 
-    /// The baseline where the text's own font puts it, as a CSS strut does under a fixed line height
-    /// and as `TextField` (the editor's text) does: GPUI takes the tallest run's ascent, so a line with
-    /// a full-width bracket or comma (`CJK_PUNCT_FONT`) or a fallback face sat half a point off the
-    /// same text being edited.
-    pub fn strut(mut self) -> Self {
-        self.strut = true;
-        self
-    }
-
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    pub fn hit(mut self, range: Option<std::ops::Range<usize>>, color: Hsla) -> Self {
-        self.hit = range.map(|r| (r, color));
-        self
-    }
-
     fn runs(&self, style: &TextStyle) -> Vec<TextRun> {
         match &self.hit {
             Some((r, c)) => ui_runs(&self.text, style, std::slice::from_ref(r), *c),

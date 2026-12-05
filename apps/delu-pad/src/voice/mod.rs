@@ -167,13 +167,10 @@ pub(crate) struct Voice {
     /// slide up locked listening on. A lock swallows the release that follows it.
     pub(crate) hold_from: Option<Point<Pixels>>,
     pub(crate) slide: (f32, f32),
-    pub(crate) lock_release: bool,
     pub(crate) locked: bool,
     /// The last redraw for the level alone (at most 12 a second, spec motion M2).
     pub(crate) level_drawn: Option<Instant>,
     pub(crate) words_seen: u32,
-    /// The glad face's hop plays once, when the toast starts.
-    pub(crate) hop_at: Option<Instant>,
     /// When the engine last reported words or sound: the level strokes and the face's eyes follow it.
     pub(crate) last_heard: Option<Instant>,
     /// The live words' scroll: kept at the bottom, so the controls under them never move.
@@ -211,11 +208,9 @@ impl Default for Voice {
             paused_at: None,
             hold_from: None,
             slide: (0., 0.),
-            lock_release: false,
             locked: false,
             level_drawn: None,
             words_seen: 0,
-            hop_at: None,
             last_heard: None,
             live_scroll: gpui::ScrollHandle::new(),
         }
@@ -260,11 +255,6 @@ impl Voice {
     pub(crate) fn heard(&self) -> bool {
         self.last_heard
             .is_some_and(|t| t.elapsed().as_millis() < 1200)
-    }
-
-    /// The phase of the session (the card's state machine).
-    pub(crate) fn phase(&self) -> &Phase {
-        self.session.phase()
     }
 }
 

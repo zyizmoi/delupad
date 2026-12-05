@@ -2,8 +2,6 @@
 //!
 //! GPUI-free parts (`bridge`, `vault`, `clock`, `anchor`, `layout`) are unit-tested on their own.
 
-#![allow(dead_code)]
-
 pub(crate) mod anchor;
 pub(crate) mod decide;
 mod glue;
@@ -47,7 +45,6 @@ pub(crate) mod debug;
 pub(crate) mod env;
 pub(crate) mod kinds;
 pub(crate) mod layout;
-#[allow(dead_code)]
 // reason: wired in when the settings UI lands; the bridge is built and checked now
 pub(crate) mod llm;
 pub(crate) mod marks;

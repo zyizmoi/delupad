@@ -6,10 +6,9 @@
 use crate::app::Workspace;
 use crate::sidebar_drag::{Fade, Spring, faded, row_face};
 use crate::theme::{self, Theme};
-use gpui::{prelude::FluentBuilder, *};
+use gpui::*;
 use rustc_hash::FxHashMap;
 use std::{cell::RefCell, rc::Rc};
-use web_time::Instant;
 
 const PITCH: f32 = crate::sidebar::ROW_H + crate::sidebar::ROW_GAP;
 
@@ -36,7 +35,6 @@ pub(crate) struct PinRows {
     laid: Rc<RefCell<FxHashMap<String, Bounds<Pixels>>>>,
     /// How far each row stands from its place: making room, or settling after a drop.
     springs: FxHashMap<String, Spring<1>>,
-    last_frame: Option<Instant>,
 }
 
 /// Where the row picked up at `from` goes when its middle is at `y`, among rows whose
@@ -48,46 +46,7 @@ fn slot(mids: &[f32], from: usize, y: f32) -> usize {
         .count()
 }
 
-/// How far row `i` moves aside while the one picked up at `from` is held over slot `to`.
-fn aside(i: usize, from: usize, to: usize) -> f32 {
-    if from < to && i > from && i <= to {
-        -PITCH
-    } else if to < from && i >= to && i < from {
-        PITCH
-    } else {
-        0.
-    }
-}
-
 impl Workspace {
-    /// A press on a 置顶 row: a click opens it (`finish_pin_click`), a drag moves it.
-    pub(crate) fn arm_pin_drag(&mut self, id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let order: Vec<String> = delu_doc::pins::sorted(self.entries.iter())
-            .into_iter()
-            .map(|e| e.id.clone())
-            .collect();
-        let Some(from) = order.iter().position(|x| x == id) else {
-            return;
-        };
-        let Some(b) = self.folder_drag.pins.laid.borrow().get(id).copied() else {
-            return;
-        };
-        self.folder_drag.pins.active = Some(PinDrag {
-            id: id.to_string(),
-            order,
-            start: at,
-            at,
-            offset: at - b.origin,
-            left: b.left(),
-            width: b.size.width,
-            started: false,
-            from,
-            to: from,
-            lift: Fade::new(0., 520., 24.),
-        });
-        cx.notify();
-    }
-
     pub(crate) fn move_pin_drag(
         &mut self,
         at: Point<Pixels>,
@@ -127,22 +86,6 @@ impl Workspace {
             f32::from(at.y - d.offset.y) + crate::sidebar::ROW_H / 2.,
         );
         cx.notify();
-    }
-
-    /// The press let go without moving: the click a 置顶 row always was.
-    pub(crate) fn finish_pin_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self
-            .folder_drag
-            .pins
-            .active
-            .as_ref()
-            .filter(|d| !d.started)
-            .map(|d| d.id.clone())
-        else {
-            return;
-        };
-        self.folder_drag.pins.active = None;
-        self.open(&id, window, cx);
     }
 
     /// Let go (or Esc): the pin takes its new place, written and remembered for ⌘Z, and the row
@@ -203,80 +146,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Steps the rows' springs for this frame; each row's offset by id.
-    pub(crate) fn pin_offsets(&mut self, ids: &[String], window: &mut Window) -> Vec<f32> {
-        let now = Instant::now();
-        let p = &mut self.folder_drag.pins;
-        let dt = p.last_frame.replace(now).map_or(1. / 120., |last| {
-            now.duration_since(last).as_secs_f32().min(0.032)
-        });
-        let held = p
-            .active
-            .as_ref()
-            .filter(|d| d.started)
-            .map(|d| (d.from, d.to));
-        let mut moving = false;
-        if let Some(d) = p.active.as_mut() {
-            moving |= d.lift.step(dt);
-        }
-        let out = ids
-            .iter()
-            .enumerate()
-            .map(|(i, id)| {
-                let target = held.map_or(0., |(from, to)| aside(i, from, to));
-                let s = p
-                    .springs
-                    .entry(id.clone())
-                    .or_insert_with(|| Spring::new([0.]));
-                s.target = [target];
-                if !crate::settings::motion_high() {
-                    s.p = [target];
-                    s.v = [0.];
-                }
-                moving |= s.step(dt);
-                s.p[0]
-            })
-            .collect();
-        p.springs.retain(|id, _| ids.contains(id));
-        if moving {
-            window.request_animation_frame();
-        } else {
-            p.last_frame = None;
-        }
-        out
-    }
-
-    /// A 置顶 row in place: its laid-out place recorded, moved aside by `off`, hidden while it is the one held.
-    pub(crate) fn pin_row(&self, id: &str, off: f32, row: impl IntoElement) -> Div {
-        let laid = self.folder_drag.pins.laid.clone();
-        let key = id.to_string();
-        let held = self
-            .folder_drag
-            .pins
-            .active
-            .as_ref()
-            .is_some_and(|d| d.started && d.id == id);
-        div()
-            .relative()
-            .child(
-                canvas(
-                    move |b, _, _| {
-                        laid.borrow_mut().insert(key.clone(), b);
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .child(
-                div()
-                    .relative()
-                    .top(px(off))
-                    .when(held, |d| d.opacity(0.))
-                    .child(row),
-            )
-    }
-
     /// The row held: lifted, following the pointer up and down.
     pub(crate) fn render_pin_drag_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let d = self
@@ -331,7 +200,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{PITCH, aside, slot};
+    use super::slot;
 
     #[test]
     fn a_held_pin_lands_where_its_middle_is() {
@@ -341,14 +210,5 @@ mod tests {
         assert_eq!(slot(&mids, 1, 80.), 2);
         assert_eq!(slot(&mids, 1, 200.), 3);
         assert_eq!(slot(&mids, 3, 0.), 0);
-        // the rows between make room, toward where it came from
-        assert_eq!(
-            [0, 1, 2, 3].map(|i| aside(i, 1, 3)),
-            [0., 0., -PITCH, -PITCH]
-        );
-        assert_eq!(
-            [0, 1, 2, 3].map(|i| aside(i, 3, 0)),
-            [PITCH, PITCH, PITCH, 0.]
-        );
     }
 }

@@ -9,8 +9,7 @@ use super::view::{BlockAct, BlockSub, CtxKind, Editor, Mark, Menu};
 use crate::design::menu::{PAD, ROW_H, SEP_H};
 use crate::design::toolbar::{TOOLBAR_H, TOOLBAR_PAD, toolbar_layout};
 use crate::design::{
-    Button, ButtonSize, Field, FieldSize, MenuItem, MenuLabel, MenuSeparator, Popover, Textarea,
-    color,
+    Button, ButtonSize, Field, FieldSize, MenuItem, MenuSeparator, Popover, Textarea, color,
 };
 use crate::design::{ButtonGroup, ButtonGroupSeparator, Toggle, Toolbar};
 use crate::editor_ui::{TipExt, icon};
@@ -60,24 +59,6 @@ fn toolbar_widths(md: bool) -> Vec<f32> {
 const CALLOUT_BAR_W: f32 = TOOLBAR_PAD + crate::design::toolbar::w::BUTTON + TOOLBAR_PAD;
 const CALLOUT_BAR_H: f32 = TOOLBAR_H;
 const CALLOUT_PANEL_W: f32 = 230.;
-
-/// Size picker: 24px cells 6 apart in 12px insets, inside a 1px box with 12px
-/// margins, capped at `max-width: 312px` (cells then shrink).
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn picker_width(cols: usize) -> f32 {
-    (12. + cols as f32 * 24. + (cols - 1) as f32 * 6. + 12.).min(312.)
-}
-
-/// Header 12 + 20 + 12, the grid (no box round it), 12 below.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn picker_height(kind: menus::SlashKind) -> f32 {
-    let rows = if kind == menus::SlashKind::Table {
-        9. * 24. + 8. * 6.
-    } else {
-        80.
-    };
-    44. + rows + 12.
-}
 
 /// Place `el` at `rel` (content-column coordinates), above everything else.
 pub(super) fn at(rel: Point<Pixels>, corner: Anchor, el: impl IntoElement) -> AnyElement {
@@ -147,6 +128,13 @@ pub fn kind_icon(k: &BlockKind) -> &'static str {
 }
 
 /// Handle icon tint, same per-family colours as the slash menu.
+#[cfg_attr(
+    target_family = "wasm",
+    expect(
+        dead_code,
+        reason = "native-only: the gallery draws these block tints; the web build has no gallery"
+    )
+)]
 pub fn kind_color(k: &BlockKind) -> Hsla {
     theme::c(match k {
         BlockKind::Bullet
@@ -278,28 +266,9 @@ fn add_below_row(open: bool, cx: &Context<Editor>) -> MenuItem {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// Split the basic grid into rows of 6, a plain 6-column grid, so items
-/// just flow with no forced breaks.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn grid_rows<T>(cells: Vec<(menus::SlashKind, T)>) -> Vec<Vec<T>> {
-    let mut rows: Vec<Vec<T>> = vec![];
-    for (_, c) in cells {
-        match rows.last_mut() {
-            Some(r) if r.len() < menus::GRID_COLS => r.push(c),
-            _ => rows.push(vec![c]),
-        }
-    }
-    rows
-}
-
 /// A menu separator that can take the pointer (leaving a submenu's row).
 pub(super) fn separator_h() -> Div {
     div().flex_none().child(MenuSeparator::new())
-}
-
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn group_title(t: &str) -> MenuLabel {
-    MenuLabel::new(crate::settings::label(t))
 }
 
 /// A layout lookup an overlay depends on; re-checked after paint so an
@@ -613,22 +582,6 @@ impl Editor {
             Anchor::TopLeft,
             div().relative().child(el).children(plus),
         ))
-    }
-
-    /// The handle as the drag card carries it, white as the card, under the pointer
-    /// that grabbed it (the closed hand stays over its open-hand segments).
-    #[allow(dead_code)] // the lifted card no longer carries the handle
-    pub(super) fn handle_face(&self, id: BlockId) -> Option<AnyElement> {
-        let kind = self.core.kind_of(id)?;
-        let glyph = icon(kind_icon(kind), 12., kind_color(kind));
-        let face = crate::design::toolbar::block_handle(id.0, Some(glyph), 42., false);
-        Some(
-            div()
-                .relative()
-                .child(face)
-                .child(div().absolute().inset_0().cursor(CursorStyle::ClosedHand))
-                .into_any_element(),
-        )
     }
 
     // ---- slash / add menu
@@ -985,103 +938,6 @@ impl Editor {
             at(self.rel(anchor_bottom), Anchor::TopLeft, el)
         });
         Some(())
-    }
-
-    /// The insert-size picker: 9×9 for 表格, 1×5 for 分栏.
-    /// Hovering a cell picks rows × cols; leaving the grid resets to 0 × 0;
-    /// a click inserts unless the pick is within the default counts.
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    fn size_picker(&self, kind: menus::SlashKind, cx: &mut Context<Self>) -> Popover {
-        let table = kind == menus::SlashKind::Table;
-        let (title, rows, cols, def) = if table {
-            (crate::settings::text("插入支持富文本的表格"), 9, 9, (0, 0))
-        } else {
-            (crate::settings::text("选择栏数"), 1, 5, (1, 1))
-        };
-        let (r, c) = self.size_pick;
-        let disabled = r <= def.0 && c <= def.1;
-        let cell_h = if rows == 1 { 80. } else { 24. };
-        let mut grid = div()
-            .id("size-grid")
-            .mx(px(12.))
-            .mb(px(12.))
-            .cursor_default()
-            .on_hover(cx.listener(|e, hovered: &bool, _, cx| {
-                if !*hovered && e.size_pick != (0, 0) {
-                    e.size_pick = (0, 0);
-                    cx.notify();
-                }
-            }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |e, _, window, cx| {
-                let (r, c) = e.size_pick;
-                if r > def.0 || c > def.1 {
-                    e.run_slash_sized(kind, Some((r, c)), window, cx);
-                }
-            }));
-        for i in 0..rows {
-            let mut line = div().flex().h(px(cell_h)).when(i > 0, |d| d.mt(px(6.)));
-            for j in 0..cols {
-                let (ri, cj) = (i + 1, j + 1);
-                let (bg, border) = if ri <= def.0 && cj <= def.1 {
-                    (Theme::size_cell_disabled(), Theme::size_cell_disabled())
-                } else if !disabled && ri <= r && cj <= c {
-                    (Theme::size_cell_active(), Theme::size_cell_active())
-                } else {
-                    (Theme::size_cell(), Theme::size_cell_border())
-                };
-                line = line.child(
-                    div()
-                        .id(("size-cell", i * cols + j))
-                        .flex_1()
-                        .h(px(cell_h))
-                        .when(j + 1 < cols, |d| d.mr(px(6.)))
-                        .bg(bg)
-                        .border_2()
-                        .border_color(border)
-                        .when(ri <= def.0 && cj <= def.1, |d| {
-                            d.cursor(CursorStyle::OperationNotAllowed)
-                        })
-                        .on_mouse_move(cx.listener(move |e, _: &MouseMoveEvent, _, cx| {
-                            if e.size_pick != (ri, cj) {
-                                e.size_pick = (ri, cj);
-                                cx.notify();
-                            }
-                        })),
-                );
-            }
-            grid = grid.child(line);
-        }
-        let count = if table {
-            format!("{c} x {r}")
-        } else {
-            c.to_string()
-        };
-        Popover::new("size-picker")
-            .w(px(picker_width(cols)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .my(px(12.))
-                    .px(px(12.))
-                    .h(px(20.))
-                    .flex()
-                    .justify_between()
-                    .text_size(px(12.))
-                    .line_height(px(20.))
-                    .text_color(color::muted_foreground())
-                    .child(title)
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(36.))
-                            .ml(px(8.))
-                            .text_color(color::foreground())
-                            .when(disabled, |d| d.opacity(0.))
-                            .child(count),
-                    ),
-            )
-            .child(grid)
     }
 
     // ---- block menu
