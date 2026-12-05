@@ -303,12 +303,19 @@ fn path() -> std::path::PathBuf {
     crate::store::Store::settings_dir().join("preferences.json")
 }
 
-/// The first page load in a web tab forgets the consent answer, because the key lives in that
-/// tab's memory; a later load in the same page keeps it. Native tests drive this helper directly.
+/// A web page load forgets the consent answer saved by an earlier page, because the key lives in
+/// this page's memory. Within the page, only answers given since its first load survive: a second
+/// `load` at startup must not bring an old answer back from disk. Native tests drive this helper.
 #[cfg(any(test, target_family = "wasm"))]
-fn clear_once(cleared: &AtomicBool, confirmed: &mut Vec<crate::delu_settings::Provider>) {
-    if !cleared.swap(true, Ordering::Relaxed) {
-        confirmed.clear();
+fn page_consent(
+    cleared: &AtomicBool,
+    page: Vec<crate::delu_settings::Provider>,
+    loaded: &mut Vec<crate::delu_settings::Provider>,
+) {
+    if cleared.swap(true, Ordering::Relaxed) {
+        *loaded = page;
+    } else {
+        loaded.clear();
     }
 }
 
@@ -333,7 +340,14 @@ pub fn load() {
     #[cfg(target_family = "wasm")]
     {
         static CLEARED: AtomicBool = AtomicBool::new(false);
-        clear_once(&CLEARED, &mut p.reader.confirmed);
+        // What this page has confirmed so far; the disk may still hold another page's answer.
+        let page = PREFS
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|q| q.reader.confirmed.clone())
+            .unwrap_or_default();
+        page_consent(&CLEARED, page, &mut p.reader.confirmed);
     }
     #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
     crate::delu_settings::preselect_dev_proxy(&mut p.reader);
@@ -4485,7 +4499,7 @@ mod tests {
 
 #[cfg(test)]
 mod prefs_tests {
-    use super::{AtomicBool, Preferences, clear_once};
+    use super::{AtomicBool, Preferences, page_consent};
 
     /// 快捷新建默认类型 decides what ⌘N and a folder's right-click 新建文档 make, after a restart too.
     #[test]
@@ -4526,24 +4540,34 @@ mod prefs_tests {
         assert!(back.sidebar_closed);
     }
 
-    /// One web page load clears the consent answer; a later load in it keeps it; a new page clears.
+    /// The first load of a web page forgets a stored answer; a second startup load cannot bring it
+    /// back; an answer given in this page survives; a new page starts clear.
     #[test]
-    fn the_web_clear_is_one_shot() {
+    fn the_web_consent_is_per_page() {
         use crate::delu_settings::Provider;
         let flag = AtomicBool::new(false);
-        let mut confirmed = vec![Provider::Anthropic];
-        clear_once(&flag, &mut confirmed);
-        assert!(confirmed.is_empty(), "the first load forgets the answer");
-        confirmed.push(Provider::Anthropic);
-        clear_once(&flag, &mut confirmed);
-        assert_eq!(
-            confirmed,
-            vec![Provider::Anthropic],
-            "a later load keeps it"
+        let mut loaded = vec![Provider::Anthropic];
+        page_consent(&flag, Vec::new(), &mut loaded);
+        assert!(
+            loaded.is_empty(),
+            "the first load forgets the stored answer"
         );
+
+        // A second load before the person answers still sees nothing from disk.
+        page_consent(&flag, Vec::new(), &mut loaded);
+        assert!(loaded.is_empty(), "the stored answer stays out");
+
+        // Once this page answers, later loads keep the page's answer.
+        page_consent(&flag, vec![Provider::Anthropic], &mut loaded);
+        assert_eq!(
+            loaded,
+            vec![Provider::Anthropic],
+            "the page's answer survives a reload"
+        );
+
         let fresh = AtomicBool::new(false);
-        clear_once(&fresh, &mut confirmed);
-        assert!(confirmed.is_empty(), "a new page clears again");
+        page_consent(&fresh, Vec::new(), &mut loaded);
+        assert!(loaded.is_empty(), "a new page starts clear");
     }
 }
 
