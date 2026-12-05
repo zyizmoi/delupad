@@ -43,10 +43,32 @@ pub(crate) fn quantise(v: &[f32]) -> (Vec<i8>, f32) {
     (row, scale)
 }
 
+/// Quantises a vector to int16 and a scale that is a power of two. The note vectors are kept this way in the cache:
+/// int8 loses what the centring (which takes the shared direction out) leaves of them. A power of two as the
+/// scale makes the round trip exact: the quantised vector gives the same scale and the same numbers again.
+pub(crate) fn quantise16(v: &[f32]) -> (Vec<i16>, f32) {
+    let peak = v.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+    if peak <= 0.0 || !peak.is_finite() {
+        return (vec![0; v.len()], 0.0);
+    }
+    let mut scale = 1.0_f32;
+    // the smallest power of two with peak / scale <= 32767
+    while peak / scale > f32::from(i16::MAX) {
+        scale *= 2.0;
+    }
+    while peak / scale <= f32::from(i16::MAX) / 2.0 && scale > f32::MIN_POSITIVE * 4.0 {
+        scale /= 2.0;
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    // Reason: |x / scale| <= 32767 by construction, so the cast cannot overflow.
+    let row = v.iter().map(|x| (x / scale).round() as i16).collect();
+    (row, scale)
+}
+
 /// The vector as the cache gives it back: quantised and scaled up again. A note's vector is made this way when it is
 /// embedded, so what is built from a first read and what is built from the cache are the same numbers.
 pub(crate) fn as_cached(v: &[f32]) -> Vec<f32> {
-    let (row, scale) = quantise(v);
+    let (row, scale) = quantise16(v);
     row.iter().map(|x| f32::from(*x) * scale).collect()
 }
 

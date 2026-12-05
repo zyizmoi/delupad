@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! graph/<vault>/manifest.json   format version, model id, vector size
-//! graph/<vault>/vectors.i8      per note: key, text hash, int8 vectors (note and blocks) with scale
+//! graph/<vault>/vectors.bin      per note: key, text hash, the note vector (int16) and its blocks (int8), each with a scale
 //! graph/<vault>/layout.bin      per note: key and position
 //! ```
 //!
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Bumped when a file layout changes. An older cache is ignored.
-pub const CACHE_FORMAT: u32 = 1;
+pub const CACHE_FORMAT: u32 = 2;
 
 /// What the cache was built with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +89,16 @@ impl<'a> Reader<'a> {
         let n = self.u32()? as usize;
         String::from_utf8(self.take(n)?.to_vec()).ok()
     }
+    fn i16s(&mut self, n: usize) -> Option<Vec<i16>> {
+        Some(
+            self.take(n.checked_mul(2)?)?
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b))
+                .collect(),
+        )
+    }
     fn i8s(&mut self, n: usize) -> Option<Vec<i8>> {
         Some(
             self.take(n)?
@@ -156,10 +166,10 @@ impl<'v, V: Vault> GraphCache<'v, V> {
         for n in notes {
             put_str(&mut out, n.key.as_str());
             out.extend_from_slice(&n.hash.to_le_bytes());
-            let (row, scale) = crate::vectors::quantise(&n.vector);
+            let (row, scale) = crate::vectors::quantise16(&n.vector);
             out.extend_from_slice(&scale.to_le_bytes());
             put_u32(&mut out, u32::try_from(row.len()).unwrap_or(0));
-            out.extend(row.iter().map(|x| x.to_le_bytes()[0]));
+            out.extend(row.iter().flat_map(|x| x.to_le_bytes()));
             put_u32(&mut out, u32::try_from(n.blocks.len()).unwrap_or(0));
             for b in &n.blocks {
                 put_u32(&mut out, b.block);
@@ -170,7 +180,7 @@ impl<'v, V: Vault> GraphCache<'v, V> {
                 out.extend(b.row.iter().map(|x| x.to_le_bytes()[0]));
             }
         }
-        self.vault.write(&self.path("vectors.i8")?, &out).await?;
+        self.vault.write(&self.path("vectors.bin")?, &out).await?;
         self.vault
             .write(&self.path("manifest.json")?, &serde_json::to_vec(manifest)?)
             .await?;
@@ -189,7 +199,7 @@ impl<'v, V: Vault> GraphCache<'v, V> {
         if self.manifest().await?.as_ref() != Some(want) {
             return Ok(HashMap::new());
         }
-        let Some(bytes) = self.read("vectors.i8").await? else {
+        let Some(bytes) = self.read("vectors.bin").await? else {
             return Ok(HashMap::new());
         };
         Ok(decode_vectors(&bytes)
@@ -231,7 +241,7 @@ impl<'v, V: Vault> GraphCache<'v, V> {
     /// # Errors
     /// [`GraphError::Port`].
     pub async fn clear(&self) -> Result<(), GraphError> {
-        for f in ["manifest.json", "vectors.i8", "layout.bin"] {
+        for f in ["manifest.json", "vectors.bin", "layout.bin"] {
             match self.vault.remove(&self.path(f)?).await {
                 Ok(()) | Err(PortError::NotFound(_)) => {}
                 Err(e) => return Err(e.into()),
@@ -250,7 +260,7 @@ fn decode_vectors(bytes: &[u8]) -> Option<Vec<EmbeddedNote>> {
         let hash = r.u64()?;
         let scale = r.f32()?;
         let dim = r.u32()? as usize;
-        let row = r.i8s(dim)?;
+        let row = r.i16s(dim)?;
         let vector: Vec<f32> = row.iter().map(|x| f32::from(*x) * scale).collect();
         let nb = r.u32()? as usize;
         let mut blocks = Vec::with_capacity(nb.min(1 << 16));
