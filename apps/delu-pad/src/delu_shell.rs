@@ -486,7 +486,7 @@ impl Workspace {
         let group = SharedString::from(format!("dl-row-{key}-{id}"));
         let count_group = (key == "doc").then(|| group.clone());
         // the row the keys are on while the keyboard moved last (`tree_keys`)
-        let ringed = key == "doc" && self.tree_lit.as_deref() == Some(id);
+        let ringed = (key == "doc" || key == "refused") && self.tree_lit.as_deref() == Some(id);
         let is_doc = key == "doc";
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
             .then(|| self.shell_row_buttons(group.clone(), id, key, folder, cx));
@@ -598,6 +598,10 @@ impl Workspace {
                     delu_doc::not_utf8::NOT_UTF8_LABEL.to_string(),
                     crate::ui::TipSide::Below,
                 )
+            })
+            // tests find a refused row without the `devtools` feature (CI's app-test)
+            .when(cfg!(test) && is_refused, |d| {
+                d.debug_selector(|| "refused-row".into())
             })
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
                 if w.rename.as_ref().is_some_and(|r| r.id == open_id) {
@@ -1276,7 +1280,7 @@ impl Workspace {
                                 let Some(f) = w.refused.get(k) else {
                                     return div().into_any_element();
                                 };
-                                let rid = format!("{}:{}", f.top, f.id);
+                                let rid = crate::tree_keys::refused_key(f);
                                 w.shell_row(
                                     "refused",
                                     &rid,
