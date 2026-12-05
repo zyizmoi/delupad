@@ -47,7 +47,7 @@ fn the_columns_fit_the_pane_at_every_width() {
         let l = Layout::for_width(w);
         for open in [false, true] {
             let pane = pane_width(l, w, open, 320.);
-            let shape = margin_shape(l, open && sidebar_beside(l, open));
+            let shape = margin_shape(l, open && sidebar_beside(l, open), false);
             let Some(c) = columns(l, pane, shape) else {
                 assert_eq!(l, Layout::Wide);
                 continue;

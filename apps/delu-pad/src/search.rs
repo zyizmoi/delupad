@@ -365,6 +365,8 @@ impl Workspace {
             return;
         }
         self.search_open = true;
+        // a folder row says how many notes it holds, and the sheet may never have built the counts
+        self.sync_sidebar_stats();
         self.search_sel = Some(0);
         self.row_menu = None;
         self.doc_menu = false;
@@ -377,6 +379,9 @@ impl Workspace {
             s.set_text("", cx)
         });
         window.focus(&search.focus_handle(cx), cx);
+        // the field is not in the tree until the palette's first frame, and until then a typed key
+        // would reach the note; the root listener forwards printable keys meanwhile (B3-17)
+        self.search_focus_pending.set(true);
         self.search_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
@@ -386,6 +391,7 @@ impl Workspace {
             return;
         }
         self.search_open = false;
+        self.search_focus_pending.set(false);
         // Focus goes back to the note's editor only while the note is the page. Elsewhere (Trash, Graph,
         // Settings, a folder) the editor is hidden and a key or action dispatched from it would reach no
         // handler, so the workspace root takes the focus.

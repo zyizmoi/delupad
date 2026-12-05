@@ -548,6 +548,29 @@ impl Cadence {
             Cadence::OnAsk => "Only when I ask",
         }
     }
+
+    /// The reader mode this cadence runs. One table: the top bar's menu, the settings control and
+    /// the bridge all go through it (B2-10).
+    #[must_use]
+    pub fn mode(self) -> delu_ai::Mode {
+        match self {
+            Cadence::Paragraph => delu_ai::Mode::AfterParagraph,
+            Cadence::FiveMinutes => delu_ai::Mode::Every5Min,
+            Cadence::OnAsk => delu_ai::Mode::Manual,
+        }
+    }
+
+    /// The cadence a reader mode came from (a bridge built with an older setting).
+    #[must_use]
+    pub fn from_mode(mode: delu_ai::Mode) -> Self {
+        match mode {
+            delu_ai::Mode::AfterParagraph => Cadence::Paragraph,
+            delu_ai::Mode::Every5Min => Cadence::FiveMinutes,
+            delu_ai::Mode::Manual => Cadence::OnAsk,
+            // a mode added later reads as the default cadence rather than moving the user's setting
+            _ => Cadence::Paragraph,
+        }
+    }
 }
 
 /// The kinds of note the reader may write, in the order of the list.
@@ -636,12 +659,7 @@ impl ReaderPrefs {
     /// What the reader session runs with: when it reads, how many notes, which kinds, battery.
     #[must_use]
     pub fn to_settings(&self) -> delu_ai::ReaderSettings {
-        use delu_ai::Mode;
-        let mode = match self.cadence {
-            Cadence::Paragraph => Mode::AfterParagraph,
-            Cadence::FiveMinutes => Mode::Every5Min,
-            Cadence::OnAsk => Mode::Manual,
-        };
+        let mode = self.cadence.mode();
         let enabled_kinds = KINDS
             .iter()
             .zip(self.kinds)
@@ -1291,7 +1309,7 @@ fn step_button(id: &'static str, text: &'static str) -> Stateful<Div> {
         .child(text)
 }
 
-pub(crate) fn kbd(text: &'static str) -> Div {
+pub(crate) fn kbd(text: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .px(px(5.))
@@ -1306,7 +1324,7 @@ pub(crate) fn kbd(text: &'static str) -> Div {
         .line_height(px(10.5))
         .text_color(ink(Token::Ink3))
         .whitespace_nowrap()
-        .child(text)
+        .child(text.into())
 }
 
 fn button(id: &'static str, label: &'static str, h: f32) -> Stateful<Div> {
@@ -3281,6 +3299,14 @@ mod tests {
     use super::*;
     // `gpui::*` brings its own `test` attribute in through `super::*`: the std one is meant.
     use core::prelude::v1::test;
+
+    /// B2-10: the top bar's menu, the settings control and the bridge name a cadence one way.
+    #[test]
+    fn cadence_and_reader_mode_are_one_table() {
+        for c in Cadence::ALL {
+            assert_eq!(Cadence::from_mode(c.mode()), c, "{c:?}");
+        }
+    }
 
     #[test]
     fn defaults_match_the_mockup() {
