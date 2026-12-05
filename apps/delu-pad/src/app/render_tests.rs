@@ -6893,3 +6893,208 @@ fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
         );
     }
 }
+
+// ---- QA 54 F1: nothing leaves the hold without Turn on Delu (Web QA 54, 5 Dec 2026)
+
+/// QA 54 F1: after stray clicks on a shifted layout the Delu page showed another provider, a
+/// cadence and a limit, and the top bar read idle instead of held. Every Delu control and the
+/// Delu palette commands are exercised while held: none confirms consent, changes the stored
+/// cadence, or sends. A provider switch is the one legitimate change: a local or keyless provider
+/// has nothing to send, so the hold does not apply (the state QA 54 saw); switching back to the
+/// keyed remote holds again, and only the sheet's Turn on Delu confirms.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    // a second remote with a key: picking it must hold too, not drop the sheet
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
+    });
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1360., 900.));
+    }
+
+    let held = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.reader.consent_held);
+    let sends = |_cx: &mut VisualTestContext| (mock.calls(), http.seen().len());
+    let stored = || crate::settings::prefs().reader.cadence;
+    let assert_quiet = |cx: &mut VisualTestContext, at: &str| {
+        assert!(held(cx), "{at}: the hold is still on");
+        let status = ws.read_with(cx, |w, _| w.reader.status_text());
+        assert!(
+            status.contains("held until you choose"),
+            "{at}: the bar says the hold, not idle ({status})"
+        );
+        let (calls, http_seen) = sends(cx);
+        assert_eq!((calls, http_seen), (0, 0), "{at}: nothing was sent");
+    };
+    let click = |cx: &mut VisualTestContext, name: &'static str, at: &str| {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{at}: {name} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+    };
+
+    let cadence_before = stored();
+    // (whatever the saved cadence is, no control below may write it while held)
+
+    // Settings cadence: each segment is the sheet's trigger, never a silent write.
+    for (name, at) in [
+        ("reader-cadence-paragraph", "settings Paragraph"),
+        ("reader-cadence-five", "settings Every 5 minutes"),
+        ("reader-cadence-ask", "settings Only when I ask"),
+    ] {
+        click(cx, name, at);
+        assert!(consent_open(&ws, cx), "{at}: the sheet opens");
+        assert_eq!(
+            consent_pending(&ws, cx),
+            None,
+            "{at}: Review, nothing queued"
+        );
+        assert_eq!(
+            stored(),
+            cadence_before,
+            "{at}: the stored cadence did not move"
+        );
+        assert_quiet(cx, at);
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1360., 900.));
+        assert_quiet(cx, at);
+    }
+
+    // The sheet's own cadence rows save only with Turn on Delu (a dismiss writes nothing).
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (1360., 900.));
+    for (name, at) in [
+        ("consent-cadence-0", "sheet Paragraph"),
+        ("consent-cadence-1", "sheet Every 5 minutes"),
+    ] {
+        click(cx, name, at);
+        assert_eq!(stored(), cadence_before, "{at}: no write before the choice");
+        assert_eq!(consent_pending(&ws, cx), None, "{at}: no request queued");
+        assert_quiet(cx, at);
+    }
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
+    assert_quiet(cx, "sheet Not now");
+
+    // Limits, kinds, battery, the privacy block's Review and guide: settings, never consent.
+    for (name, at) in [
+        ("reader-less", "at most -"),
+        ("reader-more", "at most +"),
+        ("reader-battery", "battery switch"),
+    ] {
+        click(cx, name, at);
+        assert_quiet(cx, at);
+    }
+    // The held hint's Review (the privacy block's own copy is below the left column's fold at this
+    // height; both call the same review): it opens the sheet, never confirms.
+    click(cx, "cadence-review", "held hint Review");
+    assert!(consent_open(&ws, cx), "Review opens the sheet");
+    assert_quiet(cx, "held hint Review");
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_quiet(cx, "held hint Review, dismissed");
+
+    // Every provider row: a keyed remote keeps the hold; a local or keyless one has nothing to
+    // send, so the hold does not apply (the QA 54 state); returning to the keyed remote re-holds.
+    for p in Provider::ALL {
+        let at = format!("provider {}", p.name());
+        let Some(b) = cx.debug_bounds(p.name()) else {
+            continue;
+        };
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+        assert_eq!(mock.calls(), 0, "{at}: nothing sent");
+        assert!(http.seen().is_empty(), "{at}: nothing sent");
+        if p == Provider::Anthropic {
+            assert!(held(cx), "{at}: the keyed remote holds");
+            if consent_open(&ws, cx) {
+                ws.update(cx, |w, cx| w.consent_dismiss(cx));
+                draw(cx, &ws, (1360., 900.));
+            }
+        } else if p.is_remote() && cx.update(|_, app| crate::delu_settings::provider_ready(app, p))
+        {
+            assert!(held(cx), "{at}: another keyed remote holds too");
+            if consent_open(&ws, cx) {
+                ws.update(cx, |w, cx| w.consent_dismiss(cx));
+                draw(cx, &ws, (1360., 900.));
+            }
+        } else {
+            assert!(
+                !held(cx),
+                "{at}: local or keyless, so the hold does not apply"
+            );
+        }
+        assert_eq!(crate::settings::prefs().reader.provider, p, "{at}: picked");
+    }
+    // back to the keyed remote: held again, with its sheet if a key save opened it
+    let b = cx
+        .debug_bounds(Provider::Anthropic.name())
+        .expect("Anthropic row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1360., 900.));
+    assert!(held(cx), "the keyed remote holds again");
+    if consent_open(&ws, cx) {
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1360., 900.));
+    }
+    let _ = fake_bridge_http(&ws, cx);
+
+    // The Delu palette commands: Check me (both wordings) opens the sheet, never sends; nothing
+    // else touches the hold.
+    for cmd in crate::delu_palette::COMMANDS {
+        let at = format!("palette {}", cmd.title);
+        if cmd.ctx() == crate::delu_palette::CmdCtx::Note
+            && ws.read_with(cx, |w, _| w.current.is_none())
+        {
+            continue;
+        }
+        ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
+        draw(cx, &ws, (1360., 900.));
+        let ran = cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text(cmd.title, cx));
+                let ix = w
+                    .palette_rows(cx)
+                    .iter()
+                    .position(|r| matches!(r, crate::delu_palette::Row::Command(c) if crate::delu_palette::COMMANDS[*c].title == cmd.title));
+                let Some(ix) = ix else { return false };
+                w.run_palette_row(ix, window, cx);
+                true
+            })
+        });
+        draw(cx, &ws, (1360., 900.));
+        assert!(ran, "{at}: the command is in the palette");
+        if consent_open(&ws, cx) {
+            assert_quiet(cx, &at);
+            ws.update(cx, |w, cx| w.consent_dismiss(cx));
+            draw(cx, &ws, (1360., 900.));
+        } else {
+            assert_quiet(cx, &at);
+        }
+    }
+
+    assert!(held(cx), "after everything, the hold is still on");
+    assert_eq!(
+        stored(),
+        cadence_before,
+        "and the stored cadence never moved"
+    );
+    assert_eq!(
+        (mock.calls(), http.seen().len()),
+        (0, 0),
+        "nothing was sent"
+    );
+}
