@@ -405,6 +405,26 @@ pub enum EditKind {
     Other,
 }
 
+/// A smart-punctuation substitution (W5, "The typographer's blink"): the glyph
+/// that replaced what was typed. The editor may show it briefly; it is never
+/// stored with the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Typographic {
+    /// `--` became —.
+    EmDash,
+    /// `...` became ….
+    Ellipsis,
+    /// A `"` typed after a space or an opening mark became “.
+    OpenDoubleQuote,
+    /// A `"` typed after a word became ”.
+    CloseDoubleQuote,
+    /// A `'` typed after a space or an opening mark became ‘.
+    OpenSingleQuote,
+    /// A `'` typed after a letter became ’ (an apostrophe or a closing quote).
+    Apostrophe,
+}
+
 /// Block-selection mode: blocks from `anchor` to `head` in visible order.
 /// The icon is file-level meta, and folding is not undoable:
 /// undo and redo keep both as they are now instead of the snapshot's.
@@ -4006,6 +4026,82 @@ impl Core {
         false
     }
 
+    /// Smart punctuation, run after each typed character: `--` becomes an em
+    /// dash, `...` an ellipsis, and quotes curl (`"` → “ or ”, `'` → ‘ or ’).
+    /// Never in code, never on a line that is still a Markdown divider (`---`
+    /// and its children keep their dashes). Returns what the last glyph
+    /// replaced, for the editor's brief hint; the substitution itself is plain
+    /// text and undoable like any typing.
+    pub fn typographic_shortcut(&mut self) -> Option<Typographic> {
+        if !self.sel.is_collapsed() || self.block_sel.is_some() || self.cell_sel.is_some() {
+            return None;
+        }
+        let p = self.sel.head;
+        if self.is_code(p.block) {
+            return None;
+        }
+        let t = self.text_of(p.block)?;
+        let before = &t.text[..p.offset];
+        let last = before.chars().next_back()?;
+        let (range, glyph, kind) = match last {
+            '-' if before.ends_with("--") => {
+                let start = p.offset - 2;
+                let line_start = before[..start].rfind('\n').map_or(0, |i| i + 1);
+                let line = before[line_start..start].trim();
+                // A line of dashes is a divider in the making (`---`), and an
+                // escaped pair is literal.
+                if line.is_empty() || line.chars().all(|c| c == '-') || line.ends_with('\\') {
+                    return None;
+                }
+                (start..p.offset, "\u{2014}", Typographic::EmDash)
+            }
+            '.' if before.ends_with("...") => {
+                (p.offset - 3..p.offset, "\u{2026}", Typographic::Ellipsis)
+            }
+            '"' => {
+                let prev = before[..p.offset - 1].chars().next_back();
+                if opens_quote(prev) {
+                    (
+                        p.offset - 1..p.offset,
+                        "\u{201c}",
+                        Typographic::OpenDoubleQuote,
+                    )
+                } else {
+                    (
+                        p.offset - 1..p.offset,
+                        "\u{201d}",
+                        Typographic::CloseDoubleQuote,
+                    )
+                }
+            }
+            '\'' => {
+                let prev = before[..p.offset - 1].chars().next_back();
+                if opens_quote(prev) {
+                    (
+                        p.offset - 1..p.offset,
+                        "\u{2018}",
+                        Typographic::OpenSingleQuote,
+                    )
+                } else {
+                    (p.offset - 1..p.offset, "\u{2019}", Typographic::Apostrophe)
+                }
+            }
+            _ => return None,
+        };
+        // Code keeps its characters, and so does an inline object (the caret
+        // never sits inside one, but a pair can end beside it).
+        if t.marks_at(range.start).code
+            || t.slice(range.clone())
+                .runs
+                .iter()
+                .any(|r| r.marks.code || r.marks.inline.is_some())
+        {
+            return None;
+        }
+        self.replace_in_block(p.block, range, glyph);
+        Some(kind)
+    }
+
     /// `$x$` / `$$x$$` typed delimiters first (#69): the caret typed between
     /// the pair and has now left it, so it becomes an equation by the rules of
     /// a typed closing `$`. While the caret stays inside, nothing happens.
@@ -4321,6 +4417,13 @@ impl Core {
 /// punctuation.
 fn md_boundary(c: Option<char>) -> bool {
     c.is_none_or(|c| c.is_whitespace() || "，。；：！？、）】》”’".contains(c))
+}
+
+/// Whether a quote typed after `c` opens rather than closes: at the start, after
+/// a space or an opening mark, and after a dash. A letter or a closing mark
+/// closes it.
+fn opens_quote(c: Option<char>) -> bool {
+    c.is_none_or(|c| c.is_whitespace() || "([{<\u{2018}\u{201c}\u{2014}\u{2013}".contains(c))
 }
 
 /// Whether `src` reads as a formula rather than a sentence: a command (`\alpha`), a script or
@@ -5944,6 +6047,63 @@ mod tests {
             }
             c.markdown_inline_shortcut();
         }
+    }
+
+    /// Typing as the app does it, with smart punctuation (W5).
+    fn typed_smart(c: &mut Core, s: &str) {
+        for ch in s.chars() {
+            c.insert_text(&ch.to_string());
+            if ch == '-' || ch == ' ' {
+                c.markdown_divider();
+            }
+            c.typographic_shortcut();
+        }
+    }
+
+    /// W5: `--`, `...` and quotes become their typographic glyphs; a divider,
+    /// code and an inline code run keep what was typed.
+    #[test]
+    fn smart_punctuation_curls_dashes_and_quotes() {
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed_smart(
+            &mut c,
+            "He said -- and then stopped... She said \"hi\" and 'bye', don't.",
+        );
+        assert_eq!(
+            c.text_of(b).unwrap().text,
+            "He said \u{2014} and then stopped\u{2026} She said \u{201c}hi\u{201d} and \u{2018}bye\u{2019}, don\u{2019}t."
+        );
+        // The substitution is undoable with the key that caused it.
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed_smart(&mut c, "don");
+        c.break_coalescing();
+        c.insert_text("'");
+        assert_eq!(c.typographic_shortcut(), Some(Typographic::Apostrophe));
+        assert_eq!(c.text_of(b).unwrap().text, "don\u{2019}");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "don");
+        // A divider in the making stays three dashes (the block shortcut takes it).
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed_smart(&mut c, "---");
+        assert!(!xml(&c).contains('\u{2014}'), "{}", xml(&c));
+        // A code block never curls.
+        let mut c = doc("<title>T</title><pre lang=\"plaintext\"><code></code></pre>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed_smart(&mut c, "a--b");
+        assert_eq!(c.text_of(b).unwrap().text, "a--b");
+        // Nor does an inline code run.
+        let mut c = doc("<title>T</title><p>a<code>bc</code></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 2));
+        typed_smart(&mut c, "--");
+        assert_eq!(c.text_of(b).unwrap().text, "ab--c");
     }
 
     #[test]
