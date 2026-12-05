@@ -354,6 +354,16 @@ pub fn bind_keys(cx: &mut App) {
     // Ctrl+Shift+D there (written cmd-shift-d, mapped by `pc_binding`): Ctrl+Alt reads as AltGr on Windows (#290).
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([KeyBinding::new("cmd-shift-d", ToggleDarkMode, None)]);
+    // The Perf HUD (feature `perf-hud`): ⌘⇧P, Ctrl+Shift+P on PCs. It only acts while developer
+    // mode is on, and the HUD never asks for a frame of its own.
+    #[cfg(feature = "perf-hud")]
+    cx.bind_keys([KeyBinding::new(
+        "cmd-shift-p",
+        crate::perf_hud::TogglePerfHud,
+        None,
+    )]);
+    #[cfg(feature = "perf-hud")]
+    cx.on_action(|_: &crate::perf_hud::TogglePerfHud, cx| crate::perf_hud::toggle(cx));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -567,6 +577,9 @@ pub struct Workspace {
     /// The failed change: (action, message); an empty action is page-wide.
     pub shortcut_error: Option<(String, String)>,
     pub settings_page: crate::settings::Page,
+    /// The Perf HUD's frame ring, text and process sampler (feature `perf-hud`).
+    #[cfg(feature = "perf-hud")]
+    pub(crate) perf_hud: crate::perf_hud::Hud,
     /// 版本历史: snapshots kept per document (1–30), cached for the settings page.
     pub history_limit: u32,
     /// 外观's theme dropdown while open: the theme its preview shows.
@@ -952,6 +965,8 @@ impl Workspace {
             Frame::Quick
         };
         crate::settings::load();
+        #[cfg(feature = "perf-hud")]
+        crate::perf_hud::init(cx);
         crate::settings::check_fonts(cx);
         // 文档字体's download list shows progress and what arrived.
         cx.observe_global::<crate::font_downloads::Tick>(|ws, cx| {
@@ -1279,6 +1294,8 @@ impl Workspace {
             shortcut_strokes: vec![],
             shortcut_error: None,
             settings_page: Default::default(),
+            #[cfg(feature = "perf-hud")]
+            perf_hud: Default::default(),
             history_limit,
             theme_menu: None,
             theme_anchor: Default::default(),
@@ -4131,6 +4148,10 @@ impl Workspace {
             }));
         // Tab / ⇧Tab walk the window's controls; a key shows the focused one's ring, a click hides it
         // "DocView" scopes ⌘↵ (Check me) to a note: on the Graph, Tensions and the other pages it does nothing
+        #[cfg(feature = "perf-hud")]
+        let perf_hud = self.perf_hud.render(window, cx);
+        #[cfg(not(feature = "perf-hud"))]
+        let perf_hud: Option<AnyElement> = None;
         let key_ctx = if self.view == View::Doc {
             "Workspace DocView"
         } else {
@@ -4705,6 +4726,7 @@ impl Workspace {
             .children(toast)
             // the theme blink (design/motion.md): a flat veil for 240 ms after a theme change, then nothing
             .children(crate::design::motion::veil(window))
+            .children(perf_hud)
             .children(crate::devtools::frame_probe())
     }
 }
