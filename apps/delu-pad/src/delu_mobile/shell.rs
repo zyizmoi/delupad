@@ -1175,6 +1175,8 @@ impl Workspace {
                             .child(side),
                     )
                     .travel(crate::design::motion::Travel::OwnWidthLeft)
+                    .spring(0.62)
+                    .over(crate::design::motion::SHEET)
                     .leave_if(out),
                 )
                 .into_any_element(),
@@ -1240,9 +1242,12 @@ impl Workspace {
             .tip_label("Show sidebar".into(), crate::ui::TipSide::Below)
     }
 
-    /// Opens the library drawer, or shuts it.
+    /// Opens the library drawer, or shuts it. Opening is a playful moment: Delu perks up.
     pub(crate) fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
         self.mobile.drawer = !self.mobile.drawer;
+        if self.mobile.drawer {
+            crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
+        }
         cx.notify();
     }
 
