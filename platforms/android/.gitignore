@@ -2,5 +2,5 @@
 build/
 local.properties
 app/build/
-apps/delu-pad/src/main/jniLibs/
-apps/delu-pad/src/main/assets/
+app/src/main/jniLibs/
+app/src/main/assets/

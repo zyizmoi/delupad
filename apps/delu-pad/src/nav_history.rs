@@ -851,7 +851,15 @@ impl Workspace {
     /// Shows `place`.
     fn open_place(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         match place {
-            Place::Note(id) | Place::Folder(id) => self.open(&id, window, cx),
+            Place::Note(id) => {
+                self.open(&id, window, cx);
+                // A step onto a note hands the caret back, on every platform: returning from
+                // Settings, Trash, the Graph or a folder page is the same one path. On Android
+                // this re-registers the editor's input handler, which brings the IME back when
+                // the writer was typing before (see `focus_editor`).
+                self.focus_editor(window, cx);
+            }
+            Place::Folder(id) => self.open(&id, window, cx),
             Place::Default => self.show_view(crate::app::View::Default, cx),
             // the Graph's own opening readies the model; a step then restores where it was left
             Place::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),

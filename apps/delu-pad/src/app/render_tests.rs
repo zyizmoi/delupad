@@ -185,6 +185,18 @@ fn open_settings_by(entry: usize, ws: &Entity<Workspace>, cx: &mut VisualTestCon
     cx.run_until_parked();
 }
 
+/// The open note's editor has the focus handle (the caret is drawn, and on Android the IME is
+/// reconciled from this).
+fn editor_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .is_some_and(|ed| ed.read(cx).focus.is_focused(window))
+        })
+    })
+}
+
 /// Every way into Settings has the same close, and it returns to the same note with the caret,
 /// the selection and the scroll where they were.
 #[gpui::test]
@@ -226,6 +238,10 @@ fn settings_close_returns_to_the_same_note_from_every_entry(cx: &mut TestAppCont
         let got = ws.read_with(cx, note_place);
         assert_eq!(got.0, want.0, "the selection, entry {entry}");
         assert_eq!(got.1, want.1, "the scroll, entry {entry}");
+        assert!(
+            editor_focused(&ws, cx),
+            "entry {entry}: the caret has the focus again"
+        );
     }
 }
 
@@ -374,6 +390,10 @@ fn settings_closed_after_trash_or_graph_returns_there(cx: &mut TestAppContext) {
             View::Doc,
             "and on to the note from {what}"
         );
+        assert!(
+            editor_focused(&ws, cx),
+            "the caret has the focus after {what}"
+        );
     }
 }
 
@@ -511,6 +531,42 @@ fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestApp
     );
 }
 
+/// The library drawer over a note gives the caret back when it closes: the editor's focus handle
+/// is focused again (on Android the IME follows), even if the tap on the top bar moved the focus
+/// away before it opened.
+#[gpui::test]
+fn closing_the_phone_drawer_returns_focus_to_the_editor(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let elsewhere = cx.update(|window, cx| {
+        let h = cx.focus_handle();
+        window.focus(&h, cx);
+        h
+    });
+    assert!(
+        !editor_focused(&ws, cx),
+        "the test starts outside the editor: {elsewhere:?}"
+    );
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer opened"
+    );
+    // a press on the scrim, as a tap just right of the drawer
+    cx.simulate_click(gpui::point(px(350.), px(400.)), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the scrim closes it"
+    );
+    assert!(editor_focused(&ws, cx), "and the caret has the focus");
+}
+
 #[gpui::test]
 fn trash_graph_and_folder_pages_close_back_to_the_note(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(
@@ -568,6 +624,10 @@ fn trash_graph_and_folder_pages_close_back_to_the_note(cx: &mut TestAppContext) 
         let got = ws.read_with(cx, note_place);
         assert_eq!(got.0, want.0, "the selection, {what}");
         assert_eq!(got.1, want.1, "the scroll, {what}");
+        assert!(
+            editor_focused(&ws, cx),
+            "the caret has the focus after {what}"
+        );
     }
 }
 
