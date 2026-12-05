@@ -551,9 +551,10 @@ impl Workspace {
                 crate::localized_format!("正在查看 {} 的版本", "Viewing the version from {}", when)
             }
         };
-        let (added, removed) = v
-            .and_then(|v| h.delta.get(&v.name).copied())
-            .unwrap_or((0, 0));
+        // The same words as the drawer's row: a version with nothing before it says "Earliest"
+        // rather than the "+0 −0 lines" a missing diff would otherwise print (QA 55: a one-word
+        // change read as "+0 −0" when the note had only its earliest snapshot).
+        let delta = delta_text(&p.name, &h.delta);
         let has_marks = h
             .versions
             .iter()
@@ -585,12 +586,7 @@ impl Workspace {
                         .flex_none()
                         .text_size(px(11.))
                         .text_color(Theme::text_caption())
-                        .child(crate::localized_format!(
-                            "+{} 行 −{} 行",
-                            "+{} −{} lines",
-                            added,
-                            removed
-                        )),
+                        .child(delta),
                 )
                 .child(div().flex_1())
                 .child(
