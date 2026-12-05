@@ -4267,6 +4267,322 @@ fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
     }
 }
 
+/// UTF-16LE with its BOM: `FF FE` is invalid UTF-8, so the library refuses the file
+/// (`docs/design/non-utf8-warning.md` §1).
+fn utf16(text: &str) -> Vec<u8> {
+    let mut out = vec![0xff, 0xfe];
+    for u in text.encode_utf16() {
+        out.extend_from_slice(&u.to_le_bytes());
+    }
+    out
+}
+
+/// [`open_files_with`] over bytes: a non-UTF-8 note is not a `String`.
+fn open_bytes_with<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(&str, &[u8])],
+    open_first: bool,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    crate::test_state::fresh(cx);
+    let dir =
+        std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).expect("temp library");
+    for (name, bytes) in files {
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("folder");
+        }
+        std::fs::write(path, bytes).expect("note");
+    }
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::editor::keymap::bind_keys(cx);
+        super::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>().add_folder(&dir).expect("added");
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    if open_first {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                let id = w
+                    .entries
+                    .iter()
+                    .next()
+                    .map(|e| e.id.clone())
+                    .expect("the note is listed");
+                w.open(&id, window, cx);
+            })
+        });
+        cx.run_until_parked();
+    }
+    (ws, cx)
+}
+
+/// A refused file is in the snapshot the rows read, the sidebar and the phone library draw
+/// with it, its row opens the explanation rather than a document, and its bytes never move.
+#[gpui::test]
+fn a_refused_file_is_badged_and_opens_the_explanation(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            (
+                "Parking.md",
+                b"# Parking\n\nCities copy the same parking quota.\n",
+            ),
+            ("Essays/Draft.md", &utf16("# Draft\n")),
+        ],
+        true,
+    );
+    let (path, before) = ws.read_with(cx, |w, _| {
+        assert_eq!(w.refused.len(), 1, "{:?}", w.refused);
+        assert_eq!(w.refused[0].rel, "Essays/Draft.md");
+        let p = w.refused[0].path.clone();
+        let bytes = std::fs::read(&p).expect("the refused file");
+        (p, bytes)
+    });
+    assert_eq!(before, utf16("# Draft\n"));
+    // The desktop tree draws with the group in it (§2), and its click opens the dialog.
+    draw(cx, &ws, (1360., 900.));
+    let rows = cx.update(|window, _| crate::devtools::shown_rows(window));
+    assert!(
+        rows.iter().any(|r| r == "Essays/Draft.md"),
+        "the refused row is drawn: {rows:?}"
+    );
+    ws.update_in(cx, |w, _window, cx| {
+        let current = w.current.clone();
+        w.open_refused(&path, cx);
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
+        // §4.2: the page behind it does not change.
+        assert_eq!(w.current, current);
+    });
+    // The dialog draws over the page without a GPUI debug assert, then closes back to it.
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.close_refused(cx);
+        assert!(w.refused_dialog.is_none());
+    });
+    // The phone's library draws too, with the group at the end of its list. The layout must be
+    // Compact before the view changes: at a wider one `shell_home` reopens a note on the next
+    // frame, and the phone library is never drawn.
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.view = View::Default;
+        w.mobile.drawer = false;
+        // A sidebar open in a narrow window widens it (`render_root`): the phone's library has none.
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    let rows = cx.update(|window, _| crate::devtools::shown_rows(window));
+    assert!(
+        rows.iter().any(|r| r == "Essays/Draft.md"),
+        "the phone row is drawn: {rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| r == delu_doc::not_utf8::NOT_UTF8_LABEL),
+        "the phone's sentence is drawn: {rows:?}"
+    );
+    assert_eq!(std::fs::read(&path).expect("still there"), before);
+    assert_eq!(
+        delu_doc::not_utf8::NOT_UTF8_LABEL,
+        "Not UTF-8 — left untouched"
+    );
+    // Owner decision 3: the folder's own page shows the group too.
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == "Essays")
+            .map(|e| e.id.clone())
+            .expect("the folder is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&folder, window, cx));
+    draw(cx, &ws, (1360., 900.));
+    let rows = cx.update(|window, _| crate::devtools::shown_rows(window));
+    assert!(
+        rows.iter().filter(|r| *r == "Essays/Draft.md").count() >= 2,
+        "the tree and the folder page both say it: {rows:?}"
+    );
+    assert_eq!(std::fs::read(&path).expect("still there"), before);
+}
+
+/// The notice is one toast per file per window session, and one toast for a batch (§3).
+#[gpui::test]
+fn the_notice_is_shown_once_per_file(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        true,
+    );
+    let count = |cx: &mut TestAppContext| {
+        let shown = cx.update(crate::design::toast::titles);
+        shown
+            .iter()
+            .filter(|t| *t == delu_doc::not_utf8::NOT_UTF8_LABEL)
+            .count()
+    };
+    assert_eq!(count(cx), 1, "the first list announces it");
+    // A second list with the same file says nothing new.
+    ws.update(cx, |w, cx| {
+        w.entries.set(w.store.list());
+        w.sort();
+        w.refresh_refusals(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(count(cx), 1);
+    // A second refused file is a second announcement.
+    let dir = ws.read_with(cx, |w, _| w.refused[0].path.parent().unwrap().to_path_buf());
+    std::fs::create_dir_all(dir.join("Letters")).expect("folder");
+    std::fs::write(dir.join("Letters/Old.md"), utf16("Old")).expect("second refusal");
+    ws.update(cx, |w, cx| {
+        w.entries.set(w.store.list());
+        w.sort();
+        w.refresh_refusals(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |w, _| w.refused.len()), 2);
+    assert_eq!(count(cx), 2);
+}
+
+/// Opening a refused id (a stale wikilink, a kept row) lands on the explanation, not the
+/// editor; the open note stays.
+#[gpui::test]
+fn try_open_on_a_refused_note_does_not_open_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        false,
+    );
+    let (id, path, before, current) = ws.read_with(cx, |w, _| {
+        let f = &w.refused[0];
+        (
+            f.id.clone(),
+            f.path.clone(),
+            std::fs::read(&f.path).unwrap(),
+            w.current.clone(),
+        )
+    });
+    let opened = ws.update_in(cx, |w, window, cx| w.try_open(&id, window, cx));
+    assert!(!opened);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.current, current, "nothing was opened instead");
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
+    });
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+/// A note open while its file turns non-UTF-8: read-only, the unsaved text in 版本历史, and
+/// no save — ⌘S or otherwise — writes over the other program's bytes.
+#[gpui::test]
+fn an_open_note_that_turns_utf16_goes_read_only(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[(
+            "Parking.md",
+            b"# Parking\n\nCities copy the same parking quota.\n",
+        )],
+        true,
+    );
+    cx.simulate_keystrokes("x");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| assert!(w.unsaved, "a change is pending"));
+    let path = ws.read_with(cx, |w, _| {
+        w.current
+            .as_deref()
+            .and_then(|id| w.store.file_path(id))
+            .expect("the open note's file")
+    });
+    let bytes = utf16("Parking");
+    std::fs::write(&path, &bytes).expect("another program wrote it");
+    // Even a save asked for now (`flush`) refuses: nothing is written.
+    assert!(ws.update(cx, |w, cx| w.flush(cx)));
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert!(ed.read_only && ed.locked, "the editor is read only");
+        assert!(!w.unsaved, "the buffer is parked, not pending");
+        let id = w.current.clone().unwrap();
+        let versions = w.store.with(Some(&id), |s| Ok(s.versions(&id))).unwrap();
+        assert!(!versions.is_empty(), "the unsaved text is in 版本历史");
+        assert!(w.refused.iter().any(|f| f.id == id));
+    });
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        bytes,
+        "the file is untouched"
+    );
+    // The 2 s look lands on the same place, and says so once.
+    let settled = ws.update(cx, |w, cx| w.refresh_external(None, cx));
+    assert!(!settled);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let shown = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        shown
+            .iter()
+            .any(|t| t == delu_doc::not_utf8::NOT_UTF8_LABEL),
+        "{shown:?}"
+    );
+}
+
+/// The phone's row says the whole sentence under the path; the tablet's (the drawer) shows the
+/// compact badge (§2.2).
+#[gpui::test]
+fn the_phone_row_says_the_whole_sentence(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        true,
+    );
+    // Compact first (at a wider layout `shell_home` reopens a note when the view changes), then
+    // the library screen, which is the phone's home.
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.view = View::Default;
+        w.mobile.drawer = false;
+        // A sidebar open in a narrow window widens it (`render_root`): the phone's library has none.
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    let rows = cx.update(|window, _| crate::devtools::shown_rows(window));
+    assert!(
+        rows.iter().any(|r| r == delu_doc::not_utf8::NOT_UTF8_LABEL),
+        "the phone's second line is the sentence: {rows:?}"
+    );
+    // The layout change itself closes the drawer, so it settles first; then the drawer opens over
+    // the page, which is where the tablet's rows are.
+    draw(cx, &ws, (820., 1100.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (820., 1100.));
+    let rows = cx.update(|window, _| crate::devtools::shown_rows(window));
+    assert!(
+        rows.iter().any(|r| r == delu_doc::not_utf8::NOT_UTF8_BADGE),
+        "the tablet row's badge is compact: {rows:?}"
+    );
+}
+
 // ---- the consent sheet, the hold and its banner (privacy UX B8)
 
 /// A note open, a remote provider picked, and a key in a throwaway store: the hold is real.
