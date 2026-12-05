@@ -552,6 +552,11 @@ callers of the public string APIs; **none of them pass raw byte offsets**
 front_matter — no raw offsets"), so they are unaffected by the newtype migration as long
 as the string signatures stay. They are listed so dev can verify no caller was missed.
 
+**Verified in the migration (5 Dec 2026):** every signature below is unchanged, and
+`delu-pad` and `delu-cli` pass `cargo clippy --all-targets -- -D warnings` with no edits.
+The deleted `frontmatter_end` and `line_ending` had no callers outside the four core
+crates once steps 2-4 landed.
+
 **Direct layout / range / body-start consumers (migrate in §5 steps 2-4):**
 
 | Caller | File:line | Uses |
