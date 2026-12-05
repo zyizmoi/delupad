@@ -1099,7 +1099,7 @@ impl Workspace {
         } else if let (Some(a), Some(s)) = (area, &scene) {
             if let Some(ar) = s.areas.iter().find(|x| x.id == a) {
                 let zoom = (160. / (ar.r * 2.)).max(self.gx.cam.get().map_or(1., |c| c.zoom)) * 1.3;
-                self.gx_fly(
+                self.gx_move_to(
                     Camera {
                         x: ar.c[0],
                         y: ar.c[1],
@@ -1118,26 +1118,23 @@ impl Workspace {
         }
     }
 
-    /// The zoom buttons: the canvas flies to the new camera (G5), so the labels arrive with the notes.
+    /// Moves the camera to `to` as the motion level says (motion-v2 §3.2): the canvas springs or
+    /// eases it, and asks for the frames; without a canvas yet (a test) the camera is set directly.
+    fn gx_move_to(&mut self, to: Camera, cx: &mut Context<Self>) {
+        self.gx.touched.set(true);
+        match self.gx.canvas.clone() {
+            Some(canvas) => canvas.update(cx, |c, cx| c.ease_to(to, cx)),
+            None => self.gx.cam.set(Some(to)),
+        }
+        cx.notify();
+    }
+
+    /// The zoom buttons: the canvas eases the camera there (a wheel or pinch is the user's own, direct).
     pub(crate) fn gx_zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
         let Some(cam) = self.gx.cam.get() else { return };
         let size = self.gx.size.get();
         let at = at.unwrap_or([size[0] / 2., size[1] / 2.]);
-        self.gx.touched.set(true);
-        let to = cam.zoom_at(f, at, size);
-        self.gx_fly(to, cx);
-    }
-
-    /// Flies the Graph's camera to `to` (G5: a zoom button, Fit, an area opening, a recentre). A later call retargets
-    /// from where the camera is now. Off (the system's reduced motion) sets it at once.
-    pub(crate) fn gx_fly(&mut self, to: Camera, cx: &mut Context<Self>) {
-        match self.gx.canvas.clone() {
-            Some(canvas) => canvas.update(cx, |c, cx| c.move_camera(to, cx)),
-            None => {
-                self.gx.cam.set(Some(to));
-                cx.notify();
-            }
-        }
+        self.gx_move_to(cam.zoom_at(f, at, size), cx);
     }
 
     /// The Fit button: back to the whole graph, as a camera move (G5).
@@ -1473,7 +1470,7 @@ impl Workspace {
                                     && let Some(ix) = s.by_path.get(&sel)
                                 {
                                     let z = w.gx.cam.get().map_or(1.5, |c| c.zoom.max(1.5));
-                                    w.gx_fly(s.centre_on(*ix, z), cx);
+                                    w.gx_move_to(s.centre_on(*ix, z), cx);
                                 }
                             })),
                     )

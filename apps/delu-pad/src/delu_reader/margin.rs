@@ -318,17 +318,22 @@ impl Render for MarginView {
                     crate::design::motion::arrive(format!("mn-open-{}", c.id), body)
                         .from(0., crate::design::motion::SHIFT_S)
                         .seen(0.5)
+                        .spring(0.70)
+                        .over(crate::design::motion::CARD)
                         .into_any_element()
                 } else if !c.is_own() && !dismissed && (0..FRESH_MS).contains(&(now - c.at)) {
                     crate::design::motion::arrive(format!("mn-new-{}", c.id), body)
                         .from(crate::design::motion::SHIFT_S, 0.)
                         .after(std::time::Duration::from_millis(80))
+                        .spring(0.70)
+                        .over(crate::design::motion::CARD)
                         .into_any_element()
                 } else {
                     body
                 };
                 let body = if epoch > 0 && !c.is_own() && !dismissed {
                     crate::design::motion::arrive(format!("mn-calm-{}-{epoch}", c.id), body)
+                        .over(crate::design::motion::CARD)
                         .into_any_element()
                 } else {
                     body
