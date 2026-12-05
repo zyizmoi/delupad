@@ -139,6 +139,9 @@ To watch the slides themselves in a scripted run, set `FDL_ANIMATE=1` (tools/har
 
 ## Large libraries
 
+Renaming a note that others link to (`cargo bench -p delu-doc --bench relink_bench`, 15,000 notes from `gen_library.py --vault 15000`, release, 4 Dec 2026): finding the linking notes from the link index takes 22 ms; the note with the most links (13) renamed takes 330 ms and its undo 288 ms, most of it the 13 durable rewrites (a version, a synced write each); an unlinked note renamed takes 24 ms. No file text is read but the linking notes'.
+A second pass (5 Dec 2026) moved the rewrites out of the rename's lock: each file now takes its own save-queue ticket and a short library lock, so other saves, note switches and quitting interleave. Measured on a generated 2,002-note vault (`gen_library.py --vault 2002`), with 2,000 notes given a `[[link]]` to one of them, debug build on this worktree: the rename took 111 s (55 ms a file: a lock's meta re-read plus a durable history snapshot, both outside the UI thread), while a second window saved another note 2,009 times and waited at most 107 ms for the lock. Before the change one save waited 462 ms of a 458 ms rename. Version snapshots are still kept for every rewritten file rather than skipped: the undo ledger is in memory and bounded, while history is the durable record; writing the snapshot before the file's lock keeps it off the blocking path.
+
 A user who imported an Obsidian vault of more than 15,000 Markdown notes found browsing almost unusable. This section measures that case before and after the fix on `perf/big-library`.
 
 ### Environment

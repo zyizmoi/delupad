@@ -2927,23 +2927,23 @@ impl Workspace {
         }
     }
 
-    /// A move rewrote the open document's links to files on disk
-    /// (`Store::follow_moved_links`): every window showing it follows, so no
-    /// save writes the old paths back. Each link as it was → as it is now.
+    /// A move rewrote the open document's links on disk (`Store::follow_relinks`: links to
+    /// files, `[[…]]` links and embeds): every window showing it follows, so no save writes
+    /// the old ones back. Each link as it was → as it is now.
     pub(crate) fn follow_moved_links(
         &mut self,
         cx: &mut Context<Self>,
-    ) -> Option<HashMap<String, String>> {
+    ) -> Option<crate::store::Relinks> {
         let id = self.current.clone().filter(|_| self.preview.is_none())?;
         let map = self
             .store
-            .with(Some(&id), |s| Ok(s.follow_moved_links(&id)))
+            .with(Some(&id), |s| Ok(s.follow_relinks(&id)))
             .ok()
             .flatten()?;
         let relink = |w: &mut Self, cx: &mut Context<Self>| {
             if let Some(ed) = &w.editor {
                 ed.update(cx, |e, cx| {
-                    if e.core.relink_files(&|l| map.get(l).cloned()) {
+                    if e.core.relink(&map) {
                         cx.notify();
                     }
                 });
