@@ -66,9 +66,9 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 
 | Command | What it does | Runs |
 |---|---|---|
-| `just mac` | Debug run of the mac app on a scratch library: `LIB` (default `target/dev-library`), seeded from the demo library with its filler counts. Never your own notes | `scripts/mac-dev.sh` |
+| `just mac` | Debug run of the mac app: the show-off demo library (`platforms/web/delu-demo`: 152 linked notes with margin notes, tensions, proposals and pins), copied into `target/demo-home`. `LIB=target/dev-library` opens the old scratch library instead. Never your own notes | `scripts/mac-dev.sh` |
 | `just dev` | The same, with watch: rebuilds and relaunches when `apps/delu-pad/src`, `apps/delu-pad/assets`, `vendor`, `crates/` or a Cargo file changes. Output in `target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
-| `just dev-demo` | Debug run of the mac app on the show-off library (`platforms/web/delu-demo`: 152 linked notes with margin notes, tensions, proposals and pins), copied into `target/demo-home`. `RESET=1` copies it again, `WATCH=1` rebuilds on change | `scripts/mac-demo.sh` |
+| `just dev-demo` | Alias for the default of `just dev` (the demo library in `target/demo-home`). `RESET=1` copies it again, `WATCH=1` rebuilds on change | `scripts/mac-demo.sh` |
 | `just app` | Release build bundled as `target/delu-mac/Delu Pad.app` (ad-hoc signed), then opened. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
 | `just web` | Web dev build on `http://127.0.0.1:8791` (`PORT` changes it), rebuilt on changes. The open page reloads when a build lands. The dev server sends `Cache-Control: no-cache` on every file, and the wasm URL carries its content hash, so a reload never gets an older build (QA 56 E1) | `scripts/web-dev.sh` with `WATCH=1` |
 | `just web-demo` | The show-off library as the default library of the quick web build, on `http://127.0.0.1:8792` (`PORT` changes it). Shares `target/web-dev` with `just web` and skips its own build while that one watches; `SKIP_BUILD=1` only serves. The browser keeps its copy of the library: `/reset` starts it again | `scripts/web-demo.sh` |
@@ -85,7 +85,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `?debug` (dev builds only) | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers. Release builds ignore it. | web page |
 | `?input=touch` | Web URL flag: forces touch input (`?input=pointer` forces the mouse), for testing | web page |
 | `?ai=proxy` | Web URL flag, dev build with `?debug`: preselects "OpenCode Go via dev proxy" (`just web-ai` prints the address) | web page |
-| `?lib=<name>` | Web URL flag: opens the library bundled as `libraries/<name>.qmdb` (default `delu`; the quick builds also carry `delu-graph` and `delu-demo`) | web page |
+| `?lib=<name>` | Web URL flag: opens the library bundled as `libraries/<name>.qmdb` (default `delu-demo`; the build also carries `delu`, the 412-note mockup library, and quick builds carry `delu-graph`) | web page |
 | `?demo=mobile` | Web URL flag: the phone and tablet components instead of the app | web page |
 
 By default, changing Rust code rebuilds and relaunches the app (`just dev`) or rebuilds the page (`just web`). `just hot` patches a running native app instead; it is opt-in and never in a release build. Theme CSS files reload live: a `.css` file in the library's `themes/` folder takes effect while the app runs, with no rebuild. The web dev page's reload poll goes only into the dev copy of `index.html` in `target/web-dev`; the release build never has it.

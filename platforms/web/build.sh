@@ -81,18 +81,19 @@ text = open(html, encoding="utf-8").read()
 text = text.replace('href="./delu_pad_bg.wasm"', f'href="./delu_pad_bg.wasm?v={ver}"')
 open(html, "w", encoding="utf-8").write(text)
 PYHASH
-# the demo library plus filler notes (counts as in design/mockup.html), staged outside the repo
+# The page's default library is the show-off demo (the same seed the desktop and Android first launches
+# unpack); the mockup's 412-file library stays reachable as ?lib=delu.
+demo=$(mktemp -d); python3 "$here/demo_library.py" "$demo/lib"
+python3 "$here/bundle.py" "$demo/lib" "$out/libraries/delu-demo.qmdb"; rm -rf "$demo"
+# the mockup parity library (delu-library plus filler notes, counts as in design/mockup.html), staged outside the repo
 stage=$(mktemp -d); cp -R "$here/delu-library/." "$stage"; python3 "$here/demo_filler.py" "$stage"
 python3 "$here/bundle.py" "$stage" "$out/libraries/delu.qmdb"
 # dev builds also get the phone mockup's abridged essay, for design/mobile parity checks (?lib=delu-phone, ?lib=delu-tablet),
-# the idea graph's notes (?lib=delu-graph) and the show-off library (?lib=delu-demo)
+# and the idea graph's notes (?lib=delu-graph)
 if [ -n "$FAST" ]; then
   python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-phone.qmdb" phone
   python3 "$here/parity_variant.py" "$stage" "$out/libraries/delu-tablet.qmdb" tablet
   python3 "$here/graph_variant.py" "$stage" "$out/libraries/delu-graph.qmdb"
-  # the show-off library with its margin notes, tensions, proposals and pins (?lib=delu-demo, or 'just web-demo')
-  demo=$(mktemp -d); python3 "$here/demo_library.py" "$demo/lib"
-  python3 "$here/bundle.py" "$demo/lib" "$out/libraries/delu-demo.qmdb"; rm -rf "$demo"
 fi
 rm -rf "$stage"
 ls -la "$out/delu_pad_bg.wasm"

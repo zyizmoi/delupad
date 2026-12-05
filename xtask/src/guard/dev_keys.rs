@@ -1,12 +1,13 @@
 //! `guard no-dev-keys [--web] [files...]`: a release build has no trace of the dev-key reader
-//! (crates/delu-native, dev_keys.rs) or of the web build's dev-proxy entries.
+//! (crates/delu-native, dev_keys.rs), no baked personal-build key (app feature `personal`) and no
+//! web build dev-proxy entries.
 //!
 //! 1. A debug build of delu-native with the dev-keys feature contains the reader (so the check
 //!    below can fail at all).
 //! 2. A release build of delu-native with the dev-keys feature on contains none of it: the reader
 //!    is behind cfg(debug_assertions).
 //! 3. Any files given (a release app or evals build, a release web .wasm) contain none of the
-//!    dev-key strings and none of the dev-proxy strings.
+//!    dev-key strings, none of the personal-build markers and none of the dev-proxy strings.
 //! 4. With `--web`: the app's wasm built as the release web build is (web profile, no dev-proxy
 //!    feature) contains none of them, and the same wasm built with dev-proxy (the FAST build)
 //!    contains them. Slow: two wasm builds of the app, unless `--web-built` says they exist already (the CI
@@ -20,7 +21,15 @@ use crate::util::{self, Report, cargo};
 use anyhow::{Context, Result};
 use std::path::Path;
 
-const NEEDLES: &[&str] = &["delu-pad-dev", "find-generic-password"];
+/// The dev-key reader in delu-native: its service name and the macOS tool it runs.
+const DEV_NEEDLES: &[&str] = &["delu-pad-dev", "find-generic-password"];
+/// A personal build (app feature `personal`) bakes a provider key into the binary. These strings
+/// are compiled only with that feature: the Settings label and the marker build.rs emits. A release
+/// artifact that carries them has a baked key and must never ship.
+const PERSONAL_NEEDLES: &[&str] = &[
+    "Built into this personal build",
+    "delu-personal-build-marker",
+];
 /// The Linux reader's tool name. It is compiled in on Linux only, so a macOS debug build cannot prove it
 /// is there; it must still be absent from every release artifact and from the release delu-native rlib.
 const LINUX_NEEDLES: &[&str] = &["secret-tool"];
@@ -54,7 +63,7 @@ pub fn run(args: &[String]) -> Result<()> {
         println!("== debug build with dev-keys (the reader must be there)");
         util::run(cargo().args(["build", "-q", "-p", "delu-native", "--features", "dev-keys"]))?;
         let dbg = target.join("debug/libdelu_native.rlib");
-        for n in NEEDLES {
+        for n in DEV_NEEDLES {
             if !has(&dbg, n)? {
                 report.bad(format!(
                     "the debug build does not contain '{n}', so this check proves nothing"
@@ -72,7 +81,7 @@ pub fn run(args: &[String]) -> Result<()> {
             "--release",
         ]))?;
         let rel = target.join("release/libdelu_native.rlib");
-        for n in NEEDLES.iter().chain(LINUX_NEEDLES) {
+        for n in DEV_NEEDLES.iter().chain(LINUX_NEEDLES) {
             if has(&rel, n)? {
                 report.bad(format!("the release build contains '{n}'"));
             }
@@ -81,9 +90,10 @@ pub fn run(args: &[String]) -> Result<()> {
     for bin in args.iter().filter(|a| !a.starts_with("--")) {
         println!("== {bin}");
         let api = if debug_api { DEBUG_API_NEEDLES } else { &[] };
-        for n in NEEDLES
+        for n in DEV_NEEDLES
             .iter()
             .chain(LINUX_NEEDLES)
+            .chain(PERSONAL_NEEDLES)
             .chain(PROXY_NEEDLES)
             .chain(api)
         {
@@ -138,11 +148,39 @@ pub fn run(args: &[String]) -> Result<()> {
             ]))?;
         }
         let rel_wasm = target.join("wasm32-unknown-unknown/web/delu-pad.wasm");
-        for n in NEEDLES.iter().chain(LINUX_NEEDLES).chain(PROXY_NEEDLES) {
+        for n in DEV_NEEDLES
+            .iter()
+            .chain(LINUX_NEEDLES)
+            .chain(PERSONAL_NEEDLES)
+            .chain(PROXY_NEEDLES)
+        {
             if has(&rel_wasm, n)? {
                 report.bad(format!("the release web wasm contains '{n}'"));
             }
         }
     }
-    report.finish("release builds carry no dev-key reader and no dev-proxy entries")
+    report.finish(
+        "release builds carry no dev-key reader, no baked personal key and no dev-proxy entries",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn personal_needles_cover_the_label_and_the_build_marker() {
+        assert!(PERSONAL_NEEDLES.contains(&"Built into this personal build"));
+        assert!(PERSONAL_NEEDLES.contains(&"delu-personal-build-marker"));
+    }
+
+    #[test]
+    fn has_finds_a_personal_marker_and_not_a_dev_one() {
+        let path =
+            std::env::temp_dir().join(format!("delu-guard-personal-{}.bin", std::process::id()));
+        std::fs::write(&path, b"prefix delu-personal-build-marker suffix").unwrap();
+        assert!(has(&path, "delu-personal-build-marker").unwrap());
+        assert!(!has(&path, "delu-pad-dev").unwrap());
+        std::fs::remove_file(&path).unwrap();
+    }
 }

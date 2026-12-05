@@ -15,8 +15,9 @@ usage: platforms/web/demo_library.py <dest dir>            for the web bundle: t
        platforms/web/demo_library.py <dest dir> --native   for a folder the Mac app opens: real times, file mtimes
        platforms/web/demo_library.py --check               only the checks
 
-The web bundle is packed by platforms/web/build.sh (FAST=1) as libraries/delu-demo.qmdb: ?lib=delu-demo, or
-'just web-demo' (scripts/web-demo.sh). 'just dev-demo' (scripts/mac-demo.sh) stages it into target/demo-home.
+The web bundle is packed by platforms/web/build.sh as libraries/delu-demo.qmdb (the page's default library,
+and `?lib=delu-demo`), or 'just web-demo' (scripts/web-demo.sh). 'just dev-demo' (scripts/mac-demo.sh) stages it
+into target/demo-home.
 """
 import datetime, hashlib, json, os, re, shutil, sys, time
 

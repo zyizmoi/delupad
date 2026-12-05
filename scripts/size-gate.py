@@ -50,7 +50,7 @@ def compressed(path, tool):
 def first_load(root):
     """What index.html fetches at start: the script, the wasm, the library, the tab icon (its first
     icon link) and the web manifest."""
-    files = ["delu_pad.js", "delu_pad_bg.wasm", "libraries/delu.qmdb", "icons/favicon.svg", "manifest.webmanifest"]
+    files = ["delu_pad.js", "delu_pad_bg.wasm", "libraries/delu-demo.qmdb", "icons/favicon.svg", "manifest.webmanifest"]
     missing = [f for f in files if not os.path.isfile(os.path.join(root, f))]
     if missing:
         die("size-gate: first-load files missing: " + ", ".join(missing))
