@@ -206,6 +206,22 @@ fn frontmatter_set_edits_one_line() {
 }
 
 #[test]
+fn frontmatter_set_keeps_a_bom_before_created_frontmatter() {
+    for (src, want) in [
+        ("\u{feff}# Hi\n", "\u{feff}---\nid: 1\n---\n# Hi\n"),
+        (
+            "\u{feff}# Hi\r\n",
+            "\u{feff}---\r\nid: 1\r\n---\r\n# Hi\r\n",
+        ),
+        ("\u{feff}", "\u{feff}---\nid: 1\n---\n"),
+    ] {
+        let out = frontmatter_set(src, "id", "1");
+        assert_eq!(out, want);
+        assert_eq!(out.matches('\u{feff}').count(), 1);
+    }
+}
+
+#[test]
 fn frontmatter_set_creates_and_quotes() {
     assert_eq!(
         frontmatter_set("# Hi\n", "id", "1"),
