@@ -1433,6 +1433,26 @@ fn back_is_never_greyed_on_a_full_page(cx: &mut TestAppContext) {
     });
 }
 
+/// QA 54 B: Back is never greyed. On a fresh note (no place before it) it goes to the default
+/// page, the library the button names ("Back to Notes"), instead of doing nothing.
+#[gpui::test]
+fn back_on_a_fresh_note_goes_to_the_library(cx: &mut TestAppContext) {
+    use crate::nav_history::{Dir, Place};
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        // a window that opened on the note: one place, nothing behind it
+        w.nav = Default::default();
+        w.nav_here(cx);
+        assert_eq!(w.nav_dest(Dir::Back), Some(Place::Default));
+        assert_eq!(w.back_name(), "Notes");
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("nav-back").is_some(),
+        "Back is drawn (never greyed) on a fresh note"
+    );
+}
+
 /// The sidebar builds the rows in view, whatever the library's size, and its model is rebuilt
 /// when the library or the unfolded folders change, not by a frame (perf-shell-plan.md, batch 3).
 #[gpui::test]
@@ -2916,6 +2936,69 @@ fn escape_closes_the_phone_connections_sheet(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(w.reader.selected.is_none(), "then the selection clears")
+    });
+}
+
+/// QA 54 F: Esc closes the Connections panel at 1440 too, where it takes the margin's place,
+/// as the top layer before the note's block selection (the spec's "close (Esc)").
+#[gpui::test]
+fn escape_closes_the_connections_panel_at_1440(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.panel = true;
+        w.reader.selected = Some("qa-54-block".into());
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_none(),
+        "the margin's place, not the sheet"
+    );
+    assert!(ws.read_with(cx, |w, _| w.gx.panel), "the panel is open");
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.gx.panel, "Esc closed the panel");
+        assert!(
+            w.reader.selected.is_some(),
+            "the note's selection underneath is the next layer"
+        );
+    });
+}
+
+/// QA 54 G: Esc on the gutter's block menu closes it and deselects the block (the tan
+/// selection stayed behind after the B2 fix).
+#[gpui::test]
+fn escape_on_the_block_menu_closes_it_and_deselects(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let block = ed.read_with(cx, |e, _| {
+            let mut found = None;
+            e.core.doc.for_each_block(|b| {
+                if found.is_none() && b.kind.has_text() && !b.text.text.is_empty() {
+                    found = Some(b.id);
+                }
+            });
+            found.expect("a text block")
+        });
+        ed.update(cx, |e, cx| e.open_block_menu(block, false, window, cx));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.menu.is_some(), "the block menu is open");
+        assert!(e.core.in_block_mode(), "and its block is selected");
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.menu.is_none(), "Esc closed the menu");
+        assert!(!e.core.in_block_mode(), "and deselected the block");
     });
 }
 
