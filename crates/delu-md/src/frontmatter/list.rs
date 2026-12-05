@@ -32,11 +32,12 @@ use super::{find_key, locate, trim_eol, unquote};
 /// ```
 #[must_use]
 pub fn frontmatter_get_list(src: &str, key: &str) -> Option<Vec<String>> {
-    let layout = locate(src)?;
+    let layout = locate(src);
+    layout.front_matter.as_ref()?;
     let line = find_key(src, &layout, key)?;
     let raw = src.get(line.value.clone())?;
     if raw.is_empty() {
-        block_items(src.get(line.next_line..layout.close_start)?)
+        block_items(src.get(line.next_line..layout.close_start())?)
     } else if raw.starts_with('[') {
         flow_items(src.get(line.value.start..line.cont_end)?)
     } else if raw.starts_with(['|', '>']) {

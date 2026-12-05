@@ -447,7 +447,7 @@ All are pure `&str -> _` string functions (`delu-md/src/lib.rs:25-30`), all call
 |---|---|---|---|
 | `frontmatter_get` | `:272-280` | `(src, key) -> Option<String>` (unquoted scalar; `None` for empty/block scalar/block list) | read-only: no bytes change |
 | `frontmatter_set` | `:326-370` | `(src, key, value) -> String` | only the key's line (and its continuation lines) change; no-FM branch creates the block at `bom_len` and keeps the body verbatim (`:336`); a missing key is appended before the closing fence with `neighbour_eol` (§3.3); `set(get)` round-trips |
-| `frontmatter_remove` | `:437-448` | `(src, key) -> String`; `src` unchanged when key absent / no FM | deletes exactly the key's line + its EOL bytes; everything else verbatim; `remove(set(x,k,v),k) == x` when `k` was absent |
+| `frontmatter_remove` | `:437-448` | `(src, key) -> String`; `src` unchanged when key absent / no FM | deletes exactly the key's line + its EOL bytes; everything else verbatim. When the removed key was the block's only content (nothing remains between the fences but blank lines), the whole block goes too, both fences and the EOL after the closing fence; the BOM stays at byte 0 and the body stays verbatim. `remove(set(x,k,v),k) == x` when `k` was absent, except for an `x` that already had an empty block: that block goes with the key (§8.6) |
 | `frontmatter_key` | `:394-406` | `(src, key) -> KeyValue` (`Absent`/`Scalar`/`Other`) | read-only |
 | `frontmatter_get_list` | `list.rs:34-50` | `(src, key) -> Option<Vec<String>>` (flow, block, single scalar) | read-only |
 | `frontmatter_end` | `:416-427` | `(src) -> Option<usize>` | replaced by `layout.front_matter_end()` (`FrontMatterEnd`); kept as a thin wrapper only if §8.4 decides so, otherwise deleted |
@@ -551,6 +551,11 @@ callers of the public string APIs; **none of them pass raw byte offsets**
 (`delu_review_report.md` §N1 "Caller audit CONFIRMED": "apps/delu-pad: frontmatter_get/set,
 front_matter — no raw offsets"), so they are unaffected by the newtype migration as long
 as the string signatures stay. They are listed so dev can verify no caller was missed.
+
+**Verified in the migration (5 Dec 2026):** every signature below is unchanged, and
+`delu-pad` and `delu-cli` pass `cargo clippy --all-targets -- -D warnings` with no edits.
+The deleted `frontmatter_end` and `line_ending` had no callers outside the four core
+crates once steps 2-4 landed.
 
 **Direct layout / range / body-start consumers (migrate in §5 steps 2-4):**
 
@@ -736,7 +741,9 @@ small dimensions) and assert, for the applicable operation:
 7. **set → get round-trip**: `frontmatter_get(frontmatter_set(x,k,v), k) == Some(v)`
    for all `x`, `k`, `v` (including quoted/special values, `features.rs:239-258`).
 8. **remove(set(x)) == x when the key was absent** (byte-for-byte, including EOLs and
-   the BOM).
+   the BOM), for an `x` with no front matter and for an `x` whose front matter had
+   other content. An `x` with an empty block is the documented exception: the result is
+   `x` without the empty block (§8.6). Test all three shapes explicitly.
 9. **Mid-file U+FEFF** preserved at the same absolute offset through merge, set,
    remove, relink, parse, save.
 10. **UTF-16 BOM refused**: `String::from_utf8` returns `Err`
@@ -791,28 +798,38 @@ shared as a dev-dependency or a `delu-md` test-support feature, per §6.1.
 
 ## 8. Owner decisions
 
-1. **UTF-16 refusal UX (open).** §2 decides **refuse** (decode-and-re-encode is out of
-   scope). Where the refusal becomes visible to the user is not decided here: today the
-   git path silently writes a conflict copy (`delu-git/src/merge.rs:169-176`) and a vault
-   read that fails UTF-8 is skipped by `shown.rs`. Owner: should a non-UTF-8 `.md` show
-   an explicit "not UTF-8, left untouched" warning, or stay silent? Recommend explicit,
-   because silence looks like data loss.
-2. **proptest (decided, with a fallback for the owner).** §6.1 uses a hand-rolled
-   generator. If the owner prefers `proptest` (already in `Cargo.lock:5658` via vendored
-   `gpui`), that is a **new dev-dependency** for four crates and needs the Article 6
-   review + a binary/wasm delta note in the PR. Recommend keeping the hand-rolled
-   generator (zero dependency cost).
-3. **`merge_file::write` BOM drop (behaviour change, confirm).** §4.2 / §5 step 4 stops
-   dropping the BOM (`merge_file.rs:97`, comment at `:92`). This changes a documented
-   legacy behaviour of the doc-level merge. Under this model dropping the BOM is a bug,
-   so the spec decides "preserve"; owner confirms the legacy doc-merge path may change.
-4. **`front_matter()` blank-line folding (confirm).** `delu-doc/src/markdown.rs:1098-1099`
-   folds leading blank body lines into the returned "front" string. §4.6 keeps this as a
-   product behaviour and names the offset (`FrontMatterEnd`) that starts the body. Owner
-   confirms this is intentional and not a latent bug to fix in the same pass.
-5. **Delete `frontmatter_end` (clean cutover).** §5 step 7 deletes the public
-   `delu_md::frontmatter_end` (`frontmatter.rs:416-427`) in favour of
+All five were decided by the owner on 5 Dec 2026. They are binding for the
+implementation; the notes below keep the reasoning of each.
+
+1. **UTF-16 refusal UX: Decided — refuse, with an explicit warning.** A non-UTF-8
+   `.md` is never rewritten, and the user always sees a small, non-blocking warning:
+   "Not UTF-8 — left untouched" on that file's row, or once as a toast when sync or
+   open meets it. Never silent: silence looks like data loss, and a file the user can
+   see but the app will not touch must say why. The refusal path stays as §2 describes
+   (git keeps the conflict copy; no decode, no partial merge, no write).
+2. **Generator: Decided — hand-rolled.** §6.1 keeps the ~40-line deterministic `mod gen`
+   duplicated in the test files. `proptest` would be a new dev-dependency for four crates
+   (Article 6 review plus a binary/wasm delta note) for no coverage this generator does
+   not give. No proptest dependency is added.
+3. **`merge_file::write`: Decided — preserve the BOM.** §4.2 / §5 step 4 stops dropping
+   the BOM (`merge_file.rs:97`, comment at `:92`). The owner accepts the behaviour change
+   to this legacy doc-level merge: under this model dropping the BOM is a bug.
+4. **`front_matter()` blank-line folding: Decided — keep it as product behaviour.**
+   `delu-doc/src/markdown.rs:1098-1099` folds leading blank body lines into the returned
+   "front" string. This is intentional, not a latent bug. §4.6 keeps it and names the
+   offset (`FrontMatterEnd`) that starts the body; no behaviour change in this pass.
+5. **Delete `delu_md::frontmatter_end`: Decided — clean cutover, no shim.** §5 step 7
+   deletes the public `delu_md::frontmatter_end` (`frontmatter.rs:416-427`) in favour of
    `layout.front_matter_end()`. All in-repo callers are listed in §4.7 and migrate in
-   step 4; no external consumers exist in this workspace. Per AGENTS.md "Default clean
-   cutover" no shim is kept. Owner confirms there is no downstream consumer outside
-   this repo before deletion.
+   step 4; there are no external consumers. Per AGENTS.md "Default clean cutover" no
+   alias, re-export or `#[deprecated]` shim is kept.
+6. **`frontmatter_remove` and a bare block: Decided.** When the removed key was the
+   block's only content — nothing remains between the fences except blank lines —
+   `remove` deletes the whole front-matter block, both fences included, plus the EOL
+   after the closing fence. The BOM stays at byte 0 and the body bytes stay verbatim.
+   In every other case `remove` deletes exactly the key's line(s) and their EOL bytes
+   and keeps every other byte. Rationale: removing the last property in the UI must
+   return a note to no front matter, not leave a stray `---`/`---`; delu-doc already
+   treats a bare block as noise (`front_with_title`). The documented consequence is
+   that an `x` which already had an empty block loses that block, which holds no data
+   (§6.2.8).
