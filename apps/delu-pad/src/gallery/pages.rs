@@ -127,14 +127,6 @@ fn slider(g: &Gallery, cx: &mut Cx) -> Stateful<Div> {
             }
         }))
 }
-fn chevron(open: bool) -> Svg {
-    let i = icon("chevron-down", 14., color::muted_foreground());
-    if open {
-        i.with_transformation(Transformation::rotate(percentage(0.5)))
-    } else {
-        i
-    }
-}
 /// A menu of `items` (glyph, name), the picked one ticked: picking sets `k` and closes.
 fn choices(
     g: &Gallery,
@@ -2040,20 +2032,6 @@ pub fn bars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
 }
 
 // ---- 表格 ----
-
-const BOOKS: [(&str, &str, u8, &str, usize, f32); 4] = [
-    ("Spectacular Bodies", "Martin Kemp", 9, "Next", 4, 0.0),
-    ("Books of the Body", "Andrea Carlino", 0, "Reading", 3, 0.45),
-    ("Objectivity", "Lorraine Daston", 1, "Finished", 5, 1.0),
-    (
-        "The Body Emblazoned",
-        "Jonathan Sawday",
-        3,
-        "Set aside",
-        2,
-        0.2,
-    ),
-];
 
 /// A toolbar as the editor's selection toolbar lays it out: T▾ | ≡▾ | six marks, A▾ | 更多.
 fn text_toolbar(

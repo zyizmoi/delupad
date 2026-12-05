@@ -593,34 +593,6 @@ impl Workspace {
         ]
     }
 
-    /// The sidebar with no top-level folder open: a way to open one (a new one is made in the open panel).
-    pub(crate) fn empty_sidebar(&self, cx: &mut Context<Self>) -> Div {
-        let button =
-            |id: &'static str, label: &'static str| crate::design::MenuItem::new(id).label(label);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .px(px(4.))
-            .pt(px(12.))
-            .child(
-                div()
-                    .px(px(8.))
-                    .pb(px(6.))
-                    .text_size(px(crate::theme::ui_font()))
-                    .line_height(px(crate::theme::ui_font() + 7.))
-                    .text_color(Theme::text_caption())
-                    .child(tr(
-                        "还没有打开任何文件夹。笔记就是文件夹里的文件。",
-                        "No folder is open yet. Your notes are the files in a folder.",
-                    )),
-            )
-            .child(
-                button("empty-open", tr("添加文件夹…", "Add folder…"))
-                    .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx))),
-            )
-    }
-
     /// The main area with no top-level folder open (2.8), centred: what to do first.
     pub(crate) fn empty_main(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         // Delu says hello once, on the frame this page first draws (design/motion.md, "Onboarding")

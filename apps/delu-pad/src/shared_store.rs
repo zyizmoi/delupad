@@ -560,24 +560,6 @@ impl SharedStore {
         };
         self.with_top_rows(all)
     }
-    /// The rows as last listed, each top-level folder's under its key, without reading the
-    /// disk: for a view that only looks documents up (数据库's 笔记 cells).
-    pub fn listed<R>(&self, f: impl FnOnce(&[(String, Vec<Entry>)]) -> R) -> R {
-        f(&self.0.borrow().entries)
-    }
-    /// Bring a listed row up to date after a save made outside a window's own list, for `listed`'s readers.
-    pub fn update_listed(&self, id: &str, f: impl FnOnce(&mut Entry)) {
-        if let Some(e) = self
-            .0
-            .borrow_mut()
-            .entries
-            .iter_mut()
-            .flat_map(|r| r.1.iter_mut())
-            .find(|e| e.id == id)
-        {
-            f(e);
-        }
-    }
     /// The first listing goes off the main thread: until `end_loading`,
     /// `list` reads no document (one opened from the Finder still works).
     #[cfg(not(target_family = "wasm"))]
@@ -992,6 +974,10 @@ impl SharedStore {
     /// A copy of `id`'s library for saving it off the window's thread (`autosave.rs`), with its top-level
     /// folder's key and the library's `Store::writes` now, for `adopt_saved`. None when the save has to be
     /// made here: the page is not a Markdown file, or its file is also listed by a nested top-level folder.
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(dead_code, reason = "native-only: the browser build never reaches it")
+    )]
     pub fn save_writer(&self, id: &str) -> Option<(String, u64, Store)> {
         if top_of_row(id).is_some() || self.0.borrow().tops.nests() {
             return None;
@@ -1106,17 +1092,6 @@ impl SharedStore {
         self.on_res(id, |s| s.set_parent(id, parent))
             .map(|m| self.as_row(id, m))
     }
-    /// A drop in the tree, inside one top-level folder.
-    pub fn move_in_tree(
-        &mut self,
-        id: &str,
-        parent: Option<&str>,
-        before: Option<&str>,
-    ) -> Result<()> {
-        self.same_top(id, parent)?;
-        let (parent, before) = (self.real_parent(parent), self.real_parent(before));
-        self.on_res(id, |s| s.move_in_tree(id, parent, before))
-    }
     /// A move in one top-level folder (`set_parent`, `move_in_tree`); between two, `move_across`.
     pub fn same_top(&self, id: &str, parent: Option<&str>) -> Result<()> {
         // With top-level folders as rows, the very top is no top-level folder's: nothing goes there.
@@ -1138,9 +1113,6 @@ impl SharedStore {
     }
     pub fn is_markdown(&self, id: &str) -> bool {
         self.on(id, |s| s.is_markdown(id)).unwrap_or(false)
-    }
-    pub fn kind(&self, id: &str) -> crate::store::DocKind {
-        self.on(id, |s| s.kind(id)).unwrap_or_default()
     }
     pub fn create_markdown(&mut self, doc: &Document, front: &str) -> Result<String> {
         self.put(None, |s, _| s.create_markdown(doc, front))

@@ -1071,6 +1071,43 @@ fn the_palettes_new_note_works_on_the_trash_page(cx: &mut TestAppContext) {
     });
 }
 
+/// Every palette command runs from the Trash, the Graph and Settings: closing the palette gives the
+/// focus to the workspace root (not the hidden editor), so dispatched actions find their handlers.
+#[gpui::test]
+fn every_palette_command_runs_from_trash_graph_and_settings(cx: &mut TestAppContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    for page in ["trash", "graph", "settings"] {
+        for (c, cmd) in COMMANDS.iter().enumerate() {
+            open_page(&ws, cx, page, true);
+            draw(cx, &ws, (1360., 900.));
+            let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
+            cx.update(|window, cx| {
+                ws.update(cx, |w, cx| {
+                    w.open_search(window, cx);
+                    w.search.update(cx, |f, cx| f.set_text(cmd.title, cx));
+                    let ix = w
+                        .palette_rows(cx)
+                        .iter()
+                        .position(|r| matches!(r, Row::Command(i) if *i == c))
+                        .expect("the command is listed");
+                    w.run_palette_row(ix, window, cx);
+                })
+            });
+            cx.run_until_parked();
+            let at = format!("{} from {page}", cmd.title);
+            ws.read_with(cx, |w, _| match cmd.title {
+                "Toggle sidebar" => assert_ne!(w.sidebar_open, sidebar, "{at}"),
+                "Open settings" | "Settings" => assert_eq!(w.view, View::Settings, "{at}"),
+                _ => {}
+            });
+            // the palette is closed and the focus is not left in the hidden editor
+            ws.read_with(cx, |w, _| assert!(!w.search_open, "{at}"));
+        }
+    }
+}
+
 /// The note's ⋯ menu, opened with the caret in the note, takes the keys: ↑ ↓ move its highlight, as
 /// the sidebar's right-click menu does (QA 29).
 #[gpui::test]

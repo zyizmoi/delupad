@@ -207,9 +207,7 @@ use super::core::{EQUATION, Pos, Selection};
 use super::link::{is_link_input, normalize};
 use super::overlays::{Probe, at};
 use super::view::{Editor, EditorEvent, Menu};
-use crate::design::{
-    Button, ButtonSize, Field, FieldSize, MenuItem, MenuLabel, Popover, menu as dmenu,
-};
+use crate::design::{Button, ButtonSize, Field, FieldSize, MenuItem, Popover, menu as dmenu};
 use crate::editor_theme::Theme;
 use crate::editor_ui::{TipExt, ToastKind};
 use crate::input::{TextField, TextFieldEvent};
@@ -224,20 +222,8 @@ const SHOW_DELAY: Duration = Duration::from_millis(200);
 const HIDE_DELAY: Duration = Duration::from_millis(300);
 const PANEL_W: f32 = 270.;
 const MAX_TEXT: usize = 200;
-/// The type submenu of the slash / "+" menu: the menu's padding, its
-/// label and two rows (`design::menu`).
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-pub const TYPE_MENU_H: f32 = dmenu::PAD + dmenu::LABEL_H + dmenu::ROW_H * 2. + dmenu::PAD;
 /// The actions a new button can take (关注文档更新 needs the cloud).
 pub const ACTIONS: [ButtonAction; 2] = [ButtonAction::OpenLink, ButtonAction::DuplicatePage];
-
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn action_icon(a: ButtonAction) -> &'static str {
-    match a {
-        ButtonAction::OpenLink => "button-link",
-        _ => "copy",
-    }
-}
 
 pub(super) struct Panel {
     at: Pos,
@@ -945,32 +931,5 @@ impl Editor {
             .into_any_element(),
         );
         out
-    }
-
-    /// 选择按钮类型: the slash / "+" menu's submenu of 按钮.
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    pub(super) fn button_type_menu(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        // A menu with a small title; kept in a plain box so it pairs with
-        // the size picker in the slash menu.
-        let mut el = Popover::new("btn-type-menu")
-            .menu()
-            .w(px(crate::design::menu_w::SM))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(MenuLabel::new(crate::settings::text("选择按钮类型")));
-        for (i, act) in ACTIONS.into_iter().enumerate() {
-            el = el.child(
-                MenuItem::new(("btn-type", i))
-                    .icon(action_icon(act))
-                    .label(crate::settings::text(act.label()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |e, _, window, cx| {
-                            cx.stop_propagation();
-                            e.run_slash_button(act, window, cx);
-                        }),
-                    ),
-            );
-        }
-        div().id("btn-type-menu-box").child(el)
     }
 }

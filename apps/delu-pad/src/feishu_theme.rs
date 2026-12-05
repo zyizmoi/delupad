@@ -22,7 +22,6 @@ pub fn rgbaf(r: u8, g: u8, b: u8, a: f32) -> Hsla {
 /// The UD palette (`--N*`, `--B*`, `--R*`, `--O*`), light theme.
 /// Colours elsewhere name these instead of hex, so they can be swapped
 /// for a dark theme.
-#[allow(dead_code)]
 pub mod ud {
     pub const N00: u32 = 0xfdfcf8;
     pub const N50: u32 = 0xf9f6f1;

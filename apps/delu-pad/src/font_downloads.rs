@@ -28,7 +28,6 @@ pub struct Entry {
     pub id: String,
     /// The family name its files carry (what GPUI looks it up by).
     pub family: String,
-    pub zh: String,
     pub en: String,
     #[serde(default)]
     pub group: Group,

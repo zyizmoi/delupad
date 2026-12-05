@@ -1105,19 +1105,6 @@ impl Editor {
         false
     }
 
-    /// Whether the grid offers 文本: not on an empty line, where the block
-    /// already is one.
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    pub fn slash_grid_text(&self) -> bool {
-        match &self.slash {
-            Some(s) => self
-                .core
-                .text_of(s.block)
-                .is_some_and(|t| t.text.len() > s.start - s.trigger),
-            None => matches!(self.menu, Some(Menu::Block { .. })),
-        }
-    }
-
     fn maybe_open_slash(&mut self, trigger_len: usize) {
         let h = self.core.sel.head;
         if h.block == TITLE || self.core.is_code(h.block) || h.offset < trigger_len {
@@ -1350,16 +1337,6 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.run_slash_with(kind, size, crate::model::ButtonAction::OpenLink, window, cx)
-    }
-
-    /// 按钮's type submenu.
-    pub(super) fn run_slash_button(
-        &mut self,
-        action: crate::model::ButtonAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_slash_with(SlashKind::Button, None, action, window, cx)
     }
 
     fn run_slash_with(

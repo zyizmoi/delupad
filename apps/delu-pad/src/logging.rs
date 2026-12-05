@@ -148,6 +148,10 @@ fn open_private(p: &std::path::Path) -> std::io::Result<File> {
 /// slice) or the `Debug` of a value (an `unwrap` on an `Err`), so its text is not safe to
 /// keep. The length is enough to tell panics apart; a hash is left out because a short
 /// text can be guessed back from it.
+#[cfg_attr(
+    target_family = "wasm",
+    expect(dead_code, reason = "native-only: the browser build never reaches it")
+)]
 pub fn panic_summary(location: Option<(&str, u32, u32)>, payload: Option<&str>) -> String {
     let at = location.map_or_else(
         || "unknown location".to_owned(),
@@ -158,6 +162,10 @@ pub fn panic_summary(location: Option<(&str, u32, u32)>, payload: Option<&str>) 
 }
 
 /// [`panic_summary`] for a live panic.
+#[cfg_attr(
+    target_family = "wasm",
+    expect(dead_code, reason = "native-only: the browser build never reaches it")
+)]
 pub fn redacted_panic(info: &std::panic::PanicHookInfo<'_>) -> String {
     let p = info.payload();
     let text = p
