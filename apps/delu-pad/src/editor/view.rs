@@ -4004,7 +4004,16 @@ impl Editor {
         if s == "/" || s == "、" {
             self.maybe_open_slash(s.len());
         } else if let Some(c) = s.chars().last().filter(|c| matches!(c, '@' | '＠')) {
-            self.maybe_open_mention(c.len_utf8());
+            self.maybe_open_mention(super::links::MentionKind::At, c.len_utf8());
+        } else if s.ends_with('[')
+            && self.head_text().is_some_and(|t| {
+                t.get(..self.core.sel.head.offset)
+                    .is_some_and(|t| t.ends_with("[["))
+            })
+        {
+            self.maybe_open_mention(super::links::MentionKind::Wiki, 2);
+        } else if s.ends_with(']') {
+            self.chipify_wiki();
         }
         self.toolbar_hidden = true;
         self.goal_x = None;
