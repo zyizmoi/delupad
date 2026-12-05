@@ -991,6 +991,7 @@ pub fn passage_evidence(
 #[cfg(test)]
 mod cached_vector_tests {
     use super::*;
+    use crate::vectors::quantise16;
     use crate::{ExtractConfig, GraphData, NoteKey, NoteSource, StemResolver, ingest};
     use delu_embed::HashingEmbedder;
 
@@ -1016,11 +1017,12 @@ mod cached_vector_tests {
                 as_cached(&n.vector),
                 "the cache would give back the same numbers"
             );
-            let (row, scale) = quantise(&n.vector);
+            let (row, scale) = quantise16(&n.vector);
             let back: Vec<f32> = row.iter().map(|x| f32::from(*x) * scale).collect();
-            for (a, b) in back.iter().zip(&n.vector) {
-                assert!((a - b).abs() <= f32::EPSILON * 4.0, "{a} {b}");
-            }
+            assert_eq!(
+                back, n.vector,
+                "and exactly: the same scale and the same numbers"
+            );
         }
     }
 }

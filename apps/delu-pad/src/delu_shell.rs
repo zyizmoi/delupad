@@ -410,8 +410,14 @@ impl Workspace {
                     .map(|r| r.field.clone())
             })
             .flatten();
+        // a library row (not Today, Graph or a Linked-here link) has the hover buttons
+        let group = SharedString::from(format!("dl-row-{key}-{id}"));
+        let count_group = (key == "doc").then(|| group.clone());
+        let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
+            .then(|| self.shell_row_buttons(group.clone(), id, key, folder, cx));
         div()
             .relative()
+            .group(group)
             .id(SharedString::from(format!("dl-{key}-{id}")))
             .h(px(28.))
             .w_full()
@@ -464,12 +470,15 @@ impl Workspace {
             .children(count.map(|n| {
                 div()
                     .flex_none()
+                    // the hover buttons take the row's right end
+                    .when_some(count_group, |d, g| d.group_hover(g, |s| s.opacity(0.)))
                     .font_family(crate::theme::MONO_FONT)
                     .text_size(px(11.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(c(Token::Ink3))
                     .child(n.to_string())
             }))
+            .children(buttons)
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
                 if w.rename.as_ref().is_some_and(|r| r.id == open_id) {
                     return;
@@ -498,6 +507,144 @@ impl Workspace {
                     cx.notify();
                 }),
             )
+    }
+
+    /// The buttons a library row shows on hover (and while the keys are on it or its menu is open): a folder's
+    /// "+" opens the New menu hung from it, every row's "…" the row's menu. They float over the row's right end,
+    /// so at rest the name runs to the edge; the hover is the style's (`group_hover`), no state and no frames.
+    fn shell_row_buttons(
+        &self,
+        group: SharedString,
+        id: &str,
+        key: &str,
+        folder: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use crate::design::{Button, ButtonSize};
+        let lit = self.tree_lit.as_deref() == Some(id);
+        let from = format!("sidebar:{key}-{id}");
+        let more_open = self
+            .row_menu
+            .as_ref()
+            .is_some_and(|m| m.id == id && m.from.as_ref() == Some(&from));
+        let add_slot = format!("add-{key}-{id}");
+        let add_open = self
+            .create_menu
+            .as_ref()
+            .is_some_and(|m| m.2.as_ref() == add_slot.as_str());
+        let reveal = move |b: Button, open: bool| {
+            if open || lit {
+                b
+            } else {
+                b.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
+            }
+        };
+        let record = |slot: String,
+                      bounds: &std::rc::Rc<
+            std::cell::RefCell<std::collections::HashMap<String, Bounds<Pixels>>>,
+        >| {
+            let bounds = bounds.clone();
+            canvas(
+                move |b, _, _| {
+                    bounds.borrow_mut().insert(slot.clone(), b);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        };
+        let add = folder.then(|| {
+            let (lookup, slot, fid) = (self.more_bounds.clone(), add_slot.clone(), id.to_string());
+            reveal(
+                Button::ghost(SharedString::from(format!("dl-add-{key}-{id}")))
+                    .sized(ButtonSize::Xs)
+                    .on_wash()
+                    .relative()
+                    .has_popup()
+                    .selected(add_open)
+                    .icon("plus")
+                    .child(record(add_slot.clone(), &self.more_bounds))
+                    .tip("New", None)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        w.row_menu = None;
+                        let Some(b) = lookup.borrow().get(&slot).copied() else {
+                            return;
+                        };
+                        let pos = crate::design::hang(b, crate::design::Align::Start, None).0;
+                        let open = w.create_menu.as_ref().is_some_and(|m| *m.2 == *slot);
+                        w.set_create_menu(
+                            if open {
+                                None
+                            } else {
+                                Some((Some(fid.clone()), pos, slot.clone().into()))
+                            },
+                            window,
+                            cx,
+                        );
+                    })),
+                add_open,
+            )
+        });
+        let more = {
+            let (lookup, slot, mid, mfrom) = (
+                self.more_bounds.clone(),
+                format!("{key}-{id}"),
+                id.to_string(),
+                from.clone(),
+            );
+            reveal(
+                Button::ghost(SharedString::from(format!("dl-more-{key}-{id}")))
+                    .sized(ButtonSize::Xs)
+                    .on_wash()
+                    .relative()
+                    .has_popup()
+                    .selected(more_open)
+                    .icon("ellipsis")
+                    .child(record(slot.clone(), &self.more_bounds))
+                    .tip("More", None)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if more_open {
+                            w.row_menu = None;
+                            cx.notify();
+                            return;
+                        }
+                        let Some(b) = lookup.borrow().get(&slot).copied() else {
+                            return;
+                        };
+                        let menu_h = crate::sidebar::row_menu_height(
+                            crate::sidebar::ROW_ITEMS + usize::from(w.takes_children(&mid)),
+                            crate::sidebar::ROW_DIVIDERS,
+                        );
+                        let (pos, corner) =
+                            crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
+                        w.row_menu = Some(RowMenu {
+                            id: mid.clone(),
+                            pos,
+                            corner,
+                            sub: false,
+                            batch: false,
+                            from: Some(mfrom.clone()),
+                        });
+                        window.focus(&w.focus, cx);
+                        cx.notify();
+                    })),
+                more_open,
+            )
+        };
+        div()
+            .absolute()
+            .right(px(4.))
+            .top_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .children(add)
+            .child(more)
     }
 
     fn shell_label(text: &str) -> Div {
@@ -1304,16 +1451,23 @@ impl Workspace {
             .as_ref()
             .map(|e| crate::settings::display_title(&e.read(cx).core.doc.title.text))
             .unwrap_or_default();
-        let folder = self
+        // the crumb's folder and the page it opens (its row; the library's own row when the
+        // note sits at the top level)
+        let (folder, folder_page): (String, Option<String>) = self
             .current
             .as_deref()
             .and_then(|id| {
                 self.ancestors(id)
                     .into_iter()
                     .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
-                    .map(|e| crate::settings::display_title(&e.title))
+                    .map(|e| (crate::settings::display_title(&e.title), Some(e.id.clone())))
             })
-            .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
+            .or_else(|| {
+                self.store
+                    .shown_tops()
+                    .first()
+                    .map(|t| (t.1.clone(), self.top_crumb(&t.0)))
+            })
             .unwrap_or_default();
         let (ink, ink2, ink3) = (c(Token::Ink), c(Token::Ink2), c(Token::Ink3));
         let ghost = |id: &'static str| {
@@ -1345,7 +1499,9 @@ impl Workspace {
                 .whitespace_nowrap()
                 .hover(|s| s.bg(c(Token::Paper3)))
         };
-        let reader = self.reader.path.is_some() && self.reader.bridge.is_some();
+        // no note open (the last one was deleted): the reader's leftovers are not shown
+        let reader =
+            self.current.is_some() && self.reader.path.is_some() && self.reader.bridge.is_some();
         let env = crate::delu_mobile::env(cx);
         let touch = env.layout != crate::delu_mobile::Layout::Wide;
         let medium = env.layout == crate::delu_mobile::Layout::Medium;
@@ -1583,7 +1739,22 @@ impl Workspace {
                     .whitespace_nowrap()
                     .text_size(px(if touch { 14.5 } else { UI }))
                     .line_height(px(18.))
-                    .children(show_folder.then(|| div().text_color(ink3).child(folder)))
+                    .children(show_folder.then(|| {
+                        div()
+                            .id("top-bar-crumb")
+                            .no_drag()
+                            .flex_none()
+                            .px(px(4.))
+                            .rounded(px(4.))
+                            .text_color(ink3)
+                            .debug_selector(|| "top-bar-crumb".into())
+                            .when_some(folder_page, |d, page| {
+                                d.cursor_pointer().hover(|s| s.text_color(ink)).on_click(
+                                    cx.listener(move |w, _, window, cx| w.open(&page, window, cx)),
+                                )
+                            })
+                            .child(folder)
+                    }))
                     .children(show_folder.then(|| glyph("dl-chev-r", ink3)))
                     .child(
                         div()
@@ -1766,7 +1937,8 @@ impl Workspace {
             _ if self.unsaved => "saving\u{2026}",
             _ => "saved",
         };
-        let reader = self.reader.path.is_some() && self.reader.bridge.is_some();
+        let reader =
+            self.current.is_some() && self.reader.path.is_some() && self.reader.bridge.is_some();
         let when = match self.reader.bridge.as_ref().map(|b| b.mode()) {
             Some(delu_ai::Mode::Manual) => "Delu reads when you ask",
             Some(delu_ai::Mode::Every5Min) => "Delu reads again every 5 minutes",
