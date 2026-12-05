@@ -69,6 +69,10 @@ android *args:
 apk *args:
     env "$@" scripts/android-build.sh
 
+# Android compile check, no APK: the APK's target, profile and features (scripts/android-check.sh).
+android-check *args:
+    env "$@" scripts/android-check.sh
+
 # Dev proxy for live AI in the web build, on 127.0.0.1:8830 (scripts/dev-proxy; reads the delu-pad-dev keychain key). Serves only the app's endpoints, and only the page on the web dev port (8791 unless PAGE_PORT is set). Flags pass through: 'just proxy --allow-port 8840'.
 proxy *args:
     scripts/dev-proxy "$@"
@@ -133,7 +137,7 @@ core-wasm *args:
 evals *args:
     cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
 
-# Free disk: finished agent worktrees and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts (scripts/clean-agents.sh).
+# Free disk: finished agent worktrees (`.claude/worktrees` and $HOME/workspaces/delu-pad) and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts (scripts/clean-agents.sh).
 clean-agents *args:
     scripts/clean-agents.sh "$@"
 
