@@ -764,6 +764,9 @@ impl Workspace {
     ) -> Option<AnyElement> {
         // closing keeps the palette and its scrim for their exit (design/motion.md, "Palette and search")
         let pres = crate::design::motion::presence("palette", 0, self.search_open, window);
+        // The palette is a modal layer: opening, it takes the focus and Tab stays inside it; closing,
+        // it gives the focus back (Radix's FocusScope, `design/focus.rs`; QA 52 F1).
+        self.palette_scope.sync(pres.shown(), window, cx);
         if !pres.shown() {
             return None;
         }
@@ -971,6 +974,18 @@ impl Workspace {
             .child(list)
             .child(take_focus)
             .children(footer);
+        // Tab and ⇧Tab stay among the palette's own controls while it is open, and Esc closes it
+        // from any of them (the field's own Cancel first, a footer button or the chips otherwise).
+        let scope = self.palette_scope.handle.clone();
+        let palette = crate::design::focus::trap(
+            palette.on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" {
+                    w.close_search(window, cx);
+                    cx.stop_propagation();
+                }
+            })),
+            &scope,
+        );
         let chips = (pm.compact() || env.input.soft_keyboard()).then(|| {
             let t = cx.entity();
             div()
