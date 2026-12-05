@@ -7427,6 +7427,218 @@ fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppCont
     }
 }
 
+// ---- The writing surface's small effects (docs/plans/gpu-ui-ideas.html W2, W3, W5, A3)
+
+/// The four effects have a Playful path and an instant one; these tests take the
+/// Playful path. Another test running beside this one may leave the process-wide
+/// level elsewhere, so each sets it here.
+fn effect_test_playful() {
+    crate::design::motion::set_os_reduced(false);
+    crate::design::motion::set_level(crate::design::motion::Level::Playful);
+}
+
+/// W2 "A caret that lands": a jump over a line glides on the frozen clock, from
+/// where the caret was through a point between, and lands exactly with no
+/// overlay left. The pure start/middle/end and Gentle/Off cases are in
+/// `editor::effects`; here the real editor paints it.
+#[gpui::test]
+fn writing_surface_a_caret_jump_glides_and_lands(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    let (near, far) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let ids: Vec<_> = e.core.units().iter().map(|u| u.id).collect();
+        (ids[1], ids[5])
+    });
+    // The caret on the first paragraph, placed without a jump of its own.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                delu_doc::editor::core::Selection::caret(delu_doc::editor::core::Pos::new(near, 0));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| e.scroll_to_block(far, cx));
+    });
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("caret-glide")
+        .expect("the caret starts at the paragraph it left");
+    motion::freeze(Some(motion::CARET_GLIDE / 2));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx
+        .debug_bounds("caret-glide")
+        .expect("the caret is on its way");
+    assert!(
+        mid.origin.y > start.origin.y && mid.origin.y < start.origin.y + px(400.),
+        "the glide travels down the page: {start:?} -> {mid:?}"
+    );
+    motion::freeze(Some(motion::CARET_GLIDE + Duration::from_millis(20)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("caret-glide").is_none(),
+        "the glide is over and the exact caret is drawn"
+    );
+    motion::freeze(None);
+}
+
+/// W3 "Paragraph fog": turning it on draws the paper veil over the rest of the
+/// page; off (on the settled clock) removes it at once and leaves no overlay.
+#[gpui::test]
+fn writing_surface_paragraph_fog_draws_outside_the_caret_and_off_clears_it(
+    cx: &mut TestAppContext,
+) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("paragraph-fog").is_some(),
+        "the page outside the paragraph carries the paper fog"
+    );
+    // Let the 240 ms crossfade settle, then turn it off: the fog is gone at once.
+    motion::freeze(Some(Duration::from_millis(300)));
+    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("paragraph-fog").is_none(),
+        "Off is the instant state: no fog at all"
+    );
+    motion::freeze(None);
+}
+
+/// W5 "The typographer's blink": after a pause the mono hint appears beside the
+/// substituted em dash, and after its 700 ms it is gone.
+#[gpui::test]
+fn writing_surface_the_typographers_hint_waits_then_shows_and_goes(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use gpui::EntityInputHandler as _;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (1360., 900.));
+    // The caret goes to the end of the body paragraph: an opening quote in the
+    // title would have text after it, and the hint never appears mid-word.
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = e.core.text_of(block).map_or(0, |t| t.len());
+        (block, end)
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = delu_doc::editor::core::Selection::caret(
+                delu_doc::editor::core::Pos::new(block, end),
+            );
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(None, "He said --", window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    let text = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        e.core
+            .text_of(e.core.sel.head.block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default()
+    });
+    assert!(
+        text.ends_with('\u{2014}'),
+        "the dashes became an em dash: {text:?}"
+    );
+    assert!(
+        cx.debug_bounds("typography-hint").is_none(),
+        "no hint before the writer pauses"
+    );
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    motion::freeze(Some(motion::MICRO));
+    // One frame may still be the one the timer landed after; the next draws the hint.
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    let probe = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.read(cx).typography_probe()
+    });
+    assert!(
+        cx.debug_bounds("typography-hint").is_some(),
+        "the pause passed: the hint is beside the glyph; probe {probe:?}"
+    );
+    motion::freeze(Some(motion::HINT + Duration::from_millis(20)));
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("typography-hint").is_none(),
+        "the hint has had its 700 ms and is gone"
+    );
+    motion::freeze(None);
+}
+
+/// A3 "The save pulse": one pear line sweeps along the status hairline over its
+/// 160 ms and is gone; the status word alone carries the state after.
+#[gpui::test]
+fn writing_surface_the_save_pulse_breathes_once(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| {
+        w.unsaved = false;
+        w.status = super::SaveStatus::Saved;
+        w.save_pulse = Some(motion::now());
+        w.last_save_pulse = Some(motion::now());
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    if let Some(start) = cx.debug_bounds("save-pulse") {
+        assert!(
+            start.size.width <= px(1.),
+            "it starts as a point: {start:?}"
+        );
+    }
+    motion::freeze(Some(Duration::from_millis(80)));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx.debug_bounds("save-pulse").expect("the breath is out");
+    assert!(
+        mid.size.width > px(100.),
+        "the pear line swept along the hairline: {mid:?}"
+    );
+    motion::freeze(Some(Duration::from_millis(200)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("save-pulse").is_none(),
+        "the 160 ms are over; nothing redraws"
+    );
+    motion::freeze(None);
+}
+
 /// The Perf HUD's frame ring, end to end on the vendored GPUI: a drawn workspace reports all three
 /// draw phases, and they are within the frame's total. Taffy 0.16 does its layout in prepaint, so
 /// the request-layout phase is the views' own work and prepaint carries the layout engine.
@@ -7878,4 +8090,172 @@ fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &m
         consent_open(&ws, cx),
         "the click at the painted segment reached it (held: Review)"
     );
+}
+
+// ---- GPU UI ideas D1–D3 (docs/plans/gpu-ui-ideas.html)
+
+/// D1: the thinking pad takes one breath of its soft field — present at the start and the middle,
+/// gone by the end — and then holds still with no field and no further frames.
+#[gpui::test]
+fn d1_the_pad_breathes_once_while_it_thinks_then_holds_still(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the logo at rest draws no field"
+    );
+    // freeze before the pose begins, so its age is the test's to step
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |_, cx| {
+        crate::delu_face::play(crate::delu_face::Moment::Ponder, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the breath starts at zero"
+    );
+    // start, middle: the field is drawn while the breath runs
+    crate::design::motion::freeze(Some(Duration::from_millis(90)));
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("delu-breath")
+        .expect("the field is drawn at the breath's start");
+    crate::design::motion::freeze(Some(Duration::from_millis(450)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_some(),
+        "the field is still there at the middle"
+    );
+    // end: the breath is over; the pose holds with no field at all
+    crate::design::motion::freeze(Some(crate::design::motion::BREATH));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the field is gone when the breath ends"
+    );
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "and it does not loop while the model thinks"
+    );
+    assert_eq!(
+        start.size.width,
+        px(33.),
+        "the field's soft silhouette behind the 22 px pad"
+    );
+    ws.update(cx, |_, cx| {
+        crate::delu_face::play(crate::delu_face::Moment::Settle, cx)
+    });
+    crate::design::motion::freeze(None);
+}
+
+/// D2: the pad leans towards a pointer moving in the sidebar, its shadow goes the other way, and
+/// both are exactly gone after the settle: no idle lean.
+#[gpui::test]
+fn d2_the_pad_leans_at_the_sidebar_pointer_then_returns_to_the_logo(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "the logo at rest has no lean shadow"
+    );
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    cx.simulate_mouse_move(
+        gpui::point(px(180.), px(320.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1360., 900.));
+    let lean = cx
+        .debug_bounds("delu-lean-shadow")
+        .expect("the shadow is drawn while the pointer moves");
+    // mid-settle: still leaning, on its way back
+    crate::design::motion::freeze(Some(
+        crate::design::motion::LEAN_HOLD + crate::design::motion::LEAN_RETURN / 2,
+    ));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_some(),
+        "it settles through a middle, not a cut"
+    );
+    // end: exactly the logo, no shadow
+    crate::design::motion::freeze(Some(
+        crate::design::motion::LEAN_HOLD + crate::design::motion::LEAN_RETURN,
+    ));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "the pad is the logo again after the settle"
+    );
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "no idle lean and no frames at rest"
+    );
+    assert_eq!(lean.size.width, px(22.));
+    crate::design::motion::freeze(None);
+}
+
+/// D3: a new reader note starts at its sentence's line, moves through the middle of the arc and
+/// lands exactly in its margin slot; after that it does not move again.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn d3_a_new_note_drifts_from_its_sentence_into_the_margin(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let text = "# Parking\n\n\
+Cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n\
+The flat has a view of the river, and the rent is honest. It is ten minutes to the station.\n\n\
+No off-street parking, though: the permit lottery again, every spring, without fail.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    let _ = a_card(&ws, cx);
+    // let the mock run finish, so every card of the read exists before the first drift frame
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| {
+            w.reader.status == crate::delu_reader::state::Status::Idle
+        }) {
+            break;
+        }
+    }
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the new note is drawn");
+    // a quarter of the way: between the sentence and the slot
+    crate::design::motion::freeze(Some(Duration::from_millis(45)));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is drawn while it drifts");
+    // well past the 240 ms drift: landed
+    crate::design::motion::freeze(Some(Duration::from_millis(400)));
+    draw(cx, &ws, (1360., 900.));
+    let end = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is in its slot");
+    assert!(
+        mid.origin.x > start.origin.x && mid.origin.x < end.origin.x,
+        "the note moves right out of the text column: {start:?} -> {mid:?} -> {end:?}"
+    );
+    let (lo, hi) = if start.origin.y < end.origin.y {
+        (start.origin.y, end.origin.y)
+    } else {
+        (end.origin.y, start.origin.y)
+    };
+    assert!(
+        mid.origin.y > lo && mid.origin.y < hi,
+        "it drifts from the sentence's line to its slot: {start:?} -> {mid:?} -> {end:?}"
+    );
+    draw(cx, &ws, (1360., 900.));
+    let again = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is still drawn");
+    assert_eq!(again.origin, end.origin, "it rests in its slot");
+    crate::design::motion::freeze(None);
 }

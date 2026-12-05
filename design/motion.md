@@ -37,6 +37,7 @@ CSS names are used in the mockups, Rust names in `design::motion`.
 | `--dur-peek` | `PEEK` | 1100 ms | Delu's eyes open, glance and close |
 | `--dur-settle` | `SETTLE` | 1500 ms | The most a graph layout may run |
 | `--stagger` | `STAGGER` | 45 ms a step, 6 steps at most | Rows of one list arriving |
+| — | `BREATH` | 900 ms, once | The pad's soft-field breath while it thinks (D1); `DRIFT` is `--dur-medium`, and its `DRIFT_GAP` is 80 ms |
 
 Nothing interactive is longer than `--dur-medium`. `--dur-long` is for changes the user asked for by name.
 
@@ -83,7 +84,7 @@ Code asks `motion::level()` and never reads the setting itself: `motion::animati
 4. **Enter is slower than exit.** Arrive in `--dur-short` or `--dur-medium` on `--ease-out`, leave in `--dur-exit` on `--ease-in`.
 5. **Opacity plus one axis.** A surface fades and moves along the axis it came from. No scale on surfaces, no rotation. The text column's width and wrap never animate per frame: when the sidebar's room opens or closes, the page glides by a prepaint x offset and the room is laid out once, when the move lands (motion v2 §2.3). An opening card still pushes neighbours at once.
 6. **Bounce is for small things.** `--spring-soft` lands things the user was dragging. `--spring-pop` is for marks no bigger than a button. `--spring-hop` belongs to Delu and the pear button. Panels, pages and text never overshoot.
-7. **Focus rings and the caret are instant.**
+7. **Focus rings are instant, and so is the caret under a key.** At Playful only, a caret moved by a pointer or a named jump (the palette, a margin note, the outline) glides when the move is more than about a line (§4, "Typing and the caret"); it never lags a typed key.
 8. **One at a time.** At most one decorative animation per surface. A new one replaces the old one.
 9. **Budget.** An animation adds no layout pass over the note and no work that grows with the library. Frame time during any animation stays inside the Article 4 budgets (8 ms native, 16 ms web).
 10. **Haptics.** One light tick on block lift and swipe commit where the platform has it. Never required.
@@ -139,7 +140,22 @@ No Delu moment for navigation: it answers nothing the writer did to Delu.
 
 ### Typing and the caret
 
-Nothing here animates. A typed letter appears on its frame. The caret moves at once and its blink is the only periodic repaint in the app; it restarts solid on every key and stops when the window is inactive or after a few idle seconds. Selection paints at once. No smooth caret, no letter fade, no typing "pop".
+Nothing here animates. A typed letter appears on its frame. The caret moves at once and its blink is the only periodic repaint in the app; it restarts solid on every key and stops when the window is inactive or after a few idle seconds. Selection paints at once. No letter fade, no typing "pop".
+
+One exception, from [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html) W2 "A caret that lands": at the **Playful** level a caret moved by a pointer or a named jump (the palette, a margin note, the outline) travels to the new line over `--dur-micro` (90 ms, `ease_out`) when the move is more than about one line, with three faint trail carets. A move caused by a typed key is instant, and **Gentle** and **Off** jump. The caret is hidden while it glides; nothing is shaped or laid out per frame.
+
+### Writing surface effects (W2, W3, W5, A3)
+
+These are the owner-picked ideas from [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html). Each is a state change or one shot, triggered by what the writer did; none is a loop, and each asks for frames only while it runs.
+
+| Effect | What moves | Playful | Gentle | Off |
+|---|---|---|---|---|
+| W2 A caret that lands | The caret (quad + 3 trail quads) over `--dur-micro`, jumps of a line or more from a pointer or a named jump | Travels; typed keys and moves within a line are instant | Jumps | Jumps |
+| W3 Paragraph fog | A paper veil (`--paper`, 34 %) over the blocks outside the caret's paragraph, inside the content mask; annotations stay above it | Crossfades over `--dur-medium` when the paragraph changes | Jumps to the new state | No fog |
+| W5 The typographer's blink | `--` → —, `...` → …, `"` and `'` curl; one mono hint (`— em dash`) beside the glyph after a 400 ms pause, for 700 ms | The hint fades in and out | The hint swaps in and out, no frames between | Substitutions are silent |
+| A3 The save pulse | A 2 px pear (`--hl`) line along the status hairline, one `--dur-short` breath per write that reaches disk, at most one per 2 s | One breath | Text only | Text only |
+
+**Off** here is the OS's reduced-motion setting, which maps to Off for these effects as for everything else. W3 also has a switch (Appearance › Paragraph fog, or ⌘⇧F); W5 is always on as text, with only its hint governed by the level. Cost: W2 four quads for 90 ms; W3 one quad per visible block outside the paragraph, static after the 240 ms fade; W5 one text run and one quad for 700 ms after a 400 ms wake-up; A3 one quad for 160 ms. No layout pass, no shaping, and no frame at rest.
 
 ### Highlights and underlines
 
@@ -155,7 +171,7 @@ Nothing here animates. A typed letter appears on its frame. The caret moves at o
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| A note arrives | After its underline starts, the closed note springs in 4 px from the right, out of the margin's edge (ζ 0.70, 280 ms). Silent: no badge, sound or toast | `--spring` 280 ms, `--shift-s`, 80 ms after the underline | Fade, 200 ms |
+| A note arrives | Playful, the first three of a read: the closed note leaves the sentence's line, at the text column's right edge (never over prose), and drifts along a short quadratic into its slot; its 2 px trail fades as it lands. The card is laid out in its slot from the first frame, so nothing re-measures. Later notes of the read are simply there. Silent: no badge, sound or toast | `--dur-medium` drift, `--shift-s`; at most 60 px of travel | Gentle: fades in 4 px from the margin's edge, 80 ms after the underline. Off: it is simply there |
 | Open | Neighbours give way at once. The card surface and border fade in, the body springs 4 px into place (ζ 0.70, 280 ms), and the leader is drawn from the text to the card | springs 280 ms; leader `--dur-short` | Fade, 200 ms |
 | Close | Card surface fades; the note is plain text again | `--dur-exit` | Same |
 | Next and previous (⌥] ⌥[) | The old card closes and the new one opens together; nothing slides between them | as above | Fades |
@@ -189,7 +205,7 @@ Nothing here animates. A typed letter appears on its frame. The caret moves at o
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
 | Press | The pear button goes down 1 px and comes back with the hop spring. Delu hops once (§5). The read starts on the same frame | `--dur-micro` down, `--spring-hop` back | Colour only |
-| Reading | The button dims to 60 %. No spinner. The status text names the real phase and changes at most once a second: "Reading the whole note…", then "Turning it over · 23 s" while the model thinks, then "Writing in the margin · 2 so far" as notes arrive. No percentage: how long it thinks is unknown. The button, pressed again (or ⌘↵), stops the read; notes already shown stay. Delu looks up and aside while the model thinks (Ponder, §5) | `--dur-micro` for the dim | Same |
+| Reading | The button dims to 60 %. No spinner. The status text names the real phase and changes at most once a second: "Reading the whole note…", then "Turning it over · 23 s" while the model thinks, then "Writing in the margin · 2 so far" as notes arrive. No percentage: how long it thinks is unknown. The button, pressed again (or ⌘↵), stops the read; notes already shown stay. Delu looks up and aside while the model thinks (Ponder, §5) and takes one breath of a soft field behind the pad (900 ms), then holds still | `--dur-micro` for the dim; `--dur-breath` for the field, once | Gentle: the pose, no field. Off: the still pad and the status text |
 | Notes arrive | One at a time, each as above, after its quote is checked; the first one makes Delu peek (§5) | | Same |
 | Done | Status text changes. Notes arrive as above. "Nothing to add" shows nothing | | Same |
 
@@ -352,6 +368,17 @@ Rules for every moment:
 - **Silent.** No sound, no badge, no text beyond the status line the app already shows.
 - **Not shown** when the sidebar is hidden, at the Reduced level, or when the window is inactive. Nap at the Reduced level is the still drawing only.
 - **The logo keeps its rules.** The mark in files, icons and marketing never opens its eyes or changes its mouth ([logo README §6](logo/README.md)). Only the live pad in the app does, and it always ends shut (or asleep), with the logo's mouth. The worried face ("Worried", below) is a second drawing in the kit, for Delu as a character in the app only; it is never the logo.
+
+### The breath and the lean (GPU ideas D1, D2)
+
+Two more things the live pad does, from `docs/plans/gpu-ui-ideas.html`; both are one shot, and neither runs at rest.
+
+| Effect | Trigger | What moves | Tokens | Gentle / Off |
+|---|---|---|---|---|
+| **One breath** (D1) | Check me or a Delu read enters Ponder, so the model is thinking | A soft field behind the 22 px pad (a circle with no offset and a wide blur — a shadow in the renderer, not a gradient or a loop) fades in and out once; the thinking pose holds still afterwards. Nothing else moves and the model can think for 20 s with no frames | 900 ms, once | Gentle: the pose, no field. Off: the still pad, status text only |
+| **Delu leans** (D2) | The pointer moves in the sidebar (mouse moves only; a touch never leans it) | The whole pad turns up to 1.5° towards the pointer and shifts up to 1.4 px with it; its one shadow goes the other way. After 120 ms without a move it settles back to the logo over `--dur-short` | `LEAN_TILT` 0.026 rad, `LEAN_REACH` 50 px, `LEAN_HOLD` 120 ms | Gentle and Off: the logo, still |
+
+The pad's centre is read from its last painted frame, so the lean is measured from the mark itself. The breath's field is drawn only while it runs; the lean's shadow exists only while the pad leans. Both ask for frames only while they are moving.
 
 ### The mouth
 
