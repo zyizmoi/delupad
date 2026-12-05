@@ -19,11 +19,14 @@ mod process;
 use crate::delu_theme::{self, Token};
 use crate::design::alpha;
 use crate::theme;
-use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, actions,
-    div, px,
+    AnyElement, App, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, SharedString,
+    StatefulInteractiveElement as _, Styled, Window, actions, canvas, deferred, div, point, px,
+    size,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use web_time::{Duration, Instant};
 
@@ -39,6 +42,9 @@ const BUDGET_FLOOR_NS: u128 = 8_333_333;
 
 /// How many lines the overlay can show.
 const LINES: usize = 8;
+/// The HUD's fixed width, and its height before the first frame measures it.
+const HUD_W: f32 = 344.;
+const HUD_H: f32 = 8. + LINES as f32 * 14. + 8.;
 
 /// Developer mode, from the preferences.
 static DEVELOPER: AtomicBool = AtomicBool::new(false);
@@ -97,6 +103,15 @@ pub(crate) struct Hud {
     lines: Vec<SharedString>,
     last: Option<Instant>,
     process: process::Sampler,
+    /// Its top-left corner in window coordinates; `None` is the default corner until a drag or a
+    /// stored position sets it.
+    pos: Option<gpui::Point<gpui::Pixels>>,
+    /// The pointer's offset from the HUD's top-left while it is being dragged.
+    grab: Option<gpui::Point<gpui::Pixels>>,
+    /// The HUD's box as last painted, for the drag's offset and the clamp.
+    bounds: Rc<Cell<Option<Bounds<gpui::Pixels>>>>,
+    /// The stored position was read from the preferences.
+    loaded: bool,
 }
 
 impl Default for Hud {
@@ -107,6 +122,10 @@ impl Default for Hud {
             lines: Vec::with_capacity(LINES),
             last: None,
             process: process::Sampler::default(),
+            pos: None,
+            grab: None,
+            bounds: Rc::new(Cell::new(None)),
+            loaded: false,
         }
     }
 }
@@ -196,6 +215,12 @@ impl Figures {
     }
 }
 
+/// Keep a box of `size` inside a window of `extent`, with 8 px of air.
+fn clamp_axis(value: gpui::Pixels, extent: gpui::Pixels, size: gpui::Pixels) -> gpui::Pixels {
+    let max = (f32::from(extent) - f32::from(size) - 8.).max(8.);
+    value.clamp(px(8.), px(max))
+}
+
 fn ms(ns: u32) -> String {
     format!("{:.1}", f64::from(ns) / 1e6)
 }
@@ -211,9 +236,20 @@ fn hit_rate(hits: u64, misses: u64) -> String {
 
 impl Hud {
     /// The overlay, when it is on; `None` costs a branch and paints nothing.
-    pub(crate) fn render(&mut self, window: &Window, cx: &mut App) -> Option<AnyElement> {
+    pub(crate) fn render(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<crate::app::Workspace>,
+    ) -> Option<AnyElement> {
         if !visible() {
+            self.grab = None;
             return None;
+        }
+        if !self.loaded {
+            self.loaded = true;
+            self.pos = crate::settings::prefs()
+                .perf_hud_pos
+                .map(|(x, y)| point(px(x), px(y)));
         }
         let now = Instant::now();
         if self
@@ -223,33 +259,217 @@ impl Hud {
             self.last = Some(now);
             self.refresh(window, cx);
         }
+        // The default corner is bottom-left, above the status bar; a stored or dragged position is
+        // clamped inside the window, and re-clamped on every resize.
+        let vp = window.viewport_size();
+        let box_ = self
+            .bounds
+            .get()
+            .map_or_else(|| size(px(HUD_W), px(HUD_H)), |b| b.size);
+        let default = point(
+            px(12.),
+            px((f32::from(vp.height) - 28. - f32::from(box_.height) - 12.).max(8.)),
+        );
+        let mut pos = self.pos.unwrap_or(default);
+        pos.x = clamp_axis(pos.x, vp.width, box_.width);
+        pos.y = clamp_axis(pos.y, vp.height, box_.height);
+        self.pos = Some(pos);
+        let panel = self.panel(pos, box_, cx);
+        let Some(grab) = self.grab else {
+            return Some(panel);
+        };
+        // While dragging, one full-window layer catches every move, so the pointer may leave the
+        // HUD; outside a drag the rest of the window is untouched (the HUD itself is `.occlude()`).
         Some(
-            div()
-                .absolute()
-                .top(px(12.))
-                .right(px(12.))
-                .w(px(344.))
-                .px(px(10.))
-                .py(px(8.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(alpha(delu_theme::color(Token::Rule2), 0.9))
-                .bg(alpha(delu_theme::color(Token::Raised), 0.86))
-                .font_family(theme::MONO_FONT)
-                .text_size(px(10.5))
-                .line_height(px(14.))
-                .text_color(delu_theme::color(Token::Ink))
-                .whitespace_nowrap()
-                .children(self.lines.iter().enumerate().map(|(i, line)| {
-                    div()
-                        .when(i == 0, |d| {
-                            d.text_color(delu_theme::color(Token::Ink3))
-                                .font_weight(FontWeight(650.))
-                        })
-                        .child(line.clone())
-                }))
-                .into_any_element(),
+            deferred(
+                div()
+                    .id("perf-hud-drag")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_move(cx.listener(move |w, ev: &MouseMoveEvent, window, cx| {
+                        if ev.pressed_button == Some(MouseButton::Left) {
+                            w.perf_hud.dragged(ev.position, grab, window);
+                            cx.notify();
+                        } else {
+                            w.perf_hud.end_drag();
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|w, _, _, cx| {
+                            w.perf_hud.end_drag();
+                            cx.notify();
+                        }),
+                    )
+                    .child(panel),
+            )
+            .with_priority(30)
+            .into_any_element(),
         )
+    }
+
+    /// The HUD's box at `pos`, with its own drag, reset and close.
+    fn panel(
+        &self,
+        pos: gpui::Point<gpui::Pixels>,
+        box_: gpui::Size<gpui::Pixels>,
+        cx: &mut Context<crate::app::Workspace>,
+    ) -> AnyElement {
+        let lines = self.lines.clone();
+        let bounds = self.bounds.clone();
+        let title = lines.first().cloned().unwrap_or_else(|| "PERF".into());
+        let rest: Vec<SharedString> = lines.iter().skip(1).cloned().collect();
+        let reset = div()
+            .id("perf-hud-reset")
+            .debug_selector(|| "perf-hud-reset".into())
+            .flex_none()
+            .size(px(16.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|s| s.bg(alpha(delu_theme::color(Token::Paper3), 0.9)))
+            .child(crate::design::icon(
+                "dl-refresh",
+                12.,
+                delu_theme::color(Token::Ink3),
+            ))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|w, _, _, cx| {
+                w.perf_hud.reset();
+                cx.notify();
+            }));
+        let close = div()
+            .id("perf-hud-close")
+            .debug_selector(|| "perf-hud-close".into())
+            .flex_none()
+            .size(px(16.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|s| s.bg(alpha(delu_theme::color(Token::Paper3), 0.9)))
+            .child(crate::design::icon(
+                "x",
+                12.,
+                delu_theme::color(Token::Ink3),
+            ))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|_w, _, _, cx| {
+                toggle(cx);
+                cx.notify();
+            }));
+        div()
+            .id("perf-hud")
+            .debug_selector(|| "perf-hud".into())
+            .absolute()
+            .left(pos.x)
+            .top(pos.y)
+            .w(box_.width)
+            .min_h(box_.height)
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(alpha(delu_theme::color(Token::Rule2), 0.9))
+            .bg(alpha(delu_theme::color(Token::Raised), 0.86))
+            .font_family(theme::MONO_FONT)
+            .text_size(px(10.5))
+            .line_height(px(14.))
+            .text_color(delu_theme::color(Token::Ink))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, ev: &MouseDownEvent, _, cx| {
+                    if ev.click_count > 1 {
+                        w.perf_hud.reset();
+                    } else {
+                        w.perf_hud.start_drag(ev.position);
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(
+                canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_color(delu_theme::color(Token::Ink3))
+                    .font_weight(FontWeight(650.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(title),
+                    )
+                    .child(reset)
+                    .child(close),
+            )
+            .children(rest.into_iter().map(|line| {
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(line)
+            }))
+            .into_any_element()
+    }
+
+    /// A press on the body: begin a drag from the pointer's offset inside the box.
+    fn start_drag(&mut self, at: gpui::Point<gpui::Pixels>) {
+        let origin = self
+            .bounds
+            .get()
+            .map_or(point(px(10.), px(10.)), |b| b.origin);
+        self.grab = Some(at - origin);
+    }
+
+    /// A move while dragging: follow the pointer, clamped inside the window.
+    fn dragged(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        grab: gpui::Point<gpui::Pixels>,
+        window: &Window,
+    ) {
+        let vp = window.viewport_size();
+        let box_ = self
+            .bounds
+            .get()
+            .map_or_else(|| size(px(HUD_W), px(HUD_H)), |b| b.size);
+        let mut pos = at - grab;
+        pos.x = clamp_axis(pos.x, vp.width, box_.width);
+        pos.y = clamp_axis(pos.y, vp.height, box_.height);
+        self.pos = Some(pos);
+    }
+
+    /// Let go: keep the position, and remember it in the dev preferences.
+    fn end_drag(&mut self) {
+        self.grab = None;
+        self.save();
+    }
+
+    /// Double-click or the reset control: back to the default corner.
+    fn reset(&mut self) {
+        self.pos = None;
+        self.save();
+    }
+
+    fn save(&self) {
+        let mut p = crate::settings::prefs();
+        p.perf_hud_pos = self.pos.map(|p| (f32::from(p.x), f32::from(p.y)));
+        let _ = crate::settings::save(&p);
     }
 
     /// Rebuilds the lines from GPUI's ring and the process sampler.

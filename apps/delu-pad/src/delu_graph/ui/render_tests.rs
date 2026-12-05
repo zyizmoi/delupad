@@ -161,10 +161,11 @@ fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
                     assert!(inside(b, r), "{id} {b:?} lies inside {row} {r:?}, {at}");
                 }
             };
+            // the phone (under 600) keeps its view switch in the filters sheet, not the bar
             pair(
                 "gx-top",
                 &["gx-pill-tb-tens", "gx-pill-tb-props", "gx-pill-table"],
-                true,
+                w >= 600.,
             );
             pair(
                 "gx-chips-row",
