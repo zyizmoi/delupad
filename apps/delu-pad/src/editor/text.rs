@@ -1085,6 +1085,15 @@ fn bold_weight() -> FontWeight {
 /// A wiki chip's inline padding (mockup `.wl{padding:1px 5px}`).
 const WIKI_PAD: f32 = 5.;
 
+/// The space a wiki chip leaves after its last glyph: 5 px, or 1 px before
+/// punctuation, so "Parking." does not read as "Parking .".
+fn wiki_right_pad(next: Option<char>) -> f32 {
+    match next {
+        Some('.' | ',' | ';' | ':' | '!' | '?' | ')' | ']') => 1.,
+        _ => WIKI_PAD,
+    }
+}
+
 /// A `[[wiki]]` link: drawn as a chip in the ink colour (design/mockup.html `.wl`), not as a link.
 fn is_wiki(m: &Marks) -> bool {
     m.link
@@ -1863,11 +1872,23 @@ impl Element for RichTextElement {
                 if !is_wiki(m) {
                     continue;
                 }
-                for r in layout.rects_for(range) {
+                let rects = layout.rects_for(range);
+                let next = self
+                    .text
+                    .text
+                    .get(range.end..)
+                    .and_then(|s| s.chars().next());
+                let end = rects.len().saturating_sub(1);
+                for (i, r) in rects.into_iter().enumerate() {
                     let inset = ((r.size.height - px(self.spec.size * 1.25)) / 2.).max(px(0.));
+                    let right = if i == end {
+                        px(wiki_right_pad(next))
+                    } else {
+                        px(WIKI_PAD)
+                    };
                     let r = Bounds::from_corners(
                         point(r.left() - px(WIKI_PAD), r.top() + inset),
-                        point(r.right() + px(WIKI_PAD), r.bottom() - inset),
+                        point(r.right() + right, r.bottom() - inset),
                     );
                     window.paint_quad(
                         fill(
@@ -2660,7 +2681,8 @@ fn adjust_line(
         n += 1;
         acc += ls;
         if pads.iter().any(|r| r.end == i + ch.len_utf8()) {
-            acc += px(WIKI_PAD);
+            let next = text[i + ch.len_utf8()..].chars().next();
+            acc += px(wiki_right_pad(next));
         }
         if let Some(e) = eqs.iter().find(|e| e.ix - start == i) {
             acc += px(e.adv) - (x_at(i + ch.len_utf8()) - x_at(i));
@@ -3205,6 +3227,17 @@ mod tests {
                 && regular != id(family, FontWeight::NORMAL, FontStyle::Italic);
             assert_eq!(differ, family == super::QUOTE_FONT, "{family}");
         }
+    }
+
+    /// The chip's trailing space shrinks before punctuation, so the period does
+    /// not float away from the words.
+    #[test]
+    fn a_chip_tucks_punctuation_in() {
+        use super::{WIKI_PAD, wiki_right_pad};
+        assert_eq!(wiki_right_pad(Some('.')), 1.);
+        assert_eq!(wiki_right_pad(Some('?')), 1.);
+        assert_eq!(wiki_right_pad(Some('y')), WIKI_PAD);
+        assert_eq!(wiki_right_pad(None), WIKI_PAD);
     }
 
     #[test]
