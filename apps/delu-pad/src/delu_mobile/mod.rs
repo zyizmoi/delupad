@@ -176,6 +176,10 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
         bottom: f32::from(ins.safe_area.bottom),
         left: f32::from(ins.safe_area.left),
     };
+    // A render test stands in for a device's safe area: the test window has none, and its inset
+    // observer is gpui_web's.
+    #[cfg(test)]
+    let real = tests::safe_override().unwrap_or(real);
     // `?safe=top,right,bottom,left` (the page shell) stands in for a notch and home indicator
     // that a desktop browser does not have, so frames can be compared with the mockup.
     env.safe = web::safe_override().map_or(real, |o| Insets {
@@ -337,8 +341,32 @@ mod web {
 }
 
 #[cfg(test)]
+pub(crate) use tests::{clear_safe, set_safe};
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// A safe area a render test wants instead of the test window's (always zero).
+        static SAFE: Cell<Option<Insets>> = const { Cell::new(None) };
+    }
+
+    /// What [`sync`] should read as the device's safe area in tests, if one was set.
+    pub(super) fn safe_override() -> Option<Insets> {
+        SAFE.with(Cell::get)
+    }
+
+    /// Stands in for a device's notch and home indicator in a render test.
+    pub(crate) fn set_safe(safe: Insets) {
+        SAFE.with(|s| s.set(Some(safe)));
+    }
+
+    /// Back to the test window's own (zero) insets.
+    pub(crate) fn clear_safe() {
+        SAFE.with(|s| s.set(None));
+    }
 
     #[test]
     fn compact_and_medium_never_count_a_sidebar_beside_the_page() {

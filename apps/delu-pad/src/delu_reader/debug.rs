@@ -9,6 +9,10 @@
 //! * `__delu.act(id, action, body?)` with `action` one of `accept`, `dismiss`, `pin`, `undo`,
 //!   `select`, `reply` (needs `body`), `fewer` or `keep`. Returns "ok" or an error message.
 //! * `__delu.open(title)` opens a note by title.
+//! * `__delu.bounds(selector)` returns the rectangle an element with that debug selector painted in
+//!   the last rendered frame (the frame the next click's hit test uses), as JSON, or `""`.
+//! * `__delu.hit(x, y)` returns the debug selectors under a point in that frame's hit test, nearest
+//!   first, as JSON. Together they show whether a tap reaches what the canvas paints.
 
 use std::cell::RefCell;
 
@@ -26,6 +30,17 @@ thread_local! {
 fn with_ws<R>(f: impl FnOnce(&mut Workspace, &mut gpui::Context<Workspace>) -> R) -> Option<R> {
     let (ws, mut cx) = HANDLE.with(|h| h.borrow().clone())?;
     ws.update(&mut cx, f).ok()
+}
+
+/// The open window, for the paint probes: the same frame the hit test came from.
+fn with_window<R>(f: impl FnOnce(&mut gpui::Window) -> R) -> Option<R> {
+    let (_, mut cx) = HANDLE.with(|h| h.borrow().clone())?;
+    let handle = cx.update(|app| {
+        app.windows()
+            .into_iter()
+            .find_map(|w| w.downcast::<Workspace>())
+    })?;
+    handle.update(&mut cx, |_, window, _| f(window)).ok()
 }
 
 fn act(id: &str, action: &str, body: &str) -> String {
@@ -119,6 +134,36 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     });
     set("mobile", mobile.as_ref().clone());
     mobile.forget();
+    // bounds(selector): the rectangle an element with that debug selector had in the last
+    // rendered frame, which is the frame the next click's hit test uses. A probe compares it with
+    // the canvas pixels: a stale canvas shows the frame before this one.
+    let bounds = Closure::<dyn Fn(JsValue) -> String>::new(|name: JsValue| {
+        let name = name.as_string().unwrap_or_default();
+        with_window(|window| {
+            window.debug_bounds(&name).map(|b| {
+                serde_json::json!({
+                    "x": f32::from(b.origin.x),
+                    "y": f32::from(b.origin.y),
+                    "w": f32::from(b.size.width),
+                    "h": f32::from(b.size.height),
+                })
+                .to_string()
+            })
+        })
+        .flatten()
+        .unwrap_or_default()
+    });
+    set("bounds", bounds.as_ref().clone());
+    bounds.forget();
+    // hit(x, y): the debug selectors under a point in the last rendered frame's hit test, nearest
+    // first: what a tap there reaches, whatever the canvas shows.
+    let hit = Closure::<dyn Fn(f64, f64) -> String>::new(|x: f64, y: f64| {
+        with_window(|window| window.debug_hit(gpui::point(gpui::px(x as f32), gpui::px(y as f32))))
+            .map(|hits| serde_json::to_string(&hits).unwrap_or_default())
+            .unwrap_or_default()
+    });
+    set("hit", hit.as_ref().clone());
+    hit.forget();
     let lp = Closure::<dyn Fn(f64, f64) -> bool>::new(|x: f64, y: f64| {
         let Some((_, cx)) = HANDLE.with(|h| h.borrow().clone()) else {
             return false;
