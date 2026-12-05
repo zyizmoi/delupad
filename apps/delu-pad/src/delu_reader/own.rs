@@ -84,11 +84,33 @@ pub(crate) fn plan_highlight(portions: &[Portion], existing: &[Existing]) -> Pla
             }
         }
     } else {
-        plan.add = spans
-            .iter()
-            .filter(|p| !covered(existing, p))
-            .map(|p| (*p).clone())
-            .collect();
+        // Only the bytes not already highlighted: adding the whole selection over a highlight
+        // that overlaps it paints that part twice (QA 55: a highlight and its underline left on
+        // part of a toggled selection).
+        for p in &spans {
+            let mut taken: Vec<&Range<usize>> = existing
+                .iter()
+                .filter(|e| e.block == p.block && overlaps(&e.range, &p.range))
+                .map(|e| &e.range)
+                .collect();
+            taken.sort_by_key(|r| r.start);
+            let mut at = p.range.start;
+            for r in taken {
+                if r.start > at {
+                    plan.add.push(Portion {
+                        block: p.block,
+                        range: at..r.start.min(p.range.end),
+                    });
+                }
+                at = at.max(r.end);
+            }
+            if at < p.range.end {
+                plan.add.push(Portion {
+                    block: p.block,
+                    range: at..p.range.end,
+                });
+            }
+        }
     }
     plan
 }
@@ -313,9 +335,18 @@ mod tests {
     }
 
     #[test]
-    fn a_selection_that_sticks_out_is_highlighted_not_toggled() {
+    fn a_selection_that_sticks_out_adds_only_its_uncovered_part() {
         let plan = plan_highlight(&[p(1, 5..20)], &[e("h", 1, 2..12)]);
-        assert_eq!(plan.add, vec![p(1, 5..20)]);
+        assert_eq!(plan.add, vec![p(1, 12..20)]);
+        assert!(plan.remove.is_empty());
+    }
+
+    /// QA 55: a selection over a highlight that sits inside it adds only the gaps, so no byte is
+    /// painted twice.
+    #[test]
+    fn a_selection_over_highlights_adds_the_gaps_between_them() {
+        let plan = plan_highlight(&[p(1, 0..15)], &[e("a", 1, 2..5), e("b", 1, 8..12)]);
+        assert_eq!(plan.add, vec![p(1, 0..2), p(1, 5..8), p(1, 12..15)]);
         assert!(plan.remove.is_empty());
     }
 
