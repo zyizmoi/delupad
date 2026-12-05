@@ -551,6 +551,9 @@ pub(crate) struct DrawLabel {
     pub(crate) text: String,
     pub(crate) p: [f32; 2],
     pub(crate) style: LabelStyle,
+    /// A note the user scoped the Graph to: when labels collide, this one moves to another side of
+    /// its note before it is dropped.
+    pub(crate) scoped: bool,
 }
 
 /// What is drawn this frame.
@@ -754,11 +757,13 @@ impl Scene {
                 text: a.size.to_string(),
                 p: s,
                 style: LabelStyle::Count,
+                scoped: false,
             });
             f.labels.push(DrawLabel {
                 text: a.label.clone(),
                 p: [s[0], s[1] + r + 6.],
                 style: LabelStyle::Area,
+                scoped: false,
             });
             if !a.keywords.is_empty() {
                 f.labels.push(DrawLabel {
@@ -771,6 +776,7 @@ impl Scene {
                         .join(" \u{b7} "),
                     p: [s[0], s[1] + r + 22.],
                     style: LabelStyle::Keywords,
+                    scoped: false,
                 });
             }
         }
@@ -785,6 +791,7 @@ impl Scene {
                     text: a.label.clone(),
                     p: [s[0], s[1] - r - 12.],
                     style: LabelStyle::Area,
+                    scoped: false,
                 });
             }
         }
@@ -986,6 +993,7 @@ impl Scene {
                 text: short(&n.title),
                 p: [dn.p[0] + dn.r + 5., dn.p[1]],
                 style,
+                scoped,
             });
         }
         if p.scope.is_some() {
@@ -1043,21 +1051,46 @@ fn label_rect(l: &DrawLabel) -> [f32; 4] {
 }
 
 /// Labels never collide or leave the canvas: in rank order (the list order), a label that would touch one already
-/// kept, or run past an edge, is dropped. Counts inside discs stay.
+/// kept, or run past an edge, is dropped. Counts inside discs stay. A note the scope singles out tries the
+/// other sides of its point first (above, below, further up and down): in a tight area the six notes of a
+/// folder sit closer than their titles are wide, and the scope exists to name them (QA 47 item 9).
 fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32) {
+    const SIDES: [[f32; 2]; 7] = [
+        [0., 0.],
+        [0., -18.],
+        [0., 18.],
+        [0., -36.],
+        [0., 36.],
+        [0., -54.],
+        [0., 54.],
+    ];
     let mut kept: Vec<[f32; 4]> = Vec::with_capacity(labels.len());
-    labels.retain(|l| {
-        let r = label_rect(l);
+    labels.retain_mut(|l| {
         if l.style == LabelStyle::Count {
-            kept.push(r);
+            kept.push(label_rect(l));
             return true;
         }
-        if fit_block(r, [0., 0., w, h], &kept) == Some(0.) {
-            kept.push(r);
-            true
-        } else {
-            false
+        let sides: &[[f32; 2]] = if l.scoped { &SIDES } else { &SIDES[..1] };
+        for side in sides {
+            let r = label_rect(l);
+            let r = [
+                r[0] + side[0],
+                r[1] + side[1],
+                r[2] + side[0],
+                r[3] + side[1],
+            ];
+            // a label that only fits by moving sideways off the edge is dropped, as it always was;
+            // one the scope singled out is pulled back onto the canvas instead
+            if let Some(dx) = fit_block(r, [0., 0., w, h], &kept)
+                && (dx == 0. || l.scoped)
+            {
+                l.p[0] += side[0] + dx;
+                l.p[1] += side[1];
+                kept.push([r[0] + dx, r[1], r[2] + dx, r[3]]);
+                return true;
+            }
         }
+        false
     });
 }
 
@@ -1231,6 +1264,50 @@ mod tests {
         );
     }
 
+    /// QA 47 item 9: six Snailbox notes sit inside one area, closer than their titles are wide. A
+    /// scope exists to name exactly those notes, so their labels move to another side of their dot
+    /// instead of being dropped while area names keep the room: every in-scope note is named.
+    #[test]
+    fn every_scoped_note_is_named_when_their_titles_crowd() {
+        let mut s = ring(6, 0);
+        for (i, n) in s.nodes.iter_mut().enumerate() {
+            n.p = [200. + i as f32 * 16., 200.];
+            n.title = "Cities should build for the tired".into();
+        }
+        s.areas.push(SArea {
+            id: 0,
+            label: "Snailbox".into(),
+            keywords: Vec::new(),
+            size: 6,
+            c: [240., 200.],
+            r: 100.,
+        });
+        let keep: HashSet<u32> = (0..6).collect();
+        let mut p = params(1.);
+        p.scope = Some(&keep);
+        let f = s.frame(&p);
+        for i in 0..6 {
+            assert!(
+                f.labels.iter().any(|l| l.style == LabelStyle::Note
+                    && l.text == "Cities should build for the\u{2026}"),
+                "note {i} is labelled: {:?}",
+                f.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>()
+            );
+        }
+        // no two labels touch: the boxes the painter draws stay apart
+        let kept: Vec<[f32; 4]> = f
+            .labels
+            .iter()
+            .filter(|l| l.style != LabelStyle::Count)
+            .map(label_rect)
+            .collect();
+        for (i, a) in kept.iter().enumerate() {
+            for b in &kept[i + 1..] {
+                assert!(!rects_meet(*a, *b, 1.), "{a:?} meets {b:?}");
+            }
+        }
+    }
+
     /// Six notes in one 120 x 32 cell, each with room for its own short label: all six are named
     /// when the scope names them (QA 45 item 6). The coarse cell rule drops notes outside a scope.
     #[test]
@@ -1378,21 +1455,25 @@ mod tests {
                 text: "Parking reform".into(),
                 p: [100., 100.],
                 style: LabelStyle::NoteBold,
+                scoped: false,
             },
             DrawLabel {
                 text: "Parking mandates".into(),
                 p: [110., 104.],
                 style: LabelStyle::Note,
+                scoped: false,
             },
             DrawLabel {
                 text: "Far away note".into(),
                 p: [100., 200.],
                 style: LabelStyle::Note,
+                scoped: false,
             },
             DrawLabel {
                 text: "Runs off the right edge".into(),
                 p: [300., 50.],
                 style: LabelStyle::Note,
+                scoped: false,
             },
         ];
         declutter(&mut v, 400., 400.);
