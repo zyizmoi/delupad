@@ -1,0 +1,796 @@
+//! The consent sheet, the hold it leaves, and the banner that says so (audit F6, design
+//! `docs/design/privacy-ux.md` §2 and §3).
+//!
+//! One sheet per remote provider per device. Until it is confirmed, nothing from Delu leaves the
+//! device: automatic reads do not run, relation checks wait, and voice routing keeps its local
+//! answer. The choice is saved with the other local preferences, not in a note or `.delu/`.
+//!
+//! The layer follows the voice card's pattern: a `focus::Scope` holds the keyboard while it is
+//! open, a flat scrim takes the click, and the card is deferred over the window (Zed's dialog).
+
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+
+use crate::app::Workspace;
+use crate::delu_mobile::{self, Layout};
+use crate::delu_settings::{Cadence, Provider, ReaderPrefs};
+use crate::delu_theme::{self as delu, Token};
+
+fn c(t: Token) -> Hsla {
+    delu::color(t)
+}
+
+/// What opened the sheet, and so what runs once it is confirmed. `None` is a review or a key save:
+/// there is no request waiting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// Check me.
+    CheckMe,
+    /// An automatic read that became due while the hold was on.
+    AutoRead,
+    /// A relation check, automatic or from the Graph's Check.
+    Relations,
+    /// A voice filing's "Ask your model which note".
+    VoiceRoute,
+}
+
+/// The sheet's state. Session only, except the answer it writes to the preferences.
+pub(crate) struct ConsentUi {
+    open: bool,
+    pending: Option<Action>,
+    /// The choice shown in the sheet; confirming writes it to the saved cadence.
+    cadence: Cadence,
+    /// The banner's × hides it for this run; a new launch brings it back while the hold remains.
+    pub(crate) banner_hidden: bool,
+    /// An automatic read may open the sheet. `Not now` clears it: after that only the user's own
+    /// Check me, Review or a new key opens the sheet (design §2.1).
+    auto_open: bool,
+    scope: Option<crate::design::focus::Scope>,
+}
+
+impl Default for ConsentUi {
+    fn default() -> Self {
+        Self {
+            open: false,
+            pending: None,
+            cadence: Cadence::default(),
+            banner_hidden: false,
+            auto_open: true,
+            scope: None,
+        }
+    }
+}
+
+impl Global for ConsentUi {}
+
+/// Whether the sheet is on screen (the root takes Esc and ↩ before the layers under it).
+pub(crate) fn is_open(cx: &App) -> bool {
+    cx.try_global::<ConsentUi>().is_some_and(|u| u.open)
+}
+
+/// Whether automatic work may open the sheet (false after `Not now`).
+pub(crate) fn auto_allowed(cx: &App) -> bool {
+    cx.try_global::<ConsentUi>().is_none_or(|u| u.auto_open)
+}
+
+/// The pending action, for the tests.
+#[cfg(test)]
+pub(crate) fn pending(cx: &App) -> Option<Action> {
+    cx.try_global::<ConsentUi>().and_then(|u| u.pending)
+}
+
+/// Opens the sheet for `action`, unless this provider is already confirmed. Returns true when it
+/// opened (the caller must not send).
+pub(crate) fn request(action: Action, cx: &mut Context<Workspace>) -> bool {
+    if !live_held(cx) {
+        return false;
+    }
+    open(Some(action), cx);
+    true
+}
+
+/// Opens the sheet for the banner's Review: no request is waiting.
+pub(crate) fn review(cx: &mut Context<Workspace>) {
+    if live_held(cx) {
+        open(None, cx);
+    }
+}
+
+/// The hold from the settings as they are now, not the reader's cached copy: a key saved in Settings
+/// is real before the note behind it has drawn again.
+fn live_held(cx: &mut App) -> bool {
+    let prefs = crate::settings::prefs().reader;
+    let choice = crate::delu_settings::reader_choice(cx);
+    crate::delu_settings::consent_held(&prefs, Some(&choice))
+}
+
+fn open(pending: Option<Action>, cx: &mut Context<Workspace>) {
+    open_app(pending, cx);
+    if is_open(cx) {
+        cx.notify();
+    }
+}
+
+/// Opens the sheet from a context that is not the workspace (the Graph's relation checks).
+pub(crate) fn request_relations(cx: &mut App) {
+    if !cx.has_global::<ConsentUi>() {
+        cx.set_global(ConsentUi::default());
+    }
+    open_app(Some(Action::Relations), cx);
+}
+
+fn open_app(pending: Option<Action>, cx: &mut App) {
+    let prefs = crate::settings::prefs().reader;
+    if !prefs.provider.is_remote() || prefs.is_confirmed(prefs.provider) {
+        return;
+    }
+    let ui = cx.global_mut::<ConsentUi>();
+    ui.open = true;
+    if pending.is_some() {
+        ui.pending = pending;
+    }
+    ui.cadence = prefs.cadence;
+    ui.auto_open = true;
+}
+
+/// The key was saved or the sign-in finished: the sheet opens (no request yet).
+pub(crate) fn key_saved(cx: &mut Context<Workspace>) {
+    let prefs = crate::settings::prefs().reader;
+    if prefs.provider.is_remote()
+        && !prefs.is_confirmed(prefs.provider)
+        && crate::delu_settings::provider_ready(cx, prefs.provider)
+    {
+        open(None, cx);
+    }
+}
+
+impl Workspace {
+    /// Esc and ↩ on the root, before the editor, a menu or the voice card sees them. True when the
+    /// sheet consumed the key.
+    pub(crate) fn consent_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !is_open(cx) {
+            return false;
+        }
+        match key {
+            "escape" => self.consent_dismiss(cx),
+            "enter" => self.consent_confirm(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Records the sheet's choice, closes it, and runs the request it held back, once.
+    pub(crate) fn consent_confirm(&mut self, cx: &mut Context<Self>) {
+        let (pending, cadence) = {
+            let ui = match cx.try_global::<ConsentUi>() {
+                Some(u) => u,
+                None => return,
+            };
+            (ui.pending, ui.cadence)
+        };
+        let p = crate::settings::prefs().reader.provider;
+        self.set_pref(
+            move |prefs| {
+                prefs.reader.confirm(p);
+                prefs.reader.cadence = cadence;
+            },
+            cx,
+        );
+        let ui = cx.global_mut::<ConsentUi>();
+        ui.open = false;
+        ui.pending = None;
+        cx.notify();
+        match pending {
+            Some(Action::CheckMe) => self.reader_check_me(cx),
+            Some(Action::AutoRead) => self.reader_evaluate(cx),
+            Some(Action::Relations) => {
+                self.graph.update(cx, |g, cx| g.start_library_pass(cx));
+            }
+            Some(Action::VoiceRoute) => self.voice_route_ai(cx),
+            None => {}
+        }
+    }
+
+    /// Not now (also Esc, the scrim and the system back): no consent, the hold stays, the request
+    /// that opened it is dropped. The sheet reopens only when the user asks again.
+    pub(crate) fn consent_dismiss(&mut self, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<ConsentUi>();
+        ui.open = false;
+        ui.pending = None;
+        // Automatic work never opens it again on its own; Check me, Review or a new key does.
+        ui.auto_open = false;
+        cx.notify();
+    }
+
+    /// The sheet and its scope. Drawn over the editor and Settings alike.
+    pub(crate) fn consent_layer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !cx.has_global::<ConsentUi>() {
+            cx.set_global(ConsentUi::default());
+        }
+        let open = cx.global::<ConsentUi>().open;
+        // The scope is taken out for `sync` (it needs the window and the app at once), then put back.
+        let mut scope = cx
+            .global_mut::<ConsentUi>()
+            .scope
+            .take()
+            .unwrap_or_else(|| crate::design::focus::Scope::new(cx).stay());
+        scope.sync(open, window, cx);
+        let handle = scope.handle.clone();
+        cx.global_mut::<ConsentUi>().scope = Some(scope);
+        if !open {
+            return Vec::new();
+        }
+        let prefs = crate::settings::prefs().reader;
+        let layout = delu_mobile::metrics::current();
+        let phone = layout == Layout::Compact;
+        let medium = layout == Layout::Medium;
+        let touch = phone || medium;
+        let width = if phone {
+            0.
+        } else if medium {
+            560.
+        } else {
+            520.
+        };
+        let scrim = div()
+            .id("consent-scrim")
+            .absolute()
+            .inset_0()
+            .bg(crate::delu_palette::scrim_color())
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, _, cx| w.consent_dismiss(cx)),
+            );
+        let card = self.consent_card(
+            &prefs,
+            phone,
+            medium,
+            touch,
+            f32::from(window.viewport_size().height),
+            cx,
+        );
+        let card = card
+            .debug_selector(|| "consent-sheet".into())
+            .w(px(if phone {
+                f32::from(window.viewport_size().width)
+            } else {
+                width
+            }))
+            .bg(c(Token::Raised))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .when(phone, |d| {
+                d.rounded_t(px(22.))
+                    .border_b_0()
+                    .shadow(crate::delu_palette::pop_shadow())
+            })
+            .when(!phone, |d| {
+                d.rounded(px(14.)).shadow(crate::delu_palette::pop_shadow())
+            })
+            .occlude()
+            .font_family(crate::theme::ui_family())
+            .text_color(c(Token::Ink))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let card = if phone {
+            crate::design::motion::arrive("consent-arrive", card)
+                .from(0., 320.)
+                .over(crate::design::motion::MEDIUM)
+        } else {
+            crate::design::motion::arrive("consent-arrive", card).over(crate::design::motion::SHORT)
+        };
+        let keys = crate::design::focus::trap(
+            div()
+                .id("consent-keys")
+                .key_context("Consent")
+                .on_key_down(cx.listener(|w, ev: &KeyDownEvent, _window, cx| {
+                    let k = &ev.keystroke;
+                    if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
+                        return;
+                    }
+                    match k.key.as_str() {
+                        "escape" => {
+                            w.consent_dismiss(cx);
+                            cx.stop_propagation();
+                        }
+                        "enter" => {
+                            w.consent_confirm(cx);
+                            cx.stop_propagation();
+                        }
+                        _ => {}
+                    }
+                })),
+            &handle,
+        )
+        .child(card);
+        let body = scrim.child(
+            div()
+                .relative()
+                .w_full()
+                .h_full()
+                .flex()
+                .when(phone, |d| d.flex_col().justify_end())
+                .when(!phone, |d| {
+                    d.flex_col()
+                        .items_center()
+                        .pt(px(if medium { 48. } else { 96. }))
+                })
+                .child(keys),
+        );
+        vec![deferred(body).with_priority(4).into_any_element()]
+    }
+
+    fn consent_card(
+        &self,
+        prefs: &ReaderPrefs,
+        phone: bool,
+        medium: bool,
+        touch: bool,
+        viewport_h: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let provider = prefs.provider;
+        let model = prefs.model();
+        let host = provider.host();
+        let name = provider.disclosure_name();
+        let upstream = provider.upstream(model);
+        let extra =
+            (provider == Provider::ChatGpt).then(|| "Signing in uses auth.openai.com.".to_owned());
+        let path = provider.delivery_path(model);
+        let voice_on = crate::settings::prefs().voice.ai_routing;
+        let cadence = cx
+            .try_global::<ConsentUi>()
+            .map_or(prefs.cadence, |u| u.cadence);
+        let what_sent = if phone {
+            "The paragraphs Delu reads. For contradictions, up to five short passages (800 characters each) from earlier notes.".to_owned()
+        } else {
+            "The paragraphs Delu reads. When it looks for contradictions, up to five short passages (800 characters each) from earlier notes.".to_owned()
+        };
+        let key_line = provider.key_line();
+        let pad = if phone {
+            18.
+        } else if medium {
+            16.
+        } else {
+            24.
+        };
+        let heading = div()
+            .flex()
+            .items_start()
+            .gap(px(14.))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(40.))
+                    .rounded(px(10.))
+                    .bg(c(Token::Paper3))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(crate::design::icon("arrow-up", 20., c(Token::Ink2))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(if phone { 17. } else { 19. }))
+                            .line_height(px(if phone { 21. } else { 24. }))
+                            .font_weight(FontWeight(700.))
+                            .child("Before Delu reads"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(if phone { 15. } else { 13.5 }))
+                            .line_height(px(if phone { 22.2 } else { 20.25 }))
+                            .text_color(c(Token::Ink2))
+                            .child(format!(
+                                "Delu sends part of your draft to {name} when it reads. Nothing is sent until you choose."
+                            )),
+                    ),
+            );
+        let well = div()
+            .mt(px(16.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(c(Token::Rule))
+            .bg(c(Token::Paper2))
+            .font_family(crate::theme::MONO_FONT)
+            .text_size(px(11.5))
+            .line_height(px(16.1))
+            .text_color(c(Token::Ink3))
+            .child(path);
+        let facts = div()
+            .mt(px(16.))
+            .flex()
+            .flex_col()
+            .child(fact(
+                phone,
+                "Goes to",
+                {
+                    let mut d = div().flex().items_baseline().gap(px(6.)).flex_wrap();
+                    d = d.child(
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight(650.))
+                            .child(name),
+                    );
+                    if !host.is_empty() {
+                        d = d
+                            .child(div().text_color(c(Token::Ink3)).child("\u{b7}"))
+                            .child(
+                                div()
+                                    .font_family(crate::theme::MONO_FONT)
+                                    .text_size(px(11.5))
+                                    .text_color(c(Token::Ink2))
+                                    .child(host),
+                            );
+                    }
+                    d.children(upstream.into_iter().chain(extra).map(|u| {
+                        div()
+                            .w_full()
+                            .pt(px(4.))
+                            .text_size(px(13.))
+                            .line_height(px(18.85))
+                            .text_color(c(Token::Ink2))
+                            .child(u)
+                    }))
+                },
+            ))
+            .child(fact(
+                phone,
+                "What is sent",
+                div()
+                    .text_size(px(if phone { 15. } else { 13. }))
+                    .line_height(px(if phone { 21.75 } else { 18.85 }))
+                    .text_color(c(Token::Ink2))
+                    .child(what_sent),
+            ))
+            .children(voice_on.then(|| {
+                fact(
+                    phone,
+                    "Voice",
+                    div()
+                        .text_size(px(if phone { 15. } else { 13. }))
+                        .line_height(px(if phone { 21.75 } else { 18.85 }))
+                        .text_color(c(Token::Ink2))
+                        .child("When you file a voice note with Ask your model which note on, it sends the words and up to eight note titles."),
+                )
+            }))
+            .child(fact(
+                phone,
+                "Your key",
+                div()
+                    .text_size(px(if phone { 15. } else { 13. }))
+                    .line_height(px(if phone { 21.75 } else { 18.85 }))
+                    .text_color(c(Token::Ink2))
+                    .child(key_line),
+            ))
+            .child(fact(
+                phone,
+                "When it reads",
+                self.cadence_control(cadence, phone, medium, touch, cx),
+            ));
+        let enter = |id: &'static str, label: &'static str| {
+            let h = if phone {
+                48.
+            } else if medium {
+                44.
+            } else {
+                28.
+            };
+            div()
+                .id(id)
+                .h(px(h))
+                .flex()
+                .when(phone, |d| d.w_full())
+                .flex_none()
+                .px(px(if h >= 44. { 18. } else { 14. }))
+                .items_center()
+                .justify_center()
+                .rounded(px(if touch { 10. } else { 6. }))
+                .cursor_pointer()
+                .text_size(px(if phone { 15. } else { 13. }))
+                .font_weight(FontWeight(650.))
+                .child(label)
+        };
+        let primary = enter("consent-turn-on", "Turn on Delu")
+            .bg(c(Token::Ink))
+            .text_color(c(Token::Paper))
+            .hover(|s| s.opacity(0.92))
+            .on_click(cx.listener(|w, _, _, cx| w.consent_confirm(cx)));
+        let secondary = enter("consent-not-now", "Not now")
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .bg(c(Token::Raised))
+            .text_color(c(Token::Ink))
+            .hover(|s| s.bg(c(Token::Paper3)))
+            .on_click(cx.listener(|w, _, _, cx| w.consent_dismiss(cx)));
+        let buttons = div()
+            .mt(px(18.))
+            .flex()
+            .when(phone, |d| d.flex_col().gap(px(8.)))
+            .when(!phone, |d| d.items_center().gap(px(8.)))
+            .child(primary)
+            .child(secondary);
+        let footnote = div()
+            .mt(px(10.))
+            .font_family(crate::theme::MONO_FONT)
+            .text_size(px(11.))
+            .line_height(px(15.4))
+            .text_color(c(Token::Ink3))
+            .child("Nothing is sent until you choose. Delu never writes in your text.");
+        let content = div()
+            .flex()
+            .flex_col()
+            .px(px(if phone { 18. } else { pad }))
+            .pt(px(if phone { 12. } else { pad }))
+            .pb(px(if phone { 8. } else { pad }))
+            .children(phone.then(|| {
+                div()
+                    .mx_auto()
+                    .mb(px(12.))
+                    .w(px(36.))
+                    .h(px(5.))
+                    .rounded_full()
+                    .bg(c(Token::Rule2))
+            }))
+            .child(heading)
+            .child(well)
+            .child(facts);
+        let footer = div()
+            .flex()
+            .flex_col()
+            .px(px(if phone { 18. } else { pad }))
+            .pt(px(6.))
+            .pb(px(if phone { 10. } else { pad }))
+            .child(buttons)
+            .child(footnote);
+        if phone {
+            let safe = delu_mobile::env(cx).safe.bottom;
+            div()
+                .flex()
+                .flex_col()
+                // the bottom sheet keeps the top bar visible and the buttons above the safe area
+                .max_h(px((viewport_h * 0.92).max(320.)))
+                .child(
+                    div()
+                        .id("consent-body")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(content),
+                )
+                .child(footer.pb(px(safe + 10.)))
+        } else {
+            div().flex().flex_col().child(content).child(footer)
+        }
+    }
+
+    fn cadence_control(
+        &self,
+        cadence: Cadence,
+        phone: bool,
+        medium: bool,
+        touch: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let pick = |c: Cadence, cx: &mut Context<Self>| {
+            cx.global_mut::<ConsentUi>().cadence = c;
+            cx.notify();
+        };
+        if phone {
+            let mut col = div().w_full().flex().flex_col();
+            for (i, cad) in Cadence::ALL.into_iter().enumerate() {
+                let on = cadence == cad;
+                col =
+                    col.child(
+                        div()
+                            .id(SharedString::from(format!("consent-cadence-{i}")))
+                            .h(px(48.))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .when(i > 0, |d| d.border_t_1().border_color(c(Token::Rule)))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(18.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(if on { c(Token::Ink) } else { c(Token::Rule3) })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .children(on.then(|| {
+                                        div().size(px(10.)).rounded_full().bg(c(Token::Ink))
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .text_color(c(Token::Ink))
+                                    .child(cad.label()),
+                            )
+                            .on_click(cx.listener(move |_, _, _, cx| pick(cad, cx))),
+                    );
+            }
+            return col;
+        }
+        let mut seg = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(3.))
+            .p(px(3.))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .rounded(px(if touch { 10. } else { 6. }))
+            .bg(c(Token::Paper2));
+        for (i, cad) in Cadence::ALL.into_iter().enumerate() {
+            let on = cadence == cad;
+            seg = seg.child(
+                div()
+                    .id(SharedString::from(format!("consent-cadence-{i}")))
+                    .h(px(if medium { 44. } else { 30. }))
+                    .px(px(if medium { 10. } else { 7. }))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(if touch { 8. } else { 4. }))
+                    .text_size(px(if medium { 14. } else { 12.2 }))
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .text_color(c(Token::Ink))
+                    .font_weight(if on {
+                        FontWeight(650.)
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .when(on, |d| {
+                        d.bg(c(Token::Raised)).shadow(vec![BoxShadow {
+                            color: hsla(0., 0., 0., 0.07),
+                            offset: point(px(0.), px(1.)),
+                            blur_radius: px(2.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }])
+                    })
+                    .child(cad.label())
+                    .on_click(cx.listener(move |_, _, _, cx| pick(cad, cx))),
+            );
+        }
+        seg
+    }
+}
+
+/// A fact: a label column and its value on desktop and tablet; stacked on a phone.
+fn fact(phone: bool, label: &'static str, value: impl IntoElement) -> Div {
+    if phone {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .py(px(12.))
+            .border_t_1()
+            .border_color(c(Token::Rule))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight(650.))
+                    .text_color(c(Token::Ink3))
+                    .child(label),
+            )
+            .child(value)
+    } else {
+        div()
+            .flex()
+            .gap(px(16.))
+            .py(px(12.))
+            .border_t_1()
+            .border_color(c(Token::Rule))
+            .child(
+                div()
+                    .w(px(96.))
+                    .flex_none()
+                    .text_size(px(12.))
+                    .line_height(px(18.85))
+                    .font_weight(FontWeight(650.))
+                    .text_color(c(Token::Ink3))
+                    .child(label),
+            )
+            .child(div().flex_1().min_w_0().child(value))
+    }
+}
+
+/// The banner above the note: one strip, Doc view only, while the hold remains.
+impl Workspace {
+    pub(crate) fn consent_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.view != crate::app::View::Doc
+            || self.reader.read_only
+            || self.focus_mode.on()
+            || !self.reader.consent_held
+            || cx
+                .try_global::<ConsentUi>()
+                .is_some_and(|u| u.banner_hidden)
+        {
+            return None;
+        }
+        let phone = delu_mobile::metrics::current() == Layout::Compact;
+        let text = if phone {
+            "Automatic reads are held. No draft is sent yet."
+        } else {
+            "Automatic reads are held. No draft leaves this device until you choose where it goes."
+        };
+        Some(
+            div()
+                .id("consent-banner")
+                .debug_selector(|| "consent-banner".into())
+                .flex_none()
+                .h(px(if phone { 56. } else { 36. }))
+                .px(px(if phone { 14. } else { 20. }))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .bg(c(Token::Paper2))
+                .border_b_1()
+                .border_color(c(Token::Rule))
+                .font_family(crate::theme::ui_family())
+                .text_size(px(if phone { 13.5 } else { 12.5 }))
+                .line_height(px(17.5))
+                .text_color(c(Token::Ink2))
+                .child(div().flex_1().min_w_0().child(text))
+                .child(
+                    div()
+                        .id("consent-banner-review")
+                        .flex_none()
+                        .h(px(if phone { 32. } else { 24. }))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(c(Token::Rule2))
+                        .bg(c(Token::Raised))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight(650.))
+                        .text_color(c(Token::Ink))
+                        .cursor_pointer()
+                        .child("Review")
+                        .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
+                )
+                .child(
+                    div()
+                        .id("consent-banner-hide")
+                        .flex_none()
+                        .size(px(if phone { 44. } else { 24. }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .text_color(c(Token::Ink3))
+                        .child("\u{d7}")
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            if cx.try_global::<ConsentUi>().is_some() {
+                                cx.global_mut::<ConsentUi>().banner_hidden = true;
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+}
