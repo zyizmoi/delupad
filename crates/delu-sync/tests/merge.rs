@@ -275,6 +275,20 @@ fn bom_frontmatter_and_divergent_keys_merge_stays_byte_exact() {
 }
 
 #[test]
+fn a_bom_note_without_frontmatter_does_not_gain_a_second_bom_on_merge() {
+    for eol in ["\n", "\r\n"] {
+        let base = format!("\u{feff}One. Two.{eol}");
+        let ours = base.replace("One.", "OneX.");
+        let theirs = base.replace("Two.", "TwoX.");
+        let want = format!("\u{feff}OneX. TwoX.{eol}");
+        let got = clean(&base, &ours, &theirs);
+        assert_eq!(got, want, "eol {eol:?}");
+        assert_eq!(got.matches('\u{feff}').count(), 1);
+        assert!(got.starts_with('\u{feff}'));
+    }
+}
+
+#[test]
 fn frontmatter_added_on_one_side() {
     let ours = format!("---\ntags: [x]\n---\n\n{BASE}");
     let theirs = BASE.replace("Monday", "Friday");
