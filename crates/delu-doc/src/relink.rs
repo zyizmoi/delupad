@@ -12,9 +12,13 @@
 
 use crate::markdown::{retarget_embeds, retarget_wiki, wiki_embeds};
 use crate::model::Document;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::Range;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use super::{Store, layout, parent_rel};
+use crate::vfs::PathExt as _;
 
 /// The folder part of a relative path ("" at the top).
 fn parent(rel: &str) -> &str {
@@ -83,19 +87,19 @@ impl Moves {
 
 /// The library's files by lower-case file name: what a `[[name]]` can mean.
 #[derive(Debug, Default)]
-pub(crate) struct Names<'a> {
-    by_name: HashMap<String, Vec<&'a str>>,
+pub(crate) struct Names {
+    by_name: HashMap<String, Vec<String>>,
 }
 
-impl<'a> Names<'a> {
+impl Names {
     /// The files given by their path from the library.
-    pub(crate) fn new(rels: impl IntoIterator<Item = &'a str>) -> Self {
-        let mut by_name: HashMap<String, Vec<&'a str>> = HashMap::new();
+    pub(crate) fn new<'a>(rels: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
         for rel in rels {
             by_name
                 .entry(file_name(rel).to_lowercase())
                 .or_default()
-                .push(rel);
+                .push(rel.to_string());
         }
         Self { by_name }
     }
@@ -105,10 +109,10 @@ impl<'a> Names<'a> {
     fn named<'x>(&'x self, lower: &str, moves: Option<&'x Moves>) -> Vec<&'x str> {
         let now = self.by_name.get(lower).map_or(&[][..], Vec::as_slice);
         match moves {
-            None => now.to_vec(),
+            None => now.iter().map(String::as_str).collect(),
             Some(m) => now
                 .iter()
-                .copied()
+                .map(String::as_str)
                 .filter(|r| !m.to.contains_key(*r))
                 .chain(m.added.get(lower).into_iter().flatten().map(String::as_str))
                 .collect(),
@@ -190,7 +194,7 @@ impl<'a> Names<'a> {
 /// from the vault, or from the note (`./`, `../`), with or without `.md`. A name that would read as
 /// another note of that name afterwards is written as its path.
 pub(crate) fn retarget(
-    names: &Names<'_>,
+    names: &Names,
     moves: &Moves,
     t: &str,
     file: &str,
@@ -211,12 +215,15 @@ pub(crate) fn retarget(
     if reads(t) {
         return None;
     }
+    // `.md` stays when it was written, in the letter case it was written in (`.MD`).
     let keep_ext = t.to_lowercase().ends_with(".md");
+    let ext = t.get(t.len().saturating_sub(3)..).unwrap_or("");
     let bare = |p: &str| {
+        let stem = p.strip_suffix(".md").unwrap_or(p);
         if keep_ext {
-            p.to_string()
+            format!("{stem}{ext}")
         } else {
-            p.strip_suffix(".md").unwrap_or(p).to_string()
+            stem.to_string()
         }
     };
     let relative = t.starts_with("./") || t.starts_with("../");
@@ -553,11 +560,485 @@ pub(crate) fn blank_mentions(doc: &mut Document) {
     });
 }
 
+/// The byte ranges of the page names in the `[[…]]` links and `![[…]]` embeds of `text` (a name's
+/// surrounding spaces, its `#heading`, its `|alias` and an escaped `\|` are not part of it).
+/// Only what is a link: not what front matter, code (indented, fenced, inline), math or an HTML comment
+/// holds, which `delu_md::links` (the CommonMark reading of the file) leaves out.
+pub(crate) fn wiki_targets(text: &str) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = delu_md::links(text)
+        .into_iter()
+        .filter(|l| l.kind == delu_md::LinkKind::Wiki)
+        .filter_map(|l| {
+            let raw = text.get(l.range.clone())?;
+            let open = if raw.starts_with("![[") {
+                3
+            } else if raw.starts_with("[[") {
+                2
+            } else {
+                return None;
+            };
+            if !raw.ends_with("]]") {
+                return None;
+            }
+            let inner = raw.get(open..raw.len().checked_sub(2)?)?;
+            let mut cut = inner.find(['#', '|']).unwrap_or(inner.len());
+            if inner[cut..].starts_with('|') && inner[..cut].ends_with('\\') {
+                cut -= 1;
+            }
+            let name = &inner[..cut];
+            let start = name.len() - name.trim_start().len();
+            let end = name.trim_end().len();
+            (start < end).then(|| {
+                let at = l.range.start + open;
+                at + start..at + end
+            })
+        })
+        .collect();
+    out.sort_by_key(|r| r.start);
+    // (a link inside the text of another cannot be written over twice)
+    out.dedup_by(|b, a| b.start < a.end);
+    out
+}
+
+/// `text` with the name of each wiki link replaced by what `to` gives for it (the name as written, once
+/// for each different one), nothing else touched: not a byte of the rest, nor a line. None when no link
+/// changed. And what each changed name became.
+pub(crate) fn retarget_text(
+    text: &str,
+    to: &mut dyn FnMut(&str) -> Option<String>,
+) -> Option<(String, HashMap<String, String>)> {
+    let mut chosen: HashMap<&str, Option<String>> = HashMap::new();
+    let mut edits: Vec<(Range<usize>, String)> = vec![];
+    for r in wiki_targets(text) {
+        let name = &text[r.clone()];
+        let new = chosen.entry(name).or_insert_with(|| to(name));
+        if let Some(new) = new {
+            edits.push((r, new.clone()));
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut at = 0;
+    for (r, new) in &edits {
+        out.push_str(&text[at..r.start]);
+        out.push_str(new);
+        at = r.end;
+    }
+    out.push_str(&text[at..]);
+    let names = chosen
+        .into_iter()
+        .filter_map(|(old, new)| Some((old.to_string(), new?)))
+        .collect();
+    Some((out, names))
+}
+
+/// Links followed in files, for the editors that hold them as they were. One for the library and every copy
+/// of it (a move may be made by a copy off the window's thread, whose own memory the window never takes over
+/// when it wrote something meanwhile): a file's entry is what its editor has yet to follow, taken by
+/// `Store::follow_relinks`, and dropped when the editor is closed or the library finds no editor for it.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Pending(Arc<Mutex<HashMap<String, Relinks>>>);
+
+/// The files kept: a move that rewrites more than this many has the rest followed by comparing their text.
+const MAX_PENDING: usize = 4096;
+
+impl Pending {
+    fn map(&self) -> MutexGuard<'_, HashMap<String, Relinks>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `relinks` after what `id` has already, once.
+    pub(crate) fn add(&self, id: &str, relinks: Relinks) {
+        let mut map = self.map();
+        if let Some(have) = map.get_mut(id) {
+            have.then(relinks);
+        } else if map.len() < MAX_PENDING {
+            map.insert(id.to_string(), relinks);
+        }
+    }
+
+    /// `id`'s entry as `relinks` (the entry plus what a save found, as they came to).
+    pub(crate) fn set(&self, id: &str, relinks: Relinks) {
+        let mut map = self.map();
+        if map.contains_key(id) || map.len() < MAX_PENDING {
+            map.insert(id.to_string(), relinks);
+        }
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Option<Relinks> {
+        self.map().get(id).cloned()
+    }
+
+    pub(crate) fn take(&self, id: &str) -> Option<Relinks> {
+        self.map().remove(id)
+    }
+
+    /// Only the files `keep` says an editor holds stay.
+    pub(crate) fn keep_only(&self, keep: impl Fn(&str) -> bool) {
+        let mut map = self.map();
+        if !map.is_empty() {
+            map.retain(|id, _| keep(id));
+        }
+    }
+}
+
+/// One move's links follow at a time, for the library and every copy of it: a rename begun while an
+/// earlier one is still writing its links would otherwise look up names that are not yet written.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Sequence(Arc<Mutex<()>>);
+
+impl Sequence {
+    /// Waits for the move whose links are being followed, if any. Taken before the library's lock.
+    pub(crate) fn turn(&self) -> MutexGuard<'_, ()> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A file whose links a move leaves to follow.
+#[derive(Debug)]
+pub(crate) struct Cand {
+    id: String,
+    /// It moves itself: its links from the file are written from somewhere else afterwards.
+    here: bool,
+    /// Where it was, and its folder.
+    was: String,
+    was_dir: String,
+    /// What the link index says it has to rewrite: links to files and pictures, mentions, `[[…]]`.
+    files: bool,
+    mentions: bool,
+    wikis: bool,
+    /// The vault its `[[…]]` are looked up in.
+    vault: String,
+}
+
+impl Cand {
+    pub(crate) fn new(
+        id: &str,
+        here: bool,
+        (was, was_dir): (&str, &str),
+        (files, mentions, wikis): (bool, bool, bool),
+        vault: String,
+    ) -> Self {
+        Self {
+            id: id.to_string(),
+            here,
+            was: was.to_string(),
+            was_dir: was_dir.to_string(),
+            files,
+            mentions,
+            wikis,
+            vault,
+        }
+    }
+
+    pub(crate) fn wikis(&self) -> bool {
+        self.wikis
+    }
+}
+
+/// What a move leaves to do once its files are in their new places: the links of the files that mention
+/// them follow (`Store::relink_files`), a file at a time.
+#[derive(Debug, Default)]
+pub(crate) struct Rewrite {
+    pub(crate) cands: Vec<Cand>,
+    /// The library as it was, for `[[…]]` (built when some file has one to look into).
+    pub(crate) names: Option<Names>,
+    pub(crate) moves: Moves,
+    /// The lower-case stems of the files that move.
+    pub(crate) stems: HashSet<String>,
+    /// Where each moved file (by its path before) and what is in a moved folder goes.
+    pub(crate) old_rel: HashMap<String, String>,
+    pub(crate) dirs: Vec<(String, String)>,
+    /// Where each moved entry was, by id.
+    pub(crate) was_at: HashMap<String, String>,
+    /// (id, path before, path after) of what moved.
+    pub(crate) gesture: Vec<(String, String, String)>,
+    /// What an earlier rewrite changed in each file, when this move undoes it.
+    pub(crate) ledgered: HashMap<String, LineEdits>,
+    /// The files that move themselves and the pages that are not Markdown, read as they were before the
+    /// move (a link or picture is a path from where its file was, a mention is the page it was): they
+    /// follow at once, under the lock of whoever moved the files.
+    pub(crate) pre: Vec<(Cand, String, Document)>,
+    /// What the rewrites have done so far.
+    pub(crate) prog: Progress,
+}
+
+impl Rewrite {
+    /// The files it has yet to rewrite.
+    pub(crate) fn cands_ids(&self) -> impl Iterator<Item = &str> {
+        self.cands.iter().map(|c| c.id.as_str())
+    }
+
+    /// Where the path `p` goes, if it moves: itself, or inside a folder that does.
+    pub(crate) fn moved(&self, p: &str) -> Option<String> {
+        self.old_rel.get(p).cloned().or_else(|| {
+            self.dirs
+                .iter()
+                .find_map(|(d, to)| p.strip_prefix(d.as_str()).map(|r| format!("{to}/{r}")))
+        })
+    }
+
+    /// Whether a `[[…]]` naming `t` may mean a file that moves, or goes from one that does: cheap, by the
+    /// last part of the name (the full look is `retarget`'s).
+    pub(crate) fn hit(&self, t: &str, here: bool) -> bool {
+        let t = t.trim();
+        let name = file_name(t).to_lowercase();
+        let name = name.strip_suffix(".md").unwrap_or(&name);
+        !t.is_empty()
+            && (self.stems.contains(name)
+                // a title the file name could not hold is found by the name it was given
+                || name.contains([':', '?', '*', '"', '<', '>', '|'])
+                    && self
+                        .stems
+                        .contains(super::file_name_for(name).to_lowercase().as_str())
+                || here && (t.starts_with("./") || t.starts_with("../")))
+    }
+}
+
+/// What rewriting one file comes to.
+struct Planned {
+    out: String,
+    /// What the file's editor follows.
+    relinks: Relinks,
+    /// Links (not only pictures or mentions) were rewritten.
+    links: bool,
+}
+
+/// What a rewrite of the files has done so far.
+#[derive(Debug, Default)]
+pub(crate) struct Progress {
+    synced: Vec<std::path::PathBuf>,
+    kept: bool,
+    rewrote: Vec<(String, LineEdits)>,
+}
+
+impl Store {
+    /// The file `c` as it reads once the move is done, from its `text`: None when nothing in it changes.
+    /// `[[…]]` links are edited in the text itself, name by name (`retarget_text`); links to files, pictures
+    /// and mentions are read as the file's document and written again (what a move has always done to them).
+    fn relinked_text(
+        &self,
+        job: &Rewrite,
+        c: &Cand,
+        text: &str,
+        pre: Option<Document>,
+    ) -> Option<Planned> {
+        let k = c.id.as_str();
+        let m = self.index.get(k)?;
+        let markdown = self.is_markdown(k);
+        let dir = parent_rel(&m.rel);
+        let mut out = text.to_string();
+        let mut relinks = Relinks::default();
+        let mut links = false;
+        if c.files || (c.mentions && text.contains("type=\"doc\"")) {
+            let mut doc = match pre {
+                Some(doc) => doc,
+                None => self.parse_doc(k, text).ok()?,
+            };
+            let was_links = markdown.then(|| doc.links());
+            let relinked =
+                doc.map_links(&mut |h| layout::rebase_link(&c.was_dir, dir, h, &|p| job.moved(p)));
+            if relinked && let Some(was) = was_links {
+                for (x, y) in was.iter().zip(doc.links()) {
+                    if *x != y && !x.starts_with("delu-wiki:") {
+                        relinks.files.entry(x.clone()).or_insert(y);
+                    }
+                }
+            }
+            links |= relinked;
+            // Pictures and attachments were read as paths on disk: what moved is elsewhere
+            // now. A Markdown file writes them relative to itself, a DocxXML page to the library.
+            let (from, to, mut resourced) = (self.abs(&c.was_dir), self.abs(dir), false);
+            doc.map_sources(|src| {
+                let at = Path::new(src);
+                if !at.fs_is_absolute() {
+                    return None;
+                }
+                let new = crate::paths::portable_in(at, &self.top_dir)
+                    .and_then(|rel| job.moved(&rel))
+                    .map(|rel| self.abs(&rel));
+                resourced |= if markdown {
+                    crate::paths::portable(at, &from)
+                        != crate::paths::portable(new.as_deref().unwrap_or(at), &to)
+                } else {
+                    new.is_some()
+                };
+                new.map(|p| p.to_string_lossy().into_owned())
+            });
+            let mentioned = !markdown
+                && doc.doc_links().iter().any(|l| {
+                    self.index.get(&l.target).is_some_and(|t| {
+                        layout::relative(&c.was_dir, job.was_at.get(&l.target).unwrap_or(&t.rel))
+                            != layout::relative(dir, &t.rel)
+                    })
+                });
+            if relinked || resourced || mentioned {
+                out = self.serialize_doc(k, &doc, markdown.then_some(text));
+            }
+        }
+        // `[[…]]` links are edited in the text itself, name by name: not a byte of the rest changes.
+        if c.wikis
+            && markdown
+            && let Some(names) = &job.names
+            && let Some((edited, renamed)) = retarget_text(&out, &mut |t| {
+                job.hit(t, c.here)
+                    .then(|| retarget(names, &job.moves, t, &c.was, &c.vault))
+                    .flatten()
+            })
+        {
+            out = edited;
+            relinks.wikis = renamed;
+            links = true;
+        }
+        // The rewrite this move undoes, when the links that follow it now are on the very lines it
+        // changed: those lines as they were, which no rewrite of the links gives back for sure.
+        if let Some(e) = job.ledgered.get(k)
+            && e.covers(text, &out)
+            && let Some(back) = e.undo(text)
+        {
+            out = back;
+        }
+        (out != text).then_some(Planned {
+            out,
+            relinks,
+            links,
+        })
+    }
+
+    /// The links of the files `job` names follow what moved, a file at a time. `locked`: the caller holds
+    /// the library's write lock for it all (a batch, or a write that goes on). Otherwise each file is
+    /// written under a lock of its own, taken after the file's turn in its save queue, so a save of another
+    /// note (⌘S, a switch, quitting) waits for one file's write and never for all of them.
+    ///
+    /// The old text of a file is kept as a version before its write, outside the lock: it is what makes a
+    /// rename undoable after a restart, or past what the app remembers of it (`Ledger`), so it is not skipped,
+    /// and it need not be under the lock. The library's history is put back under its budget once at the end.
+    pub(crate) fn relink_files(&mut self, mut job: Rewrite, locked: bool) {
+        let cands = std::mem::take(&mut job.cands);
+        for c in &cands {
+            self.relink_one(&mut job, c, locked, None);
+        }
+        let prog = std::mem::take(&mut job.prog);
+        #[cfg(unix)]
+        for dir in &prog.synced {
+            if let Err(e) = crate::vfs::File::open(dir).and_then(|f| f.sync_all()) {
+                self.warnings.push(format!("未能同步文件夹：{e}"));
+            }
+        }
+        if prog.kept {
+            crate::versions::fit_budget(&self.history_base());
+        }
+        self.ledger.record(job.gesture, prog.rewrote);
+    }
+
+    /// The links of the files that moved and of the pages that are not Markdown, read before the move
+    /// (`Rewrite::pre`): at once, under the lock the caller holds.
+    pub(crate) fn relink_pre(&mut self, job: &mut Rewrite) {
+        for (c, text, doc) in std::mem::take(&mut job.pre) {
+            self.relink_one(job, &c, true, Some((text, doc)));
+        }
+    }
+
+    fn relink_one(
+        &mut self,
+        job: &mut Rewrite,
+        c: &Cand,
+        locked: bool,
+        pre: Option<(String, Document)>,
+    ) {
+        let k = c.id.as_str();
+        if !self.index.contains_key(k) {
+            return;
+        }
+        // Through the file's save queue: a save of an editor's older text that has not written yet is
+        // overtaken by this one, and never writes the old links back (`save_order`). The turn comes before
+        // the library's lock, as a save takes them.
+        let gate = self.gates.of(k);
+        let ticket = gate.issue();
+        let _turn = (!locked).then(|| gate.turn());
+        let (mut text, doc) = match pre {
+            Some((text, doc)) => (text, Some(doc)),
+            None => match crate::vfs::read_to_string(self.path(k)) {
+                Ok(text) => (text, None),
+                Err(_) => return,
+            },
+        };
+        let Some(mut plan) = self.relinked_text(job, c, &text, doc) else {
+            return;
+        };
+        self.keep_version(k, &text, true, false);
+        job.prog.kept = true;
+        let _lock = if locked {
+            None
+        } else {
+            match self.begin_write() {
+                Ok(lock) => Some(lock),
+                Err(e) => {
+                    self.warnings
+                        .push(format!("未能更新文档中的链接（{}）：{e}", c.was));
+                    return;
+                }
+            }
+        };
+        if !locked {
+            // A save made while this waited for the lock: the file is read again.
+            match crate::vfs::read_to_string(self.path(k)) {
+                Ok(now) if now == text => {}
+                Ok(now) => {
+                    let Some(again) = self.relinked_text(job, c, &now, None) else {
+                        return;
+                    };
+                    self.keep_version(k, &now, true, false);
+                    (text, plan) = (now, again);
+                }
+                Err(_) => return,
+            }
+        }
+        let path = self.path(k);
+        let written = super::write_atomic_then(&path, plan.out.as_bytes(), false);
+        match written {
+            Ok(()) => {
+                gate.wrote(ticket);
+                job.ledgered.remove(k);
+                if self.is_markdown(k)
+                    && let Some(e) = LineEdits::between(&text, &plan.out)
+                {
+                    job.prog.rewrote.push((k.to_string(), e));
+                }
+                if let Some(dir) = path.parent()
+                    && !job.prog.synced.iter().any(|d| d == dir)
+                {
+                    job.prog.synced.push(dir.to_path_buf());
+                }
+                // An open editor still holds the links as they were: it follows them before its next save
+                // (`follow_relinks`).
+                let holds = {
+                    let mut loaded = self.loaded.borrow_mut();
+                    if !plan.links && loaded.get(k).is_some_and(|l| *l == text) {
+                        loaded.insert(k.to_string(), plan.out.clone());
+                    }
+                    loaded.is_empty() || loaded.contains_key(k)
+                };
+                if holds && !plan.relinks.is_empty() && self.is_markdown(k) {
+                    self.relinked.add(k, plan.relinks);
+                }
+                // Its links as read are stale now; `list` reads it again.
+                self.parsed.remove(k);
+            }
+            Err(e) => self
+                .warnings
+                .push(format!("未能更新文档中的链接（{}）：{e}", c.was)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn names(rels: &[&'static str]) -> Names<'static> {
+    fn names(rels: &[&'static str]) -> Names {
         Names::new(rels.iter().copied())
     }
 
@@ -779,5 +1260,43 @@ mod tests {
         let back = [("n1".to_string(), "b.md".to_string(), "a.md".to_string())];
         assert_eq!(ledger.undone_by(&back).map(|f| f.len()), Some(1));
         assert!(ledger.undone_by(&back).is_none());
+    }
+
+    #[test]
+    fn only_the_names_of_links_outside_code_are_found() {
+        let text = "---\nrelated: \"[[Front]]\"\n---\n[[A]] ![[ B ]] [[C#h|x]] [[D\\|alias]] [[ ]]\n\nText.\n\n    [[Code]]\n\n<!-- [[Comment]] -->\n\n`[[Inline]]` $[[Math]]$\n\n~~~\n[[Fence]]\n~~~\n\n```\n[[Fence]]\n```\n";
+        let got: Vec<&str> = wiki_targets(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(got, ["A", "B", "C", "D"]);
+    }
+
+    #[test]
+    fn a_name_is_replaced_and_not_a_byte_else() {
+        let text = "a [[ note ]]\r\nb [[Note.MD#h|shown]] ![[Note]]\r\n| [[Note\\|x]] |\r\n";
+        let (out, names) = retarget_text(text, &mut |t| {
+            t.eq_ignore_ascii_case("note")
+                .then(|| "Renamed".to_string())
+        })
+        .expect("a change");
+        assert_eq!(
+            out,
+            "a [[ Renamed ]]\r\nb [[Note.MD#h|shown]] ![[Renamed]]\r\n| [[Renamed\\|x]] |\r\n"
+        );
+        assert_eq!(names.get("note").map(String::as_str), Some("Renamed"));
+        assert_eq!(names.get("Note").map(String::as_str), Some("Renamed"));
+        assert!(retarget_text(text, &mut |_| None).is_none());
+    }
+
+    #[test]
+    fn the_letter_case_of_an_extension_stays() {
+        let n = names(&["Essays/Note.md", "Journal/Today.md"]);
+        let m = moves(&[("Essays/Note.md", "Essays/Renamed.md")]);
+        assert_eq!(
+            retarget(&n, &m, "Note.MD", "Journal/Today.md", ""),
+            Some("Renamed.MD".into())
+        );
+        assert_eq!(
+            retarget(&n, &m, " note ", "Journal/Today.md", ""),
+            Some("Renamed".into())
+        );
     }
 }

@@ -156,6 +156,10 @@ impl Store {
     /// only titles and tree fields are changed, never restored from old snapshots.
     /// Everything is checked before the first file moves.
     pub fn apply_file_history(&mut self, changes: &[FileDelta], redo: bool) -> Result<()> {
+        self.deferred(|s| s.apply_file_history_locked(changes, redo))
+    }
+
+    fn apply_file_history_locked(&mut self, changes: &[FileDelta], redo: bool) -> Result<()> {
         let _lock = self.begin_write()?;
         let mut projected = self.index.clone();
         let pairs: Vec<_> = changes
