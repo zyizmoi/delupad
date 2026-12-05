@@ -47,7 +47,7 @@ pub(super) fn grid_scene(n: usize) -> Scene {
             ));
         }
     }
-    Scene::build(&g, &pos, &[], |_| None)
+    Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new())
 }
 
 pub(super) fn params(cam: Camera) -> Params<'static> {
