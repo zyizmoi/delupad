@@ -31,7 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BUDGETS = os.path.join(ROOT, "cicd", "budgets.json")
 BENCH = re.compile(
-    r'bench "(?P<label>[^"]+)" x(?P<n>\d+):(?: frame mean [\d.]+ drops \d+ over 8\.3 \d+:)? step \[p50 (?P<sp50>[\d.]+) p95 (?P<sp95>[\d.]+) max (?P<smax>[\d.]+)\]'
+    r'bench "(?P<label>[^"]+)" x(?P<n>\d+):(?: frame mean [\d.]+ drops \d+ over 8\.3 \d+:)? step \[p50 (?P<sp50>[\d.]+) p95 (?P<sp95>[\d.]+)(?: p99 [\d.]+)? max (?P<smax>[\d.]+)\]'
     r' frame \[p50 (?P<fp50>[\d.]+) p95 (?P<fp95>[\d.]+)(?: p99 (?P<fp99>[\d.]+))? max (?P<fmax>[\d.]+)\]')
 # The root's own render time and the per-view counts, which only a devtools build (render-counts) prints.
 ROOT_TIME = re.compile(r'root render \[p50 (?P<rp50>[\d.]+) p95 (?P<rp95>[\d.]+) max (?P<rmax>[\d.]+)\]')
