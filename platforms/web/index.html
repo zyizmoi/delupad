@@ -15,6 +15,48 @@
 <meta name="theme-color" content="#15120f" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <script>
+  // No service worker is part of a Delu Pad build: the page, its JS glue and the content-hashed
+  // wasm always come from the network (platforms/web/README.md, "No service worker"). A stale
+  // worker left on an origin can serve an old index.html next to a newer wasm, which fails with a
+  // WebAssembly LinkError (QA 57). One found here is unregistered and its Cache Storage dropped,
+  // then the page reloads once into the network build. IndexedDB and localStorage hold the user's
+  // library and settings and are never touched. The old worker can put its navigation back into a
+  // cache while that reload passes through it, so the reloaded page drops caches once more; two
+  // session flags stop any loop.
+  (function () {
+    if (!("serviceWorker" in navigator)) return;
+    var done = "delu.no-worker.reload";
+    var again = "delu.no-worker.caches";
+    function dropCaches() {
+      return window.caches
+        ? caches.keys().then(function (keys) {
+            return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+          })
+        : Promise.resolve();
+    }
+    try {
+      if (sessionStorage.getItem(done)) {
+        if (sessionStorage.getItem(again)) {
+          sessionStorage.removeItem(again);
+          dropCaches();
+        }
+        return;
+      }
+    } catch (e) {}
+    navigator.serviceWorker.getRegistrations().then(function (regs) {
+      if (!regs.length) return;
+      var controlled = !!navigator.serviceWorker.controller;
+      try {
+        sessionStorage.setItem(done, "1");
+        if (controlled) sessionStorage.setItem(again, "1");
+      } catch (e) {}
+      return Promise.all(regs.map(function (r) { return r.unregister(); }))
+        .then(dropCaches)
+        .then(function () { if (controlled) location.reload(); });
+    }).catch(function () {});
+  })();
+</script>
+<script>
   // Startup marks (docs/architecture/PERFORMANCE.md, apps/delu-pad/src/startup.rs): the page time
   // of each phase from navigation to the first frame, one performance.mark per phase for DevTools,
   // one console summary line, and __delu.startup() for a probe. A few dozen calls a page load.
