@@ -876,6 +876,37 @@ fn the_palette_takes_the_keys_from_the_first_frame(cx: &mut TestAppContext) {
     assert_eq!(before, after, "the note is untouched");
 }
 
+/// QA 52 F1: the palette is a modal layer, so Tab and ⇧Tab stay among its own controls (before,
+/// they walked into the top bar and the sidebar), and Esc closes it from wherever they are.
+#[gpui::test]
+fn the_palette_traps_tab_and_esc_closes_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("cmd-k");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| assert!(w.search_open, "the palette is open"));
+    for step in 0..6 {
+        cx.simulate_keystrokes("tab");
+        let inside = cx.update(|window, cx| {
+            ws.read_with(cx, |w, _| {
+                w.palette_scope.handle.contains_focused(window, cx)
+            })
+        });
+        assert!(inside, "Tab step {step} left the palette");
+    }
+    cx.simulate_keystrokes("shift-tab");
+    let back_inside = cx.update(|window, cx| {
+        ws.read_with(cx, |w, _| {
+            w.palette_scope.handle.contains_focused(window, cx)
+        })
+    });
+    assert!(back_inside, "⇧Tab stayed in the palette too");
+    // Esc, with the focus on a control the field's own Cancel never sees
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| assert!(!w.search_open, "Esc closes the palette"));
+}
+
 /// ⌘K opens the palette whatever has (or lacks) the focus: a stale focus (the toast's Undo button, gone
 /// once clicked) or none at all (a fresh load) leaves the window root as the dispatch path, and the
 /// workspace's own listeners are not on it.
@@ -2851,6 +2882,41 @@ fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-panel-sheet").is_some(),
         "the sheet at 1000"
     );
+}
+
+/// QA 52 F4: Esc closes the phone's Connections sheet, the top layer, before it clears the note's
+/// block selection underneath.
+#[gpui::test]
+fn escape_closes_the_phone_connections_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.gx.panel = true;
+        w.reader.selected = Some("qa-52-block".into());
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_some(),
+        "the sheet at 390"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_none(),
+        "Esc closed the sheet"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader.selected.is_some(),
+            "the selection underneath is the next layer, not this one"
+        )
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.selected.is_none(), "then the selection clears")
+    });
 }
 
 /// B2-42: the Connections pill is 26 high and shows its open state as an inset outline.

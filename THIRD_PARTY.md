@@ -11,6 +11,11 @@ Bundled in `assets/fonts/delu/`, with each licence text beside them. The files a
 - [Inter](https://github.com/rsms/inter) by the Inter Project Authors: `DeluSymbols.ttf` is a 3 KB subset (⌘ ⌥ ⌃ ⇧ ↩ ⎋ ⌫ ⌦ ⇥ and the arrows) of Inter Regular, for the key hints; the web build has no system fonts to supply them.
 - [Geist Mono](https://github.com/vercel/geist-font) by the Geist Project Authors (Vercel).
 
+The web build's `assets/fonts/script/` holds two more fallback faces, embedded for wasm only and registered when a note first shows the script: `DeluArabic.ttf` (127 KB) and `DeluHebrew.ttf` (15 KB), 400 weight static instances subset to the Arabic and Hebrew blocks (keeping GSUB/GPOS shaping, with the ZWNJ, ZWJ and directional marks) and renamed, per the OFL's modification terms.
+
+- [Noto Sans Arabic](https://github.com/notofonts/arabic) by the Noto Project Authors, from google/fonts `ofl/notosansarabic`.
+- [Noto Sans Hebrew](https://github.com/notofonts/hebrew) by the Noto Project Authors, from google/fonts `ofl/notosanshebrew`.
+
 ## Rust dependencies
 
 This table lists 722 packages from `cargo metadata` and their declared licenses, including MPL-2.0. Consult each component's license text for its terms.

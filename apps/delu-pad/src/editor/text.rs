@@ -1063,10 +1063,11 @@ fn font_for(spec: &TextSpec, m: &Marks) -> Font {
         fallbacks: if spec.font == Some(theme::DOC_UI_FONT) {
             None
         } else {
-            Some(FontFallbacks::from_fonts(vec![
-                "PingFang SC".into(),
-                "Apple Color Emoji".into(),
-            ]))
+            // On the web the Arabic and Hebrew faces are registered on first sight (script_fonts);
+            // native falls back through its own text stack, so the list stays empty there.
+            let mut names: Vec<String> = vec!["PingFang SC".into(), "Apple Color Emoji".into()];
+            names.extend(crate::script_fonts::loaded_families().map(str::to_owned));
+            Some(FontFallbacks::from_fonts(names))
         },
         weight: if m.bold { bold_weight() } else { spec.weight },
         style: if m.italic || spec.italic {
@@ -1388,9 +1389,14 @@ impl Element for RichTextElement {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state: Rc<RefCell<Option<Prepared>>> = Rc::new(RefCell::new(None));
+        // The web build's Arabic and Hebrew faces are registered on the first block that shows
+        // one (script_fonts); this redraw lets blocks shaped earlier pick them up.
+        if crate::script_fonts::ensure(&self.text.text, cx) {
+            window.request_animation_frame();
+        }
         let font_size = px(self.spec.size);
         let line_height = px(self.spec.line_height);
         // Lines' ascent and descent, which place the baseline in the line box: board text takes the
@@ -3139,6 +3145,40 @@ mod tests {
                         "{ch:?} drawn from the wrong face (pass {pass})"
                     );
                 }
+            }
+        }
+    }
+
+    /// Native Arabic and Hebrew go through the system's own fallback faces (SFArabic, SFHebrew):
+    /// every glyph must come from a face that has its character, never a LastResort box. The web
+    /// build has no system faces and registers `script_fonts` instead.
+    #[test]
+    fn arabic_and_hebrew_fall_back_to_system_fonts() {
+        use gpui::{FontRun, PlatformTextSystem, px};
+        let text = "مرحبا שלום";
+        let fonts = gpui_apple::AppleTextSystem::new();
+        // The app's own fallback list (`font_for`), not a bare system font.
+        let mut ui = gpui::font(".SystemUIFont");
+        ui.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
+            "PingFang SC".into(),
+            "Apple Color Emoji".into(),
+        ]));
+        let font_id = fonts.font_id(&ui).unwrap();
+        let layout = fonts.layout_line(
+            text,
+            px(16.),
+            &[FontRun {
+                font_id,
+                len: text.len(),
+            }],
+        );
+        for run in &layout.runs {
+            for g in &run.glyphs {
+                let ch = text[g.index..].chars().next().unwrap_or_default();
+                assert!(
+                    fonts.glyph_for_char(run.font_id, ch).is_some(),
+                    "{ch:?} has no glyph in the face CoreText fell back to"
+                );
             }
         }
     }
