@@ -38,6 +38,11 @@ scripts/dagu.sh start cicd/perf.yaml           # perf; also nightly at 03:00 und
 
 The DAG name is the file name (`ci`, `release-web`). `dagu start` runs in the foreground and leaves nothing running afterwards.
 
+A CLI run is one task in the build queue ([build queue](../docs/development/build-queue.md)):
+`scripts/ci-local.sh` and `scripts/dagu.sh start <dag>` queue the whole run, which keeps Dagu's own
+`max_active_steps` x `CARGO_BUILD_JOBS` budget inside one queue slot while another Rust build waits.
+A run started from the web UI below is not queued.
+
 A DAG file cannot set `DAGU_HOME`, because Dagu reads it from its own environment. Without it, Dagu uses your global folders (`~/Library/Application Support/dagu` and `~/.config/dagu/base.yaml`), so use the wrapper (`scripts/dagu.sh`), which sets it to the main checkout's `cicd/.dagu` also when you run from a git worktree. A bare `dagu start` from a worktree with `DAGU_HOME=$PWD/cicd/.dagu` would write to that worktree's own copy and the dashboard would not show the run.
 
 Optional web UI, on a free port of your choice:

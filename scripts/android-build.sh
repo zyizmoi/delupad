@@ -19,6 +19,10 @@
 # the aarch64-linux-android target; ABI=x86_64 also needs `rustup target add x86_64-linux-android`.
 set -e
 here=${0:A:h}; root=${here:h}
+# The whole APK (cargo-ndk and Gradle) is one queued task (docs/development/build-queue.md).
+if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
+  exec "$root/scripts/queue.sh" "$here/android-build.sh" "$@"
+fi
 export PATH="$HOME/.cargo/bin:$PATH"
 . "${0:A:h}/cargo-cache.sh"
 export ANDROID_HOME=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}
