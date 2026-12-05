@@ -3138,6 +3138,25 @@ mod tests {
         );
     }
 
+    /// ⌘⇧P is the Perf HUD's key, so Ctrl+Shift+P off the Mac must reach the window: Vim leaves
+    /// an unknown Ctrl key alone in Normal, Visual and Insert modes (⌘ is not Vim's at all).
+    #[test]
+    fn ctrl_shift_p_is_left_to_the_window() {
+        let mut core = doc_with(&["one"]);
+        let mut vim = VimState::default();
+        let key = VimKey {
+            key: "p".into(),
+            ch: Some('p'),
+            ctrl: true,
+            shift: true,
+            alt: false,
+        };
+        for mode in [VimMode::Normal, VimMode::VisualChar, VimMode::Insert] {
+            vim.mode = mode;
+            assert!(!vim.handle_key(&mut core, key.clone()).consumed, "{mode:?}");
+        }
+    }
+
     #[test]
     fn dd_yy_p_and_undo_redo() {
         let mut core = doc_with(&["first", "second"]);

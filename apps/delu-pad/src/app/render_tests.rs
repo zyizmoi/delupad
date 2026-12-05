@@ -81,6 +81,8 @@ fn settings_pages_draw(cx: &mut TestAppContext) {
         Page::Reader,
         Page::Graph,
         Page::Shortcuts,
+        #[cfg(feature = "perf-hud")]
+        Page::Developer,
         Page::Library,
         Page::About,
     ];
@@ -6583,5 +6585,36 @@ fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppCont
             "{w}: the glyph opens its card, at {b:?}"
         );
         ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
+    }
+}
+
+/// The Perf HUD's frame ring, end to end on the vendored GPUI: a drawn workspace reports all three
+/// draw phases, and they are within the frame's total. Taffy 0.16 does its layout in prepaint, so
+/// the request-layout phase is the views' own work and prepaint carries the layout engine.
+#[cfg(feature = "perf-hud")]
+mod perf_hud_frame {
+    use super::{draw, open};
+    use gpui::TestAppContext;
+    use gpui::render_counts::{FRAME_SAMPLES, FrameSample};
+
+    #[gpui::test]
+    fn a_drawn_frame_reports_its_phases(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx);
+        gpui::render_counts::set_frame_recording(true);
+        draw(cx, &ws, (1100., 800.));
+        draw(cx, &ws, (1100., 800.));
+        let mut samples = [FrameSample::default(); FRAME_SAMPLES];
+        let n = gpui::render_counts::copy_frames(&mut samples);
+        let last = samples[..n].last().expect("a drawn frame");
+        assert!(last.draw_ns > 0, "{last:?}");
+        assert!(last.request_layout_ns > 0, "{last:?}");
+        assert!(last.prepaint_ns > 0, "{last:?}");
+        assert!(last.paint_ns > 0, "{last:?}");
+        let phases = last
+            .request_layout_ns
+            .saturating_add(last.prepaint_ns)
+            .saturating_add(last.paint_ns);
+        assert!(phases <= last.draw_ns, "{last:?}");
+        gpui::render_counts::set_frame_recording(false);
     }
 }

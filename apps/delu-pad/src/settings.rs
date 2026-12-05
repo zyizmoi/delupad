@@ -201,6 +201,11 @@ pub struct Preferences {
     /// 快速笔记 › 关闭时删除空白笔记: a quick note closed as it was made goes to the 回收站.
     #[serde(default)]
     pub quick_note_drop_empty: bool,
+    /// Developer mode (perf-hud builds only): the Perf HUD and the Developer page's later tools.
+    /// Off by default; the field is absent from every other build.
+    #[cfg(feature = "perf-hud")]
+    #[serde(default)]
+    pub developer_mode: bool,
     /// 打字机模式 (typewriter.rs): the caret's line stays in the middle of the page.
     pub typewriter: bool,
     /// 段落聚焦 (typewriter.rs): the paragraph being written stays clear, the others fade.
@@ -276,6 +281,8 @@ impl Default for Preferences {
             quick_note_path: String::new(),
             quick_note_name: String::new(),
             quick_note_drop_empty: false,
+            #[cfg(feature = "perf-hud")]
+            developer_mode: false,
             typewriter: false,
             paragraph_focus: false,
             vim: false,
@@ -753,6 +760,9 @@ pub enum Page {
     Graph,
     Voice,
     Shortcuts,
+    /// Development builds only (feature `perf-hud`): the Perf HUD and later dev tools.
+    #[cfg(feature = "perf-hud")]
+    Developer,
     Library,
     About,
 }
@@ -769,6 +779,8 @@ impl Page {
             Page::Voice => "Voice",
             Page::Library => "Vault and files",
             Page::Shortcuts => "Shortcuts",
+            #[cfg(feature = "perf-hud")]
+            Page::Developer => "Developer",
             Page::About => "About",
         }
     }
@@ -785,6 +797,8 @@ impl Page {
             Page::Voice => "Speak a note instead of typing it.",
             Page::Library => "Where your notes live, and how long the Trash keeps them.",
             Page::Shortcuts => "One key for each command. Click a key to change it.",
+            #[cfg(feature = "perf-hud")]
+            Page::Developer => "Frame times, input latency and caches. Development builds only.",
             Page::About => "Version, licences and the small print.",
         }
     }
@@ -792,7 +806,7 @@ impl Page {
 
 /// The sidebar list, one evenly spaced run (seven rows need no unlabelled
 /// groups); `None` is 回收站 (its own view, shown with this sidebar).
-pub(crate) const NAV: [Option<Page>; 9] = [
+pub(crate) const NAV: &[Option<Page>] = &[
     Some(Page::General),
     Some(Page::Editor),
     Some(Page::Appearance),
@@ -801,6 +815,8 @@ pub(crate) const NAV: [Option<Page>; 9] = [
     Some(Page::Voice),
     Some(Page::Library),
     Some(Page::Shortcuts),
+    #[cfg(feature = "perf-hud")]
+    Some(Page::Developer),
     Some(Page::About),
 ];
 
@@ -2739,6 +2755,8 @@ impl Workspace {
                 Page::Editor => self.editor_page(cx),
                 Page::Appearance => self.appearance_page(cx),
                 Page::Shortcuts => self.shortcut_settings(cx),
+                #[cfg(feature = "perf-hud")]
+                Page::Developer => self.developer_page(cx),
                 Page::Library => self.library_page(cx),
                 Page::About => self.about_page(cx),
                 Page::Graph => self.graph_page(cx),
@@ -2820,6 +2838,30 @@ impl Workspace {
             .font_family(theme::ui_family())
             .child(self.settings_bar(cx))
             .child(div().flex_1().min_h_0().child(content))
+            .into_any_element()
+    }
+
+    /// Developer (feature `perf-hud`): the Perf HUD's switch and the key that toggles it. The
+    /// section is the home for later dev-only tools.
+    #[cfg(feature = "perf-hud")]
+    fn developer_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = prefs();
+        let key = crate::shortcuts::hint("workspace::TogglePerfHud", "⌘⇧P");
+        div().w_full().flex().flex_col().gap(px(SECTION_GAP))
+            .child(group("group-developer", Some(tr("开发", "Developer")), vec![
+                row(tr("开发者模式", "Developer mode"),
+                    desc(tr("显示性能浮层，以及这一页以后加入的开发工具。开发版才有这一项。",
+                        "Shows the performance overlay and the development tools this page gains later. Development builds only.")),
+                    switch("pref-developer-mode", p.developer_mode).on_click(cx.listener(|w, _, _, cx| {
+                        w.set_pref(|p| p.developer_mode = !p.developer_mode, cx);
+                        crate::perf_hud::developer_mode_changed(
+                            crate::settings::prefs().developer_mode, cx);
+                    }))).into_any_element(),
+                row(tr("性能浮层", "Performance overlay"),
+                    Some(tr("帧时间、输入延迟、CPU、内存、唤醒次数和缓存命中率，在窗口右上角。开发者模式打开时，按 {key} 开关它。",
+                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, in a top corner. Use {key} to toggle it while developer mode is on.").replace("{key}", key).into()),
+                    keycap("perf-hud-key", key, false)).into_any_element(),
+            ]))
             .into_any_element()
     }
 
@@ -3329,7 +3371,7 @@ impl Workspace {
             .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Delu Pad"))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), crate::buildinfo::display())))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Delu Pad is a writing app where Delu reads your drafts and asks questions, but never writes a word. Your notes stay plain Markdown files in a folder you own."))))
-            // The welcome notes of this version beside the ones there are (a first launch's, maybe older).
+            // The welcome notes of this version beside the ones there are (an older library's, maybe).
             .child(group("group-guide", None, vec![row(tr("开始指南", "Welcome notes"), desc(tr("把这个版本的开始指南放进一个新文件夹，已有的指南和文档不变。", "Puts this version’s welcome notes in a new folder; your existing notes stay as they are.")),
                 button("import-guide", tr("导入最新的开始指南", "Import the welcome notes")).on_click(cx.listener(|w, _, window, cx| w.import_welcome(window, cx)))).into_any_element()]))
             .child(group("group-repo", None, vec![row(tr("项目主页", "Project page"), Some(REPO.trim_start_matches("https://").into()),

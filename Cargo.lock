@@ -1773,6 +1773,7 @@ dependencies = [
  "jpeg-decoder",
  "js-sys",
  "katex-rs",
+ "libc",
  "libgit2-sys",
  "log",
  "markup5ever_rcdom",

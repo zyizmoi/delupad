@@ -615,7 +615,7 @@ F35 also finds that the title path does not refuse `CON`, `NUL`, `PRN`, `AUX`, `
 
 ### 8.1 The guide page
 
-New file: `apps/delu-pad/welcome/Learn/Network and privacy.md`. It is an ordinary welcome note, embedded by `crates/delu-doc/build.rs`, seeded on first launch and importable from Settings › About. It links only to existing notes: `[[Welcome to Delu Pad]]`, `[[Delu in the margin]]`, `[[Your files]]`. The audit names `apps/delu-pad/shared-mock/guides/`; that directory is not on this tree. The welcome notes under `apps/delu-pad/welcome/` are what the build embeds.
+New file: `apps/delu-pad/welcome/Learn/Network and privacy.md`. It is an ordinary welcome note, embedded by `crates/delu-doc/build.rs` and importable from Settings › About (the first launch opens the Demo library now, not the welcome notes). It links only to existing notes: `[[Welcome to Delu Pad]]`, `[[Delu in the margin]]`, `[[Your files]]`. The audit names `apps/delu-pad/shared-mock/guides/`; that directory is not on this tree. The welcome notes under `apps/delu-pad/welcome/` are what the build embeds.
 
 The page sits in the library beside the other guides, and the same note is what Settings opens:
 
