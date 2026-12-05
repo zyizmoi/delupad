@@ -31,14 +31,18 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Resolve the page port first: the proxy allows only that page origin to call it.
+port=$(scripts/port-check.sh "$port" web-ai) || exit 1
+
 if is_proxy; then
   echo "dev proxy already on 127.0.0.1:$pp, reusing it"
+  echo "  (it may have been started with another allowlist; restart it to narrow it to localhost:$port)"
 elif [ -n "$(listener)" ]; then
   echo "port $pp is in use by something that is not delu-dev-proxy (PROXY_PORT=... picks another)" >&2
   scripts/port-check.sh "$pp" dev-proxy || true
   exit 1
 else
-  scripts/dev-proxy --port "$pp" > "$log" 2>&1 &
+  scripts/dev-proxy --port "$pp" --allow-port "$port" > "$log" 2>&1 &
   started=$!
   for _ in $(seq 1 240); do
     is_proxy && break
@@ -46,11 +50,9 @@ else
     sleep 0.5
   done
   is_proxy || { echo "dev proxy did not come up, see $log" >&2; exit 1; }
-  echo "dev proxy started on 127.0.0.1:$pp (log: $log)"
+  echo "dev proxy started on 127.0.0.1:$pp for the page on localhost:$port (log: $log)"
 fi
 
-# Resolve the page port here so the printed URL is right under AUTO_PORT=1 (web-dev.sh would re-check it).
-port=$(scripts/port-check.sh "$port" web-ai) || exit 1
 if [ -z "${WATCH:-}" ]; then
   if command -v watchexec > /dev/null 2>&1; then WATCH=1; else WATCH=0; fi
 fi

@@ -272,6 +272,9 @@ impl Proxy {
         if rest_path.is_empty() || !safe_path(rest_path) {
             return reject(400, "bad path", origin);
         }
+        if !endpoint_allowed(&req.method, rest_path) {
+            return reject(404, ENDPOINTS_ONLY, origin);
+        }
         let query = req.target.find('?').map_or("", |i| &req.target[i..]);
         Decision::Forward {
             route,
@@ -453,6 +456,28 @@ fn auth_headers(
     })
 }
 
+/// The endpoints the app calls, by method and by the path under the route. The proxy adds a real
+/// key, so everything else a provider exposes at that host stays out of a page's reach: a new
+/// endpoint the app needs is one line and one test, and a 404 says so.
+const ENDPOINTS: &[(&str, &str)] = &[
+    ("POST", "v1/messages"),
+    ("POST", "v1/chat/completions"),
+    ("POST", "v1/responses"),
+    ("GET", "v1/models"),
+    ("POST", "v1beta/openai/chat/completions"),
+    ("GET", "v1beta/openai/models"),
+    ("POST", "openai/v1/chat/completions"),
+    ("POST", "systemone/v1/systemone"),
+];
+
+/// The message a request outside the table gets.
+const ENDPOINTS_ONLY: &str = "the dev proxy forwards only the app's endpoints";
+
+/// Whether `method path` is exactly one of the app's endpoints (no trailing slash, no suffix).
+fn endpoint_allowed(method: &str, path: &str) -> bool {
+    ENDPOINTS.contains(&(method, path))
+}
+
 /// A path that stays under the route's base: no `..` or encoded dots and slashes, no backslashes,
 /// no control characters.
 fn safe_path(p: &str) -> bool {
@@ -545,6 +570,25 @@ mod tests {
         }
         for bad in ["../x", "v1/../x", "v1/%2e%2E/x", "v1%2fx", "a\\b", "a\nb"] {
             assert!(!safe_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_the_apps_endpoints_are_forwarded() {
+        for (method, path) in ENDPOINTS {
+            assert!(endpoint_allowed(method, path), "{method} {path}");
+        }
+        for (method, path) in [
+            ("POST", "v1/messages/"),
+            ("POST", "v1/complete"),
+            ("POST", "v1/messages/count_tokens"),
+            ("POST", "v1beta/models/gemini:generateContent"),
+            ("GET", "v1/messages"),
+            ("POST", "v1/models"),
+            ("GET", "v1/chat/completions"),
+            ("GET", "systemone/v1/systemone"),
+        ] {
+            assert!(!endpoint_allowed(method, path), "{method} {path}");
         }
     }
 

@@ -157,14 +157,16 @@ impl Theme {
     pub fn selection() -> Hsla {
         crate::theme::Theme::selection()
     }
+    /// Selected blocks: the design's neutral `--sel` (audit #22), the same as the
+    /// Delu base's.
+    pub fn block_selected() -> Hsla {
+        crate::delu_theme::color(crate::delu_theme::Token::Sel)
+    }
+
     /// `--ccmtoken-doc-block-bg-hover`: a block whose handle menu is open
     /// (`.block.hovered`, radius 8), a selected table's cells.
     pub fn block_hover() -> Hsla {
         ta(20, 86, 240, 0.10)
-    }
-    /// `--ccmtoken-doc-block-bg-selected`: selected blocks' `.selected-mask` (radius 6).
-    pub fn block_selected() -> Hsla {
-        ta(20, 86, 240, 0.18)
     }
     /// Handle while hovered / its menu is open (fill-hover over white, opaque).
     pub fn handle_active() -> Hsla {
