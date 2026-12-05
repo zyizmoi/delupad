@@ -15,6 +15,7 @@ const DEV_FEATURES: &[&str] = &[
     "debug-api",
     "hotpatch",
     "devtools",
+    "perf-hud",
 ];
 
 fn tree(extra: &[&str]) -> Result<String> {
