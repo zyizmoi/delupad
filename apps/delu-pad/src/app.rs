@@ -4358,8 +4358,9 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
-                    // the Connections sheet, where the panel is the phone's sheet (QA 52 F4)
-                    if w.close_connections_sheet(window, cx) {
+                    // the Connections panel, the sheet on a phone and the margin's place at 1440
+                    // (QA 52 F4, QA 54 F)
+                    if w.close_connections(cx) {
                         cx.stop_propagation();
                         return;
                     }
@@ -4498,8 +4499,9 @@ impl Workspace {
                         cx.notify();
                         return;
                     }
-                    // the Connections sheet, where the panel is the phone's sheet (QA 52 F4)
-                    if w.close_connections_sheet(window, cx) {
+                    // the Connections panel, the sheet on a phone and the margin's place at 1440
+                    // (QA 52 F4, QA 54 F)
+                    if w.close_connections(cx) {
                         cx.stop_propagation();
                         return;
                     }

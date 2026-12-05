@@ -895,6 +895,11 @@ fn accept_pin_and_reply_record_feedback_and_state() {
         let by = |id: &delu_core::AnnotationId| stored.iter().find(|a| &a.id == id).unwrap();
         assert_eq!(by(&ids[0]).state, State::Accepted);
         assert_eq!(by(&ids[1]).state, State::Pinned);
+        // QA 55: the footer pin is a toggle; a second press unpins
+        r.unpin(&ws, &path, &ids[1]).await.unwrap();
+        let stored = ws.annotations(&path).await.unwrap();
+        let by = |id: &delu_core::AnnotationId| stored.iter().find(|a| &a.id == id).unwrap();
+        assert_eq!(by(&ids[1]).state, State::Open, "unpinned");
         let replies = &by(&ids[2]).replies;
         assert_eq!(replies.len(), 2);
         assert_eq!(replies[0].author, Author::User);
@@ -980,6 +985,7 @@ fn user_actions_reject_unknown_and_user_annotations() {
         for err in [
             r.accept(&ws, &path, &mine, 1).await.unwrap_err(),
             r.pin(&ws, &path, &mine, 1).await.unwrap_err(),
+            r.unpin(&ws, &path, &mine).await.unwrap_err(),
             r.reply(&ws, &path, &mine, "x", 1)
                 .await
                 .map(|_| ())

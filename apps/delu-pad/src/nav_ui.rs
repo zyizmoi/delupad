@@ -195,6 +195,7 @@ impl Workspace {
         let size = if touch { 44. } else { 28. };
         div()
             .id(id)
+            .when(cfg!(test), |d| d.debug_selector(move || id.into()))
             // first, so the press handlers below run before it stops the title bar's drag
             .no_drag()
             .relative()

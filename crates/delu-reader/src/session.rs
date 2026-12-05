@@ -1148,6 +1148,23 @@ impl<L: LlmClient> ReaderSession<L> {
             .await
     }
 
+    /// Unpins the annotation: the card's pin is a toggle, so a second press takes the pin off
+    /// and the note is visible and unresolved again (QA 55). No feedback: an unpin teaches the
+    /// model nothing.
+    ///
+    /// # Errors
+    /// [`ReaderError::NoSuchAnnotation`], [`ReaderError::NotAiAnnotation`] or a workspace error.
+    pub async fn unpin<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        id: &AnnotationId,
+    ) -> Result<(), ReaderError> {
+        let _ = self.find_ai(ws, path, id).await?;
+        ws.set_state(path, id, State::Open).await?;
+        Ok(())
+    }
+
     /// "Argue back": stores the author's reply on the annotation, records it, and asks the
     /// model for one short answer. The answer is read as JSON `{"reply": ...}` (or plain
     /// text); an empty answer or one that offers wording is replaced by a fixed neutral line.

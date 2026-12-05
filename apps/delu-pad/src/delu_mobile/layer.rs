@@ -588,7 +588,7 @@ impl Workspace {
                 .find(|(_, r)| r.contains(&p))
                 .map(|(id, _)| id.clone());
             if let Some(id) = id {
-                self.open_touch_row_menu(&id, p, gpui::Anchor::TopLeft, window, cx);
+                self.open_touch_row_menu_at(&id, p, gpui::Anchor::TopLeft, false, window, cx);
                 return true;
             }
         }
