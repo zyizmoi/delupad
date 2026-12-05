@@ -45,7 +45,7 @@ dev-seed = []
 # The web page's `window.__delu` debug API (src/delu_reader/debug.rs): it reads note text and edits
 # annotations for any script on the page, so only the quick web builds (FAST=1, QA and agents) turn it
 # on. The release web build has none of its code or text (cargo xtask guard no-dev-keys --debug-api).
-debug-api = []
+debug-api = ["gpui/debug-selectors"]
 # Scripted UI driver and perf harness probes (src/devtools.rs). `gpui/render-counts` adds the per-view
 # render and cache-reuse counters that `bench` and `idle` report (vendor patch 0099).
 devtools = ["gpui/render-counts"]
