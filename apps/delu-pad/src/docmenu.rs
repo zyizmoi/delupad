@@ -55,7 +55,7 @@ enum Item {
     Rule,
 }
 
-fn items(child: bool) -> Vec<Item> {
+fn items_with(child: bool, windows: bool) -> Vec<Item> {
     use Item::*;
     let print: &[Item] = if crate::printing::SUPPORTED {
         &[Print, Rule]
@@ -69,12 +69,14 @@ fn items(child: bool) -> Vec<Item> {
         &[]
     };
     // 在新窗口中打开 where the sidebar row's menu has it: after 新建子文档, before 创建副本
-    let list: [&[Item]; 7] = [
+    let window: &[Item] = if windows { &[Window] } else { &[] };
+    let list: [&[Item]; 8] = [
         &[Width, Read, Typewriter, Focus, Refs],
         top,
         &[Rule, Find, Rule, Move, Pin, Rule],
         child,
-        &[Window, Copy, Download, CopyMd, Rule],
+        window,
+        &[Copy, Download, CopyMd, Rule],
         print,
         &[
             Connections,
@@ -518,7 +520,7 @@ impl Workspace {
             (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
         // 新建子文档 (#357): under a document of the library.
         let child = self.takes_children(&id);
-        let list = items(child);
+        let list = items_with(child, crate::quick_note::NEW_WINDOWS);
         let child_id = id.clone();
         let window_id = id.clone();
         // → opens a row's submenu from the keyboard, as the pointer resting on it does
@@ -570,6 +572,7 @@ impl Workspace {
                     false,
                     false,
                 )
+                .shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
                 .switch(reading)
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(move |w, _, window, cx| w.set_mode(!reading, window, cx)))
@@ -577,20 +580,21 @@ impl Workspace {
                 Item::Typewriter => menu_item(
                     "dm-typewriter",
                     crate::typewriter::ICON,
-                    crate::settings::tr("打字机模式", "Typewriter Mode"),
+                    crate::settings::tr("打字机模式", "Typewriter mode"),
                     false,
                     false,
                 )
+                .shortcut(crate::shortcuts::hint(
+                    "workspace::ToggleTypewriter",
+                    "⌘ + Shift + T",
+                ))
                 .switch(typewriter)
                 .tip_right(
                     crate::settings::tr(
                         "正在写的一行停在窗口中间",
                         "Keeps the line you write in the middle",
                     ),
-                    Some(crate::shortcuts::hint(
-                        "workspace::ToggleTypewriter",
-                        "⌘ + Shift + T",
-                    )),
+                    None,
                 )
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(move |w, _, _, cx| w.set_typewriter(!typewriter, false, cx)))
@@ -609,7 +613,7 @@ impl Workspace {
                 Item::OnTop => menu_item(
                     "dm-on-top",
                     crate::on_top::ICON,
-                    crate::settings::tr("窗口保持在最前", "Keep Window on Top"),
+                    crate::settings::tr("窗口保持在最前", "Keep window on top"),
                     false,
                     false,
                 )
@@ -627,17 +631,18 @@ impl Workspace {
                 Item::Focus => menu_item(
                     "dm-focus",
                     crate::focus::ICON,
-                    crate::settings::tr("专注模式", "Focus Mode"),
+                    crate::settings::tr("专注模式", "Focus mode"),
                     false,
                     false,
                 )
+                .shortcut(crate::focus::hint())
                 .switch(focus)
                 .tip_right(
                     crate::settings::tr(
                         "只留正文，鼠标移到顶部可退出",
                         "Just the page; point at the top to exit",
                     ),
-                    Some(crate::focus::hint()),
+                    None,
                 )
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, _, cx| w.focus_switch(cx)))
@@ -649,6 +654,7 @@ impl Workspace {
                     false,
                     false,
                 )
+                .shortcut(crate::shortcuts::hint("workspace::FindInDoc", "⌘ + F"))
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, window, cx| w.find_in_doc(false, window, cx)))
                 .into_any_element(),
@@ -749,6 +755,10 @@ impl Workspace {
                     false,
                     false,
                 )
+                .shortcut(crate::shortcuts::hint(
+                    "editor::CopyMarkdown",
+                    "⌘ + Shift + C",
+                ))
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, _, cx| {
                     w.close_doc_menu(cx);
@@ -824,6 +834,10 @@ impl Workspace {
                     false,
                     false,
                 )
+                .shortcut(crate::shortcuts::hint(
+                    "workspace::ToggleShortcuts",
+                    "⌘ + /",
+                ))
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, _, cx| {
                     w.close_doc_menu(cx);
@@ -1086,5 +1100,37 @@ pub(crate) fn loss_label(l: crate::markdown::Loss) -> &'static str {
             "文件开头的 YAML 信息（front matter）",
             "the YAML front matter at the top of the file",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The web is one tab: its menus offer no window the browser cannot make.
+    #[test]
+    fn window_rows_follow_the_platform() {
+        assert!(items_with(true, true).contains(&Item::Window));
+        assert!(!items_with(true, false).contains(&Item::Window));
+        assert!(items_with(false, false).contains(&Item::CopyMd));
+    }
+
+    /// The menu's own English labels are sentence case (DESIGN.md §2).
+    #[test]
+    fn menu_labels_are_sentence_case() {
+        for label in [
+            crate::settings::tr("打字机模式", "Typewriter mode"),
+            crate::settings::tr("窗口保持在最前", "Keep window on top"),
+            crate::settings::tr("专注模式", "Focus mode"),
+            crate::settings::tr("新建子文档", "New child page"),
+        ] {
+            let words: Vec<&str> = label.split_whitespace().collect();
+            for w in words.iter().skip(1) {
+                assert!(
+                    !w.chars().next().is_some_and(char::is_uppercase),
+                    "{label}: {w} is capitalised"
+                );
+            }
+        }
     }
 }
