@@ -1434,7 +1434,15 @@ impl Workspace {
         {
             return l.entries.clone();
         }
-        let entries = Rc::new(level_of(&self.entries, parent, order));
+        // The sidebar and the Move dialog hide folders named by a "- Name" line in the library's
+        // folder order (delu_shell::hidden_by_order); the page must not offer one they cannot reach.
+        let hidden = self.shell.order();
+        let entries: Rc<Vec<Entry>> = Rc::new(
+            level_of(&self.entries, parent, order)
+                .into_iter()
+                .filter(|e| hidden.is_none_or(|o| !crate::delu_shell::hidden_by_order(o, e)))
+                .collect(),
+        );
         *level = Some(Level {
             key,
             parent: parent.map(str::to_string),

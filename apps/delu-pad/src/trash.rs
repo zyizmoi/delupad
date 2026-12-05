@@ -184,16 +184,20 @@ pub(crate) fn empty_state(illus: &'static str, text: &'static str) -> Div {
         ))
 }
 
+/// The place a trashed page is said to go back to: its parent when that page is live, else the
+/// library itself (QA 45 item 5: not the generic "My documents").
+fn trash_location_name(parent: Option<&crate::store::Entry>, library: &str) -> String {
+    parent.map_or_else(|| library.to_owned(), |e| display_title(&e.title))
+}
+
 impl Workspace {
     /// Where a trashed page goes back to: its parent if that page is live.
     fn trash_location(&self, t: &TrashEntry) -> String {
-        t.parent
+        let parent = t
+            .parent
             .as_ref()
-            .and_then(|p| self.entries.iter().find(|e| &e.id == p))
-            .map_or_else(
-                || crate::settings::label("我的文档"),
-                |e| display_title(&e.title),
-            )
+            .and_then(|p| self.entries.iter().find(|e| &e.id == p));
+        trash_location_name(parent, &self.front_top_name())
     }
 
     pub(crate) fn render_trash(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1306,6 +1310,14 @@ mod tests {
                 None
             )),
             RowIcon::Glyph("doc-md")
+        );
+    }
+
+    #[test]
+    fn a_root_page_is_said_to_go_back_to_the_library() {
+        assert_eq!(
+            super::trash_location_name(None, "Field Notes"),
+            "Field Notes"
         );
     }
 }
