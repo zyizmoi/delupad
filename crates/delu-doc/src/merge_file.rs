@@ -88,20 +88,21 @@ pub fn merge_file(base: Option<&[u8]>, ours: &[u8], theirs: &[u8], kind: Kind) -
     }
 }
 
-/// Markdown keeps our front matter and, through `original`, every line of our
-/// file the merge left alone as it was written (a BOM is dropped).
+/// Markdown keeps our front matter, our BOM at byte 0, and, through `original`, every
+/// line of our file the merge left alone as it was written.
 fn write(doc: &Document, ours: &str, kind: Kind) -> String {
     if kind == Kind::Xml {
         return docxml::serialize(doc);
     }
-    let ours = ours.trim_start_matches('\u{feff}');
-    markdown::write_file_with(
+    let layout = delu_md::locate(ours);
+    markdown::write_file_with_layout(
         doc,
-        markdown::front_matter(ours).0,
+        markdown::split_front(&layout).0,
         &Options {
             original: Some(ours),
             ..Default::default()
         },
+        &layout,
     )
     .text
 }

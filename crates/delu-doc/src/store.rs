@@ -3598,9 +3598,8 @@ impl Store {
             }
             return (docxml::serialize(doc), vec![]);
         }
-        let front = disk
-            .map(|d| crate::markdown::front_matter(d.trim_start_matches('\u{feff}')).0)
-            .unwrap_or_default();
+        let layout = delu_md::locate(disk.unwrap_or(""));
+        let front = crate::markdown::front_matter_without_bom(&layout);
         // The title is the file's name, shortened and cleaned up to be one (120 bytes, no `:`):
         // what the name cannot hold stays in the front matter, so a reload loses none of it.
         let front = match self.index.get(id) {
@@ -3610,7 +3609,7 @@ impl Store {
                 &self.markdown_title(id),
                 m.local(),
                 self.titled.borrow().get(id).map(String::as_str),
-                crate::markdown::line_ending(disk.unwrap_or_default()),
+                &layout,
             ),
             _ => std::borrow::Cow::Borrowed(front),
         };
@@ -3647,7 +3646,7 @@ impl Store {
                     .find(|v| v.starts_with(&self.top_dir) && v.join(".obsidian").fs_is_dir())
             })
             .map(crate::markdown::Attach::of);
-        let out = crate::markdown::write_file_with(
+        let out = crate::markdown::write_file_with_layout(
             doc,
             front,
             &crate::markdown::Options {
@@ -3662,13 +3661,9 @@ impl Store {
                 attach: attach.as_ref(),
                 ..Default::default()
             },
+            &layout,
         );
-        let bom = if disk.is_some_and(|d| d.starts_with('\u{feff}')) {
-            "\u{feff}"
-        } else {
-            ""
-        };
-        (format!("{bom}{}", out.text), out.files)
+        (format!("{}{}", layout.bom(), out.text), out.files)
     }
 
     /// Take the library's write lock and adopt what other copies wrote since
@@ -5965,10 +5960,11 @@ impl Store {
         // Its pictures relative to its folder, as a save writes them: the library can move.
         let file = self.path(&id);
         // The name is the title cut to a file name; the front matter holds what it could not.
+        let layout = delu_md::locate(front);
         let front = if self.flat {
             std::borrow::Cow::Borrowed(front)
         } else {
-            crate::markdown::front_with_title(front, &doc.title.text, "", false, None, "\n")
+            crate::markdown::front_with_title(front, &doc.title.text, "", false, None, &layout)
         };
         let text = format!(
             "{front}{}",
@@ -6024,9 +6020,9 @@ impl Store {
             return String::new();
         }
         let text = crate::vfs::read_to_string(self.path(id)).unwrap_or_default();
-        crate::markdown::front_matter(text.trim_start_matches('\u{feff}'))
-            .0
-            .to_string()
+        let text = text.trim_start_matches('\u{feff}');
+        let layout = delu_md::locate(text);
+        crate::markdown::split_front(&layout).0.to_string()
     }
 
     /// Where a 本机文件 is.
