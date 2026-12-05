@@ -250,6 +250,14 @@ impl Workspace {
                 super::unavailable_text(&Availability::Unavailable(
                     delu_ports::Unavailable::NoMicrophone,
                 ))
+            } else if msg.contains("InUse") {
+                super::unavailable_text(&Availability::Unavailable(delu_ports::Unavailable::InUse))
+            } else if msg.contains("NoEngine") {
+                // The browser refused its own recogniser (Chrome's language-not-supported, say):
+                // the sentence for this device, never the type's debug name (QA 54/55 D).
+                super::unavailable_text(&Availability::Unavailable(
+                    delu_ports::Unavailable::NoEngine,
+                ))
             } else {
                 msg
             };
@@ -1004,7 +1012,7 @@ impl Workspace {
 }
 
 /// The people-facing sentence for an engine that would not start.
-fn failure_text(e: &SpeechError) -> String {
+pub(super) fn failure_text(e: &SpeechError) -> String {
     match e {
         SpeechError::Unavailable(u) => super::unavailable_text(&Availability::Unavailable(*u)),
         other => other.to_string(),
