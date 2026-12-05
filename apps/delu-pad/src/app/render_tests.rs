@@ -7325,6 +7325,218 @@ fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppCont
     }
 }
 
+// ---- The writing surface's small effects (docs/plans/gpu-ui-ideas.html W2, W3, W5, A3)
+
+/// The four effects have a Playful path and an instant one; these tests take the
+/// Playful path. Another test running beside this one may leave the process-wide
+/// level elsewhere, so each sets it here.
+fn effect_test_playful() {
+    crate::design::motion::set_os_reduced(false);
+    crate::design::motion::set_level(crate::design::motion::Level::Playful);
+}
+
+/// W2 "A caret that lands": a jump over a line glides on the frozen clock, from
+/// where the caret was through a point between, and lands exactly with no
+/// overlay left. The pure start/middle/end and Gentle/Off cases are in
+/// `editor::effects`; here the real editor paints it.
+#[gpui::test]
+fn writing_surface_a_caret_jump_glides_and_lands(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    let (near, far) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let ids: Vec<_> = e.core.units().iter().map(|u| u.id).collect();
+        (ids[1], ids[5])
+    });
+    // The caret on the first paragraph, placed without a jump of its own.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                delu_doc::editor::core::Selection::caret(delu_doc::editor::core::Pos::new(near, 0));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| e.scroll_to_block(far, cx));
+    });
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("caret-glide")
+        .expect("the caret starts at the paragraph it left");
+    motion::freeze(Some(motion::CARET_GLIDE / 2));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx
+        .debug_bounds("caret-glide")
+        .expect("the caret is on its way");
+    assert!(
+        mid.origin.y > start.origin.y && mid.origin.y < start.origin.y + px(400.),
+        "the glide travels down the page: {start:?} -> {mid:?}"
+    );
+    motion::freeze(Some(motion::CARET_GLIDE + Duration::from_millis(20)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("caret-glide").is_none(),
+        "the glide is over and the exact caret is drawn"
+    );
+    motion::freeze(None);
+}
+
+/// W3 "Paragraph fog": turning it on draws the paper veil over the rest of the
+/// page; off (on the settled clock) removes it at once and leaves no overlay.
+#[gpui::test]
+fn writing_surface_paragraph_fog_draws_outside_the_caret_and_off_clears_it(
+    cx: &mut TestAppContext,
+) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("paragraph-fog").is_some(),
+        "the page outside the paragraph carries the paper fog"
+    );
+    // Let the 240 ms crossfade settle, then turn it off: the fog is gone at once.
+    motion::freeze(Some(Duration::from_millis(300)));
+    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("paragraph-fog").is_none(),
+        "Off is the instant state: no fog at all"
+    );
+    motion::freeze(None);
+}
+
+/// W5 "The typographer's blink": after a pause the mono hint appears beside the
+/// substituted em dash, and after its 700 ms it is gone.
+#[gpui::test]
+fn writing_surface_the_typographers_hint_waits_then_shows_and_goes(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use gpui::EntityInputHandler as _;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (1360., 900.));
+    // The caret goes to the end of the body paragraph: an opening quote in the
+    // title would have text after it, and the hint never appears mid-word.
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = e.core.text_of(block).map_or(0, |t| t.len());
+        (block, end)
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = delu_doc::editor::core::Selection::caret(
+                delu_doc::editor::core::Pos::new(block, end),
+            );
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(None, "He said --", window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    let text = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        e.core
+            .text_of(e.core.sel.head.block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default()
+    });
+    assert!(
+        text.ends_with('\u{2014}'),
+        "the dashes became an em dash: {text:?}"
+    );
+    assert!(
+        cx.debug_bounds("typography-hint").is_none(),
+        "no hint before the writer pauses"
+    );
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    motion::freeze(Some(motion::MICRO));
+    // One frame may still be the one the timer landed after; the next draws the hint.
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    let probe = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.read(cx).typography_probe()
+    });
+    assert!(
+        cx.debug_bounds("typography-hint").is_some(),
+        "the pause passed: the hint is beside the glyph; probe {probe:?}"
+    );
+    motion::freeze(Some(motion::HINT + Duration::from_millis(20)));
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("typography-hint").is_none(),
+        "the hint has had its 700 ms and is gone"
+    );
+    motion::freeze(None);
+}
+
+/// A3 "The save pulse": one pear line sweeps along the status hairline over its
+/// 160 ms and is gone; the status word alone carries the state after.
+#[gpui::test]
+fn writing_surface_the_save_pulse_breathes_once(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| {
+        w.unsaved = false;
+        w.status = super::SaveStatus::Saved;
+        w.save_pulse = Some(motion::now());
+        w.last_save_pulse = Some(motion::now());
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    if let Some(start) = cx.debug_bounds("save-pulse") {
+        assert!(
+            start.size.width <= px(1.),
+            "it starts as a point: {start:?}"
+        );
+    }
+    motion::freeze(Some(Duration::from_millis(80)));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx.debug_bounds("save-pulse").expect("the breath is out");
+    assert!(
+        mid.size.width > px(100.),
+        "the pear line swept along the hairline: {mid:?}"
+    );
+    motion::freeze(Some(Duration::from_millis(200)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("save-pulse").is_none(),
+        "the 160 ms are over; nothing redraws"
+    );
+    motion::freeze(None);
+}
+
 /// The Perf HUD's frame ring, end to end on the vendored GPUI: a drawn workspace reports all three
 /// draw phases, and they are within the frame's total. Taffy 0.16 does its layout in prepaint, so
 /// the request-layout phase is the views' own work and prepaint carries the layout engine.
