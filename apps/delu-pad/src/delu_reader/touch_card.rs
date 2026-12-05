@@ -330,6 +330,9 @@ impl MarginView {
         let id = c.id.clone();
         let pill = div()
             .id(SharedString::from(format!("reply-{}", c.id)))
+            // one card is open at a time: the tests find its reply pill here (the in-flow
+            // card's Argue back is this pill, not a button)
+            .debug_selector(|| "reply-pill".into())
             .ml(px(pad_l))
             .mt(px(14.))
             .min_h(px(if sheet { 42. } else { 46. }))
@@ -458,17 +461,14 @@ impl MarginView {
         let (a, d, r) = (
             btn("fair", "Fair point", true).on_click(act(Action::Accept, c.id.clone())),
             btn("dismiss", "Dismiss", false).on_click(act(Action::Dismiss, c.id.clone())),
-            btn("argue", "Argue back", false)
-                // one card is open at a time; the tests find its Argue back here
-                .debug_selector(|| "argue-back".into())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    // the card (or its sheet) keeps its selection; only the reply field opens
-                    cx.stop_propagation();
-                    let id = rpl.clone();
-                    let _ = this
-                        .ws
-                        .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
-                })),
+            btn("argue", "Argue back", false).on_click(cx.listener(move |this, _, window, cx| {
+                // the card (or its sheet) keeps its selection; only the reply field opens
+                cx.stop_propagation();
+                let id = rpl.clone();
+                let _ = this
+                    .ws
+                    .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
+            })),
         );
         if sheet {
             col = col.child(
