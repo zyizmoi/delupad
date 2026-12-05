@@ -714,6 +714,8 @@ impl MarginView {
                                 .child(inner),
                         )
                         .travel(crate::design::motion::Travel::OwnHeight)
+                        .spring(0.62)
+                        .over(crate::design::motion::SHEET)
                         .leave_if(leaving),
                     ),
             )

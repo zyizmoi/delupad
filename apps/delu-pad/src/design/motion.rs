@@ -36,10 +36,18 @@ pub const BEAT: Duration = Duration::from_millis(560);
 pub const PEEK: Duration = Duration::from_millis(1100);
 /// The most a graph layout may run (`--dur-settle`).
 pub const SETTLE: Duration = Duration::from_millis(1500);
+/// A sheet or the drawer arriving (motion-v2 §3.2: damping ratio 0.62, 8.4 % overshoot).
+pub const SHEET: Duration = Duration::from_millis(360);
+/// A margin card arriving or opening (damping ratio 0.70, 4.6 % overshoot).
+pub const CARD: Duration = Duration::from_millis(280);
+/// The graph camera easing to a note or a zoom (0.65, 6.8 %; `ease_move` at Gentle).
+pub const CAMERA: Duration = Duration::from_millis(420);
+/// The graph's node settle (0.60, 9.5 %), under the [`SETTLE`] cap.
+pub const NODE_SETTLE: Duration = Duration::from_millis(520);
 /// Rows of one list arrive this far apart (`--stagger`), for at most [`STAGGER_STEPS`] rows.
-pub const STAGGER: Duration = Duration::from_millis(30);
+pub const STAGGER: Duration = Duration::from_millis(45);
 /// Rows after this one arrive with it.
-pub const STAGGER_STEPS: usize = 4;
+pub const STAGGER_STEPS: usize = 6;
 
 /// A press (`--nudge`), px.
 pub const NUDGE: f32 = 1.;
@@ -60,7 +68,7 @@ pub fn ease_out(t: f32) -> f32 {
 pub fn ease_in(t: f32) -> f32 {
     bezier(0.7, 0., 0.84, 0., t)
 }
-#[cfg(test)]
+/// `--ease-move`: `cubic-bezier(0.65, 0, 0.35, 1)`, for a move in place (a camera, a thumb).
 pub fn ease_move(t: f32) -> f32 {
     bezier(0.65, 0., 0.35, 1., t)
 }
@@ -83,6 +91,18 @@ pub fn spring_pop(t: f32) -> f32 {
 /// `--spring-hop`: damping ratio 0.42, about 23 % overshoot. Delu and the pear button, over [`BEAT`].
 pub fn spring_hop(t: f32) -> f32 {
     spring(0.42, t)
+}
+/// The graph camera's spring (damping ratio 0.65, 6.8 % overshoot), over [`CAMERA`].
+pub fn spring_camera(t: f32) -> f32 {
+    spring(0.65, t)
+}
+/// The graph node settle's spring (damping ratio 0.60, 9.5 % overshoot), over [`NODE_SETTLE`].
+pub fn spring_settle(t: f32) -> f32 {
+    spring(0.6, t)
+}
+/// How long a graph settle runs: [`NODE_SETTLE`], never past the [`SETTLE`] cap.
+pub fn settle_len() -> Duration {
+    NODE_SETTLE.min(SETTLE)
 }
 
 /// A damped spring's step response over a fixed time, with damping ratio `zeta` (under 1): 0 at
@@ -691,7 +711,7 @@ impl Arrive {
     }
     /// Row `i` of a list: starts [`STAGGER`] after the row before, up to [`STAGGER_STEPS`].
     pub fn staggered(self, i: usize) -> Self {
-        // at most 4 steps, so the cast cannot truncate
+        // at most 6 steps, so the cast cannot truncate
         self.after(STAGGER * i.min(STAGGER_STEPS) as u32)
     }
     /// Starts at this opacity instead of 0: for a thing that was already partly on screen (a
@@ -704,6 +724,13 @@ impl Arrive {
     pub fn pop(mut self) -> Self {
         self.spec.curve = Curve::Spring(0.6);
         self.spec.dur = POP;
+        self
+    }
+    /// Travels on a spring with this damping ratio over the spec's duration (motion-v2 §3.2: 0.62 a
+    /// sheet or the drawer, 0.70 a card, 0.72 a menu or the palette). Gentle ignores it and eases
+    /// out; Off does not move.
+    pub fn spring(mut self, zeta: f32) -> Self {
+        self.spec.curve = Curve::Spring(zeta.clamp(0.05, 0.99));
         self
     }
 }
@@ -927,6 +954,21 @@ mod tests {
             let p = peak(|t| spring(zeta, t));
             assert!((low..high).contains(&p), "zeta {zeta}: {p}");
         }
+        // the graph's two, as the surfaces call them
+        assert!((1.05..1.08).contains(&peak(spring_camera)));
+        assert!((1.07..1.11).contains(&peak(spring_settle)));
+    }
+
+    #[test]
+    fn the_stagger_is_45_ms_by_six() {
+        assert_eq!(STAGGER, Duration::from_millis(45));
+        assert_eq!(STAGGER_STEPS, 6);
+        // row i waits i steps, and row 6 and every later one share the sixth
+        let delay = |i| arrive("row", gpui::div()).staggered(i).spec.delay;
+        assert_eq!(delay(0), Duration::ZERO);
+        assert_eq!(delay(2), STAGGER * 2);
+        assert_eq!(delay(6), STAGGER * 6);
+        assert_eq!(delay(9), STAGGER * 6);
     }
 
     #[test]
