@@ -732,17 +732,18 @@ pub(crate) fn settings_consent_held(
     p.is_remote()
         && !prefs.is_confirmed(p)
         && (has_key(secrets, p)
-            || dev::present(p)
+            || builtin::present(p)
             || (signed_in && p.caps().auth == Auth::SignIn)
             || p.is_dev_proxy())
 }
 
-/// Whether `p` has what it needs to send: a saved key, a dev-keychain key in a debug build, or a
-/// ChatGPT sign-in. Settings asks this on key saves and provider picks (the sheet's trigger).
+/// Whether `p` has what it needs to send: a saved key, a key the build provides (the dev keychain
+/// in a debug build, or a personal build's baked key), or a ChatGPT sign-in. Settings asks this on
+/// key saves and provider picks (the sheet's trigger).
 pub(crate) fn provider_ready(cx: &mut App, p: Provider) -> bool {
     let secrets = secrets(cx);
     has_key(&secrets, p)
-        || dev::present(p)
+        || builtin::present(p)
         || (p.caps().auth == Auth::SignIn && signin_account(&secrets).is_some())
         || p.is_dev_proxy()
 }
@@ -896,76 +897,135 @@ pub(crate) fn secrets(cx: &mut App) -> Secrets {
     cx.global::<SharedSecrets>().0.clone()
 }
 
-/// Keys from the developer's keychain (`scripts/keys.sh`), used when the app's own store has none.
-/// Native debug builds with the `dev-keys` feature only: in any other build this module is the
-/// two stubs below, with no keychain code and no text about it.
-#[cfg(all(feature = "dev-keys", debug_assertions, not(target_family = "wasm")))]
-pub(crate) mod dev {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    use std::time::{Duration, Instant};
-
-    use delu_native::DevKeys;
-
-    use super::{Auth, Provider};
+/// The key the build provides for the current provider: the developer keychain in a debug build
+/// with `dev-keys`, or the key a personal build (`personal`) baked in at compiler time. It is used
+/// only where the app's own store has none, and Settings never shows, edits or removes it.
+///
+/// The personal key is the constant `build.rs` wrote into `personal_key.rs` from
+/// `DELU_PERSONAL_KEY_FILE`; it matches delu-llm's credential id, so any API-key provider can be
+/// baked. The keychain reader below is compiled only with `dev-keys` and debug assertions, so a
+/// release build has none of its code or its text.
+#[cfg(any(all(feature = "dev-keys", debug_assertions), feature = "personal"))]
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod builtin {
+    use super::Provider;
+    #[cfg(feature = "personal")]
+    use crate::personal_key;
 
     /// What Settings shows in place of a key.
     pub(crate) fn label() -> &'static str {
-        "From dev keychain"
-    }
-
-    /// Tests never read the real `delu-pad-dev` service: they use a throwaway one.
-    #[cfg(test)]
-    pub(crate) fn test_service() -> &'static str {
-        super::test_secret_service()
-    }
-
-    fn keys() -> DevKeys {
-        #[cfg(test)]
-        {
-            DevKeys::with_service(test_service())
-        }
-        #[cfg(not(test))]
-        {
-            DevKeys::new()
+        if cfg!(feature = "personal") {
+            "Built into this personal build"
+        } else {
+            "From dev keychain"
         }
     }
 
-    /// The dev key's name: delu-llm's id for the provider. Only API-key providers have one.
-    fn name(p: Provider) -> Option<String> {
-        if p.caps().auth != Auth::ApiKey {
-            return None;
-        }
-        p.kind().map(|k| delu_llm::credential_id(&k))
+    /// Whether the baked key belongs to this provider.
+    #[cfg(feature = "personal")]
+    fn personal(p: Provider) -> bool {
+        p.kind()
+            .is_some_and(|k| delu_llm::credential_id(&k) == personal_key::PROVIDER_ID)
     }
 
-    /// Whether a dev key exists for `p`. The secret is not read. Settings asks on every redraw, so
-    /// the answer is kept for a few seconds.
+    /// Whether a built-in key exists for `p`. Reading a personal key costs nothing.
     pub(crate) fn present(p: Provider) -> bool {
-        static CACHE: OnceLock<Mutex<HashMap<String, (Instant, bool)>>> = OnceLock::new();
-        let Some(name) = name(p) else { return false };
-        let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() else {
-            return false;
-        };
-        if let Some((at, found)) = cache.get(&name)
-            && at.elapsed() < Duration::from_secs(3)
-        {
-            return *found;
+        #[cfg(feature = "personal")]
+        if personal(p) {
+            return true;
         }
-        let found = keys().exists(&name).unwrap_or(false);
-        cache.insert(name, (Instant::now(), found));
-        found
+        #[cfg(all(feature = "dev-keys", debug_assertions))]
+        return chain::present(p);
+        #[cfg(not(all(feature = "dev-keys", debug_assertions)))]
+        false
     }
 
-    /// The dev key for `p`, for building a client. Never shown in the UI.
+    /// The built-in key for `p`, for building a client. Never shown in the UI.
     pub(crate) fn key(p: Provider) -> Option<delu_ports::SecretValue> {
-        keys().get(&name(p)?).ok().flatten()
+        #[cfg(feature = "personal")]
+        if personal(p) {
+            return Some(delu_ports::SecretValue::new(personal_key::KEY));
+        }
+        #[cfg(all(feature = "dev-keys", debug_assertions))]
+        return chain::key(p);
+        #[cfg(not(all(feature = "dev-keys", debug_assertions)))]
+        None
+    }
+
+    /// Tests never open the real `delu-pad-dev` service: they use a throwaway one.
+    #[cfg(all(test, feature = "dev-keys", debug_assertions))]
+    pub(crate) fn test_service() -> &'static str {
+        chain::test_service()
+    }
+
+    /// The developer keychain reader (`scripts/keys.sh`), debug builds with `dev-keys` only.
+    #[cfg(all(feature = "dev-keys", debug_assertions))]
+    mod chain {
+        use std::collections::HashMap;
+        use std::sync::{LazyLock, Mutex};
+        use std::time::{Duration, Instant};
+
+        use delu_native::DevKeys;
+
+        use super::super::{Auth, Provider};
+
+        /// Tests never read the real `delu-pad-dev` service: they use a throwaway one.
+        #[cfg(test)]
+        pub(super) fn test_service() -> &'static str {
+            super::super::test_secret_service()
+        }
+
+        fn keys() -> DevKeys {
+            #[cfg(test)]
+            {
+                DevKeys::with_service(test_service())
+            }
+            #[cfg(not(test))]
+            {
+                DevKeys::new()
+            }
+        }
+
+        /// The dev key's name: delu-llm's id for the provider. Only API-key providers have one.
+        fn name(p: Provider) -> Option<String> {
+            if p.caps().auth != Auth::ApiKey {
+                return None;
+            }
+            p.kind().map(|k| delu_llm::credential_id(&k))
+        }
+
+        /// Whether a dev key exists for `p`. The secret is not read. Settings asks on every redraw,
+        /// so the answer is kept for a few seconds.
+        pub(super) fn present(p: Provider) -> bool {
+            static CACHE: LazyLock<Mutex<HashMap<String, (Instant, bool)>>> =
+                LazyLock::new(Default::default);
+            let Some(name) = name(p) else { return false };
+            let Ok(mut cache) = CACHE.lock() else {
+                return false;
+            };
+            if let Some((at, found)) = cache.get(&name)
+                && at.elapsed() < Duration::from_secs(3)
+            {
+                return *found;
+            }
+            let found = keys().exists(&name).unwrap_or(false);
+            cache.insert(name, (Instant::now(), found));
+            found
+        }
+
+        /// The dev key for `p`, for building a client. Never shown in the UI.
+        pub(super) fn key(p: Provider) -> Option<delu_ports::SecretValue> {
+            keys().get(&name(p)?).ok().flatten()
+        }
     }
 }
 
-/// No dev keys in this build.
-#[cfg(not(all(feature = "dev-keys", debug_assertions, not(target_family = "wasm"))))]
-pub(crate) mod dev {
+/// No built-in key in this build.
+#[cfg(not(all(
+    not(target_family = "wasm"),
+    any(all(feature = "dev-keys", debug_assertions), feature = "personal")
+)))]
+pub(crate) mod builtin {
     use super::Provider;
 
     pub(crate) fn label() -> &'static str {
@@ -979,9 +1039,10 @@ pub(crate) mod dev {
     }
 }
 
-/// The key to run `p` with: the app's own store first, then (debug builds) the dev keychain.
+/// The key to run `p` with: the app's own store first, then a key the build provides (the dev
+/// keychain in a debug build, or a personal build's baked key).
 fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
-    secret_of(secrets, p).or_else(|| dev::key(p))
+    secret_of(secrets, p).or_else(|| builtin::key(p))
 }
 
 /// The note on a "via dev proxy" entry (only that build lists one).
@@ -1938,7 +1999,7 @@ impl Workspace {
         );
         let model = self.model_field(&prefs, model_open, cx);
         let keyed = has_key(&secrets, p)
-            || dev::present(p)
+            || builtin::present(p)
             || p.is_dev_proxy()
             || (p.caps().auth == Auth::SignIn && signed_in);
         let when = self.when_it_reads(&prefs, held, keyed, cx);
@@ -2024,7 +2085,7 @@ impl Workspace {
     ) -> AnyElement {
         let p = prefs.provider;
         let keyed = has_key(secrets, p)
-            || dev::present(p)
+            || builtin::present(p)
             || p.is_dev_proxy()
             || (p == Provider::ChatGpt
                 && cx
@@ -2156,7 +2217,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = q == prefs.provider;
-        let keyed = has_key(secrets, q) || dev::present(q);
+        let keyed = has_key(secrets, q) || builtin::present(q);
         let first = q.models().first().copied().unwrap_or("");
         let sub: String = match q {
             Provider::Mock => "Canned notes, no network".into(),
@@ -2501,9 +2562,9 @@ impl Workspace {
                 )
                 .into_any_element();
         }
-        // A key from the dev keychain is not shown, not editable and cannot be revealed.
-        let from_dev = !p.is_local() && !has_key(secrets, p) && dev::present(p);
-        if removing && !from_dev {
+        // A built-in key (the dev keychain or a personal build) is not shown, not editable and cannot be revealed.
+        let from_builtin = !p.is_local() && !has_key(secrets, p) && builtin::present(p);
+        if removing && !from_builtin {
             return div()
                 .flex()
                 .flex_col()
@@ -2550,10 +2611,10 @@ impl Workspace {
             input_face("reader-key")
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(p.address())
-        } else if from_dev {
+        } else if from_builtin {
             input_face("reader-key")
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
-                .child(div().text_color(ink(Token::Ink3)).child(dev::label()))
+                .child(div().text_color(ink(Token::Ink3)).child(builtin::label()))
         } else if editing {
             // the ring shows where the caret is (the field draws only its text)
             let ring = field.read(cx).is_focused(window);
@@ -2621,7 +2682,7 @@ impl Workspace {
                     Test::Found
                 } else if p == Provider::LmStudio {
                     Test::Down
-                } else if has_key(&secrets, p) || dev::present(p) {
+                } else if has_key(&secrets, p) || builtin::present(p) {
                     Test::Mock
                 } else {
                     Test::NoKey
@@ -2631,7 +2692,7 @@ impl Workspace {
                 cx.notify();
             })),
         );
-        if keyed && !p.is_local() && !from_dev {
+        if keyed && !p.is_local() && !from_builtin {
             row = row.child(button("reader-remove", "Remove", 34.).on_click(cx.listener(
                 |_, _, _, cx| {
                     cx.global_mut::<ReaderUi>().removing = true;
@@ -3515,7 +3576,7 @@ mod tests {
         #[cfg(all(feature = "dev-keys", debug_assertions, target_os = "macos"))]
         {
             use std::process::Command;
-            let svc = dev::test_service();
+            let svc = builtin::test_service();
             let added = Command::new("/usr/bin/security")
                 .args([
                     "add-generic-password",
@@ -3530,7 +3591,7 @@ mod tests {
                 .output()
                 .is_ok_and(|o| o.status.success());
             if added {
-                assert!(dev::present(Provider::Anthropic));
+                assert!(builtin::present(Provider::Anthropic));
                 assert!(
                     !has_key(&s, Provider::Anthropic),
                     "the dev key is not the app's key"
@@ -3554,7 +3615,10 @@ mod tests {
                     Some("sk-own"),
                     "own key wins"
                 );
-                assert!(!dev::present(Provider::Ollama), "local servers have no key");
+                assert!(
+                    !builtin::present(Provider::Ollama),
+                    "local servers have no key"
+                );
                 let _ = Command::new("/usr/bin/security")
                     .args(["delete-generic-password", "-s", svc, "-a", "anthropic"])
                     .output();
@@ -3562,7 +3626,7 @@ mod tests {
         }
         #[cfg(not(all(feature = "dev-keys", debug_assertions, not(target_family = "wasm"))))]
         {
-            assert!(!dev::present(Provider::Anthropic));
+            assert!(!builtin::present(Provider::Anthropic));
             assert_eq!(resolve_key(&s, Provider::Anthropic), None);
         }
     }

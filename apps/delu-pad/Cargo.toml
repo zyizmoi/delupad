@@ -54,6 +54,12 @@ devtools = ["gpui/render-counts"]
 # (scripts/mac-dev.sh: just dev, just dev-release), off in every release and CI graph. The same
 # `render-counts` counters, plus a fixed ring of per-frame costs (patch 0099).
 perf-hud = ["gpui/render-counts"]
+# The owner's personal builds (scripts/linux-personal.sh, scripts/android-build.sh --personal): the
+# provider key the compiler bakes in at build time (build.rs, DELU_PERSONAL_KEY_FILE). Never a
+# release or CI graph: `cargo xtask guard no-hotpatch` keeps it off by default, and the guard's
+# feature list names it with the other dev-only features. The key is a fallback after the app's own
+# store, like the dev keychain; it is not shown, editable or removable in Settings.
+personal = []
 # `hotpatch`: Rust hot-patching with Dioxus's subsecond, driven by `dx serve --hotpatch`
 # (just hot, scripts/mac-hot.sh, docs/research/research-hot-reload.md). GPUI's own
 # `hot-reload` feature wraps every view render in subsecond and joins the dx dev server.

@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Build on Ubuntu 22.04 (glibc 2.35); graphics drivers remain system-provided.
+# DELU_DIST_DIR (default dist/linux) and DELU_PACKAGE_SUFFIX (e.g. -personal, scripts/linux-personal.sh)
+# change where it goes and what it is called; DELU_APP_FEATURES adds delu-pad features (the CLI
+# never takes them).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Build on Linux x86_64.' >&2; exit 1; }
-cargo build --profile dist --locked -p delu-pad -p delu-cli
+features=()
+if [ -n "${DELU_APP_FEATURES:-}" ]; then features=(--features "$DELU_APP_FEATURES"); fi
+cargo build --profile dist --locked -p delu-cli
+cargo build --profile dist --locked -p delu-pad ${features[@]+"${features[@]}"}
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
-out="$PWD/dist/linux"
+out=${DELU_DIST_DIR:-$PWD/dist/linux}
 mkdir -p "$out"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -25,7 +31,7 @@ for package in libxkbcommon0 libxkbcommon-x11-0 libxau6 libxdmcp6 libxcb-xkb1 li
 done
 convert apps/delu-pad/assets/branding/app-icon.png -resize 512x512 "$stage/app.delu.pad.png"
 export APPIMAGE_EXTRACT_AND_RUN=1
-export OUTPUT="$out/delu-pad-$version-x86_64.AppImage"
+export OUTPUT="$out/delu-pad-$version${DELU_PACKAGE_SUFFIX:-}-x86_64.AppImage"
 export VERSION="$version"
 "$tool" --appdir "$appdir" --executable "${CARGO_TARGET_DIR:-target}/dist/delu-pad" --executable "${CARGO_TARGET_DIR:-target}/dist/delu" \
   --desktop-file platforms/linux/app.delu.pad.desktop \
