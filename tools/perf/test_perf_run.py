@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""The devtools bench line parser (perf_run.BENCH), on a captured line.
+
+    python3 tools/perf/test_perf_run.py
+
+`apps/delu-pad/src/devtools.rs` prints the step and frame statistics with a
+`p99` (since 478db4c4), so the parser must accept it; the frame half also has
+lines from builds that did not print a step `p99`. A line that does not parse
+here is dropped from bench.json and the DAG reports the metric missing.
+"""
+import importlib.util
+import os
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("perf_run", os.path.join(HERE, "perf_run.py"))
+perf_run = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(perf_run)
+
+# Captured from the devtools build at d29434ff (bench.json, typing_scroll).
+CAPTURED = (
+    'bench "key backspace" x100: frame mean 0.23 drops 0 over 8.3 0: '
+    'step [p50 3.79 p95 4.67 p99 19.97 max 20.89] frame [p50 0.22 p95 0.26 p99 0.29 max 0.38] '
+    'editor render [p50 0.00 p95 0.00 p99 0.00 max 0.00] '
+    'root render [p50 0.03 p95 0.04 p99 0.04 max 0.04] ms '
+    'renders {Editor: 1.02, MarginView: 1, Palette: 0.04, StatusBar: 0.04, TextField: 0.02, '
+    'TopBar: 0.04, TouchLayer: 1, TouchSidebar: 0.04, Workspace: 2.04} '
+    'reused {Editor: 1.02, MarginView: 1.04, Palette: 2, StatusBar: 2, TopBar: 2, TouchLayer: 1.04, '
+    'TouchSidebar: 2} draws 2.04'
+)
+
+
+class BenchLine(unittest.TestCase):
+    def test_a_captured_step_with_p99_parses(self):
+        m = perf_run.BENCH.search(CAPTURED)
+        self.assertIsNotNone(m, "the devtools line with a step p99 was dropped")
+        row = {k: (v if k == "label" else float(v)) for k, v in m.groupdict().items()}
+        self.assertEqual(row["label"], "key backspace")
+        self.assertEqual(row["n"], 100.0)
+        self.assertEqual(row["sp50"], 3.79)
+        self.assertEqual(row["sp95"], 4.67)
+        self.assertEqual(row["smax"], 20.89)
+        self.assertEqual(row["fp50"], 0.22)
+        self.assertEqual(row["fp95"], 0.26)
+        self.assertEqual(row["fp99"], 0.29)
+        self.assertEqual(row["fmax"], 0.38)
+
+    def test_a_line_without_step_p99_or_frame_mean_still_parses(self):
+        line = 'bench "type x" x100: step [p50 1.0 p95 2.0 max 3.0] frame [p50 4.0 p95 5.0 max 6.0]'
+        m = perf_run.BENCH.search(line)
+        self.assertIsNotNone(m)
+        self.assertEqual(float(m["sp95"]), 2.0)
+        self.assertEqual(float(m["fp95"]), 5.0)
+        self.assertIsNone(m["fp99"])
+
+    def test_other_lines_are_not_bench_rows(self):
+        self.assertIsNone(perf_run.BENCH.search("devtools: idle 5000ms draws 0 renders {} reused {}"))
+
+
+if __name__ == "__main__":
+    unittest.main()
