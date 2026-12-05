@@ -72,7 +72,11 @@ if (( personal )) && [ "$format" != apk ]; then echo "android-build.sh: --person
 # The personal build's features: the Perf HUD, and the key baked in by build.rs (app Cargo.toml
 # `personal`). It is the debug variant, so Gradle signs with the debug key; a release file never is.
 features=()
-if (( personal )); then features=(--features personal,perf-hud); fi
+if (( personal )); then
+  features=(--features personal,perf-hud)
+  # The repo's CPU budget (docs/development/build-budget.md) for a heavy build on the owner's Mac.
+  export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}
+fi
 
 # A release build needs the release key from the keychain (or ALLOW_UNSIGNED=1, an unsigned file for size
 # checks). It never falls back to the debug key. Check before the long cargo build.
