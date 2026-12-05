@@ -1258,15 +1258,15 @@ impl Workspace {
             .child(
                 // the library as a drawer over the note (owner's change, 5 Dec 2026); History Back and
                 // Forward stay on the system back, Android back and the history entries
-                crate::shell::chrome::leading(
+                crate::shell::chrome::slid(crate::shell::chrome::leading(
                     self,
                     Some(crate::shell::chrome::Toggle::Library),
                     false,
                     true,
                     cx,
-                ),
+                )),
             )
-            .child(
+            .child(crate::shell::chrome::slid(
                 crate::shell::chrome::title(if folder.is_empty() {
                     "Notes".to_string()
                 } else {
@@ -1274,7 +1274,7 @@ impl Workspace {
                 })
                 .flex_1()
                 .min_w_0(),
-            )
+            ))
             .child(
                 div()
                     .ml_auto()

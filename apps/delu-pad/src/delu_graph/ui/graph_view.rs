@@ -243,8 +243,8 @@ impl Workspace {
                 .border_b_1()
                 .border_color(c(Token::Rule))
                 .title_bar()
-                .child(leading)
-                .child(crumb_touch(mode, cx))
+                .child(crate::shell::chrome::slid(leading))
+                .child(crate::shell::chrome::slid(crumb_touch(mode, cx)))
                 .child(div().flex_1())
                 // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
                 // in its filter sheet (design/ideas/phone-graph-filters.png)
@@ -444,8 +444,8 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .title_bar()
-            .child(leading)
-            .child(crumb)
+            .child(crate::shell::chrome::slid(leading))
+            .child(crate::shell::chrome::slid(crumb))
             // The phone puts the scope in its filter sheet (design/ideas/phone-graph-filters.png);
             // the tablet and the desktop keep it here, as the tablet frame does.
             .when(!self.gx_touch_phone(), |d| d.child(scope))

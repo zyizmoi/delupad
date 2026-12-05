@@ -1786,8 +1786,8 @@ impl Workspace {
                     .items_center()
                     .gap(chrome::gap())
                     .title_bar()
-                    .child(leading)
-                    .child(title)
+                    .child(chrome::slid(leading))
+                    .child(chrome::slid(title))
                     .child(div().flex_1())
                     .child(chrome::close(self, "settings-close", cx)),
             )
