@@ -13,7 +13,7 @@
 pub(crate) mod chrome;
 pub(crate) mod modal_layer;
 pub(crate) mod region;
-mod status_bar;
+pub(crate) mod status_bar;
 mod top_bar;
 
 use gpui::{
