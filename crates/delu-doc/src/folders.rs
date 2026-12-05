@@ -78,6 +78,17 @@ impl Store {
             },
             key: self.key.clone(),
             place_by_hand: self.place_by_hand,
+            not_utf8: if only.is_some() {
+                Default::default()
+            } else {
+                self.not_utf8.clone()
+            },
+            not_utf8_list: if only.is_some() {
+                vec![]
+            } else {
+                self.not_utf8_list.clone()
+            },
+            not_utf8_due: false,
             v6: self.v6,
             seen_trash: if only.is_some() {
                 Default::default()
