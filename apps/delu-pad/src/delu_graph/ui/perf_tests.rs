@@ -635,7 +635,7 @@ fn frame_cost_for_2000_notes(cx: &mut TestAppContext) {
             .into_iter()
             .map(|ns| ns as f64 / 1e6)
             .collect();
-        assert!(ms.len() >= moves as usize, "{} paints", ms.len());
+        assert!(ms.len() >= moves, "{} paints", ms.len());
         (
             pct(&mut ms, 50.),
             pct(&mut ms, 95.),
