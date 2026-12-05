@@ -5070,3 +5070,237 @@ fn the_hold_stops_a_run_and_argue_back(cx: &mut TestAppContext) {
         })
     );
 }
+
+/// A new callout keeps the writer's last colours but not a remembered glyph:
+/// the pear `!` is the default, a picked emoji stays with its callout.
+#[gpui::test]
+fn new_callouts_keep_the_last_colour_but_not_the_last_emoji(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_note(cx);
+    let kind = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note is open")
+                .read(cx)
+                .new_callout_kind()
+        })
+    };
+    crate::editor::emoji::save_callout(None, None, Some("💡"));
+    assert_eq!(
+        kind(&ws, cx),
+        BlockKind::Callout {
+            emoji: "!".into(),
+            bg: None,
+            border: None,
+            text_color: None,
+            md: Some("note".into()),
+        },
+        "plain, with the pear glyph"
+    );
+    crate::editor::emoji::save_callout(Some("light-blue"), Some("blue"), None);
+    assert_eq!(
+        kind(&ws, cx),
+        BlockKind::Callout {
+            emoji: "!".into(),
+            bg: Some(crate::model::ColorName("light-blue".into())),
+            border: Some(crate::model::ColorName("blue".into())),
+            text_color: None,
+            md: Some("note".into()),
+        },
+        "the last colours are kept"
+    );
+    crate::editor::emoji::save_callout(None, None, None);
+}
+
+/// Typing `[[` opens the link picker, Enter makes a wiki chip, and Esc leaves
+/// the raw text; the phone toolbar's `[[` key takes the same path.
+#[gpui::test]
+fn typing_double_bracket_opens_the_link_picker(cx: &mut TestAppContext) {
+    use crate::editor::links::MentionKind;
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_library(cx, &["Ideas", "Parking"]);
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed")
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&parking, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let caret = |ed: &Entity<crate::editor::view::Editor>, cx: &mut VisualTestContext| {
+        ed.update(cx, |e, cx| {
+            let b = e.core.units()[1].id;
+            let end = e.core.len_of(b);
+            e.core.sel = Selection::caret(Pos::new(b, end));
+            cx.notify();
+        });
+        cx.update(|window, cx| window.focus(&ed.read(cx).focus.clone(), cx));
+    };
+    caret(&ed, cx);
+    cx.simulate_input("[[");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.mention
+                .as_ref()
+                .is_some_and(|m| m.kind == MentionKind::Wiki),
+            "the picker is open"
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    let (text, link) = ed.read_with(cx, |e, _| {
+        let t = e.core.text_of(e.core.units()[1].id).expect("text");
+        (
+            t.text.clone(),
+            t.spans()
+                .find_map(|(_, m)| m.link.clone())
+                .expect("the link mark"),
+        )
+    });
+    assert!(text.ends_with("Ideas"), "{text}");
+    assert_eq!(link, "delu-wiki:Ideas", "the writer's mark");
+
+    // Esc leaves the raw query, and the next parse can chipify it.
+    caret(&ed, cx);
+    cx.simulate_input("[[Park");
+    cx.simulate_keystrokes("escape");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.mention.is_none(), "Esc closed the picker");
+        let t = e.core.text_of(e.core.units()[1].id).expect("text");
+        assert!(t.text.ends_with("[[Park"), "{}", t.text);
+    });
+
+    // The phone toolbar's `[[` key opens the same picker.
+    cx.update(|window, cx| {
+        let ed = ed.clone();
+        ed.update(cx, |e, cx| e.touch_insert("[[", window, cx));
+    });
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.mention
+                .as_ref()
+                .is_some_and(|m| m.kind == MentionKind::Wiki),
+            "the touch key opens the picker"
+        );
+    });
+}
+
+/// The selection bar puts Highlight and Note first (DESIGN.md §7), fits at
+/// 1000, and a click on the top bar puts it away while the selection stays.
+#[gpui::test]
+fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (1440., 900.));
+    let hl = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight on the bar");
+    let note = cx.debug_bounds("tb-note").expect("Note on the bar");
+    assert!(
+        hl.origin.x < note.origin.x,
+        "Highlight, then Note: {hl:?} {note:?}"
+    );
+    draw(cx, &ws, (1000., 900.));
+    let hl = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight fits at 1000");
+    assert!(
+        hl.right() <= px(1000.),
+        "the bar stays inside the pane: {hl:?}"
+    );
+    // A press on the top bar hides the bar; the words stay selected.
+    let before = ws.read_with(cx, note_place);
+    cx.simulate_click(point(px(500.), px(6.)), Modifiers::none());
+    draw(cx, &ws, (1000., 900.));
+    assert!(
+        cx.debug_bounds("tb-highlight").is_none(),
+        "the bar went with the click"
+    );
+    assert_eq!(ws.read_with(cx, note_place), before);
+}
+
+/// A new note starts with the caret in its title (audit #53): the title is
+/// where a writer names the note, and its 38 px line is not a block heading.
+#[gpui::test]
+fn a_new_note_starts_in_the_title(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.new_doc(window, cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the new note is open");
+        let e = ed.read(cx);
+        assert_eq!(
+            e.core.sel.head.block,
+            delu_doc::editor::core::TITLE,
+            "the caret is in the title"
+        );
+    });
+}
+
+/// ⌘\ works the phone drawer, as the top-left control does (S2): it opens over
+/// the note, closes on the second press with the caret back, and does nothing
+/// on the library screen. A tablet keeps it too.
+#[gpui::test]
+fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the key opens the drawer"
+    );
+    // its rows are drawn (the slide is motion, not content)
+    let cur = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note");
+    assert!(
+        cx.debug_bounds(Box::leak(format!("tr-doc-{cur}").into_boxed_str()))
+            .is_some(),
+        "the drawer is drawn"
+    );
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "a second press shuts it"
+    );
+    assert!(editor_focused(&ws, cx), "the caret is back");
+
+    // The library screen is the phone's home, not an overlay.
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer));
+    assert_eq!(ws.read_with(cx, |w, _| w.sidebar_open), sidebar);
+
+    // A tablet's drawer still answers the key.
+    ws.update(cx, |w, cx| w.show_view(View::Doc, cx));
+    draw(cx, &ws, (820., 1100.));
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (820., 1100.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+}

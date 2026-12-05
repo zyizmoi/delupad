@@ -77,6 +77,10 @@ pub fn show_document(id: String, opener: Option<Opener>, cx: &mut App) {
     open_document(Some(id), opener, cx);
 }
 
+/// Whether this build can open more than one window. The web is one browser
+/// tab, so its menus offer no 在新窗口中打开 (⌘W already refuses there too).
+pub(crate) const NEW_WINDOWS: bool = !cfg!(target_family = "wasm");
+
 /// What a window opened from a main window (在新窗口中打开) takes from it: its size, and its
 /// sidebar, open (how wide) or not. The new window's own sidebar is its own afterwards.
 #[derive(Clone, Copy, Debug, PartialEq)]
