@@ -327,7 +327,13 @@ pub fn frontmatter_set(src: &str, key: &str, value: &str) -> String {
     let v = format_scalar(value);
     let Some(layout) = locate(src) else {
         let eol = detect_eol(src);
-        return format!("---{eol}{key}: {v}{eol}---{eol}{src}");
+        let bom = if src.starts_with('\u{feff}') {
+            &src[..3]
+        } else {
+            ""
+        };
+        let body = &src[bom.len()..];
+        return format!("{bom}---{eol}{key}: {v}{eol}---{eol}{body}");
     };
     let Some(k) = find_key(src, &layout, key) else {
         let mut out = String::with_capacity(src.len() + key.len() + v.len() + 4);
