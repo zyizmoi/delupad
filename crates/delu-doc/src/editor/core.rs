@@ -1668,11 +1668,20 @@ impl Core {
             if let Some(parent) = self.parent_of(p.block).cloned()
                 && matches!(parent.kind, BlockKind::Quote | BlockKind::Callout { .. })
                 && parent.children.last().map(|c| c.id) == Some(p.block)
-                && parent.children.len() > 1
             {
-                let b = self.remove_subtree(p.block).unwrap();
-                self.insert_after(parent.id, b);
-                self.sel = Selection::caret(Pos::new(p.block, 0));
+                if parent.children.len() > 1 {
+                    let b = self.remove_subtree(p.block).unwrap();
+                    self.insert_after(parent.id, b);
+                    self.sel = Selection::caret(Pos::new(p.block, 0));
+                } else {
+                    // Its only child is empty: keep the quote / callout (its
+                    // colours and glyph are the file's) and start a paragraph
+                    // below it.
+                    let b = Block::text("");
+                    let id = b.id;
+                    self.insert_after(parent.id, b);
+                    self.sel = Selection::caret(Pos::new(id, 0));
+                }
                 return;
             }
             if self.parent_is_text_block(p.block) {
@@ -5096,6 +5105,49 @@ mod tests {
         c.sel = Selection::caret(Pos::new(TITLE, 1));
         c.delete_forward();
         assert_eq!(xml(&c), "<title>Ta</title>\n<p>b</p>\n");
+    }
+
+    #[test]
+    fn enter_leaves_a_one_child_callout_or_quote() {
+        // A callout made by `/callout` holds one empty paragraph. Enter leaves
+        // the container as it is and starts a paragraph below it.
+        let mut c = doc("<title>T</title><callout emoji=\"!\"><p></p></callout>");
+        let kid = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(kid, 0));
+        c.enter();
+        assert_eq!(
+            xml(&c),
+            "<title>T</title>\n<callout emoji=\"!\">\n  <p></p>\n</callout>\n<p></p>\n"
+        );
+        assert_ne!(c.sel.head.block, kid, "the caret left the callout");
+        assert_eq!(c.units().len(), 3);
+        assert!(c.undo());
+        assert_eq!(
+            xml(&c),
+            "<title>T</title>\n<callout emoji=\"!\">\n  <p></p>\n</callout>\n",
+            "one undo step"
+        );
+        assert_eq!(c.sel.head, Pos::new(kid, 0));
+
+        // The same for a quote.
+        let mut c = doc("<title>T</title><blockquote><p></p></blockquote>");
+        c.sel = Selection::caret(Pos::new(id(&c, 1), 0));
+        c.enter();
+        assert_eq!(
+            xml(&c),
+            "<title>T</title>\n<blockquote>\n  <p></p>\n</blockquote>\n<p></p>\n"
+        );
+
+        // With text above, the empty last child moves out, as before.
+        let mut c = doc("<title>T</title><callout emoji=\"!\"><p>a</p><p></p></callout>");
+        let empty = id(&c, 2);
+        c.sel = Selection::caret(Pos::new(empty, 0));
+        c.enter();
+        assert_eq!(
+            xml(&c),
+            "<title>T</title>\n<callout emoji=\"!\">\n  <p>a</p>\n</callout>\n<p></p>\n"
+        );
+        assert_eq!(c.sel.head.block, empty);
     }
 
     #[test]
