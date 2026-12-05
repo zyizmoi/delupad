@@ -1120,7 +1120,8 @@ pub(crate) fn split_front<'a>(layout: &delu_md::NoteLayout<'a>) -> (&'a str, &'a
 /// The front matter of `layout`, without a leading BOM.
 pub(crate) fn front_matter_without_bom<'a>(layout: &delu_md::NoteLayout<'a>) -> &'a str {
     let front = split_front(layout).0;
-    front.strip_prefix('\u{feff}').unwrap_or(front)
+    // The parser alone decided whether there is a BOM; its length is the only offset used.
+    front.get(layout.bom_len..).unwrap_or("")
 }
 
 /// When front matter (`front_matter`'s first part) says its page was made
@@ -2118,9 +2119,13 @@ fn preserve(
     least: bool,
 ) -> String {
     // The BOM is not body data: the caller reattaches it (store) or carries it in `front`
-    // (merge_file), so the preserve walk starts at the first body byte.
-    let full_body = split_front(layout).1;
-    let body = full_body.strip_prefix('\u{feff}').unwrap_or(full_body);
+    // (merge_file), so the preserve walk starts at the first body byte. The parser's
+    // `bom_len` is the one decision; without front matter the body starts there.
+    let body = if layout.front_matter.is_none() {
+        layout.body()
+    } else {
+        split_front(layout).1
+    };
     let norm = body.replace("\r\n", "\n").replace('\r', "\n");
     // Every line of the body keeps its own bytes: content and the terminator it came with.
     // Only lines written fresh pick an EOL, from their neighbour.
