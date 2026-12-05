@@ -3329,7 +3329,7 @@ impl Workspace {
             .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Delu Pad"))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), crate::buildinfo::display())))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Delu Pad is a writing app where Delu reads your drafts and asks questions, but never writes a word. Your notes stay plain Markdown files in a folder you own."))))
-            // The welcome notes of this version beside the ones there are (a first launch's, maybe older).
+            // The welcome notes of this version beside the ones there are (an older library's, maybe).
             .child(group("group-guide", None, vec![row(tr("开始指南", "Welcome notes"), desc(tr("把这个版本的开始指南放进一个新文件夹，已有的指南和文档不变。", "Puts this version’s welcome notes in a new folder; your existing notes stay as they are.")),
                 button("import-guide", tr("导入最新的开始指南", "Import the welcome notes")).on_click(cx.listener(|w, _, window, cx| w.import_welcome(window, cx)))).into_any_element()]))
             .child(group("group-repo", None, vec![row(tr("项目主页", "Project page"), Some(REPO.trim_start_matches("https://").into()),

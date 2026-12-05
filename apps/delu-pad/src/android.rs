@@ -1,11 +1,12 @@
 //! The Android build: the same GPUI app in an Android activity (platforms/android, scripts/android-build.sh).
 //!
 //! `android_main` is the entry point GameActivity's glue calls on a thread of its own. There is
-//! no desktop, so the library lives in the app's private storage (`files/Delu Notes`), seeded on
-//! the first launch with the demo library the web build uses (`delu.qmdb`, packed into the APK's
-//! assets by the build script), and every other path the app derives from the home directory
-//! (preferences, logs, caches) is pointed into that storage too. Opening a folder of the user's
-//! own through the Storage Access Framework and syncing it come later (docs/research/research-android-port.md).
+//! no desktop, so the library lives in the app's private storage (`files/Demo`), seeded on the
+//! first launch from the demo bundle in the APK's assets (`demo.qmdb`, the same seed the desktop
+//! first launch unpacks: apps/delu-pad/demo, src/welcome.rs), and every other path the app
+//! derives from the home directory (preferences, logs, caches) is pointed into that storage too.
+//! Opening a folder of the user's own through the Storage Access Framework and syncing it come
+//! later (docs/research/research-android-port.md).
 #![allow(
     unsafe_code,
     reason = "JNI and the NDK glue: the activity entry point and the Java bridges are C ABI calls"
@@ -21,35 +22,24 @@ mod saf;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-/// The library's folder name under the app's files directory.
-const LIBRARY: &str = "Delu Notes";
+/// The library's folder name under the app's files directory: the Demo library the app ships.
+const LIBRARY: &str = "Demo";
 
-/// Writes the demo library from the APK's assets into `root` unless it is already there.
+/// Unpacks the demo bundle from the APK's assets into `root`, unless it holds a library already
+/// (the same staging, lock and publish as the desktop first launch: `welcome::seed`).
 fn seed_library(app: &AndroidApp, root: &Path) {
-    if root.exists() {
-        return;
-    }
-    let Some(mut asset) = app.asset_manager().open(c"delu.qmdb") else {
-        log::error!("android: assets/delu.qmdb is missing from the APK");
+    let Some(mut asset) = app.asset_manager().open(c"demo.qmdb") else {
+        log::error!("android: assets/demo.qmdb is missing from the APK");
         return;
     };
     let mut bytes = Vec::new();
     if let Err(e) = asset.read_to_end(&mut bytes) {
-        log::error!("android: cannot read delu.qmdb: {e}");
+        log::error!("android: cannot read demo.qmdb: {e}");
         return;
     }
-    let written = bundle::unpack(&bytes, |rel, data| {
-        let path = root.join(rel);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(&path, data) {
-            log::error!("android: {}: {e}", path.display());
-        }
-    });
-    match written {
-        Ok(n) => log::info!("android: seeded {n} files into {}", root.display()),
-        Err(e) => log::error!("android: {e}"),
+    match crate::welcome::seed(root, &bytes) {
+        Ok(()) => log::info!("android: the Demo library at {}", root.display()),
+        Err(e) => log::error!("android: the demo library: {e:#}"),
     }
 }
 

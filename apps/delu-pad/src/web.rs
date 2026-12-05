@@ -103,7 +103,7 @@ fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
             continue;
         }
         let data = if path.starts_with(".delu/") {
-            relative_times(data)
+            crate::bundle::relative_times(data, delu_doc::time::now_ms())
         } else {
             data
         };
@@ -207,35 +207,6 @@ fn seed_refresh(
         }
     }
     Ok(n)
-}
-
-/// A demo sidecar writes times as `@NOW-<ms>@` ("2 minutes ago"); they become that long before now.
-fn relative_times(data: Vec<u8>) -> Vec<u8> {
-    let Ok(text) = String::from_utf8(data) else {
-        return vec![];
-    };
-    let now = delu_doc::time::now_ms();
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
-    while let Some(i) = rest.find("@NOW-") {
-        out.push_str(&rest[..i]);
-        let tail = &rest[i + 5..];
-        match tail
-            .find('@')
-            .and_then(|j| Some((j, tail[..j].parse::<u64>().ok()?)))
-        {
-            Some((j, ms)) => {
-                out.push_str(&now.saturating_sub(ms).to_string());
-                rest = &tail[j + 1..];
-            }
-            None => {
-                out.push_str("@NOW-");
-                rest = tail;
-            }
-        }
-    }
-    out.push_str(rest);
-    out.into_bytes()
 }
 
 /// Pictures stay on the server until shown (`vfs::add_lazy`): the bundle
