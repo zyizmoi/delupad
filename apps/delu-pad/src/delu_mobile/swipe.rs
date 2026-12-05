@@ -137,6 +137,13 @@ impl SwipeTracker {
     }
 
     /// Whether the card has claimed the gesture.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the desktop drag card keeps a claim flag"
+        )
+    )]
     pub(crate) fn claimed(&self) -> bool {
         self.claimed
     }
