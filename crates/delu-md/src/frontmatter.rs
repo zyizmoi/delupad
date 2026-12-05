@@ -23,8 +23,10 @@ pub struct Frontmatter {
     pub raw: String,
 }
 
-/// Byte layout of the frontmatter block.
+/// Byte layout of the frontmatter block. Every offset is into the original `src`, BOM included.
 pub(crate) struct Layout {
+    /// Start of the opening fence (after a BOM, when there is one).
+    pub start: usize,
     /// Start of the first line after the opening fence.
     pub open_end: usize,
     /// Start of the closing fence line.
@@ -37,7 +39,7 @@ pub(crate) struct Layout {
 impl Layout {
     pub(crate) fn to_frontmatter(&self, src: &str) -> Frontmatter {
         Frontmatter {
-            range: 0..self.close_end,
+            range: self.start..self.close_end,
             raw: src[self.open_end..self.close_start].to_string(),
         }
     }
@@ -55,8 +57,11 @@ fn trim_eol(s: &str) -> &str {
     s.trim_end_matches(['\n', '\r'])
 }
 
-/// Finds a leading frontmatter block (`---` ... `---` or `...`), if the note has one.
+/// Finds a leading frontmatter block (`---` ... `---` or `...`), if the note has one. A UTF-8 BOM
+/// before the opening fence is not part of the block, but must not hide it from the body scan.
 pub(crate) fn locate(src: &str) -> Option<Layout> {
+    let start = usize::from(src.starts_with('\u{feff}')) * 3;
+    let src = src.get(start..)?;
     let first_end = src.find('\n')?;
     if src[..first_end].trim_end_matches([' ', '\t', '\r']) != "---" {
         return None;
@@ -66,13 +71,14 @@ pub(crate) fn locate(src: &str) -> Option<Layout> {
     } else {
         "\n"
     };
-    let open_end = first_end + 1;
+    let open_end = start + first_end + 1;
     let mut pos = open_end;
-    for line in src[open_end..].split_inclusive('\n') {
+    for line in src[first_end + 1..].split_inclusive('\n') {
         let content = trim_eol(line);
         let t = content.trim_end_matches([' ', '\t']);
         if t == "---" || t == "..." {
             return Some(Layout {
+                start,
                 open_end,
                 close_start: pos,
                 close_end: pos + content.len(),

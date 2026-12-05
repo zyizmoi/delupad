@@ -491,3 +491,48 @@ fn a_rename_by_a_copy_that_was_never_adopted_is_still_followed_by_the_editor() {
         Some("Renamed")
     );
 }
+
+/// A BOM before `---` is still front matter: `delu_md::links` must not see the link in it, or a
+/// rename rewrites bytes the author wrote by hand.
+#[test]
+fn a_bom_does_not_make_front_matter_links_writable() {
+    let bom = "\u{feff}";
+    let text = format!("{bom}---\nrelated: \"[[Note]]\"\n---\n# Today\n\nsee [[Note]]\n");
+    let mut lib = Lib::new(
+        "bom-front-matter",
+        &[("Essays/Note.md", NOTE), ("Journal/Today.md", &text)],
+    );
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    assert_eq!(
+        lib.bytes("Journal/Today.md"),
+        format!("{bom}---\nrelated: \"[[Note]]\"\n---\n# Today\n\nsee [[Renamed]]\n"),
+        "only the body link changes, the BOM and front matter stay"
+    );
+}
+
+/// Undo restores the bytes, so an editor still holding the note must have nothing left to follow:
+/// chaining the rename with its undo must not re-case `[[note]]` as `[[Note]]`.
+#[test]
+fn undoing_a_rename_leaves_the_editors_link_case_alone() {
+    let mut lib = Lib::new(
+        "undo-case",
+        &[
+            ("Essays/Note.md", NOTE),
+            ("Journal/Today.md", "# Today\n\nsee [[note]]\n"),
+        ],
+    );
+    let (today, doc) = open_in_a_window(&mut lib, "Journal/Today.md");
+    let journal = lib.s.track_file_changes();
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    let changes = journal.take();
+    lib.s.apply_file_history(&changes, false).expect("undo");
+    assert_eq!(lib.bytes("Journal/Today.md"), "# Today\n\nsee [[note]]\n");
+    lib.s.save_editor(&today, &doc).expect("save after undo");
+    assert_eq!(
+        lib.bytes("Journal/Today.md"),
+        "# Today\n\nsee [[note]]\n",
+        "undo restored the bytes; the editor must not re-case the link"
+    );
+}

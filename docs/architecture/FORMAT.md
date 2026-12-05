@@ -214,6 +214,8 @@ In a file, `~x~` is text (pasted Markdown still reads it as a strikethrough), a 
 - `alwaysUpdateLinks: false`: renaming or moving a page does not rewrite the `[[…]]` links and `![[…]]` embeds that name it; otherwise both are rewritten.
 - `attachmentFolderPath`, `useMarkdownLinks`, `newLinkFormat`: a library picture or file a Markdown file in the vault uses is copied, when the file is saved, to the attachment folder (a pasted picture named `Pasted image YYYYMMDDHHMMSS`, a clash numbered ` 1`), and linked as `![[…]]` or `![](…)` by the shortest unique path, from the vault's top, or from the file, as the vault is set. A picture without a caption is linked that way too when its block changes.
 
+The undo ledger holds the last 8 rewrites, at most 2,048 files and 256 KiB of changed lines each. Past those caps undo falls back to rewriting the links as any move does: the notes come back with links that name the original note, but letter case and any other byte on the rewritten lines are not restored exactly. Durable version history keeps the previous file text independently of the ledger.
+
 Reading, `&#…;` and `&#x…;` anywhere in a line are the characters they name. Older builds read these lines as the text they spell (`&nbsp;`, `&#32;`, `<br>`); the library layout is unchanged, so `store::FORMAT` is too.
 
 ## DocxXML
