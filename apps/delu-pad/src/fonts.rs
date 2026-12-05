@@ -144,7 +144,13 @@ pub fn cjk_punct_installed() -> bool {
 /// reinstalling the font brings it back.
 pub fn store(slot: &RwLock<Option<&'static str>>, family: &str) {
     let family = family.trim();
-    let family = if missing(family) { "" } else { family };
+    // A math face is never a text family (before the list is read too: a saved value must not
+    // reach GPUI, whose web fallback stack has no face of its own and panics on a missing one).
+    let family = if math_only(family) || missing(family) {
+        ""
+    } else {
+        family
+    };
     let mut cur = slot.write().unwrap();
     let same = match *cur {
         Some(f) => f == family,
@@ -234,6 +240,21 @@ mod tests {
                 .to_vec(),
         );
         assert_eq!(l, ["A", "b", "C"]);
+    }
+
+    #[test]
+    fn store_refuses_a_math_face_before_the_list_is_read() {
+        static SLOT: RwLock<Option<&'static str>> = RwLock::new(None);
+        set_families_for_test(None);
+        // A saved value from before the picker filtered them, applied before enumeration: still
+        // never a text face, so no layout resolves it (QA 56, entries 48 and 54).
+        store(&SLOT, "KaTeX_AMS");
+        assert_eq!(*SLOT.read().unwrap(), None);
+        store(&SLOT, "Delu Symbols");
+        assert_eq!(*SLOT.read().unwrap(), None);
+        store(&SLOT, "Georgia");
+        assert_eq!(*SLOT.read().unwrap(), Some("Georgia"));
+        set_families_for_test(None);
     }
 
     #[test]
