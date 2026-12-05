@@ -104,6 +104,8 @@ pub fn merge_markdown(base: &str, ours: &str, theirs: &str) -> MergeOutcome {
 
 /// A note split into its frontmatter and the body segments that follow it.
 struct Parts<'a> {
+    /// A leading UTF-8 BOM, kept separate from the frontmatter range (which starts after it).
+    bom: &'a str,
     fm: Option<Fm<'a>>,
     /// The body cut at block ends, so the segments concatenate to the exact body. Each segment
     /// is one block plus the gap before it; the last may be just what follows the last block.
@@ -111,14 +113,20 @@ struct Parts<'a> {
 }
 
 fn split(src: &str) -> Parts<'_> {
+    let bom = if src.starts_with('\u{feff}') {
+        &src[..3]
+    } else {
+        ""
+    };
     let doc = delu_md::parse(src);
+    // Absolute in `src`: the frontmatter range starts after a BOM, but ends where the body starts.
+    let body_start = doc.frontmatter().map_or(0, |f| f.range.end);
     let fm = doc.frontmatter().and_then(|f| {
         let head = src.get(f.range.clone())?;
         let inner = head.get(head.find('\n')? + 1..)?;
         let raw = inner.get(..inner.rfind('\n').map_or(0, |i| i + 1))?;
         Some(Fm { head, raw })
     });
-    let body_start = fm.map_or(0, |f| f.head.len());
     let mut cuts = vec![body_start];
     for b in doc.blocks() {
         if cuts.last().is_some_and(|&last| b.range.end > last) && b.range.end <= src.len() {
@@ -133,7 +141,7 @@ fn split(src: &str) -> Parts<'_> {
         .filter_map(|w| src.get(*w.first()?..*w.get(1)?))
         .filter(|s| !s.is_empty())
         .collect();
-    Parts { fm, segments }
+    Parts { bom, fm, segments }
 }
 
 fn leading_ws(s: &str) -> &str {
@@ -177,7 +185,11 @@ fn callout(title: &str, ours: &str, theirs: &str, eol: &str) -> String {
 fn merge_same_eol(base: &str, ours: &str, theirs: &str, eol: &str) -> MergeOutcome {
     let (pb, po, pt) = (split(base), split(ours), split(theirs));
     let (head, key_conflicts) = frontmatter::merge(pb.fm, po.fm, pt.fm, eol);
-    let mut text = head.unwrap_or_default();
+    // The BOM is not part of the frontmatter range or the rebuilt head; follow ours, as for eol.
+    let mut text = po.bom.to_string();
+    if let Some(head) = head {
+        text.push_str(&head);
+    }
     let mut conflicts = Vec::new();
     if !key_conflicts.is_empty() {
         text.push_str(eol);

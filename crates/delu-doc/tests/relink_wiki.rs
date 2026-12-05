@@ -536,3 +536,56 @@ fn undoing_a_rename_leaves_the_editors_link_case_alone() {
         "undo restored the bytes; the editor must not re-case the link"
     );
 }
+
+/// Plain Markdown file links resolve by exact path, so two renames that only differ in case must
+/// still write the target's on-disk case: `note.md`, not the original `Note.md`.
+#[test]
+fn two_quick_renames_keep_the_exact_case_of_a_markdown_link() {
+    let mut lib = Lib::new(
+        "plain-link-case",
+        &[
+            ("Essays/Note.md", NOTE),
+            (
+                "Journal/Today.md",
+                "# Today\n\nsee [note](../Essays/Note.md)\n",
+            ),
+        ],
+    );
+    let (today, doc) = open_in_a_window(&mut lib, "Journal/Today.md");
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("first rename");
+    let note = lib.id("Essays/Renamed.md");
+    lib.s.rename(&note, "note").expect("second rename");
+    lib.s
+        .save_editor(&today, &typed(&doc, " more"))
+        .expect("save");
+    assert_eq!(
+        lib.text("Journal/Today.md"),
+        "# Today\n\nsee [note](../Essays/note.md) more\n"
+    );
+}
+
+/// Wiki resolution lower-cases with Unicode rules, so an undone rename with a non-ASCII name must
+/// leave the author's letter case alone too.
+#[test]
+fn undoing_a_non_ascii_rename_leaves_the_editors_link_case_alone() {
+    let mut lib = Lib::new(
+        "unicode-case",
+        &[
+            ("Essays/Ärger.md", "# Ärger\n\nBody.\n"),
+            ("Journal/Today.md", "# Today\n\nsee [[ärger]]\n"),
+        ],
+    );
+    let (today, doc) = open_in_a_window(&mut lib, "Journal/Today.md");
+    let journal = lib.s.track_file_changes();
+    let note = lib.id("Essays/Ärger.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    let changes = journal.take();
+    lib.s.apply_file_history(&changes, false).expect("undo");
+    lib.s.save_editor(&today, &doc).expect("save after undo");
+    assert_eq!(
+        lib.bytes("Journal/Today.md"),
+        "# Today\n\nsee [[ärger]]\n",
+        "undo restored the bytes; the editor must not re-case a non-ASCII link"
+    );
+}
