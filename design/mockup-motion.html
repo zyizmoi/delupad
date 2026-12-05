@@ -518,7 +518,9 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){pal(false);slash(fa
 function slash(open){const m=$('#slash');if(open){m.style.display='block';arrive(m,{y:-D.s,dur:reduced?T.micro:T.short})}else if(m.style.display==='block')leave(m)}
 $('#w-slash').onclick=()=>slash($('#slash').style.display!=='block');
 $('#slash').onclick=()=>{$('#slash').style.display='none'};   // choosing: gone at once
-// sidebar: slides its own width; the page takes the room at once
+// sidebar: in the app the page keeps its width and glides half the sidebar's width by a prepaint
+// offset, the sidebar slides over it locked to the same progress, the room is laid out once when it
+// lands, and Playful bends the sidebar's edge (T3); this prototype shows the sidebar's slide alone
 $('#w-side').onclick=()=>{const s=$('#side'),hide=s.style.display!=='none';
   if(hide){if(reduced){s.style.display='none';return}play(s,[{transform:'none'},{transform:'translateX(-100%)'}],{duration:T.exit,easing:E.in}).finished.then(()=>s.style.display='none')}
   else{s.style.display='';if(!reduced)play(s,[{transform:'translateX(-100%)'},{transform:'none'}],{duration:T.medium,easing:E.out});}};
