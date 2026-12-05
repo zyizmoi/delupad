@@ -17,11 +17,13 @@ use delu_voice::{
 use gpui::{Bounds, Entity, Pixels, Point, Subscription, Task};
 
 use crate::input::TextField;
+pub(crate) use maker::Maker;
 use web_time::Instant;
 
 mod assist;
 mod fixture;
 mod flow;
+mod maker;
 mod page;
 pub(crate) mod prefs;
 mod store;

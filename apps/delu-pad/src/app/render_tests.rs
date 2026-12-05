@@ -4267,6 +4267,164 @@ fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
     }
 }
 
+// ---- the consent sheet, the hold and its banner (privacy UX B8)
+
+/// A note open, a remote provider picked, and a key in a throwaway store: the hold is real.
+#[cfg(not(target_family = "wasm"))]
+fn ready_remote(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.update(|_, app| {
+        crate::delu_settings::use_test_secrets(app);
+        crate::delu_settings::save_test_key(
+            app,
+            crate::delu_settings::Provider::Anthropic,
+            "sk-test-000000000000",
+        );
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = crate::delu_settings::Provider::Anthropic;
+                p.reader.model.clear();
+                p.reader.confirmed.clear();
+            },
+            cx,
+        );
+    });
+}
+
+#[gpui::test]
+fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.consent_held),
+        "a saved remote key holds the reader until it is confirmed"
+    );
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    for s in SIZES {
+        draw(cx, &ws, s);
+        assert!(
+            cx.debug_bounds("consent-sheet").is_some(),
+            "{s:?}: the sheet is drawn"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_held_banner_draws_until_it_is_closed_for_the_session(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    assert!(cx.debug_bounds("consent-banner").is_some());
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_consent::ConsentUi>()
+            .banner_hidden = true;
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(cx.debug_bounds("consent-banner").is_none());
+    // a new launch (a fresh UI) brings it back while the hold remains
+    cx.update(|_, app| app.set_global(crate::delu_consent::ConsentUi::default()));
+    draw(cx, &ws, (1360., 900.));
+    assert!(cx.debug_bounds("consent-banner").is_some());
+}
+
+#[gpui::test]
+fn the_settings_cadence_reads_held_and_offers_review(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for s in SIZES {
+        draw(cx, &ws, s);
+        assert!(
+            cx.debug_bounds("cadence-held").is_some(),
+            "{s:?}: the held hint is drawn"
+        );
+    }
+}
+
+/// A counting `MockLlm` as the bridge's client (the fake transport): a run would show in `calls`.
+#[cfg(not(target_family = "wasm"))]
+fn fake_bridge(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> std::sync::Arc<delu_ai::MockLlm> {
+    use std::sync::Arc;
+
+    let mock = Arc::new(delu_ai::MockLlm::new());
+    let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+    let built = crate::delu_reader::provider::Built {
+        client: delu_reader::SharedLlm::new(crate::delu_reader::provider::Llm(shared)),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "claude-haiku-5-5".into(),
+        },
+        mock: false,
+        refusal: None,
+    };
+    ws.update(cx, |w, _| {
+        let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
+        bridge.set_client(&built);
+        w.reader.mock = false;
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        assert!(w.reader.consent_held);
+    });
+    mock
+}
+
+/// No provider request is made while the hold is on: the bridge's MockLlm (the fake transport) is
+/// not called by Check me, and confirming the sheet runs it once.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_hold_sends_nothing_and_confirming_releases_the_request(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    assert_eq!(mock.calls(), 0, "the hold sent nothing");
+    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert_eq!(
+        cx.update(|_, app| crate::delu_consent::pending(app)),
+        Some(crate::delu_consent::Action::CheckMe)
+    );
+
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    cx.run_until_parked();
+    assert!(!cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(mock.calls() > 0, "Turn on Delu releases the held Check me");
+}
+
+/// `Not now` is no consent: the held Check me is dropped, nothing is sent, and automatic work never
+/// reopens the sheet on its own.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), 0, "Not now sends nothing");
+    assert!(!cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(cx.update(|_, app| !crate::delu_consent::auto_allowed(app)));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.consent_held),
+        "the hold remains"
+    );
+}
+
 /// A new callout keeps the writer's last colours but not a remembered glyph:
 /// the pear `!` is the default, a picked emoji stays with its callout.
 #[gpui::test]
@@ -4467,9 +4625,7 @@ fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.mobile.drawer),
         "the key opens the drawer"
     );
-    // the drawer slides in (the motion clock is real time): its rows are drawn
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    draw(cx, &ws, (390., 844.));
+    // its rows are drawn (the slide is motion, not content)
     let cur = ws
         .read_with(cx, |w, _| w.current.clone())
         .expect("the note");

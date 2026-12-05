@@ -23,7 +23,7 @@ use crate::app::Workspace;
 use crate::shared_store::SharedStore;
 
 const TALENT: &str = "Essays/Talent is a rumour.md";
-const SNAILBOX: &str = "Snailbox/Snailbox, the case against.md";
+const SNAILBOX: &str = "Projects/Snailbox/Snailbox, the case against.md";
 
 /// What the Graph says about the library: the figures of its status line and chips.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -355,7 +355,7 @@ fn a_note_renamed_in_a_folder_with_a_note_of_its_own_keeps_its_relations(cx: &mu
     let id = id_of(cx, &ws, SNAILBOX);
     ws.update(cx, |w, cx| w.gx_select(Some(SNAILBOX.into()), cx));
     rename(cx, &ws, &id, "Snailbox, the case against x");
-    let moved = "Snailbox/Snailbox, the case against x.md";
+    let moved = "Projects/Snailbox/Snailbox, the case against x.md";
     hold(cx, &ws, moved, &base, moved, 9_000, "renamed");
     assert_eq!(live(cx, &ws, moved).unwrap(), fresh(&lib, moved));
     let id = id_of(cx, &ws, moved);
@@ -377,7 +377,7 @@ fn a_note_moved_out_of_its_folder_and_back_keeps_its_relations(cx: &mut TestAppC
     ws.update(cx, |w, cx| {
         w.move_docs(std::slice::from_ref(&id), Some(odds), cx)
     });
-    let there = "Odds and ends/Talent is a rumour.md";
+    let there = "Inbox/Odds and ends/Talent is a rumour.md";
     hold(cx, &ws, there, &base, there, 9_000, "moved out");
     assert_eq!(live(cx, &ws, there).unwrap(), fresh(&lib, there));
     ws.update(cx, |w, cx| w.move_docs(&[id], Some(essays), cx));

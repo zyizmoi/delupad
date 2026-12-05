@@ -21,7 +21,7 @@ use crate::model::BlockKind;
 
 /// The most notes mirrored for retrieval of earlier notes, and the largest one.
 /// 300 left out the notes after the 300th path in a 419-file library, and with them the sources of its
-/// tensions (QA 42); the web demo has 59 notes, far under either number.
+/// tensions (QA 42); the web demo has 152 notes, far under either number.
 const MIRROR_NOTES: usize = 500;
 
 /// The first `n` of `items` by path: the same notes whatever order they came in (a sample that follows the
@@ -625,6 +625,16 @@ impl Workspace {
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
     pub(crate) fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
         let choice = crate::delu_settings::reader_choice(cx);
+        let prefs = crate::settings::prefs().reader;
+        // The consent sheet's answer is part of the settings, not the client: it changes while the
+        // choice stays the same.
+        let held = crate::delu_settings::consent_held(&prefs, Some(&choice));
+        if self.reader.consent_held != held {
+            self.reader.consent_held = held;
+            self.graph
+                .update(cx, |g, cx| g.set_disclosure_held(held, cx));
+            cx.notify();
+        }
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
         }
@@ -658,6 +668,7 @@ impl Workspace {
                 model: built.model.clone(),
                 mock: built.mock,
                 refusal: built.refusal.clone(),
+                disclosure_held: self.reader.consent_held,
             },
             cx,
         );
@@ -703,6 +714,8 @@ impl Workspace {
             "on battery"
         } else if !self.reader.spend.borrow().allows_auto(now) {
             "daily limit reached"
+        } else if self.reader.consent_held {
+            "held until you choose"
         } else if self.reader.refusal.is_some() {
             "no provider ready"
         } else {
@@ -712,6 +725,20 @@ impl Workspace {
             self.reader.held = held;
             self.reader_rest_delu(cx);
             cx.notify();
+        }
+        if held == "held until you choose"
+            && !crate::delu_consent::is_open(cx)
+            && crate::delu_consent::auto_allowed(cx)
+            && self
+                .reader
+                .bridge
+                .as_ref()
+                .and_then(|b| b.next_wake(now))
+                .is_some_and(|t| t <= now)
+        {
+            // The first automatic read that came due is the sheet's trigger (design §2.1); it runs
+            // once after the choice. Not at launch: nothing is due before an edit.
+            crate::delu_consent::request(crate::delu_consent::Action::AutoRead, cx);
         }
         let mut ticked = false;
         if held.is_empty() {
@@ -742,6 +769,11 @@ impl Workspace {
             } else {
                 Duration::ZERO
             }),
+            // The sheet is the first send: wake when that read falls due, so it opens then, not
+            // on the slow re-check.
+            ("held until you choose", Some(t)) => {
+                Duration::from_millis(t.saturating_sub(now)).max(Duration::from_secs(1))
+            }
             _ => HELD_RECHECK,
         };
         self.reader.wake = Some(cx.spawn(async move |this, cx| {
@@ -969,6 +1001,10 @@ impl Workspace {
             return;
         };
         self.reader_sync_client(cx);
+        if crate::delu_consent::request(crate::delu_consent::Action::CheckMe, cx) {
+            cx.notify();
+            return;
+        }
         if let Some(why) = self.reader.refusal.clone() {
             // the chosen model cannot run (no key, not signed in): Delu was asked and could not
             // The status words can be folded away on a narrow bar, so the refusal also comes as a toast
