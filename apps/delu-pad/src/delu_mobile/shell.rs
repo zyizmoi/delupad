@@ -5,8 +5,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, LongPressEvent,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, TouchPhase, Window, canvas,
+    div, prelude::FluentBuilder, px,
 };
 
 use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
@@ -106,6 +107,43 @@ impl Workspace {
         }
     }
 
+    /// The height of the row menu for `id` (what `design::hang` needs to pick a side).
+    fn row_menu_height_for(&self, id: &str) -> f32 {
+        crate::sidebar::row_menu_height(
+            crate::sidebar::ROW_ITEMS + usize::from(self.takes_children(id)),
+            crate::sidebar::ROW_DIVIDERS,
+        )
+    }
+
+    /// Whether `id` is a library row (a note or a folder) with a menu.
+    fn row_has_menu(&self, id: &str) -> bool {
+        self.entries.iter().any(|e| e.id == id)
+    }
+
+    /// Opens the row menu of `id` at `pos` (a long press, a right-click or its "...").
+    fn open_touch_row_menu(
+        &mut self,
+        id: &str,
+        pos: gpui::Point<gpui::Pixels>,
+        corner: gpui::Anchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.row_has_menu(id) {
+            return;
+        }
+        self.row_menu = Some(crate::app::RowMenu {
+            id: id.to_string(),
+            pos,
+            corner,
+            sub: false,
+            batch: false,
+            from: None,
+        });
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     /// One touch row. `two` adds the mono line under the title (the phone's note rows).
     #[allow(clippy::too_many_arguments)]
     fn touch_row(
@@ -124,7 +162,87 @@ impl Workspace {
     ) -> AnyElement {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
         let key = key.to_string();
-        let _ = menu_id;
+        // a library row has its menu: a "..." that is always drawn (a touch screen has no hover), a
+        // long press (design-notes: Library row, 500 ms) and a right-click
+        let menu = (key == "doc").then(|| {
+            let ws = cx.entity();
+            let (slot, lookup, mid) = (
+                format!("touch-more-{id}"),
+                self.more_bounds.clone(),
+                menu_id.clone(),
+            );
+            let record = (slot.clone(), self.more_bounds.clone());
+            let more = div()
+                .id(gpui::SharedString::from(format!("tr-more-{id}")))
+                // tests find the button by it
+                .when(cfg!(test), |d| {
+                    let name = format!("tr-more-{id}");
+                    d.debug_selector(move || name.clone())
+                })
+                .relative()
+                .flex_none()
+                .size(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(m.radius))
+                .child(icon("ellipsis", 18., c(Token::Ink3)))
+                .child(
+                    canvas(
+                        move |b, _, _| {
+                            record.1.borrow_mut().insert(record.0.clone(), b);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |w, _: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if w.row_menu.as_ref().is_some_and(|r| r.id == mid) {
+                        w.row_menu = None;
+                        cx.notify();
+                        return;
+                    }
+                    let Some(b) = lookup.borrow().get(&slot).copied() else {
+                        return;
+                    };
+                    let (pos, corner) = crate::design::hang(
+                        b,
+                        crate::design::Align::End,
+                        Some(w.row_menu_height_for(&mid)),
+                    );
+                    w.open_touch_row_menu(&mid, pos, corner, window, cx);
+                }));
+            // the long press anywhere on the row
+            let lid = menu_id.clone();
+            let press = canvas(
+                |b, _, _| b,
+                move |b, _, window, _| {
+                    window.on_mouse_event(move |ev: &LongPressEvent, phase, window, cx| {
+                        if phase.bubble()
+                            && ev.phase == TouchPhase::Started
+                            && b.contains(&ev.start_position)
+                        {
+                            let (id, at) = (lid.clone(), ev.start_position);
+                            ws.update(cx, |w, cx| {
+                                w.open_touch_row_menu(&id, at, gpui::Anchor::TopLeft, window, cx)
+                            });
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0();
+            (more, press)
+        });
+        let (more_btn, press) = match menu {
+            Some((a, b)) => (Some(a), Some(b)),
+            None => (None, None),
+        };
         let two = sub.is_some();
         let probe = crate::devtools::row_probe(label.clone());
         // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
@@ -191,6 +309,20 @@ impl Workspace {
                     .text_color(c(Token::Ink3))
                     .child(n.to_string())
             }))
+            .children(more_btn)
+            .children(press)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let id = id.to_string();
+                    move |w, ev: &gpui::MouseDownEvent, window, cx| {
+                        if id.is_empty() || !w.row_has_menu(&id) {
+                            return;
+                        }
+                        w.open_touch_row_menu(&id, ev.position, gpui::Anchor::TopLeft, window, cx);
+                    }
+                }),
+            )
             .on_click(cx.listener(move |w, _: &gpui::ClickEvent, window, cx| {
                 if key == "graph" {
                     w.mobile.drawer = false;

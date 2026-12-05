@@ -57,6 +57,21 @@ const PROGRESS_TICK: Duration = Duration::from_secs(1);
 /// How long the decision gate may take before the paragraph is let through.
 const DECISION_LIMIT: Duration = Duration::from_millis(4_000);
 
+/// A source the mirror knows by title but without a date (an editor save can drop the front matter)
+/// still shows the date the library's own file has (QA 45 item 4). The library is a fallback, never
+/// a replacement for a date the mirror already read.
+fn source_title(
+    mirror: Option<(String, Option<String>)>,
+    library: Option<(String, Option<String>)>,
+) -> Option<(String, Option<String>)> {
+    match (mirror, library) {
+        (Some((title, Some(date))), _) => Some((title, Some(date))),
+        (Some((title, None)), Some((_, Some(date)))) => Some((title, Some(date))),
+        (Some(known), _) => Some(known),
+        (None, library) => library,
+    }
+}
+
 impl Workspace {
     /// The open note as the mirror knows it: its path and Markdown.
     pub(crate) fn reader_note(&self, cx: &gpui::App) -> Option<(String, String)> {
@@ -1757,8 +1772,7 @@ impl Workspace {
             .filter(|a| shown(a) && !self.reader.detached.iter().any(|d| d.id == a.id.as_str()))
             .map(|a| {
                 Card::from_annotation(a, &|id| {
-                    b.note_title(id)
-                        .or_else(|| self.library_title_of(id.as_str()))
+                    source_title(b.note_title(id), self.library_title_of(id.as_str()))
                 })
             })
             .collect();
@@ -2398,5 +2412,31 @@ mod sample_tests {
         }
         assert_eq!(take(paths.to_vec()), ["Z.md", "a.md", "b/a.md"]);
         assert_eq!(take(rev), take(paths.to_vec()));
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::source_title;
+
+    #[test]
+    fn a_source_the_mirror_knows_still_gets_the_library_date() {
+        let name = "Why I quit tracking habits".to_owned();
+        assert_eq!(
+            source_title(
+                Some((name.clone(), None)),
+                Some((name.clone(), Some("19 Sep".into())))
+            ),
+            Some((name, Some("19 Sep".into())))
+        );
+        // a date from the mirror is already short and correct: the library does not replace it
+        assert_eq!(
+            source_title(
+                Some(("In defence".into(), Some("4 Dec".into()))),
+                Some(("In defence".into(), Some("19 Sep".into())))
+            ),
+            Some(("In defence".into(), Some("4 Dec".into())))
+        );
+        assert_eq!(source_title(None, None), None);
     }
 }
