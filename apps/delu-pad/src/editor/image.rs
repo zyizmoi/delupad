@@ -3228,7 +3228,35 @@ fn adopt_file(cached: &Path) -> Option<PathBuf> {
 /// the fetch goes out with a browser's User-Agent.
 const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
+/// How far a fetch may reach. A shipped build only ever uses `Public`: a note's image link
+/// must not make the reader's machine ping itself or a LAN neighbour. Tests fetch from loopback.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Public,
+    #[cfg(test)]
+    Any,
+}
+
 fn download(url: &str, dest: &Path) -> bool {
+    download_with(url, dest, Reach::Public)
+}
+
+/// `download` without the public-address policy: loopback servers in tests only.
+#[cfg(test)]
+fn download_any(url: &str, dest: &Path) -> bool {
+    download_with(url, dest, Reach::Any)
+}
+
+fn download_with(url: &str, dest: &Path, reach: Reach) -> bool {
+    // The policy comes first: a refused URL makes no folder, no `.part` file and no request.
+    let (proto, pins) = match reach {
+        Reach::Public => match public_pins(url) {
+            Some(pins) => ("=https", pins),
+            None => return false,
+        },
+        #[cfg(test)]
+        Reach::Any => ("=http,https", Vec::new()),
+    };
     let Some(dir) = dest.parent() else {
         return false;
     };
@@ -3250,23 +3278,10 @@ fn download(url: &str, dest: &Path) -> bool {
         return false;
     };
     let mut curl = std::process::Command::new("curl");
-    curl.args([
-        "-q",
-        "-gfsSL",
-        "--proto",
-        "=http,https",
-        "--proto-redir",
-        "=http,https",
-        "--max-time",
-        "60",
-        "-A",
-        BROWSER_UA,
-        "--",
-    ])
-    .arg(url)
-    .stdin(std::process::Stdio::null())
-    .stdout(file)
-    .stderr(std::process::Stdio::null());
+    curl.args(curl_args(url, proto, &pins))
+        .stdin(std::process::Stdio::null())
+        .stdout(file)
+        .stderr(std::process::Stdio::null());
     // No console window flashing up on Windows (#415).
     #[cfg(target_os = "windows")]
     {
@@ -3286,6 +3301,176 @@ fn download(url: &str, dest: &Path) -> bool {
         let _ = delu_doc::vfs::remove_file(&tmp);
     }
     ok
+}
+
+/// The curl arguments for one fetch. `proto`: what the first hop may speak; redirects are
+/// https only and at most three. `pins` are the already-checked addresses of the first hop,
+/// so curl cannot resolve the name to a different host between the check and the request.
+fn curl_args(url: &str, proto: &str, pins: &[(String, u16, std::net::IpAddr)]) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-q",
+        "-gfsSL",
+        "--proto",
+        proto,
+        "--proto-redir",
+        "=https",
+        "--max-redirs",
+        "3",
+        "--max-time",
+        "60",
+        "-A",
+        BROWSER_UA,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    for (host, port, ip) in pins {
+        args.push("--resolve".to_owned());
+        args.push(match ip {
+            // curl wants an IPv6 address in brackets inside `--resolve`.
+            std::net::IpAddr::V6(_) => format!("{host}:{port}:[{ip}]"),
+            std::net::IpAddr::V4(_) => format!("{host}:{port}:{ip}"),
+        });
+    }
+    args.push("--".to_owned());
+    args.push(url.to_owned());
+    args
+}
+
+/// The addresses curl may use for `url`: `https` to a host whose every address is public.
+/// `None` refuses the fetch; an empty list means the host is an IP literal (nothing to pin).
+fn public_pins(url: &str) -> Option<Vec<(String, u16, std::net::IpAddr)>> {
+    let (host, port, https) = host_of(url)?;
+    if !https {
+        return None;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return is_public(ip).then(Vec::new);
+    }
+    let addrs = public_addrs(host, resolve_host);
+    (!addrs.is_empty()).then(|| {
+        addrs
+            .into_iter()
+            .map(|ip| (host.to_owned(), port, ip))
+            .collect()
+    })
+}
+
+/// The host, port and whether it is `https` in a URL; `None` for anything else: another
+/// scheme, no host, bad characters. Userinfo is dropped and `[v6]` brackets taken off.
+fn host_of(url: &str) -> Option<(&str, u16, bool)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let https = if scheme.eq_ignore_ascii_case("https") {
+        true
+    } else if scheme.eq_ignore_ascii_case("http") {
+        false
+    } else {
+        return None;
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let hostport = rest[..end]
+        .rsplit_once('@')
+        .map_or(&rest[..end], |(_, h)| h);
+    let (host, port) = if let Some(after) = hostport.strip_prefix('[') {
+        let (host, after) = after.split_once(']')?;
+        let port = match after {
+            "" => None,
+            _ => Some(after.strip_prefix(':')?),
+        };
+        (host, port)
+    } else {
+        match hostport.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (hostport, None),
+        }
+    };
+    if host.is_empty() {
+        return None;
+    }
+    if host.parse::<std::net::IpAddr>().is_err() {
+        // A name: labels of letters, digits, `-` and `_`; a trailing dot is allowed.
+        let name = host.strip_suffix('.').unwrap_or(host);
+        let valid = name.len() <= 253
+            && name.split('.').all(|l| {
+                !l.is_empty()
+                    && l.len() <= 63
+                    && !l.starts_with('-')
+                    && !l.ends_with('-')
+                    && l.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            });
+        if !valid {
+            return None;
+        }
+    }
+    let port = match port {
+        None if https => 443,
+        None => 80,
+        Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => p.parse().ok()?,
+        Some(_) => return None,
+    };
+    Some((host, port, https))
+}
+
+/// `host`'s addresses, kept only when every one is public. A name that is this machine's
+/// (`localhost`, `*.localhost`, `*.local`) is refused without asking a resolver; so is a name
+/// that resolves to nothing or mixes a private address with a public one.
+fn public_addrs(
+    host: &str,
+    resolve: impl Fn(&str) -> Vec<std::net::IpAddr>,
+) -> Vec<std::net::IpAddr> {
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    if name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local") {
+        return Vec::new();
+    }
+    let addrs = resolve(host);
+    if addrs.is_empty() || addrs.iter().any(|ip| !is_public(*ip)) {
+        return Vec::new();
+    }
+    addrs
+}
+
+/// The addresses `host` resolves to here, as curl would get them (empty when it fails).
+fn resolve_host(host: &str) -> Vec<std::net::IpAddr> {
+    use std::net::ToSocketAddrs as _;
+    (host, 0)
+        .to_socket_addrs()
+        .map(|a| a.map(|s| s.ip()).collect())
+        .unwrap_or_default()
+}
+
+/// Whether `ip` is a public internet address: not this machine, not a LAN neighbour, and not
+/// a range a note has no business reaching. An IPv4 address written inside IPv6 is judged as IPv4.
+fn is_public(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+        v4 => v4,
+    };
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_unspecified()
+                // `0.0.0.0/8`, "this network"; only `.0` counts as unspecified.
+                || a == 0
+                // `100.64/10`, carrier-grade NAT.
+                || (a == 100 && (64..128).contains(&b)))
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // `fc00::/7` unique-local, `fe80::/10` link-local.
+                || first & 0xfe00 == 0xfc00
+                || first & 0xffc0 == 0xfe80)
+        }
+    }
 }
 
 /// Crops and turns the image `rot` quarter turns counter-clockwise (BGRA).
@@ -3737,13 +3922,194 @@ mod tests {
             let _ = s.write_all(&body);
         });
         let dest = dir.join("out");
-        assert!(super::download(
+        assert!(super::download_any(
             &format!("http://127.0.0.1:{port}/x"),
             &dest
         ));
         let ua = rx.recv().unwrap();
         assert!(ua.starts_with("user-agent: mozilla/5.0"), "got: {ua:?}");
         assert!(dest.fs_is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `is_public`: loopback, LAN, link-local, CGNAT, reserved and IPv4-mapped loopback are
+    /// refused; real internet addresses are allowed.
+    #[test]
+    fn a_public_address_is_not_this_machine_or_a_lan() {
+        for bad in [
+            "127.0.0.1",
+            "::1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "169.254.169.254",
+            "192.0.2.1",
+            "0.1.2.3",
+            "0.0.0.0",
+            "::",
+            "fc00::1",
+            "fe80::1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(!super::is_public(bad.parse().unwrap()), "{bad}");
+        }
+        for ok in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "2606:4700:4700::1111",
+            "::ffff:1.1.1.1",
+        ] {
+            assert!(super::is_public(ok.parse().unwrap()), "{ok}");
+        }
+    }
+
+    #[test]
+    fn a_url_gives_its_host_port_and_scheme() {
+        assert_eq!(
+            super::host_of("http://user:pw@1.1.1.1:8080/a.png"),
+            Some(("1.1.1.1", 8080, false))
+        );
+        assert_eq!(
+            super::host_of("HTTPS://example.com/x"),
+            Some(("example.com", 443, true))
+        );
+        assert_eq!(super::host_of("https://[::1]/x"), Some(("::1", 443, true)));
+        for no in [
+            "ftp://e.com/x",
+            "file:///tmp/x.png",
+            "data:image/png;base64,AA",
+            "//e.com/x",
+            "https://",
+            "https:///x",
+            "https://e.com:abc/x",
+            "https://a b/x",
+        ] {
+            assert_eq!(super::host_of(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn only_a_fully_public_resolution_may_be_fetched() {
+        use std::net::IpAddr;
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let one = |s: &str| vec![ip(s)];
+        assert_eq!(
+            super::public_addrs("e.com", |_| one("1.1.1.1")),
+            one("1.1.1.1")
+        );
+        assert!(
+            super::public_addrs("e.com", |_| one("10.0.0.1")).is_empty(),
+            "a private answer is refused"
+        );
+        assert!(
+            super::public_addrs("e.com", |_| vec![ip("1.1.1.1"), ip("10.0.0.1")]).is_empty(),
+            "a mixed answer is refused"
+        );
+        assert!(super::public_addrs("e.com", |_| Vec::new()).is_empty());
+        // A name for this machine never reaches a resolver.
+        for local in ["localhost", "dev.localhost", "nas.local", "LOCALHOST"] {
+            assert!(
+                super::public_addrs(local, |_| vec![ip("1.1.1.1")]).is_empty(),
+                "{local}"
+            );
+        }
+    }
+
+    #[test]
+    fn curl_follows_no_plain_http_redirect_and_keeps_the_checked_addresses() {
+        use std::net::IpAddr;
+        let args = super::curl_args(
+            "https://e.com/x.png",
+            "=https",
+            &[(
+                "e.com".to_owned(),
+                443,
+                "1.1.1.1".parse::<IpAddr>().unwrap(),
+            )],
+        );
+        let has = |flag: &str, value: &str| args.windows(2).any(|w| w[0] == flag && w[1] == value);
+        assert!(has("--proto", "=https"), "{args:?}");
+        assert!(has("--proto-redir", "=https"), "{args:?}");
+        assert!(has("--max-redirs", "3"), "{args:?}");
+        assert!(has("--resolve", "e.com:443:1.1.1.1"), "{args:?}");
+        assert_eq!(args.last().unwrap(), "https://e.com/x.png");
+    }
+
+    /// A loopback server answering `n` requests with `reply`; its port.
+    fn serve(n: usize, reply: impl Fn(usize) -> String + Send + 'static) -> u16 {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for i in 0..n {
+                let Ok((mut s, _)) = l.accept() else { return };
+                let mut req = [0u8; 2048];
+                let _ = s.read(&mut req);
+                let _ = s.write_all(reply(i).as_bytes());
+            }
+        });
+        port
+    }
+
+    /// The policy is checked before anything is written or requested: a loopback address, a
+    /// public plain-http URL and a malformed one are refused, and the socket accepts nothing.
+    #[test]
+    fn a_private_or_plain_http_url_is_refused_before_any_request() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!("qmd-img-refuse-{}", uuid::Uuid::new_v4()));
+        let remote = dir.join("assets/remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        let dest = remote.join("x");
+        for url in [
+            format!("http://127.0.0.1:{port}/x.png"),
+            format!("https://127.0.0.1:{port}/x.png"),
+            format!("http://[::1]:{port}/x.png"),
+            "http://1.1.1.1/x.png".to_owned(),
+            "ftp://1.1.1.1/x.png".to_owned(),
+        ] {
+            assert!(!super::download(&url, &dest), "{url}");
+        }
+        assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
+        assert!(l.accept().is_err(), "the policy let a request out");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A 404, a 500 and a redirect all fail the fetch and leave no `.part` behind.
+    #[test]
+    #[cfg(unix)]
+    fn a_failed_fetch_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("qmd-img-fail-{}", uuid::Uuid::new_v4()));
+        let remote = dir.join("assets/remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        let dest = remote.join("x");
+        let status = |line: &str| {
+            format!("HTTP/1.1 {line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        };
+        let port = serve(1, move |_| status("404 Not Found"));
+        assert!(!super::download_any(
+            &format!("http://127.0.0.1:{port}/x"),
+            &dest
+        ));
+        let port = serve(1, move |_| status("500 Internal Server Error"));
+        assert!(!super::download_any(
+            &format!("http://127.0.0.1:{port}/x"),
+            &dest
+        ));
+        // Plain http redirects are refused outright (https only), so this is already a failure.
+        let port = serve(1, |_| {
+            "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_owned()
+        });
+        assert!(!super::download_any(
+            &format!("http://127.0.0.1:{port}/x"),
+            &dest
+        ));
+        assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
