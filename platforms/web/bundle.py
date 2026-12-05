@@ -12,7 +12,7 @@ bundle itself is `QMZ1` + zlib: a static host serves .qmdb uncompressed.
 
 usage: platforms/web/bundle.py <library dir> <out.qmdb>
 """
-import io, os, shutil, struct, sys, zlib
+import hashlib, io, json, os, re, shutil, struct, sys, zlib
 
 root, out = os.path.abspath(sys.argv[1]), sys.argv[2]
 lazy_dir = out[:-len('.qmdb')] if out.endswith('.qmdb') else out + '.files'
@@ -21,7 +21,34 @@ PICTURES = ('.jpg', '.jpeg', '.png', '.gif', '.webp')
 prefixes = {root + '/', os.path.realpath(root) + '/'}
 n = size = 0
 lazy = []
+payload = []  # (library path, packed bytes) of the seed notes, for the manifest
+# The hash of the last shipped welcome note (before the Delu wording, B7-1). A browser
+# that has no seed manifest yet may replace a file only when its bytes are one we know.
+LEGACY = ['446e72ee3c55a133479bc1549864cf1826aa767b5067a9680e128b7abe216082']
 shutil.rmtree(lazy_dir, ignore_errors=True)
+
+# Every [[link]] in the welcome note names a note in this library, case-insensitively (audit #33):
+# a broken promise fails the build rather than shipping.
+def check_welcome():
+    path = os.path.join(root, 'Welcome to Delu Pad.md')
+    if not os.path.isfile(path):
+        return
+    text = open(path, encoding='utf-8').read()
+    if 'second reader' in text.lower():
+        sys.exit(f'bundle: {path}: the old "second reader" wording')
+    stems = set()
+    for dirpath, _, files in os.walk(root):
+        for name in files:
+            if name.endswith('.md'):
+                rel = os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, '/')
+                stems.add(rel[:-3].lower())
+                stems.add(name[:-3].lower())
+    for m in re.finditer(r'\[\[([^\]]+)\]\]', text):
+        target = m.group(1).split('|')[0].split('#')[0].strip().lower()
+        if target and target not in stems:
+            sys.exit(f'bundle: {path}: [[{m.group(1)}]] names no .md file')
+
+check_welcome()
 
 def put(f, rel, data):
     rel = rel.encode()
@@ -52,7 +79,38 @@ for dirpath, dirs, files in os.walk(root):
                 data = text.encode()
         put(f, rel, data)
         n += 1; size += len(data)
+        if not rel.startswith(('.web/', '.delu/')):
+            payload.append((rel, data))
 put(f, '.web/lazy', '\n'.join(lazy).encode())
+# The seed manifest: the version is the payload's content address, so any seed edit changes it.
+payload.sort(key=lambda e: e[0])
+version = hashlib.sha256(b''.join(p.encode() + b'\0' + d for p, d in payload)).hexdigest()
+manifest = {
+    'version': version,
+    'files': {p: hashlib.sha256(d).hexdigest() for p, d in payload},
+    'legacy': LEGACY,
+}
+put(f, '.web/seed.json', json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode())
+sibling = (out[:-len('.qmdb')] if out.endswith('.qmdb') else out) + '.seed.json'
+with open(sibling, 'w', encoding='utf-8') as m:
+    json.dump(manifest, m, indent=2, sort_keys=True)
+    m.write('\n')
 raw = f.getvalue()
 open(out, 'wb').write(b'QMZ1' + zlib.compress(raw, 9))
+# The manifest shipped beside it must describe the bytes actually packed (the app trusts it
+# to decide what to replace): read the written bundle back and check every hash.
+probe = raw
+at = 0
+packed = {}
+while at < len(probe):
+    l = struct.unpack_from('<I', probe, at)[0]; at += 4
+    path = probe[at:at + l].decode(); at += l
+    l = struct.unpack_from('<I', probe, at)[0]; at += 4
+    packed[path] = probe[at:at + l]; at += l
+for path, digest in manifest['files'].items():
+    if hashlib.sha256(packed.get(path, b'')).hexdigest() != digest:
+        sys.exit(f'bundle: manifest hash for {path} does not match the packed bytes')
+again = hashlib.sha256(b''.join(p.encode() + b'\0' + packed[p] for p in sorted(manifest['files']))).hexdigest()
+if again != manifest['version']:
+    sys.exit('bundle: manifest version does not match the packed bytes')
 print(f'{out}: {n} files, {size / 1e6:.1f} MB ({os.path.getsize(out) / 1e6:.2f} MB packed); {len(lazy)} pictures in {lazy_dir} ({sum(os.path.getsize(os.path.join(lazy_dir, r)) for r in lazy) / 1e6:.1f} MB)')
