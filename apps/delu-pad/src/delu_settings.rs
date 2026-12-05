@@ -799,7 +799,13 @@ pub(crate) fn preselect_dev_proxy(reader: &mut ReaderPrefs) {
 /// A throwaway secret store for a render test: never the app's real keychain entry.
 #[cfg(test)]
 pub(crate) fn use_test_secrets(cx: &mut App) {
-    cx.set_global(SharedSecrets(Secrets::Memory(MemorySecretStore::new())));
+    let store = Secrets::Memory(MemorySecretStore::new());
+    if cx.has_global::<ReaderUi>() {
+        // the page opened before the test store existed; point it at the same store so a key saved
+        // after the page opened is visible to the page, as it is in the app
+        cx.global_mut::<ReaderUi>().secrets = store.clone();
+    }
+    cx.set_global(SharedSecrets(store));
 }
 
 /// A key in that store, for the tests that need a provider ready to send.
