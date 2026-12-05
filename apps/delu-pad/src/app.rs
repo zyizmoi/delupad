@@ -3965,7 +3965,14 @@ impl Workspace {
             // root takes focus; anything inside that takes focus did so first.
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|w, _, window, cx| {
+                cx.listener(|w, ev: &MouseDownEvent, window, cx| {
+                    if w.view == View::Doc
+                        && let Some(ed) = w.editor.clone()
+                    {
+                        ed.update(cx, |e, cx| {
+                            e.dismiss_floating_toolbar(ev.position, window, cx)
+                        });
+                    }
                     if w.view == View::Doc
                         && w.editor
                             .as_ref()
