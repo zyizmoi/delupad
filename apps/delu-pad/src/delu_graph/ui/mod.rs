@@ -579,7 +579,7 @@ impl Workspace {
         }
         // drawn from the start note to the end note, one line after another, 600 ms at most
         // (design/motion.md, "Graph": path reveal); every line at once at the Reduced level
-        if crate::design::motion::full() && !m.edges.is_empty() {
+        if crate::design::motion::playful() && !m.edges.is_empty() {
             use std::hash::{Hash, Hasher};
             let mut h = std::hash::DefaultHasher::new();
             (from, to, ps.route, &ps.avoid).hash(&mut h);
