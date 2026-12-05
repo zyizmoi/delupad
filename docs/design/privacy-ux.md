@@ -737,7 +737,7 @@ Delu Pad has no account, no telemetry, no crash reporting, no update check and n
 - **Sync** sends this folder, including `.delu/`, to the git remote you name.
 - **Earlier-note search** downloads a 30 MB model once from huggingface.co, then runs on the device; matched passages can travel with a Delu read.
 - **Web images** are off by default; a click loads one.
-- **Voice** runs on the device where the browser can; cloud speech sends audio to Google, Apple or Microsoft only after a sheet names the maker. Groq is planned, not in this build.
+- **Voice** runs on the device where the browser can; cloud speech sends audio to Google (Chrome) or Apple (Safari), and to the browser's own service otherwise, only after a sheet names the maker. Groq is planned, not in this build.
 - **Links and web search** open in your browser and send the address or the selected text to the site you chose.
 
 The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/network.md](docs/architecture/network.md) list every host and switch. Delu never writes your text.

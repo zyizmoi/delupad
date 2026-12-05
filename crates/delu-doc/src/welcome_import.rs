@@ -228,6 +228,7 @@ mod tests {
             [
                 "Delu in the margin",
                 "Markdown basics",
+                "Network and privacy",
                 "Shortcuts and tips",
                 "Your files"
             ]
