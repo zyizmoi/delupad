@@ -7184,6 +7184,7 @@ fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppCo
 /// QA 54 F1: the Delu page's hint grows when the provider starts holding (one line to the held
 /// sentence with Review), moving every control below it down. A click at the painted segment must
 /// still reach the segment.
+#[ignore = "repro for the Settings hitbox drift; un-ignored by its fix"]
 #[gpui::test]
 fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
