@@ -1406,6 +1406,33 @@ impl Core {
         self.insert_object(InlineKind::DocLink(l.clone()))
     }
 
+    /// Replace `range` in `id` with `label` carrying a `[[target]]` link (one
+    /// undo step). A target that differs from the label writes `[[target|label]]`.
+    pub fn insert_wikilink(
+        &mut self,
+        id: BlockId,
+        range: Range<usize>,
+        target: &str,
+        label: &str,
+    ) -> Option<Pos> {
+        let marks = self.text_of(id)?.marks_at(range.start);
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        let mut marks = marks;
+        marks.link = Some(if target == label {
+            format!("delu-wiki:{target}")
+        } else {
+            format!("delu-wiki:{target}|{label}")
+        });
+        let mut ins = RichText::default();
+        ins.push(label, marks);
+        let t = self.text_mut(id)?;
+        t.replace(range.start..range.end.min(t.len()), &ins);
+        let p = Pos::new(id, range.start + label.len());
+        self.sel = Selection::caret(p);
+        Some(p)
+    }
+
     fn insert_object(&mut self, kind: InlineKind) -> Option<Pos> {
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
@@ -5111,7 +5138,8 @@ mod tests {
     fn enter_leaves_a_one_child_callout_or_quote() {
         // A callout made by `/callout` holds one empty paragraph. Enter leaves
         // the container as it is and starts a paragraph below it.
-        let mut c = doc("<title>T</title><callout emoji=\"!\"><p></p></callout>");
+        let start = "<title>T</title><callout emoji=\"!\"><p></p></callout>";
+        let mut c = doc(start);
         let kid = id(&c, 1);
         c.sel = Selection::caret(Pos::new(kid, 0));
         c.enter();
@@ -5148,6 +5176,27 @@ mod tests {
             "<title>T</title>\n<callout emoji=\"!\">\n  <p>a</p>\n</callout>\n<p></p>\n"
         );
         assert_eq!(c.sel.head.block, empty);
+    }
+
+    #[test]
+    fn a_wiki_link_replaces_the_query_and_writes_brackets() {
+        let mut c = doc("<title>T</title><p>See [[Ide</p>");
+        let b = id(&c, 1);
+        let end = c.len_of(b);
+        c.sel = Selection::caret(Pos::new(b, end));
+        assert!(c.insert_wikilink(b, 4..end, "Ideas", "Ideas").is_some());
+        let t = c.text_of(b).unwrap();
+        assert_eq!(t.text, "See Ideas");
+        assert_eq!(
+            t.spans().find_map(|(_, m)| m.link.clone()).as_deref(),
+            Some("delu-wiki:Ideas")
+        );
+        assert!(
+            crate::markdown::write_file(&c.doc, "", None).contains("See [[Ideas]]"),
+            "the writer emits the link as written"
+        );
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "See [[Ide");
     }
 
     #[test]

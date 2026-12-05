@@ -52,11 +52,21 @@ pub struct Links {
     refs: (Option<u64>, Vec<String>),
 }
 
-/// The open @ panel: `trigger` is the byte offset of the "@", the query is
-/// `text[start..caret]`.
+/// Which picker is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MentionKind {
+    /// `@`: a link to a note, written as a cite.
+    At,
+    /// `[[`: a wiki link, written `[[title]]` in the file.
+    Wiki,
+}
+
+/// The open link picker: `trigger` is the byte offset of the "@" or "[[" and
+/// the query is `text[start..caret]`.
 #[derive(Clone, Debug)]
 pub struct Mention {
     pub block: BlockId,
+    pub kind: MentionKind,
     pub trigger: usize,
     pub start: usize,
     pub selected: usize,
@@ -80,6 +90,24 @@ fn folder_avatar(size: f32) -> Div {
         .items_center()
         .justify_center()
         .child(crate::ui::icon("folder", size * 0.625, Theme::bg_body()))
+}
+
+/// A picked note's title as `[[…]]` can carry it: a control character or a
+/// closing bracket would end the link early, and a `|` would split the target,
+/// so they become spaces (the label keeps the rest of the title).
+pub(super) fn wiki_parts(title: &str) -> (String, String) {
+    let label: String = title
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| *c != ']')
+        .collect();
+    let target = label.replace('|', " ").trim().to_string();
+    let label = label.trim().to_string();
+    if target.is_empty() {
+        (label.clone(), label)
+    } else {
+        (target, label)
+    }
 }
 
 impl Links {
@@ -154,7 +182,7 @@ impl Editor {
 
     // ---- @ panel
 
-    pub(super) fn maybe_open_mention(&mut self, trigger_len: usize) {
+    pub(super) fn maybe_open_mention(&mut self, kind: MentionKind, trigger_len: usize) {
         let h = self.core.sel.head;
         if h.block == crate::editor::core::TITLE
             || self.core.is_code(h.block)
@@ -165,13 +193,60 @@ impl Editor {
         if !self.core.kind_of(h.block).is_some_and(|k| k.has_text()) {
             return;
         }
+        let text = self
+            .core
+            .text_of(h.block)
+            .map(|t| t.text.as_str())
+            .unwrap_or("");
+        let trigger = h.offset - trigger_len;
+        let typed = text.get(trigger..h.offset);
+        let ok = match kind {
+            MentionKind::At => matches!(typed, Some("@") | Some("＠")),
+            MentionKind::Wiki => typed == Some("[["),
+        };
+        if !ok {
+            return;
+        }
         self.mention = Some(Mention {
             block: h.block,
-            trigger: h.offset - trigger_len,
+            kind,
+            trigger,
             start: h.offset,
             selected: 0,
         });
         self.mention_scroll.set_offset(Point::default());
+    }
+
+    /// The `[[query]]` just finished (or an open wiki picker's query): the
+    /// block, the span to replace, and the text it shows. Only a complete
+    /// `[[…]]` closes with no newline inside it.
+    pub(super) fn wiki_closed_span(&self) -> Option<(BlockId, std::ops::Range<usize>, String)> {
+        let head = self.core.sel.head;
+        let text = self.core.text_of(head.block)?.text.clone();
+        let (trigger, caret) = match self
+            .mention
+            .as_ref()
+            .filter(|m| m.kind == MentionKind::Wiki && m.block == head.block)
+        {
+            Some(m) => (m.trigger, head.offset),
+            None => (text.get(..head.offset)?.rfind("[[")?, head.offset),
+        };
+        let inner = text.get(trigger + 2..caret)?.strip_suffix("]]")?;
+        (!inner.is_empty() && !inner.contains(['\n', '\r']))
+            .then(|| (head.block, trigger..caret, inner.to_string()))
+    }
+
+    /// Turn a finished `[[query]]` into a chip, or leave the text raw. True when
+    /// a chip was made.
+    pub(super) fn chipify_wiki(&mut self) -> bool {
+        let Some((block, range, query)) = self.wiki_closed_span() else {
+            return false;
+        };
+        let (target, label) = wiki_parts(&query);
+        self.mention = None;
+        self.core
+            .insert_wikilink(block, range, &target, &label)
+            .is_some()
     }
 
     pub(super) fn sync_mention(&mut self) {
@@ -187,12 +262,18 @@ impl Editor {
         let query = text
             .get(m.start..sel.head.offset.max(m.start))
             .unwrap_or("");
+        let prefix_ok = match m.kind {
+            MentionKind::At => matches!(text.get(m.trigger..m.start), Some("@") | Some("＠")),
+            MentionKind::Wiki => text.get(m.trigger..m.start) == Some("[["),
+        };
+        let closed = m.kind == MentionKind::Wiki && query.contains("]]");
         let close = !sel.is_collapsed()
             || self.core.in_block_mode()
             || sel.head.block != m.block
             || sel.head.offset < m.start
             || sel.head.offset > text.len()
-            || !matches!(text.get(m.trigger..m.start), Some("@") | Some("＠"))
+            || !prefix_ok
+            || closed
             || query.contains('\n')
             || query.chars().count() > 40
             || (query.ends_with(' ') && self.mention_results().is_empty());
@@ -215,20 +296,29 @@ impl Editor {
             .text_of(m.block)
             .map(|t| t.text.as_str())
             .unwrap_or("");
-        text.get(m.start..self.core.sel.head.offset)
-            .unwrap_or("")
-            .trim()
-            .to_string()
+        let raw = text.get(m.start..self.core.sel.head.offset).unwrap_or("");
+        // A closing `]]` ends the link, not the search: the rows stay while
+        // the closing bracket is typed.
+        let raw = match m.kind {
+            MentionKind::At => raw,
+            MentionKind::Wiki => raw.split(']').next().unwrap_or(""),
+        };
+        raw.trim().to_string()
     }
 
     /// Matching documents: the most recently opened first, or title matches.
     fn mention_results(&self) -> Vec<DocRef> {
         let q = self.mention_query().to_lowercase();
+        let folders = self
+            .mention
+            .as_ref()
+            .is_some_and(|m| m.kind == MentionKind::At);
         let mut out: Vec<DocRef> = self
             .links
             .docs
             .iter()
-            .filter(|d| d.id != self.links.me)
+            // A wiki link names a note; the @ panel links folders too.
+            .filter(|d| d.id != self.links.me && (folders || !d.folder))
             .cloned()
             .collect();
         if q.is_empty() {
@@ -241,7 +331,7 @@ impl Editor {
         out
     }
 
-    /// Keys while the @ panel is open. Returns true when consumed.
+    /// Keys while the link picker is open. Returns true when consumed.
     pub(super) fn mention_key(
         &mut self,
         up: Option<bool>,
@@ -276,7 +366,13 @@ impl Editor {
         if enter {
             match results.get(m.selected) {
                 Some(d) => self.pick_mention(d.clone(), window, cx),
-                None => self.mention = None,
+                None => {
+                    self.mention = None;
+                    // A raw `[[query]]` with no match still becomes a chip.
+                    if m.kind == MentionKind::Wiki {
+                        self.chipify_wiki();
+                    }
+                }
             }
             cx.notify();
             return true;
@@ -287,16 +383,31 @@ impl Editor {
     fn pick_mention(&mut self, d: DocRef, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.mention.take() else { return };
         let head = self.core.sel.head;
-        self.core.sel = Selection {
-            anchor: Pos::new(m.block, m.trigger),
-            head,
-        };
-        let link = crate::model::InlineDocLink {
-            id: d.id,
-            title: display_title(&d.title).to_string(),
-        };
-        if self.core.insert_doc_link(&link).is_none() {
-            self.core.sel = Selection::caret(head);
+        match m.kind {
+            MentionKind::At => {
+                self.core.sel = Selection {
+                    anchor: Pos::new(m.block, m.trigger),
+                    head,
+                };
+                let link = crate::model::InlineDocLink {
+                    id: d.id,
+                    title: display_title(&d.title).to_string(),
+                };
+                if self.core.insert_doc_link(&link).is_none() {
+                    self.core.sel = Selection::caret(head);
+                }
+            }
+            MentionKind::Wiki => {
+                let title = display_title(&d.title).to_string();
+                let (target, label) = wiki_parts(&title);
+                if self
+                    .core
+                    .insert_wikilink(m.block, m.trigger..head.offset, &target, &label)
+                    .is_none()
+                {
+                    self.core.sel = Selection::caret(head);
+                }
+            }
         }
         self.changed(window, cx);
     }
@@ -330,6 +441,18 @@ impl Editor {
             &self.mention_scroll,
             crate::design::geo().menu_r,
         ));
+        if m.kind == MentionKind::Wiki {
+            list = list.child(
+                div()
+                    .px(px(12.))
+                    .pt(px(4.))
+                    .pb(px(6.))
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(Theme::text_caption())
+                    .child(ui_text(crate::settings::text("Link to a note"))),
+            );
+        }
         if results.is_empty() {
             list = list.child(
                 div()
