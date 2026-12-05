@@ -164,7 +164,7 @@ pub(crate) struct Memo {
     /// A note's proposals.
     proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
     /// The loose notes, newest first, for the scene (by address) and the library listing (by length).
-    pub(crate) loose: Option<((u64, usize), Rc<Vec<loose::LooseRow>>)>,
+    pub(crate) loose: Option<((u64, usize, u64), Rc<Vec<loose::LooseRow>>)>,
 }
 
 /// The Graph's view state, one per window.
