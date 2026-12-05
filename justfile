@@ -101,6 +101,10 @@ ci-ui:
 test *args:
     cargo test "$@"
 
+# The build queue's regression check: nested calls stay direct, two commands serialise (scripts/test-queue.sh).
+test-queue:
+    scripts/test-queue.sh
+
 # Clippy as CI runs it: every crate but the app, all targets, warnings are errors. The app: 'just clippy-app'.
 clippy:
     cargo clippy --workspace --exclude delu-pad --all-targets -- -D warnings
