@@ -5932,7 +5932,7 @@ fn a_filed_voice_read_waits_and_does_not_rearm_after_not_now(cx: &mut TestAppCon
 /// Sheets are bounded by live windows: closing a window drops its state on the next draw, and
 /// opening and closing windows does not accumulate entries.
 #[gpui::test]
-fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
+async fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
     let (a, cx) = open_with_note(cx);
     draw(cx, &a, (1360., 900.));
     ready_remote(&a, cx);
@@ -5942,12 +5942,14 @@ fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
 
     let mut handles = Vec::new();
     for _ in 0..2 {
-        let h = cx.update(|_window, app| {
-            app.open_window(gpui::WindowOptions::default(), |window, app| {
-                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+        let h = cx
+            .update(|_window, app| {
+                app.open_window(gpui::WindowOptions::default(), |window, app| {
+                    gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+                })
             })
-            .expect("a window")
-        });
+            .await
+            .expect("a window");
         h.update(cx, |_, _, cx| crate::delu_consent::review(cx))
             .expect("review");
         handles.push(h);
@@ -5969,12 +5971,14 @@ fn sheets_are_pruned_when_a_window_closes(cx: &mut TestAppContext) {
 
     // Repeating it does not grow the Vec: one entry per live window at most.
     for _ in 0..20 {
-        let h = cx.update(|_window, app| {
-            app.open_window(gpui::WindowOptions::default(), |window, app| {
-                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+        let h = cx
+            .update(|_window, app| {
+                app.open_window(gpui::WindowOptions::default(), |window, app| {
+                    gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+                })
             })
-            .expect("a window")
-        });
+            .await
+            .expect("a window");
         h.update(cx, |_, _, cx| crate::delu_consent::review(cx))
             .expect("review");
         h.update(cx, |_, window, _| window.remove_window())
