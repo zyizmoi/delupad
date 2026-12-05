@@ -1574,7 +1574,7 @@ impl Workspace {
                 .on_click(cx.listener(move |w, _, _, cx| w.open_settings(page, cx)))
         });
         div()
-            .w(px(216.))
+            .w(px(crate::settings::NAV_W))
             .h_full()
             .flex_none()
             .flex()
@@ -1786,8 +1786,8 @@ impl Workspace {
                     .items_center()
                     .gap(chrome::gap())
                     .title_bar()
-                    .child(leading)
-                    .child(title)
+                    .child(chrome::slid(leading))
+                    .child(chrome::slid(title))
                     .child(div().flex_1())
                     .child(chrome::close(self, "settings-close", cx)),
             )

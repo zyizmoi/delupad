@@ -243,6 +243,7 @@ fn status(text: &str) {
 }
 
 pub fn main() {
+    crate::startup::mark("web:main");
     gpui_platform::web_init();
     // The page's build stamp (VERSIONING.md section 3): a local wasm build has no
     // DELU_BUILD_ID, and About still names the commit the page was served from.
@@ -262,6 +263,7 @@ pub fn main() {
         }
         let root = store::Store::active_dir();
         let url = library_url();
+        crate::startup::mark("restore:start");
         let restored = storage::restore(&name, &root).await;
         let fresh = restored == storage::Restored::Fresh;
         // The seed manifest of the served build (a few hundred bytes): its version says whether
@@ -278,24 +280,31 @@ pub fn main() {
                 .and_then(|b| serde_json::from_slice(&b).ok())
         };
         if fresh {
+            crate::startup::mark("seed:fetch");
             match fetch(&url).await {
-                Ok(bytes) => match unpack(&bytes, &root) {
-                    Ok(n) => {
-                        log::info!("{n} files from {url}");
-                        // Remember which seed this is, so a later build can merge into the saved copy.
-                        if let Ok(b) = delu_doc::vfs::read(root.join(".web/seed.json"))
-                            && let Ok(m) = serde_json::from_slice::<crate::seed::Manifest>(&b)
-                        {
-                            storage::save_seed_manifest(&name, &m);
+                Ok(bytes) => {
+                    crate::startup::note("seed:got", &format!("{} KB", bytes.len() / 1024));
+                    match unpack(&bytes, &root) {
+                        Ok(n) => {
+                            log::info!("{n} files from {url}");
+                            // Remember which seed this is, so a later build can merge into the saved copy.
+                            if let Ok(b) = delu_doc::vfs::read(root.join(".web/seed.json"))
+                                && let Ok(m) = serde_json::from_slice::<crate::seed::Manifest>(&b)
+                            {
+                                storage::save_seed_manifest(&name, &m);
+                            }
+                            crate::startup::mark("seed:unpacked");
+                            // After the first frame: the seed is a few hundred files, and nothing
+                            // on screen waits for the browser to store them (storage.rs).
+                            storage::save_all_later();
                         }
-                        storage::save_all().await;
+                        Err(e) => {
+                            status(&e);
+                            log::error!("{e}");
+                            return;
+                        }
                     }
-                    Err(e) => {
-                        status(&e);
-                        log::error!("{e}");
-                        return;
-                    }
-                },
+                }
                 Err(e) => {
                     status(&e);
                     log::error!("{e}");
@@ -312,7 +321,7 @@ pub fn main() {
                             Ok(n) => {
                                 log::info!("{n} seed files from {seed_url}'s build");
                                 storage::save_seed_manifest(&name, &served);
-                                storage::save_all().await;
+                                storage::save_all_later();
                             }
                             Err(e) => log::warn!("{e}; the saved copy opens"),
                         }
@@ -326,6 +335,7 @@ pub fn main() {
         register_lazy(&root, url.trim_end_matches(".qmdb"));
         status("");
         storage::start();
+        crate::startup::mark("web:run");
         run();
     });
 }

@@ -211,6 +211,13 @@ pub(crate) fn crumb_title_named(text: impl Into<SharedString>, id: &'static str)
     crumb_title(text).debug_selector(move || id.into())
 }
 
+/// The bar's left group (the leading cluster and the title) glides with the sidebar's room on the
+/// same progress as the page content: a paint offset, so the bar's layout does not change during a
+/// move (motion v2 step 3). The right-hand controls keep their place. Zero when the room is at rest.
+pub(crate) fn slid(child: impl IntoElement) -> impl IntoElement {
+    crate::design::motion::slide_x(crate::delu_mobile::metrics::slide(), child)
+}
+
 /// The bar's leading cluster: the toggle (when this bar owns it), the pair and the gap to the title.
 /// `arrows` is false on the phone, which has no Forward.
 pub(crate) fn leading(

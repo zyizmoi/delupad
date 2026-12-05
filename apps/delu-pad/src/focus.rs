@@ -236,6 +236,9 @@ impl Workspace {
         });
         self.focus_mode.reveal = false;
         self.focus_mode.from = 0.;
+        if self.sidebar_open {
+            self.sidebar_toggles = self.sidebar_toggles.wrapping_add(1);
+        }
         self.sidebar_open = false;
         self.sidebar_auto_hidden = false;
         if let Some(ed) = &self.editor {
@@ -255,7 +258,7 @@ impl Workspace {
         self.chrome_epoch = self.chrome_epoch.wrapping_add(1).max(1);
         self.sidebar_user = true;
         if saved.sidebar_open && !self.sidebar_open {
-            self.sidebar_epoch = self.sidebar_epoch.wrapping_add(1);
+            self.sidebar_toggles = self.sidebar_toggles.wrapping_add(1);
         }
         self.sidebar_open = saved.sidebar_open;
         self.sidebar_auto_hidden = saved.sidebar_auto_hidden;

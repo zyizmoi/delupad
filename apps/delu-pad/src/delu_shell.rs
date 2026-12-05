@@ -1753,6 +1753,7 @@ impl Workspace {
                 )
                 .into_any_element()
         };
+        let slide = crate::delu_mobile::metrics::slide();
         div()
             .flex_1()
             .min_w_0()
@@ -1760,9 +1761,9 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(header)
-            .child(heading)
-            .child(cols)
-            .child(list)
+            .child(crate::design::motion::slide_x(slide, heading))
+            .child(crate::design::motion::slide_x(slide, cols))
+            .child(crate::design::motion::slide_x(slide, list))
             .into_any_element()
     }
 
@@ -2437,14 +2438,14 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .pl(crate::shell::chrome::lead())
             .title_bar()
-            .child(crate::shell::chrome::leading(
+            .child(crate::shell::chrome::slid(crate::shell::chrome::leading(
                 self,
                 show_toggle.then_some(crate::shell::chrome::Toggle::Library),
                 arrows_on,
                 true,
                 cx,
-            ))
-            .child(
+            )))
+            .child(crate::shell::chrome::slid(
                 // the shared crumb: 13 / 650 with a pointer, 14.5 at touch density, cut with an
                 // ellipsis; it takes what the right side leaves
                 crate::shell::chrome::crumb()
@@ -2467,7 +2468,7 @@ impl Workspace {
                         title,
                         "top-bar-title",
                     )),
-            )
+            ))
             // 16 px stay between the title and the reader status
             .child(div().flex_none().w(px(BAR_GAP)))
             .when(reader, |d| {

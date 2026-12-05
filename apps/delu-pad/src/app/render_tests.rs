@@ -3256,6 +3256,156 @@ fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
     );
 }
 
+/// Motion v2 step 3: the note's room changes once, when the sidebar's move lands. Until then the
+/// page keeps the layout it had (the text column is never re-wrapped per frame) and only its paint
+/// offset glides; the measure is the same in both rooms. The dev clock steps the move.
+#[gpui::test]
+fn the_sidebar_glides_the_page_without_relaying_it_out(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    let closed = cx.debug_bounds("page-text").expect("the text column");
+    assert!(
+        (f32::from(closed.size.width) - 620.).abs() <= 1.,
+        "{closed:?}"
+    );
+    // the user's toggle, frozen on its first frame
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        cx.debug_bounds("page-text"),
+        Some(closed),
+        "the room has not changed on the first frame"
+    );
+    // mid-move (75 ms of the 300 ms spring): the measure is unchanged and the page has glided
+    // toward the room by exactly the paint offset, so the layout was not run again
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(75)));
+    draw(cx, &ws, (1440., 900.));
+    let mid = cx.debug_bounds("page-text").expect("the text column");
+    assert_eq!(mid.size, closed.size, "the measure never changes");
+    let mid_slide = crate::delu_mobile::metrics::slide();
+    assert!(
+        mid_slide > 60. && mid_slide < 200.,
+        "the page glides right: {mid_slide}"
+    );
+    assert!(
+        (mid.origin.x - (closed.origin.x + px(mid_slide))).abs() <= px(1.),
+        "the movement is the paint offset, not a relayout: {closed:?} -> {mid:?} at {mid_slide}"
+    );
+    assert_eq!(mid.origin.y, closed.origin.y);
+    // it lands: one relayout, the offset is gone, and the measure is unchanged
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
+    let open = cx.debug_bounds("page-text").expect("the text column");
+    assert!((f32::from(open.size.width) - 620.).abs() <= 1., "{open:?}");
+    assert!(
+        open.origin.x > closed.origin.x + px(100.),
+        "the room moved the page right, not its wrap: {closed:?} -> {open:?}"
+    );
+    // and it is where the glide had already put it, within the one settle's own correction
+    assert!(
+        (open.origin.x - (closed.origin.x + px(124.))).abs() <= px(12.),
+        "the settle is the glide's end: {closed:?} -> {open:?}"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// A second ⌘\\ during the move turns the room around from where it is; the page never jumps to
+/// either end, and the room ends where the second toggle asked.
+#[gpui::test]
+fn a_second_sidebar_toggle_turns_the_room_around(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    let closed = cx.debug_bounds("page-text").expect("the text column");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(120)));
+    draw(cx, &ws, (1440., 900.));
+    let mid = crate::delu_mobile::metrics::slide();
+    assert!(mid > 0., "on its way in: {mid}");
+    // ⌘\\ again, mid-flight
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    let turned = crate::delu_mobile::metrics::slide();
+    assert!(
+        turned > 0. && turned <= mid + 0.5,
+        "it turns, it does not restart: {mid} -> {turned}"
+    );
+    assert_eq!(
+        cx.debug_bounds("page-text").map(|b| b.size),
+        Some(closed.size),
+        "the measure is the same through the turn"
+    );
+    // it comes back to the closed room and stops
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
+    assert!(!ws.read_with(cx, |w, _| w.sidebar_open));
+    assert_eq!(cx.debug_bounds("page-text"), Some(closed));
+    crate::design::motion::freeze(None);
+}
+
+/// Motion v2 step 3: the bar's leading cluster (the toggle and the title) glides with the page by the
+/// same paint offset; its layout does not change during the move and the toggle ends in the
+/// sidebar's header, in the same box it had in the bar.
+#[gpui::test]
+fn the_bar_glides_with_the_page_and_keeps_its_layout(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    let toggle = cx.debug_bounds("sidebar-toggle").expect("the bar's toggle");
+    let title = cx.debug_bounds("top-bar-title").expect("the bar's title");
+    // the title is the bar's on the first frame: the room has not moved yet
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        cx.debug_bounds("top-bar-title"),
+        Some(title),
+        "the bar has not moved on the first frame"
+    );
+    // mid-move: the same box, moved by exactly the page's paint offset, not by a layout
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(75)));
+    draw(cx, &ws, (1440., 900.));
+    let slide = crate::delu_mobile::metrics::slide();
+    assert!(slide > 60. && slide < 200., "{slide}");
+    let mid_title = cx.debug_bounds("top-bar-title").expect("the bar's title");
+    assert_eq!(mid_title.size, title.size, "the title does not re-wrap");
+    assert!(
+        (mid_title.origin.x - (title.origin.x + px(slide))).abs() <= px(1.),
+        "the title moves by the paint offset: {title:?} -> {mid_title:?} at {slide}"
+    );
+    // the room lands: one relayout, and the toggle is the sidebar's, in the box it kept at rest
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
+    let open = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar's toggle");
+    assert!(
+        (open.origin.x - toggle.origin.x).abs() <= px(2.),
+        "the toggle keeps its box: {toggle:?} -> {open:?}"
+    );
+    crate::design::motion::freeze(None);
+}
+
 /// QA 52 F4: Esc closes the phone's Connections sheet, the top layer, before it clears the note's
 /// block selection underneath.
 #[gpui::test]

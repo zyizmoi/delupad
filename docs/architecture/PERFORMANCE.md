@@ -891,3 +891,146 @@ cargo build --release --locked -p delu-pad --bin delu-pad --features devtools
 python3 tools/perf/perf_run.py bench --binary target/release/delu-pad
 # read the open rows: step p50 + frame p50, median of the five
 ```
+
+## The sidebar's move (motion v2 step 3, 6 Dec 2026)
+
+The sidebar's room no longer changes on the frame of the toggle. `motion::Progress` runs a
+reversible 0→1 move (Playful: a 0.70 spring over 300 ms; Gentle: 200 ms in, 140 ms out; Off:
+instant); the page keeps the width it had and glides by a prepaint x offset (`motion::slide_x` over
+`Window::with_element_offset`, the call `Arrive` already used); the room is laid out once, on the
+frame the move lands, and a second toggle turns the move around from its current progress. T3's
+bent edge is one 15 px canvas strip (`paint_bend`) drawn only while a Playful move is in flight.
+
+**No relayout per frame.** The pane width, the margin shape and the editor's layout all read
+`Progress::shown()`, which does not change until the move lands; the only per-frame value is `p`,
+and it reaches the screen through a paint translate, not a layout. Two render tests pin the dev
+clock and assert it: `app::render_tests::the_sidebar_glides_the_page_without_relaying_it_out` (at
+75 ms of a Playful toggle the text column's box is still 620 wide and its painted x is exactly
+the closed x plus `metrics::slide()`) and
+`a_second_sidebar_toggle_turns_the_room_around` (the slide keeps its value on the turn's first
+frame, then falls back to 0, with one relayout when the room lands).
+
+**Frame cost, web build.** The quick web build (`scripts/web-dev.sh`; release profile without
+wasm-opt) in the Orca browser at 1440×900, Playful, the move stepped with the dev clock (freeze 0,
+one ⌘\\, then 0→300 ms in 30 ms steps). `requestAnimationFrame` was wrapped to time each callback,
+which is the app's draw for that frame:
+
+| | value |
+|---|---|
+| Frames sampled during the move | 12 |
+| Draw, median (ms) | 3.7 |
+| Draw, max (ms) | 5.7 |
+| Frames over 8.3 ms / 16.7 ms | 0 / 0 |
+| Frames over 16.7 ms in the palette's 240 ms arrival, same probe (step 2) | 0 |
+
+A transition frame costs the same as a quiet frame in this build (the whole window's draw is 2 to
+6 ms): the extra work of a frame is one translate and, at Playful, one 8-point path. No Taffy
+pass, no `shape_text` and no glyph rasterisation is added by the move. The native 120 Hz gate is
+not measured here; the native app runs only through the owner's perf probes (`cicd/perf.yaml`),
+and its idle gate is unchanged.
+
+**What the web probe cannot show.** The tab is a background tab, so the browser throttles its
+animation frames to about 1/s: the cadence of the move in a foreground tab is not readable there,
+and neither is the idle cadence (the throttle keeps one tick a second whatever the page does). The
+"no frames at rest" rule is kept in the code (`Progress::moving()` asks for a frame only in
+flight; the frame that lands settles it, and the next frame asks for nothing) and covered by the
+render tests and the existing native idle gate.
+
+**Screenshots.** `docs/screenshots/motion/sidebar-mid-1440.png` is the move frozen at 50 ms (the
+page glided right, the sidebar half in, its edge bowed), and
+`sidebar-drawer-mid-820.png` is the tablet drawer at 60 ms of its own spring, the behaviour at
+that width.
+
+## Web startup (6 Dec 2026)
+
+The web build loads in phases, and each is marked in the page: the wasm fetch, the streaming compile
+and the instantiate (`platforms/web/index.html`), then the Rust entry, the library restore (and, on
+a first visit under an origin, the bundle's unpack and its first save), the embedded fonts, the
+app's init, the window and the first render (`apps/delu-pad/src/startup.rs`). A debug-api build (the
+FAST watch build) exposes them as `__delu.startup()` and logs one `startup marks ms:` line to the
+console; every build, release included, marks the first render. The first render is the element
+tree of the first frame; gpui_web draws it into the canvas in the same call (at the window's size
+once the ResizeObserver has reported it). A page-side `frame:first` mark records the first canvas
+with its real backing size (the CSS box at the device pixel ratio) for a build without Rust marks.
+
+Measured in the Orca browser on this Mac, one tab at a time, the measured tab fronted. A fresh
+origin is a new port pointing at the same build: no saved library, nothing cached. The library is
+the demo (`?lib=delu-demo`, 240–259 files in the saved tree). Release: `scripts/web-build.sh`,
+`wasm-opt -Oz`, 21.5 MB of wasm. FAST: `FAST=1 platforms/web/build.sh`, no `wasm-opt`, 50.4 MB.
+
+| Metric | Before (main watch build, 8791) | After, watch (FAST) | After, release (wasm-opt) | Target |
+|---|---:|---:|---:|---:|
+| First render, fresh origin | 112 s (QA run; 119 s and still 1×1 on a re-check) | 0.28 s | 0.21 s | < 3 s |
+| First render, warm origin | 5–10 s (QA run) | 0.15 s | 0.09 s | < 1.5 s |
+| wasm fetch + compile | | 0.05 s cold, 0.04 s warm | 0.03 s cold, 0.02 s warm | |
+| library restore, 240 files | | 0.01 s cold (no saved library), 0.05 s warm (browser read 0.02, seeding 0.03) | 0.02 s warm (browser read) | |
+| bundle unpack, first save | | 0.05 s unpack; save 0.7 s, after the first frame | | |
+| fonts and app init | | 0.01 s (fonts 0.001 s) | | |
+| window to first render | | 0.03 s (app init to it 0.05 s) | | |
+
+One earlier FAST cold run took 5.42 s, 4.07 s of it in the wasm fetch and compile against a cold
+HTTP cache on a busy machine; the run above (0.28 s) is the same build with the wasm cached.
+
+Mark series, ms from navigation (`__delu.startup()` for FAST, `delu:*` performance marks for
+release):
+
+```text
+FAST cold, fresh origin (127.0.0.1:8851)
+wasm:fetch 70, wasm:headers 76, wasm:compiled 115, web:main 127, restore:start 132,
+wasm:ready 133, restore:loaded 170 (0 files), seed:fetch 170, seed:got 175 (75 KB),
+seed:unpacked 216, web:run 216, save:start 218, app:init 231, fonts 231,
+app:init-done 237, app:start 245, render:first 279, save:done 934 (196 entries)
+
+FAST warm, saved library (127.0.0.1:8851, reload)
+wasm:fetch 15, wasm:headers 17, wasm:compiled 54, web:main 57, restore:start 57,
+wasm:ready 58, restore:browser 77 (260 files), restore:opfs 108 (240 files),
+restore:loaded 109, web:run 112, app:init 119, fonts 119, app:init-done 121,
+app:start 126, render:first 147
+
+release cold, fresh origin (127.0.0.1:8850)
+wasm:fetch 77, wasm:headers 84, wasm:compiled 103, wasm:ready 113, render:first 210
+
+release warm, saved library (127.0.0.1:8850, reload)
+wasm:fetch 16, wasm:headers 17, wasm:compiled 33, wasm:ready 37,
+restore:browser 56 (259 files), render:first 92
+```
+
+What the fixes changed, cheapest first:
+
+- **The wasm was fetched twice.** `index.html` preloaded it as `as=fetch crossorigin` while the glue
+  fetched it without `crossorigin`, so the preload was never reused: two resource entries with the
+  same content-hashed URL, 50,354,326 bytes each in a FAST build. The page now fetches the
+  content-hashed URL itself and hands the `WebAssembly.Module` to `init`; there is one request, and
+  its fetch, streaming compile and instantiate are marked (`wasm:*`).
+- **The first visit waited for the whole seed to be written to browser storage.** On a fresh origin
+  `storage::save_all` wrote every file of the seed (a few hundred) to OPFS before `run()`, one
+  `createWritable`/close round trip per file. The first frame no longer waits for it
+  (`save_all_later`, and `persist.js` writes eight at a time); the cold series above shows the save
+  finishing 0.65 s after the first render, off the first-frame path.
+- **The restore is read once, in parallel.** `readTree` walks the saved tree with `Promise.all` per
+  folder; the Rust side seeds the in-memory tree in one pass. 240 files cost 0.05 s here. No lazy
+  restore: on the demo the whole tree is cheaper than opening one note would be.
+- **Fonts and the app's init are not a cost.** The 15 embedded faces are registered with the text
+  system in 1 ms, and nothing waits on `document.fonts`; `init_app` finishes in 8 ms.
+- `scripts/web-dev.sh` already served through `scripts/web-serve.py` (no-cache, `application/wasm`)
+  in this tree; 8791's plain `python3 -m http.server` was started by hand.
+
+A tab the browser is not compositing gets no animation frame and no ResizeObserver callback (both
+run in the rendering steps), so its canvas keeps its 1x1 backing store until the tab is shown; that
+is the browser's behaviour, not a wait in the app. Paint does not depend on rAF: the ResizeObserver
+that learns the canvas's size calls `request_frame` synchronously
+(`vendor/zed/crates/gpui_web/src/window.rs`, the closure from `create_resize_observer_closure`), so
+the resized frame is drawn inside the observer callback, before the browser paints; rAF carries
+only demand-driven frames afterwards. On this run the Mac's screen was locked: a tab that was not
+fronted sometimes missed the rendering step and its first render came when it was fronted, which is
+why each number above names a fronted tab.
+
+Reproduce:
+
+```sh
+FAST=1 platforms/web/build.sh target/web-dev-fast && scripts/web-build.sh target/web-release
+python3 scripts/web-serve.py --directory target/web-dev-fast --port 8843 --bind 127.0.0.1
+# open http://127.0.0.1:8843/?lib=delu-demo in the Orca browser (front the tab), then:
+#   __delu.startup()                     a debug-api build: every phase, with counts
+#   performance.getEntriesByType("mark") any build: delu:frame:first, delu:render:first
+```
