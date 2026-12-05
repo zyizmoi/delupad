@@ -44,14 +44,14 @@ impl Workspace {
                         div()
                             .text_size(px(12.5))
                             .text_color(color(Token::Ink3))
-                            .child("Not available in the browser"),
+                            .child("Desktop app only"),
                     ),
             )
         };
         vec![
             crate::settings::group("group-sync", Some("Sync"), vec![row(
                 "Sync with a remote",
-                "Git hosts do not let web pages talk to them, and a page cannot watch a folder. A vault in the browser is synced by the folder you opened it from.",
+                "Git hosts do not let web pages talk to them, and a page cannot watch a folder. No folder is sent from this tab. A vault in the browser is synced by the folder you opened it from.",
             )
             .into_any_element()])
             .into_any_element(),
@@ -63,31 +63,45 @@ impl Workspace {
         let t = crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide;
         div()
             .flex()
-            .items_center()
-            .gap(px(10.))
-            .min_h(px(if t { 48. } else { 30. }))
-            .text_size(px(if t { 15. } else { 13. }))
+            .flex_col()
+            .gap(px(2.))
             .when(t, |d| d.border_t_1().border_color(color(Token::Rule)))
             .child(
                 div()
                     .flex()
-                    .when(t, |d| d.flex_col())
-                    .when(!t, |d| d.items_baseline())
-                    .child("Earlier-note search")
+                    .items_center()
+                    .gap(px(10.))
+                    .min_h(px(if t { 48. } else { 30. }))
+                    .text_size(px(if t { 15. } else { 13. }))
                     .child(
                         div()
-                            .when(!t, |d| d.ml(px(8.)))
-                            .text_size(px(if t { 12.5 } else { 12. }))
+                            .flex()
+                            .when(t, |d| d.flex_col())
+                            .when(!t, |d| d.items_baseline())
+                            .child("Earlier-note search")
+                            .child(
+                                div()
+                                    .when(!t, |d| d.ml(px(8.)))
+                                    .text_size(px(if t { 12.5 } else { 12. }))
+                                    .text_color(color(Token::Ink3))
+                                    .child("finds contradictions in your vault"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .ml_auto()
+                            .flex_none()
+                            .text_size(px(12.5))
                             .text_color(color(Token::Ink3))
-                            .child("finds contradictions in your vault"),
+                            .child("Desktop app only"),
                     ),
             )
             .child(
                 div()
-                    .ml_auto()
-                    .text_size(px(12.5))
+                    .whitespace_normal()
+                    .text_size(px(12.))
                     .text_color(color(Token::Ink3))
-                    .child("Desktop app only"),
+                    .child("The browser build does not download the model."),
             )
             .into_any_element()
     }

@@ -130,6 +130,9 @@ fn engine_label(v: &Voice) -> String {
         .map(|e| e.kind())
         .or_else(|| v.session.transcript().map(delu_voice::Transcript::engine));
     match kind {
+        Some(delu_ports::SpeechEngineKind::WebBrowserCloud) => {
+            format!("to {}", crate::voice::Maker::current().recipient())
+        }
         Some(k) => match k.recipient() {
             Some(who) => format!("to {who}"),
             None => "on this device".to_owned(),
@@ -407,27 +410,86 @@ impl Workspace {
             }
             Surface::Card => self.voice_card(window, cx),
             Surface::Consent => {
-                let who = "your browser's speech service";
+                let maker = crate::voice::Maker::current();
                 pad(div())
-                    .child(div().text_size(px(14.5)).font_weight(FontWeight(650.)).child("Use your browser's speech service?"))
-                    .child(div().text_size(px(13.5)).text_color(c(Token::Ink2)).child(format!(
-                        "This browser can only turn speech into text in the cloud. Your voice would be sent to {who} while you speak. Delu keeps no recording."
-                    )))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(40.))
+                                    .rounded(px(10.))
+                                    .bg(c(Token::Paper3))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(crate::design::icon("arrow-up", 20., c(Token::Ink2))),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .text_size(px(19.))
+                                            .line_height(px(24.))
+                                            .font_weight(FontWeight(700.))
+                                            .child(maker.heading()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.5))
+                                            .line_height(px(20.25))
+                                            .text_color(c(Token::Ink2))
+                                            .child(maker.body()),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .py(px(6.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(c(Token::Rule))
+                            .bg(c(Token::Paper2))
+                            .font_family(crate::theme::MONO_FONT)
+                            .text_size(px(11.5))
+                            .line_height(px(16.1))
+                            .text_color(c(Token::Ink3))
+                            .child(maker.path()),
+                    )
                     .child(
                         div()
                             .flex()
                             .gap(px(8.))
                             .child(
                                 crate::design::Button::primary("voice-consent-yes")
-                                    .label("Use it")
+                                    .label(maker.primary())
                                     .kbd("\u{21b5}")
-                                    .on_click(cx.listener(|w, _, window, cx| w.voice_consent(true, window, cx))),
+                                    .on_click(cx.listener(|w, _, window, cx| {
+                                        w.voice_consent(true, window, cx)
+                                    })),
                             )
                             .child(
                                 crate::design::Button::outline("voice-consent-no")
                                     .label("Not now")
                                     .on_click(cx.listener(|w, _, _, cx| w.voice_dismiss(cx))),
                             ),
+                    )
+                    .child(
+                        div()
+                            .font_family(crate::theme::MONO_FONT)
+                            .text_size(px(11.))
+                            .line_height(px(15.4))
+                            .text_color(c(Token::Ink3))
+                            .child(maker.remembered()),
                     )
                     .into_any_element()
             }
