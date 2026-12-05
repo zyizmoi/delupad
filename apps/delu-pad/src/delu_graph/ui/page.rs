@@ -81,8 +81,8 @@ impl PageViews {
 /// take the height from these same functions, and a row is always as tall as its tallest pill plus its padding. The
 /// touch layouts (every class but Wide: a phone, a tablet, a desktop window or a browser zoomed down to one) have
 /// the 36 px pills and the 48 px bar; Wide has the 24 and 28 px ones.
-pub(super) fn top_h(touch: bool) -> f32 {
-    if touch { 48. } else { 44. }
+pub(super) fn top_h(_touch: bool) -> f32 {
+    crate::shell::chrome::bar_h()
 }
 /// A relation chip, and "Only tensions" beside it.
 pub(super) fn chip_h(touch: bool) -> f32 {
@@ -117,7 +117,13 @@ impl Workspace {
                             let (props, tens) = w.gx_counts(cx);
                             let f = w.gx_find_ensure(window, cx);
                             let on = f.read(cx).is_focused(window);
-                            w.gx_top_bar(props, tens, on, cx).into_any_element()
+                            let pane = crate::delu_mobile::pane_width(
+                                crate::delu_mobile::metrics::current(),
+                                f32::from(window.viewport_size().width),
+                                w.sidebar_open,
+                                w.sidebar_w(window),
+                            );
+                            w.gx_top_bar(props, tens, on, pane, cx).into_any_element()
                         },
                         cx,
                     )
