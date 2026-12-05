@@ -4684,6 +4684,24 @@ fn ready_remote(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     });
 }
 
+fn consent_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::is_open(app, id))
+}
+
+fn consent_pending(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<crate::delu_consent::Action> {
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::pending(app, id))
+}
+
+fn consent_auto(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::auto_allowed(app, id))
+}
+
 #[gpui::test]
 fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -4711,10 +4729,8 @@ fn the_held_banner_draws_until_it_is_closed_for_the_session(cx: &mut TestAppCont
     ready_remote(&ws, cx);
     draw(cx, &ws, (1360., 900.));
     assert!(cx.debug_bounds("consent-banner").is_some());
-    cx.update(|_, app| {
-        app.global_mut::<crate::delu_consent::ConsentUi>()
-            .banner_hidden = true;
-    });
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::hide_banner(app, id));
     draw(cx, &ws, (1360., 900.));
     assert!(cx.debug_bounds("consent-banner").is_none());
     // a new launch (a fresh UI) brings it back while the hold remains
@@ -4750,14 +4766,17 @@ fn fake_bridge(
 
     let mock = Arc::new(delu_ai::MockLlm::new());
     let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+    let client = crate::delu_reader::provider::Llm::test_client(shared, true);
+    let hold = client.test_hold();
     let built = crate::delu_reader::provider::Built {
-        client: delu_reader::SharedLlm::new(crate::delu_reader::provider::Llm(shared)),
+        client: delu_reader::SharedLlm::new(client),
         model: delu_ai::ModelRef {
             provider: delu_ai::ProviderKind::Anthropic,
             model: "claude-haiku-5-5".into(),
         },
         mock: false,
         refusal: None,
+        hold: hold.clone(),
     };
     ws.update(cx, |w, _| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
@@ -4765,9 +4784,197 @@ fn fake_bridge(
         w.reader.mock = false;
         w.reader.refusal = None;
         w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
         assert!(w.reader.consent_held);
     });
     mock
+}
+
+/// Every automatic path that can call a model opens the sheet and sends nothing while held:
+/// a relation pass and voice routing. (The filed read has its own test; Check me, a run and Argue
+/// back are above.)
+#[gpui::test]
+fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    let reset = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| app.set_global(crate::delu_consent::ConsentUi::default()));
+    };
+
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.start_library_pass(cx))
+    });
+    assert!(consent_open(&ws, cx), "the relation pass opened the sheet");
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::Relations)
+    );
+    assert_eq!(mock.calls(), 0);
+    reset(cx);
+
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.voice.ai_routing = true;
+                p.voice.suggest_title = true;
+            },
+            cx,
+        );
+        w.voice_test_card(WORDS, cx);
+        w.voice_route_ai(cx);
+    });
+    assert!(consent_open(&ws, cx), "voice routing opened the sheet");
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::VoiceRoute)
+    );
+    assert_eq!(mock.calls(), 0);
+    reset(cx);
+
+    // The title call, when the card offers a new note.
+    let offered = ws.update(cx, |w, cx| {
+        let ix = w.voice.session.suggestion().and_then(|s| {
+            s.options
+                .iter()
+                .position(|o| o.target == delu_voice::Target::NewNote)
+        });
+        if let Some(ix) = ix {
+            w.voice.card.selected = Some(ix);
+        }
+        w.voice.card.title_state = crate::voice::TitleState::Idle;
+        w.voice_maybe_title(cx);
+        ix.is_some()
+    });
+    assert!(offered, "the card offers a new note");
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::VoiceTitle)
+    );
+    assert_eq!(mock.calls(), 0);
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), 1, "Turn on Delu runs the held title once");
+}
+
+/// The sheet and its pending request belong to the window that asked; a second window is not
+/// covered by the first one's sheet.
+#[gpui::test]
+fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppContext) {
+    let (a, cx) = open_with_note(cx);
+    draw(cx, &a, (1360., 900.));
+    ready_remote(&a, cx);
+    draw(cx, &a, (1360., 900.));
+    let mock_a = fake_bridge(&a, cx);
+    let note = a.read_with(cx, |w, _| w.current.clone().expect("open"));
+    let b_handle = cx.update(|_window, app| {
+        app.open_window(gpui::WindowOptions::default(), |window, app| {
+            gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+        })
+        .expect("a second window")
+    });
+    b_handle
+        .update(cx, |w, window, cx| w.open(&note, window, cx))
+        .expect("opened");
+    let b = b_handle.root(cx).expect("the second window's root");
+    cx.run_until_parked();
+    b.update(cx, |w, cx| w.reader_apply_prefs(cx));
+    let mock_b = fake_bridge(&b, cx);
+
+    a.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&a, cx));
+    assert!(
+        !consent_open(&b, cx),
+        "the second window drew no sheet for the first's send"
+    );
+    assert_eq!(
+        consent_pending(&a, cx),
+        Some(crate::delu_consent::Action::CheckMe)
+    );
+    assert_eq!(mock_a.calls(), 0);
+
+    b.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&b, cx));
+    assert_eq!(
+        consent_pending(&b, cx),
+        Some(crate::delu_consent::Action::CheckMe)
+    );
+    assert_eq!(mock_b.calls(), 0);
+
+    a.update(cx, |w, cx| w.consent_dismiss(cx));
+    assert!(!consent_open(&a, cx));
+    assert!(
+        consent_open(&b, cx),
+        "dismissing one window leaves the other"
+    );
+}
+
+/// Confirming records the provider the sheet described, not one another window picked meanwhile.
+#[gpui::test]
+fn the_sheet_confirms_the_provider_it_described(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    assert!(consent_open(&ws, cx));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::Google,
+            cx,
+        )
+    });
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    let (anthropic, google) = ws.read_with(cx, |_, _| {
+        let p = crate::settings::prefs().reader;
+        (
+            p.is_confirmed(crate::delu_settings::Provider::Anthropic),
+            p.is_confirmed(crate::delu_settings::Provider::Google),
+        )
+    });
+    assert!(anthropic, "the sheet's provider is confirmed");
+    assert!(!google, "the provider changed behind the sheet is not");
+}
+
+/// A filed voice note's automatic read opens the sheet and sends nothing; after Not now it does not
+/// reopen.
+#[gpui::test]
+fn a_filed_voice_read_waits_and_does_not_rearm_after_not_now(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    let (id, path, text) = ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.voice.read_after_filing = true, cx);
+        let (path, text) = w.reader_note(cx).expect("the open note");
+        (w.current.clone().expect("open"), path, text)
+    });
+    let _ = path;
+    let filed = delu_voice::Filed {
+        text: text.clone(),
+        range: 0..text.len(),
+        hash: delu_voice::hash_bytes(&text),
+        quote: String::new(),
+        first_block: None,
+    };
+    ws.update(cx, |w, cx| w.voice_read_filed(&id, &filed, cx));
+    assert_eq!(mock.calls(), 0, "the filed read sent while held");
+    assert!(consent_open(&ws, cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::VoiceRead {
+            id: id.clone(),
+            filed: filed.clone(),
+        })
+    );
+
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    ws.update(cx, |w, cx| w.voice_read_filed(&id, &filed, cx));
+    assert!(!consent_open(&ws, cx), "Not now re-armed an automatic send");
+    assert_eq!(mock.calls(), 0);
 }
 
 /// No provider request is made while the hold is on: the bridge's MockLlm (the fake transport) is
@@ -4782,15 +4989,15 @@ fn the_hold_sends_nothing_and_confirming_releases_the_request(cx: &mut TestAppCo
     let mock = fake_bridge(&ws, cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     assert_eq!(mock.calls(), 0, "the hold sent nothing");
-    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(consent_open(&ws, cx));
     assert_eq!(
-        cx.update(|_, app| crate::delu_consent::pending(app)),
+        consent_pending(&ws, cx),
         Some(crate::delu_consent::Action::CheckMe)
     );
 
     ws.update(cx, |w, cx| w.consent_confirm(cx));
     cx.run_until_parked();
-    assert!(!cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(!consent_open(&ws, cx));
     assert!(mock.calls() > 0, "Turn on Delu releases the held Check me");
 }
 
@@ -4805,14 +5012,326 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     let mock = fake_bridge(&ws, cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
-    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(consent_open(&ws, cx));
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
     cx.run_until_parked();
     assert_eq!(mock.calls(), 0, "Not now sends nothing");
-    assert!(!cx.update(|_, app| crate::delu_consent::is_open(app)));
-    assert!(cx.update(|_, app| !crate::delu_consent::auto_allowed(app)));
+    assert!(!consent_open(&ws, cx));
+    assert!(!consent_auto(&ws, cx));
     assert!(
         ws.read_with(cx, |w, _| w.reader.consent_held),
         "the hold remains"
     );
+    // An automatic send may not reopen it either.
+    let reopened = ws.update(cx, |_, cx| {
+        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
+    });
+    assert!(!reopened && !consent_open(&ws, cx));
+    // A send the person asks for again does reopen it.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&ws, cx));
+}
+
+/// An automatic read opens the sheet once; after Not now it never reopens by itself.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn an_automatic_read_opens_the_sheet_but_not_after_not_now(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    let opened = ws.update(cx, |_, cx| {
+        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
+    });
+    assert!(opened && consent_open(&ws, cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::AutoRead)
+    );
+    assert_eq!(mock.calls(), 0);
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    let again = ws.update(cx, |_, cx| {
+        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
+    });
+    assert!(!again && !consent_open(&ws, cx));
+    assert_eq!(mock.calls(), 0);
+}
+
+/// The hold covers the sends that are not Check me: a run handed to `reader_start`, and Argue
+/// back. Neither reaches the client, and the reply waits for the sheet.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_hold_stops_a_run_and_argue_back(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.consent_held),
+        "the hold is on"
+    );
+
+    let run = ws.update(cx, |w, _cx| {
+        let path = w.reader.path.clone().expect("a note is open");
+        w.reader
+            .bridge
+            .as_mut()
+            .expect("bridge")
+            .check_me(&path)
+            .expect("a run")
+    });
+    let before = mock.calls();
+    ws.update(cx, |w, cx| w.reader_start(run, cx));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), before, "a run sent while held");
+
+    ws.update(cx, |w, cx| {
+        w.reader_reply("an-annotation", "my own words", cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), before, "Argue back sent while held");
+    assert!(consent_open(&ws, cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::Reply {
+            id: "an-annotation".to_owned(),
+            body: "my own words".to_owned(),
+        })
+    );
+}
+
+/// A new callout keeps the writer's last colours but not a remembered glyph:
+/// the pear `!` is the default, a picked emoji stays with its callout.
+#[gpui::test]
+fn new_callouts_keep_the_last_colour_but_not_the_last_emoji(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_note(cx);
+    let kind = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note is open")
+                .read(cx)
+                .new_callout_kind()
+        })
+    };
+    crate::editor::emoji::save_callout(None, None, Some("💡"));
+    assert_eq!(
+        kind(&ws, cx),
+        BlockKind::Callout {
+            emoji: "!".into(),
+            bg: None,
+            border: None,
+            text_color: None,
+            md: Some("note".into()),
+        },
+        "plain, with the pear glyph"
+    );
+    crate::editor::emoji::save_callout(Some("light-blue"), Some("blue"), None);
+    assert_eq!(
+        kind(&ws, cx),
+        BlockKind::Callout {
+            emoji: "!".into(),
+            bg: Some(crate::model::ColorName("light-blue".into())),
+            border: Some(crate::model::ColorName("blue".into())),
+            text_color: None,
+            md: Some("note".into()),
+        },
+        "the last colours are kept"
+    );
+    crate::editor::emoji::save_callout(None, None, None);
+}
+
+/// Typing `[[` opens the link picker, Enter makes a wiki chip, and Esc leaves
+/// the raw text; the phone toolbar's `[[` key takes the same path.
+#[gpui::test]
+fn typing_double_bracket_opens_the_link_picker(cx: &mut TestAppContext) {
+    use crate::editor::links::MentionKind;
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_library(cx, &["Ideas", "Parking"]);
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed")
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&parking, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let caret = |ed: &Entity<crate::editor::view::Editor>, cx: &mut VisualTestContext| {
+        ed.update(cx, |e, cx| {
+            let b = e.core.units()[1].id;
+            let end = e.core.len_of(b);
+            e.core.sel = Selection::caret(Pos::new(b, end));
+            cx.notify();
+        });
+        cx.update(|window, cx| window.focus(&ed.read(cx).focus.clone(), cx));
+    };
+    caret(&ed, cx);
+    cx.simulate_input("[[");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.mention
+                .as_ref()
+                .is_some_and(|m| m.kind == MentionKind::Wiki),
+            "the picker is open"
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    let (text, link) = ed.read_with(cx, |e, _| {
+        let t = e.core.text_of(e.core.units()[1].id).expect("text");
+        (
+            t.text.clone(),
+            t.spans()
+                .find_map(|(_, m)| m.link.clone())
+                .expect("the link mark"),
+        )
+    });
+    assert!(text.ends_with("Ideas"), "{text}");
+    assert_eq!(link, "delu-wiki:Ideas", "the writer's mark");
+
+    // Esc leaves the raw query, and the next parse can chipify it.
+    caret(&ed, cx);
+    cx.simulate_input("[[Park");
+    cx.simulate_keystrokes("escape");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.mention.is_none(), "Esc closed the picker");
+        let t = e.core.text_of(e.core.units()[1].id).expect("text");
+        assert!(t.text.ends_with("[[Park"), "{}", t.text);
+    });
+
+    // The phone toolbar's `[[` key opens the same picker.
+    cx.update(|window, cx| {
+        let ed = ed.clone();
+        ed.update(cx, |e, cx| e.touch_insert("[[", window, cx));
+    });
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.mention
+                .as_ref()
+                .is_some_and(|m| m.kind == MentionKind::Wiki),
+            "the touch key opens the picker"
+        );
+    });
+}
+
+/// The selection bar puts Highlight and Note first (DESIGN.md §7), fits at
+/// 1000, and a click on the top bar puts it away while the selection stays.
+#[gpui::test]
+fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (1440., 900.));
+    let hl = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight on the bar");
+    let note = cx.debug_bounds("tb-note").expect("Note on the bar");
+    assert!(
+        hl.origin.x < note.origin.x,
+        "Highlight, then Note: {hl:?} {note:?}"
+    );
+    draw(cx, &ws, (1000., 900.));
+    let hl = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight fits at 1000");
+    assert!(
+        hl.right() <= px(1000.),
+        "the bar stays inside the pane: {hl:?}"
+    );
+    // A press on the top bar hides the bar; the words stay selected.
+    let before = ws.read_with(cx, note_place);
+    cx.simulate_click(point(px(500.), px(6.)), Modifiers::none());
+    draw(cx, &ws, (1000., 900.));
+    assert!(
+        cx.debug_bounds("tb-highlight").is_none(),
+        "the bar went with the click"
+    );
+    assert_eq!(ws.read_with(cx, note_place), before);
+}
+
+/// A new note starts with the caret in its title (audit #53): the title is
+/// where a writer names the note, and its 38 px line is not a block heading.
+#[gpui::test]
+fn a_new_note_starts_in_the_title(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.new_doc(window, cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the new note is open");
+        let e = ed.read(cx);
+        assert_eq!(
+            e.core.sel.head.block,
+            delu_doc::editor::core::TITLE,
+            "the caret is in the title"
+        );
+    });
+}
+
+/// ⌘\ works the phone drawer, as the top-left control does (S2): it opens over
+/// the note, closes on the second press with the caret back, and does nothing
+/// on the library screen. A tablet keeps it too.
+#[gpui::test]
+fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the key opens the drawer"
+    );
+    // its rows are drawn (the slide is motion, not content)
+    let cur = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note");
+    assert!(
+        cx.debug_bounds(Box::leak(format!("tr-doc-{cur}").into_boxed_str()))
+            .is_some(),
+        "the drawer is drawn"
+    );
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "a second press shuts it"
+    );
+    assert!(editor_focused(&ws, cx), "the caret is back");
+
+    // The library screen is the phone's home, not an overlay.
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer));
+    assert_eq!(ws.read_with(cx, |w, _| w.sidebar_open), sidebar);
+
+    // A tablet's drawer still answers the key.
+    ws.update(cx, |w, cx| w.show_view(View::Doc, cx));
+    draw(cx, &ws, (820., 1100.));
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (820., 1100.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
 }
