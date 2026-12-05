@@ -27,13 +27,28 @@
 <link rel="icon" href="icons/favicon-16.png" type="image/png" sizes="16x16">
 <link rel="icon" href="favicon.ico" sizes="48x48">
 <link rel="mask-icon" href="icons/mask-icon.svg" color="#1c1712">
-<meta name="description" content="A writing app with an AI that questions your drafts but never writes a word.">
+<meta name="description" content="A writing app where Delu reads your drafts and asks questions, but never writes a word.">
 <meta property="og:title" content="Delu Pad">
-<meta property="og:description" content="A writing app with an AI that questions your drafts but never writes a word.">
+<meta property="og:description" content="A writing app where Delu reads your drafts and asks questions, but never writes a word.">
 <meta property="og:image" content="icons/og-image.png">
-<meta property="og:image:alt" content="A paper pad with one highlighter. Delu Pad is a writing app with an AI that questions your drafts but never writes a word.">
+<meta property="og:image:alt" content="A paper pad with one highlighter. Delu Pad is a writing app where Delu questions your drafts but never writes a word.">
 <meta name="twitter:card" content="summary_large_image">
 <title>Delu Pad — web preview</title>
+<script>
+  // The look the app last drew with (src/settings.rs writes "delu.look" on wasm): a paint
+  // hint for the loader, never a setting. Without it the OS look is the hint.
+  try {
+    const look = localStorage.getItem("delu.look");
+    if (look === "light" || look === "dark") {
+      document.documentElement.dataset.look = look;
+      const paper = look === "dark" ? "#15120f" : "#f9f6f1";
+      document.querySelectorAll('meta[name="theme-color"]').forEach(m => {
+        m.removeAttribute("media");
+        m.setAttribute("content", paper);
+      });
+    }
+  } catch (e) {}
+</script>
 <link rel="modulepreload" href="./delu_pad.js">
 <link rel="preload" as="fetch" crossorigin href="./delu_pad_bg.wasm" type="application/wasm">
 <script>
@@ -49,6 +64,11 @@
   @media (prefers-color-scheme: dark) { html, body { background: #15120f; } }
   canvas { display: block; width: 100%; height: 100%; outline: none; }
   #status { position: fixed; inset: 0; display: grid; place-items: center; font: 500 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; color: #6b716e; pointer-events: none; }
+  /* The loader is a surface too: the look the app last drew with (data-look), else the OS look. */
+  html[data-look="light"], html[data-look="light"] body { background: #f9f6f1; }
+  html[data-look="dark"], html[data-look="dark"] body { background: #15120f; }
+  html[data-look="dark"] #status { color: #a8a29a; }
+  html[data-look="light"] #status { color: #6b716e; }
   #status:empty { display: none; }
 </style>
 </head>
