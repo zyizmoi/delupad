@@ -22,6 +22,7 @@ use super::paint::{self, Detail, PaintStats, PathCache, View};
 use super::scene::{Camera, Depth, Frame, Params, PathMark, Scene, hit_area, hit_edge, hit_node};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
+use crate::design::motion::{self, Curve};
 use web_time::Instant;
 
 /// What the canvas tells the Workspace.
@@ -56,24 +57,20 @@ struct CameraMove {
     to: Camera,
     at: Instant,
     dur: std::time::Duration,
-    spring: bool,
+    curve: Curve,
 }
 
-/// How a camera move plays now: None is Off (the OS reduced-motion setting, and later the Settings Off preset),
-/// Some(spring) is Playful's camera spring, the ease is Gentle. The motion-v2 presets land in `motion::level`; until
-/// then this reads the two bits the module already has.
-fn camera_motion() -> Option<(std::time::Duration, bool)> {
-    use crate::design::motion as m;
+/// How a camera move plays at the current level: Off is the camera's end state, Gentle [`motion::SHORT`] on
+/// [`Curve::Move`], Playful [`motion::CAMERA`] on [`motion::CAMERA_CURVE`] (motion v2 §3.2).
+fn camera_motion() -> Option<(std::time::Duration, Curve)> {
     #[cfg(test)]
     if FORCE_OFF.with(std::cell::Cell::get) {
         return None;
     }
-    if m::os_reduced() {
-        None
-    } else if m::full() {
-        Some((m::CAMERA, true))
-    } else {
-        Some((m::SHORT, false))
+    match motion::level() {
+        motion::Level::Off => None,
+        motion::Level::Gentle => Some((motion::SHORT, Curve::Move)),
+        motion::Level::Playful => Some((motion::CAMERA, motion::CAMERA_CURVE)),
     }
 }
 
@@ -315,7 +312,7 @@ impl GraphCanvas {
     /// Whether a direct step (a wheel, a pinch, a drag) carries the depth planes: Playful only (G5: Gentle has no
     /// parallax, Off is a flat camera).
     fn depth_planes() -> bool {
-        crate::design::motion::full() && !crate::design::motion::os_reduced()
+        motion::playful()
     }
 
     /// Starts the depth planes from this step; None when they do not play.
@@ -367,12 +364,9 @@ impl GraphCanvas {
             self.paths.clear();
             return;
         }
-        let e = if m.spring {
-            crate::design::motion::spring_camera(t)
-        } else {
-            crate::design::motion::ease_move(t)
-        };
-        self.cells.cam.set(Some(camera_at(m.from, m.to, e)));
+        self.cells
+            .cam
+            .set(Some(camera_at(m.from, m.to, m.curve.at(t))));
         self.moving = true;
         window.request_animation_frame();
     }
@@ -398,13 +392,13 @@ impl GraphCanvas {
                 self.camera_move = None;
                 self.moving = false;
             }
-            Some((dur, spring)) => {
+            Some((dur, curve)) => {
                 self.camera_move = Some(CameraMove {
                     from,
                     to,
-                    at: crate::design::motion::now(),
+                    at: motion::now(),
                     dur,
-                    spring,
+                    curve,
                 });
                 self.moving = true;
             }
