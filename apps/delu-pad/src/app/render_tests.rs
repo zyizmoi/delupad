@@ -2260,6 +2260,9 @@ fn the_top_strip_drags_the_window(cx: &mut TestAppContext) {
                 "note", "folder", "trash", "settings", "graph", "table", "tens",
             ] {
                 open_page(&ws, cx, page, sidebar);
+                // the resize, the page's first frame, and a settle frame: under load the bar's hit
+                // areas can still be the previous size's after two (QA 49: 10 of 49 at 390 settings)
+                draw(cx, &ws, (w, h));
                 draw(cx, &ws, (w, h));
                 draw(cx, &ws, (w, h));
                 let at = format!("{w}x{h} {page} sidebar={sidebar}");
