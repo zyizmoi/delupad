@@ -122,6 +122,18 @@ thread_local! {
     pub(crate) static PAINT_NS: Cell<u64> = const { Cell::new(0) };
 }
 
+/// A camera move the app asked for (an area picked, Focus, a zoom button): where it began, where it
+/// goes, and when it started. The canvas eases the camera between them (motion-v2 §3.2).
+#[derive(Clone, Copy)]
+struct CamMove {
+    from: Camera,
+    to: Camera,
+    at: web_time::Instant,
+    dur: std::time::Duration,
+    /// `spring_camera` at Playful; `ease_move` at Gentle.
+    spring: bool,
+}
+
 pub(crate) struct GraphCanvas {
     sink: Sink,
     /// The Workspace the input is read from when this renders (None in tests, which set `input` themselves).
@@ -130,6 +142,8 @@ pub(crate) struct GraphCanvas {
     pub(crate) input: Option<Input>,
     cells: Cells,
     drag: Option<([f32; 2], Camera, bool)>,
+    /// An eased camera move in flight; a pan or zoom by the user cancels it.
+    cam_move: Option<CamMove>,
     hover: HoverFade,
     hover_edge: Option<u32>,
     /// The camera this canvas fitted, and the size it fitted it to.
@@ -162,6 +176,7 @@ impl GraphCanvas {
             input: None,
             cells,
             drag: None,
+            cam_move: None,
             hover: HoverFade::default(),
             hover_edge: None,
             fitted: None,
@@ -243,6 +258,36 @@ impl GraphCanvas {
         self.input.as_ref().is_some_and(|i| i.touch)
     }
 
+    /// Eases the camera to `to` rather than cutting there (design/motion.md, "Graph"; motion-v2
+    /// §3.2): Playful springs it over `motion::CAMERA`, Gentle eases it on `ease_move` over
+    /// `motion::SHORT`, Off cuts. A second move starts from where the camera is now, so nothing
+    /// queues; the user's own pan or zoom cancels it.
+    pub(crate) fn ease_to(&mut self, to: Camera, cx: &mut Context<Self>) {
+        use crate::design::motion::{self, Level};
+        let from = self.cells.cam.get().unwrap_or(to);
+        self.cam_move = match motion::level() {
+            Level::Off => None,
+            Level::Gentle => Some(CamMove {
+                from,
+                to,
+                at: web_time::Instant::now(),
+                dur: motion::SHORT,
+                spring: false,
+            }),
+            Level::Playful => Some(CamMove {
+                from,
+                to,
+                at: web_time::Instant::now(),
+                dur: motion::CAMERA,
+                spring: true,
+            }),
+        };
+        if self.cam_move.is_none() {
+            self.cells.cam.set(Some(to));
+        }
+        cx.notify();
+    }
+
     /// Zooms by `f` about the canvas point `at` (the centre when None).
     pub(crate) fn zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
         let Some(cam) = self.cells.cam.get() else {
@@ -250,19 +295,23 @@ impl GraphCanvas {
         };
         let size = self.cells.size.get();
         let at = at.unwrap_or([size[0] / 2., size[1] / 2.]);
+        self.cam_move = None;
         self.cells.touched.set(true);
         self.cells.cam.set(Some(cam.zoom_at(f, at, size)));
         self.moved(cx);
         cx.notify();
     }
 
-    /// Forgets a drag in progress (the camera was set from outside, e.g. by Back).
+    /// Forgets a drag or an eased camera move in progress (the camera was set from outside, e.g. by
+    /// Back). The camera itself is already the caller's.
     pub(crate) fn cancel_drag(&mut self) {
         self.drag = None;
+        self.cam_move = None;
     }
 
     pub(crate) fn pointer_down(&mut self, at: [f32; 2]) {
         if let Some(cam) = self.cells.cam.get() {
+            self.cam_move = None;
             self.drag = Some((at, cam, false));
         }
     }
@@ -352,6 +401,26 @@ impl GraphCanvas {
             && !inp.hold
         {
             self.cells.cam.set(None);
+        }
+        // a camera asked to move eases there; it lands on the frame its time is up and asks for no more
+        if let Some(m) = self.cam_move {
+            let t = crate::design::motion::since(m.at).as_secs_f32() / m.dur.as_secs_f32();
+            if t >= 1. {
+                self.cells.cam.set(Some(m.to));
+                self.cam_move = None;
+            } else {
+                let e = if m.spring {
+                    crate::design::motion::spring_camera(t)
+                } else {
+                    crate::design::motion::ease_move(t)
+                };
+                let mix = |a: f32, b: f32| a + (b - a) * e;
+                self.cells.cam.set(Some(Camera {
+                    x: mix(m.from.x, m.to.x),
+                    y: mix(m.from.y, m.to.y),
+                    zoom: mix(m.from.zoom, m.to.zoom),
+                }));
+            }
         }
         let cam = self.cells.cam.get().unwrap_or_else(|| {
             // The design frames (desktop-graph-10, desktop-graph-2000) open at "fit": the whole
@@ -470,12 +539,14 @@ impl Render for GraphCanvas {
         if let Some(ws) = self.ws.as_ref().and_then(WeakEntity::upgrade) {
             self.input = ws.update(cx, |w, wcx| w.gx_input(wcx));
         }
-        // frames only while something moves: a layout settling, a hover fading, a path or a line drawing in
+        // frames only while something moves: a layout settling, a camera easing, a hover fading, a
+        // path or a line drawing in
         if self
             .input
             .as_ref()
             .is_some_and(|i| i.animate || i.scene.settling())
             || self.hover.moving()
+            || self.cam_move.is_some()
         {
             window.request_animation_frame();
         }

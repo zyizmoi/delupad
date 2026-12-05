@@ -1099,12 +1099,14 @@ impl Workspace {
         } else if let (Some(a), Some(s)) = (area, &scene) {
             if let Some(ar) = s.areas.iter().find(|x| x.id == a) {
                 let zoom = (160. / (ar.r * 2.)).max(self.gx.cam.get().map_or(1., |c| c.zoom)) * 1.3;
-                self.gx.cam.set(Some(Camera {
-                    x: ar.c[0],
-                    y: ar.c[1],
-                    zoom,
-                }));
-                cx.notify();
+                self.gx_move_to(
+                    Camera {
+                        x: ar.c[0],
+                        y: ar.c[1],
+                        zoom,
+                    },
+                    cx,
+                );
             }
         } else if let Some(e) = edge {
             self.gx.peek = Some(e);
@@ -1116,14 +1118,23 @@ impl Workspace {
         }
     }
 
-    /// The zoom buttons: the canvas draws the new camera with the Workspace's next draw.
+    /// Moves the camera to `to` as the motion level says (motion-v2 §3.2): the canvas springs or
+    /// eases it, and asks for the frames; without a canvas yet (a test) the camera is set directly.
+    fn gx_move_to(&mut self, to: Camera, cx: &mut Context<Self>) {
+        self.gx.touched.set(true);
+        match self.gx.canvas.clone() {
+            Some(canvas) => canvas.update(cx, |c, cx| c.ease_to(to, cx)),
+            None => self.gx.cam.set(Some(to)),
+        }
+        cx.notify();
+    }
+
+    /// The zoom buttons: the canvas eases the camera there (a wheel or pinch is the user's own, direct).
     pub(crate) fn gx_zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
         let Some(cam) = self.gx.cam.get() else { return };
         let size = self.gx.size.get();
         let at = at.unwrap_or([size[0] / 2., size[1] / 2.]);
-        self.gx.touched.set(true);
-        self.gx.cam.set(Some(cam.zoom_at(f, at, size)));
-        cx.notify();
+        self.gx_move_to(cam.zoom_at(f, at, size), cx);
     }
 
     /// The overlays on the canvas: zoom buttons, the loose notes pill.
@@ -1448,8 +1459,7 @@ impl Workspace {
                                     && let Some(ix) = s.by_path.get(&sel)
                                 {
                                     let z = w.gx.cam.get().map_or(1.5, |c| c.zoom.max(1.5));
-                                    w.gx.cam.set(Some(s.centre_on(*ix, z)));
-                                    cx.notify();
+                                    w.gx_move_to(s.centre_on(*ix, z), cx);
                                 }
                             })),
                     )
