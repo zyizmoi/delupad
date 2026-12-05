@@ -27,6 +27,8 @@ pub(crate) struct TreeRow {
     pub open: bool,
     /// Documents under a folder.
     pub count: Option<usize>,
+    /// A synthetic "Show all n" row under a folder whose `Folder/*` hides `n` notes (B2-23).
+    pub hidden: Option<usize>,
 }
 
 /// What a library edit or the calendar changes: the counts and the three quick lists.
@@ -44,6 +46,8 @@ struct RowsKey {
     open: (usize, u64),
     order: Option<usize>,
     single: bool,
+    /// The folders whose "Show all n" was pressed (B2-23).
+    show_all: (usize, u64),
 }
 
 /// The sidebar's lists, built from the Workspace's entries when their key moves.
@@ -54,8 +58,9 @@ pub(crate) struct SidebarModel {
     pub files: usize,
     /// Documents under each folder, by folder id.
     pub counts: Rc<HashMap<String, usize>>,
-    /// Today, Inbox and Pinned: id and title.
-    pub quick: [Vec<(String, String)>; 3],
+    /// Today, Inbox and Pinned: their notes as indexes into the workspace's entries, in the page's
+    /// order (B2-25). Rebuilt with the counts, so a frame only reads what it draws.
+    pub quick: [Vec<usize>; 3],
     pub rows: Rc<Vec<TreeRow>>,
     /// The list's scroll position, kept across rebuilds.
     pub scroll: UniformListScrollHandle,
@@ -225,12 +230,26 @@ impl Workspace {
             .iter()
             .filter(|e| self.shell_is_note(e))
             .count();
-        let title =
-            |e: &&crate::store::Entry| (e.id.clone(), crate::settings::display_title(&e.title));
+        // one pass over the entries: an id to its place, for the three lists' ids
+        let at: std::collections::HashMap<&str, usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.id.as_str(), i))
+            .collect();
         let quick = [
-            self.shell_today().iter().map(title).collect(),
-            self.shell_inbox().iter().map(title).collect(),
-            self.shell_pinned().iter().map(title).collect(),
+            self.shell_today()
+                .iter()
+                .filter_map(|e| at.get(e.id.as_str()).copied())
+                .collect(),
+            self.shell_inbox()
+                .iter()
+                .filter_map(|e| at.get(e.id.as_str()).copied())
+                .collect(),
+            self.shell_pinned()
+                .iter()
+                .filter_map(|e| at.get(e.id.as_str()).copied())
+                .collect(),
         ];
         self.sidebar_model.quick = quick;
         self.sidebar_model.counts = Rc::new(self.shell_counts());
@@ -241,14 +260,21 @@ impl Workspace {
     /// Brings the sidebar's lists up to date: each part is rebuilt only when its key moved.
     pub(crate) fn sync_sidebar_model(&mut self, single: bool) {
         let rebuilt = self.sync_sidebar_stats();
+        // a library that changed may have brought the hidden notes in: the reveal is the session's,
+        // and a new listing starts it afresh (B2-23)
+        let generation = self.entries.generation();
+        if std::mem::replace(&mut self.show_all_gen, generation) != generation {
+            self.show_all_folders.clear();
+        }
         let key = RowsKey {
-            generation: self.entries.generation(),
+            generation,
             open: open_key(&self.expanded),
             order: self
                 .shell
                 .order()
                 .map(|o| o.len() + self.shell.listed().len()),
             single,
+            show_all: open_key(&self.show_all_folders),
         };
         if self.sidebar_model.rows_key == Some(key) && !rebuilt {
             return;
@@ -266,36 +292,86 @@ impl Workspace {
         let rows: Vec<(&crate::store::Entry, usize)> = crate::tree::Tree::new(&self.entries)
             .rows(is_open)
             .into_iter()
-            .filter(|(e, d)| {
-                !(single
-                    && (crate::shared_store::top_of_row(&e.id).is_some()
-                        || (*d == 1 && self.shell_is_note(e))))
-            })
+            // With one top-level folder the library itself stands for the tree: its own row goes
+            // and its contents take its place (the depths below move up one). Dropping the notes at
+            // depth 1 as well emptied the whole Notes list of a one-library window.
+            .filter(|(e, _)| !(single && crate::shared_store::top_of_row(&e.id).is_some()))
             .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
             .collect();
         let rows = match self.shell.order() {
             Some(order) if !order.is_empty() => {
-                crate::delu_shell::reorder(rows, order, self.shell.listed())
+                crate::delu_shell::reorder(rows, order, self.shell.listed(), &self.show_all_folders)
             }
             _ => rows,
         };
-        rows.into_iter()
-            .map(|(e, depth)| {
-                let folder = e.meta.folder.is_some() && e.note.is_none();
-                TreeRow {
-                    id: e.id.clone(),
-                    title: crate::settings::display_title(&e.title).into(),
-                    depth,
-                    folder,
-                    open: is_open(&e.id),
-                    count: if folder {
-                        counts.get(&e.id).copied()
-                    } else {
-                        None
-                    },
-                }
-            })
-            .collect()
+        let row = |e: &crate::store::Entry, depth: usize| {
+            let folder = e.meta.folder.is_some() && e.note.is_none();
+            TreeRow {
+                id: e.id.clone(),
+                title: crate::settings::display_title(&e.title).into(),
+                depth,
+                folder,
+                open: is_open(&e.id),
+                count: if folder {
+                    counts.get(&e.id).copied()
+                } else {
+                    None
+                },
+                hidden: None,
+            }
+        };
+        let mut out: Vec<TreeRow> = Vec::with_capacity(rows.len());
+        let mut i = 0;
+        while let Some((e, depth)) = rows.get(i).copied() {
+            let folder = e.meta.folder.is_some() && e.note.is_none();
+            let hidden = if folder && is_open(&e.id) {
+                self.hidden_children(e)
+            } else {
+                0
+            };
+            out.push(row(e, depth));
+            i += 1;
+            // the folder's own rows first, then "Show all n" at its foot (B2-23)
+            while i < rows.len() && rows[i].1 > depth {
+                let (c, d) = rows[i];
+                out.push(row(c, d));
+                i += 1;
+            }
+            if hidden > 0 {
+                out.push(TreeRow {
+                    id: format!("more:{}", e.id),
+                    title: format!("Show all {hidden}").into(),
+                    depth: depth + 1,
+                    folder: false,
+                    open: false,
+                    count: None,
+                    hidden: Some(hidden),
+                });
+            }
+        }
+        out
+    }
+
+    /// The notes directly under `folder` that its `Folder/*` line hides (B2-23): what "Show all n"
+    /// counts. 0 when no wildcard covers the folder, or the folder is already shown in full.
+    fn hidden_children(&self, folder: &crate::store::Entry) -> usize {
+        let Some(order) = self.shell.order() else {
+            return 0;
+        };
+        // already showing every note: nothing left to reveal
+        if self.show_all_folders.contains(&folder.id) {
+            return 0;
+        }
+        if !crate::delu_shell::wildcard_covers(order, &folder.meta.rel) {
+            return 0;
+        }
+        let listed = self.shell.listed();
+        self.entries
+            .iter()
+            .filter(|e| e.meta.parent.as_deref() == Some(folder.id.as_str()))
+            .filter(|e| e.note.is_none() && !e.meta.attachment())
+            .filter(|e| !crate::delu_shell::named_by_order(order, listed, e))
+            .count()
     }
 }
 
