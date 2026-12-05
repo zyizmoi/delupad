@@ -163,6 +163,7 @@ objc = "0.2"
 # (one `hover` per element, one tooltip, ...) fire. Test builds only.
 [dev-dependencies]
 gpui = { path = "../../vendor/zed/crates/gpui", features = ["test-support"] }
+delu-doc = { workspace = true, features = ["test-state-root"] }
 
 # editor::text::tests drives the macOS text system directly.
 # A bare repository stands in for the remote in the sync tests.

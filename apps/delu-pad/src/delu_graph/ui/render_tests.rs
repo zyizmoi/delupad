@@ -41,6 +41,7 @@ impl Render for Onboarding {
 
 #[gpui::test]
 fn graph_onboarding_draws(cx: &mut TestAppContext) {
+    crate::test_state::fresh(cx);
     cx.update(|cx| {
         crate::input::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
@@ -84,6 +85,7 @@ impl Render for Loose {
 
 #[gpui::test]
 fn graph_loose_row_and_list_draw(cx: &mut TestAppContext) {
+    crate::test_state::fresh(cx);
     cx.update(|cx| {
         crate::input::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
@@ -103,6 +105,7 @@ fn graph_loose_row_and_list_draw(cx: &mut TestAppContext) {
 #[gpui::test]
 fn pills_lie_inside_their_rows(cx: &mut TestAppContext) {
     use gpui::{Bounds, Pixels, size};
+    crate::test_state::fresh(cx);
     cx.update(|cx| {
         crate::input::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
@@ -197,6 +200,7 @@ impl Render for Notice {
 #[gpui::test]
 fn notice_button_lies_inside_its_strip(cx: &mut TestAppContext) {
     use gpui::size;
+    crate::test_state::fresh(cx);
     cx.update(|cx| {
         crate::input::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);

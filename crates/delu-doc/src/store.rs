@@ -710,11 +710,19 @@ fn parsed_cache_version() -> String {
 
 /// Beside the other things this computer keeps about `root` (named by `key`), in the cache folder.
 fn parsed_cache_path(root: &Path, key: &str) -> PathBuf {
-    let tmp = crate::vfs::temp_dir();
-    let base = if cfg!(test) || root.starts_with(&tmp) {
-        tmp.join("delu-pad-local")
-    } else {
-        dirs::cache_dir().unwrap_or(tmp).join("delu-pad")
+    #[cfg(feature = "test-state-root")]
+    let base = {
+        let _ = root;
+        crate::app_dirs::cache_dir()
+    };
+    #[cfg(not(feature = "test-state-root"))]
+    let base = {
+        let tmp = crate::vfs::temp_dir();
+        if cfg!(test) || root.starts_with(&tmp) {
+            tmp.join("delu-pad-local")
+        } else {
+            crate::app_dirs::cache_dir()
+        }
     };
     base.join("list").join(format!("{key}.json"))
 }
@@ -1372,16 +1380,25 @@ fn local_file_for(root: &Path, key: &str) -> PathBuf {
 /// The application data folder `local_file_for` uses; `root` empty: this
 /// computer's (a scripted run with `DELU_HOME` gets a temporary one).
 fn local_base(root: &Path) -> PathBuf {
-    let tmp = crate::vfs::temp_dir();
-    let scripted = root.as_os_str().is_empty() && std::env::var_os("DELU_HOME").is_some();
-    if cfg!(test)
-        || scripted
-        || (!root.as_os_str().is_empty()
-            && (root.starts_with(&tmp) || tmp.fs_canonicalize().is_ok_and(|t| root.starts_with(t))))
+    #[cfg(feature = "test-state-root")]
     {
-        tmp.join("delu-pad-local")
-    } else {
-        crate::app_dirs::data_dir()
+        let _ = root;
+        crate::app_dirs::data_dir().join("local")
+    }
+    #[cfg(not(feature = "test-state-root"))]
+    {
+        let tmp = crate::vfs::temp_dir();
+        let scripted = root.as_os_str().is_empty() && std::env::var_os("DELU_HOME").is_some();
+        if cfg!(test)
+            || scripted
+            || (!root.as_os_str().is_empty()
+                && (root.starts_with(&tmp)
+                    || tmp.fs_canonicalize().is_ok_and(|t| root.starts_with(t))))
+        {
+            tmp.join("delu-pad-local")
+        } else {
+            crate::app_dirs::data_dir()
+        }
     }
 }
 
@@ -1488,6 +1505,17 @@ impl Store {
     /// folder picked at first launch (`library.json`), else a folder of its
     /// own in the user's Documents, where they can see and back it up.
     pub fn legacy_dir() -> PathBuf {
+        #[cfg(feature = "test-state-root")]
+        {
+            Self::chosen(
+                crate::vfs::read(Self::location_file())
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Location>(&b).ok())
+                    .map(|l| l.path),
+                Self::default_dir,
+            )
+        }
+        #[cfg(not(feature = "test-state-root"))]
         std::env::var_os("DELU_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
@@ -1525,6 +1553,13 @@ impl Store {
 
     /// The user's Documents, where the default library lives.
     fn documents() -> PathBuf {
+        #[cfg(feature = "test-state-root")]
+        {
+            let dir = crate::app_dirs::data_dir().join("Documents");
+            crate::app_dirs::check(&dir);
+            dir
+        }
+        #[cfg(not(feature = "test-state-root"))]
         dirs::document_dir()
             .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
             .unwrap_or_else(|| PathBuf::from("."))
@@ -1557,7 +1592,9 @@ impl Store {
                 root.join(INTERNAL)
             }
         };
-        if std::env::var_os("DELU_HOME").is_some() || cfg!(target_family = "wasm") {
+        if !cfg!(feature = "test-state-root")
+            && (std::env::var_os("DELU_HOME").is_some() || cfg!(target_family = "wasm"))
+        {
             let d = legacy();
             let _ = crate::vfs::create_dir_all(&d);
             return d;
