@@ -407,7 +407,7 @@ impl Workspace {
         }
         let layout = delu_mobile::metrics::current();
         let phone = layout == Layout::Compact;
-        let medium = layout == Layout::Medium;
+        let medium = layout == Layout::Overlay;
         let touch = phone || medium;
         let width = if phone {
             0.

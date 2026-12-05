@@ -8,7 +8,6 @@ use gpui::InteractiveElement as _;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
 use crate::app::Workspace;
-use crate::delu_mobile::Layout;
 
 /// Its height: 28 plus the home-indicator inset (`delu_status_bar`).
 pub(super) fn height(safe_bottom: f32) -> f32 {
@@ -16,7 +15,7 @@ pub(super) fn height(safe_bottom: f32) -> f32 {
 }
 
 pub(super) fn build(w: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
-    let touch = crate::delu_mobile::metrics::current() != Layout::Wide;
+    let touch = crate::delu_mobile::touch_targets();
     let safe = if touch {
         crate::delu_mobile::env(cx).safe.bottom
     } else {
