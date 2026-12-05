@@ -21,7 +21,7 @@ use crate::model::BlockKind;
 
 /// The most notes mirrored for retrieval of earlier notes, and the largest one.
 /// 300 left out the notes after the 300th path in a 419-file library, and with them the sources of its
-/// tensions (QA 42); the web demo has 59 notes, far under either number.
+/// tensions (QA 42); the web demo has 152 notes, far under either number.
 const MIRROR_NOTES: usize = 500;
 
 /// The first `n` of `items` by path: the same notes whatever order they came in (a sample that follows the

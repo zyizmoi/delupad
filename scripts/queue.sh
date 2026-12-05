@@ -27,12 +27,33 @@ run_direct() {
   exec "$@"
 }
 
+# True when this process already runs inside a pueue task, even when the task's environment was rebuilt
+# by an intermediate runner: Dagu gives each DAG step a clean environment, for one. Queueing a command
+# from inside a task would wait on the queue slot that task itself holds, so it runs directly instead.
+in_pueue_task() {
+  walk_pid=$$
+  walk_depth=0
+  while [ "$walk_depth" -lt 24 ]; do
+    walk_ppid=$(ps -o ppid= -p "$walk_pid" 2> /dev/null | tr -d ' ')
+    case $walk_ppid in '' | *[!0-9]*) return 1 ;; esac
+    [ "$walk_ppid" -gt 1 ] || return 1
+    walk_comm=$(ps -o comm= -p "$walk_ppid" 2> /dev/null || true)
+    case $walk_comm in *pueued*) return 0 ;; esac
+    walk_pid=$walk_ppid
+    walk_depth=$((walk_depth + 1))
+  done
+  return 1
+}
+
 if [ "${DELU_QUEUED:-0}" = 1 ] || [ "${DELU_NO_QUEUE:-0}" = 1 ]; then
   exec "$@"
 fi
 if [ "$#" -eq 0 ]; then
   echo "usage: scripts/queue.sh <command…>" >&2
   exit 2
+fi
+if in_pueue_task; then
+  run_direct "$@"
 fi
 
 repo=$(git rev-parse --show-toplevel 2> /dev/null || true)
