@@ -222,10 +222,8 @@ impl Workspace {
             let press = canvas(
                 |b, _, _| b,
                 move |b, _, _, _| {
-                    let mut rows = rows.borrow_mut();
-                    if rows.len() < 512 {
-                        rows.push((lid.clone(), b));
-                    }
+                    // one box per row drawn: the drawer's frame-local list, cleared as it opens
+                    rows.borrow_mut().push((lid.clone(), b));
                 },
             )
             .absolute()
