@@ -194,8 +194,8 @@ impl Render for MarginView {
         let tops = stack_around(&wants, GAP, open_at);
         // A new reader note drifts from its sentence into its card (D3), only beside the text
         // column: never over prose. Three per read at most; Off has no drift at all.
-        let drifts = if crate::design::motion::full() && !crate::design::motion::still() && composed
-        {
+        let level = crate::design::motion::level();
+        let drifts = if level == crate::design::motion::Level::Playful && composed {
             let fresh: Vec<(String, i64)> = placed
                 .iter()
                 .filter(|(c, _, open)| {
@@ -387,7 +387,7 @@ impl Render for MarginView {
                             kinds::style(c.kind).hue().line,
                         )
                         .into_any_element()
-                    } else if !crate::design::motion::full() && !crate::design::motion::still() {
+                    } else if level == crate::design::motion::Level::Gentle {
                         // Gentle: the note fades in place, as today.
                         crate::design::motion::arrive(format!("mn-new-{}", c.id), body)
                             .from(crate::design::motion::SHIFT_S, 0.)
@@ -923,7 +923,7 @@ impl Element for Drift {
         let Some(child) = child else { return };
         // the trail from the sentence to the note, 2 px, gone as the note lands
         let alpha = (1. - self.t).clamp(0., 1.);
-        if alpha > 0. && crate::design::motion::full() {
+        if alpha > 0. && crate::design::motion::playful() {
             let at = |x: f32, y: f32| point(bounds.origin.x + px(x), bounds.origin.y + px(y));
             let mut path = PathBuilder::stroke(px(2.));
             path.move_to(at(f32::from(self.start.x), f32::from(self.start.y)));
