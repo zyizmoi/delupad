@@ -121,7 +121,14 @@ pub(crate) fn row_fit(width: f32, total: usize) -> usize {
 impl Workspace {
     /// The loose notes, newest first (asked once per model change and library listing).
     pub(crate) fn gx_loose_rows(&self, scene: &Scene) -> Rc<Vec<LooseRow>> {
-        let key = (scene.id, self.entries.len());
+        // the scope narrows the list as it narrows the canvas (QA 51 F3): its notes are the
+        // only loose ones a narrowed Graph names
+        let scope = self.gx_scope_notes(scene);
+        let key = (
+            scene.id,
+            self.entries.len(),
+            scope.as_ref().map_or(0, |s| s.0),
+        );
         if let Some((k, v)) = &self.gx.memo.borrow().loose
             && *k == key
         {
@@ -135,6 +142,7 @@ impl Workspace {
         let mut rows: Vec<LooseRow> = scene
             .loose
             .iter()
+            .filter(|i| scope.as_ref().is_none_or(|(_, set)| set.contains(*i)))
             .filter_map(|&i| scene.nodes.get(i as usize))
             .map(|n| {
                 let path = n.key.as_str().to_owned();
