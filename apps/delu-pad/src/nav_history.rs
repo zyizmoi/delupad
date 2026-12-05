@@ -528,7 +528,6 @@ pub fn hash_for(place: &Place, settings_page: &str) -> String {
 
 /// What Android's system back does, in order (spec 6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(any(target_family = "wasm", test))]
 #[cfg(any(target_os = "android", test))]
 pub enum BackStep {
     CloseLayer,
@@ -541,7 +540,6 @@ pub enum BackStep {
     Unhandled,
 }
 
-#[cfg(any(target_family = "wasm", test))]
 #[cfg(any(target_os = "android", test))]
 pub fn back_step(
     layer_open: bool,
@@ -1080,7 +1078,7 @@ impl Workspace {
     pub(crate) fn android_back_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
         let handle = window.window_handle();
-        let app = cx.to_async();
+        let mut app = cx.to_async();
         window.set_back_handler(move || {
             let me = me.clone();
             let _ = app.update_window(handle, move |_, window, cx| {
