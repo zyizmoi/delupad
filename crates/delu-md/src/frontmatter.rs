@@ -599,20 +599,6 @@ pub fn frontmatter_key(src: &str, key: &str) -> KeyValue {
     KeyValue::Scalar(unquote(raw))
 }
 
-/// The byte offset just after the closing fence line of a leading frontmatter block, its line
-/// ending included (`None` without a block). The one place the app finds where a block ends.
-///
-/// ```
-/// assert_eq!(delu_md::frontmatter_end("---\na: 1\n...\nbody"), Some(13));
-/// assert_eq!(delu_md::frontmatter_end("body"), None);
-/// ```
-#[must_use]
-pub fn frontmatter_end(src: &str) -> Option<usize> {
-    let layout = locate(src);
-    layout.front_matter.as_ref()?;
-    Some(layout.front_matter_end().0.0)
-}
-
 /// Removes a key and its continuation lines, touching nothing else; `src` as it was when the
 /// key is missing or there is no frontmatter.
 ///

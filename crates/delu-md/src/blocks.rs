@@ -436,7 +436,7 @@ fn id_line(s: &str) -> Option<&str> {
 }
 
 /// One block of Markdown, written with `eol` on every line.
-fn normalize_eol(new: &str, eol: Eol) -> String {
+fn written_with_eol(new: &str, eol: Eol) -> String {
     let t = new.trim_end_matches(['\n', '\r']).replace("\r\n", "\n");
     match eol {
         Eol::Lf => t,
@@ -579,7 +579,7 @@ impl Document {
     /// Replaces one block's bytes; everything else stays byte-identical.
     ///
     /// `new_markdown` has trailing line breaks trimmed and its line endings converted to the
-    /// note's style (CRLF or LF).
+    /// EOL of the line the block replaces (the old note-wide style is gone).
     ///
     /// # Errors
     /// [`MdError::NoSuchBlock`] for a bad index, [`MdError::StaleDocument`] if `src` is not
@@ -599,7 +599,7 @@ impl Document {
     ) -> Result<String, MdError> {
         let b = self.checked(src, index)?;
         let eol = frontmatter::locate(src).neighbour_eol(ByteOffset(b.range.start));
-        splice(src, b.range.clone(), &normalize_eol(new_markdown, eol))
+        splice(src, b.range.clone(), &written_with_eol(new_markdown, eol))
     }
 
     /// Inserts a new block after block `index`, separated by a blank line.
@@ -622,7 +622,7 @@ impl Document {
         let b = self.checked(src, index)?;
         let eol_kind = frontmatter::locate(src).neighbour_eol(ByteOffset(b.range.end));
         let eol = eol_kind.as_str();
-        let mut ins = format!("{eol}{eol}{}", normalize_eol(new_markdown, eol_kind));
+        let mut ins = format!("{eol}{eol}{}", written_with_eol(new_markdown, eol_kind));
         if let Some(next) = self.blocks.get(index + 1) {
             let gap = src
                 .get(b.range.end..next.range.start)
@@ -651,7 +651,7 @@ impl Document {
     pub fn insert_at_end(&self, src: &str, new_markdown: &str) -> Result<String, MdError> {
         let eol_kind = frontmatter::locate(src).neighbour_eol(ByteOffset(src.len()));
         let eol = eol_kind.as_str();
-        let body = normalize_eol(new_markdown, eol_kind);
+        let body = written_with_eol(new_markdown, eol_kind);
         let Some(last) = self.blocks.last() else {
             // No blocks: an empty note, or only frontmatter or blank lines.
             let sep = if src.is_empty() || src.ends_with("\n\n") || src.ends_with("\r\n\r\n") {
@@ -787,8 +787,8 @@ mod tests {
 
     #[test]
     fn eol_normalisation() {
-        assert_eq!(normalize_eol("a\r\nb\n", Eol::Lf), "a\nb");
-        assert_eq!(normalize_eol("a\nb", Eol::Crlf), "a\r\nb");
+        assert_eq!(written_with_eol("a\r\nb\n", Eol::Lf), "a\nb");
+        assert_eq!(written_with_eol("a\nb", Eol::Crlf), "a\r\nb");
     }
 
     #[test]
