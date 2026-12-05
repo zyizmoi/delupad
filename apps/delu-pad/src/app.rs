@@ -509,19 +509,8 @@ pub enum Confirm {
         markdown: bool,
         losses: Vec<crate::markdown::Loss>,
     },
-    /// Dropped on the sidebar from outside: import it into the library there?
-    Import {
-        what: DropImport,
-        target: crate::sidebar_drop::SidebarDropAt,
-    },
     /// 添加文件夹… on a code project or a very big folder: add it? The first one is asked about.
     AddFolder(Vec<(std::path::PathBuf, delu_doc::shown::Survey)>),
-}
-
-/// What a sidebar drop would import: files and folders from the Finder.
-#[derive(Clone, Debug)]
-pub enum DropImport {
-    Files(Vec<std::path::PathBuf>),
 }
 
 /// What to do once the open document is safely on disk (or its changes given up).
@@ -761,18 +750,10 @@ pub struct Workspace {
     pub trash_menu: Option<(String, Point<Pixels>, Anchor)>,
     /// 回收站's 自动删除 dropdown is open.
     pub trash_days_menu: bool,
-    /// Folded sidebar sections: 置顶, then two unused (我的文档 never folds, #421; 本机文件 is gone).
-    pub folded: [bool; 3],
     /// Top-level folder folders folded shut in the sidebar, by key.
     pub folded_tops: std::collections::HashSet<String>,
     /// Expanded pages of the 我的文档 tree.
     pub expanded: HashSet<String>,
-    /// The folded folder the sidebar marks for an open page hidden in it (`here_row`), worked out
-    /// once a frame, and what it was worked out from.
-    pub(crate) sidebar_here: Option<String>,
-    pub(crate) here_from: Option<(View, Option<String>, Option<String>, u64, HashSet<String>)>,
-    /// Where a drag from the Finder would land in the sidebar.
-    pub sidebar_drop: Option<crate::sidebar_drop::SidebarDropAt>,
     pub move_dlg: Option<crate::tree::MoveDialog>,
     /// 导出 Markdown 设置.
     pub export_md: Option<crate::transfer::ExportMd>,
@@ -1374,12 +1355,8 @@ impl Workspace {
             more_btn_bounds: Rc::new(Cell::new(None)),
             native_sidebar: Default::default(),
             shortcuts: false,
-            folded: [false; 3],
             folded_tops: Default::default(),
             expanded: HashSet::new(),
-            sidebar_here: None,
-            here_from: None,
-            sidebar_drop: None,
             move_dlg: None,
             export_md: None,
             import_apps: None,
@@ -2679,53 +2656,6 @@ impl Workspace {
                 .flatten()
             })
             .collect()
-    }
-
-    /// The windows (but one being updated now) whose page is `id`'s file, with their editors: a note
-    /// open is one document with them, as two windows on one page are (#488).
-    pub(crate) fn showing(id: &str, cx: &mut App) -> Vec<(Entity<Self>, Entity<Editor>)> {
-        cx.windows()
-            .into_iter()
-            .filter_map(|h| h.downcast::<Workspace>())
-            .filter_map(|h| {
-                h.update(cx, |ws, _, cx| {
-                    let ed = ws.editor.clone().filter(|_| {
-                        ws.preview.is_none()
-                            && ws
-                                .current
-                                .as_deref()
-                                .is_some_and(|c| ws.store.same_file(c, id))
-                    })?;
-                    Some((cx.entity(), ed))
-                })
-                .ok()
-                .flatten()
-            })
-            .collect()
-    }
-
-    /// A note edited in 记录详情: each window showing it as a page takes the edit, as from a
-    /// sibling window (`sync_document`), and can save it if the note's panel closes first.
-    pub(crate) fn mirror_note(id: &str, core: &crate::editor::core::Core, cx: &mut App) {
-        for (ws, ed) in Self::showing(id, cx) {
-            ed.update(cx, |e, cx| e.receive_document(core, cx));
-            ws.update(cx, |ws, cx| {
-                let stale = ws.entries.iter().any(|e| {
-                    e.id == id && (e.title != core.doc.title.text || e.icon != core.doc.icon)
-                });
-                if stale {
-                    for entry in ws.entries.edit().iter_mut().filter(|e| e.id == id) {
-                        entry.title = core.doc.title.text.clone();
-                        entry.icon = core.doc.icon.clone();
-                    }
-                }
-                if stale || !ws.unsaved {
-                    ws.unsaved = true;
-                    ws.edits += 1;
-                    cx.notify();
-                }
-            });
-        }
     }
 
     /// 阅读位置: hand the open document's scroll offset to the library, so

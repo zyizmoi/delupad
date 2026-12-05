@@ -5,9 +5,6 @@
 // The Android build is the cdylib built from this file (build.rs strips these attributes into
 // the lib's copy, src/android_lib.rs): its entry point is `android::android_main`.
 
-// Delu replaced Delu Pad's sidebar, header and folder page; the old code stays compiled to keep upstream merges small.
-#![allow(dead_code)]
-
 // Hot-patching is a dev-only feature (docs/research/research-hot-reload.md): GPUI compiles
 // it out without debug assertions, and a build that asked for it must not look shipped.
 #[cfg(all(feature = "hotpatch", not(debug_assertions)))]
@@ -50,7 +47,6 @@ mod devtools {
     pub fn file_drag() -> bool {
         false
     }
-    pub fn rows_begin(_: &gpui::Window) {}
     pub fn row_probe(_: impl Into<gpui::SharedString>) -> Option<gpui::AnyElement> {
         None
     }
@@ -160,7 +156,6 @@ mod settings;
 mod shortcuts;
 mod sidebar;
 mod sidebar_drag;
-mod sidebar_drop;
 mod sidebar_model;
 mod theme;
 mod themes;

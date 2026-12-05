@@ -57,6 +57,21 @@ const PROGRESS_TICK: Duration = Duration::from_secs(1);
 /// How long the decision gate may take before the paragraph is let through.
 const DECISION_LIMIT: Duration = Duration::from_millis(4_000);
 
+/// A source the mirror knows by title but without a date (an editor save can drop the front matter)
+/// still shows the date the library's own file has (QA 45 item 4). The library is a fallback, never
+/// a replacement for a date the mirror already read.
+fn source_title(
+    mirror: Option<(String, Option<String>)>,
+    library: Option<(String, Option<String>)>,
+) -> Option<(String, Option<String>)> {
+    match (mirror, library) {
+        (Some((title, Some(date))), _) => Some((title, Some(date))),
+        (Some((title, None)), Some((_, Some(date)))) => Some((title, Some(date))),
+        (Some(known), _) => Some(known),
+        (None, library) => library,
+    }
+}
+
 impl Workspace {
     /// The open note as the mirror knows it: its path and Markdown.
     pub(crate) fn reader_note(&self, cx: &gpui::App) -> Option<(String, String)> {
@@ -455,97 +470,6 @@ impl Workspace {
                 .child(format!("{words} words"))
                 .into_any_element(),
         )
-    }
-
-    /// The top bar's part: "Delu \u{b7} status" and the Check me button.
-    pub(crate) fn reader_top_bar(
-        &self,
-        _pane_w: f32,
-        cx: &mut Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
-        use crate::delu_theme::{self as delu, Token};
-        use gpui::prelude::FluentBuilder;
-        use gpui::{
-            InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-            div, px,
-        };
-        if self.reader.path.is_none() || self.reader.bridge.is_none() {
-            return vec![];
-        }
-        let wide =
-            super::state::margin_mode(crate::delu_mobile::env(cx).layout, self.sidebar_open, false)
-                == super::state::MarginMode::Beside;
-        let status = format!("\u{b7} {}", self.reader.status_text());
-        let reading = self.reader.status == Status::Reading;
-        let ink3 = delu::color(Token::Ink3);
-        let status_el = div()
-            .id("reader-status")
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .mr(px(12.))
-            .whitespace_nowrap()
-            .font_family(crate::theme::UI_FONT)
-            .text_size(px(13.))
-            .line_height(px(20.))
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(delu::color(Token::Ink))
-                    .child("Delu"),
-            )
-            .child(div().text_color(ink3).child(status))
-            .when(!wide, |d| {
-                d.cursor_pointer()
-                    .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
-            });
-        let check = div()
-            .id("reader-check")
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(30.))
-            .px(px(12.))
-            .mr(px(8.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(delu::color(Token::HlEdge))
-            .bg(delu::color(Token::Hl))
-            .text_color(delu::color(Token::HlInk))
-            .font_family(crate::theme::UI_FONT)
-            .text_size(px(13.))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .cursor_pointer()
-            .opacity(if reading { 0.6 } else { 1. })
-            .on_click(cx.listener(|w, _, _, cx| w.reader_check_me(cx)))
-            .child("Check me")
-            .child(crate::design::Kbd::new("\u{2318}\u{21b5}"));
-        // narrow window: the margin hides behind a toggle
-        let toggle = (!wide).then(|| {
-            let on = self.reader.margin_open;
-            div()
-                .id("reader-margin-toggle")
-                .flex()
-                .items_center()
-                .h(px(30.))
-                .px(px(10.))
-                .mr(px(8.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(delu::color(if on { Token::Ink3 } else { Token::Rule }))
-                .bg(delu::color(if on { Token::Well } else { Token::Paper }))
-                .text_color(delu::color(Token::Ink))
-                .font_family(crate::theme::UI_FONT)
-                .text_size(px(13.))
-                .cursor_pointer()
-                .on_click(cx.listener(|w, _, _, cx| w.reader_toggle_margin(cx)))
-                .child(if on { "Hide notes" } else { "Show notes" })
-                .into_any_element()
-        });
-        let mut out = vec![status_el.into_any_element()];
-        out.extend(toggle);
-        out.push(check.into_any_element());
-        out
     }
 
     /// The other Markdown notes of the open note's library folder, for earlier-note retrieval, the first
@@ -1848,8 +1772,7 @@ impl Workspace {
             .filter(|a| shown(a) && !self.reader.detached.iter().any(|d| d.id == a.id.as_str()))
             .map(|a| {
                 Card::from_annotation(a, &|id| {
-                    b.note_title(id)
-                        .or_else(|| self.library_title_of(id.as_str()))
+                    source_title(b.note_title(id), self.library_title_of(id.as_str()))
                 })
             })
             .collect();
@@ -2318,6 +2241,20 @@ impl Workspace {
     }
 
     /// Debug API: selects `quote` in the editor (the first match). False when it is not there.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "debug-api")),
+        expect(
+            dead_code,
+            reason = "debug-api: only the browser's __delu API selects a quote"
+        )
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(
+            dead_code,
+            reason = "web-only: called by the browser's __delu debug API"
+        )
+    )]
     pub(crate) fn reader_debug_select(&mut self, quote: &str, cx: &mut Context<Self>) -> bool {
         let Some(ed) = self.editor.clone() else {
             return false;
@@ -2342,6 +2279,20 @@ impl Workspace {
     }
 
     /// The reader's state as JSON, for the debug API and tests.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "debug-api")),
+        expect(
+            dead_code,
+            reason = "debug-api: only the browser's __delu API reads debug state"
+        )
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(
+            dead_code,
+            reason = "web-only: called by the browser's __delu debug API"
+        )
+    )]
     pub(crate) fn reader_debug_state(&self, cx: &gpui::App) -> serde_json::Value {
         let painted = self
             .editor
@@ -2375,6 +2326,20 @@ impl Workspace {
     }
 
     /// Opens the note titled `title` (debug API).
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "debug-api")),
+        expect(
+            dead_code,
+            reason = "debug-api: only the browser's __delu API opens a note"
+        )
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(
+            dead_code,
+            reason = "web-only: called by the browser's __delu debug API"
+        )
+    )]
     pub(crate) fn reader_debug_open(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
         let Some(id) = self
             .entries
@@ -2400,6 +2365,20 @@ impl Workspace {
     }
 
     /// Reader notes for the debug API and tests: kind, state, quote.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "the browser's debug API does not read kind labels yet; kept with the reader debug state"
+        )
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(
+            dead_code,
+            reason = "web-only: the browser's debug state reports the reader kind"
+        )
+    )]
     pub(crate) fn reader_kind_label(kind: Kind) -> &'static str {
         kinds::style(kind).label
     }
@@ -2461,5 +2440,31 @@ mod sample_tests {
         }
         assert_eq!(take(paths.to_vec()), ["Z.md", "a.md", "b/a.md"]);
         assert_eq!(take(rev), take(paths.to_vec()));
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::source_title;
+
+    #[test]
+    fn a_source_the_mirror_knows_still_gets_the_library_date() {
+        let name = "Why I quit tracking habits".to_owned();
+        assert_eq!(
+            source_title(
+                Some((name.clone(), None)),
+                Some((name.clone(), Some("19 Sep".into())))
+            ),
+            Some((name, Some("19 Sep".into())))
+        );
+        // a date from the mirror is already short and correct: the library does not replace it
+        assert_eq!(
+            source_title(
+                Some(("In defence".into(), Some("4 Dec".into()))),
+                Some(("In defence".into(), Some("19 Sep".into())))
+            ),
+            Some(("In defence".into(), Some("4 Dec".into())))
+        );
+        assert_eq!(source_title(None, None), None);
     }
 }

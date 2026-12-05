@@ -9,7 +9,6 @@ use crate::design::{
     Separator, Switch, menu,
 };
 use crate::input::{TextField, TextFieldEvent};
-use crate::ui::{TipExt, TitleBarExt};
 use crate::{
     app::{View, Workspace},
     theme::{self, Theme},
@@ -715,34 +714,6 @@ impl Page {
             Page::Library => "Where your notes live, and how long the Trash keeps them.",
             Page::Shortcuts => "One key for each command. Click a key to change it.",
             Page::About => "Version, licences and the small print.",
-        }
-    }
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    fn title(self) -> &'static str {
-        match self {
-            Page::General => tr("通用", "General"),
-            Page::Editor => tr("编辑", "Editor"),
-            Page::Reader => "Delu",
-            Page::Graph => "Connections and graph",
-            Page::Voice => "Voice",
-            Page::Appearance => tr("外观", "Appearance"),
-            Page::Shortcuts => tr("快捷键", "Shortcuts"),
-            Page::Library => tr("文档库", "Documents"),
-            Page::About => tr("关于", "About"),
-        }
-    }
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    fn icon(self) -> &'static str {
-        match self {
-            Page::General => "view-settings",
-            Page::Editor => "pen-line",
-            Page::Reader => "delu-mark",
-            Page::Graph => "graph",
-            Page::Voice => "dl-mic",
-            Page::Appearance => "palette",
-            Page::Shortcuts => "keyboard",
-            Page::Library => "folder",
-            Page::About => "info",
         }
     }
 }
@@ -2663,40 +2634,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.settings_nav(cx)
-    }
-
-    /// With the sidebar hidden: 展开侧栏 where the document page's waits by the traffic lights,
-    /// alone, as there.
-    pub(crate) fn header_navigation(&self, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.sidebar_open;
-        let bar_button =
-            |id: &'static str, glyph: &'static str| Button::ghost(id).icon(glyph).no_drag();
-        div()
-            .flex()
-            .items_center()
-            .ml(px(4.))
-            .gap(px(crate::app::HEADER_ACTIONS_GAP))
-            .child(
-                bar_button("settings-collapse", "sidebar")
-                    .tip(
-                        if open {
-                            tr("收起侧栏", "Hide sidebar")
-                        } else {
-                            tr("展开侧栏", "Show sidebar")
-                        },
-                        Some(crate::shortcuts::hint(
-                            "workspace::ToggleSidebar",
-                            "⌘ + ⌥ + B",
-                        )),
-                    )
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        let open = !w.sidebar_open;
-                        w.set_sidebar(open, cx);
-                    })),
-            )
-            // no 返回 beside it: it sits where the document sidebar's 添加文件夹 does, and that hides
-            // with the sidebar too, so the toggle stays the only thing by the traffic lights (Esc goes back)
-            .into_any_element()
     }
 
     /// Close is Back: leaves 设置 (or 回收站) to the place before it, at its exact position; with

@@ -5,8 +5,13 @@
 //! * `engine`, `scan`, `watch`, `embed`, `native`: native only. On the web the same entry points
 //!   exist (`stub`) and Settings says honestly that sync is not available in the browser.
 //! * `ui`: the Settings section, the status line, the conflict banner and the merge view.
-
-#![allow(dead_code)]
+#![cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: git sync settings, status and conflict prefs are desktop UI; the browser uses the stub"
+    )
+)]
 
 pub(crate) mod model;
 pub(crate) mod prefs;

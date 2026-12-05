@@ -90,6 +90,13 @@ pub(crate) fn as_usage(u: &DecisionUsage) -> Usage {
 
 /// One measured call.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    not(target_family = "wasm"),
+    expect(
+        dead_code,
+        reason = "web-only: the browser logs call metrics to its console from these fields"
+    )
+)]
 pub(crate) struct Call {
     pub(crate) at_ms: u64,
     pub(crate) task: &'static str,
@@ -135,7 +142,8 @@ pub(crate) fn log_call(call: Call) {
     });
 }
 
-/// The log as JSON.
+/// The log as JSON, for the browser's `__delu.usageLog()` debug API.
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
 pub(crate) fn log_json() -> String {
     LOG.with(|l| {
         let rows: Vec<_> = l

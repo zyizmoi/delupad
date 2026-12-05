@@ -78,6 +78,13 @@ struct Undo {
 /// What is read back from disk at start.
 #[derive(Default)]
 pub(crate) struct Persisted {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only: the load test asserts decisions survive a reload"
+        )
+    )]
     pub(crate) decisions: delu_graph::Decisions,
     pub(crate) positions: HashMap<NoteKey, Point>,
 }
@@ -482,13 +489,6 @@ impl GraphCore {
                 self.embedded = embedded;
                 false
             }
-        }
-    }
-
-    /// Hands the vectors back when a build was abandoned, so they are not lost.
-    pub(crate) fn give_back(&mut self, previous: HashMap<NoteKey, EmbeddedNote>) {
-        if self.embedded.is_empty() {
-            self.embedded = previous;
         }
     }
 
@@ -911,10 +911,6 @@ impl GraphCore {
         made
     }
 
-    pub(crate) fn last_confirmed(&self) -> Option<EdgeId> {
-        self.undo.as_ref().map(|u| u.event.edge().clone())
-    }
-
     /// Appends a proposal the reader made (already checked on the device) and shows it.
     pub(crate) fn record(&mut self, ev: RelationEvent) -> Result<(), ActionError> {
         drive(self.store().append(&ev))
@@ -931,20 +927,12 @@ impl GraphCore {
         self.ids.new_id()
     }
 
-    /// The link text Delu writes for a note.
-    pub(crate) fn link_text(&self, key: &NoteKey) -> String {
-        link_text(key, &self.resolver)
+    #[cfg(test)]
+    pub(crate) fn last_confirmed(&self) -> Option<EdgeId> {
+        self.undo.as_ref().map(|u| u.event.edge().clone())
     }
 
-    pub(crate) fn resolver(&self) -> &StemResolver {
-        &self.resolver
-    }
-
-    pub(crate) fn keys(&self) -> &[NoteKey] {
-        &self.keys
-    }
-
-    /// Approximate bytes held by this core's vectors, for the memory report.
+    #[cfg(test)]
     pub(crate) fn vector_bytes(&self) -> usize {
         self.embedded
             .values()
