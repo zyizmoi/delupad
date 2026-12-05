@@ -2267,7 +2267,7 @@ impl Workspace {
                 d.child(
                     div()
                         .when(cfg!(test), |d| d.debug_selector(|| "status-words".into()))
-                        .child(format!("{words} words")),
+                        .child(crate::plural::counted(words, "word")),
                 )
                 .child(
                     div()

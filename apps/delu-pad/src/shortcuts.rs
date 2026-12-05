@@ -391,9 +391,9 @@ mod tests {
         assert_eq!(
             super::keys("⌘ + Shift + J"),
             if cfg!(target_os = "macos") {
-                "⌘ + Shift + J"
+                "⌘⇧J"
             } else {
-                "Ctrl + Shift + J"
+                "Ctrl+Shift+J"
             }
         );
         assert_eq!(super::info("workspace::ToggleVim").map(|i| i.0), Some(2));
@@ -646,18 +646,40 @@ fn first_group_hint() -> &'static str {
     }
 }
 
-/// A UI label's keys for this platform: `windows_keys` on non-macOS platforms (cached,
-/// labels are `'static`), the text itself elsewhere.
-pub fn keys(s: &'static str) -> &'static str {
-    if mac() {
-        return s;
+/// The keys as the UI writes them (`DESIGN.md` §2): `⌘B`, `⌘⇧T`, `⌥↑` on
+/// macOS, `Ctrl+B`, `Ctrl+Shift+T` elsewhere. Prose around a key is untouched.
+pub fn display_keys(s: &str) -> String {
+    display_keys_for(s, mac())
+}
+
+fn display_keys_for(s: &str, mac: bool) -> String {
+    if !mac {
+        return windows_keys(s).replace(" + ", "+");
     }
+    let mut t = s.replace(" + ", "");
+    for (from, to) in [
+        ("Command", "⌘"),
+        ("Shift", "⇧"),
+        ("Control", "⌃"),
+        ("Alt", "⌥"),
+        ("⌘ ", "⌘"),
+        ("⌥ ", "⌥"),
+        ("⌃ ", "⌃"),
+        ("⇧ ", "⇧"),
+    ] {
+        t = t.replace(from, to);
+    }
+    t
+}
+
+/// A UI label's keys for this platform (cached and leaked: labels are `'static`).
+pub fn keys(s: &'static str) -> &'static str {
     static CACHE: std::sync::Mutex<BTreeMap<&'static str, &'static str>> =
         std::sync::Mutex::new(BTreeMap::new());
     let mut cache = CACHE.lock().unwrap();
     cache
         .entry(s)
-        .or_insert_with(|| Box::leak(windows_keys(s).into_boxed_str()))
+        .or_insert_with(|| Box::leak(display_keys(s).into_boxed_str()))
 }
 
 /// The user's keys, for `hint` (which runs where no `App` is at hand).
@@ -721,7 +743,7 @@ pub fn hint(action: &str, default: &'static str) -> &'static str {
                         .unwrap_or_default()
                 }
             });
-            parts.join(" + ")
+            display_keys(&parts.join(" + "))
         })
         .collect::<Vec<_>>()
         .join(", ");
@@ -1642,6 +1664,21 @@ impl Workspace {
 #[cfg(test)]
 mod key_text_tests {
     use super::windows_keys as w;
+
+    #[test]
+    fn display_keys_uses_the_platforms_notation() {
+        let d = super::display_keys_for;
+        assert_eq!(d("⌘ + B", true), "⌘B");
+        assert_eq!(d("⌘ + Shift + T", true), "⌘⇧T");
+        assert_eq!(d("⌃ + ⌥ + Space", true), "⌃⌥Space");
+        assert_eq!(d("⌘ N", true), "⌘N");
+        assert_eq!(d("⌘ + ⌥ + 1", true), "⌘⌥1");
+        assert_eq!(d("搜索(⌘ + J)", true), "搜索(⌘J)");
+        assert_eq!(d("⌘ + B", false), "Ctrl+B");
+        assert_eq!(d("⌘ + Shift + T", false), "Ctrl+Shift+T");
+        assert_eq!(d("搜索(⌘ + J)", false), "搜索(Ctrl+J)");
+    }
+
     #[test]
     fn mac_key_text_reads_as_windows_keys() {
         assert_eq!(w("<code>⌘ ⌥ 1</code>"), "<code>Ctrl+Alt+1</code>");
