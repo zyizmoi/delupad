@@ -5113,27 +5113,43 @@ impl Store {
                 });
                 continue;
             }
+            // The device files name the times a save wrote; a file only named there for a pin
+            // (a theme, an order) has none, and the file's own must stand: a missing time is not
+            // 1970 (QA 49 A4).
+            let mut meta = m.clone();
             let md = crate::vfs::metadata(&p).ok();
-            if !m.local()
+            if !meta.local()
                 && let Some(f) = md
                     .as_ref()
-                    .and_then(|md| crate::file_ids::look(self.inodes.get(&id), &m.rel, &p, md))
+                    .and_then(|md| crate::file_ids::look(self.inodes.get(&id), &meta.rel, &p, md))
             {
                 inodes.insert(id.clone(), f);
             }
             let stamp = md
                 .as_ref()
                 .and_then(|m| Some((m.modified().ok()?, m.len())));
+            if meta.modified == 0
+                && let Some((t, _)) = stamp
+                && let Ok(secs) = t.duration_since(UNIX_EPOCH)
+            {
+                meta.modified = secs.as_secs();
+                if let Some(m) = self.index.get_mut(&id) {
+                    m.modified = meta.modified;
+                }
+            }
+            if meta.created == 0 {
+                meta.created = crate::vfs::file_times(&p).map_or(meta.modified, |(made, _)| made);
+            }
             let parsed = match self.parsed.get(&id).filter(|c| stamp == Some((c.0, c.1))) {
                 Some(c) => c.2.clone(),
                 // Still only in iCloud (#406): listed by its name, read once
                 // someone opens it; reading it here would download the library.
-                None if crate::vfs::is_dataless(&p) || (!parse && !m.local()) => Parsed {
-                    title: stem_of(base_name(&m.rel)).to_string(),
+                None if crate::vfs::is_dataless(&p) || (!parse && !meta.local()) => Parsed {
+                    title: stem_of(base_name(&meta.rel)).to_string(),
                     ..Default::default()
                 },
                 None => {
-                    let rel = self.refusal_rel(m, &p);
+                    let rel = self.refusal_rel(&meta, &p);
                     // A refused file whose bytes are as they were is not read again.
                     if stamp.is_some()
                         && self
@@ -5153,7 +5169,7 @@ impl Store {
                                 &rel,
                                 p.clone(),
                                 md.as_ref(),
-                                m.modified,
+                                meta.modified,
                             );
                             self.not_utf8.insert(rel, (stamp, f));
                             self.not_utf8_due = true;
@@ -5189,12 +5205,12 @@ impl Store {
                 links,
                 ..
             } = parsed;
-            if m.named_by_file() {
+            if meta.named_by_file() {
                 title = self.markdown_title(&id);
             }
             out.push(Entry {
                 id,
-                meta: m.clone(),
+                meta,
                 title,
                 icon,
                 body,
@@ -9103,6 +9119,44 @@ mod tests {
                 .created,
             then
         );
+    }
+
+    /// QA 49 A4: a device file that only names a note to pin it has no time of its own. The
+    /// file's last change must stand: a missing time is not 1970, and the Pinned page's Edited
+    /// column agrees with Today's.
+    #[test]
+    fn a_pin_without_a_time_keeps_the_files_own() {
+        let lib = Lib::new("pin-time");
+        crate::vfs::create_dir_all(&lib.0).unwrap();
+        crate::vfs::write(lib.0.join("note.md"), "body\n").unwrap();
+        let t = 1_700_000_000;
+        crate::vfs::set_modified(&lib.0.join("note.md"), t).unwrap();
+        crate::vfs::create_dir_all(meta::dir(&lib.0)).unwrap();
+        crate::vfs::write(
+            meta::dir(&lib.0).join("other.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "v": 1,
+                "device": { "id": "other", "name": "Other" },
+                "items": {
+                    "pin-1": {
+                        "path": ["note.md", 1],
+                        "pinned": [true, 1],
+                        "pin_order": ["a0", 1]
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut s = lib.open();
+        let e = s
+            .list()
+            .into_iter()
+            .find(|e| e.title == "note")
+            .expect("the note is listed");
+        assert!(e.meta.pinned, "the device file pins it");
+        assert_eq!(e.meta.modified, t, "the file's own last change, not 1970");
+        assert!(e.meta.created > 0, "and a made time, not 1970");
     }
 
     #[test]

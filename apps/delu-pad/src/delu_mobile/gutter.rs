@@ -103,6 +103,7 @@ pub(crate) fn glyph_gutter(
         col = col.child(
             div()
                 .id(("glyph", n))
+                .debug_selector(|| "glyph-hit".into())
                 .absolute()
                 .top(px(y - (HIT - TILE) / 2.))
                 .left(px((width - HIT) / 2.))

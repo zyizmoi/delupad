@@ -751,25 +751,8 @@ impl R<'_> {
             .relative()
             .w_full()
             .children(bg)
-            .child(content)
-            .child(record_bounds(b.id, self.bounds.clone()))
-            .children(handle)
-            .children(self.fold_button(b, env, cx))
-            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
-            .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
-            .when(atomic_caret && self.focused, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .rounded(px(4.))
-                        .border_2()
-                        .border_color(Theme::primary_500()),
-                )
-            })
-            // A table draws its own selection (tinted bars and cells).
+            // A table draws its own selection (tinted bars and cells). The mask sits behind the
+            // text, so the fill never hides a letter (QA 49 B2).
             .when(
                 selected && !matches!(b.kind, BlockKind::Table(_) | BlockKind::File(_)),
                 |d| {
@@ -789,6 +772,24 @@ impl R<'_> {
                     })
                 },
             )
+            .child(content)
+            .child(record_bounds(b.id, self.bounds.clone()))
+            .children(handle)
+            .children(self.fold_button(b, env, cx))
+            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
+            .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
+            .when(atomic_caret && self.focused, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(px(4.))
+                        .border_2()
+                        .border_color(Theme::primary_500()),
+                )
+            })
             .into_any_element()
     }
 
@@ -2003,18 +2004,7 @@ impl Editor {
                             .when(ends(d), |e| e.rounded_b(px(3.)))
                             .bg(fill)
                     }))
-                    .child(r.block(
-                        b,
-                        list,
-                        bi,
-                        Env {
-                            depth,
-                            root: depth == 0,
-                            width: self.layout.content - 25. * depth as f32,
-                            ..TOP
-                        },
-                        cx,
-                    ))
+                    // the selection mask behind the row, so the fill never hides a letter
                     .when_some(sel_depth, |d, sd| {
                         d.child(
                             div()
@@ -2026,7 +2016,19 @@ impl Editor {
                                 .when(last, |d| d.rounded_b(px(self.block_tint().1)))
                                 .bg(self.block_tint().0),
                         )
-                    });
+                    })
+                    .child(r.block(
+                        b,
+                        list,
+                        bi,
+                        Env {
+                            depth,
+                            root: depth == 0,
+                            width: self.layout.content - 25. * depth as f32,
+                            ..TOP
+                        },
+                        cx,
+                    ));
                 if self.drag_fx_moving() {
                     window.request_animation_frame();
                 }
@@ -3346,25 +3348,8 @@ impl R<'_> {
             .relative()
             .w_full()
             .children(bg)
-            .child(content)
-            .child(record_bounds(b.id, self.bounds.clone()))
-            .children(handle)
-            .children(self.fold_button(b, env, cx))
-            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
-            .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
-            .when(atomic_caret && self.focused, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .rounded(px(4.))
-                        .border_2()
-                        .border_color(Theme::primary_500()),
-                )
-            })
-            // A table draws its own selection (tinted bars and cells).
+            // A table draws its own selection (tinted bars and cells). The mask sits behind the
+            // text, so the fill never hides a letter (QA 49 B2).
             .when(
                 selected && !matches!(b.kind, BlockKind::Table(_) | BlockKind::File(_)),
                 |d| {
@@ -3384,6 +3369,24 @@ impl R<'_> {
                     })
                 },
             )
+            .child(content)
+            .child(record_bounds(b.id, self.bounds.clone()))
+            .children(handle)
+            .children(self.fold_button(b, env, cx))
+            .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
+            .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
+            .when(atomic_caret && self.focused, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(px(4.))
+                        .border_2()
+                        .border_color(Theme::primary_500()),
+                )
+            })
             .into_any_element()
     }
 }

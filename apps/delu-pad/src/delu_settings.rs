@@ -1426,6 +1426,14 @@ impl Workspace {
     pub(crate) fn settings_esc_layer(&mut self, cx: &mut Context<Self>) -> bool {
         let layout = delu_mobile::metrics::current();
         if layout == Layout::Compact && !phone_list_open(cx) {
+            // the page's entry in the browser's history goes back too, so Back and Esc agree
+            #[cfg(target_family = "wasm")]
+            {
+                if self.web_settings_list(cx) {
+                    return true;
+                }
+                self.web_apply_settings_hash("#/settings", cx);
+            }
             set_phone_list(true, cx);
             cx.notify();
             return true;
@@ -1666,6 +1674,16 @@ impl Workspace {
                                             if list {
                                                 w.toggle_drawer(cx)
                                             } else {
+                                                // a page pushed from the list goes back to it in
+                                                // the browser's history too (QA 49 D1); a deep
+                                                // link's page only moves the address to the list
+                                                #[cfg(target_family = "wasm")]
+                                                {
+                                                    if w.web_settings_list(cx) {
+                                                        return;
+                                                    }
+                                                    w.web_apply_settings_hash("#/settings", cx);
+                                                }
                                                 set_phone_list(true, cx);
                                                 cx.notify();
                                             }
@@ -3263,12 +3281,13 @@ impl Workspace {
                     Button::outline("network-guide-close")
                         .sized(ButtonSize::Sm)
                         .label("Close")
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            let ws = cx.entity().downgrade();
-                            let _ = ws.update(cx, |w, cx| {
-                                w.guide = None;
-                                cx.notify();
-                            });
+                        .debug_selector(|| "network-guide-close".into())
+                        // The listener already runs inside this window's `Workspace` update: setting
+                        // the field and notifying is the whole close (a `ws.update` here is a second
+                        // borrow of the same entity, which panics and leaves the guide drawn).
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.guide = None;
+                            cx.notify();
                         })),
                 ),
             );
@@ -3276,14 +3295,13 @@ impl Workspace {
             deferred(
                 crate::design::scrim()
                     .id("network-guide-mask")
+                    .debug_selector(|| "network-guide-mask".into())
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|_, _, _, cx| {
-                            let ws = cx.entity().downgrade();
-                            let _ = ws.update(cx, |w, cx| {
-                                w.guide = None;
-                                cx.notify();
-                            });
+                        // Same rule as the Close button: the listener holds this Workspace.
+                        cx.listener(|w, _, _, cx| {
+                            w.guide = None;
+                            cx.notify();
                         }),
                     )
                     .child(modal),

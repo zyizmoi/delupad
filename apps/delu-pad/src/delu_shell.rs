@@ -2071,6 +2071,23 @@ impl Workspace {
         } else {
             status
         };
+        // The hold is a state of the app, not a status line: the bar says it in the design's words
+        // whatever the reader's status, and never folds it away (privacy-ux §3.3, QA 50 P2-1).
+        // "Delu · held until you choose" on the desktop bar, the lock and "held" on the tablet's.
+        let held = self.reader.consent_held && reader;
+        let held_short = matches!(
+            env.layout,
+            crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Medium
+        );
+        let status = if held {
+            if held_short {
+                "held".to_owned()
+            } else {
+                "held until you choose".to_owned()
+            }
+        } else {
+            status
+        };
         let mode = self.shell_mode_label();
         let record_more = self.more_btn_bounds.clone();
         let record_mode = self.shell.cadence_bounds.clone();
@@ -2109,13 +2126,15 @@ impl Workspace {
                 0.
             } + if arrows_on { pair_w } else { 0. }
                 + if touch { 6. } else { 12. };
-        let gx_chip = self.gx_chip(cx).filter(|_| !touch);
-        let chip_text =
-            gx_chip.map(|(n, t, p)| crate::plural::chip_parts(n, t, p).join(" \u{b7} "));
         // What the right side keeps in any case, and what goes as the room shortens, in the
         // design's order (design/navigation/desktop-medium.png): the mic's word, then the cadence
         // list, then the folder and the status words; the title keeps its minimum. Phones keep all.
         let compact = env.layout == crate::delu_mobile::Layout::Compact;
+        // The pill shows on every bar but the phone's (its own dock carries it, B7); a narrow bar
+        // keeps its glyph alone before it goes (B2-42, QA 49 A8: it was gone at 1000).
+        let gx_chip = self.gx_chip(cx).filter(|_| !compact);
+        let chip_text =
+            gx_chip.map(|(n, t, p)| crate::plural::chip_parts(n, t, p).join(" \u{b7} "));
         let gap = if touch { 6. } else { 10. };
         // Measured in the render tests: 100 px at the tablet size, 131 with the key cap the
         // two-pane touch bar shows, 113 on the desktop (the frames' 112).
@@ -2197,6 +2216,14 @@ impl Workspace {
         } else {
             0.
         };
+        // A held bar keeps its words where they never fold: they are a fixed cost like Check me,
+        // so the chip, the folder and the extra controls give way instead (QA 50 P2-1: at 1440
+        // the Connections pill took the room and "held until you choose" went with it).
+        let (room, words_extra) = if held {
+            (room - words_extra, 0.)
+        } else {
+            (room, words_extra)
+        };
         // padding, the graph glyph, the contradiction tile when there are tensions, and the gaps
         let chip_tensions = gx_chip.map_or(0, |(_, t, _)| t);
         let chip_w = chip_text.as_deref().map_or(0., |t| {
@@ -2211,7 +2238,7 @@ impl Workspace {
         let (show_cadence, mic_label) = (plan.cadence, plan.mic_label);
         let (show_folder, show_status) = (
             plan.folder && !medium && self.current.is_some() && !folder.is_empty(),
-            plan.words,
+            plan.words || held,
         );
         // folded: the number of notes beside the mark, as the tablet frame draws it
         let counter = (!show_status)
@@ -2434,10 +2461,9 @@ impl Workspace {
                                         .flex()
                                         .items_center()
                                         .gap(px(4.))
+                                        .when(held, |d| d.debug_selector(|| "reader-held".into()))
                                         .children(
-                                            self.reader
-                                                .consent_held
-                                                .then(|| crate::design::icon("lock", 12., ink3)),
+                                            held.then(|| crate::design::icon("lock", 12., ink3)),
                                         )
                                         .child(if long_status {
                                             format!("\u{b7} {status}")

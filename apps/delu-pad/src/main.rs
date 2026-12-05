@@ -158,6 +158,7 @@ mod loading;
 mod local_files;
 mod local_folders;
 mod pin_drag;
+mod script_fonts;
 mod seed;
 mod settings;
 mod shortcuts;

@@ -211,11 +211,12 @@ existing library left byte-identical; a seeded Demo never seeded again; four lau
 and the Graph's density (it prints the numbers).
 
 Measured on 5 December 2026 on a seeded temporary library, through `delu_graph::build_graph` (the app's pipeline):
-**152 notes, 635 note↔note edges** (585 links to, 1 embed, and the 49 frontmatter relations: 17 related,
-16 supports, 10 expands on, 4 same question, 2 pulls against), **277 note→tag edges**, 521 distinct note pairs
+**152 notes, 643 note↔note edges** (593 links to, 1 embed, and the 49 frontmatter relations: 17 related,
+16 supports, 10 expands on, 4 same question, 2 pulls against), **277 note→tag edges**, 524 distinct note pairs
 (counted unordered, where the table above counts directed ones), and 47 notes citing a `Reading notes` source.
-The Graph's resolver does not follow the nine file-relative `[…](../…)` Markdown links or the two image links, so
-those pairs are missing there; the app's own link index follows them.
+Links resolve through `delu_core::LinkIndex`, the app's link index, so all nine file-relative Markdown note links
+(`[…](../…)`) are edges (before the shared resolver the Graph missed eight of them: 585 links to, 521 pairs).
+`delu_md::links` carries note links only, so the two Markdown image links are links in neither place.
 
 ### Rust live tests
 

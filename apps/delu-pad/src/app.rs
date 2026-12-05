@@ -611,6 +611,8 @@ pub struct Workspace {
     pub current: Option<String>,
     pub editor: Option<Entity<Editor>>,
     pub search: Entity<TextField>,
+    /// The palette's focus trap and focus give-back (a modal layer while it is open, `design/focus.rs`).
+    pub(crate) palette_scope: crate::design::focus::Scope,
     /// Keyboard highlight inside search results.
     pub search_sel: Option<usize>,
     pub sidebar_open: bool,
@@ -1311,6 +1313,7 @@ impl Workspace {
             current: None,
             editor: None,
             search,
+            palette_scope: crate::design::focus::Scope::new(cx).stay(),
             search_sel: None,
             sidebar_open,
             sidebar_width,
@@ -2613,8 +2616,9 @@ impl Workspace {
         self.cancel_shortcut_recording(cx);
         #[cfg(target_family = "wasm")]
         if view != self.view {
-            // a visit of Settings begins or ends: its one list stop is fresh again
-            self.nav.clear_settings_stop();
+            // a visit of Settings begins or ends: the phone's list button follows history only
+            // for a page pushed inside this visit
+            self.nav.set_settings_page_entry(false);
         }
         self.close_history(cx);
         // the place being left keeps its position on its history entry (a note's scroll and
@@ -4354,6 +4358,11 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
+                    // the Connections sheet, where the panel is the phone's sheet (QA 52 F4)
+                    if w.close_connections_sheet(window, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     if w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
@@ -4487,6 +4496,11 @@ impl Workspace {
                         w.mobile.drawer = false;
                         cx.stop_propagation();
                         cx.notify();
+                        return;
+                    }
+                    // the Connections sheet, where the panel is the phone's sheet (QA 52 F4)
+                    if w.close_connections_sheet(window, cx) {
+                        cx.stop_propagation();
                         return;
                     }
                     if w.reader.selected.is_some()

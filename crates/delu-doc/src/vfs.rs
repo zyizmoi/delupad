@@ -347,6 +347,13 @@ pub fn seed_with_time(path: &Path, bytes: Vec<u8>, modified_ms: f64) {
     mem::set_modified_ms(path, modified_ms);
 }
 
+/// Gives a file its last-changed time (unix milliseconds) without writing it: a restored
+/// library's `.web/times` (a parity library's virtual clock) is applied again on every visit.
+#[cfg(target_family = "wasm")]
+pub fn set_modified_ms(path: &Path, modified_ms: f64) {
+    mem::set_modified_ms(path, modified_ms);
+}
+
 /// Makes the folder `path` (and its parents) in the in-memory library without it counting as a change.
 #[cfg(target_family = "wasm")]
 pub fn seed_dir(path: &Path) {
