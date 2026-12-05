@@ -1624,6 +1624,13 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(Token::Paper2))
+            // the library pad leans towards the pointer while it moves in the sidebar, then settles
+            // back; mouse moves only, so a touch never leans it (GPU UI ideas D2)
+            .on_mouse_move(cx.listener(|_, ev: &MouseMoveEvent, _, cx| {
+                crate::delu_face::aim(ev.position);
+                // the pad's own render asks for the next frame while it leans and settles
+                cx.notify();
+            }))
             .child(header)
             .child(vault)
             .child(search)
