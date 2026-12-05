@@ -123,6 +123,7 @@ mod selftest {
 mod android;
 mod autosave;
 mod bundle;
+mod bundle_stamp;
 mod delu;
 mod delu_face;
 mod delu_fonts;

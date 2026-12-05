@@ -150,6 +150,13 @@ impl Workspace {
             cx.listener(move |w, _, _, cx| {
                 w.gx.scope.scope = scope.clone();
                 w.gx.scope.open = false;
+                // The canvas draws from an input it reads when it renders: notify it as well as the
+                // Workspace, so the frame with the new scope is drawn even if the menu's close and
+                // the workspace's render fall in another order (QA 48 C17: a canvas left on the
+                // whole library while the strip already said "scope: Snailbox · 6 notes").
+                if let Some(canvas) = w.gx.canvas.clone() {
+                    canvas.update(cx, |_, cx| cx.notify());
+                }
                 cx.notify();
             })
         };

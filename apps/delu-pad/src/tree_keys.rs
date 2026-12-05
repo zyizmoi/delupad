@@ -60,10 +60,33 @@ impl Workspace {
             .or_else(|| pick(&self.folder_current))
     }
 
-    /// F6 into the sidebar: the keys here, the cursor on the open page's row (or where it was).
+    /// F6 into the sidebar: the keys here, the cursor on the open page's row, as VS Code's F6 to
+    /// the Explorer lands on the current file — a row the arrow keys walked earlier is where the
+    /// keys resume, not where they start (QA 48 C10: the first F6 ringed a stale row).
     pub(crate) fn enter_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // the open note's folders unfold, as the Explorer does for the current file: its row is
+        // there to land on even when the folder was collapsed a moment ago
+        if let Some(id) = self.current.clone().or_else(|| self.folder_current.clone()) {
+            let up: Vec<String> = self
+                .ancestors(&id)
+                .into_iter()
+                .map(|e| e.id.clone())
+                .collect();
+            self.expanded.extend(up);
+            // the rows are built in the render: build them now, so the open note's row is found
+            let single = self.store.shown_tops().len() <= 1;
+            self.sync_sidebar_model(single);
+        }
         let rows = self.tree_rows();
-        let Some(i) = self.tree_at(&rows).or((!rows.is_empty()).then_some(0)) else {
+        let pick = |id: &Option<String>| {
+            id.as_ref()
+                .and_then(|id| rows.iter().position(|r| &r.0 == id))
+        };
+        let open = pick(&self.current).or_else(|| pick(&self.folder_current));
+        let Some(i) = open
+            .or_else(|| self.tree_at(&rows))
+            .or((!rows.is_empty()).then_some(0))
+        else {
             return false;
         };
         self.tree_cursor = Some(rows[i].0.clone());

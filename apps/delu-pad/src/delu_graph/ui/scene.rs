@@ -1070,8 +1070,18 @@ fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32) {
             kept.push(label_rect(l));
             return true;
         }
-        let sides: &[[f32; 2]] = if l.scoped { &SIDES } else { &SIDES[..1] };
-        for side in sides {
+        let positions: Vec<[f32; 2]> = if l.scoped {
+            // above and below the dot, then the same on its other side
+            let left = l.p[0] - (label_rect(l)[2] - label_rect(l)[0]) - 20.;
+            SIDES
+                .iter()
+                .map(|s| [0., s[1]])
+                .chain(SIDES.iter().map(|s| [left, s[1]]))
+                .collect()
+        } else {
+            vec![[0., 0.]]
+        };
+        for side in positions {
             let r = label_rect(l);
             let r = [
                 r[0] + side[0],
