@@ -2,7 +2,7 @@
 //! is drawn (level of detail, the hairball guard, label placement, hit tests). No GPUI here, so it is
 //! unit-tested and timed (spec 6.1, 6.7, 6.10; CONSTITUTION article 4: draw only what is visible).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use delu_graph::{AreaView, EdgeId, EdgeType, GraphData, NoteKey, Point, Status};
 
@@ -90,6 +90,8 @@ pub(crate) struct SNode {
     pub(crate) deg: u16,
     pub(crate) area: Option<u32>,
     pub(crate) loose: bool,
+    /// The local day it was last edited (days since the epoch), when the library knows.
+    pub(crate) edited: Option<u32>,
 }
 
 /// One line: every relation between two notes, merged.
@@ -209,6 +211,9 @@ pub(crate) struct Scene {
     /// Connections (relations) counted, against lines drawn (merged pairs).
     pub(crate) connections: usize,
     pub(crate) loose: Vec<u32>,
+    /// The notes of each tag (the tag without `#`), for the scope's "A tag": one pass
+    /// over the visible tag edges per build, not per frame.
+    pub(crate) tag_notes: BTreeMap<String, Vec<u32>>,
     /// Where each note was before this layout landed, while it settles into place (design/motion.md,
     /// "Graph"). None at rest, and always None at the Reduced level.
     pub(crate) settle: Option<Settle>,
@@ -293,6 +298,7 @@ impl Scene {
         positions: &[(NoteKey, Point)],
         areas: &[AreaView],
         area_of: impl Fn(&NoteKey) -> Option<u32>,
+        modified_day: &HashMap<NoteKey, u32>,
     ) -> Self {
         let pos: HashMap<&NoteKey, Point> = positions.iter().map(|(k, p)| (k, *p)).collect();
         let mut s = Self::default();
@@ -308,6 +314,7 @@ impl Scene {
                 deg: 0,
                 area: area_of(&n.key),
                 loose: true,
+                edited: modified_day.get(&n.key).copied(),
             });
         }
         let mut pair: HashMap<(u32, u32), usize> = HashMap::new();
@@ -337,6 +344,32 @@ impl Scene {
             edge.mask |= Filter::of(e.ty).bit();
             edge.rels
                 .push((e.ty, e.id.clone(), e.status == Status::Proposed));
+        }
+        // Tags as scope sets: a visible (or proposed) tag edge names a tag node and
+        // a note; the relation filter mask does not narrow the scope.
+        for e in data.edges() {
+            if e.ty != EdgeType::Tagged || (!e.status.is_visible() && e.status != Status::Proposed)
+            {
+                continue;
+            }
+            let (note, tag) = match (node_ix.get(&e.from.index()), node_ix.get(&e.to.index())) {
+                (Some(_), None) => (e.from, e.to),
+                (None, Some(_)) => (e.to, e.from),
+                _ => continue,
+            };
+            let Some(&ix) = node_ix.get(&note.index()) else {
+                continue;
+            };
+            let Some(delu_graph::NodeData::Tag(tag)) = data.node(tag).map(|n| &n.data) else {
+                continue;
+            };
+            let notes = s.tag_notes.entry(tag.clone()).or_default();
+            if !notes.contains(&ix) {
+                notes.push(ix);
+            }
+        }
+        for notes in s.tag_notes.values_mut() {
+            notes.sort_unstable();
         }
         s.adj = vec![Vec::new(); s.nodes.len()];
         for (i, e) in s.edges.iter_mut().enumerate() {
@@ -1070,8 +1103,18 @@ fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32) {
             kept.push(label_rect(l));
             return true;
         }
-        let sides: &[[f32; 2]] = if l.scoped { &SIDES } else { &SIDES[..1] };
-        for side in sides {
+        let positions: Vec<[f32; 2]> = if l.scoped {
+            // above and below the dot, then the same on its other side
+            let left = l.p[0] - (label_rect(l)[2] - label_rect(l)[0]) - 20.;
+            SIDES
+                .iter()
+                .map(|s| [0., s[1]])
+                .chain(SIDES.iter().map(|s| [left, s[1]]))
+                .collect()
+        } else {
+            vec![[0., 0.]]
+        };
+        for side in positions {
             let r = label_rect(l);
             let r = [
                 r[0] + side[0],
@@ -1181,7 +1224,7 @@ mod tests {
                 g.add_edge(Edge::new(EdgeType::LinksTo, a, b, Origin::Authored, id));
             }
         }
-        Scene::build(&g, &pos, &[], |_| None)
+        Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new())
     }
 
     fn params(zoom: f32) -> Params<'static> {
@@ -1429,7 +1472,7 @@ mod tests {
                 EdgeId::derive(ty, "a", "b", ""),
             ));
         }
-        let s = Scene::build(&g, &[], &[], |_| None);
+        let s = Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
         assert_eq!((s.edges.len(), s.connections), (1, 3));
         assert_eq!(
             s.edges[0].rels[0].0,
@@ -1581,7 +1624,7 @@ mod tests {
                 id,
             ));
         }
-        Scene::build(&g, &pos, &[], |_| None)
+        Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new())
     }
 
     #[test]
@@ -1598,13 +1641,65 @@ mod tests {
         assert!(f.nodes.iter().all(|n| !s.nodes[n.ix as usize].loose));
     }
 
+    /// Tag edges make the scope's tag sets (visible and proposed only, never a dismissed
+    /// one, deduped), and the edit-day map lands on the nodes.
+    #[test]
+    fn tag_edges_and_edit_days_feed_the_scope() {
+        let mut g = GraphData::default();
+        let keys: Vec<NoteKey> = ["a.md", "b.md", "c.md"]
+            .into_iter()
+            .map(|p| NoteKey::new(p).unwrap())
+            .collect();
+        let ids: Vec<_> = keys
+            .iter()
+            .map(|k| g.add_note(k.clone(), k.as_str(), 1, 1, false))
+            .collect();
+        let cities = g.tag_node("cities");
+        let parking = g.tag_node("parking");
+        for (n, tag, id) in [
+            (ids[0], cities, "a-cities"),
+            (ids[1], cities, "b-cities"),
+            (ids[0], cities, "a-cities-again"),
+        ] {
+            g.add_edge(Edge::new(
+                EdgeType::Tagged,
+                n,
+                tag,
+                Origin::Authored,
+                EdgeId::derive(EdgeType::Tagged, id, "cities", ""),
+            ));
+        }
+        let mut dismissed = Edge::new(
+            EdgeType::Tagged,
+            ids[2],
+            parking,
+            Origin::Authored,
+            EdgeId::derive(EdgeType::Tagged, "c-parking", "parking", ""),
+        );
+        dismissed.status = Status::Dismissed;
+        g.add_edge(dismissed);
+        let days: HashMap<NoteKey, u32> = [(keys[0].clone(), 100), (keys[1].clone(), 90)]
+            .into_iter()
+            .collect();
+        let s = Scene::build(&g, &[], &[], |_| None, &days);
+        assert_eq!(s.tag_notes.get("cities"), Some(&vec![0, 1]));
+        assert!(
+            !s.tag_notes.contains_key("parking"),
+            "a dismissed tag stays out"
+        );
+        assert_eq!(
+            (s.nodes[0].edited, s.nodes[1].edited, s.nodes[2].edited),
+            (Some(100), Some(90), None)
+        );
+    }
+
     #[test]
     fn a_library_with_no_connection_has_nothing_to_fit() {
         let mut g = GraphData::default();
         for i in 0..3 {
             g.add_note(NoteKey::new(format!("n{i}.md")).unwrap(), "x", 1, i, false);
         }
-        let s = Scene::build(&g, &[], &[], |_| None);
+        let s = Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
         assert_eq!((s.connected(), s.bounds), (0, [0.; 4]));
     }
 

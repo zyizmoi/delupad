@@ -30,6 +30,8 @@ mod tests {
         assert_eq!(counted(1, "connection"), "1 connection");
         assert_eq!(counted(0, "note"), "0 notes");
         assert_eq!(counted(2, "tension"), "2 tensions");
+        assert_eq!(counted(1, "word"), "1 word");
+        assert_eq!(counted(0, "word"), "0 words");
     }
 
     #[test]

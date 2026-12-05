@@ -131,6 +131,15 @@ pub struct NavHistory {
     /// Read back from the web mirror after a reload: the first visit of the place on screen
     /// restores its position once.
     reloaded: bool,
+    /// The web's one stop on the Settings list: the browser's Back from an inner Settings page
+    /// lands there instead of leaving Settings (QA 48 A12). Cleared when Settings is entered or
+    /// left, so each visit has its one stop.
+    #[cfg(target_family = "wasm")]
+    settings_stop: bool,
+    /// The app asked for the step (`history.go`), so the popstate that follows is not the
+    /// browser's own Back: it takes no list stop (the close and the arrows keep their one step).
+    #[cfg(target_family = "wasm")]
+    app_step: bool,
 }
 
 impl NavHistory {
@@ -151,6 +160,25 @@ impl NavHistory {
     /// The place on screen now.
     pub fn here(&self) -> Option<&Place> {
         self.at.as_ref().map(|e| &e.place)
+    }
+
+    /// Whether the browser's Back already stopped on the Settings list this visit; marks it taken.
+    #[cfg(target_family = "wasm")]
+    pub fn take_settings_stop(&mut self) -> bool {
+        std::mem::replace(&mut self.settings_stop, true)
+    }
+
+    /// A visit of Settings began or ended: the next Back may stop on the list once.
+    #[cfg(target_family = "wasm")]
+    pub fn clear_settings_stop(&mut self) {
+        self.settings_stop = false;
+    }
+
+    /// Whether the step the browser is reporting was the app's own (`cancel_step` before its
+    /// `history.go`); marks it read.
+    #[cfg(target_family = "wasm")]
+    pub fn take_app_step(&mut self) -> bool {
+        std::mem::replace(&mut self.app_step, false)
     }
 
     /// The sequence number of the entry on screen.
@@ -300,6 +328,7 @@ impl NavHistory {
     #[cfg(target_family = "wasm")]
     pub fn cancel_step(&mut self) {
         self.going = None;
+        self.app_step = true;
     }
 
     /// The nearest place in `dir`, if any.
@@ -473,6 +502,10 @@ mod mirror {
                 next_seq: top,
                 moved: false,
                 reloaded: true,
+                #[cfg(target_family = "wasm")]
+                settings_stop: false,
+                #[cfg(target_family = "wasm")]
+                app_step: false,
             })
         }
     }
@@ -524,6 +557,7 @@ pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
         (Some("graph"), _) => Route::Open(Place::Graph),
         (Some("trash"), None) => Route::Open(Place::Trash),
         (Some("settings"), _) => Route::Open(Place::Settings),
+        (Some(""), None) => Route::Open(Place::Default),
         (Some(slug), None) => {
             if let Some(q) = crate::delu_shell::Quick::from_slug(slug) {
                 // today, inbox and pinned are places of their own (B2-25)
@@ -551,6 +585,7 @@ pub fn hash_for(place: &Place, settings_page: &str) -> String {
         Place::Proposed => "#/graph/proposed".to_string(),
         Place::Table => "#/graph/table".to_string(),
         Place::Trash => "#/trash".to_string(),
+        Place::Settings if settings_page.is_empty() => "#/settings".to_string(),
         Place::Settings => format!("#/settings/{settings_page}"),
         Place::Today => format!("#/{}", crate::delu_shell::Quick::Today.slug()),
         Place::Inbox => format!("#/{}", crate::delu_shell::Quick::Inbox.slug()),
@@ -656,6 +691,39 @@ impl Workspace {
         }
     }
 
+    /// The Settings state an address names, applied after the place it routes to was opened: a
+    /// page, or the phone's list of pages (`#/settings`). The browser's Back from an inner page
+    /// lands on that address (`web_popstate`); the app itself has one history place for Settings
+    /// (QA 48 A12). Compiled for the tests too: the mapping to the screen is the same everywhere.
+    #[cfg(any(target_family = "wasm", test))]
+    pub(crate) fn web_apply_settings_hash(&mut self, hash: &str, cx: &mut Context<Self>) {
+        if self.view != crate::app::View::Settings {
+            return;
+        }
+        let Some(page) = settings_page_from_hash(hash) else {
+            return;
+        };
+        match page {
+            Some(page) => {
+                self.settings_page = page;
+                crate::delu_settings::set_phone_list(false, cx);
+            }
+            None => {
+                crate::delu_settings::set_phone_list(
+                    crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact,
+                    cx,
+                );
+            }
+        }
+        // the entry now on screen names what is drawn, not the page it was opened from (`open_place`
+        // mirrors the place before this runs)
+        #[cfg(target_family = "wasm")]
+        if let Some(seq) = self.nav.seq() {
+            crate::web::nav::replace(seq, hash);
+        }
+        cx.notify();
+    }
+
     /// The window shows `nav_place`: record the move, or finish a step and restore where
     /// it was left (scroll on the first frame, caret where it was; the Graph's focus and
     /// camera). Restoring records nothing.
@@ -665,7 +733,7 @@ impl Workspace {
         };
         let restore = self.nav.visit(place.clone());
         #[cfg(target_family = "wasm")]
-        self.web_mirror(&place);
+        self.web_mirror(&place, cx);
         match (restore, &place) {
             (
                 Some(Pos::Text {
@@ -960,7 +1028,7 @@ impl Workspace {
 
 /// The settings page in an address: an id of the page, never text of the user's.
 #[cfg(target_family = "wasm")]
-fn settings_slug(p: crate::settings::Page) -> &'static str {
+pub(crate) fn settings_slug(p: crate::settings::Page) -> &'static str {
     use crate::settings::Page;
     match p {
         Page::General => "general",
@@ -975,18 +1043,49 @@ fn settings_slug(p: crate::settings::Page) -> &'static str {
     }
 }
 
+/// The Settings state an address names: `Some(Some(page))` for a page, `Some(None)` for the
+/// list (`#/settings`), `None` when it is not a Settings address. The unknown slug is General.
+#[cfg(any(target_family = "wasm", test))]
+pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Page>> {
+    use crate::settings::Page;
+    let h = hash.trim_start_matches('#');
+    let mut parts = h.trim_start_matches('/').splitn(2, '/');
+    if parts.next() != Some("settings") {
+        return None;
+    }
+    let page = match parts.next() {
+        None | Some("") => return Some(None),
+        Some("general") => Page::General,
+        Some("editor") => Page::Editor,
+        Some("appearance") => Page::Appearance,
+        Some("delu") => Page::Reader,
+        Some("graph") => Page::Graph,
+        Some("voice") => Page::Voice,
+        Some("shortcuts") => Page::Shortcuts,
+        Some("library") => Page::Library,
+        Some(_) => Page::General,
+    };
+    Some(Some(page))
+}
+
 #[cfg(target_family = "wasm")]
 impl Workspace {
     /// A move is a new browser history entry; the first place of the window, and a place opened
     /// from the address, replace the entry the page loaded with (spec 8.3). The mirror goes to
     /// `sessionStorage` on every change, so a reload keeps the arrows' state (spec 8.4).
-    fn web_mirror(&mut self, place: &Place) {
+    fn web_mirror(&mut self, place: &Place, cx: &App) {
         // before `web_install` read what a reload left, nothing may overwrite it
         if !self.web_ready {
             return;
         }
         let Some(seq) = self.nav.seq() else { return };
-        let hash = hash_for(place, settings_slug(self.settings_page));
+        // the phone's list of pages is an address of its own: Back from a page lands on it
+        let page = if *place == Place::Settings && crate::delu_settings::phone_list_open(cx) {
+            String::new()
+        } else {
+            settings_slug(self.settings_page).to_string()
+        };
+        let hash = hash_for(place, &page);
         if std::mem::take(&mut self.web_replace) || seq == 1 {
             // this replaces a layer's entry too, if one was on top
             self.web_layer = false;
@@ -1047,20 +1146,72 @@ impl Workspace {
                 return;
             }
         }
+        let app_step = self.nav.take_app_step();
         if let Some(place) = seq.and_then(|s| self.nav.target_seq(s)) {
+            if self.web_settings_stop(&place, app_step, cx) {
+                return;
+            }
             self.open_place(place, window, cx);
+            self.web_apply_settings_hash(hash, cx);
             return;
         }
         let entries = &self.entries;
         let route = route_from_hash(hash, |id| entries.iter().any(|e| e.id == id));
         match route {
             Route::Open(p) => {
+                // the entry's sequence may be one the app's history no longer holds (a reload
+                // between, a layer closed): the address still names where this lands
+                if self.web_settings_stop(&p, app_step, cx) {
+                    return;
+                }
                 self.web_replace = true;
                 self.open_place(p, window, cx);
+                self.web_apply_settings_hash(hash, cx);
             }
-            Route::Missing => self.web_missing(false, window, cx),
+            Route::Missing => {
+                if self.web_settings_stop(&Place::Default, app_step, cx) {
+                    return;
+                }
+                self.web_missing(false, window, cx);
+            }
             Route::None => {}
         }
+    }
+
+    /// QA 48 A12: the browser's Back from an inner Settings page stops once on the phone's list of
+    /// pages, instead of leaving Settings in one step. The app's own Back, the close and Esc go
+    /// through the history (`app_step`) and keep their one step (A11, A7). True when this step was
+    /// taken by the stop.
+    fn web_settings_stop(
+        &mut self,
+        landing: &Place,
+        app_step: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let inner = self.view == crate::app::View::Settings
+            && (crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Compact
+                || !crate::delu_settings::phone_list_open(cx));
+        if !inner || *landing == Place::Settings || app_step || self.nav.take_settings_stop() {
+            return false;
+        }
+        self.nav.cancel_step();
+        if let Some(s) = self.nav.seq() {
+            crate::web::nav::push(s, "#/settings");
+        }
+        self.web_apply_settings_hash("#/settings", cx);
+        true
+    }
+
+    /// A page chosen inside Settings keeps the place's one browser entry; its address follows the
+    /// page, so a reload opens it, and the browser's Back takes the list stop (`web_popstate`).
+    pub(crate) fn web_mirror_settings_page(&mut self, cx: &mut Context<Self>) {
+        if self.view != crate::app::View::Settings || !self.web_ready {
+            return;
+        }
+        let Some(seq) = self.nav.seq() else { return };
+        let hash = hash_for(&Place::Settings, settings_slug(self.settings_page));
+        crate::web::nav::replace(seq, &hash);
+        cx.notify();
     }
 
     /// Each frame: a layer opened on a phone-sized page gets its own browser entry, so the browser's
@@ -1573,6 +1724,30 @@ mod tests {
         }
         let text = h.to_mirror();
         assert!(text.len() < 16 * 1024, "{}", text.len());
+    }
+
+    /// QA 48 A12: an inner Settings page and the list are two addresses, so the browser's Back
+    /// has a stop between a page and the place it was opened from. `#/` is the default page.
+    #[test]
+    fn a_settings_address_names_a_page_or_the_list() {
+        use crate::settings::Page;
+        assert_eq!(
+            super::settings_page_from_hash("#/settings/editor"),
+            Some(Some(Page::Editor))
+        );
+        assert_eq!(
+            super::settings_page_from_hash("#/settings/delu"),
+            Some(Some(Page::Reader))
+        );
+        assert_eq!(super::settings_page_from_hash("#/settings"), Some(None));
+        assert_eq!(super::settings_page_from_hash("#/settings/"), Some(None));
+        assert_eq!(super::settings_page_from_hash("#/n/abc"), None);
+        assert_eq!(hash_for(&Place::Settings, "editor"), "#/settings/editor");
+        assert_eq!(hash_for(&Place::Settings, ""), "#/settings");
+        assert_eq!(
+            route_from_hash("#/", |_| false),
+            Route::Open(Place::Default)
+        );
     }
 
     #[test]

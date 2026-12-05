@@ -83,7 +83,7 @@ impl Workspace {
         };
         self.reader_sync_client(cx);
         // The sheet covers voice routing too: until it is confirmed the local card stands.
-        if crate::delu_consent::request(crate::delu_consent::Action::VoiceRoute, cx) {
+        if crate::delu_consent::request_auto(crate::delu_consent::Action::VoiceRoute, cx) {
             return;
         }
         let how = if let Some(d) = self.reader.decider.as_ref() {
@@ -180,7 +180,7 @@ impl Workspace {
     }
 
     /// Asks for a title proposal once, when the card offers a new note (spec §7.5).
-    pub(super) fn voice_maybe_title(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn voice_maybe_title(&mut self, cx: &mut Context<Self>) {
         if !crate::settings::prefs().voice.suggest_title
             || self.voice.card.asked
             || self.voice.card.title_state != TitleState::Idle
@@ -246,8 +246,11 @@ impl Workspace {
             return;
         }
         self.reader_sync_client(cx);
-        // Nothing leaves the device while the consent sheet is unanswered.
-        if self.reader.consent_held || self.reader.mock || self.reader.refusal.is_some() {
+        // Nothing leaves the device while the consent sheet is unanswered; the sheet is the ask.
+        if crate::delu_consent::request_auto(crate::delu_consent::Action::VoiceTitle, cx) {
+            return;
+        }
+        if self.reader.mock || self.reader.refusal.is_some() {
             return;
         }
         let (Some((client, base)), Some(id)) = (self.reader.llm.clone(), self.voice.record.clone())
