@@ -122,6 +122,9 @@ struct State {
     folder: FolderState,
     handle: Option<JsValue>,
     flushing: bool,
+    /// A whole-tree save is running: a delta save waits (`flush`), and the full save is the one
+    /// that must finish, because it marks the copy complete.
+    saving_all: bool,
     failing: bool,
     retry_at: f64,
 }
@@ -249,7 +252,7 @@ pub(crate) async fn restore(lib: &str, root: &Path) -> Restored {
             state(|s| s.enabled = true);
             // Loaded under a new folder name: only edits would be saved there, so write the whole tree out now.
             if MIGRATED.with(|m| m.replace(false)) {
-                save_all().await;
+                save_all_later();
             }
             r
         }
@@ -288,6 +291,7 @@ async fn restore_inner(lib: &str, root: &Path) -> Result<Restored, StorageError>
     let ready = opfs_ready(lib).await?.as_bool() == Some(true);
     let root_rel = rel(root, Path::new("/")).unwrap_or_default();
     let mut loaded = false;
+    let mut files = 0;
     if ready {
         // With a folder linked, the library root comes from the folder, not from the older browser copy.
         let skip = if linked.is_some() {
@@ -297,17 +301,22 @@ async fn restore_inner(lib: &str, root: &Path) -> Result<Restored, StorageError>
         };
         let n = load_tree(&JsValue::NULL, lib, Path::new("/"), skip, false).await?;
         log::info!("{n} files from browser storage");
+        crate::startup::note("restore:opfs", &format!("{n} files"));
+        files += n;
         loaded = true;
     }
     if let Some(h) = linked {
         vfs::seed_dir(root);
         let n = load_tree(&h, lib, root, "", true).await?;
         log::info!("{n} files from the opened folder");
+        crate::startup::note("restore:folder", &format!("{n} files"));
+        files += n;
         loaded = true;
     }
     if loaded {
         apply_times(root);
     }
+    crate::startup::note("restore:loaded", &format!("{files} files"));
     Ok(if loaded {
         Restored::Loaded
     } else {
@@ -341,19 +350,44 @@ pub(crate) async fn save_all() {
     if !state(|s| s.enabled) {
         return;
     }
+    // A delta save in flight writes the same files: let it finish (bounded, so a hung write cannot
+    // hold the full save off for ever).
+    let mut waited = 0;
+    while state(|s| s.flushing) && waited < 250 {
+        sleep(20.).await;
+        waited += 1;
+        if !state(|s| s.enabled) {
+            return;
+        }
+    }
+    state(|s| s.saving_all = true);
+    crate::startup::mark("save:start");
     let lib = state(|s| s.lib.clone());
     let changes = vfs::snapshot();
+    let count = changes.len();
     let res = async {
         apply_changes(&JsValue::NULL, &lib, &js_changes(&changes, Path::new("/"))).await?;
         opfs_mark_ready(&lib).await
     }
     .await;
-    if let Err(e) = res.map_err(StorageError::from) {
-        log::error!("first save: {e}");
-        notice(&format!(
-            "Couldn't save to this browser ({e}). Your edits are kept until you close the tab."
-        ));
+    state(|s| s.saving_all = false);
+    match res.map_err(StorageError::from) {
+        Ok(_) => crate::startup::note("save:done", &format!("{count} entries")),
+        Err(e) => {
+            log::error!("first save: {e}");
+            notice(&format!(
+                "Couldn't save to this browser ({e}). Your edits are kept until you close the tab."
+            ));
+        }
     }
+}
+
+/// The first save, started after the first frame instead of in front of it: on a first visit the
+/// whole seed (a few hundred files) is written to the browser's storage, and nothing shown on
+/// screen waits for it. A visit that ends before it finishes finds no saved copy next time and
+/// seeds again, which is what the first visit did anyway.
+pub(crate) fn save_all_later() {
+    wasm_bindgen_futures::spawn_local(save_all());
 }
 
 /// Starts the saver: asks the browser to keep the storage (once), saves changes after edits
@@ -389,7 +423,7 @@ pub(crate) fn start() {
 
 /// Saves what changed since the last save. Does nothing while another save runs.
 async fn flush() {
-    if state(|s| !s.enabled || std::mem::replace(&mut s.flushing, true)) {
+    if state(|s| !s.enabled || s.saving_all || std::mem::replace(&mut s.flushing, true)) {
         return;
     }
     let res = flush_inner().await;
