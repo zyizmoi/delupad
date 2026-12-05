@@ -1012,14 +1012,13 @@ impl Workspace {
             || self.mode_menu
             || self.mobile.drawer
             || self.confirm.is_some()
-            || (self.reader.selected.is_some() && compact)
             || connections_sheet_is_layer(self.gx.panel, compact)
+            || (self.reader.selected.is_some() && compact)
     }
 
     /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
     #[cfg(any(target_family = "wasm", target_os = "android"))]
     pub(crate) fn nav_close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         if self.confirm.is_some() {
             self.confirm = None;
         } else if self.nav_menu.is_some() {
@@ -1031,10 +1030,11 @@ impl Workspace {
             self.mode_menu = false;
         } else if self.mobile.drawer {
             self.mobile.drawer = false;
+        } else if self.close_connections_sheet(window, cx) {
+            // the Connections sheet is the top layer over a phone note; Esc closes it first too
+            // (QA 52 F4)
         } else if self.reader.selected.is_some() {
             self.reader_select(None, window, cx);
-        } else if connections_sheet_is_layer(self.gx.panel, compact) {
-            self.gx.panel = false;
         }
         cx.notify();
     }
@@ -1364,10 +1364,15 @@ impl Workspace {
             && !crate::delu_settings::phone_list_open(cx)
     }
 
-    /// What `back_step` sees now.
-    fn android_back_step(&self, cx: &App) -> BackStep {
+    /// What `back_step` sees now. The Connections sheet is a layer wherever it is a sheet, which
+    /// `nav_layer_open` cannot see without the window.
+    fn android_back_step(&self, window: &Window, cx: &App) -> BackStep {
+        let sheet = self.view == crate::app::View::Doc
+            && self.gx.panel
+            && self.reader.path.is_some()
+            && self.gx_panel_is_sheet(window);
         back_step(
-            self.nav_layer_open(),
+            self.nav_layer_open() || sheet,
             self.settings_page_open(cx),
             self.nav_dest(Dir::Back).is_some(),
             self.view == crate::app::View::Doc,
@@ -1375,7 +1380,8 @@ impl Workspace {
     }
 
     fn android_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.android_back_step(cx) {
+        let step = self.android_back_step(window, cx);
+        match step {
             BackStep::CloseLayer => self.nav_close_layer(window, cx),
             BackStep::SettingsList => {
                 crate::delu_settings::set_phone_list(true, cx);
@@ -1392,7 +1398,7 @@ impl Workspace {
     /// nothing before it (case 6), where the system sends the app to the background with its
     /// own animation. Asked each frame, so a note opened by a tap enables it too.
     pub(crate) fn android_sync_back(&self, window: &Window, cx: &App) {
-        window.set_back_enabled(self.android_back_step(cx) != BackStep::Unhandled);
+        window.set_back_enabled(self.android_back_step(window, cx) != BackStep::Unhandled);
     }
 }
 
