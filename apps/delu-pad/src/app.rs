@@ -3920,8 +3920,7 @@ impl Workspace {
             _ => None,
         };
         crate::delu_mobile::metrics::set_beside(crate::delu_mobile::sidebar_beside(
-            layout,
-            self.sidebar_open,
+            layout, sb_shown,
         ));
         // phone pages other than the library screen open it as a drawer too (owner's change, 5 Dec 2026)
         self.sync_drawer(window, cx);
