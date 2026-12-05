@@ -60,7 +60,7 @@ impl Workspace {
 
     /// The "Earlier-note search" row of Settings > Delu, in its web state.
     pub(crate) fn sync_search_row(&self, _cx: &mut Context<Self>) -> AnyElement {
-        let t = crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide;
+        let t = crate::delu_mobile::touch_targets();
         div()
             .flex()
             .flex_col()

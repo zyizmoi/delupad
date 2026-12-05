@@ -10,12 +10,12 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div}
 use crate::app::Workspace;
 use crate::delu_mobile::Layout;
 
-/// Its height: the bar's own (`delu_top_bar`: `HEADER_H` on the desktop, 56 on touch layouts).
-pub(super) fn height(layout: Layout) -> f32 {
-    if layout == Layout::Wide {
-        crate::app::HEADER_H
-    } else {
+/// Its height: the bar's own (`delu_top_bar`: `HEADER_H` with a pointer, 56 at touch density).
+pub(super) fn height(_layout: Layout) -> f32 {
+    if crate::delu_mobile::touch_targets() {
         56.
+    } else {
+        crate::app::HEADER_H
     }
 }
 

@@ -10,6 +10,7 @@
 //! Workspace itself notifies and not when a child (the editor's caret blink, the Graph's pan)
 //! does. See docs/architecture/perf-shell-plan.md.
 
+pub(crate) mod chrome;
 pub(crate) mod modal_layer;
 pub(crate) mod region;
 mod status_bar;
@@ -145,15 +146,12 @@ impl Workspace {
     }
 }
 
-/// The width the Expanded layout pins the touch sidebar at.
-pub(crate) const TOUCH_SIDEBAR_W: f32 = 280.;
-
 fn touch_sidebar_build(
     w: &mut Workspace,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    w.render_touch_sidebar(TOUCH_SIDEBAR_W, window, cx)
+    w.render_touch_sidebar(crate::delu_mobile::TOUCH_SIDEBAR_W, window, cx)
 }
 
 fn folder_build(w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
@@ -174,5 +172,6 @@ fn sidebar_build(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    crate::hot::call(|| w.render_delu_sidebar(window, cx))
+    let width = w.sidebar_w(window);
+    crate::hot::call(|| w.render_delu_sidebar(width, window, cx))
 }
