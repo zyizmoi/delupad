@@ -63,8 +63,11 @@ impl<V: Vault, C: Clock, I: IdGen> LinkResolver for Workspace<V, C, I> {
     }
 }
 
-/// Obsidian-style link resolution over a list of notes: file name without extension, ignoring
-/// case, shallowest then shortest path wins; full paths and path tails also match.
+/// Link resolution over a list of notes, through [`delu_core::LinkIndex`]: the same code the
+/// app's link index uses. A link finds its note by file name without `.md` (any case; the
+/// shallowest, then the shortest path wins), by a path relative to the linking note
+/// (`../Essays/Name.md`), from the vault root, by the tail of any path, or by a name the note had
+/// before a rename or a move ([`Places`]).
 ///
 /// ```
 /// use delu_graph::{LinkResolver, NoteKey, StemResolver};
@@ -73,14 +76,13 @@ impl<V: Vault, C: Clock, I: IdGen> LinkResolver for Workspace<V, C, I> {
 /// let from = NoteKey::new("b/Flat.md")?;
 /// assert_eq!(r.resolve_name(&from, "parking"), Some(NoteKey::new("Parking.md")?));
 /// assert_eq!(r.resolve_name(&from, "a/Parking"), Some(NoteKey::new("a/Parking.md")?));
+/// assert_eq!(r.resolve_name(&from, "../Parking"), Some(NoteKey::new("Parking.md")?));
 /// assert_eq!(r.resolve_name(&from, "Missing"), None);
 /// # Ok::<(), delu_graph::GraphError>(())
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct StemResolver {
-    by_stem: HashMap<String, Vec<NoteKey>>,
-    by_path: HashMap<String, NoteKey>,
-    keys: Vec<(String, NoteKey)>,
+    links: delu_core::LinkIndex,
 }
 
 fn strip_md(s: &str) -> &str {
@@ -103,21 +105,24 @@ impl StemResolver {
     /// # Ok::<(), delu_graph::GraphError>(())
     /// ```
     pub fn following<'a>(keys: impl Iterator<Item = &'a NoteKey>, places: &crate::Places) -> Self {
-        let mut r = Self::new(keys);
-        let live: HashMap<String, NoteKey> = r
-            .keys
-            .iter()
-            .map(|(_, k)| (k.as_str().to_owned(), k.clone()))
-            .collect();
-        for (old, new) in places.aliases() {
-            let Some(to) = live.get(new) else { continue };
-            let Ok(old) = NoteKey::new(old) else { continue };
-            let lower = strip_md(old.as_str()).to_lowercase();
-            r.by_stem
-                .entry(old.title_hint().to_lowercase())
-                .or_insert_with(|| vec![to.clone()]);
-            r.by_path.entry(lower.clone()).or_insert_with(|| to.clone());
-            r.keys.push((lower, to.clone()));
+        let keys: Vec<&NoteKey> = keys.collect();
+        let live: HashMap<&str, &NoteKey> = keys.iter().map(|k| (k.as_str(), *k)).collect();
+        // Each old path, and the file name it was known by, as a name of the note it became.
+        let mut old_names: HashMap<&str, Vec<String>> = HashMap::new();
+        for (was, new) in places.aliases() {
+            let Some(k) = live.get(new) else { continue };
+            let Ok(was) = NoteKey::new(was) else { continue };
+            let names = old_names.entry(k.as_str()).or_default();
+            let path = strip_md(was.as_str());
+            names.push(path.to_owned());
+            if was.title_hint() != path {
+                names.push(was.title_hint().to_owned());
+            }
+        }
+        let mut r = Self::default();
+        for k in keys {
+            let names = old_names.get(k.as_str()).map_or(&[][..], Vec::as_slice);
+            r.links.insert(k.path(), names);
         }
         r
     }
@@ -126,22 +131,7 @@ impl StemResolver {
     pub fn new<'a>(keys: impl Iterator<Item = &'a NoteKey>) -> Self {
         let mut r = Self::default();
         for k in keys {
-            let lower = strip_md(k.as_str()).to_lowercase();
-            r.by_stem
-                .entry(k.title_hint().to_lowercase())
-                .or_default()
-                .push(k.clone());
-            r.by_path.insert(lower.clone(), k.clone());
-            r.keys.push((lower, k.clone()));
-        }
-        for list in r.by_stem.values_mut() {
-            list.sort_by(|a, b| {
-                (a.path().depth(), a.as_str().len(), a.as_str()).cmp(&(
-                    b.path().depth(),
-                    b.as_str().len(),
-                    b.as_str(),
-                ))
-            });
+            r.links.insert(k.path(), &[]);
         }
         r
     }
@@ -149,26 +139,100 @@ impl StemResolver {
 
 impl LinkResolver for StemResolver {
     fn resolve_name(&self, from: &NoteKey, name: &str) -> Option<NoteKey> {
-        let name = strip_md(name.trim());
-        if name.is_empty() {
+        // An empty name is a link inside the note itself (`[[#Heading]]`): not an edge.
+        if name.trim().is_empty() {
             return None;
         }
-        let lower = name.to_lowercase();
-        if lower.contains('/') {
-            let rel = format!("{}/{lower}", from.path().parent().to_lowercase());
-            if let Some(k) = self.by_path.get(&rel).or_else(|| self.by_path.get(&lower)) {
-                return Some(k.clone());
-            }
-            let tail = format!("/{lower}");
-            return self
-                .keys
-                .iter()
-                .filter(|(p, _)| p.ends_with(&tail))
-                .map(|(_, k)| k)
-                .min_by_key(|k| (k.path().depth(), k.as_str().len()))
-                .cloned();
-        }
-        self.by_stem.get(&lower).and_then(|v| v.first()).cloned()
+        self.links
+            .resolve(from.path(), name)
+            .cloned()
+            .map(NoteKey::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(names: &[&str]) -> Vec<NoteKey> {
+        names.iter().map(|n| NoteKey::new(n).unwrap()).collect()
+    }
+
+    fn resolve(r: &StemResolver, from: &str, target: &str) -> Option<String> {
+        r.resolve_name(&NoteKey::new(from).unwrap(), target)
+            .map(|k| k.as_str().to_owned())
+    }
+
+    /// A Markdown link written as a path from the linking note (`../Projects/Name.md`) reaches
+    /// its note, as the app's link index does; a picture or a path out of the vault does not.
+    #[test]
+    fn file_relative_paths_reach_their_notes() {
+        let keys = keys(&[
+            "Daily/2026-10-12.md",
+            "Projects/The bench survey.md",
+            "Ideas/Cities/A square that empties.md",
+        ]);
+        let r = StemResolver::new(keys.iter());
+        assert_eq!(
+            resolve(&r, "Daily/2026-10-12.md", "../Projects/The bench survey").as_deref(),
+            Some("Projects/The bench survey.md")
+        );
+        assert_eq!(
+            resolve(
+                &r,
+                "Ideas/Cities/A square that empties.md",
+                "../../Projects/The bench survey"
+            )
+            .as_deref(),
+            Some("Projects/The bench survey.md")
+        );
+        assert_eq!(
+            resolve(
+                &r,
+                "Ideas/Cities/A square that empties.md",
+                "../Cities/A square that empties"
+            )
+            .as_deref(),
+            Some("Ideas/Cities/A square that empties.md"),
+            "a self link resolves; the graph drops it when it makes edges"
+        );
+        assert_eq!(
+            resolve(
+                &r,
+                "Projects/The bench survey.md",
+                "../.assets/harbour-bench.png"
+            ),
+            None,
+            "a picture is not a note"
+        );
+        assert_eq!(
+            resolve(&r, "Daily/2026-10-12.md", "../../../The bench survey"),
+            None,
+            "a path that climbs out of the vault"
+        );
+    }
+
+    /// An old name resolves through [`Places`] until a note holds it again.
+    #[test]
+    fn an_old_name_resolves_only_while_no_note_holds_it() {
+        let notes = keys(&["Essays/Talent x.md", "Other.md"]);
+        let places = crate::Places::default().moved([("Essays/Talent.md", "Essays/Talent x.md")]);
+        let r = StemResolver::following(notes.iter(), &places);
+        assert_eq!(
+            resolve(&r, "Other.md", "Talent").as_deref(),
+            Some("Essays/Talent x.md")
+        );
+        assert_eq!(
+            resolve(&r, "Other.md", "Essays/Talent").as_deref(),
+            Some("Essays/Talent x.md")
+        );
+        // A note with that name now wins over the old one.
+        let moved_in = keys(&["Essays/Talent x.md", "Talent.md"]);
+        let r = StemResolver::following(moved_in.iter(), &places);
+        assert_eq!(
+            resolve(&r, "Other.md", "Talent").as_deref(),
+            Some("Talent.md")
+        );
     }
 }
 

@@ -10,10 +10,14 @@ fn main() {
         std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
         Ok("linux" | "freebsd")
     );
+    // The Arabic and Hebrew fallback faces are for the web build, which has no system fonts; native
+    // platforms lay those scripts out with their own fallback faces (CoreText, DirectWrite, fontconfig).
+    let wasm = std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("wasm");
     let skip: Vec<&str> = SKIP
         .iter()
         .copied()
         .chain((!linux).then_some("fonts/emoji/"))
+        .chain((!wasm).then_some("fonts/script/"))
         .collect();
     embed("assets", "assets.rs", &skip);
     // The Android cdylib (src/android_lib.rs) is main.rs minus its crate attributes.

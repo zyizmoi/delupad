@@ -359,8 +359,12 @@ def relations(notes):
 
 
 def pins():
-    """A device's metadata file: reading merges every device's, so these are pins until someone unpins them."""
-    items = {"demo-pin-%d" % i: {"path": [p, 1], "pinned": [True, 1], "pin_order": ["a%d" % i, 1]} for i, p in enumerate(PINNED)}
+    """A device's metadata file: reading merges every device's, so these are pins until someone unpins them.
+    No `modified`: a device file that only pins leaves the note's own time standing (QA 49 A4), and `.web/times`
+    gives the demo its last-changed dates at unpack, so the file is the same bytes whenever it is staged."""
+    items = {}
+    for i, p in enumerate(PINNED):
+        items["demo-pin-%d" % i] = {"path": [p, 1], "pinned": [True, 1], "pin_order": ["a%d" % i, 1]}
     return json.dumps({"v": 1, "device": {"id": "demoseed", "name": "Demo seed", "platform": "seed"}, "items": items}, indent=1)
 
 
