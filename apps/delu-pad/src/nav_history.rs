@@ -995,19 +995,21 @@ impl Workspace {
     /// (spec 5.3, 6.3).
     #[cfg(any(target_family = "wasm", target_os = "android"))]
     pub(crate) fn nav_layer_open(&self) -> bool {
+        let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         self.nav_menu.is_some()
             || self.search_open
             || self.doc_menu
             || self.mode_menu
             || self.mobile.drawer
             || self.confirm.is_some()
-            || (self.reader.selected.is_some()
-                && crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact)
+            || (self.reader.selected.is_some() && compact)
+            || connections_sheet_is_layer(self.gx.panel, compact)
     }
 
     /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
     #[cfg(any(target_family = "wasm", target_os = "android"))]
     pub(crate) fn nav_close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         if self.confirm.is_some() {
             self.confirm = None;
         } else if self.nav_menu.is_some() {
@@ -1021,9 +1023,19 @@ impl Workspace {
             self.mobile.drawer = false;
         } else if self.reader.selected.is_some() {
             self.reader_select(None, window, cx);
+        } else if connections_sheet_is_layer(self.gx.panel, compact) {
+            self.gx.panel = false;
         }
         cx.notify();
     }
+}
+
+/// The Connections panel is a layer only where it is a sheet — the phone layout — and part of the
+/// page where it is the column beside the note. Back closes it before history there, as the
+/// drawer and the settings page close (spec 6.3); on a wide window it stays while the page changes.
+#[cfg(any(target_family = "wasm", target_os = "android", test))]
+pub(crate) fn connections_sheet_is_layer(panel_open: bool, compact: bool) -> bool {
+    panel_open && compact
 }
 
 /// The settings page in an address: an id of the page, never text of the user's.
@@ -1768,5 +1780,20 @@ mod tests {
         for ((l, s, b, o), want) in table {
             assert_eq!(back_step(l, s, b, o), want);
         }
+    }
+
+    #[test]
+    fn the_connections_sheet_closes_before_history_on_a_phone() {
+        use super::connections_sheet_is_layer;
+        // The panel is a sheet over the note only in the phone layout.
+        assert!(connections_sheet_is_layer(true, true));
+        assert!(!connections_sheet_is_layer(true, false));
+        assert!(!connections_sheet_is_layer(false, true));
+        // With the sheet open, Back closes it (CloseLayer) instead of leaving the note.
+        let sheet = connections_sheet_is_layer(true, true);
+        assert_eq!(back_step(sheet, false, true, true), BackStep::CloseLayer);
+        // The column beside a wide note is part of the page: Back takes history.
+        let column = connections_sheet_is_layer(true, false);
+        assert_eq!(back_step(column, false, true, true), BackStep::History);
     }
 }
