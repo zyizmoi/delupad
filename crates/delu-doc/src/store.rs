@@ -6020,9 +6020,10 @@ impl Store {
             return String::new();
         }
         let text = crate::vfs::read_to_string(self.path(id)).unwrap_or_default();
-        let text = text.trim_start_matches('\u{feff}');
-        let layout = delu_md::locate(text);
-        crate::markdown::split_front(&layout).0.to_string()
+        // One parser decides where the envelope is: a second U+FEFF is body text, so a
+        // double-BOM note has no front matter.
+        let layout = delu_md::locate(&text);
+        crate::markdown::front_matter_without_bom(&layout).to_string()
     }
 
     /// Where a 本机文件 is.
