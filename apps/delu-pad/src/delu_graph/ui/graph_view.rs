@@ -155,6 +155,7 @@ impl Workspace {
         let table = mode == Mode::Table;
         let layout_class = crate::delu_mobile::metrics::current();
         if layout_class != crate::delu_mobile::Layout::Wide {
+            let phone = layout_class == crate::delu_mobile::Layout::Compact;
             let back = div()
                 .id("gx-back")
                 .no_drag()
@@ -182,7 +183,6 @@ impl Workspace {
                         w.gx_close(window, cx)
                     }
                 }));
-            let phone = layout_class == crate::delu_mobile::Layout::Compact;
             let tabs = div()
                 .flex()
                 .items_center()
@@ -225,7 +225,9 @@ impl Workspace {
                 .border_color(c(Token::Rule))
                 .title_bar()
                 .child(back)
-                .child(crumb_touch(mode))
+                // a phone's bar has no room for the crumb between the drawer and the close: the
+                // selected tab names the page, and the canvas names the Graph
+                .when(!phone, |d| d.child(crumb_touch(mode)))
                 .child(div().flex_1())
                 .when(phone && matches!(mode, Mode::Graph | Mode::Table), |d| {
                     // the relation chips live in a sheet on the phone (spec 6.13)
@@ -268,7 +270,8 @@ impl Workspace {
                             })),
                     )
                 })
-                .child(tabs);
+                .child(tabs)
+                .child(self.surface_close_sized(44., "graph-close", cx));
         }
         let layout = div()
             .flex()
@@ -474,6 +477,8 @@ impl Workspace {
                 cx,
             ))
             .child(icon_btn("gx-more", "dots"))
+            .child(div().w(px(6.)).flex_none())
+            .child(self.surface_close(false, "graph-close", cx))
     }
 
     pub(super) fn gx_filter_row(&self, ready: bool, cx: &mut Context<Self>) -> Div {

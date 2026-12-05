@@ -386,6 +386,11 @@ impl Editor {
     ) -> Vec<AnyElement> {
         self.probes.borrow_mut().clear();
         self.callout_zone.borrow_mut().clear();
+        // An overlay above the page (drawer, Settings, sheet, dialog, menu) takes the hit-testing
+        // and paints after everything: no floating layer of the editor exists while it is open.
+        if self.covered {
+            return Vec::new();
+        }
         let mut out = vec![];
         if self.read_only {
             // Only the right-click menu's 复制 / 全选.
@@ -469,11 +474,37 @@ impl Editor {
         out
     }
 
+    /// The shell reports whether an overlay is above the page this frame. When it opens, the hover
+    /// and the hover handle go (a hover left from before it opened must not flash through), and
+    /// any floating layer still open closes; while it is open, [`Self::handle_block`] and
+    /// [`Self::render_overlays`] draw nothing. The editor's previews are deferred draws, painted
+    /// after the whole element tree (vendor/zed/crates/gpui/src/window.rs, `paint_deferred_draws`),
+    /// so the overlay itself cannot cover them; the layers must not exist. A cached editor keeps
+    /// its last deferred draws (window.rs, `rendered_frame.deferred_draws`), hence the re-render
+    /// when the flag changes.
+    pub(crate) fn set_covered(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.covered == on {
+            return;
+        }
+        self.covered = on;
+        if on {
+            self.hover = None;
+            self.hover_clipped = false;
+            self.gap_hover = None;
+            self.menu = None;
+            self.menu_last = None;
+            self.slash = None;
+            self.dragging = false;
+        }
+        cx.notify();
+    }
+
     // ---- handle
 
     /// The block that shows the handle this frame.
     pub(super) fn handle_block(&self) -> Option<BlockId> {
-        if self.read_only
+        if self.covered
+            || self.read_only
             || self.dragging
             || self.slash.is_some()
             || self.block_drag.as_ref().is_some_and(|d| d.started)
@@ -520,6 +551,7 @@ impl Editor {
         });
         let el = div()
             .id(("handle", id.0))
+            .debug_selector(|| "block-handle".into())
             .occlude()
             .flex()
             .items_center()

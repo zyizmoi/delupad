@@ -69,11 +69,13 @@ impl Place {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Pos {
-    /// A note: the top row and how far into it, and the caret as (text unit, offset). Unit
-    /// indexes, not block ids: ids are new on every load.
+    /// A note: the top row and how far into it, the caret as (text unit, offset) and, when the
+    /// selection is not just the caret, its anchor. Unit indexes, not block ids: ids are new on
+    /// every load.
     Text {
         scroll: Option<(u32, f32)>,
         caret: Option<(u32, u32)>,
+        anchor: Option<(u32, u32)>,
     },
     /// The Graph (navigation spec 9.3): the note in focus, the camera (centre x, y and zoom; none
     /// while the view is fitted), which view (`Mode` code) and the relation chips. A focus note
@@ -202,9 +204,12 @@ impl NavHistory {
         self.next_seq
     }
 
-    /// The entries a step in `dir` can reach, nearest first, as (steps, entry). Entries
-    /// gone (`exists`) and ones that would land where you are are skipped, but kept:
-    /// a restored note comes back.
+    /// The entries a step in `dir` can reach, nearest first, as (steps, entry). The same place
+    /// twice in a row (a gone place between them) is one entry, and the step goes past the repeats;
+    /// an entry that would land where you already are is then skipped, but kept. The order matters:
+    /// merging first keeps an earlier visit to a place you are on from swallowing the nearer
+    /// entry of another place (Back from a folder page to the note, with an older visit to the
+    /// folder behind it, must reach the note).
     pub fn reachable<'a>(
         &'a self,
         dir: Dir,
@@ -216,18 +221,20 @@ impl NavHistory {
             .iter()
             .rev()
             .enumerate()
-            .filter(move |(_, e)| Some(&e.place) != here.as_ref() && exists(&e.place))
+            .filter(move |(_, e)| exists(&e.place))
             .map(|(i, e)| (i + 1, e))
             .peekable();
         // the same place twice in a row (a place left and come back to, with others gone between) is one
         // entry, and a step to it goes past the repeats
-        std::iter::from_fn(move || {
+        let merged = std::iter::from_fn(move || {
             let mut cur = all.next()?;
             while let Some(next) = all.next_if(|n| n.1.place == cur.1.place) {
                 cur = next;
             }
             Some(cur)
-        })
+        });
+        // only then: a step that would land on the place already on screen is not a step
+        merged.filter(move |(_, e)| Some(&e.place) != here.as_ref())
     }
 
     /// The place the `n`th reachable entry (0 is the nearest) holds, and the step is
@@ -338,10 +345,15 @@ mod mirror {
     fn pos_json(p: Option<&Pos>) -> Value {
         match p {
             None => Value::Null,
-            Some(Pos::Text { scroll, caret }) => json!([
+            Some(Pos::Text {
+                scroll,
+                caret,
+                anchor,
+            }) => json!([
                 "t",
                 scroll.map(|(i, y)| json!([i, y])),
-                caret.map(|(a, b)| json!([a, b]))
+                caret.map(|(a, b)| json!([a, b])),
+                anchor.map(|(a, b)| json!([a, b]))
             ]),
             Some(Pos::Graph {
                 focus,
@@ -362,6 +374,10 @@ mod mirror {
                     .and_then(|s| Some((n(s, 0)? as u32, n(s, 1)? as f32))),
                 caret: a
                     .get(2)
+                    .and_then(|c| Some((n(c, 0)? as u32, n(c, 1)? as u32))),
+                // older mirrors (and a plain caret) have no anchor
+                anchor: a
+                    .get(3)
                     .and_then(|c| Some((n(c, 0)? as u32, n(c, 1)? as u32))),
             }),
             "g" => Some(Pos::Graph {
@@ -620,21 +636,30 @@ impl Workspace {
         #[cfg(target_family = "wasm")]
         self.web_mirror(&place);
         match (restore, &place) {
-            (Some(Pos::Text { scroll, caret }), Place::Note(id))
-                if self.current.as_deref() == Some(id) =>
-            {
+            (
+                Some(Pos::Text {
+                    scroll,
+                    caret,
+                    anchor,
+                }),
+                Place::Note(id),
+            ) if self.current.as_deref() == Some(id) => {
                 let Some(editor) = self.editor.clone() else {
                     return;
                 };
                 editor.update(cx, |e, cx| {
                     e.restore_top = scroll.map(|(i, y)| (i as usize, y));
-                    if let Some((unit, offset)) = caret
-                        && let Some(u) = e.core.units().get(unit as usize).copied()
-                    {
-                        let at = (offset as usize).min(e.core.len_of(u.id));
-                        e.core.sel = delu_doc::editor::core::Selection::caret(
-                            delu_doc::editor::core::Pos::new(u.id, at),
-                        );
+                    let at = |(unit, offset): (u32, u32)| {
+                        e.core.units().get(unit as usize).map(|u| {
+                            delu_doc::editor::core::Pos::new(
+                                u.id,
+                                (offset as usize).min(e.core.len_of(u.id)),
+                            )
+                        })
+                    };
+                    if let Some(head) = caret.and_then(at) {
+                        let anchor = anchor.and_then(at).unwrap_or(head);
+                        e.core.sel = delu_doc::editor::core::Selection { anchor, head };
                     }
                     cx.notify();
                 });
@@ -702,14 +727,20 @@ impl Workspace {
                 }
                 let e = editor.read(cx);
                 let scroll = e.scroll_top().map(|(i, y)| (i as u32, y));
-                let head = e.core.sel.head;
-                let caret = e
-                    .core
-                    .units()
-                    .iter()
-                    .position(|u| u.id == head.block)
-                    .map(|i| (i as u32, head.offset as u32));
-                self.nav.set_pos(Some(Pos::Text { scroll, caret }));
+                let at = |p: delu_doc::editor::core::Pos| {
+                    e.core
+                        .units()
+                        .iter()
+                        .position(|u| u.id == p.block)
+                        .map(|i| (i as u32, p.offset as u32))
+                };
+                let caret = at(e.core.sel.head);
+                let anchor = at(e.core.sel.anchor).filter(|a| Some(*a) != caret);
+                self.nav.set_pos(Some(Pos::Text {
+                    scroll,
+                    caret,
+                    anchor,
+                }));
             }
             View::Graph if self.nav.here().is_some_and(Place::is_graph) => {
                 self.nav.set_pos(Some(Pos::Graph {
@@ -1209,10 +1240,12 @@ mod tests {
         let p1 = Pos::Text {
             scroll: Some((7, 12.)),
             caret: Some((3, 4)),
+            anchor: Some((2, 9)),
         };
         let p2 = Pos::Text {
             scroll: Some((1, 0.5)),
             caret: None,
+            anchor: None,
         };
         let mut h = NavHistory::default();
         h.visit(n("a"));
@@ -1236,6 +1269,7 @@ mod tests {
         let p = Pos::Text {
             scroll: Some((2, 3.)),
             caret: Some((1, 1)),
+            anchor: Some((0, 4)),
         };
         let mut h = NavHistory::default();
         h.visit(n("a"));
@@ -1244,6 +1278,7 @@ mod tests {
         h.set_pos(Some(Pos::Text {
             scroll: None,
             caret: Some((0, 5)),
+            anchor: None,
         }));
         let to = h.target(Dir::Back, 0, all).unwrap();
         assert_eq!(h.visit(to), Some(p));
@@ -1255,7 +1290,8 @@ mod tests {
             h.visit(to),
             Some(Pos::Text {
                 scroll: None,
-                caret: Some((0, 5))
+                caret: Some((0, 5)),
+                anchor: None
             })
         );
     }
@@ -1415,6 +1451,7 @@ mod tests {
         h.set_pos(Some(Pos::Text {
             scroll: Some((7, 12.5)),
             caret: Some((3, 4)),
+            anchor: Some((2, 9)),
         }));
         h.visit(Place::Graph);
         h.set_pos(Some(graph_pos(None)));
@@ -1439,6 +1476,22 @@ mod tests {
         let got = again.visit(here.clone());
         assert_eq!(got, h.at.as_ref().and_then(|e| e.pos.clone()));
         assert_eq!(again.visit(here), None);
+    }
+
+    #[test]
+    fn a_mirror_without_an_anchor_reads_the_caret_only() {
+        // the shape written before selections were kept: ["t", scroll, caret]
+        let text = r#"{"v":1,"next":1,"back":[],"at":[1,["n","a"],["t",null,[1,2]]],"fwd":[]}"#;
+        let mut h = NavHistory::from_mirror(text, 1).expect("an older mirror reads");
+        let here = h.here().cloned().expect("the place on screen");
+        assert_eq!(
+            h.visit(here),
+            Some(Pos::Text {
+                scroll: None,
+                caret: Some((1, 2)),
+                anchor: None
+            })
+        );
     }
 
     #[test]
