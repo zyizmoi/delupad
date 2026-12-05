@@ -1,4 +1,5 @@
 ---
+id: 01JFDEM0N0TE00000000000111
 created: 2026-12-04
 status: draft
 tags: [slowness, friendship, cities]
