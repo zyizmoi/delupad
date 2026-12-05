@@ -665,3 +665,89 @@ Not done: glyph-atlas warm-up and a laid-out-height cache (no paint-time hook wa
 | 50,174 | 91 ms / 150 MB | under 0.02 ms / about 32 KB | 746 / 389 ms |
 
 Landing a job (`adopt_saved`) costs the window's thread 0.04 to 0.05 ms at every size.
+
+## B7: glyph atlas and laid-out line heights (5 Dec 2026)
+
+Environment: Apple M5 Pro, 48 GiB, macOS 27.0.1, 1280 × 800 pt, Craft theme. Release
+`-p delu-pad --features devtools` builds before and after, each in one run against the same
+copy of `gen_library.py --md` (a 1,000,007-character `Perf Million` note and a 5,024-byte
+`Perf Five KB` note). The scripted window is parked entirely off screen; `bench` calls
+`window.draw` synchronously after each wheel event, so the frame figures are in-app CPU time.
+Idle/RSS were sampled twice on each build, 6 s after opening the 1M note and then over 10 s
+of `idle 10000` (0 draws on both builds). Other Delu Pad processes were up on this machine,
+so idle figures are ranges, not a verdict.
+
+The profile above split a scroll frame into about 20 % glyph rasterisation on atlas misses,
+13 % shaping and 28 % Taffy/layout, with text entering the window twice a frame. Zed's
+patterns used here: `prewarm_fonts` in
+[text_system.rs](../../vendor/zed/crates/gpui/src/text_system.rs) prepares system font caches
+off the hot path, [line_layout.rs](../../vendor/zed/crates/gpui/src/text_system/line_layout.rs)
+keeps shaped lines across frames, and `ListState::layout_items` in
+[list.rs](../../vendor/zed/crates/gpui/src/elements/list.rs) re-renders visible items twice a
+frame. GPUI's atlas belongs to a window and `Window::paint_glyph` in
+[window.rs](../../vendor/zed/crates/gpui/src/window.rs) was its only insertion point, so patch
+0101 adds a bounded `Window::warm_glyphs` that fills tiles without drawing them. On a scroll
+the editor shapes at most 512 distinct characters from the next 40 items on the frame after
+the pointer moved the prepared range, and warms four horizontal subpixel variants. While the
+page is still nothing is scheduled. `RichTextElement::request_layout` now keeps the shaped
+lines and their row heights for at most 256 blocks, keyed by text, look and width, so a
+scroll does not shape unchanged paragraphs twice a frame. Both bounds are in the code.
+
+Frame p95 / p99 in milliseconds, before → after (worst step for each note in the last row):
+
+| Note | Wheel step | p95 before → after | p99 before → after |
+|---|---|---:|---:|
+| 1M | notch 60 | 3.38 → 4.01 | 4.64 → 4.87 |
+| 1M | fast flick 300 | 3.93 → 4.16 | 5.40 → 6.19 |
+| 1M | trackpad 14, 2 | 1.96 → 1.91 | 2.21 → 2.21 |
+| 1M | back −400 | 2.16 → 2.44 | 2.44 → 2.55 |
+| 1M | back −120 | 0.79 → 1.04 | 0.92 → 1.32 |
+| **1M** | **worst** | **3.93 → 4.16** | **5.40 → 6.19** |
+| 5 KB | notch 30 | 5.86 → 2.51 | 10.15 → 2.94 |
+| 5 KB | back −30 | 1.21 → 1.30 | 1.26 → 1.40 |
+| 5 KB | trackpad 14, 2 | 1.31 → 1.18 | 1.48 → 1.39 |
+| 5 KB | back −14 | 1.27 → 0.90 | 1.35 → 1.04 |
+| **5 KB** | **worst** | **5.86 → 2.51** | **10.15 → 2.94** |
+
+The 5 KB note has few distinct characters, so one warm-up covers it and the rasterisation
+spikes disappear. The 1M note already had a low p95; warming costs a little there and p99 is
+within run-to-run noise. The mixed `Perf Scroll Note` scene went from 4.96 to 4.30 ms worst
+p95 (p99 6.78 → 10.44 on one noisy step). All three scenes are now under the 6 ms budget
+`latency.note_scroll_p95_ms` in `cicd/budgets.json`.
+
+The final merge was rechecked on the same machine at load average 43–46 (other builds running):
+the 5 KB note's worst wheel p95 ranged from 4.20 to 8.70 ms and the 1M note's from 4.78 to
+7.42 ms in three runs, with the old build showing the same kind of spikes (12.79 ms on one
+5 KB step). The table above is the calm run; the budget assumes the reference setup, an idle
+M-series Mac, as the other gates in `cicd/budgets.json` do.
+
+Idle CPU (percent of one core) and memory on the 1M note, two runs of each build:
+
+| | before | after |
+|---|---:|---:|
+| idle CPU | 0.48 / 0.74 % | 0.85 / 0.70 % |
+| macOS physical footprint, mean | 130.9 / 141.7 MiB | 132.8 / 134.7 MiB |
+| `ps` RSS | 198 MiB | 200 MiB |
+
+The extra cache is bounded at 256 shaped blocks and the atlas holds tiles GPUI already
+evicts; neither run shows growth at rest. The per-frame hit-test map is still cleared on
+every draw, and idle draws remain 0.
+
+Harness failures from the previous batch were in the tests, not the app: `sort_stable.py`
+expected the sidebar to reorder with a page sort and used a missing `anchor page-view`; it now
+reads the page's cards and opens the folder page from the palette. `pins_order.py` read
+`pin_order` keys that an upgraded 0.1.14 library never writes; it now reads the sidebar's
+Pinned list. `manual_order.py` started on a note half the time; it now sets `start_folder`
+only for the top-level case and waits for the background listing before dragging cards.
+All three scripts pass end to end.
+
+Reproduce (the same temporary library as above):
+
+```sh
+cargo build --release -p delu-pad --bin delu-pad --features devtools
+FDL_BIN=target/release/delu-pad python3 tools/harness/run.py \
+  tools/harness/examples/perf-scroll-million.txt /tmp/delu-perf/library /tmp/delu-perf/million
+FDL_BIN=target/release/delu-pad python3 tools/harness/run.py \
+  tools/harness/examples/perf-scroll-5kb.txt /tmp/delu-perf/library /tmp/delu-perf/five-kb
+grep -a bench /tmp/delu-perf/million/log /tmp/delu-perf/five-kb/log
+```

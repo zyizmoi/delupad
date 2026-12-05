@@ -1,0 +1,17 @@
+# Wheel scrolling through the 1,000,000-character note (tools/perf/gen_library.py --md, "Perf Million").
+# Same steps as perf-note-scroll.txt: a mouse wheel notch (60), a fast flick (300), a trackpad swipe (small steps
+# with a little sideways drift), then fast back up. Each `bench` step is one wheel event and a synchronously drawn frame.
+resize 1280 800
+wait 4000
+key cmd-k
+type Perf Million
+wait 600
+key enter
+wait 3000
+shot million-top
+bench 100 wheel 640 450 60
+bench 100 wheel 640 450 300
+bench 200 wheel 640 450 14 2
+bench 100 wheel 640 450 -400
+bench 100 wheel 640 450 -120
+shot million-back

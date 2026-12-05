@@ -3,13 +3,13 @@
 
 use super::core::{self, Pos, TITLE, Unit};
 use super::drag::{Flow, Shift};
-use super::text::{LayoutCache, RichTextElement, TextSpec};
+use super::text::{RichTextElement, SharedLayoutCache, TextSpec};
 use super::view::{BoundsMap, Editor, Menu};
 use crate::editor_theme::{self as theme, Theme, craft};
 use crate::editor_ui::{TipExt, icon};
 use crate::model::*;
 use gpui::{prelude::FluentBuilder, *};
-use rustc_hash::FxHasher;
+use rustc_hash::{FxHashSet, FxHasher};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -26,7 +26,7 @@ pub(super) struct R<'a> {
     pub targets: RefCell<Vec<BlockId>>,
     /// A block whose children are list rows of their own (not drawn inside it).
     pub flat: Option<BlockId>,
-    pub cache: LayoutCache,
+    pub cache: SharedLayoutCache,
     pub bounds: BoundsMap,
     /// Drawing the drag ghost: a static copy (no handle, selection or caret)
     /// laid out apart from the page.
@@ -46,6 +46,15 @@ pub(super) struct Frame {
     /// The block selection `selected` was computed for.
     sel: Option<core::BlockSel>,
     focused: bool,
+}
+
+/// The item range whose distinct glyphs have been prepared in the window's atlas.
+/// Event-driven: a scroll moves the range, nothing runs when the page is still.
+#[derive(Default)]
+pub(super) struct GlyphWarm {
+    from: usize,
+    to: usize,
+    last: Option<web_time::Instant>,
 }
 
 /// One row of the virtualized page.
@@ -1796,6 +1805,44 @@ impl Editor {
         super::grid::item_containing(&self.items, &self.core.doc.blocks, id)
     }
 
+    /// The text of one list item, for the glyph warm-up ahead of a scroll.
+    fn item_text(&self, ix: usize) -> Option<&str> {
+        let Item::Block { path, .. } = self.items.get(ix)? else {
+            return None;
+        };
+        let mut list = self.core.doc.blocks.as_slice();
+        let mut b = None;
+        for &i in path {
+            b = list.get(i);
+            list = b.map_or(&[][..], |b| b.children.as_slice());
+        }
+        b.map(|b| b.text.text.as_ref())
+    }
+
+    /// Distinct characters of the next screens, capped so one warm-up is bounded.
+    /// Zed's `prewarm_fonts` (vendor/zed/crates/gpui/src/text_system.rs:362) prepares fonts
+    /// off the hot path; here the atlas tiles are per window, so the editor picks the glyphs
+    /// from the items ahead of the scroll and GPUI fills them (`warm_glyphs`, window.rs).
+    fn warm_chars(&self, range: std::ops::Range<usize>) -> String {
+        let mut seen = FxHashSet::default();
+        let mut out = String::new();
+        for ix in range {
+            let Some(text) = self.item_text(ix) else {
+                continue;
+            };
+            for c in text.chars() {
+                if c.is_whitespace() || !seen.insert(c) {
+                    continue;
+                }
+                if seen.len() > 512 {
+                    return out;
+                }
+                let mut buf = [0; 4];
+                out.push_str(c.encode_utf8(&mut buf));
+            }
+        }
+        out
+    }
     fn render_item(
         &mut self,
         ix: usize,
@@ -2419,7 +2466,7 @@ impl Editor {
             }
             window.request_animation_frame();
         }
-        self.cache.borrow_mut().clear();
+        self.cache.borrow_mut().clear_text();
         if !self.block_bounds.borrow().is_empty() {
             *self.margin.last_bounds.borrow_mut() = self.block_bounds.borrow().clone();
         }
@@ -2451,6 +2498,56 @@ impl Editor {
             reason = "the span guard is a Copy unit without devtools; with it, drop ends the span"
         )]
         drop(_s);
+
+        // Fill the atlas for glyphs the next screens will need. Zed's prewarm_fonts does this
+        // for system font caches; atlas tiles belong to this window, so the editor chooses the
+        // glyphs from the items just ahead of the scroll. One bounded pass per moved range, on
+        // the frame after the scroll: nothing is scheduled while the page is still.
+        let top = self.list.logical_scroll_top().item_ix;
+        let now = web_time::Instant::now();
+        let due = (top.saturating_add(6) >= self.warm.to || top < self.warm.from.saturating_add(6))
+            && self
+                .warm
+                .last
+                .is_none_or(|t| now.duration_since(t) >= web_time::Duration::from_millis(180));
+        if due && !self.items.is_empty() {
+            let (from, to) = if top >= self.warm.to {
+                (top.saturating_sub(4), (top + 40).min(self.items.len()))
+            } else {
+                (top.saturating_sub(24), (top + 8).min(self.items.len()))
+            };
+            let chars = self.warm_chars(from..to);
+            if !chars.is_empty() {
+                self.warm = GlyphWarm {
+                    from,
+                    to,
+                    last: Some(now),
+                };
+                let mut font = gpui::font(theme::body_font());
+                font.weight = crate::theme::prose_weight();
+                let size = px(theme::body_size());
+                let color = Theme::text();
+                window.on_next_frame(move |window, _| {
+                    let runs = [TextRun {
+                        len: chars.len(),
+                        font,
+                        color,
+                        ..Default::default()
+                    }];
+                    if let Ok(lines) = window.text_system().shape_text(
+                        SharedString::from(chars),
+                        size,
+                        &runs,
+                        None,
+                        None,
+                    ) {
+                        for line in lines {
+                            let _ = window.warm_glyphs(&line.unwrapped_layout, color, 4);
+                        }
+                    }
+                });
+            }
+        }
         self.sync_lit(window);
         let generation = self.core.generation;
         let _s = crate::devtools::span("editor: units");
