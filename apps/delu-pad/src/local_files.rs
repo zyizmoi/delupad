@@ -271,7 +271,7 @@ impl Workspace {
         // A move may have just rewritten the link on disk.
         let url = &self
             .follow_moved_links(cx)
-            .and_then(|m| m.get(url).cloned())
+            .and_then(|m| m.url(url))
             .unwrap_or_else(|| url.to_string());
         let wiki = url.strip_prefix("delu-wiki:");
         let (path, anchor) = match wiki {
