@@ -11,6 +11,11 @@ publish.workspace = true
 authors.workspace = true
 readme = "../../README.md"
 
+# Delu Pad's bin tests turn this on as a dev-dependency: every path this computer keeps about
+# an app or a library resolves under the temp dir. Release, web and library-only builds have it off.
+[features]
+test-state-root = []
+
 [dependencies]
 anyhow.workspace = true
 base64 = { workspace = true, features = ["std"] }

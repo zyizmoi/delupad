@@ -16,6 +16,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 const SIZES: [(f32, f32); 3] = [(390., 844.), (820., 1100.), (1360., 900.)];
 
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    crate::test_state::fresh(cx);
     cx.update(|cx| {
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
@@ -158,6 +159,7 @@ fn open_files_with<'a>(
     files: &[(String, String)],
     open_first: bool,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    crate::test_state::fresh(cx);
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).expect("temp library");
@@ -621,6 +623,7 @@ fn open_in_subfolder_titled<'a>(
     &'a mut VisualTestContext,
     std::path::PathBuf,
 ) {
+    crate::test_state::fresh(cx);
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(dir.join("Essays")).expect("temp library");

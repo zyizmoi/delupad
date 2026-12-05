@@ -5,7 +5,7 @@ library (Project/{Alpha, Beta, Gamma, Delta}, last modified in that order, newes
 Project's page picks 最近访问时间 (Last visited) first:
 
   click     Delta (the last row) clicked in the sidebar (Project unfolded there, its page opened from its card) stays the last row, Gamma too
-  reenter   the same, then Project shown again: Delta moves to the top
+  reenter   the same, then Project shown again: Delta moves to the top of its page (the sidebar keeps its own order)
   default   a library never sorted lists by hand (手动排序): Delta clicked stays where it was
 
 The rows are read as drawn from the `row` step's list of the rows it could see (the last step
@@ -26,9 +26,9 @@ work = Path(tempfile.mkdtemp(prefix="delu-sort-stable-"))
 PREFS = json.dumps({"appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
 NAMES = ["Alpha", "Beta", "Gamma", "Delta"]
 PROBE = "hoverrow __rows__"
-# A folder row in the sidebar only unfolds it (the Delu sidebar); the folder's page opens from its card on the
-# library's page, the page the window starts on.
-OPEN = "key cmd-k\nwait 300\ntype Project\nwait 600\nkey enter\nwait 800\nanchor card:Alpha\nwait 800\n"
+# A folder row in the sidebar only unfolds it (the Delu sidebar), and a card on the folder's page opens its note.
+# So the folder's page is opened from the palette (it is where the sort is picked); it opens with its row unfolded.
+OPEN = "key cmd-k\nwait 300\ntype Project\nwait 600\nkey enter\nwait 800\n"
 # back from the note to the page (the top bar's Back, \u2318[): the folder is shown again
 AGAIN = "key cmd-[\nwait 800\n"
 VISITED = "anchor page-view\nwait 300\nrow Last visited\nwait 500\nkey escape\nwait 300\n"
@@ -56,7 +56,19 @@ def run(name, script):
     log = (out / "log").read_text(errors="replace")
     seen = re.search(r'titled "__rows__"; shown: (\[.*\])', log)
     assert code == 3 and seen, f"exit {code}: {log[-800:]}"
+    global LOG
+    LOG = log
     return [r for r in json.loads(seen.group(1)) if r in NAMES]
+
+
+LOG = ""
+
+
+def cards(log):
+    """The page's cards by title, in the order drawn (rows of the grid, left to right): where `moveat card:<title>` found each."""
+    at = {n: (float(m[-1][1]), float(m[-1][0])) for n in NAMES
+          if (m := re.findall(rf'devtools: moveat "card:{n}" at ([\d.]+) ([\d.]+)', log))}
+    return sorted(at, key=at.get)
 
 
 def case_click():
@@ -65,8 +77,11 @@ def case_click():
 
 
 def case_reenter():
-    rows = run("reenter", OPEN + VISITED + "row Delta\nwait 800\n" + AGAIN + "shot reentered\n")
-    assert rows == ["Delta", "Alpha", "Beta", "Gamma"], rows
+    # The Delu sidebar lists a folder in its own order whatever the page sorts by, so what moves is the page's cards.
+    look = "".join(f"moveat card:{n}\nwait 50\n" for n in NAMES)
+    rows = run("reenter", OPEN + VISITED + "row Delta\nwait 800\n" + AGAIN + "shot reentered\n" + look)
+    assert cards(LOG) == ["Delta", "Alpha", "Beta", "Gamma"], (cards(LOG), LOG[-600:])
+    assert rows == NAMES, rows
 
 
 def case_default():

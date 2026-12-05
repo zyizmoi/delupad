@@ -24,12 +24,15 @@ import tempfile
 
 here = Path(__file__).resolve().parent
 work = Path(tempfile.mkdtemp(prefix="delu-manual-order-"))
+# Only the top-level case wants the window on the library's page. With `start_folder` on the
+# palette's Enter on Project does not open the folder page and no cards or list rows are drawn.
 PREFS = json.dumps({"appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
+TOP_PREFS = json.dumps({**json.loads(PREFS), "start_folder": True})
 
 
-def library(root):
+def library(root, start=False):
     (root / ".delu/library").mkdir(parents=True)
-    (root / ".delu/library" / "preferences.json").write_text(PREFS)
+    (root / ".delu/library" / "preferences.json").write_text(TOP_PREFS if start else PREFS)
     (root / "Project" / "Box").mkdir(parents=True)
     for t in ["Alpha", "Beta", "Gamma", "Delta"]:
         (root / "Project" / f"{t}.xml").write_text(f"<title>{t}</title>\n<p>{t} text</p>\n")
@@ -38,10 +41,10 @@ def library(root):
     return root
 
 
-def run(name, script):
+def run(name, script, start=False):
     out = work / name
     (work / f"{name}.txt").write_text("resize 1300 850\nwait 300\nmove 700 500\nwait 1200\n" + script)
-    r = subprocess.run([sys.executable, str(here / "run.py"), str(work / f"{name}.txt"), str(library(work / f"src-{name}")), str(out)],
+    r = subprocess.run([sys.executable, str(here / "run.py"), str(work / f"{name}.txt"), str(library(work / f"src-{name}", start)), str(out)],
                        env=dict(os.environ, FDL_NOBLINK="1", FDL_ANIMATE="1"), timeout=180)
     log = (out / "log").read_text(errors="replace") if (out / "log").exists() else ""
     assert r.returncode == 0, log[-800:]
@@ -68,9 +71,9 @@ def order(lib, folder="Project"):
     return [n for _, _, n in sorted(kids)]
 
 
-# Into Project's page, as a grid or a list.
-# The sidebar's folder row only unfolds; the folder's page opens from its card on the library's page.
-OPEN = "key cmd-k\nwait 300\ntype Project\nwait 600\nkey enter\nwait 800\n"
+# The folder page is opened from the palette (a sidebar row only unfolds). The library is listed
+# in the background on a fresh library; 3 s makes the cards and list rows exist before a drag.
+OPEN = "key cmd-k\nwait 300\ntype Project\nwait 600\nkey enter\nwait 3000\n"
 LIST = "anchor page-view\nwait 300\nrow List\nwait 500\n"
 TITLE = "anchor page-view\nwait 300\nrow Title\nwait 500\n"
 
@@ -136,10 +139,10 @@ def list_view():
 
 def top():
     """The top-level folder's own page (the page the window starts on): its pages and folders keep their place in `root_order`."""
-    lib, _ = run("top-start", "wait 300\n")
+    lib, _ = run("top-start", "wait 300\n", start=True)
     start = order(lib, "")
     a, last = start[0], start[-1]
-    lib, _ = run("top", "wait 300\nshot top-before\n" + drag(f"card:{last}", f"card:{a}", 0.15, 0.5, "top-gap") + "shot top-after\n")
+    lib, _ = run("top", "wait 300\nshot top-before\n" + drag(f"card:{last}", f"card:{a}", 0.15, 0.5, "top-gap") + "shot top-after\n", start=True)
     assert order(lib, "") == moved(start, last, a), (start, order(lib, ""))
 
 

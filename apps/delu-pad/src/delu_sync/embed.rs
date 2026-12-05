@@ -40,9 +40,7 @@ pub(crate) const MODEL_FILES: [ModelFile; 2] = [
 
 /// The app's cache folder for the model.
 pub(crate) fn cache_dir() -> PathBuf {
-    dirs::cache_dir()
-        .unwrap_or_else(delu_doc::vfs::temp_dir)
-        .join("delu-pad")
+    delu_doc::app_dirs::cache_dir()
         .join("models")
         .join("potion-base-8M")
 }

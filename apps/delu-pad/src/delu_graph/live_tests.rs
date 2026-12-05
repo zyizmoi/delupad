@@ -70,6 +70,7 @@ fn open<'a>(
     cx: &'a mut TestAppContext,
     lib: &Path,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    crate::test_state::fresh(cx);
     let entry = TopFolderEntry {
         key: "demo".into(),
         path: lib.to_path_buf(),
