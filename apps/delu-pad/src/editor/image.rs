@@ -3718,12 +3718,19 @@ pub(crate) fn localize_images_in(
 }
 
 /// Whether `file` is under `root` (already canonical). Resolved through symlinks
-/// where it can be: a link inside the folder that points out is out. A file that
-/// does not resolve is judged by the path as written, and is dropped as unreadable.
+/// where it can be: a link inside the folder that points out is out. A file that is
+/// not there is judged from its nearest folder that is, so a temp path whose parent
+/// is a symlink (`/var` → `/private/var` on macOS) is not read as outside.
 fn inside(file: &Path, root: &Path) -> bool {
-    file.fs_canonicalize()
-        .unwrap_or_else(|_| delu_doc::paths::lexical(file))
-        .starts_with(root)
+    if let Ok(path) = file.fs_canonicalize() {
+        return path.starts_with(root);
+    }
+    match file.parent().and_then(|d| d.fs_canonicalize().ok()) {
+        Some(dir) => file
+            .file_name()
+            .is_some_and(|name| dir.join(name).starts_with(root)),
+        None => delu_doc::paths::lexical(file).starts_with(root),
+    }
 }
 
 /// `localize_images_in`, with `root` already canonical.
