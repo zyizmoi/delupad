@@ -167,7 +167,7 @@ pub(crate) fn columns(
     touch: bool,
 ) -> Option<Columns> {
     match (layout, shape) {
-        (_, MarginShape::Column) if !touch => None,
+        (Layout::Docked, _) if !touch => None,
         (Layout::Compact, _) => {
             let text_w = (pane_w - HANDLE_PHONE - GUTTER_PHONE).max(1.);
             Some(Columns {
@@ -419,7 +419,8 @@ mod tests {
     fn a_pointer_keeps_the_desktop_page() {
         // the theme's own 620 measure, 52 gap and 340 column
         assert!(columns(Layout::Docked, 1440., MarginShape::Column, false).is_none());
-        assert!(columns(Layout::Overlay, 1180., MarginShape::Column, false).is_none());
+        // an overlay page keeps the tablet's measured columns even with a pointer
+        assert!(columns(Layout::Overlay, 1180., MarginShape::Column, false).is_some());
         // and the desktop type scale, at both docked widths
         assert!(type_scale(Layout::Docked, false).is_none());
         assert!(type_scale(Layout::Overlay, false).is_none());

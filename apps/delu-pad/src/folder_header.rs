@@ -178,7 +178,6 @@ impl Workspace {
         crate::trash::page_header_with(self, left, cx)
             .child(div().w(px(16.)).flex_none())
             .child(right)
-            .child(div().w(px(8.)).flex_none())
             .child(crate::shell::chrome::close(self, "folder-close", cx))
             .into_any_element()
     }

@@ -50,8 +50,9 @@ fn the_columns_fit_the_pane_at_every_width() {
             let shape = margin_shape(pane, false);
             for touch in [false, true] {
                 let Some(c) = columns(l, pane, shape, touch) else {
+                    // a docked pointer page takes the editor's own desktop layout, column
+                    // or gutter
                     assert_eq!(l, Layout::Docked);
-                    assert_eq!(shape, MarginShape::Column);
                     assert!(!touch);
                     continue;
                 };
