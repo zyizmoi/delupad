@@ -17,6 +17,11 @@ use crate::words::{JOINING, cut_at_word, flat, stem, words};
 /// The longest title, in characters (the reader's own title limit, BRIEF §5.3).
 pub const MAX_TITLE_CHARS: usize = 60;
 const FORBIDDEN: [char; 12] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|', '#', '^', '['];
+/// Windows refuses these device names, with or without an extension (`CON.md` is still `CON`).
+const RESERVED_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
 const EDGE_FILLERS: [&str; 9] = ["and", "so", "um", "uh", "er", "erm", "but", "or", "well"];
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -57,9 +62,24 @@ pub struct Title {
     source: TitleSource,
 }
 
+/// The stem Windows tests: everything before the first dot, without the spaces and dots a file
+/// name may not end with, in the case-insensitive way Windows compares.
+fn is_reserved(text: &str) -> bool {
+    let stem = text
+        .split('.')
+        .next()
+        .unwrap_or(text)
+        .trim_end_matches([' ', '.']);
+    let upper = stem.to_ascii_uppercase();
+    RESERVED_NAMES.contains(&upper.as_str())
+}
+
 fn file_safe(text: &str) -> Result<(), VoiceError> {
     if text.trim().is_empty() {
         return Err(VoiceError::BadTitle("empty"));
+    }
+    if is_reserved(text) {
+        return Err(VoiceError::ReservedTitle);
     }
     if text
         .chars()
@@ -528,5 +548,17 @@ mod tests {
             )
             .is_none()
         );
+    }
+    #[test]
+    fn reserved_names_are_refused() {
+        for name in ["CON", "con", "NUL.md", "COM1", "LPT9.notes", "aux.txt"] {
+            assert!(
+                matches!(Title::typed(name), Err(VoiceError::ReservedTitle)),
+                "{name}"
+            );
+        }
+        for name in ["Console", "COM0", "LPT10", "My CON notes"] {
+            assert!(Title::typed(name).is_ok(), "{name}");
+        }
     }
 }

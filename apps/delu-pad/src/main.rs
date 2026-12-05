@@ -124,6 +124,7 @@ mod android;
 mod autosave;
 mod bundle;
 mod delu;
+mod delu_consent;
 mod delu_face;
 mod delu_fonts;
 mod delu_graph;
