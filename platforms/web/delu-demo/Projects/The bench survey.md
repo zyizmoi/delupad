@@ -14,7 +14,7 @@ Every street was walked end to end at one in the afternoon and again at ten at n
 
 ![The bench outside the bakery on Harbour Street, drawn from the ferry side.](../.assets/harbour-bench.png)
 
-The result is not a study. It is four streets, one person, two times of day. Treat it as a prompt for [The bench test](Ideas/Cities/The%20bench%20test.md), not as evidence for a council meeting.
+The result is not a study. It is four streets, one person, two times of day. Treat it as a prompt for [The bench test](../Ideas/Cities/The%20bench%20test.md), not as evidence for a council meeting.
 
 ## What the counts say
 

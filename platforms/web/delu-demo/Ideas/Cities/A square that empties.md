@@ -28,4 +28,4 @@ It is the shape the plans wanted: open, legible, easy to cross. It is also a squ
 - Put one bench under the tree by the south gate, where there is shade and a reason to wait for somebody.
 - Leave the car park alone. It is not the villain; the seats are.
 
-The counts are in [The bench survey](Projects/The%20bench%20survey.md). The essay is [[What a bench knows]]. [[Against the lively street]] would say I am asking the square to be busy for my benefit, and it would be right to ask.
+The counts are in [The bench survey](../../Projects/The%20bench%20survey.md). The essay is [[What a bench knows]]. [[Against the lively street]] would say I am asking the square to be busy for my benefit, and it would be right to ask.
