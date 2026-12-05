@@ -629,6 +629,9 @@ impl Workspace {
         // The consent sheet's answer is part of the settings, not the client: it changes while the
         // choice stays the same.
         let held = crate::delu_settings::consent_held(&prefs, Some(&choice));
+        if let Some(hold) = &self.reader.hold {
+            hold.set(held);
+        }
         if self.reader.consent_held != held {
             self.reader.consent_held = held;
             self.graph
@@ -646,6 +649,8 @@ impl Workspace {
         let bearer: Option<provider::Bearer> = None;
         let switched = self.reader.choice.is_some();
         let built = provider::build(&choice, bearer.as_ref());
+        built.hold.set(held);
+        self.reader.hold = Some(built.hold.clone());
         if let Some(b) = self.reader.bridge.as_mut() {
             b.set_client(&built);
         }
@@ -727,8 +732,8 @@ impl Workspace {
             cx.notify();
         }
         if held == "held until you choose"
-            && !crate::delu_consent::is_open(cx)
-            && crate::delu_consent::auto_allowed(cx)
+            && !crate::delu_consent::is_open(cx, cx.entity_id())
+            && crate::delu_consent::auto_allowed(cx, cx.entity_id())
             && self
                 .reader
                 .bridge
@@ -738,7 +743,7 @@ impl Workspace {
         {
             // The first automatic read that came due is the sheet's trigger (design §2.1); it runs
             // once after the choice. Not at launch: nothing is due before an edit.
-            crate::delu_consent::request(crate::delu_consent::Action::AutoRead, cx);
+            crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx);
         }
         let mut ticked = false;
         if held.is_empty() {

@@ -4684,6 +4684,24 @@ fn ready_remote(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     });
 }
 
+fn consent_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::is_open(app, id))
+}
+
+fn consent_pending(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<crate::delu_consent::Action> {
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::pending(app, id))
+}
+
+fn consent_auto(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::auto_allowed(app, id))
+}
+
 #[gpui::test]
 fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -4711,10 +4729,8 @@ fn the_held_banner_draws_until_it_is_closed_for_the_session(cx: &mut TestAppCont
     ready_remote(&ws, cx);
     draw(cx, &ws, (1360., 900.));
     assert!(cx.debug_bounds("consent-banner").is_some());
-    cx.update(|_, app| {
-        app.global_mut::<crate::delu_consent::ConsentUi>()
-            .banner_hidden = true;
-    });
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::hide_banner(app, id));
     draw(cx, &ws, (1360., 900.));
     assert!(cx.debug_bounds("consent-banner").is_none());
     // a new launch (a fresh UI) brings it back while the hold remains
@@ -4750,14 +4766,17 @@ fn fake_bridge(
 
     let mock = Arc::new(delu_ai::MockLlm::new());
     let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+    let client = crate::delu_reader::provider::Llm::test_client(shared, true);
+    let hold = client.test_hold();
     let built = crate::delu_reader::provider::Built {
-        client: delu_reader::SharedLlm::new(crate::delu_reader::provider::Llm(shared)),
+        client: delu_reader::SharedLlm::new(client),
         model: delu_ai::ModelRef {
             provider: delu_ai::ProviderKind::Anthropic,
             model: "claude-haiku-5-5".into(),
         },
         mock: false,
         refusal: None,
+        hold: hold.clone(),
     };
     ws.update(cx, |w, _| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
@@ -4765,9 +4784,195 @@ fn fake_bridge(
         w.reader.mock = false;
         w.reader.refusal = None;
         w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
         assert!(w.reader.consent_held);
     });
     mock
+}
+
+/// Every automatic path that can call a model opens the sheet and sends nothing while held:
+/// a relation pass and voice routing. (The filed read has its own test; Check me, a run and Argue
+/// back are above.)
+#[gpui::test]
+fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    let reset = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| app.set_global(crate::delu_consent::ConsentUi::default()));
+    };
+
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.start_library_pass(cx))
+    });
+    assert!(consent_open(&ws, cx), "the relation pass opened the sheet");
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::Relations)
+    );
+    assert_eq!(mock.calls(), 0);
+    reset(cx);
+
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.voice.ai_routing = true;
+                p.voice.suggest_title = true;
+            },
+            cx,
+        );
+        w.voice_test_card(WORDS, cx);
+        w.voice_route_ai(cx);
+    });
+    assert!(consent_open(&ws, cx), "voice routing opened the sheet");
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::VoiceRoute)
+    );
+    assert_eq!(mock.calls(), 0);
+    reset(cx);
+
+    // The title call, when the card offers a new note.
+    let offered = ws.update(cx, |w, cx| {
+        let ix = w.voice.session.suggestion().and_then(|s| {
+            s.options
+                .iter()
+                .position(|o| o.target == delu_voice::Target::NewNote)
+        });
+        if let Some(ix) = ix {
+            w.voice.card.selected = Some(ix);
+        }
+        w.voice.card.title_state = crate::voice::TitleState::Idle;
+        w.voice_maybe_title(cx);
+        ix.is_some()
+    });
+    if offered {
+        assert_eq!(
+            consent_pending(&ws, cx),
+            Some(crate::delu_consent::Action::VoiceTitle)
+        );
+        assert_eq!(mock.calls(), 0);
+    }
+}
+
+/// The sheet and its pending request belong to the window that asked; a second window is not
+/// covered by the first one's sheet.
+#[gpui::test]
+fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppContext) {
+    let (a, cx) = open_with_note(cx);
+    draw(cx, &a, (1360., 900.));
+    ready_remote(&a, cx);
+    draw(cx, &a, (1360., 900.));
+    let mock_a = fake_bridge(&a, cx);
+    let note = a.read_with(cx, |w, _| w.current.clone().expect("open"));
+    let b_handle = cx.update(|_window, app| {
+        app.open_window(gpui::WindowOptions::default(), |window, app| {
+            gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+        })
+        .expect("a second window")
+    });
+    b_handle
+        .update(cx, |w, window, cx| w.open(&note, window, cx))
+        .expect("opened");
+    let b = b_handle.root(cx).expect("the second window's root");
+    cx.run_until_parked();
+    b.update(cx, |w, cx| w.reader_apply_prefs(cx));
+    let mock_b = fake_bridge(&b, cx);
+
+    a.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&a, cx));
+    assert!(
+        !consent_open(&b, cx),
+        "the second window drew no sheet for the first's send"
+    );
+    assert_eq!(
+        consent_pending(&a, cx),
+        Some(crate::delu_consent::Action::CheckMe)
+    );
+    assert_eq!(mock_a.calls(), 0);
+
+    b.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&b, cx));
+    assert_eq!(
+        consent_pending(&b, cx),
+        Some(crate::delu_consent::Action::CheckMe)
+    );
+    assert_eq!(mock_b.calls(), 0);
+
+    a.update(cx, |w, cx| w.consent_dismiss(cx));
+    assert!(!consent_open(&a, cx));
+    assert!(
+        consent_open(&b, cx),
+        "dismissing one window leaves the other"
+    );
+}
+
+/// Confirming records the provider the sheet described, not one another window picked meanwhile.
+#[gpui::test]
+fn the_sheet_confirms_the_provider_it_described(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    assert!(consent_open(&ws, cx));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::Google,
+            cx,
+        )
+    });
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    let (anthropic, google) = ws.read_with(cx, |_, _| {
+        let p = crate::settings::prefs().reader;
+        (
+            p.is_confirmed(crate::delu_settings::Provider::Anthropic),
+            p.is_confirmed(crate::delu_settings::Provider::Google),
+        )
+    });
+    assert!(anthropic, "the sheet's provider is confirmed");
+    assert!(!google, "the provider changed behind the sheet is not");
+}
+
+/// A filed voice note's automatic read opens the sheet and sends nothing; after Not now it does not
+/// reopen.
+#[gpui::test]
+fn a_filed_voice_read_waits_and_does_not_rearm_after_not_now(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    let (id, path, text) = ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.voice.read_after_filing = true, cx);
+        let (path, text) = w.reader_note(cx).expect("the open note");
+        (w.current.clone().expect("open"), path, text)
+    });
+    let _ = path;
+    let filed = delu_voice::Filed {
+        text: text.clone(),
+        range: 0..text.len(),
+        hash: delu_voice::hash_bytes(&text),
+        quote: String::new(),
+        first_block: None,
+    };
+    ws.update(cx, |w, cx| w.voice_read_filed(&id, &filed, cx));
+    assert_eq!(mock.calls(), 0, "the filed read sent while held");
+    assert!(consent_open(&ws, cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::VoiceRead {
+            id: id.clone(),
+            filed: filed.clone(),
+        })
+    );
+
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    ws.update(cx, |w, cx| w.voice_read_filed(&id, &filed, cx));
+    assert!(!consent_open(&ws, cx), "Not now re-armed an automatic send");
+    assert_eq!(mock.calls(), 0);
 }
 
 /// No provider request is made while the hold is on: the bridge's MockLlm (the fake transport) is
@@ -4782,15 +4987,15 @@ fn the_hold_sends_nothing_and_confirming_releases_the_request(cx: &mut TestAppCo
     let mock = fake_bridge(&ws, cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     assert_eq!(mock.calls(), 0, "the hold sent nothing");
-    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(consent_open(&ws, cx));
     assert_eq!(
-        cx.update(|_, app| crate::delu_consent::pending(app)),
+        consent_pending(&ws, cx),
         Some(crate::delu_consent::Action::CheckMe)
     );
 
     ws.update(cx, |w, cx| w.consent_confirm(cx));
     cx.run_until_parked();
-    assert!(!cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(!consent_open(&ws, cx));
     assert!(mock.calls() > 0, "Turn on Delu releases the held Check me");
 }
 
@@ -4805,16 +5010,21 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     let mock = fake_bridge(&ws, cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
-    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(consent_open(&ws, cx));
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
     cx.run_until_parked();
     assert_eq!(mock.calls(), 0, "Not now sends nothing");
-    assert!(!cx.update(|_, app| crate::delu_consent::is_open(app)));
-    assert!(cx.update(|_, app| !crate::delu_consent::auto_allowed(app)));
+    assert!(!consent_open(&ws, cx));
+    assert!(!consent_auto(&ws, cx));
     assert!(
         ws.read_with(cx, |w, _| w.reader.consent_held),
         "the hold remains"
     );
+    // An automatic send may not reopen it either.
+    let reopened = ws.update(cx, |_, cx| {
+        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
+    });
+    assert!(!reopened && !consent_open(&ws, cx));
 }
 
 /// The hold covers the sends that are not Check me: a run handed to `reader_start`, and Argue
@@ -4851,9 +5061,9 @@ fn the_hold_stops_a_run_and_argue_back(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(mock.calls(), before, "Argue back sent while held");
-    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(consent_open(&ws, cx));
     assert_eq!(
-        cx.update(|_, app| crate::delu_consent::pending(app)),
+        consent_pending(&ws, cx),
         Some(crate::delu_consent::Action::Reply {
             id: "an-annotation".to_owned(),
             body: "my own words".to_owned(),
