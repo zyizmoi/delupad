@@ -931,7 +931,7 @@ impl Extra {
 /// How opaque the thinking field is at its peak, and how far it reaches across the 22 px pad. A
 /// small silhouette and a wide blur make a soft field through the shadow shader, as the mockup's
 /// radial highlight does (GPU UI ideas D1, appendix "shadows are Gaussians").
-const BREATH_FIELD: f32 = 0.28;
+const BREATH_FIELD: f32 = 0.8;
 
 /// The thinking pad's soft field: a circle with no offset and a wide blur, behind the pad. It is
 /// drawn only while the breath runs, so the pose afterwards costs nothing (D1).
