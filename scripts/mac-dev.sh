@@ -46,7 +46,9 @@ seed() {
 }
 
 build() {
-  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features dev-keys)
+  # perf-hud: the two personal dev builds (debug and RELEASE=1) carry the Perf HUD; the
+  # release, web and CI builds never pass the feature.
+  (cd "$root" && cargo build "${profile_args[@]}" -p delu-pad --bin delu-pad --features dev-keys,perf-hud)
 }
 
 # Quits the process this script started, and only while it still runs this checkout's binary.
