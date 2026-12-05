@@ -41,6 +41,31 @@ pub const STAGGER: Duration = Duration::from_millis(30);
 /// Rows after this one arrive with it.
 pub const STAGGER_STEPS: usize = 4;
 
+/// One breath of the pad's soft field while Delu thinks (GPU UI ideas D1): in, hold, out, once.
+pub const BREATH: Duration = Duration::from_millis(900);
+/// How long the pad keeps its lean after the pointer last moved in the sidebar (D2).
+pub const LEAN_HOLD: Duration = Duration::from_millis(120);
+/// How long the lean takes to settle back to the logo after [`LEAN_HOLD`].
+pub const LEAN_RETURN: Duration = SHORT;
+/// The pad's full lean (1.5 degrees), radians.
+pub const LEAN_TILT: f32 = 0.026;
+/// How far from the pad's centre a pointer reaches the full lean, px.
+pub const LEAN_REACH: f32 = 50.;
+/// How far below or above the pad's centre a pointer reaches the full vertical follow, px.
+pub const LEAN_DROP: f32 = 60.;
+/// The pad follows the pointer by this many px at a full lean (D2).
+pub const LEAN_SHIFT: f32 = 1.4;
+/// The pad follows the pointer vertically by this many px at a full lean (D2).
+pub const LEAN_FOLLOW_Y: f32 = 1.2;
+/// A new margin note drifts from its sentence into its card over this long (D3).
+pub const DRIFT: Duration = MEDIUM;
+/// New notes of one read leave this far apart (D3).
+pub const DRIFT_GAP: Duration = Duration::from_millis(80);
+/// At most this many notes drift in per read (D3); the rest are simply there.
+pub const DRIFT_MAX: usize = 3;
+/// The longest way a drifting note travels from its slot, px (D3).
+pub const DRIFT_REACH: f32 = 60.;
+
 /// A press (`--nudge`), px.
 pub const NUDGE: f32 = 1.;
 /// Menus, tooltips, rows (`--shift-s`), px.
@@ -205,6 +230,11 @@ pub fn set_os_reduced(on: bool) {
 /// Records the Motion setting (`settings::apply`).
 pub fn set_gentle(on: bool) {
     PREF_GENTLE.store(on, Ordering::Relaxed);
+}
+/// The system's reduced-motion preference as last recorded, without asking the platform again:
+/// for code that runs every frame (the web's live query is a JS call).
+pub fn still() -> bool {
+    OS_REDUCED.load(Ordering::Relaxed)
 }
 /// The level now: Reduced when the setting or the system asks for it.
 pub fn level() -> Level {
