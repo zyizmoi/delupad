@@ -814,3 +814,17 @@ across all four measurements. The overlay adds no timer and no draw of its own, 
 wake-ups and CPU are the app's own; the ring and cache counters cost one switched-off branch per
 hook while the overlay is hidden. (A `perf-hud` debug build also carries GPUI's `render-counts`
 feature with the overlay off, so this compares the overlay against the same counters it uses.)
+
+Re-checked after the GPUI snapshot moved to Zed `0b8d056a5f` (Taffy 0.16): the 20 s run gave HUD off
+0.112 % CPU, 52.3 MiB and 7.16 wake-ups a second against HUD on 0.110 %, 52.2 MiB and 6.96 (hidden:
+0.122 % / 7.28 against 0.112 % / 7.43), so the overhead is unchanged. The phase split was checked
+directly by `app::render_tests::perf_hud_frame::a_drawn_frame_reports_its_phases` (feature
+`perf-hud`): it draws a workspace, reads the frame ring and asserts that request layout, prepaint
+and paint are each non-zero and together no longer than the frame's draw time. Taffy 0.16 still
+lays out during prepaint, so the three readouts keep the meaning they had.
+
+⌘⇧P was checked against every default binding (`shortcuts::tests::perf_hud_key_is_shift_p_alone`
+and a search of the key tables: nothing else uses ⌘⇧P or Ctrl+Shift+P). In Vim mode ⌘ is passed
+through untouched; off the Mac Vim sees Ctrl+Shift+P as an unknown Ctrl chord and ignores it in
+Normal, Visual and Insert (`editor::vim::tests::ctrl_shift_p_is_left_to_the_window`), so the window's
+binding still runs.
