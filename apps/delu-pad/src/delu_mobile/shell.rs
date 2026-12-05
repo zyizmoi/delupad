@@ -908,21 +908,21 @@ impl Workspace {
             }
             self.mobile.kept = self.editor.as_ref().map(|ed| {
                 let e = ed.read(cx);
-                (ed.entity_id(), e.core.sel, e.focus.is_focused(window))
+                (ed.entity_id(), e.core.sel)
             });
         } else if was
             && !open
-            && let Some((id, sel, focused)) = self.mobile.kept.take()
+            && let Some((id, sel)) = self.mobile.kept.take()
             && let Some(ed) = self.editor.clone()
             && ed.entity_id() == id
         {
             ed.update(cx, |e, cx| {
                 e.core.sel = sel;
-                if focused {
-                    window.focus(&e.focus, cx);
-                }
                 cx.notify();
             });
+            // The drawer was over a note: the caret comes back with the focus, and on Android the
+            // IME with it, as after every other surface close.
+            self.focus_editor(window, cx);
         }
     }
 

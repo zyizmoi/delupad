@@ -53,8 +53,9 @@ pub(crate) struct MobileUi {
     pub(crate) drawer_shown: bool,
     /// The drawer is in its first frame of opening.
     pub(crate) opening: bool,
-    /// The editor, its selection and whether it had the focus when the drawer opened.
-    pub(crate) kept: Option<(gpui::EntityId, crate::editor::core::Selection, bool)>,
+    /// The editor and its selection when the drawer opened over a note; closing gives them back,
+    /// with the focus (and on Android the IME).
+    pub(crate) kept: Option<(gpui::EntityId, crate::editor::core::Selection)>,
     /// Top of the current note's row in the notes list, from the last list built.
     pub(crate) active_y: Option<f32>,
     /// A swipe left on the open drawer.
