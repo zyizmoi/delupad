@@ -56,25 +56,31 @@ impl Workspace {
             self.disk_path(id)
         };
         if let Some(p) = path {
-            // scripted runs keep off the system clipboard
-            let text = shown(&p);
-            match crate::clipboard::FAKE_CLIPBOARD.lock().unwrap().as_mut() {
-                Some(f) => {
-                    f.text = text;
-                    f.html = None;
-                }
-                None => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-            }
-            self.show_toast(
-                if relative {
-                    crate::settings::tr("已复制相对路径", "Relative path copied")
-                } else {
-                    crate::settings::tr("已复制路径", "Path copied")
-                },
-                cx,
-            );
+            self.copy_shown_path(&p, relative, cx);
         }
         cx.notify();
+    }
+
+    /// `p` on the clipboard, and the toast that says so (a refused file's dialog copies its
+    /// path the same way).
+    pub(crate) fn copy_shown_path(&mut self, p: &Path, relative: bool, cx: &mut Context<Self>) {
+        // scripted runs keep off the system clipboard
+        let text = shown(p);
+        match crate::clipboard::FAKE_CLIPBOARD.lock().unwrap().as_mut() {
+            Some(f) => {
+                f.text = text;
+                f.html = None;
+            }
+            None => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+        }
+        self.show_toast(
+            if relative {
+                crate::settings::tr("已复制相对路径", "Relative path copied")
+            } else {
+                crate::settings::tr("已复制路径", "Path copied")
+            },
+            cx,
+        );
     }
 
     /// The shortcuts: the page in front, a document or a folder's page.
