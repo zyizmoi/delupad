@@ -445,7 +445,7 @@ impl Document {
     #[must_use]
     pub fn parse(src: &str) -> Self {
         let layout = frontmatter::locate(src);
-        let start = layout.as_ref().map_or(0, |l| l.close_end);
+        let start = layout.body_start.0.0;
         let body = src.get(start..).unwrap_or("");
         let mut blocks: Vec<Block> = Vec::new();
         let mut cur: Option<Builder> = None;
@@ -492,7 +492,7 @@ impl Document {
         }
         Self::link_id_lines(src, &mut blocks);
         Self {
-            frontmatter: layout.map(|l| l.to_frontmatter(src)),
+            frontmatter: layout.to_frontmatter(),
             blocks,
         }
     }
