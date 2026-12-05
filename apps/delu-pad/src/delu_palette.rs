@@ -1063,11 +1063,13 @@ impl Workspace {
         let palette = if pm.compact() {
             motion::arrive("palette-arrive", palette)
                 .from(0., motion::SHIFT_L)
+                .spring(0.72)
                 .leave_if(leaving)
         } else {
             motion::arrive("palette-arrive", palette)
                 .from(0., -motion::SHIFT_M)
-                .over(motion::SHORT)
+                .spring(0.72)
+                .over(motion::MEDIUM)
                 .leave_if(leaving)
         };
         Some(
