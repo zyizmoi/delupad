@@ -137,9 +137,9 @@
   },
   "latency.open_note_ms": {
     "max": 100,
-    "status": "proposed",
+    "status": "measured",
     "source": "CONSTITUTION Article 4: first frame after Enter on a 10k-word note",
-    "measured": null
+    "measured": 10.89
   },
   "latency.search_keystroke_ms": {
     "max": 50,

@@ -6873,3 +6873,427 @@ mod perf_hud_frame {
         gpui::render_counts::set_frame_recording(false);
     }
 }
+
+// ---- QA 53: what Turn on Delu sends, and Back closing the guide (Web QA 53, 5 Dec 2026)
+
+/// QA 53 step 5: after Turn on Delu, three proxy POSTs where one held action was expected. Two of
+/// them are the automatic read that was due before the choice: its Jev decision (a provider call),
+/// then the read. The held reply is one send, once. This counts all three on a typical note.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn confirming_sends_the_held_reply_once_and_the_read_that_was_due(cx: &mut TestAppContext) {
+    const TEXT: &str = "# Parking\n\n\
+Cities keep copying the same parking quota from each other and nobody checks the numbers, so \
+every new café opens with more spaces than seats and the rent carries the bill for all of us.\n\
+\n\
+A second paragraph also has enough words for the reader's engine to consider it as a paragraph \
+worth reading on its own, which keeps the note typical rather than special; it says nothing much, \
+and that is the point of a typical note.\n";
+    let (ws, cx) = open_with_text(cx, TEXT);
+    draw(cx, &ws, (1360., 900.));
+    let id = a_card(&ws, cx);
+    ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    // the QA's window was focused; the test platform reports its window inactive
+    ws.update(cx, |w, _| w.reader.window_active = true);
+
+    // Replace most of a sentence and leave the paragraph while held: the engine settles it at once
+    // (the caret moved on), which is the automatic read the sheet is holding when the reply goes.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    select_words(
+        &ws,
+        cx,
+        "it says nothing much, and that is the point of a typical note",
+    );
+    cx.simulate_input(
+        "the point of a typical note is that it says very little about anything at all",
+    );
+    draw(cx, &ws, (1360., 900.));
+    select_words(&ws, cx, "Cities keep copying the same parking quota");
+    for _ in 0..6 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    assert!(
+        consent_open(&ws, cx),
+        "the due read opened the sheet while held"
+    );
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::AutoRead)
+    );
+
+    // Argue back while that read is due: the sheet holds the reply instead (the person's send).
+    ws.update(cx, |w, cx| w.reader_reply(&id, "my own words", cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::Reply {
+            id: id.clone(),
+            body: "my own words".to_owned(),
+        })
+    );
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    for _ in 0..12 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+    }
+    cx.run_until_parked();
+
+    let seen = http.seen();
+    assert_eq!(
+        seen.len() - http_before,
+        1,
+        "one decision call for the read: {seen:?}"
+    );
+    assert!(
+        seen.last().is_some_and(|r| r.url.contains("/systemone")),
+        "the decision endpoint, and no other host: {seen:?}"
+    );
+    assert_eq!(
+        mock.calls() - calls_before,
+        2,
+        "the held reply and the read, once each: no duplicate"
+    );
+    assert_eq!(
+        (mock.calls() - calls_before) + (seen.len() - http_before),
+        3,
+        "the three sends of QA 53: the held reply, the decision for the due read, then the read"
+    );
+    ws.read_with(cx, |w, _| {
+        let card = w
+            .reader
+            .cards
+            .iter()
+            .find(|c| c.id == id)
+            .expect("the card the reply answered");
+        assert_eq!(
+            card.thread.iter().filter(|l| l.mine).count(),
+            1,
+            "the author's words join the thread once"
+        );
+    });
+}
+
+/// QA 53 finding 2: browser Back closes the top overlay first, as Esc and Android Back do. The
+/// read-only guide is part of that order at every width (owner decision): the layer closes and the
+/// Settings page under it stays, so Back does not step the route behind the guide.
+#[gpui::test]
+fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        ws.update(cx, |w, cx| {
+            w.open_settings(Page::General, cx);
+        });
+        draw(cx, &ws, (w, h));
+        assert!(
+            !ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{w}: the Settings page alone is no layer"
+        );
+        ws.update_in(cx, |w, window, cx| w.open_network_guide(window, cx));
+        draw(cx, &ws, (w, h));
+        assert!(
+            ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{w}: the guide is the layer Back closes"
+        );
+        ws.update_in(cx, |w, window, cx| w.nav_close_layer(window, cx));
+        draw(cx, &ws, (w, h));
+        assert!(
+            ws.read_with(cx, |w, _| w.guide.is_none()),
+            "{w}: Back closed the guide"
+        );
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Settings,
+            "{w}: and left the page under it"
+        );
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.settings_page),
+            Page::General,
+            "{w}: the page did not step behind the guide"
+        );
+        assert!(
+            !ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{w}: the layer is gone"
+        );
+    }
+}
+
+// ---- QA 54 F1: nothing leaves the hold without Turn on Delu (Web QA 54, 5 Dec 2026)
+
+/// QA 54 F1: after stray clicks on a shifted layout the Delu page showed another provider, a
+/// cadence and a limit, and the top bar read idle instead of held. Every Delu control and the
+/// Delu palette commands are exercised while held: none confirms consent, changes the stored
+/// cadence, or sends. A provider switch is the one legitimate change: a local or keyless provider
+/// has nothing to send, so the hold does not apply (the state QA 54 saw); switching back to the
+/// keyed remote holds again, and only the sheet's Turn on Delu confirms.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    // a second remote with a key: picking it must hold too, not drop the sheet
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
+    });
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1360., 900.));
+    }
+
+    let held = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.reader.consent_held);
+    let sends = |_cx: &mut VisualTestContext| (mock.calls(), http.seen().len());
+    let stored = || crate::settings::prefs().reader.cadence;
+    let assert_still_held = |cx: &mut VisualTestContext, at: &str| {
+        assert!(held(cx), "{at}: the hold is still on");
+        let status = ws.read_with(cx, |w, _| w.reader.status_text());
+        assert!(
+            status.contains("held until you choose"),
+            "{at}: the bar says the hold, not idle ({status})"
+        );
+        let (calls, http_seen) = sends(cx);
+        assert_eq!((calls, http_seen), (0, 0), "{at}: nothing was sent");
+    };
+    let click = |cx: &mut VisualTestContext, name: &'static str, at: &str| {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{at}: {name} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+    };
+
+    let cadence_before = stored();
+    // (whatever the saved cadence is, no control below may write it while held)
+
+    // Settings cadence: each segment is the sheet's trigger, never a silent write.
+    for (name, at) in [
+        ("reader-cadence-paragraph", "settings Paragraph"),
+        ("reader-cadence-five", "settings Every 5 minutes"),
+        ("reader-cadence-ask", "settings Only when I ask"),
+    ] {
+        click(cx, name, at);
+        assert!(consent_open(&ws, cx), "{at}: the sheet opens");
+        assert_eq!(
+            consent_pending(&ws, cx),
+            None,
+            "{at}: Review, nothing queued"
+        );
+        assert_eq!(
+            stored(),
+            cadence_before,
+            "{at}: the stored cadence did not move"
+        );
+        assert_still_held(cx, at);
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1360., 900.));
+        assert_still_held(cx, at);
+    }
+
+    // The sheet's own cadence rows save only with Turn on Delu (a dismiss writes nothing).
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (1360., 900.));
+    for (name, at) in [
+        ("consent-cadence-0", "sheet Paragraph"),
+        ("consent-cadence-1", "sheet Every 5 minutes"),
+    ] {
+        click(cx, name, at);
+        assert_eq!(stored(), cadence_before, "{at}: no write before the choice");
+        assert_eq!(consent_pending(&ws, cx), None, "{at}: no request queued");
+        assert_still_held(cx, at);
+    }
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
+    assert_still_held(cx, "sheet Not now");
+
+    // Limits, kinds, battery, the privacy block's Review and guide: settings, never consent.
+    for (name, at) in [
+        ("reader-less", "at most -"),
+        ("reader-more", "at most +"),
+        ("reader-battery", "battery switch"),
+    ] {
+        click(cx, name, at);
+        assert_still_held(cx, at);
+    }
+    // The held hint's Review (the privacy block's own copy is below the left column's fold at this
+    // height; both call the same review): it opens the sheet, never confirms.
+    click(cx, "cadence-review", "held hint Review");
+    assert!(consent_open(&ws, cx), "Review opens the sheet");
+    assert_still_held(cx, "held hint Review");
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_still_held(cx, "held hint Review, dismissed");
+
+    // Every provider row: a keyed remote keeps the hold; a local or keyless one has nothing to
+    // send, so the hold does not apply (the QA 54 state); returning to the keyed remote re-holds.
+    for p in Provider::ALL {
+        let at = format!("provider {}", p.name());
+        let Some(b) = cx.debug_bounds(p.name()) else {
+            continue;
+        };
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+        assert_eq!(mock.calls(), 0, "{at}: nothing sent");
+        assert!(http.seen().is_empty(), "{at}: nothing sent");
+        if p == Provider::Anthropic {
+            assert!(held(cx), "{at}: the keyed remote holds");
+            if consent_open(&ws, cx) {
+                ws.update(cx, |w, cx| w.consent_dismiss(cx));
+                draw(cx, &ws, (1360., 900.));
+            }
+        } else if p.is_remote() && cx.update(|_, app| crate::delu_settings::provider_ready(app, p))
+        {
+            assert!(held(cx), "{at}: another keyed remote holds too");
+            if consent_open(&ws, cx) {
+                ws.update(cx, |w, cx| w.consent_dismiss(cx));
+                draw(cx, &ws, (1360., 900.));
+            }
+        } else {
+            assert!(
+                !held(cx),
+                "{at}: local or keyless, so the hold does not apply"
+            );
+        }
+        assert_eq!(crate::settings::prefs().reader.provider, p, "{at}: picked");
+    }
+    // back to the keyed remote: held again, with its sheet if a key save opened it
+    let b = cx
+        .debug_bounds(Provider::Anthropic.name())
+        .expect("Anthropic row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1360., 900.));
+    assert!(held(cx), "the keyed remote holds again");
+    if consent_open(&ws, cx) {
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1360., 900.));
+    }
+    let _ = fake_bridge_http(&ws, cx);
+
+    // The Delu palette commands: Check me (both wordings) opens the sheet, never sends; nothing
+    // else touches the hold.
+    for cmd in crate::delu_palette::COMMANDS {
+        let at = format!("palette {}", cmd.title);
+        if cmd.ctx() == crate::delu_palette::CmdCtx::Note
+            && ws.read_with(cx, |w, _| w.current.is_none())
+        {
+            continue;
+        }
+        ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
+        draw(cx, &ws, (1360., 900.));
+        let ran = cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text(cmd.title, cx));
+                let ix = w
+                    .palette_rows(cx)
+                    .iter()
+                    .position(|r| matches!(r, crate::delu_palette::Row::Command(c) if crate::delu_palette::COMMANDS[*c].title == cmd.title));
+                let Some(ix) = ix else { return false };
+                w.run_palette_row(ix, window, cx);
+                true
+            })
+        });
+        draw(cx, &ws, (1360., 900.));
+        assert!(ran, "{at}: the command is in the palette");
+        if consent_open(&ws, cx) {
+            assert_still_held(cx, &at);
+            ws.update(cx, |w, cx| w.consent_dismiss(cx));
+            draw(cx, &ws, (1360., 900.));
+        } else {
+            assert_still_held(cx, &at);
+        }
+    }
+
+    assert!(held(cx), "after everything, the hold is still on");
+    assert_eq!(
+        stored(),
+        cadence_before,
+        "and the stored cadence never moved"
+    );
+    assert_eq!(
+        (mock.calls(), http.seen().len()),
+        (0, 0),
+        "nothing was sent"
+    );
+}
+
+// ---- QA 55: a control must hit where it is painted after a resize (QA 54, shifted layout)
+
+/// QA 54 F1's shifted layout: after a width change the Settings page painted its controls in one
+/// place and answered clicks about 33 px above them. A click at the painted center of a control
+/// must reach that control.
+#[gpui::test]
+fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (390., 844.));
+    }
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    let b = cx
+        .debug_bounds("reader-cadence-five")
+        .expect("the segment is drawn");
+    eprintln!("QA55 segment bounds: {b:?}");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let cadence = crate::settings::prefs().reader.cadence;
+    eprintln!("QA55 cadence after click: {cadence:?}");
+    assert_eq!(
+        cadence,
+        crate::delu_settings::Cadence::FiveMinutes,
+        "the click at the painted segment reached it"
+    );
+}
+
+/// QA 54 F1: the Delu page's hint grows when the provider starts holding (one line to the held
+/// sentence with Review), moving every control below it down. A click at the painted segment must
+/// still reach the segment.
+#[ignore = "repro for the Settings hitbox drift; un-ignored by its fix"]
+#[gpui::test]
+fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    ready_remote(&ws, cx);
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    if consent_open(&ws, cx) {
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1440., 900.));
+    }
+    let b = cx
+        .debug_bounds("reader-cadence-five")
+        .expect("the segment is drawn");
+    eprintln!("QA55b segment bounds: {b:?}");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        consent_open(&ws, cx),
+        "the click at the painted segment reached it (held: Review)"
+    );
+}
