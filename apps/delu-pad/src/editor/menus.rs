@@ -507,6 +507,18 @@ impl MenuShape {
     }
 }
 
+/// The turn-into rows a menu shows: the design offers Heading 1 and Heading 2
+/// (`design/mockup.html:761`); H3–H5 keep their actions and keys, so imported
+/// headings can still be turned from the palette or the keyboard.
+pub fn visible_turn_items(shape: MenuShape, md: bool) -> Vec<&'static TurnItem> {
+    shape
+        .turn_items()
+        .into_iter()
+        .filter(|t| !matches!(t.label, "Heading 3" | "Heading 4" | "Heading 5"))
+        .filter(|t| !(md && t.label == "Callout"))
+        .collect()
+}
+
 pub fn heading(level: u8) -> BlockKind {
     BlockKind::Heading {
         level,
@@ -754,6 +766,47 @@ mod tests {
                 md: None,
             }
         );
+    }
+
+    /// A title that would end or split a `[[…]]` link is made safe; the rest of
+    /// the title stays the label (a wiki link cannot carry them as written).
+    #[test]
+    fn wiki_titles_are_safe_targets() {
+        let w = super::links::wiki_parts;
+        assert_eq!(w("Ideas"), (String::from("Ideas"), String::from("Ideas")));
+        assert_eq!(
+            w("A|B]C\nD"),
+            (String::from("A BC D"), String::from("A|BC D"))
+        );
+        assert_eq!(
+            w("]"),
+            (String::new(), String::new()),
+            "a title with nothing safe left is empty, never a broken link"
+        );
+    }
+
+    /// The menus offer H1 and H2; H3–H5 stay in the action table only.
+    #[test]
+    fn the_menus_offer_two_heading_levels() {
+        let rows = visible_turn_items(MenuShape::Text, false);
+        assert!(rows.iter().any(|r| r.label == "Heading 2"));
+        assert!(
+            !rows
+                .iter()
+                .any(|r| matches!(r.label, "Heading 3" | "Heading 4" | "Heading 5"))
+        );
+        let md = visible_turn_items(MenuShape::Text, true);
+        assert!(!md.iter().any(|r| r.label == "Callout"));
+        // The slash menu's rows are the two levels already.
+        for r in DELU_SLASH {
+            if let SlashKind::Heading(level) = r.kind {
+                assert!(level <= 2, "{}", r.label);
+            }
+        }
+        // The actions and their shortcuts stay reachable from the palette.
+        for action in ["editor::TurnH3", "editor::TurnH4", "editor::TurnH5"] {
+            assert!(TURN_ITEMS.iter().any(|t| t.action == action));
+        }
     }
 
     #[test]

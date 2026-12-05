@@ -4308,3 +4308,145 @@ fn new_callouts_keep_the_last_colour_but_not_the_last_emoji(cx: &mut TestAppCont
     );
     crate::editor::emoji::save_callout(None, None, None);
 }
+
+/// Typing `[[` opens the link picker, Enter makes a wiki chip, and Esc leaves
+/// the raw text; the phone toolbar's `[[` key takes the same path.
+#[gpui::test]
+fn typing_double_bracket_opens_the_link_picker(cx: &mut TestAppContext) {
+    use crate::editor::links::MentionKind;
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_library(cx, &["Ideas", "Parking"]);
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed")
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&parking, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let caret = |ed: &Entity<crate::editor::Editor>, cx: &mut VisualTestContext| {
+        ed.update(cx, |e, cx| {
+            let b = e.core.units()[1].id;
+            let end = e.core.len_of(b);
+            e.core.sel = Selection::caret(Pos::new(b, end));
+            cx.notify();
+        });
+        cx.update(|window, cx| window.focus(&ed.read(cx).focus.clone(), cx));
+    };
+    caret(&ed, cx);
+    cx.simulate_input("[[");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.mention
+                .as_ref()
+                .is_some_and(|m| m.kind == MentionKind::Wiki),
+            "the picker is open"
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    let (text, link) = ed.read_with(cx, |e, _| {
+        let t = e.core.text_of(e.core.units()[1].id).expect("text");
+        (
+            t.text.clone(),
+            t.spans()
+                .find_map(|(_, m)| m.link.clone())
+                .expect("the link mark"),
+        )
+    });
+    assert!(text.ends_with("Ideas"), "{text}");
+    assert_eq!(link, "delu-wiki:Ideas", "the writer's mark");
+
+    // Esc leaves the raw query, and the next parse can chipify it.
+    caret(&ed, cx);
+    cx.simulate_input("[[Park");
+    cx.simulate_keystrokes("escape");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.mention.is_none(), "Esc closed the picker");
+        let t = e.core.text_of(e.core.units()[1].id).expect("text");
+        assert!(t.text.ends_with("[[Park"), "{}", t.text);
+    });
+
+    // The phone toolbar's `[[` key opens the same picker.
+    cx.update(|window, cx| {
+        let ed = ed.clone();
+        ed.update(cx, |e, cx| e.touch_insert("[[", window, cx));
+    });
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.mention
+                .as_ref()
+                .is_some_and(|m| m.kind == MentionKind::Wiki),
+            "the touch key opens the picker"
+        );
+    });
+}
+
+/// The selection bar puts Highlight and Note first (DESIGN.md §7), fits at
+/// 1000, and a click on the top bar puts it away while the selection stays.
+#[gpui::test]
+fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (1440., 900.));
+    let hl = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight on the bar");
+    let note = cx.debug_bounds("tb-note").expect("Note on the bar");
+    let bold = cx.debug_bounds("tb-b").expect("Bold on the bar");
+    assert!(
+        hl.origin.x < note.origin.x && note.origin.x < bold.origin.x,
+        "Highlight, Note, then the marks: {hl:?} {note:?} {bold:?}"
+    );
+    draw(cx, &ws, (1000., 900.));
+    let hl = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight fits at 1000");
+    assert!(
+        hl.right() <= px(1000.),
+        "the bar stays inside the pane: {hl:?}"
+    );
+    // A press on the top bar hides the bar; the words stay selected.
+    let before = ws.read_with(cx, |w, cx| note_place(w, cx));
+    cx.simulate_click(point(px(500.), px(6.)), Modifiers::none());
+    draw(cx, &ws, (1000., 900.));
+    assert!(
+        cx.debug_bounds("tb-highlight").is_none(),
+        "the bar went with the click"
+    );
+    assert_eq!(ws.read_with(cx, |w, cx| note_place(w, cx)), before);
+    // A press in the page lets it come back for the next selection.
+    cx.simulate_click(point(px(500.), px(400.)), Modifiers::none());
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (1000., 900.));
+    assert!(cx.debug_bounds("tb-highlight").is_some(), "it comes back");
+}
+
+/// A new note starts with the caret in its title (audit #53): the title is
+/// where a writer names the note, and its 38 px line is not a block heading.
+#[gpui::test]
+fn a_new_note_starts_in_the_title(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.new_doc(window, cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the new note is open");
+        let e = ed.read(cx);
+        assert_eq!(
+            e.core.sel.head.block,
+            delu_doc::editor::core::TITLE,
+            "the caret is in the title"
+        );
+        assert!(e.core.doc.title.is_empty(), "and the title is empty");
+    });
+}
