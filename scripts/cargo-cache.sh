@@ -36,6 +36,48 @@ if [ -z "${DELU_NICED:-}" ] && [ "$(uname 2> /dev/null)" = Darwin ]; then
   unset delu_nice delu_cur delu_pid delu_scur
 fi
 
+# The build queue: the repo's cargo shim goes first on PATH, so a plain `cargo build`, `test`, `clippy`,
+# `check` or `xtask core-wasm` becomes one pueue task (scripts/queue.sh, docs/development/build-queue.md).
+# The real binary is resolved here, once, and exported: the shim runs it for every other subcommand and
+# inside a queued task (DELU_QUEUED=1), so nothing recurses. Skipped outside a checkout of this repo.
+delu_repo=${root:-}
+if [ -z "$delu_repo" ]; then
+  delu_repo=$(git rev-parse --show-toplevel 2> /dev/null || true)
+fi
+if [ -n "$delu_repo" ] && [ -x "$delu_repo/scripts/queue-bin/cargo" ]; then
+  case ${DELU_REAL_CARGO:-} in
+    "$delu_repo/scripts/queue-bin/cargo") DELU_REAL_CARGO= ;;
+  esac
+  if [ -z "${DELU_REAL_CARGO:-}" ]; then
+    # Resolve from the PATH without the shim directory (it may already be on PATH from a parent shell).
+    delu_path=$(printf '%s\n' "$PATH" | awk -v shim="$delu_repo/scripts/queue-bin" '
+      BEGIN { FS = ":"; OFS = ":" }
+      {
+        out = ""
+        for (i = 1; i <= NF; i++)
+          if ($i != "" && $i != shim) out = out (out == "" ? "" : OFS) $i
+        print out
+      }')
+    DELU_REAL_CARGO=$(PATH=$delu_path command -v cargo 2> /dev/null || true)
+    # This shell may not have ~/.cargo/bin on PATH (the worker shells do not); rustup's default still is.
+    if [ -z "$DELU_REAL_CARGO" ] && [ -x "$HOME/.cargo/bin/cargo" ]; then
+      DELU_REAL_CARGO=$HOME/.cargo/bin/cargo
+    fi
+    unset delu_path
+  fi
+  if [ -n "${DELU_REAL_CARGO:-}" ]; then
+    export DELU_REAL_CARGO
+    case ":$PATH:" in
+      *":$delu_repo/scripts/queue-bin:"*) ;;
+      *)
+        PATH=$delu_repo/scripts/queue-bin:$PATH
+        export PATH
+        ;;
+    esac
+  fi
+fi
+unset delu_repo
+
 # Every script that sources this also makes sure the repo's git hooks are enabled (no-op once set).
 [ -n "${root:-}" ] && [ -x "$root/scripts/install-hooks.sh" ] && "$root/scripts/install-hooks.sh"
 true

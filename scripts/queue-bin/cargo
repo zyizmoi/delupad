@@ -1,0 +1,45 @@
+#!/bin/sh
+# The `cargo` on PATH inside this checkout (prepended by scripts/cargo-cache.sh).
+#
+# `cargo build|check|clippy|test` and `cargo xtask core-wasm …` become one pueue task through
+# scripts/queue.sh, so two worktrees never build at the same time (docs/development/build-queue.md).
+# Everything else runs the real cargo directly: fmt, doc, deny, run, guards, and anything already
+# inside a queued task (DELU_QUEUED=1) or bypassed with DELU_NO_QUEUE=1.
+
+set -u
+
+real=${DELU_REAL_CARGO:-}
+if [ -z "$real" ]; then
+  # The shim itself is first on PATH; resolve the real cargo from the rest of it.
+  shimdir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+  rest=
+  old_ifs=$IFS
+  IFS=:
+  # shellcheck disable=SC2086 # colon-split on purpose
+  for dir in $PATH; do
+    [ "$dir" = "$shimdir" ] && continue
+    rest=${rest:+$rest:}$dir
+  done
+  IFS=$old_ifs
+  real=$(PATH=$rest command -v cargo 2> /dev/null || true)
+fi
+if [ -z "$real" ]; then
+  echo "queue-bin/cargo: the real cargo is not on PATH" >&2
+  exit 127
+fi
+
+if [ "${DELU_QUEUED:-0}" = 1 ] || [ "${DELU_NO_QUEUE:-0}" = 1 ]; then
+  exec "$real" "$@"
+fi
+
+case ${1:-} in
+  build | check | clippy | test) ;;
+  xtask)
+    [ "${2:-}" = core-wasm ] || exec "$real" "$@"
+    ;;
+  *) exec "$real" "$@" ;;
+esac
+
+DELU_QUEUE_LABEL="cargo $*"
+export DELU_QUEUE_LABEL
+exec "$(dirname -- "$0")/../queue.sh" "$real" "$@"

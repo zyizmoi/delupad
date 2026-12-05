@@ -11,8 +11,8 @@
 # WEB_BUILD_SCRIPT=<path> replaces platforms/web/build.sh (used to test this script with a stub).
 set -e
 root=${0:A:h:h}
-. "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
+. "$root/scripts/cargo-cache.sh"
 out="$root/target/web-dev"
 pool="$root/target/web-dev.d"
 # Several watchers of one checkout may run at once (web-ai on another port, web-demo --cycle): each build goes into a

@@ -2,8 +2,8 @@
 # Release web build of the Delu Pad app (web profile + wasm-opt -Oz) into target/web-release.
 set -e
 root=${0:A:h:h}
-. "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
+. "$root/scripts/cargo-cache.sh"
 out="${1:-$root/target/web-release}"
 "$root/platforms/web/build.sh" "$out"
 ls -la "$out/delu_pad_bg.wasm"
