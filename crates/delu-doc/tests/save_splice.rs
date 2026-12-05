@@ -187,3 +187,64 @@ fn an_edit_to_one_paragraph_leaves_the_rest_byte_identical() {
         "only {edited} fixtures had a paragraph to edit"
     );
 }
+
+/// QA 56 P2: a line typed and marked italic then underlined (the toolbar and ⌘U) is stored as
+/// text, not as an inline equation, and closing and reopening it reads it back as the same plain
+/// line; saving again does not touch the file.
+#[test]
+fn a_marked_line_saves_and_reopens_as_plain_text() {
+    let (mut s, id, file, dir) = open("marks", "Second.md", b"");
+    let doc = s.load_for_edit(&id, false).expect("load");
+    let mut c = Core::new(doc);
+    let b = c.units()[1].id;
+    c.sel = Selection::caret(Pos::new(b, 0));
+    for ch in "Second line, with a link-free sentence.".chars() {
+        c.insert_text(&ch.to_string());
+    }
+    let len = c.text_of(b).expect("text").len();
+    c.sel = Selection {
+        anchor: Pos::new(b, 0),
+        head: Pos::new(b, len),
+    };
+    c.toggle_mark(|m| m.italic, |m, v| m.italic = v);
+    c.toggle_mark(|m| m.underline, |m, v| m.underline = v);
+    s.save(&id, &c.doc).expect("save");
+    let first = std::fs::read(&file).expect("read");
+    let first = String::from_utf8(first).expect("utf8");
+    assert!(
+        first.contains("<u>Second line, with a link-free sentence.</u>"),
+        "{first:?}"
+    );
+    assert!(!first.contains('$'), "not an equation: {first:?}");
+
+    // Leave and reopen the note: the line is the writer's text, with no equation object.
+    let back = s.load(&id).expect("reopen");
+    assert_eq!(back.blocks.len(), 1);
+    assert_eq!(
+        back.blocks[0].text.text,
+        "Second line, with a link-free sentence."
+    );
+    assert!(
+        back.blocks[0]
+            .text
+            .runs
+            .iter()
+            .all(|r| r.marks.inline.is_none()),
+        "no inline object"
+    );
+    assert!(
+        back.blocks[0].text.runs.iter().all(|r| r.marks.italic),
+        "italics survive"
+    );
+    assert!(
+        back.blocks[0].text.runs.iter().all(|r| r.marks.underline),
+        "the underline survives"
+    );
+
+    // The untouched file is byte-identical after the reopen's save.
+    s.save(&id, &back).expect("save again");
+    let second = std::fs::read(&file).expect("read again");
+    assert_eq!(String::from_utf8(second).expect("utf8"), first);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -37,6 +37,26 @@ fn draw(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) 
     cx.run_until_parked();
 }
 
+/// Draw until the workspace shows `view`, bounded. A surface's close is a Back deferred to after
+/// the event (navigation spec 9.2 and 9.3), so one frame is not a guarantee on a loaded machine
+/// (QA 56 follow-up: the Graph close was still one step behind under CI load).
+fn draw_until_view(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    at: (f32, f32),
+    view: View,
+    what: &str,
+) {
+    for _ in 0..32 {
+        if ws.read_with(cx, |w, _| w.view == view) {
+            return;
+        }
+        draw(cx, ws, at);
+    }
+    let got = ws.read_with(cx, |w, _| w.view);
+    assert_eq!(got, view, "{what}");
+}
+
 /// QA 49: a fixed number of draws is not a wait. The Graph builds and lays out on the background
 /// executor, so a loaded machine can still be mid-build when a test reads the canvas. Draw until
 /// the model is ready and its layout has landed (bounded; a 1 ms real sleep lets the layout thread
@@ -662,11 +682,12 @@ fn settings_closed_after_trash_or_graph_returns_there(cx: &mut TestAppContext) {
             .debug_bounds("settings-close")
             .expect("the close is drawn");
         cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (1440., 900.));
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.view),
+        draw_until_view(
+            cx,
+            &ws,
+            (1440., 900.),
             if open == 0 { View::Trash } else { View::Graph },
-            "back on the {what}"
+            &format!("back on the {what}"),
         );
         // its own close goes back to the note
         let probe = if open == 0 {
@@ -676,11 +697,12 @@ fn settings_closed_after_trash_or_graph_returns_there(cx: &mut TestAppContext) {
         };
         let b = cx.debug_bounds(probe).expect("the surface's close");
         cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (1440., 900.));
-        assert_eq!(
-            ws.read_with(cx, |w, _| w.view),
+        draw_until_view(
+            cx,
+            &ws,
+            (1440., 900.),
             View::Doc,
-            "and on to the note from {what}"
+            &format!("and on to the note from {what}"),
         );
         assert!(
             editor_focused(&ws, cx),
@@ -3351,19 +3373,20 @@ fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
     );
 }
 
-/// QA 55 D2: at 820 the Connections pill keeps its count when the words do not fit, as the
-/// phone's chip does (idea-visualisation §6.13), instead of dropping to a bare glyph.
+/// QA 55 D2 / QA 56 P3-3: at 820 the folder leaves the crumb by design, so it must take no room;
+/// the Connections pill then shows its words when they fit and its count when they do not — never
+/// a bare glyph (idea-visualisation §6.13).
 #[gpui::test]
-fn a_narrow_bar_keeps_the_connection_count(cx: &mut TestAppContext) {
+fn a_narrow_bar_does_not_drop_to_a_bare_connection_glyph(cx: &mut TestAppContext) {
     let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Parking");
     draw(cx, &ws, (820., 1180.));
+    let chip = cx
+        .debug_bounds("tb-conn")
+        .expect("the Connections pill is drawn");
+    // the count is ~46 wide and the bare glyph ~33; either the words or the count is showing
     assert!(
-        cx.debug_bounds("tb-conn").is_some(),
-        "the Connections pill is drawn"
-    );
-    assert!(
-        cx.debug_bounds("tb-conn-count").is_some() || cx.debug_bounds("tb-conn-full").is_some(),
-        "it shows a count, not a bare glyph"
+        cx.debug_bounds("tb-conn-count").is_some() || f32::from(chip.size.width) > 40.,
+        "the pill shows its count or its words, not the bare glyph"
     );
 }
 
