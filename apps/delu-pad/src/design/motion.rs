@@ -65,13 +65,11 @@ pub fn ease_move(t: f32) -> f32 {
     bezier(0.65, 0., 0.35, 1., t)
 }
 
-/// The Graph's camera move at Playful (G5, motion v2 §3.2): a spring with a little overshoot (about 6.8 %), 420 ms,
-/// used for a zoom button, Fit, an area opening or a recentre. Gentle uses [`SHORT`] on [`ease_move`]; Off is instant.
+/// The Graph's camera move at Playful (G5, motion v2 §3.2): 420 ms on [`CAMERA_CURVE`], for a zoom button, Fit, an
+/// area opening or a recentre. Gentle uses [`SHORT`] on [`Curve::Move`]; Off sets the camera at once.
 pub const CAMERA: Duration = Duration::from_millis(420);
-/// `--spring-camera`: damping ratio 0.65, about 6.8 % overshoot. Lands the Graph's camera at Playful.
-pub fn spring_camera(t: f32) -> f32 {
-    spring(0.65, t)
-}
+/// The camera's Playful curve: damping ratio 0.65, about 6.8 % overshoot.
+pub const CAMERA_CURVE: Curve = Curve::Spring(0.65);
 
 /// The Graph's depth planes at Playful (G5): edges sit behind the note plane and labels in front of it, so a pan or
 /// zoom has a few pixels of depth. At rest every plane is at its true place.
@@ -319,6 +317,8 @@ pub enum Travel {
 pub enum Curve {
     /// `ease_out`: panels, pages, cards, and every Gentle move.
     Out,
+    /// `ease_move`: moving in place: a switch thumb, a segmented pill, the Graph's camera at Gentle.
+    Move,
     /// A spring with this damping ratio over the spec's duration: 0.6 is `spring_pop`, 0.62 a sheet
     /// (8.4 % overshoot), 0.70 a card, 0.72 a menu, 0.65 the graph camera, 0.42 Delu's hop. Gentle
     /// ignores it and eases out.
@@ -327,9 +327,10 @@ pub enum Curve {
 
 impl Curve {
     /// How far through its travel the curve is at `t` (0 to 1); a spring passes 1 on the way.
-    fn at(self, t: f32) -> f32 {
+    pub fn at(self, t: f32) -> f32 {
         match self {
             Curve::Out => ease_out(t),
+            Curve::Move => ease_move(t),
             Curve::Spring(zeta) => spring(zeta, t),
         }
     }
