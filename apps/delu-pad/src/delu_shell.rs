@@ -1582,6 +1582,8 @@ impl Workspace {
                     .child(intro),
             );
         // the columns' labels: Note, In, Edited (mockup-navigation `.nv-list .lh`)
+        // a phone has no room for the folder column beside the title: Note and Edited only
+        let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let cols = div().flex_none().px(px(40.)).pt(px(24.)).child(
             div()
                 .max_w(px(880.))
@@ -1595,7 +1597,7 @@ impl Workspace {
                 .font_weight(FontWeight(650.))
                 .text_color(ink3)
                 .child(div().flex_1().child("Note"))
-                .child(div().w(px(190.)).child("In"))
+                .children((!compact).then(|| div().w(px(190.)).child("In")))
                 .child(div().w(px(110.)).child("Edited")),
         );
         let scroll = self.quick_scroll.clone();
@@ -1612,26 +1614,28 @@ impl Workspace {
                 .flex_1()
                 .min_h_0()
                 .px(px(40.))
+                // the rows share the labels' 880, so their columns line up with Note, In and Edited
                 .child(
-                    uniform_list(
-                        "quick-rows",
-                        n,
-                        cx.processor(move |w, range: std::ops::Range<usize>, _, cx| {
-                            let ids = &ids;
-                            range
-                                .map(|i| {
-                                    let Some(e) = ids.get(i).and_then(|ix| w.entries.get(*ix))
-                                    else {
-                                        return div().into_any_element();
-                                    };
-                                    w.quick_note_row(e, cx)
-                                })
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .max_w(px(880.))
-                    .track_scroll(&scroll)
-                    .size_full(),
+                    div().max_w(px(880.)).h_full().w_full().child(
+                        uniform_list(
+                            "quick-rows",
+                            n,
+                            cx.processor(move |w, range: std::ops::Range<usize>, _, cx| {
+                                let ids = &ids;
+                                range
+                                    .map(|i| {
+                                        let Some(e) = ids.get(i).and_then(|ix| w.entries.get(*ix))
+                                        else {
+                                            return div().into_any_element();
+                                        };
+                                        w.quick_note_row(e, compact, cx)
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&scroll)
+                        .size_full(),
+                    ),
                 )
                 .into_any_element()
         };
@@ -1650,7 +1654,7 @@ impl Workspace {
 
     /// One row of a Today, Inbox or Pinned page: 40 px, a hairline above, the page glyph and the
     /// title, the folder it is in, and when it was last written.
-    fn quick_note_row(&self, e: &Entry, cx: &mut Context<Self>) -> AnyElement {
+    fn quick_note_row(&self, e: &Entry, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let ink3 = c(Token::Ink3);
         let id = e.id.clone();
         let folder = e
@@ -1663,6 +1667,7 @@ impl Workspace {
         div()
             .id(SharedString::from(format!("quick-row-{}", e.id)))
             .debug_selector(|| "quick-row".into())
+            .w_full()
             .h(px(40.))
             .flex()
             .items_center()
@@ -1696,7 +1701,7 @@ impl Workspace {
                             .child(crate::settings::display_title(&e.title)),
                     ),
             )
-            .child(
+            .children((!compact).then(|| {
                 div()
                     .w(px(190.))
                     .flex_none()
@@ -1714,8 +1719,8 @@ impl Workspace {
                             .overflow_hidden()
                             .text_ellipsis()
                             .child(folder),
-                    ),
-            )
+                    )
+            }))
             .child(
                 div()
                     .w(px(110.))
