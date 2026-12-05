@@ -237,7 +237,7 @@ impl Scene {
     fn settle_t(&self) -> Option<f32> {
         let s = self.settle.as_ref()?;
         let t = crate::design::motion::since(s.at).as_secs_f32()
-            / crate::design::motion::SETTLE.as_secs_f32();
+            / crate::design::motion::settle_len().as_secs_f32();
         (t < 1.).then_some(t)
     }
 
@@ -251,14 +251,15 @@ impl Scene {
         self.settle_t().is_some()
     }
 
-    /// Where note `i` is drawn now: its place, or on the way there from where it was.
+    /// Where note `i` is drawn now: its place, or on the way there from where it was, on the settle
+    /// spring (ζ 0.60, 9.5 % overshoot: it passes its place and comes back to rest).
     pub(crate) fn pos(&self, i: usize) -> [f32; 2] {
         let p = self.nodes[i].p;
         match (self.settle_t(), self.settle.as_ref()) {
             (Some(t), Some(s)) => {
                 let (from, e) = (
                     s.from.get(i).copied().unwrap_or(p),
-                    1. - crate::design::motion::ease_out(t),
+                    1. - crate::design::motion::spring_settle(t),
                 );
                 [p[0] + (from[0] - p[0]) * e, p[1] + (from[1] - p[1]) * e]
             }
@@ -267,8 +268,8 @@ impl Scene {
     }
 
     /// This scene replaces `prev` after a layout: its notes start where `prev` had them (or at the
-    /// origin, for a first layout) and settle, for at most `--dur-settle`. Nothing if nothing moved,
-    /// if the library is new to the Graph, or at the Reduced level.
+    /// origin, for a first layout) and spring into place over `NODE_SETTLE`, under the `SETTLE` cap.
+    /// Nothing if nothing moved, if the library is new to the Graph, or when motion is not Playful.
     pub(crate) fn settle_from(mut self, prev: Option<&Scene>) -> Self {
         let Some(prev) = prev else { return self };
         if !crate::design::motion::playful() || prev.nodes.is_empty() {
@@ -1278,14 +1279,28 @@ mod tests {
     #[test]
     fn a_layout_settles_from_the_old_places_and_ends_at_the_new_ones() {
         let prev = ring(6, 0);
-        let mut next = ring(6, 0);
-        for n in &mut next.nodes {
-            n.p = [n.p[0] + 50., n.p[1]];
-        }
-        let next = next.settle_from(Some(&prev));
-        assert!(next.settling());
+        let moved = || {
+            let mut next = ring(6, 0);
+            for n in &mut next.nodes {
+                n.p = [n.p[0] + 50., n.p[1]];
+            }
+            next
+        };
+        let target = moved().nodes[0].p[0];
+        let from = prev.nodes[0].p[0];
+        crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+        let first = moved().settle_from(Some(&prev));
+        assert!(first.settling());
         // the first frame is where the notes were, not where they land
-        assert!((next.pos(0)[0] - prev.nodes[0].p[0]).abs() < 1.);
+        assert!((first.pos(0)[0] - from).abs() < 1.);
+        // the settle spring passes its place before it lands (ζ 0.60), and ends exactly on it
+        crate::design::motion::freeze(Some(crate::design::motion::NODE_SETTLE / 2));
+        let midway = moved().settle_from(Some(&prev)).pos(0)[0];
+        assert!(midway > target + 0.5, "{midway} vs {target}");
+        crate::design::motion::freeze(Some(crate::design::motion::NODE_SETTLE));
+        let rest = moved().settle_from(Some(&prev)).pos(0)[0];
+        crate::design::motion::freeze(None);
+        assert!((rest - target).abs() < 1e-3, "{rest} vs {target}");
         // a scene that moved nothing, or has no predecessor, does not settle
         assert!(!ring(6, 0).settle_from(Some(&prev)).settling());
         assert!(!ring(6, 0).settle_from(None).settling());

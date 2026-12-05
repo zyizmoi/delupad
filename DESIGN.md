@@ -546,7 +546,8 @@ Motion is where a lot of the fun lives. It is short, it starts from something th
 | `--dur-medium` | 240 ms | A card opening, the palette, a sheet, the drawer, a toast, an underline being drawn |
 | `--dur-long` | 400 ms | Focus mode, the theme blink, first run |
 | `--dur-beat`, `--dur-peek` | 560 ms, 1100 ms | One Delu moment |
-| `--dur-settle` | 1.5 s at most | Graph layout, only on first open after a large change; then it stops for good |
+| `--dur-settle` | 1.5 s at most | Graph layout, only on first open after a large change; the nodes spring 520 ms into their places, then it stops for good |
+| `--stagger` | 45 ms, six steps | Rows of one list arriving (palette, slash menu) |
 | `--spring-soft` | 1 % overshoot | Landing after a drag |
 | `--spring-pop` | about 9 % overshoot | Small marks arriving: pin, tick, toast, switch thumb |
 | `--spring-hop` | about 23 % overshoot | Delu and the pear button only |

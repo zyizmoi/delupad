@@ -369,7 +369,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 "use strict";
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 /* ---- tokens (design/motion.md §2; app/src/design/motion.rs) ---- */
-const T={micro:90,exit:120,short:160,medium:240,long:400,beat:560,peek:1100,settle:1500,stagger:30};
+const T={micro:90,exit:120,short:160,medium:240,long:400,beat:560,peek:1100,settle:1500,stagger:45};
 const D={nudge:1,s:4,m:8,l:16,hop:3};
 // A damped spring's step response over a fixed time: ends on time, at 1.
 function spring(z){const w=6.9/z,wd=w*Math.sqrt(1-z*z);return t=>t>=1?1:1-Math.exp(-z*w*t)*(Math.cos(wd*t)+z/Math.sqrt(1-z*z)*Math.sin(wd*t))}
@@ -507,7 +507,7 @@ $('#w-hl').onclick=()=>{const m=$('#mine'),on=m.classList.toggle('has');if(on&&!
 // palette
 const CMDS=[['Check me','⌘↵'],['Toggle focus mode','⌘.'],['Toggle sidebar','⌘\\'],['Open settings','⌘,'],['New note','⌘N']];
 function rows(q,stagger){$('#pal-rows').innerHTML=CMDS.filter(c=>c[0].toLowerCase().includes(q)).map((c,i)=>`<li class="${i?'':'on'}">${c[0]}<span class="kbd">${c[1]}</span></li>`).join('')||'<li style="color:var(--ink-3)">Nothing matches. Try fewer letters.</li>';
-  if(stagger&&!reduced)$$('#pal-rows li').forEach((li,i)=>arrive(li,{y:D.s,dur:T.short,delay:Math.min(i,4)*T.stagger+40}))}
+  if(stagger&&!reduced)$$('#pal-rows li').forEach((li,i)=>arrive(li,{y:D.s,dur:T.short,delay:Math.min(i,6)*T.stagger+40}))}
 function pal(open){const p=$('#palette'),s=$('#scrim');
   if(open){s.style.display=p.style.display='block';$('#pal-in').value='';rows('',true);$('#pal-in').focus({preventScroll:true});   // focus on the first frame
     play(s,[{opacity:0},{opacity:1}],{duration:T.short,easing:E.out});arrive(p,{y:-D.m,dur:reduced?T.micro:T.short})}

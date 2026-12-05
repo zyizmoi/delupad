@@ -933,7 +933,8 @@ impl Editor {
                     -crate::design::motion::SHIFT_S
                 },
             )
-            .over(crate::design::motion::SHORT);
+            .spring(0.72)
+            .over(crate::design::motion::MEDIUM);
         let el = div().relative().child(menu);
         out.push(if phone {
             // docked: its bottom edge on the top of the keyboard toolbar (or the home indicator)
