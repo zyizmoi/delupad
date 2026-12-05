@@ -1252,6 +1252,10 @@ fn source_block(
     };
     div()
         .id(SharedString::from(format!("source-{}-{i}", c.id)))
+        // tests: the earlier note's line carries a date
+        .when(cfg!(test) && src.date.is_some(), |d| {
+            d.debug_selector(|| "margin-source-dated".into())
+        })
         .cursor_pointer()
         .when(inset, |d| d.ml(px(28.)))
         .mt(px(2.))
