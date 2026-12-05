@@ -39,6 +39,39 @@ const HEAD: f32 = 20.;
 /// A note this young (ms) is arriving: it gets its entrance. Older notes, such as every note of a
 /// file that was just opened, are simply there.
 const FRESH_MS: i64 = 2_000;
+/// New notes this close in time (ms) came from one read: their drift is one arrival (D3).
+const READ_MS: i64 = 250;
+/// How far above its slot a drifting note's trail bows, px (D3).
+const DRIFT_BOW: f32 = 14.;
+
+/// The delays of the notes that drift in from `fresh` (id, creation ms): the first
+/// [`crate::design::motion::DRIFT_MAX`] of each read leave [`crate::design::motion::DRIFT_GAP`]
+/// apart; later notes of a read, and notes older than [`FRESH_MS`], are simply there. Pure, so the
+/// cap and the stagger are tests.
+fn drift_delays(fresh: &[(String, i64)], playful: bool) -> HashMap<String, std::time::Duration> {
+    if !playful {
+        return HashMap::new();
+    }
+    let mut sorted: Vec<&(String, i64)> = fresh.iter().collect();
+    sorted.sort_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)));
+    let mut out = HashMap::new();
+    let mut group: Option<i64> = None;
+    let mut n = 0;
+    for (id, at) in sorted {
+        match group {
+            Some(start) if at - start <= READ_MS => {}
+            _ => {
+                group = Some(*at);
+                n = 0;
+            }
+        }
+        if n < crate::design::motion::DRIFT_MAX {
+            out.insert(id.clone(), crate::design::motion::DRIFT_GAP * n as u32);
+            n += 1;
+        }
+    }
+    out
+}
 
 /// What the open card adds above its first row: border 1 and padding 12.
 const LIFT: f32 = 11.5;
@@ -159,6 +192,24 @@ impl Render for MarginView {
         // the open card keeps its paragraph's level; the others make room (DESIGN.md)
         let open_at = placed.iter().position(|(_, _, open)| *open);
         let tops = stack_around(&wants, GAP, open_at);
+        // A new reader note drifts from its sentence into its card (D3), only beside the text
+        // column: never over prose. Three per read at most; Off has no drift at all.
+        let level = crate::design::motion::level();
+        let drifts = if level == crate::design::motion::Level::Playful && composed {
+            let fresh: Vec<(String, i64)> = placed
+                .iter()
+                .filter(|(c, _, open)| {
+                    !*open
+                        && !c.is_own()
+                        && c.state != State::Dismissed
+                        && (0..FRESH_MS).contains(&(now - c.at))
+                })
+                .map(|(c, ..)| (c.id.clone(), c.at))
+                .collect();
+            drift_delays(&fresh, true)
+        } else {
+            HashMap::new()
+        };
         // the detached box follows the last card in the margin's flow, never over one
         let foot = detached_top(&tops, &wants);
         let entity = cx.entity();
@@ -307,6 +358,7 @@ impl Render for MarginView {
                         field.clone(),
                         (seen_live, n_live),
                         now,
+                        drifts.get(&c.id).is_some_and(|d| d.is_zero()),
                         cx,
                     )
                     .into_any_element()
@@ -322,12 +374,32 @@ impl Render for MarginView {
                         .over(crate::design::motion::CARD)
                         .into_any_element()
                 } else if !c.is_own() && !dismissed && (0..FRESH_MS).contains(&(now - c.at)) {
-                    crate::design::motion::arrive(format!("mn-new-{}", c.id), body)
-                        .from(crate::design::motion::SHIFT_S, 0.)
-                        .after(std::time::Duration::from_millis(80))
-                        .spring(0.70)
-                        .over(crate::design::motion::CARD)
+                    if let Some(delay) = drifts.get(&c.id).copied() {
+                        // Drift from the sentence's line, never over the text column (D3). The
+                        // note is laid out in its slot and only its paint moves.
+                        let line = lines.get(&c.id).map_or(0., |l| l.0);
+                        let block = c.block.and_then(|b| bounds.get(&BlockId(b)));
+                        let (start, control) = drift_arc(top, block, f32::from(oy), line);
+                        drift(
+                            format!("mn-drift-{}", c.id),
+                            body,
+                            start,
+                            control,
+                            delay,
+                            kinds::style(c.kind).hue().line,
+                        )
                         .into_any_element()
+                    } else if level == crate::design::motion::Level::Gentle {
+                        // Gentle: the note fades in place, 4 px, 80 ms after its underline.
+                        crate::design::motion::arrive(format!("mn-new-{}", c.id), body)
+                            .from(crate::design::motion::SHIFT_S, 0.)
+                            .after(std::time::Duration::from_millis(80))
+                            .over(crate::design::motion::CARD)
+                            .into_any_element()
+                    } else {
+                        // Off, and a fourth note of one read at Playful: it is simply there.
+                        body
+                    }
                 } else {
                     body
                 };
@@ -363,6 +435,7 @@ impl Render for MarginView {
                             field.clone(),
                             (seen_live, n_live),
                             now,
+                            false,
                             cx,
                         );
                         div()
@@ -394,6 +467,7 @@ impl Render for MarginView {
                             field.clone(),
                             (seen_live, n_live),
                             now,
+                            false,
                             cx,
                         );
                         div().absolute().top_0().left_0().w_full().child(
@@ -711,6 +785,164 @@ fn leader(c: &Card, y: f32) -> Div {
         .bg(line)
 }
 
+/// Where a drifting note starts and the curve it follows (D3), relative to its slot: from the
+/// underlined line's height, at the text column's right edge (never over prose), and never longer
+/// than [`crate::design::motion::DRIFT_REACH`].
+fn drift_arc(
+    slot_top: f32,
+    block: Option<&Bounds<Pixels>>,
+    oy: f32,
+    line: f32,
+) -> (Point<Pixels>, Point<Pixels>) {
+    let anchor_y = block.map_or(slot_top, |b| f32::from(b.top()) - oy + line);
+    let dx = -((COLUMN_GAP - 4.).min(crate::design::motion::DRIFT_REACH));
+    let dy = (anchor_y - 10. - slot_top).clamp(
+        -crate::design::motion::DRIFT_REACH,
+        crate::design::motion::DRIFT_REACH,
+    );
+    (
+        point(px(dx), px(dy)),
+        point(px(dx / 2.), px(dy / 2. - DRIFT_BOW)),
+    )
+}
+
+/// A new margin note drifting from the sentence it marks into its slot (D3): the card is laid out
+/// in its slot from the first frame, so nothing re-measures; only its paint is offset, along a
+/// quadratic whose end is the slot. The 2 px trail is one path, gone as the note lands. It asks for
+/// frames only while it moves, and none after it has settled.
+struct Drift {
+    id: ElementId,
+    child: Option<AnyElement>,
+    /// Both relative to the slot, px.
+    start: Point<Pixels>,
+    control: Point<Pixels>,
+    delay: std::time::Duration,
+    /// The paint offset this frame.
+    now: Point<Pixels>,
+    moving: bool,
+    /// 0 at the sentence, 1 in the slot.
+    t: f32,
+    trail: Hsla,
+}
+
+fn drift(
+    id: impl Into<ElementId>,
+    child: impl IntoElement,
+    start: Point<Pixels>,
+    control: Point<Pixels>,
+    delay: std::time::Duration,
+    trail: Hsla,
+) -> Drift {
+    Drift {
+        id: id.into(),
+        child: Some(child.into_any_element()),
+        start,
+        control,
+        delay,
+        now: point(px(0.), px(0.)),
+        moving: true,
+        t: 0.,
+        trail,
+    }
+}
+
+/// The point `t` (0 to 1) of the way from `start` to the slot, shaped by `control`.
+fn drift_point(start: Point<Pixels>, control: Point<Pixels>, t: f32) -> (f32, f32) {
+    let t = t.clamp(0., 1.);
+    let u = 1. - t;
+    (
+        u * u * f32::from(start.x) + 2. * u * t * f32::from(control.x),
+        u * u * f32::from(start.y) + 2. * u * t * f32::from(control.y),
+    )
+}
+
+impl Element for Drift {
+    type RequestLayoutState = Option<AnyElement>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let delay = self.delay;
+        let (t, moving) = if let Some(gid) = global_id {
+            window.with_element_state(gid, |start: Option<web_time::Instant>, _| {
+                let start = start.unwrap_or_else(web_time::Instant::now);
+                let age = crate::design::motion::since(start);
+                let t = (age.saturating_sub(delay).as_secs_f32()
+                    / crate::design::motion::DRIFT.as_secs_f32())
+                .clamp(0., 1.);
+                ((t, t < 1.), start)
+            })
+        } else {
+            (0., true)
+        };
+        self.t = t;
+        self.moving = moving || crate::design::motion::frozen();
+        if self.moving {
+            window.request_animation_frame();
+        }
+        let (x, y) = drift_point(self.start, self.control, crate::design::motion::ease_out(t));
+        self.now = point(px(x), px(y));
+        match self.child.take() {
+            Some(mut child) => (child.request_layout(window, cx), Some(child)),
+            None => (window.request_layout(Style::default(), [], cx), None),
+        }
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(child) = child else { return };
+        window.with_element_offset(self.now, |window| child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        (): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(child) = child else { return };
+        // the trail from the sentence to the note, 2 px, gone as the note lands
+        let alpha = (1. - self.t).clamp(0., 1.);
+        if alpha > 0. && crate::design::motion::playful() {
+            let at = |x: f32, y: f32| point(bounds.origin.x + px(x), bounds.origin.y + px(y));
+            let mut path = PathBuilder::stroke(px(2.));
+            path.move_to(at(f32::from(self.start.x), f32::from(self.start.y)));
+            path.curve_to(
+                at(f32::from(self.now.x), f32::from(self.now.y)),
+                at(f32::from(self.control.x), f32::from(self.control.y)),
+            );
+            if let Ok(path) = path.build() {
+                window.paint_path(path, self.trail.opacity(alpha));
+            }
+        }
+        child.paint(window, cx);
+    }
+}
+
 fn glyph(c: &Card) -> Div {
     let hue = kinds::style(c.kind).hue();
     div()
@@ -781,6 +1013,7 @@ fn card(
     field: Entity<crate::input::TextField>,
     pos: (usize, usize),
     now: i64,
+    drifting_first: bool,
     cx: &mut Context<MarginView>,
 ) -> impl IntoElement {
     let id = c.id.clone();
@@ -800,6 +1033,10 @@ fn card(
         .cursor_default()
         .text_size(px(13.5))
         .line_height(px(NOTE_LH))
+        // tests: the first note of a read, for the drift's start/middle/end frames
+        .when(cfg!(test) && drifting_first, |d| {
+            d.debug_selector(|| "margin-drift-note".into())
+        })
         // A card is not the text: the editor's block menu must not open from the margin. The card
         // has no context menu of its own (DESIGN.md §7: its actions are in the open card).
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -1441,5 +1678,74 @@ mod tests {
         );
         // the lowest card is the one with the lowest bottom, not the last in the list
         assert_eq!(detached_top(&[0., 50.], &[w(0., 300.), w(50., 40.)]), 319.);
+    }
+
+    /// D3: one read drifts at most three notes, 80 ms apart; a later read gets its own three.
+    /// Gentle and Off never drift.
+    #[test]
+    fn each_read_drifts_at_most_three_notes_eighty_ms_apart() {
+        use super::{READ_MS, drift_delays};
+        use crate::design::motion::{DRIFT_GAP, DRIFT_MAX};
+        let read = |prefix: &str, n: usize, at: i64| -> Vec<(String, i64)> {
+            (0..n)
+                .map(|i| (format!("{prefix}{i}"), at + i as i64))
+                .collect()
+        };
+        let one = read("a", 5, 1_000);
+        let out = drift_delays(&one, true);
+        assert_eq!(out.len(), DRIFT_MAX);
+        for i in 0..DRIFT_MAX {
+            assert_eq!(
+                out[&format!("a{i}")],
+                DRIFT_GAP * i as u32,
+                "note {i} leaves {i} gaps after the first"
+            );
+        }
+        assert!(!out.contains_key("a3") && !out.contains_key("a4"));
+        // a read more than READ_MS after the first has its own three
+        let mut two = one;
+        two.extend(read("b", 4, 1_000 + READ_MS + 1));
+        let out = drift_delays(&two, true);
+        assert_eq!(out.len(), 2 * DRIFT_MAX);
+        assert_eq!(out["b0"], std::time::Duration::ZERO);
+        // Gentle and Off: no drift, the note is simply there
+        assert!(drift_delays(&two, false).is_empty());
+    }
+
+    /// D3: the curve starts at its anchor and ends exactly in the slot, and the trail bows out of
+    /// the straight line as it travels.
+    #[test]
+    fn a_drifting_note_lands_exactly_in_its_slot() {
+        use super::drift_point;
+        use gpui::{point, px};
+        let start = point(px(-48.), px(30.));
+        let control = point(px(-24.), px(1.));
+        assert_eq!(drift_point(start, control, 0.), (-48., 30.));
+        assert_eq!(drift_point(start, control, 1.), (0., 0.));
+        let mid = drift_point(start, control, 0.5);
+        assert!(mid.0 > -48. && mid.0 < 0., "{mid:?}");
+        assert!(
+            mid.1 < 15.,
+            "the trail bows above the straight line: {mid:?}"
+        );
+    }
+
+    /// D3: the start is never over the text column and never further than DRIFT_REACH; the
+    /// sentence's line is where it leaves from.
+    #[test]
+    fn the_drift_leaves_from_the_sentence_not_over_the_prose() {
+        use super::{COLUMN_GAP, drift_arc};
+        use crate::design::motion::DRIFT_REACH;
+        use gpui::{Bounds, point, px, size};
+        let block = Bounds::new(point(px(0.), px(400.)), size(px(620.), px(20.)));
+        let (start, control) = drift_arc(50., Some(&block), 100., 5.);
+        assert!(
+            f32::from(start.x) <= -(COLUMN_GAP - 4.) + 0.01,
+            "left edge stays in the gap: {start:?}"
+        );
+        assert!(f32::from(start.x) >= -DRIFT_REACH, "{start:?}");
+        // 400 - 100 + 5 - 10 - 50 = 245, clamped to 60
+        assert_eq!(f32::from(start.y), DRIFT_REACH);
+        assert!(f32::from(control.y) < f32::from(start.y), "{control:?}");
     }
 }
