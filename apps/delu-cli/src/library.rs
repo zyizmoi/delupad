@@ -619,7 +619,9 @@ fn kind_of_file(p: &Path) -> R<FileKind> {
 }
 
 /// `path` as a new document in folder `parent` (as the app's Import): Markdown
-/// stays Markdown with its pictures copied in.
+/// stays Markdown with its pictures copied in. A picture outside `root` (the
+/// imported folder; a lone file's own folder) is dropped, as the app's import
+/// does, rather than copied out of a folder the user did not import.
 pub(crate) fn import_file(
     store: &mut Store,
     top: &Path,
@@ -641,6 +643,10 @@ pub(crate) fn import_file(
             let mut doc = delu_doc::markdown::parse_file(text, &stem, path.parent());
             if let Some(dir) = path.parent() {
                 delu_doc::markdown::wiki_images(&mut doc.blocks, dir, root);
+            }
+            // The confine comes first: an outside picture's absolute path never reaches the file.
+            if let Some(confine) = root.or_else(|| path.parent()) {
+                confine_pictures(&mut doc.blocks, confine);
             }
             // Its pictures copied in, as the app's Import does.
             let assets = Store::assets_in(top);
@@ -673,6 +679,56 @@ pub(crate) fn import_file(
         FileKind::DocxXml => store.import_into(path, parent),
     };
     made.map_err(|e| fail("io", format!("{}: {e:#}", path.display())))
+}
+
+/// Drops the image blocks whose local file is outside `root`, so that no path
+/// outside the imported folder is copied in or left in the imported file.
+fn confine_pictures(blocks: &mut Vec<delu_doc::model::Block>, root: &Path) {
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| delu_doc::paths::lexical(root));
+    confine_blocks(blocks, &root);
+}
+
+fn confine_blocks(blocks: &mut Vec<delu_doc::model::Block>, root: &Path) {
+    use delu_doc::model::BlockKind;
+    blocks.retain_mut(|b| {
+        if let BlockKind::Table(t) = &mut b.kind {
+            for cell in t.rows.iter_mut().flatten() {
+                confine_blocks(&mut cell.blocks, root);
+            }
+        }
+        confine_blocks(&mut b.children, root);
+        let BlockKind::Image { src, .. } = &b.kind else {
+            return true;
+        };
+        let Some(file) = local_picture(src) else {
+            return true;
+        };
+        under(&file, root)
+    });
+}
+
+/// Whether `file` (a picture path) is under `root`, both canonical where they resolve.
+/// A file that is not there is judged from its nearest folder that is, so a temp path
+/// whose parent is a symlink (`/var` → `/private/var` on macOS) is not read as outside.
+fn under(file: &Path, root: &Path) -> bool {
+    if let Ok(path) = std::fs::canonicalize(file) {
+        return path.starts_with(root);
+    }
+    match file.parent().and_then(|d| std::fs::canonicalize(d).ok()) {
+        Some(dir) => file
+            .file_name()
+            .is_some_and(|name| dir.join(name).starts_with(root)),
+        None => delu_doc::paths::lexical(file).starts_with(root),
+    }
+}
+
+/// The local file a picture's source names, as `picture_copy` reads it: an
+/// absolute path, or a `file://` URL's, with `%20` and friends decoded.
+fn local_picture(src: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(delu_doc::markdown::percent_decode(
+        src.strip_prefix("file://").unwrap_or(src),
+    ));
+    p.is_absolute().then_some(p)
 }
 
 /// A picture a block shows from outside the library (`src` an absolute path

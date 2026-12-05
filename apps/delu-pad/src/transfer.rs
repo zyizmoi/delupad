@@ -140,6 +140,7 @@ enum Imported {
         top: Option<String>,
         failed: usize,
         cloud: usize,
+        left_out: usize,
         saved: anyhow::Result<()>,
         changes: Vec<crate::store::FileDelta>,
         listed: Listed,
@@ -170,7 +171,8 @@ struct ImportedFiles {
 /// What `import_all` brought in: `made`, each file or folder made at the place, in order (`folder`:
 /// made from a folder); `last`, the last document; `done`, documents in all; `bad`, a loose file
 /// that could not be read; `failed`, documents inside folders that could not; `cloud`, those left
-/// in iCloud; `empty`, folders with nothing to import; `too_many`, the documents when over the limit.
+/// in iCloud; `left_out`, pictures outside the imported folders that were skipped; `empty`, folders
+/// with nothing to import; `too_many`, the documents when over the limit.
 #[derive(Default)]
 pub(crate) struct Brought {
     made: Vec<(String, bool)>,
@@ -179,6 +181,7 @@ pub(crate) struct Brought {
     bad: bool,
     failed: usize,
     cloud: usize,
+    left_out: usize,
     empty: usize,
     too_many: Option<usize>,
 }
@@ -213,7 +216,7 @@ pub(crate) fn import_all(
             Some(Some(t)) if t.files > 0 => {
                 b.cloud += t.cloud;
                 let before = b.failed;
-                if let Some(id) = import_tree(store, &t, parent, &mut b.failed) {
+                if let Some(id) = import_tree(store, &t, parent, &mut b.failed, &mut b.left_out) {
                     b.made.push((id, true));
                 }
                 b.done += t.files.saturating_sub(b.failed - before);
@@ -223,10 +226,11 @@ pub(crate) fn import_all(
                 b.empty += 1;
             }
             None => match import_file(store, p, parent) {
-                Ok(id) => {
+                Ok((id, left_out)) => {
                     b.made.push((id.clone(), false));
                     b.last = Some(id);
-                    b.done += 1
+                    b.done += 1;
+                    b.left_out += left_out;
                 }
                 Err(_) => b.bad = true,
             },
@@ -374,23 +378,27 @@ impl Drop for NoCloudDownloads {
 
 /// A Markdown file as a new Markdown document inside `parent`; `root`: the
 /// folder being imported, where `![[picture.png]]` embeds are also looked up.
+/// The id, and how many pictures outside `root` were skipped.
 pub(crate) fn import_markdown(
     store: &mut crate::store::Store,
     path: &Path,
     root: Option<&Path>,
     parent: Option<&str>,
-) -> anyhow::Result<String> {
-    let (doc, front) = read_markdown(path, root, &crate::store::Store::assets_in(store.top_dir()))?;
-    store.create_markdown_in(&doc, &front, parent)
+) -> anyhow::Result<(String, usize)> {
+    let (doc, front, left_out) =
+        read_markdown(path, root, &crate::store::Store::assets_in(store.top_dir()))?;
+    let id = store.create_markdown_in(&doc, &front, parent)?;
+    Ok((id, left_out))
 }
 
 /// `import_markdown`'s document and front matter, its pictures copied into
-/// `assets` (the importing library's: not whichever is in front meanwhile).
+/// `assets` (the importing library's: not whichever is in front meanwhile);
+/// how many pictures outside the import root were skipped.
 fn read_markdown(
     path: &Path,
     root: Option<&Path>,
     assets: &Path,
-) -> anyhow::Result<(Document, String)> {
+) -> anyhow::Result<(Document, String, usize)> {
     let bytes = crate::store::read_bounded(path, IMPORT_FILE_LIMIT)?;
     let text = String::from_utf8_lossy(&bytes);
     let text = text.trim_start_matches('\u{feff}');
@@ -405,11 +413,17 @@ fn read_markdown(
         crate::markdown::wiki_images(&mut doc.blocks, dir, root);
         assets_above(&mut doc.blocks, dir, root);
     }
-    crate::editor::image::localize_images_in(assets, &mut doc.blocks);
+    // The folder the user picked (a lone file's own folder): pictures from above it are not copied.
+    let left_out =
+        crate::editor::image::localize_images_in(assets, &mut doc.blocks, root.or(path.parent()));
     if doc.blocks.is_empty() {
         doc.blocks.push(Block::text(""));
     }
-    Ok((doc, crate::markdown::front_matter(text).0.to_string()))
+    Ok((
+        doc,
+        crate::markdown::front_matter(text).0.to_string(),
+        left_out,
+    ))
 }
 
 /// Pictures at `assets/…` that are not beside the file: some exporters write
@@ -450,14 +464,16 @@ fn assets_above(blocks: &mut [Block], dir: &Path, root: Option<&Path>) {
 }
 
 /// One scanned folder as a library folder under `parent`; its id. Needs no
-/// window, so it can run on a background thread.
+/// window, so it can run on a background thread. `left_out` counts the
+/// pictures outside `root` that the import skipped.
 pub(crate) fn import_tree(
     store: &mut crate::store::Store,
     t: &Scanned,
     parent: Option<&str>,
     failed: &mut usize,
+    left_out: &mut usize,
 ) -> Option<String> {
-    tree(store, t, &t.dir, parent, failed)
+    tree(store, t, &t.dir, parent, failed, left_out)
 }
 
 fn tree(
@@ -466,6 +482,7 @@ fn tree(
     root: &Path,
     parent: Option<&str>,
     failed: &mut usize,
+    left_out: &mut usize,
 ) -> Option<String> {
     let id = match store.create_folder(&t.name, parent) {
         Ok(id) => id,
@@ -484,7 +501,7 @@ fn tree(
         let _ = store.update_meta(&id, |m| m.created = made);
     }
     for sub in &t.dirs {
-        tree(store, sub, root, Some(&id), failed);
+        tree(store, sub, root, Some(&id), failed, left_out);
     }
     for p in &t.docs {
         let made = if crate::local_files::is_markdown_path(p) {
@@ -496,7 +513,10 @@ fn tree(
                     &crate::store::Store::assets_in(store.top_dir()),
                 )
             };
-            read.and_then(|(doc, front)| store.create_markdown_in(&doc, &front, Some(&id)))
+            read.and_then(|(doc, front, skipped)| {
+                *left_out += skipped;
+                store.create_markdown_in(&doc, &front, Some(&id))
+            })
         } else {
             store.import_into(p, Some(&id))
         };
@@ -509,28 +529,30 @@ fn tree(
 }
 
 /// One file (导入, a drop) as a new document in folder `parent`, with the file's times.
+/// The id, and how many pictures outside the file's folder were skipped.
 pub(crate) fn import_file(
     store: &mut crate::store::Store,
     p: &Path,
     parent: Option<&str>,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<(String, usize)> {
     let ext = p
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let id = match ext.as_str() {
-        _ if crate::local_files::is_markdown_path(p) => import_markdown(store, p, None, parent),
+    let (id, left_out) = match ext.as_str() {
+        _ if crate::local_files::is_markdown_path(p) => import_markdown(store, p, None, parent)?,
         e if MARKDOWN_EXTS.contains(&e) => {
-            markdown_document(p, &crate::store::Store::assets_in(store.top_dir()))
-                .map_err(anyhow::Error::from)
-                .and_then(|doc| store.create_from_in(&doc, parent))
+            let (doc, left_out) =
+                markdown_document(p, &crate::store::Store::assets_in(store.top_dir()))
+                    .map_err(anyhow::Error::from)?;
+            (store.create_from_in(&doc, parent)?, left_out)
         }
-        "xml" => store.import_into(p, parent),
-        _ => Err(anyhow::anyhow!("文件格式不支持")),
-    }?;
+        "xml" => (store.import_into(p, parent)?, 0),
+        _ => return Err(anyhow::anyhow!("文件格式不支持")),
+    };
     keep_times(store, &id, p);
-    Ok(id)
+    Ok((id, left_out))
 }
 
 /// The document `id` just made from file `src` keeps its times: those its
@@ -605,6 +627,16 @@ fn cloud_skipped(cloud: usize) -> String {
         "已跳过 {cloud} 个仅在 iCloud 中的项目，在访达中下载后可再导入",
         "Skipped {cloud} item kept only in iCloud; download it in Finder to import it",
         "Skipped {cloud} items kept only in iCloud; download them in Finder to import them"
+    )
+}
+
+/// The pictures an import left out: they lived outside the folder the user picked.
+fn pictures_skipped(pictures: usize) -> String {
+    crate::localized_count!(
+        pictures,
+        "{pictures} 张位于导入文件夹之外的图片已跳过",
+        "Skipped {pictures} picture outside the imported folder",
+        "Skipped {pictures} pictures outside the imported folder"
     )
 }
 
@@ -737,7 +769,8 @@ fn resolve_images(blocks: &mut [Block], base: &Path) {
 
 /// A Markdown / TXT file as a page: titled after the file, its leading
 /// `# 标题` dropped when it repeats the name; its pictures copied into `assets`.
-pub fn markdown_document(path: &Path, assets: &Path) -> std::io::Result<Document> {
+/// Pictures outside the file's folder are skipped; the count comes back too.
+pub fn markdown_document(path: &Path, assets: &Path) -> std::io::Result<(Document, usize)> {
     let bytes = delu_doc::vfs::read(path)?;
     let text = String::from_utf8_lossy(&bytes);
     let text = text.trim_start_matches('\u{feff}');
@@ -761,16 +794,19 @@ pub fn markdown_document(path: &Path, assets: &Path) -> std::io::Result<Document
         resolve_images(&mut blocks, dir);
         crate::markdown::wiki_images(&mut blocks, dir, None);
     }
-    crate::editor::image::localize_images_in(assets, &mut blocks);
+    let left_out = crate::editor::image::localize_images_in(assets, &mut blocks, path.parent());
     if blocks.is_empty() {
         blocks.push(Block::text(""));
     }
-    Ok(Document {
-        title: RichText::plain(stem),
-        icon: None,
-        cover: None,
-        blocks,
-    })
+    Ok((
+        Document {
+            title: RichText::plain(stem),
+            icon: None,
+            cover: None,
+            blocks,
+        },
+        left_out,
+    ))
 }
 
 impl Workspace {
@@ -1092,6 +1128,9 @@ impl Workspace {
                     );
                 } else if let Some(msg) = import_problems(b.failed, b.cloud) {
                     w.show_toast_kind(ToastKind::Error, &msg, cx);
+                } else if b.left_out > 0 {
+                    // A skip is not an error, but it must not be silent either.
+                    w.show_toast_kind(ToastKind::Info, &pictures_skipped(b.left_out), cx);
                 } else if b.done == 0 && b.empty > 0 {
                     w.show_toast_kind(
                         ToastKind::Error,
@@ -1629,17 +1668,25 @@ impl Workspace {
                     }
                     let journal = writer.track_file_changes();
                     let mut failed = 0;
+                    let mut left_out = 0;
                     // One write for the whole folder: each file is written where it
                     // goes and the index once at the end (120 notes took 7 s one by one).
                     // Without the batch each file is still written on its own.
                     let batch = writer.begin_batch().is_ok();
-                    let top = import_tree(&mut writer, &tree, parent.as_deref(), &mut failed);
+                    let top = import_tree(
+                        &mut writer,
+                        &tree,
+                        parent.as_deref(),
+                        &mut failed,
+                        &mut left_out,
+                    );
                     let saved = if batch { writer.end_batch() } else { Ok(()) };
                     let changes = journal.take();
                     Imported::Done {
                         top,
                         failed,
                         cloud: tree.cloud,
+                        left_out,
                         saved,
                         changes,
                         listed: Listed::of(key, writer),
@@ -1788,7 +1835,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (top, failed, cloud, saved, changes) = match imported {
+        let (top, failed, cloud, left_out, saved, changes) = match imported {
             Imported::Empty { cloud } => {
                 let msg = if cloud > 0 {
                     cloud_skipped(cloud)
@@ -1819,12 +1866,13 @@ impl Workspace {
                 top,
                 failed,
                 cloud,
+                left_out,
                 saved,
                 changes,
                 listed,
             } => {
                 self.take_import(listed, cx);
-                (top, failed, cloud, saved, changes)
+                (top, failed, cloud, left_out, saved, changes)
             }
         };
         self.remember_file_changes(changes, crate::settings::tr("导入文件夹", "Import folder"));
@@ -1848,6 +1896,9 @@ impl Workspace {
             );
         } else if let Some(msg) = import_problems(failed, cloud) {
             self.show_toast_kind(ToastKind::Error, &msg, cx);
+        } else if left_out > 0 {
+            // A skip is not an error, but it must not be silent either.
+            self.show_toast_kind(ToastKind::Info, &pictures_skipped(left_out), cx);
         } else if let Some(e) = top
             .as_ref()
             .and_then(|id| self.entries.iter().find(|e| &e.id == id))
@@ -2055,7 +2106,7 @@ mod tests {
         let tree = super::scan_folder(&source, 0).unwrap();
         let mut failed = 0;
         store
-            .batch(|s| super::import_tree(s, &tree, None, &mut failed))
+            .batch(|s| super::import_tree(s, &tree, None, &mut failed, &mut 0))
             .unwrap()
             .unwrap();
         assert_eq!(failed, 0);
@@ -2159,12 +2210,14 @@ mod tests {
                 (0..names.len() as u8).map(|i| i * 20).collect::<Vec<_>>()
             );
         };
-        let one = super::import_file(&mut store, &src.join("Note.md"), None).unwrap();
+        let one = super::import_file(&mut store, &src.join("Note.md"), None)
+            .unwrap()
+            .0;
         check(&mut store, &one);
         let tree = super::scan_folder(&src, 0).unwrap();
         let mut failed = 0;
         let folder = store
-            .batch(|s| super::import_tree(s, &tree, None, &mut failed))
+            .batch(|s| super::import_tree(s, &tree, None, &mut failed, &mut 0))
             .unwrap()
             .unwrap();
         assert_eq!(failed, 0);
@@ -2206,7 +2259,7 @@ mod tests {
         let tree = super::scan_folder(&v, 0).unwrap();
         let mut failed = 0;
         store
-            .batch(|s| super::import_tree(s, &tree, None, &mut failed))
+            .batch(|s| super::import_tree(s, &tree, None, &mut failed, &mut 0))
             .unwrap()
             .unwrap();
         assert_eq!(failed, 0);
@@ -2316,7 +2369,7 @@ mod tests {
             "\u{feff}# 周报\n\n第一段\n\n- a\n- b\n\n![图](https://e.com/a.png)\n\n## 小结\n",
         )
         .unwrap();
-        let doc = markdown_document(&path, &dir.join("assets")).unwrap();
+        let doc = markdown_document(&path, &dir.join("assets")).unwrap().0;
         assert_eq!(doc.title.text, "周报");
         let kinds: Vec<_> = doc
             .blocks
@@ -2406,7 +2459,7 @@ mod tests {
         );
         let mut failed = 0;
         store
-            .batch(|s| super::import_tree(s, &tree, None, &mut failed))
+            .batch(|s| super::import_tree(s, &tree, None, &mut failed, &mut 0))
             .unwrap()
             .unwrap();
         assert_eq!(failed, 0);
@@ -2541,7 +2594,8 @@ mod tests {
             let t = THEN + k as u64 * 1000;
             aged(&src, text, t);
             let id = super::import_file(&mut store, &src, None)
-                .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+                .unwrap_or_else(|e| panic!("{name}: {e:#}"))
+                .0;
             let entry = store.list().into_iter().find(|e| e.id == id).unwrap();
             // Made before its last change here: the change time is both.
             assert_eq!((entry.meta.created, entry.meta.modified), (t, t), "{name}");
@@ -2574,7 +2628,7 @@ mod tests {
             .created()
             .ok()
             .map(|t| t.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs());
-        let id = super::import_file(&mut store, &src, None).unwrap();
+        let id = super::import_file(&mut store, &src, None).unwrap().0;
         let m = store.list().into_iter().find(|e| e.id == id).unwrap().meta;
         assert_eq!((m.created, m.modified), (made.unwrap_or(later), later));
         if cfg!(any(target_os = "macos", windows)) {
@@ -2597,7 +2651,7 @@ mod tests {
         let tree = super::scan_folder(&from.join("vault"), 0).unwrap();
         let mut failed = 0;
         store
-            .batch(|s| super::import_tree(s, &tree, None, &mut failed))
+            .batch(|s| super::import_tree(s, &tree, None, &mut failed, &mut 0))
             .unwrap()
             .unwrap();
         assert_eq!(failed, 0);
@@ -2647,6 +2701,92 @@ mod tests {
         std::fs::remove_dir_all(tmp).unwrap();
     }
 
+    /// A lone file's import copies the pictures beside it and skips the ones above its
+    /// folder (`../`), counting them; a `.markdown` file takes the same rule.
+    #[test]
+    fn a_lone_files_import_skips_pictures_outside_its_folder() {
+        let tmp = delu_doc::vfs::temp_dir().join(format!("fdl-confine-{}", uuid::Uuid::new_v4()));
+        let folder = tmp.join("note");
+        delu_doc::vfs::create_dir_all(&folder).unwrap();
+        image::RgbImage::new(2, 2)
+            .save(folder.join("in.png"))
+            .unwrap();
+        image::RgbImage::new(3, 3)
+            .save(tmp.join("out.png"))
+            .unwrap();
+        let page = folder.join("page.md");
+        delu_doc::vfs::write(&page, "![](in.png)\n\n![](../out.png)\n").unwrap();
+        let assets = tmp.join("assets");
+        let (doc, _, left_out) = super::read_markdown(&page, None, &assets).unwrap();
+        assert_eq!(left_out, 1);
+        let pics: Vec<&str> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.kind {
+                BlockKind::Image { src, .. } => Some(src.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pics.len(), 1, "{pics:?}");
+        assert!(
+            std::path::Path::new(pics[0]).starts_with(&assets),
+            "{}",
+            pics[0]
+        );
+        // `.markdown` goes through `markdown_document`: the same rule.
+        let page = folder.join("other.markdown");
+        delu_doc::vfs::write(&page, "![](in.png)\n\n![](../out.png)\n").unwrap();
+        let assets = tmp.join("assets-2");
+        let (doc, left_out) = super::markdown_document(&page, &assets).unwrap();
+        assert_eq!(left_out, 1);
+        assert_eq!(
+            doc.blocks
+                .iter()
+                .filter(|b| matches!(b.kind, BlockKind::Image { .. }))
+                .count(),
+            1
+        );
+        delu_doc::vfs::remove_dir_all(tmp).unwrap();
+    }
+
+    /// A folder import counts a picture a note links from above the picked folder, and
+    /// says so through `Brought`; the picture is not copied.
+    #[test]
+    fn a_folder_import_counts_pictures_outside_the_picked_folder() {
+        let tmp =
+            delu_doc::vfs::temp_dir().join(format!("fdl-confine-tree-{}", uuid::Uuid::new_v4()));
+        let picked = tmp.join("picked");
+        delu_doc::vfs::create_dir_all(picked.join("sub")).unwrap();
+        image::RgbImage::new(3, 3)
+            .save(tmp.join("out.png"))
+            .unwrap();
+        delu_doc::vfs::write(picked.join("sub/note.md"), "![](../../out.png)\n").unwrap();
+        delu_doc::vfs::write(picked.join("sub/beside.md"), "![](out.png)\n").unwrap();
+        image::RgbImage::new(2, 2)
+            .save(picked.join("sub/out.png"))
+            .unwrap();
+        let mut store = crate::store::Store::open_at(tmp.join("library")).unwrap();
+        let b = store
+            .batch(|s| super::import_all(s, std::slice::from_ref(&picked), None))
+            .unwrap();
+        assert_eq!(b.failed, 0);
+        assert_eq!(b.done, 2);
+        assert_eq!(b.left_out, 1);
+        delu_doc::vfs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn the_skipped_picture_count_reads_as_a_sentence() {
+        assert_eq!(
+            super::pictures_skipped(1),
+            "Skipped 1 picture outside the imported folder"
+        );
+        assert_eq!(
+            super::pictures_skipped(2),
+            "Skipped 2 pictures outside the imported folder"
+        );
+    }
+
     #[test]
     fn front_matter_times_come_first() {
         let (tmp, from, mut store) = places("front");
@@ -2654,7 +2794,7 @@ mod tests {
         let import = |store: &mut crate::store::Store, name: &str, text: &str, changed: u64| {
             let src = from.join(name);
             aged(&src, text, changed);
-            let id = super::import_file(store, &src, None).unwrap();
+            let id = super::import_file(store, &src, None).unwrap().0;
             let e = store.list().into_iter().find(|e| e.id == id).unwrap();
             let file = store.file_path(&id).unwrap();
             (
@@ -2745,7 +2885,7 @@ mod tests {
         let tree = super::scan_folder(&from.join("vault"), 0).unwrap();
         let mut failed = 0;
         store
-            .batch(|s| super::import_tree(s, &tree, None, &mut failed))
+            .batch(|s| super::import_tree(s, &tree, None, &mut failed, &mut 0))
             .unwrap()
             .unwrap();
         let entries = store.list();
@@ -2803,7 +2943,7 @@ mod tests {
         assert_eq!((mtime(copy), mtime(&pic)), (THEN, THEN));
         // A Markdown file's picture, imported with it.
         aged(&from.join("page.md"), "![](photo.png)\n", THEN + 60);
-        let (doc, _) = super::read_markdown(&from.join("page.md"), None, &assets).unwrap();
+        let (doc, _, _) = super::read_markdown(&from.join("page.md"), None, &assets).unwrap();
         let BlockKind::Image { src, .. } = &doc.blocks[0].kind else {
             panic!("{:?}", doc.blocks[0].kind)
         };
@@ -2817,7 +2957,7 @@ mod tests {
         for (k, text) in ["# Heading\n\n## Two #\n\nC# and F#; issue #12 and #34.\n", "A [link](http://x/#a#b), {curly}, {: not an attribute list}, ((parens)).\n\n- [ ] task\n\n```\n{: id=\"20240101120000-aaaaaaa\"}\n#code#\n```\n", "Text#with#hashes and ![pic](assets/none.png)\n"].iter().enumerate() {
             let path = from.join(format!("{k}.md"));
             aged(&path, text, THEN);
-            let (doc, _) = super::read_markdown(&path, None, &crate::store::Store::assets_in(&tmp.join("library"))).unwrap();
+            let (doc, _, _) = super::read_markdown(&path, None, &crate::store::Store::assets_in(&tmp.join("library"))).unwrap();
             let plain = crate::markdown::parse_file(text, &k.to_string(), Some(&from));
             assert_eq!(crate::docxml::serialize(&doc), crate::docxml::serialize(&plain), "{text}");
         }

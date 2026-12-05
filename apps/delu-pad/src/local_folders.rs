@@ -533,13 +533,15 @@ impl Workspace {
                     ),
                 )
                 // as a folder's: its page in a window of its own
-                .child(
-                    row("rr-window", "copy", crate::settings::text("在新窗口中打开")).on_click(
-                        cx.listener(move |w, _, window, cx| {
-                            w.open_in_new_window(win.clone(), window, cx)
-                        }),
-                    ),
-                )
+                .when(crate::quick_note::NEW_WINDOWS, |m| {
+                    m.child(
+                        row("rr-window", "copy", crate::settings::text("在新窗口中打开")).on_click(
+                            cx.listener(move |w, _, window, cx| {
+                                w.open_in_new_window(win.clone(), window, cx)
+                            }),
+                        ),
+                    )
+                })
                 .when(self.store.can_rename_folder_top(key), |m| {
                     m.child(
                         row("rr-rename", "pen-line", tr("重命名", "Rename")).on_click(cx.listener(

@@ -237,3 +237,16 @@ impl Theme {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The selection is the design's neutral `--sel` on the Feishu base too (#22).
+    #[test]
+    fn selection_is_the_neutral_sel_fill() {
+        let sel = crate::delu_theme::color(crate::delu_theme::Token::Sel);
+        assert_eq!(Theme::selection(), sel);
+        assert_eq!(Theme::block_selected(), sel);
+    }
+}

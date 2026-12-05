@@ -1321,10 +1321,11 @@ impl Editor {
     }
 
     pub fn new_callout_kind(&self) -> BlockKind {
-        // The last callout colours, and the last picked emoji (else a
-        // random one).
+        // The last callout colours only: a new callout starts with the pear
+        // `!` glyph, and a picked emoji stays with the callout it was picked
+        // for.
         let s = super::emoji::callout_setting();
-        let mut k = menus::callout(s.emoji.as_deref());
+        let mut k = menus::callout(None);
         if let BlockKind::Callout {
             bg: b, border: bo, ..
         } = &mut k
@@ -4007,7 +4008,16 @@ impl Editor {
         if s == "/" || s == "、" {
             self.maybe_open_slash(s.len());
         } else if let Some(c) = s.chars().last().filter(|c| matches!(c, '@' | '＠')) {
-            self.maybe_open_mention(c.len_utf8());
+            self.maybe_open_mention(super::links::MentionKind::At, c.len_utf8());
+        } else if s.ends_with('[')
+            && self.head_text().is_some_and(|t| {
+                t.get(..self.core.sel.head.offset)
+                    .is_some_and(|t| t.ends_with("[["))
+            })
+        {
+            self.maybe_open_mention(super::links::MentionKind::Wiki, 2);
+        } else if s.ends_with(']') {
+            self.chipify_wiki();
         }
         self.toolbar_hidden = true;
         self.goal_x = None;

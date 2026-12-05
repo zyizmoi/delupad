@@ -507,6 +507,18 @@ impl MenuShape {
     }
 }
 
+/// The turn-into rows a menu shows: the design offers Heading 1 and Heading 2
+/// (`design/mockup.html:761`); H3–H5 keep their actions and keys, so imported
+/// headings can still be turned from the palette or the keyboard.
+pub fn visible_turn_items(shape: MenuShape, md: bool) -> Vec<&'static TurnItem> {
+    shape
+        .turn_items()
+        .into_iter()
+        .filter(|t| !matches!(t.label, "Heading 3" | "Heading 4" | "Heading 5"))
+        .filter(|t| !(md && t.label == "Callout"))
+        .collect()
+}
+
 pub fn heading(level: u8) -> BlockKind {
     BlockKind::Heading {
         level,
@@ -523,13 +535,18 @@ pub fn code_block(lang: &str) -> BlockKind {
     }
 }
 
+/// A callout as `/callout` makes it: the plain well fill with the pear `!`
+/// glyph, no colour of its own (`DESIGN.md` §3.2). A picked emoji is kept for
+/// the callout it was picked for.
 pub fn callout(emoji: Option<&str>) -> BlockKind {
     BlockKind::Callout {
-        emoji: emoji.map(str::to_string).unwrap_or_else(random_emoji),
-        bg: Some(crate::model::ColorName("light-orange".into())),
-        border: Some(crate::model::ColorName("orange".into())),
+        emoji: emoji.unwrap_or("!").to_string(),
+        bg: None,
+        border: None,
         text_color: None,
-        md: None,
+        // The callout is `> [!note]` in the file: without the type a reload reads
+        // a plain quote and the callout is lost.
+        md: Some("note".into()),
     }
 }
 
@@ -541,18 +558,9 @@ pub fn same_kind(a: &BlockKind, b: &BlockKind) -> bool {
     }
 }
 
-pub const CALLOUT_EMOJI: [&str; 30] = [
-    "💡", "👍", "🌟", "🎉", "📌", "📚", "✏️", "✍️", "❤️", "📍", "🥖", "⚽", "🎹", "🎼", "⛱️", "🎨",
-    "🥇", "🏆", "🎁", "🌅", "🏕️", "🏖️", "🏝️", "🚅", "🥛", "🌰", "🍰", "🍞", "🦄", "🐵",
-];
-
 pub fn random_index(n: usize) -> usize {
     let r = uuid::Uuid::new_v4().as_u128();
     (r % n as u128) as usize
-}
-
-pub fn random_emoji() -> String {
-    CALLOUT_EMOJI[random_index(CALLOUT_EMOJI.len())].to_string()
 }
 
 use crate::lang::LANGS;
@@ -736,6 +744,71 @@ mod tests {
             SLASH_ITEMS.len(),
             "no query lists everything"
         );
+    }
+
+    /// `/callout` makes the plain well + pear glyph; a picked emoji is kept and
+    /// still has no colour of its own (`DESIGN.md` §3.2).
+    #[test]
+    fn callout_has_a_plain_default() {
+        let plain = BlockKind::Callout {
+            emoji: "!".into(),
+            bg: None,
+            border: None,
+            text_color: None,
+            md: Some("note".into()),
+        };
+        assert_eq!(callout(None), plain);
+        assert_eq!(
+            callout(Some("💡")),
+            BlockKind::Callout {
+                emoji: "💡".into(),
+                bg: None,
+                border: None,
+                text_color: None,
+                md: Some("note".into()),
+            }
+        );
+    }
+
+    /// A title that would end or split a `[[…]]` link is made safe; the rest of
+    /// the title stays the label (a wiki link cannot carry them as written).
+    #[test]
+    fn wiki_titles_are_safe_targets() {
+        let w = crate::editor::links::wiki_parts;
+        assert_eq!(w("Ideas"), (String::from("Ideas"), String::from("Ideas")));
+        assert_eq!(
+            w("A|B]C\nD"),
+            (String::from("A BC D"), String::from("A|BC D"))
+        );
+        assert_eq!(
+            w("]"),
+            (String::new(), String::new()),
+            "a title with nothing safe left is empty, never a broken link"
+        );
+    }
+
+    /// The menus offer H1 and H2; H3–H5 stay in the action table only.
+    #[test]
+    fn the_menus_offer_two_heading_levels() {
+        let rows = visible_turn_items(MenuShape::Text, false);
+        assert!(rows.iter().any(|r| r.label == "Heading 2"));
+        assert!(
+            !rows
+                .iter()
+                .any(|r| matches!(r.label, "Heading 3" | "Heading 4" | "Heading 5"))
+        );
+        let md = visible_turn_items(MenuShape::Text, true);
+        assert!(!md.iter().any(|r| r.label == "Callout"));
+        // The slash menu's rows are the two levels already.
+        for r in DELU_SLASH {
+            if let SlashKind::Heading(level) = r.kind {
+                assert!(level <= 2, "{}", r.label);
+            }
+        }
+        // The actions and their shortcuts stay reachable from the palette.
+        for action in ["editor::TurnH3", "editor::TurnH4", "editor::TurnH5"] {
+            assert!(TURN_ITEMS.iter().any(|t| t.action == action));
+        }
     }
 
     #[test]

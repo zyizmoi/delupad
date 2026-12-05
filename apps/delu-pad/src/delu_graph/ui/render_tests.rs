@@ -70,7 +70,8 @@ impl Render for Loose {
                 false,
             );
         }
-        let scene = super::scene::Scene::build(&g, &[], &[], |_| None);
+        let scene =
+            super::scene::Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
         let (row, panel) = self.0.update(cx, |w, cx| {
             (w.gx_loose_row(&scene, cx), w.gx_loose_panel(&scene, cx))
         });
@@ -226,4 +227,86 @@ fn notice_button_lies_inside_its_strip(cx: &mut TestAppContext) {
             "{at}: the button is not pushed out of the strip"
         );
     }
+}
+
+/// A window showing the phone filter sheet alone, over a small scene with tags.
+struct Sheet(gpui::Entity<Workspace>);
+impl Render for Sheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use delu_graph::{Edge, EdgeId, EdgeType, GraphData, NoteKey, Origin};
+        let sheet = self.0.update(cx, |w, cx| {
+            let mut g = GraphData::default();
+            let keys: Vec<NoteKey> = ["cities/a.md", "cities/b.md", "home/c.md"]
+                .into_iter()
+                .map(|p| NoteKey::new(p).unwrap())
+                .collect();
+            let ids: Vec<_> = keys
+                .iter()
+                .enumerate()
+                .map(|(i, k)| g.add_note(k.clone(), format!("Note {i}"), 3, i as u64, false))
+                .collect();
+            let cities = g.tag_node("cities");
+            g.add_edge(Edge::new(
+                EdgeType::Tagged,
+                ids[0],
+                cities,
+                Origin::Authored,
+                EdgeId::derive(EdgeType::Tagged, "a", "cities", ""),
+            ));
+            g.add_edge(Edge::new(
+                EdgeType::Tagged,
+                ids[1],
+                cities,
+                Origin::Authored,
+                EdgeId::derive(EdgeType::Tagged, "b", "cities", ""),
+            ));
+            let today = super::scope::today();
+            let days: std::collections::HashMap<NoteKey, u32> =
+                [(keys[0].clone(), today), (keys[1].clone(), 1)]
+                    .into_iter()
+                    .collect();
+            let scene = super::scene::Scene::build(&g, &[], &[], |_| None, &days);
+            w.gx.scene = Some(std::rc::Rc::new(scene));
+            w.gx.scope.scope = super::scope::Scope::All;
+            w.gx.sheet_scope = None;
+            w.gx_filter_sheet(true, cx)
+        });
+        div().relative().w(px(390.)).h(px(844.)).child(sheet)
+    }
+}
+
+#[gpui::test]
+fn the_phone_graph_sheet_lists_the_scopes(cx: &mut TestAppContext) {
+    crate::test_state::fresh(cx);
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    let ws2 = ws.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| Sheet(ws2));
+    cx.run_until_parked();
+    for probe in [
+        "sheet-scope-all",
+        "sheet-scope-folder",
+        "sheet-scope-tag",
+        "sheet-scope-edited",
+    ] {
+        assert!(cx.debug_bounds(probe).is_some(), "{probe} in the sheet");
+    }
+    // The sheet's data is live: the scene's tag and today's edit day are there,
+    // and the scope rules themselves are unit-tested in `scope`.
+    let (tags, note) = ws.read_with(cx, |w, _| {
+        (
+            w.gx.scene
+                .as_ref()
+                .and_then(|s| s.tag_notes.get("cities").map(Vec::len)),
+            w.gx_scope_line(),
+        )
+    });
+    assert_eq!(tags, Some(2));
+    assert_eq!(note, None, "All notes say nothing in the strip");
 }
