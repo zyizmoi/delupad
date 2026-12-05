@@ -2,12 +2,16 @@
 # Debug build of the native macOS app, run on a scratch library (never your own notes).
 #   scripts/mac-dev.sh                   build, then run in the foreground (quit the window to stop)
 #   WATCH=1 scripts/mac-dev.sh           rebuild and relaunch on changes (needs watchexec)
-#   LIB=~/somewhere scripts/mac-dev.sh   another scratch library (default target/dev-library)
+#   LIB=~/somewhere scripts/mac-dev.sh   another scratch library (default target/demo-home/Umbrella Notes)
+#   RESET=1 scripts/mac-dev.sh           copy the demo library again over its target/demo-home copy
 #   RELEASE=1 scripts/mac-dev.sh         the release profile (with dev-keys), for true release smoothness; slower to build
 # The default build is the dev profile: Cargo.toml optimises every dependency (GPUI, taffy, font shaping) and our own
 # crates at opt-level 1, so scrolling is smooth without a release build.
-# A missing or empty library is seeded from platforms/web/delu-library, the demo with the filler counts
-# (platforms/web/demo_filler.py --native, which writes real times into the sidecars). A library that already has files is never changed by seeding.
+# The default library is the show-off demo (platforms/web/delu-demo staged by platforms/web/demo_library.py --native:
+# margin notes, tensions, proposals and pins), copied into target/demo-home/Umbrella Notes. A missing or empty copy is
+# seeded; a copy that is there is kept as you left it until RESET=1. LIB=target/dev-library opens the scratch library
+# instead: platforms/web/delu-library with the filler counts (demo_filler.py --native). No seeding ever changes a
+# library that already has files.
 # A watched run sends its app's output to target/mac-dev.log. RUN_NAME=<name> gives a run its own pid file and log
 # (target/<name>.pid, target/<name>.log), so two watched runs on two libraries do not stop each other (scripts/mac-demo.sh).
 set -e
@@ -29,7 +33,8 @@ run=${RUN_NAME:-mac-dev}
 case "$run" in (*[!A-Za-z0-9_-]*|'') echo "RUN_NAME must be letters, digits, - or _" >&2; exit 2;; esac
 pidfile=$root/target/$run.pid
 log=$root/target/$run.log
-lib=${LIB:-$root/target/dev-library}
+demo_home="$root/target/demo-home/Umbrella Notes"
+lib=${LIB:-$demo_home}
 lib=${lib/#\~/$HOME}
 # Only a scratch library: under target, this checkout, or the temp folder. Never a real library.
 case "$lib" in
@@ -38,6 +43,17 @@ case "$lib" in
 esac
 
 seed() {
+  if [ "$lib" = "$demo_home" ]; then
+    # The demo with its margin notes, tensions, proposals and pins; RESET=1 rereads the notes and refreshes the times.
+    if [ "${RESET:-0}" = 1 ] || [ ! -d "$lib" ] || [ -z "$(ls -A "$lib" 2>/dev/null)" ]; then
+      rm -rf "$root/target/demo-home"
+      echo "seeding $lib from platforms/web/delu-demo"
+      python3 "$root/platforms/web/demo_library.py" "$lib" --native
+    else
+      echo "keeping $lib as you left it (RESET=1 copies platforms/web/delu-demo again)"
+    fi
+    return 0
+  fi
   if [ -d "$lib" ] && [ -n "$(ls -A "$lib")" ]; then return 0; fi
   echo "seeding $lib from platforms/web/delu-library"
   mkdir -p "$lib"
