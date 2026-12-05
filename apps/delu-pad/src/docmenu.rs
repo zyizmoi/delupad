@@ -1105,7 +1105,7 @@ pub(crate) fn loss_label(l: crate::markdown::Loss) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Item, items_with};
 
     /// The web is one tab: its menus offer no window the browser cannot make.
     #[test]

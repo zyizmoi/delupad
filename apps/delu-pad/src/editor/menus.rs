@@ -772,7 +772,7 @@ mod tests {
     /// the title stays the label (a wiki link cannot carry them as written).
     #[test]
     fn wiki_titles_are_safe_targets() {
-        let w = super::links::wiki_parts;
+        let w = crate::editor::links::wiki_parts;
         assert_eq!(w("Ideas"), (String::from("Ideas"), String::from("Ideas")));
         assert_eq!(
             w("A|B]C\nD"),

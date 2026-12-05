@@ -1872,12 +1872,12 @@ impl Element for RichTextElement {
                 if !is_wiki(m) {
                     continue;
                 }
-                let rects = layout.rects_for(range);
                 let next = self
                     .text
                     .text
                     .get(range.end..)
                     .and_then(|s| s.chars().next());
+                let rects = layout.rects_for(range);
                 let end = rects.len().saturating_sub(1);
                 for (i, r) in rects.into_iter().enumerate() {
                     let inset = ((r.size.height - px(self.spec.size * 1.25)) / 2.).max(px(0.));
