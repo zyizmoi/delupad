@@ -23,8 +23,10 @@ fn fixtures() -> Vec<(String, String)> {
 
 /// Frontmatter, blocks and gaps must tile the source exactly, in order, with whitespace-only gaps.
 fn check_tiling(name: &str, src: &str, doc: &Document) {
+    let mut rebuilt = doc
+        .frontmatter()
+        .map_or(String::new(), |f| src[..f.range.start].to_string());
     let mut pos = doc.frontmatter().map_or(0, |f| f.range.end);
-    let mut rebuilt = String::new();
     if let Some(f) = doc.frontmatter() {
         rebuilt.push_str(&src[f.range.clone()]);
     }
@@ -56,6 +58,12 @@ fn check_tiling(name: &str, src: &str, doc: &Document) {
     assert_eq!(rebuilt, src, "{name}: tiling lost bytes");
 }
 
+#[test]
+fn a_bom_frontmatter_and_body_tile_the_source() {
+    let src = "\u{feff}---\ntitle: A\n---\n\nBody.\n";
+    let doc = parse(src);
+    check_tiling("bom", src, &doc);
+}
 #[test]
 fn fixtures_tile_and_roundtrip() {
     let all = fixtures();
