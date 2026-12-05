@@ -4848,13 +4848,12 @@ fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
         w.voice_maybe_title(cx);
         ix.is_some()
     });
-    if offered {
-        assert_eq!(
-            consent_pending(&ws, cx),
-            Some(crate::delu_consent::Action::VoiceTitle)
-        );
-        assert_eq!(mock.calls(), 0);
-    }
+    assert!(offered, "the card offers a new note");
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::VoiceTitle)
+    );
+    assert_eq!(mock.calls(), 0);
 }
 
 /// The sheet and its pending request belong to the window that asked; a second window is not
@@ -5025,6 +5024,32 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
         crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
     });
     assert!(!reopened && !consent_open(&ws, cx));
+}
+
+/// An automatic read opens the sheet once; after Not now it never reopens by itself.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn an_automatic_read_opens_the_sheet_but_not_after_not_now(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    let opened = ws.update(cx, |_, cx| {
+        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
+    });
+    assert!(opened && consent_open(&ws, cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::AutoRead)
+    );
+    assert_eq!(mock.calls(), 0);
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    let again = ws.update(cx, |_, cx| {
+        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
+    });
+    assert!(!again && !consent_open(&ws, cx));
+    assert_eq!(mock.calls(), 0);
 }
 
 /// The hold covers the sends that are not Check me: a run handed to `reader_start`, and Argue
