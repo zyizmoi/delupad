@@ -3509,19 +3509,47 @@ pub fn cached_remote(url: &str) -> Option<PathBuf> {
 }
 
 /// Pasted HTML images: `data:` URIs and local files become owned assets;
-/// unreadable ones are dropped. Remote images stay remote.
+/// unreadable ones are dropped. Remote images stay remote. A paste is the
+/// user's own action, so the files it names are copied wherever they are.
 pub(crate) fn localize_pasted_images(blocks: &mut Vec<Block>) {
-    localize_images_in(&Store::assets_dir(), blocks)
+    localize_images_in(&Store::assets_dir(), blocks, None);
 }
 
-/// `localize_pasted_images` into `assets` (an import's library's).
-pub(crate) fn localize_images_in(assets: &Path, blocks: &mut Vec<Block>) {
+/// `localize_pasted_images` into `assets` (an import's library's). `root`: the
+/// folder the user imported; a note linking a picture outside it (`../…`, a
+/// `file://` URL, a vault found above the picked folder) has that picture
+/// skipped rather than copied out of a folder the user did not import. `None`
+/// copies every local picture (a paste). Returns how many were skipped.
+pub(crate) fn localize_images_in(
+    assets: &Path,
+    blocks: &mut Vec<Block>,
+    root: Option<&Path>,
+) -> usize {
+    let root = root.map(|r| {
+        r.fs_canonicalize()
+            .unwrap_or_else(|_| delu_doc::paths::lexical(r))
+    });
+    localize_blocks_in(assets, blocks, root.as_deref())
+}
+
+/// Whether `file` is under `root` (already canonical). Resolved through symlinks
+/// where it can be: a link inside the folder that points out is out. A file that
+/// does not resolve is judged by the path as written, and is dropped as unreadable.
+fn inside(file: &Path, root: &Path) -> bool {
+    file.fs_canonicalize()
+        .unwrap_or_else(|_| delu_doc::paths::lexical(file))
+        .starts_with(root)
+}
+
+/// `localize_images_in`, with `root` already canonical.
+fn localize_blocks_in(assets: &Path, blocks: &mut Vec<Block>, root: Option<&Path>) -> usize {
     use base64::Engine;
+    let mut left_out = 0;
     blocks.retain_mut(|b| {
-        localize_images_in(assets, &mut b.children);
+        left_out += localize_blocks_in(assets, &mut b.children, root);
         if let BlockKind::Table(t) = &mut b.kind {
             for cell in t.rows.iter_mut().flatten() {
-                localize_images_in(assets, &mut cell.blocks);
+                left_out += localize_blocks_in(assets, &mut cell.blocks, root);
                 if cell.blocks.is_empty() && !cell.is_covered() {
                     cell.blocks.push(Block::text(""));
                 }
@@ -3545,6 +3573,12 @@ pub(crate) fn localize_images_in(assets: &Path, blocks: &mut Vec<Block>) {
             image_block_named(assets, &bytes, &ext, None)
         } else if let Some(file) = local_file(src) {
             // Any absolute path, Windows' `C:\…` too: never left pointing at the folder it came from.
+            // An import copies only what is inside the folder the user picked: a `../` or `file://`
+            // picture from elsewhere is skipped, not carried out of someone else's folder.
+            if root.is_some_and(|root| !inside(&file, root)) {
+                left_out += 1;
+                return false;
+            }
             image_block_from_file_in(assets, &file)
         } else {
             return true;
@@ -3576,13 +3610,14 @@ pub(crate) fn localize_images_in(assets: &Path, blocks: &mut Vec<Block>) {
             Err(_) => false,
         }
     });
+    left_out
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         BAD_DIMS, cap, clipboard_image_data, decode, decode_png, local_file, local_image_path,
-        pasted_remote,
+        localize_images_in, pasted_remote,
     };
     use crate::model::{Block, BlockKind, RichText};
     use gpui::ImageFormat;
@@ -3709,6 +3744,67 @@ mod tests {
         let ua = rx.recv().unwrap();
         assert!(ua.starts_with("user-agent: mozilla/5.0"), "got: {ua:?}");
         assert!(dest.fs_is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An import copies only the pictures inside the folder it was given: a picture
+    /// above it (by path or `file://`) and a symlink leading out are skipped and
+    /// counted; a `data:` picture is not a file and is still taken.
+    #[test]
+    fn imported_pictures_stay_inside_their_folder() {
+        use base64::Engine as _;
+        use delu_doc::vfs::PathExt as _;
+        let dir = std::env::temp_dir().join(format!("qmd-confine-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("picked");
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let inside = photo(&root, 8, 8);
+        let above = photo(&elsewhere, 9, 9);
+
+        // Under the root: copied into `assets`, nothing skipped.
+        let assets = dir.join("assets-in");
+        let mut blocks = vec![img(&inside.to_string_lossy())];
+        assert_eq!(localize_images_in(&assets, &mut blocks, Some(&root)), 0);
+        assert!(
+            matches!(&blocks[0].kind, BlockKind::Image { src, .. } if std::path::Path::new(src).starts_with(&assets))
+        );
+
+        // Above the root, by path and by `file://`: both dropped and counted.
+        let assets = dir.join("assets-out");
+        let mut blocks = vec![
+            img(&above.to_string_lossy()),
+            img(&format!("file://{}", above.display())),
+        ];
+        assert_eq!(localize_images_in(&assets, &mut blocks, Some(&root)), 2);
+        assert!(blocks.is_empty());
+        assert!(!assets.fs_exists(), "a skipped picture makes no folder");
+
+        // A missing picture under the root is dropped as unreadable, not as outside.
+        let assets = dir.join("assets-gone");
+        let mut blocks = vec![img(&root.join("gone.jpg").to_string_lossy())];
+        assert_eq!(localize_images_in(&assets, &mut blocks, Some(&root)), 0);
+        assert!(blocks.is_empty());
+
+        // `data:` has no path and is taken under any root.
+        let assets = dir.join("assets-data");
+        let b64 = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&inside).unwrap());
+        let mut blocks = vec![img(&format!("data:image/jpeg;base64,{b64}"))];
+        assert_eq!(localize_images_in(&assets, &mut blocks, Some(&root)), 0);
+        assert!(
+            matches!(&blocks[0].kind, BlockKind::Image { src, .. } if std::path::Path::new(src).starts_with(&assets))
+        );
+
+        // The canonical check, not a string prefix: a link inside that leads out is out.
+        #[cfg(unix)]
+        {
+            let link = root.join("link.jpg");
+            std::os::unix::fs::symlink(&above, &link).unwrap();
+            let assets = dir.join("assets-link");
+            let mut blocks = vec![img(&link.to_string_lossy())];
+            assert_eq!(localize_images_in(&assets, &mut blocks, Some(&root)), 1);
+            assert!(blocks.is_empty());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
