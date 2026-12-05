@@ -258,21 +258,29 @@ pub(crate) fn main_window_options(
     }
 }
 
-/// The main window, at `at` or else the remembered spot.
-pub(crate) fn open_main_window(scripted: bool, at: Option<Bounds<Pixels>>, cx: &mut App) {
+/// The main window, at `at` or else the remembered spot. Creation is a task
+/// (GPUI makes windows without re-entering the active window); callers that
+/// need the window before they continue await it.
+pub(crate) fn open_main_window(
+    scripted: bool,
+    at: Option<Bounds<Pixels>>,
+    cx: &mut App,
+) -> Task<anyhow::Result<WindowHandle<app::Workspace>>> {
     let options = devtools::parked(main_window_options(scripted, at, cx), cx);
     cx.open_window(options, |window, cx| {
         devtools::start(window, cx);
         selftest::start(window, cx);
         cx.new(|cx| app::Workspace::new(window, cx))
     })
-    .expect("open window");
 }
 
 /// A main window that isn't shown, to take Markdown files from outside the library: each opens in a
 /// window of its own and this one closes, so opening a file from the Finder brings up that file
 /// alone (#523).
-pub(crate) fn open_main_window_for_files(scripted: bool, cx: &mut App) {
+pub(crate) fn open_main_window_for_files(
+    scripted: bool,
+    cx: &mut App,
+) -> Task<anyhow::Result<WindowHandle<app::Workspace>>> {
     let options = devtools::parked(
         WindowOptions {
             show: false,
@@ -289,7 +297,6 @@ pub(crate) fn open_main_window_for_files(scripted: bool, cx: &mut App) {
             w
         })
     })
-    .expect("open window");
 }
 
 /// Everything that needs the library, then the main window.
@@ -321,27 +328,39 @@ fn start(
     app::set_menus(cx);
     devtools::before_windows();
     // Started to open Markdown files: they may all be outside the library, each in a window of its own (#523).
-    if incoming.only_markdown() {
+    let files_only = incoming.only_markdown();
+    let opened = if files_only {
         open_main_window_for_files(scripted, cx)
     } else {
         open_main_window(scripted, None, cx)
-    }
-    // A synced library (or one used elsewhere) moves to real folders only once the user agrees.
-    if let store::MigrationState::NeedsConsent(r) =
-        store::Store::migration_state(&store::Store::active_dir())
-        && settings::migrate_ask_due()
-        && let Some(ws) = cx
-            .windows()
-            .into_iter()
-            .find_map(|w| w.downcast::<app::Workspace>())
-    {
-        let _ = ws.update(cx, |w, _, cx| {
-            w.confirm = Some(app::Confirm::Migrate(r));
-            cx.notify();
+    };
+    // The window is a task (GPUI creates windows asynchronously); the rest of
+    // start-up waits for it, as it always did.
+    cx.spawn(async move |cx| {
+        if let Err(err) = opened.await {
+            log::error!("opening the main window failed: {err:#}");
+            return;
+        }
+        cx.update(|cx| {
+            // A synced library (or one used elsewhere) moves to real folders only once the user agrees.
+            if let store::MigrationState::NeedsConsent(r) =
+                store::Store::migration_state(&store::Store::active_dir())
+                && settings::migrate_ask_due()
+                && let Some(ws) = cx
+                    .windows()
+                    .into_iter()
+                    .find_map(|w| w.downcast::<app::Workspace>())
+            {
+                let _ = ws.update(cx, |w, _, cx| {
+                    w.confirm = Some(app::Confirm::Migrate(r));
+                    cx.notify();
+                });
+            }
+            incoming.deliver(cx);
+            local_folders::follow_folder_list(cx);
         });
-    }
-    incoming.deliver(cx);
-    local_folders::follow_folder_list(cx);
+    })
+    .detach();
 }
 
 /// Fonts, keys, preferences and theme: the same for the desktop and the web build.
@@ -459,7 +478,7 @@ fn main() {
                 .await;
             cx.update(|cx| {
                 if cx.windows().is_empty() {
-                    open_main_window(false, None, cx)
+                    open_main_window(false, None, cx).detach();
                 }
             });
         })
