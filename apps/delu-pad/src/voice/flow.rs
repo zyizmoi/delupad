@@ -669,7 +669,12 @@ impl Workspace {
     /// Delu reads what was just filed (spec §9, the `Filed` trigger): the inserted blocks only, as
     /// an automatic run that may run on battery, counts in the hourly cap and keeps the 90 s gap.
     /// A read that has to wait for the gap sleeps once until it ends.
-    fn voice_read_filed(&mut self, id: &str, filed: &delu_voice::Filed, cx: &mut Context<Self>) {
+    pub(crate) fn voice_read_filed(
+        &mut self,
+        id: &str,
+        filed: &delu_voice::Filed,
+        cx: &mut Context<Self>,
+    ) {
         if !crate::settings::prefs().voice.read_after_filing
             || self.current.as_deref() != Some(id)
             || self.reader.bridge.is_none()
@@ -696,7 +701,13 @@ impl Workspace {
         };
         let env = self.reader_sense().env_state();
         self.reader_sync_client(cx);
-        if crate::delu_consent::request(crate::delu_consent::Action::AutoRead, cx) {
+        if crate::delu_consent::request_auto(
+            crate::delu_consent::Action::VoiceRead {
+                id: id.to_owned(),
+                filed: filed.clone(),
+            },
+            cx,
+        ) {
             return;
         }
         let run = self.reader.bridge.as_mut().map(|b| {
