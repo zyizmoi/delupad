@@ -1,9 +1,10 @@
 #!/bin/sh
-# Blocks a commit that stages a provider key or private key (cargo xtask guard secrets --staged), and one whose
-# staged Rust files are not rustfmt-clean (CI's first step is cargo xtask fmt --check).
+# Blocks a commit that stages a provider key or private key (cargo xtask guard secrets --staged), that names
+# the old fork outside docs (cargo xtask guard brand), and one whose staged Rust files are not rustfmt-clean
+# (CI's first step is cargo xtask fmt --check).
 # Enabled by scripts/install-hooks.sh (git config core.hooksPath .githooks). Bypass: git commit --no-verify.
-# Checks only staged .rs files, skips vendored code (any vendor/ directory) and merge commits.
-# Paths are matched by glob, so it works for app/ and apps/<name>/ layouts and inside git worktrees.
+# Checks only staged .rs files for secrets and format, skips vendored code (any vendor/ directory) and merge
+# commits. Paths are matched by glob, so it works for app/ and apps/<name>/ layouts and inside git worktrees.
 
 git rev-parse -q --verify MERGE_HEAD > /dev/null 2>&1 && exit 0
 
@@ -33,6 +34,19 @@ if [ -x "$xtask_bin" ]; then
   esac
 else
   echo "pre-commit: target/debug/xtask is not built, skipping the secret scan (cargo build -p xtask)" >&2
+fi
+
+# The brand guard (AGENTS.md): the old fork's name belongs only in docs, and CI's guard brand step was reached
+# once through a test helper. About half a second over the whole tree, so it runs on every commit.
+if [ -x "$xtask_bin" ]; then
+  if ! brand_out=$("$xtask_bin" guard brand 2>&1); then
+    printf '%s\n' "$brand_out" >&2
+    echo "pre-commit: the brand guard failed (see above); AGENTS.md allows the old fork name in docs only." >&2
+    echo "(git commit --no-verify skips this check.)" >&2
+    exit 1
+  fi
+else
+  echo "pre-commit: target/debug/xtask is not built, skipping the brand guard (cargo build -p xtask)" >&2
 fi
 
 # The first-launch demo library (apps/delu-pad/demo/demo.qmdb) is generated from platforms/web/delu-demo: a
