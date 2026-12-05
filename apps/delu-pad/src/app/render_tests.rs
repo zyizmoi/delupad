@@ -230,6 +230,36 @@ fn editor_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
     })
 }
 
+/// QA 47 item 2: the palette's "Open settings" from the Graph. The entries above call the
+/// palette's row directly from a note; the real route is the field's Enter on the Graph page,
+/// where the old dispatched action reached no handler and the page stayed on the Graph.
+#[gpui::test]
+fn open_settings_from_the_graph_by_the_palettes_enter(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("Open settings", cx));
+        });
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    // the field's own Enter: the keymap's Submit, then the palette's run
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Settings,
+        "the Graph's palette Enter opens Settings"
+    );
+}
+
 /// Every way into Settings has the same close, and it returns to the same note with the caret,
 /// the selection and the scroll where they were.
 #[gpui::test]
@@ -4587,6 +4617,41 @@ fn a_drawer_rows_menu_opens_by_long_press_and_right_click(cx: &mut TestAppContex
             "a right-click opens the row menu"
         );
     });
+}
+
+/// QA 46: the browser's longPress probe opens a drawer row's menu without taking the keys. A focus
+/// from a script is no tap: the mobile browser zooms the page in on one (the app redrew at a third
+/// of its width at DPR 3), so the probe's opener leaves the focus where it was.
+#[gpui::test]
+fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    // the drawer's 160 ms presence runs on the wall clock (design::motion), not the test clock
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    let slot = format!("touch-more-{id}");
+    let more = ws
+        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
+        .expect("the row is drawn");
+    let at = gpui::point(more.left() - px(40.), more.center().y);
+    ws.update_in(cx, |w, window, cx| {
+        w.open_touch_row_menu_at(&id, at, gpui::Anchor::TopLeft, false, window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.row_menu.as_ref().map(|m| m.id.as_str()),
+            Some(id.as_str()),
+            "the probe's long press opens the row's menu"
+        );
+    });
+    assert!(editor_focused(&ws, cx), "the keys stay where they were");
 }
 
 /// QA 45 item 3: the arrow keys walk the sidebar's rows, and the row the keys are on is lit (its
