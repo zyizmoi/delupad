@@ -50,8 +50,8 @@ pub(crate) struct ScopeUi {
     /// The menu is open, and where its button is.
     pub(crate) open: bool,
     pub(crate) bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The set last made: (scene, scope, open note, today) it was made for, its number, the notes in it.
-    cache: RefCell<Option<(usize, Scope, Option<String>, u32, u64, Rc<HashSet<u32>>)>>,
+    /// The set last made: (scene id, scope, open note, today) it was made for, its number, the notes in it.
+    cache: RefCell<Option<(u64, Scope, Option<String>, u32, u64, Rc<HashSet<u32>>)>>,
     count: Cell<u64>,
 }
 
@@ -74,7 +74,7 @@ impl ScopeUi {
         if self.scope == Scope::All {
             return None;
         }
-        let sid = Rc::as_ptr(scene) as usize;
+        let sid = scene.id;
         let open = open.map(str::to_owned);
         if let Some((s, sc, o, day, n, set)) = &*self.cache.borrow()
             && *s == sid
@@ -336,6 +336,7 @@ mod tests {
     #[test]
     fn a_tag_scope_reads_the_scene_and_caches_it() {
         let mut scene = Scene::default();
+        scene.id = 1;
         for i in 0..3 {
             let mut n = note(None);
             n.key = NoteKey::new(format!("n{i}.md")).unwrap();
@@ -357,7 +358,9 @@ mod tests {
             .unwrap();
         assert_eq!(n, n2);
         assert!(Rc::ptr_eq(&set, &set2), "the cache hands back the same set");
-        let other = Rc::new(Scene::default());
+        let mut other = Scene::default();
+        other.id = 2;
+        let other = Rc::new(other);
         let (n3, _) = ui
             .set(&other, None, super::super::scene::ALL_ON, 1)
             .unwrap();

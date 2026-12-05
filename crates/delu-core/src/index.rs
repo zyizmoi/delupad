@@ -1,10 +1,13 @@
-//! The in-memory note index and Obsidian-style link resolution.
+//! The in-memory note index; links resolve through [`LinkIndex`], the same code the idea
+//! graph uses.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
 
 use delu_annot::NoteId;
 use delu_md::WikiLink;
 use delu_ports::VaultPath;
+
+use crate::links::LinkIndex;
 
 /// What the index knows about one note.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,70 +81,18 @@ pub(crate) fn fold_case(s: &str) -> String {
         .collect()
 }
 
-fn strip_md(s: &str) -> &str {
-    let n = s.len();
-    if n >= 3
-        && s.get(n - 3..)
-            .is_some_and(|e| e.eq_ignore_ascii_case(".md"))
-    {
-        s.get(..n - 3).unwrap_or(s)
-    } else {
-        s
-    }
-}
-
-/// `dir` + `rel`, resolving '.' and '..'. `None` if it climbs out of the vault.
-fn normalize(dir: &str, rel: &str) -> Option<String> {
-    let mut parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
-    for seg in rel.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            s => parts.push(s),
-        }
-    }
-    Some(parts.join("/"))
-}
-
-/// The shallowest, then shortest, path in `paths`.
-fn nearest(paths: &BTreeSet<VaultPath>) -> Option<&VaultPath> {
-    paths
-        .iter()
-        .min_by_key(|p| (p.depth(), p.as_str().len(), p.as_str()))
-}
-
 #[derive(Default)]
 pub(crate) struct Index {
     notes: BTreeMap<VaultPath, Entry>,
-    /// Lower-cased file stem -> notes with that stem.
-    by_stem: HashMap<String, BTreeSet<VaultPath>>,
-    /// Lower-cased frontmatter alias -> notes that list it.
-    by_alias: HashMap<String, BTreeSet<VaultPath>>,
-    /// Lower-cased path without ".md" -> note.
-    by_key: HashMap<String, VaultPath>,
-}
-
-fn path_key(path: &VaultPath) -> String {
-    fold_case(strip_md(path.as_str()))
+    /// The notes' names, paths and aliases, and how a link finds them.
+    links: LinkIndex,
 }
 
 impl Index {
     pub(crate) fn insert(&mut self, path: &VaultPath, text: String) -> &NoteMeta {
         self.remove(path);
-        self.by_stem
-            .entry(fold_case(path.stem()))
-            .or_default()
-            .insert(path.clone());
-        self.by_key.insert(path_key(path), path.clone());
         let meta = NoteMeta::build(path, &text);
-        for alias in &meta.aliases {
-            self.by_alias
-                .entry(fold_case(alias))
-                .or_default()
-                .insert(path.clone());
-        }
+        self.links.insert(path, &meta.aliases);
         &self
             .notes
             .entry(path.clone())
@@ -151,23 +102,7 @@ impl Index {
 
     pub(crate) fn remove(&mut self, path: &VaultPath) -> Option<Entry> {
         let old = self.notes.remove(path)?;
-        let stem = fold_case(path.stem());
-        if let Some(set) = self.by_stem.get_mut(&stem) {
-            set.remove(path);
-            if set.is_empty() {
-                self.by_stem.remove(&stem);
-            }
-        }
-        self.by_key.remove(&path_key(path));
-        for alias in &old.meta.aliases {
-            let key = fold_case(alias);
-            if let Some(set) = self.by_alias.get_mut(&key) {
-                set.remove(path);
-                if set.is_empty() {
-                    self.by_alias.remove(&key);
-                }
-            }
-        }
+        self.links.remove(path);
         Some(old)
     }
 
@@ -183,40 +118,9 @@ impl Index {
         self.notes.len()
     }
 
-    /// Resolves a link written in `from`.
-    ///
-    /// Names match the file name without extension, ignoring case; if several notes share it
-    /// the shallowest, then shortest path wins. Links with a '/' are tried relative to the
-    /// linking note's folder, then from the vault root, then as the tail of any path. Only when
-    /// no note has the name does a frontmatter alias match, with the same tie-break.
+    /// Resolves a link written in `from`, as [`LinkIndex::resolve`] does.
     pub(crate) fn resolve(&self, from: &VaultPath, link: &WikiLink) -> Option<&VaultPath> {
-        let target = link.target.trim();
-        if target.is_empty() {
-            return self.notes.get_key_value(from).map(|(k, _)| k);
-        }
-        let target = strip_md(target.trim_start_matches('/'));
-        let by_name = if target.contains('/') {
-            self.resolve_path(from, target)
-        } else {
-            self.by_stem.get(&fold_case(target)).and_then(nearest)
-        };
-        by_name.or_else(|| self.by_alias.get(&fold_case(target)).and_then(nearest))
-    }
-
-    fn resolve_path(&self, from: &VaultPath, target: &str) -> Option<&VaultPath> {
-        let relative = normalize(from.parent(), target);
-        let rooted = normalize("", target);
-        for key in [relative, rooted].into_iter().flatten() {
-            if let Some(p) = self.by_key.get(&fold_case(&key)) {
-                return Some(p);
-            }
-        }
-        let tail = format!("/{}", fold_case(target));
-        self.by_key
-            .iter()
-            .filter(|(k, _)| k.ends_with(&tail))
-            .map(|(_, p)| p)
-            .min_by_key(|p| (p.depth(), p.as_str().len(), p.as_str()))
+        self.links.resolve(from, &link.target)
     }
 }
 
@@ -370,6 +274,6 @@ mod tests {
         // Re-indexing without the alias drops it from the table.
         put(&mut ix, "B/B.md", "# No alias now\n");
         assert_eq!(r(&ix), None);
-        assert!(ix.by_alias.is_empty());
+        assert_eq!(ix.links.alias_count(), 0);
     }
 }
