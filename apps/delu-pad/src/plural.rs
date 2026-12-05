@@ -1,10 +1,5 @@
 //! Counts with their noun: "1 note", "2 notes".
 
-/// `n` and the singular noun when `n` is 1, otherwise `n` and the plural.
-pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
 /// `count` for nouns that add an "s".
 pub(crate) fn counted(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
@@ -35,7 +30,6 @@ mod tests {
         assert_eq!(counted(1, "connection"), "1 connection");
         assert_eq!(counted(0, "note"), "0 notes");
         assert_eq!(counted(2, "tension"), "2 tensions");
-        assert_eq!(count(1, "item", "items"), "1 item");
     }
 
     #[test]

@@ -103,6 +103,10 @@ impl WebSpeech {
     }
 
     /// Updates the stored consent (the sheet's "Use it", or Settings).
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(dead_code, reason = "native-only: the browser build never reaches it")
+    )]
     pub(crate) fn set_consent(&mut self, on: bool) {
         self.consent = on;
     }

@@ -5,8 +5,6 @@
 //! * `prefs`, `library`, `vault`, `build`, `core`, `checks`, `usage`: GPUI-free and unit-tested.
 //! * `model`: the GPUI entity, with the scheduling (CONSTITUTION articles 1, 2 and 4).
 
-#![allow(dead_code)]
-
 pub(crate) mod build;
 pub(crate) mod checks;
 pub(crate) mod core;

@@ -67,27 +67,6 @@ struct ThumbContent {
 }
 type Thumb = Rc<ThumbContent>;
 
-/// When `path` last changed, asked of the disk at most every 2 s: every card is drawn each
-/// frame (a folder card's hover, a scroll), and a frame waiting on the disk drops.
-fn modified(path: &std::path::Path) -> Option<std::time::SystemTime> {
-    thread_local! { static SEEN: std::cell::RefCell<HashMap<std::path::PathBuf, (web_time::Instant, Option<std::time::SystemTime>)>> = Default::default(); }
-    SEEN.with(|seen| {
-        let mut seen = seen.borrow_mut();
-        let now = web_time::Instant::now();
-        if let Some((at, t)) = seen.get(path)
-            && now.duration_since(*at) < std::time::Duration::from_secs(2)
-        {
-            return *t;
-        }
-        if seen.len() > 4096 {
-            seen.retain(|_, (at, _)| now.duration_since(*at) < std::time::Duration::from_secs(2));
-        }
-        let t = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        seen.insert(path.to_path_buf(), (now, t));
-        t
-    })
-}
-
 fn has_subpage_list(blocks: &[crate::model::Block]) -> bool {
     blocks.iter().any(|b| match &b.kind {
         BlockKind::SubPageList => true,
@@ -1088,10 +1067,6 @@ pub struct FolderPage {
     pub(crate) folder_list_scroll: UniformListScrollHandle,
     grid_scrollbar: Rc<crate::design::ScrollBar>,
     list_scrollbar: Rc<crate::design::ScrollBar>,
-    /// The 搜索 dialog's results (`search.rs`).
-    #[allow(dead_code)]
-    // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    pub(crate) search_scrollbar: Rc<crate::design::ScrollBar>,
     sort: PageSort,
     sort_dir: SortDir,
     folders_first: bool,
@@ -1133,7 +1108,6 @@ impl Default for FolderPage {
                 0.,
                 crate::design::scroll::WINDOW_R,
             )),
-            search_scrollbar: Default::default(),
             // Manual: the sidebar's order (`Meta::place`), so both lists read the same.
             sort: PageSort::Manual,
             sort_dir: SortDir::Desc,
@@ -1434,7 +1408,15 @@ impl Workspace {
         {
             return l.entries.clone();
         }
-        let entries = Rc::new(level_of(&self.entries, parent, order));
+        // The sidebar and the Move dialog hide folders named by a "- Name" line in the library's
+        // folder order (delu_shell::hidden_by_order); the page must not offer one they cannot reach.
+        let hidden = self.shell.order();
+        let entries: Rc<Vec<Entry>> = Rc::new(
+            level_of(&self.entries, parent, order)
+                .into_iter()
+                .filter(|e| hidden.is_none_or(|o| !crate::delu_shell::hidden_by_order(o, e)))
+                .collect(),
+        );
         *level = Some(Level {
             key,
             parent: parent.map(str::to_string),

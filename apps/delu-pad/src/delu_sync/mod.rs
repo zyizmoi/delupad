@@ -6,8 +6,6 @@
 //!   exist (`stub`) and Settings says honestly that sync is not available in the browser.
 //! * `ui`: the Settings section, the status line, the conflict banner and the merge view.
 
-#![allow(dead_code)]
-
 pub(crate) mod model;
 pub(crate) mod prefs;
 
