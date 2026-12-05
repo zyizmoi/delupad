@@ -5107,14 +5107,14 @@ impl Store {
             let stamp = md
                 .as_ref()
                 .and_then(|m| Some((m.modified().ok()?, m.len())));
+            // The listing's entry takes the file's time; the index keeps what the device files
+            // say (0 for a pin-only item), so this derived time is never written back into them:
+            // a device-file write here made the next list load the metadata again (main CI).
             if meta.modified == 0
                 && let Some((t, _)) = stamp
                 && let Ok(secs) = t.duration_since(UNIX_EPOCH)
             {
                 meta.modified = secs.as_secs();
-                if let Some(m) = self.index.get_mut(&id) {
-                    m.modified = meta.modified;
-                }
             }
             if meta.created == 0 {
                 meta.created = crate::vfs::file_times(&p).map_or(meta.modified, |(made, _)| made);
