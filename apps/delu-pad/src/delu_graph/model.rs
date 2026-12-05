@@ -76,6 +76,9 @@ pub(crate) enum GraphEvent {
     Changed,
     /// Confirm or undo wrote this note (a path in the library): the editor reloads it, keeping the caret.
     NoteWritten(String),
+    /// A manual relation check was asked for while the consent sheet is unanswered: the window
+    /// opens its sheet and the pass waits.
+    Consent,
     /// What the relation checks spent today changed: (day, micro-dollars), to save with the reader's.
     Spend(u64, u64),
 }
@@ -1179,9 +1182,7 @@ impl GraphModel {
     /// Starts the first pass over the whole library, inside the same two caps.
     pub(crate) fn start_library_pass(&mut self, cx: &mut Context<Self>) {
         if self.llm.as_ref().is_some_and(|l| l.disclosure_held) {
-            crate::delu_consent::request_relations(cx);
-            cx.emit(GraphEvent::Changed);
-            cx.notify();
+            cx.emit(GraphEvent::Consent);
             return;
         }
         self.library_pass = true;

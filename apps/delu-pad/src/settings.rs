@@ -318,6 +318,16 @@ pub fn load() {
         p.doc_family = look.doc_family.unwrap_or(d.doc_family);
         p.doc_size = look.doc_size.unwrap_or(d.doc_size);
     }
+    // The web keeps a key in the tab's memory only, so a page load starts a new key session: the
+    // consent answer does not outlive the key (design §4.1). Later loads in the same page (a top
+    // folder coming to the front) keep the answer.
+    #[cfg(target_family = "wasm")]
+    {
+        static CLEARED: AtomicBool = AtomicBool::new(false);
+        if !CLEARED.swap(true, Ordering::Relaxed) {
+            p.reader.confirmed.clear();
+        }
+    }
     #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
     crate::delu_settings::preselect_dev_proxy(&mut p.reader);
     apply(p);
@@ -368,6 +378,10 @@ static THEMES_DIR: std::sync::Mutex<std::path::PathBuf> =
     std::sync::Mutex::new(std::path::PathBuf::new());
 
 fn apply(p: Preferences) {
+    // A test thread keeps its own copy, so tests running beside it cannot change what it reads
+    // back between a `set_pref` and the frame that acts on it (test_state::fresh starts from here).
+    #[cfg(test)]
+    TEST_PREFS.with(|t| *t.borrow_mut() = Some(p.clone()));
     FEISHU.store(p.feishu, Ordering::Relaxed);
     crate::model::set_untitled(localize(crate::model::UNTITLED));
     crate::design::motion::set_gentle(p.motion == "low");
