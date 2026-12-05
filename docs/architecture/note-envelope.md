@@ -791,28 +791,28 @@ shared as a dev-dependency or a `delu-md` test-support feature, per §6.1.
 
 ## 8. Owner decisions
 
-1. **UTF-16 refusal UX (open).** §2 decides **refuse** (decode-and-re-encode is out of
-   scope). Where the refusal becomes visible to the user is not decided here: today the
-   git path silently writes a conflict copy (`delu-git/src/merge.rs:169-176`) and a vault
-   read that fails UTF-8 is skipped by `shown.rs`. Owner: should a non-UTF-8 `.md` show
-   an explicit "not UTF-8, left untouched" warning, or stay silent? Recommend explicit,
-   because silence looks like data loss.
-2. **proptest (decided, with a fallback for the owner).** §6.1 uses a hand-rolled
-   generator. If the owner prefers `proptest` (already in `Cargo.lock:5658` via vendored
-   `gpui`), that is a **new dev-dependency** for four crates and needs the Article 6
-   review + a binary/wasm delta note in the PR. Recommend keeping the hand-rolled
-   generator (zero dependency cost).
-3. **`merge_file::write` BOM drop (behaviour change, confirm).** §4.2 / §5 step 4 stops
-   dropping the BOM (`merge_file.rs:97`, comment at `:92`). This changes a documented
-   legacy behaviour of the doc-level merge. Under this model dropping the BOM is a bug,
-   so the spec decides "preserve"; owner confirms the legacy doc-merge path may change.
-4. **`front_matter()` blank-line folding (confirm).** `delu-doc/src/markdown.rs:1098-1099`
-   folds leading blank body lines into the returned "front" string. §4.6 keeps this as a
-   product behaviour and names the offset (`FrontMatterEnd`) that starts the body. Owner
-   confirms this is intentional and not a latent bug to fix in the same pass.
-5. **Delete `frontmatter_end` (clean cutover).** §5 step 7 deletes the public
-   `delu_md::frontmatter_end` (`frontmatter.rs:416-427`) in favour of
+All five were decided by the owner on 5 Dec 2026. They are binding for the
+implementation; the notes below keep the reasoning of each.
+
+1. **UTF-16 refusal UX: Decided — refuse, with an explicit warning.** A non-UTF-8
+   `.md` is never rewritten, and the user always sees a small, non-blocking warning:
+   "Not UTF-8 — left untouched" on that file's row, or once as a toast when sync or
+   open meets it. Never silent: silence looks like data loss, and a file the user can
+   see but the app will not touch must say why. The refusal path stays as §2 describes
+   (git keeps the conflict copy; no decode, no partial merge, no write).
+2. **Generator: Decided — hand-rolled.** §6.1 keeps the ~40-line deterministic `mod gen`
+   duplicated in the test files. `proptest` would be a new dev-dependency for four crates
+   (Article 6 review plus a binary/wasm delta note) for no coverage this generator does
+   not give. No proptest dependency is added.
+3. **`merge_file::write`: Decided — preserve the BOM.** §4.2 / §5 step 4 stops dropping
+   the BOM (`merge_file.rs:97`, comment at `:92`). The owner accepts the behaviour change
+   to this legacy doc-level merge: under this model dropping the BOM is a bug.
+4. **`front_matter()` blank-line folding: Decided — keep it as product behaviour.**
+   `delu-doc/src/markdown.rs:1098-1099` folds leading blank body lines into the returned
+   "front" string. This is intentional, not a latent bug. §4.6 keeps it and names the
+   offset (`FrontMatterEnd`) that starts the body; no behaviour change in this pass.
+5. **Delete `delu_md::frontmatter_end`: Decided — clean cutover, no shim.** §5 step 7
+   deletes the public `delu_md::frontmatter_end` (`frontmatter.rs:416-427`) in favour of
    `layout.front_matter_end()`. All in-repo callers are listed in §4.7 and migrate in
-   step 4; no external consumers exist in this workspace. Per AGENTS.md "Default clean
-   cutover" no shim is kept. Owner confirms there is no downstream consumer outside
-   this repo before deletion.
+   step 4; there are no external consumers. Per AGENTS.md "Default clean cutover" no
+   alias, re-export or `#[deprecated]` shim is kept.
