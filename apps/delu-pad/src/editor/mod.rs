@@ -7,6 +7,7 @@ mod ctxmenu;
 pub use delu_doc::editor::core;
 mod doc_icon;
 mod drag;
+mod effects;
 pub mod emoji;
 mod emoji_picker;
 mod file;
