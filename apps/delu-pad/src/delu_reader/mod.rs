@@ -46,7 +46,6 @@ pub(crate) mod env;
 pub(crate) mod kinds;
 pub(crate) mod layout;
 // reason: wired in when the settings UI lands; the bridge is built and checked now
-pub(crate) mod llm;
 pub(crate) mod marks;
 pub(crate) mod provider;
 pub(crate) mod runtime;

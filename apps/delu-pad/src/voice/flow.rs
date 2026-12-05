@@ -710,6 +710,9 @@ impl Workspace {
         ) {
             return;
         }
+        if crate::delu_consent::live_held(cx) {
+            return;
+        }
         let run = self.reader.bridge.as_mut().map(|b| {
             let _ = b.sync_note(&path, &md);
             b.filed(&path, first, count, env)

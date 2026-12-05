@@ -303,6 +303,15 @@ fn path() -> std::path::PathBuf {
     crate::store::Store::settings_dir().join("preferences.json")
 }
 
+/// The first page load in a web tab forgets the consent answer, because the key lives in that
+/// tab's memory; a later load in the same page keeps it. Native tests drive this helper directly.
+#[cfg(any(test, target_family = "wasm"))]
+fn clear_once(cleared: &AtomicBool, confirmed: &mut Vec<crate::delu_settings::Provider>) {
+    if !cleared.swap(true, Ordering::Relaxed) {
+        confirmed.clear();
+    }
+}
+
 /// The preferences: this computer's (应用级), the document theme, font and
 /// 正文字号 the top-level folder in front's own (W21: they go with its folder).
 pub fn load() {
@@ -324,9 +333,7 @@ pub fn load() {
     #[cfg(target_family = "wasm")]
     {
         static CLEARED: AtomicBool = AtomicBool::new(false);
-        if !CLEARED.swap(true, Ordering::Relaxed) {
-            p.reader.confirmed.clear();
-        }
+        clear_once(&CLEARED, &mut p.reader.confirmed);
     }
     #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
     crate::delu_settings::preselect_dev_proxy(&mut p.reader);
@@ -583,13 +590,19 @@ pub(crate) fn clear_prefs_for_test() {
 
 pub fn prefs() -> Preferences {
     #[cfg(test)]
-    if let Some(p) = TEST_PREFS.with(|t| t.borrow().clone()) {
-        return p;
+    {
+        // A test thread and any thread it spawns read only their own snapshot. `apply` (from
+        // `fresh`, `load` or `save`) sets it; a thread that never did gets defaults rather than
+        // another test's preferences from the process-wide copy.
+        TEST_PREFS.with(|t| t.borrow().clone()).unwrap_or_default()
     }
-    if PREFS.read().unwrap().is_none() {
-        load();
+    #[cfg(not(test))]
+    {
+        if PREFS.read().unwrap().is_none() {
+            load();
+        }
+        PREFS.read().unwrap().clone().unwrap_or_default()
     }
-    PREFS.read().unwrap().clone().unwrap_or_default()
 }
 
 pub(crate) fn save(p: &Preferences) -> anyhow::Result<()> {
@@ -4472,7 +4485,7 @@ mod tests {
 
 #[cfg(test)]
 mod prefs_tests {
-    use super::Preferences;
+    use super::{AtomicBool, Preferences, clear_once};
 
     /// 快捷新建默认类型 decides what ⌘N and a folder's right-click 新建文档 make, after a restart too.
     #[test]
@@ -4511,6 +4524,26 @@ mod prefs_tests {
         p.sidebar_closed = true;
         let back: Preferences = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert!(back.sidebar_closed);
+    }
+
+    /// One web page load clears the consent answer; a later load in it keeps it; a new page clears.
+    #[test]
+    fn the_web_clear_is_one_shot() {
+        use crate::delu_settings::Provider;
+        let flag = AtomicBool::new(false);
+        let mut confirmed = vec![Provider::Anthropic];
+        clear_once(&flag, &mut confirmed);
+        assert!(confirmed.is_empty(), "the first load forgets the answer");
+        confirmed.push(Provider::Anthropic);
+        clear_once(&flag, &mut confirmed);
+        assert_eq!(
+            confirmed,
+            vec![Provider::Anthropic],
+            "a later load keeps it"
+        );
+        let fresh = AtomicBool::new(false);
+        clear_once(&fresh, &mut confirmed);
+        assert!(confirmed.is_empty(), "a new page clears again");
     }
 }
 

@@ -439,13 +439,13 @@ pub(crate) struct DeluReader {
     /// True while the mock model is in use.
     pub(crate) mock: bool,
     /// The client and model the session runs on, for the voice choice and title calls.
-    pub(crate) llm: Option<(super::provider::SharedClient, delu_ai::ModelRef)>,
+    pub(crate) llm: Option<(crate::delu_egress::SharedClient, delu_ai::ModelRef)>,
     /// Why automatic runs are held right now ("" when none).
     pub(crate) held: &'static str,
     /// A remote provider is ready but this device has not confirmed where its text goes.
     pub(crate) consent_held: bool,
     /// The gate inside the provider client, shared with the graph and the voice surfaces.
-    pub(crate) hold: Option<super::provider::HoldFlag>,
+    pub(crate) hold: Option<crate::delu_egress::HoldFlag>,
     /// The window is in front (GPUI activation), tracked from its events.
     pub(crate) window_active: bool,
     pub(crate) subs: Vec<Subscription>,
