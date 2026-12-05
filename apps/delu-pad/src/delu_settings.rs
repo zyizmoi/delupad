@@ -1791,6 +1791,10 @@ impl Workspace {
             .flex_col()
             .bg(theme::Theme::bg_body())
             .font_family(theme::UI_FONT)
+            // tests: the phone's list of pages, not one page
+            .when(cfg!(test), |d| {
+                d.debug_selector(|| "settings-phone-list".into())
+            })
             .child(bar)
             .child(
                 div()
