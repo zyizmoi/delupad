@@ -81,6 +81,8 @@ fn settings_pages_draw(cx: &mut TestAppContext) {
         Page::Reader,
         Page::Graph,
         Page::Shortcuts,
+        #[cfg(feature = "perf-hud")]
+        Page::Developer,
         Page::Library,
         Page::About,
     ];

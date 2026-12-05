@@ -754,3 +754,49 @@ FDL_BIN=target/release/delu-pad python3 tools/harness/run.py \
   tools/harness/examples/perf-scroll-5kb.txt /tmp/delu-perf/library /tmp/delu-perf/five-kb
 grep -a bench /tmp/delu-perf/million/log /tmp/delu-perf/five-kb/log
 ```
+
+## Perf HUD (5 Dec 2026)
+
+An optional overlay for the two personal dev builds (`just dev` and `just dev-release`, both through
+`scripts/mac-dev.sh`). The `perf-hud` feature is off by default and is in no release, CI or web
+graph. In a perf-hud build, Settings › Developer holds the "Developer mode" switch (off by default)
+and names the overlay's key, ⌘⇧P (Ctrl+Shift+P on a PC, rebindable in Settings › Shortcuts).
+Developer mode shows the panel; the key hides and shows it while the mode is on.
+
+| Line | What it reports | Source |
+|---|---|---|
+| `PERF · 60 Hz · n frames` | the display's refresh interval and the samples in the rolling window | `Window::refresh_interval`, GPUI's frame ring |
+| `fps … · frame avg … ms` | frames per second from the interval between presented frames, and the mean draw time | present intervals on each `FrameSample` |
+| `min · max · p95 · p99 ms` | the draw time (root layout through paint) over the last 240 frames | `render_counts::FrameSample` |
+| `over budget x of n (16.7 ms)` | frames whose draw passed one refresh interval (never under 8.33 ms; 16.7 ms when the display is unknown) | the same ring and budget rule as GPUI's profiler |
+| `layout · prepaint · paint ms` | the split of the newest frame | three timers in `Window::draw_roots` |
+| `input→paint … ms · p95 …` | from the start of an input dispatch that caused a frame to that frame's last paint | `Window::dispatch_event` and `frame_painted` |
+| `cpu … · rss … MiB · wake …/s` | process CPU (one core is 100 %), physical footprint and wake-ups | macOS `rusage_info_v4` (`proc_pid_rusage`: package-idle and interrupt wake-ups); Linux and Android `/proc/self/stat` and `/proc/self/status` (context switches are the kernel's wake-ups); the browser reads no process |
+| `atlas … · lines …` | glyph-atlas and shaped-line cache hit rates since the overlay was turned on | atlas lookups in `AtlasState::get_or_insert_with` (glyph tiles only) and line-cache lookups in `layout_line` and `layout_wrapped_line` |
+
+**Cost.** With the feature off, none of the code is compiled. With it on and a build that never
+turns developer mode on, `render_counts::set_frame_recording(false)` leaves each hook as one
+thread-local branch, and the HUD builds no element. While shown, the frame ring is a fixed
+`[FrameSample; 240]` (24 bytes a frame, written in place), the text is rebuilt every 320 ms into a
+reused buffer and a fixed `[u32; 240]` scratch array, and the process counters are read at most once
+a second. Nothing schedules a timer or calls `cx.notify`: a frame that is already happening draws the
+HUD, and an idle window draws none, so its numbers simply stop changing. The HUD's own text shapes at
+3 Hz, and its lines hit the shaped-line cache on the frames in between.
+
+**What GPUI does not expose.** There is no public per-frame timing, draw-phase split, input latency
+or cache-statistics API (the `profiler` feature has histograms, but they are cumulative, behind
+another feature, and not a rolling window the UI can read cheaply). The numbers above come from the
+`render-counts` counters Delu already carries (vendor patch 0099), extended in the same patch. What
+upstream could offer instead: `Window::frame_samples(ring)` returning draw and phase times and the
+present intervals of the last few frames, `Window::input_to_paint` for the last input-driven frame,
+`TextSystem::cache_stats` and `PlatformAtlas::hit_rate` (or a per-window stats object), and a present
+callback an overlay can read without scanning the scene. A public API would make the overlay a
+plain consumer instead of a vendored patch.
+
+**Measurement.** The idle probe runs the same binary with developer mode on and off:
+`python3 tools/perf/idle_probe.py target/debug/delu-pad short --warmup 20 --seconds 30` and the same
+command with `--prefs '{"developer_mode": true}'` (`tools/perf/idle_probe.py` now accepts extra
+preference keys and reports `wakeups_per_s` from `rusage_info_v2`). INSERT NUMBERS.
+
+With the overlay hidden, the `perf-hud` build still carries GPUI's `render-counts` feature; the
+comparison above is HUD on against HUD off in the same build, which is the overlay's own overhead.

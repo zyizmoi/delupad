@@ -3,6 +3,9 @@
 Example: python3 tools/perf/idle_probe.py target/release/delu-pad stress multi --warmup 60 --seconds 75
 Each scene gets a fresh synthetic library. Output is JSON lines. CPU 100% is one core.
 No script driver runs while measuring idle. Window visibility/activation is observed.
+`--prefs '{"developer_mode": true}'` adds preference keys to the scratch library (the Perf HUD
+on versus off is one such run each). `wakeups_per_s` reads the process's package-idle and
+interrupt wake-ups from the same rusage_info, so a change in idle wake-ups shows up beside CPU.
 """
 import argparse
 import ctypes
@@ -37,15 +40,17 @@ class Usage:
         if self.proc.proc_pid_rusage(pid, 2, ctypes.byref(values)):
             raise RuntimeError(f'Could not sample process {pid}')
         cpu_seconds = (values[2] + values[3]) * self.seconds_per_tick
-        return time.monotonic(), cpu_seconds, values[9] / (1024 ** 2)
+        # rusage_info_v2: package idle wake-ups and interrupt wake-ups, both charged to this process.
+        wakeups = values[4] + values[5]
+        return time.monotonic(), cpu_seconds, values[9] / (1024 ** 2), wakeups
 
 
-def fixture(work, scene):
+def fixture(work, scene, prefs):
     library = work / 'library'
     (library / '.delu/library').mkdir(parents=True)
-    (library / '.delu/library/preferences.json').write_text(json.dumps({
-        'seen_version': '0.2.0', 'start_folder': False, 'auto_update': False,
-    }))
+    preferences = {'seen_version': '0.2.0', 'start_folder': False, 'auto_update': False}
+    preferences.update(prefs)
+    (library / '.delu/library/preferences.json').write_text(json.dumps(preferences))
     if scene == 'photo':
         shutil.copy(REPO / 'tools/perf/sample-photo.jpg', library / 'photo.jpg')
         (library / 'A.md').write_text('![Photo](photo.jpg)\n')
@@ -81,7 +86,9 @@ def measure(usage, pid, duration, tick):
         prev = now
     return dict(cpu=round(100 * (prev[1]-first[1]) / (prev[0]-first[0]), 3),
                 footprint_mib=round(statistics.mean(row[1] for row in samples), 1),
-                peak_mib=max(row[1] for row in samples), samples_cpu_mib=samples)
+                peak_mib=max(row[1] for row in samples),
+                wakeups_per_s=round((prev[3]-first[3]) / (prev[0]-first[0]), 2),
+                samples_cpu_mib=samples)
 
 
 def wait_for(check, timeout, description):
@@ -94,7 +101,7 @@ def wait_for(check, timeout, description):
 
 
 def run(args, scene, work, helper, usage):
-    library, paths = fixture(work, scene)
+    library, paths = fixture(work, scene, args.prefs)
     env = dict(os.environ, DELU_HOME=str(library), DELU_NO_TELEMETRY='1')
     for key in ('DELU_FOLDERS', 'FDL_SCRIPT', 'FDL_FRAMES', 'FDL_NOBLINK', 'FDL_ANIMATE'):
         env.pop(key, None)
@@ -153,6 +160,8 @@ def main():
     parser.add_argument('--warmup', type=int, default=60)
     parser.add_argument('--seconds', type=int, default=30)
     parser.add_argument('--hidden-seconds', type=int, default=15)
+    parser.add_argument('--prefs', type=json.loads, default={},
+                        help='extra preferences.json keys as JSON (e.g. {"developer_mode": true})')
     args = parser.parse_args()
     # SIGTERM / SIGHUP unwind through run()'s finally, which stops the app this probe started.
     for s in (signal.SIGTERM, signal.SIGHUP):
