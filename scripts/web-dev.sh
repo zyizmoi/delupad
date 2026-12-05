@@ -1,6 +1,8 @@
 #!/bin/zsh
 # Quick web build of the Delu Pad app (release profile, no wasm-opt), served on 127.0.0.1:${PORT:-8791}.
 # Ctrl-C stops the server. SKIP_BUILD=1 only serves what is already built.
+# The server (scripts/web-serve.py) sends Cache-Control: no-cache on everything, and the wasm URL
+# carries a content hash (platforms/web/build.sh), so a reload never gets an older build (QA 56 E1).
 #   WATCH=1 scripts/web-dev.sh   rebuild on changes (needs watchexec); an open page reloads when a build lands
 # The reload poll goes into the dev copy of index.html only (target/web-dev). The release build
 # (scripts/web-build.sh) and platforms/web/index.html never get it.
@@ -179,7 +181,7 @@ if [ -z "${SKIP_BUILD:-}" ]; then build; elif [ "${WATCH:-0}" = 1 ]; then adopt_
 echo "serving $out on http://127.0.0.1:$port/"
 if [ "${WATCH:-0}" = 1 ]; then
   start_server() {
-    python3 -m http.server "$port" --bind 127.0.0.1 --directory "$out" &
+    python3 "$root/scripts/web-serve.py" --directory "$out" --port "$port" --bind 127.0.0.1 &
     server=$!
   }
   start_server
@@ -215,4 +217,4 @@ if [ "${WATCH:-0}" = 1 ]; then
   wait "$wexec" 2>/dev/null || true
   exit 0
 fi
-cd "$out" && exec python3 -m http.server "$port" --bind 127.0.0.1
+exec python3 "$root/scripts/web-serve.py" --directory "$out" --port "$port" --bind 127.0.0.1
