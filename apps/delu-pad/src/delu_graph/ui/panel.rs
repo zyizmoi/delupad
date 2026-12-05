@@ -1140,7 +1140,7 @@ impl Workspace {
 impl Workspace {
     /// Whether the Connections panel is drawn as the phone's sheet this frame: on a compact layout,
     /// or where the 340 px column would take room from the text measure (B2-12).
-    fn gx_panel_is_sheet(&self, window: &Window) -> bool {
+    pub(crate) fn gx_panel_is_sheet(&self, window: &Window) -> bool {
         let layout = crate::delu_mobile::metrics::current();
         let vw = f32::from(window.viewport_size().width);
         let pane_w =

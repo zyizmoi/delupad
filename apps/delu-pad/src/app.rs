@@ -4366,13 +4366,6 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
-                    // the Connections sheet, a layer over a phone note: Esc closes it like Back
-                    if w.gx.panel && w.layout_seen == crate::delu_mobile::Layout::Compact {
-                        w.gx.panel = false;
-                        cx.notify();
-                        cx.stop_propagation();
-                        return;
-                    }
                 }
                 // The theme dropdown: ↑ ↓ preview, ↩ applies, Esc closes it (not 设置).
                 if (w.theme_menu.is_some() && w.theme_menu_key(&ev.keystroke.key, cx))
@@ -4511,13 +4504,6 @@ impl Workspace {
                     {
                         w.reader_select(None, window, cx);
                         cx.stop_propagation();
-                        return;
-                    }
-                    // the Connections sheet, a layer over a phone note: Esc closes it like Back
-                    if w.gx.panel && w.layout_seen == crate::delu_mobile::Layout::Compact {
-                        w.gx.panel = false;
-                        cx.stop_propagation();
-                        cx.notify();
                         return;
                     }
                     // an open popover or menu has Esc before the editor does (Zed's order: the
