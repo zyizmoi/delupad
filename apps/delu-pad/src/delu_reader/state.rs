@@ -6,7 +6,7 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use delu_annot::{Annotation, Author, Kind, State};
-use gpui::{AppContext, Context, Entity, FocusHandle, Pixels, Point, Subscription, Task};
+use gpui::{AppContext, Context, Entity, FocusHandle, Subscription, Task};
 
 use super::bridge::Bridge;
 use super::kinds;
@@ -423,8 +423,6 @@ pub(crate) struct DeluReader {
     pub(crate) read_only: bool,
     /// Measured card heights, by id.
     pub(crate) heights: Rc<RefCell<HashMap<String, f32>>>,
-    /// Margin column origin last frame.
-    pub(crate) origin: Rc<Cell<Point<Pixels>>>,
     /// The one scheduled wake-up (dropped and replaced each time the engine is looked at).
     pub(crate) wake: Option<Task<()>>,
     /// Set while the mirror is behind the editor: the edit's sync waits for a pause in typing
@@ -498,7 +496,6 @@ impl DeluReader {
             failure: None,
             read_only: false,
             heights: Rc::default(),
-            origin: Rc::default(),
             wake: None,
             sync_due: None,
             spend: {

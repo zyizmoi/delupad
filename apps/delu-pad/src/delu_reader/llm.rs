@@ -1,10 +1,13 @@
 //! The AI provider layer for the reader: rig-core through `delu-llm`, the same code on desktop and
 //! in the browser (where it runs over `fetch`). Keys come from the secret store, never the environment.
 
+#[cfg(target_family = "wasm")]
 use delu_ai::{ConfigError, ProviderConfig};
+#[cfg(target_family = "wasm")]
 use delu_llm::SharedSecrets;
 
 /// The client for one configured provider (see `delu_llm::client_for`).
+#[cfg(target_family = "wasm")]
 pub(crate) fn client(
     config: &ProviderConfig,
     secrets: SharedSecrets,

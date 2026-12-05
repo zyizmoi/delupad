@@ -268,14 +268,6 @@ impl TextField {
         cx.notify();
     }
 
-    /// `text` as the field's start, then `typed` over all of it as typing: ⌘Z goes back to `text` (a cell
-    /// typed over without opening it first).
-    pub fn set_text_typed_over(&mut self, text: &str, typed: &str, cx: &mut Context<Self>) {
-        self.set_text(text, cx);
-        self.replace(0..self.text.len(), typed, cx);
-        self.history.typing_at = Some(self.sel.end);
-    }
-
     fn forget_history(&mut self) {
         self.history = History::default();
     }
@@ -332,11 +324,6 @@ impl TextField {
     /// The caret (the selection's moving end).
     pub fn caret(&self) -> usize {
         self.cursor()
-    }
-
-    /// The selection (byte offsets; empty: the caret).
-    pub fn selection(&self) -> Range<usize> {
-        self.sel.clone()
     }
 
     pub fn is_focused(&self, window: &Window) -> bool {

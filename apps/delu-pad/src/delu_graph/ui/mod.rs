@@ -208,7 +208,6 @@ pub(crate) struct GraphUi {
     /// The relation just confirmed and when: its line is drawn in over `--dur-medium`.
     pub(crate) drawn: Option<(delu_graph::EdgeId, web_time::Instant)>,
     pub(crate) local_opened: u8,
-    pub(crate) find: String,
     /// The "Find a note" field in the top bar, made on first draw, and its subscription and focus marks.
     pub(crate) find_field: Option<gpui::Entity<crate::input::TextField>>,
     pub(crate) find_subs: Vec<gpui::Subscription>,
@@ -273,7 +272,6 @@ impl Default for GraphUi {
             toast: None,
             drawn: None,
             local_opened: 0,
-            find: String::new(),
             find_field: None,
             find_subs: Vec::new(),
             scene: None,

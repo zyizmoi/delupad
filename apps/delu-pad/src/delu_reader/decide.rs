@@ -90,6 +90,13 @@ pub(crate) fn as_usage(u: &DecisionUsage) -> Usage {
 
 /// One measured call.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    not(target_family = "wasm"),
+    expect(
+        dead_code,
+        reason = "web-only: the browser logs call metrics to its console from these fields"
+    )
+)]
 pub(crate) struct Call {
     pub(crate) at_ms: u64,
     pub(crate) task: &'static str,
@@ -133,20 +140,4 @@ pub(crate) fn log_call(call: Call) {
         }
         l.push(call);
     });
-}
-
-/// The log as JSON.
-pub(crate) fn log_json() -> String {
-    LOG.with(|l| {
-        let rows: Vec<_> = l
-            .borrow()
-            .iter()
-            .map(|c| serde_json::json!({
-                "at": c.at_ms, "task": c.task, "model": c.model, "ms": c.ms,
-                "input": c.usage.input, "cache_read": c.usage.cache_read, "cache_write": c.usage.cache_write,
-                "output": c.usage.output, "reasoning": c.usage.reasoning, "cost_micro_usd": c.cost_micro, "error": c.error,
-            }))
-            .collect();
-        serde_json::Value::Array(rows).to_string()
-    })
 }

@@ -594,6 +594,10 @@ pub(crate) struct Params<'a> {
     pub(crate) scope: Option<&'a HashSet<u32>>,
     pub(crate) path: Option<&'a PathMark>,
     pub(crate) show_all: bool,
+    #[expect(
+        dead_code,
+        reason = "canvas input state: kept for the touch paint rules"
+    )]
     pub(crate) touch: bool,
     /// A note the pointer is on: its neighbours stay at full ink, the rest fade by this share (0 to 1).
     pub(crate) hover: Option<(&'a HashSet<u32>, f32)>,
@@ -927,10 +931,11 @@ impl Scene {
         f.lines = f.edges.iter().filter(|e| e.vis).count();
 
         // Labels, ranked: selected, its neighbours, the path, then by degree. One per 120 x 32 cell, at most 80.
-        let mut ranked: Vec<(u8, u16, u32)> = shown
+        let mut ranked: Vec<(u8, u16, u32, bool)> = shown
             .iter()
             .filter_map(|&i| {
                 let n = &self.nodes[i as usize];
+                let scoped = p.scope.is_some_and(|s| s.contains(&i));
                 let tier = if p.selected == Some(i) {
                     0
                 } else if on_path(i) {
@@ -939,25 +944,24 @@ impl Scene {
                     2
                 } else if p.focus.is_some() && !in_focus(i) {
                     return None;
-                } else if let Some(s) = p.scope {
+                } else if scoped {
                     // the notes in the scope are named, the others are only dots
-                    if !s.contains(&i) {
-                        return None;
-                    }
                     2
+                } else if p.scope.is_some() {
+                    return None;
                 } else {
                     3
                 };
                 let big = radius(n.deg) >= 6. || n.deg >= 5;
                 (tier < 3 || big || p.cam.zoom > 1.6 || self.nodes.len() - self.loose.len() <= 24)
-                    .then_some((tier, u16::MAX - n.deg, i))
+                    .then_some((tier, u16::MAX - n.deg, i, scoped))
             })
             .collect();
         ranked.sort_unstable();
         let by_ix: HashMap<u32, &DrawNode> = f.nodes.iter().map(|d| (d.ix, d)).collect();
         let mut cells: HashSet<(i32, i32)> = HashSet::new();
         let mut labels = Vec::new();
-        for (tier, _, i) in ranked {
+        for (tier, _, i, scoped) in ranked {
             if labels.len() >= MAX_LABELS {
                 break;
             }
@@ -967,7 +971,9 @@ impl Scene {
                 (dn.p[0] / 120.).floor() as i32,
                 (dn.p[1] / 32.).floor() as i32,
             );
-            if !cells.insert(cell) && tier >= 2 {
+            // The cell rule is a cheap stand-in for overlap. In a scope it would drop notes the
+            // user singled out, so let declutter decide on their real boxes instead.
+            if !cells.insert(cell) && tier >= 2 && !scoped {
                 continue;
             }
             let style = match (tier, dn.style) {
@@ -982,7 +988,15 @@ impl Scene {
                 style,
             });
         }
-        f.labels.extend(labels);
+        if p.scope.is_some() {
+            // When labels crowd, the notes the user scoped to are named first; area names and
+            // keyword lists give way (QA 45 item 6).
+            let mut scoped_first = labels;
+            scoped_first.append(&mut f.labels);
+            f.labels = scoped_first;
+        } else {
+            f.labels.extend(labels);
+        }
         declutter(&mut f.labels, w, h);
         f
     }
@@ -1191,6 +1205,52 @@ mod tests {
         // the notes in it are named, the others are not
         assert!(f.labels.iter().any(|l| l.text == "Note 0"));
         assert!(!f.labels.iter().any(|l| l.text == "Note 4"));
+    }
+
+    /// QA 45 item 6: in-scope notes are named first, even when an area's label wants the same room.
+    #[test]
+    fn scoped_notes_are_labelled_before_area_names() {
+        let mut s = ring(6, 0);
+        s.areas.push(SArea {
+            id: 0,
+            label: "Crowded area".into(),
+            keywords: Vec::new(),
+            size: 6,
+            c: [0., 0.],
+            r: 40.,
+        });
+        let keep: HashSet<u32> = [0].into_iter().collect();
+        let mut p = params(0.5);
+        p.scope = Some(&keep);
+        let f = s.frame(&p);
+        assert_eq!(
+            f.labels.first().map(|l| l.text.as_str()),
+            Some("Note 0"),
+            "the in-scope note's label comes before the area's: {:?}",
+            f.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>()
+        );
+    }
+
+    /// Six notes in one 120 x 32 cell, each with room for its own short label: all six are named
+    /// when the scope names them (QA 45 item 6). The coarse cell rule drops notes outside a scope.
+    #[test]
+    fn every_scoped_note_in_a_crowded_cell_is_named() {
+        let mut s = ring(6, 0);
+        for (i, n) in s.nodes.iter_mut().enumerate() {
+            n.p = [200. + i as f32 * 20., 200.];
+            n.title = format!("N{i}");
+        }
+        let keep: HashSet<u32> = (0..6).collect();
+        let mut p = params(1.);
+        p.scope = Some(&keep);
+        let f = s.frame(&p);
+        for i in 0..6 {
+            assert!(
+                f.labels.iter().any(|l| l.text == format!("N{i}")),
+                "note {i} is labelled: {:?}",
+                f.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]

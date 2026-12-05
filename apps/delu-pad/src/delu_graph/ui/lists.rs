@@ -7,7 +7,6 @@ use gpui::*;
 use super::Mode;
 use super::atoms::{btn, btn_primary, c, kbd_s, mono, sample};
 use super::compare::Side;
-use super::graph_view::fmt_n;
 use super::paint::plum;
 use super::panel::ago;
 use super::scene::{Filter, Scene, rank};
@@ -722,71 +721,6 @@ impl Workspace {
             .track_scroll(&self.gx.list_scroll)
             .child(col)
             .into_any_element()
-    }
-
-    /// The strip of Tensions, Proposed and the Table (28 px, mono).
-    pub(crate) fn gx_list_strip(&self, scene: Option<&Scene>, cx: &mut Context<Self>) -> Div {
-        let st = self.graph.read(cx).status();
-        let scope = self.gx_scope();
-        let tens = self.gx_tensions_of(scope.as_deref(), cx);
-        let all = self.gx_tensions_of(None, cx).len();
-        let pairs = {
-            let mut s: Vec<_> = tens.iter().map(|t| t.areas).collect();
-            s.dedup();
-            s.len().max(usize::from(!tens.is_empty()))
-        };
-        let usd = |m: u64| format!("\u{24}{:.2}", m as f64 / 1e6);
-        let parts: Vec<String> = match self.gx.mode {
-            Mode::Tensions => vec![
-                tension_line(tens.len(), pairs, all),
-                "from Delu\u{2019}s contradiction notes".into(),
-                "area names and \u{201c}on:\u{201d} words are taken from your notes".into(),
-            ],
-            Mode::Proposed => vec![
-                format!("{} proposed", st.proposed),
-                format!(
-                    "relation checks: {} of {} this hour",
-                    st.checks_used, st.checks_cap
-                ),
-                format!(
-                    "{} of {} today, shared with Delu",
-                    usd(st.spent_micro),
-                    usd(st.cap_micro)
-                ),
-            ],
-            _ => vec![
-                {
-                    let n = scene.map_or(0, |s| s.connections);
-                    format!("{} connection{}", fmt_n(n), if n == 1 { "" } else { "s" })
-                },
-                format!(
-                    "sorted by {}",
-                    ["From", "Relation", "To", "Source", "Strength"][self.gx.sort.0.min(4)]
-                ),
-            ],
-        };
-        div()
-            .h(px(28.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .pl(px(20.))
-            .pr(px(14.))
-            .border_t_1()
-            .border_color(c(Token::Rule))
-            .font_family(mono())
-            .text_size(px(11.))
-            .text_color(c(Token::Ink3))
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .children(parts.into_iter().map(|s| div().child(s).into_any_element()))
-            .child(div().flex_1())
-            .child(div().child(if self.gx.mode == Mode::Table {
-                "\u{2191} \u{2193} move \u{b7} \u{21b5} open \u{b7} \u{2318}\u{21b5} open beside"
-            } else {
-                "on this device"
-            }))
     }
 
     /// The Table view: one row per relation (spec 6.18).

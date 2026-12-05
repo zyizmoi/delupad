@@ -13,8 +13,6 @@ pub(crate) const HANDLE_HIT: f32 = 44.;
 pub(crate) const KNOB: f32 = 14.;
 /// The handle's stem width.
 pub(crate) const STEM: f32 = 2.;
-/// Long press time, from gpui's `GestureTuning` (500 ms, 8 px slop).
-pub(crate) const LONG_PRESS_MS: u64 = 500;
 
 /// What a bar button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

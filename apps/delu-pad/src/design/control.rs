@@ -253,14 +253,6 @@ impl Segmented {
         self.name = Some(id.into());
         self
     }
-    /// A track of `opts` with `picked` raised, each segment `(id, i)`.
-    pub fn of(id: &'static str, opts: &[&str], picked: usize) -> Self {
-        let mut t = Self::new().named(id);
-        for (i, o) in opts.iter().enumerate() {
-            t = t.child(Segment::new((id, i), o.to_string()).selected(i == picked));
-        }
-        t
-    }
 }
 impl RenderOnce for Segmented {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
