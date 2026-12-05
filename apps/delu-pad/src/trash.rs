@@ -191,8 +191,8 @@ fn trash_location_name(parent: Option<&crate::store::Entry>, library: &str) -> S
 }
 
 impl Workspace {
-    /// Where a trashed page goes back to: its parent if that page is live.
-    fn trash_location(&self, t: &TrashEntry) -> String {
+    /// Where a trashed page goes back to: its parent if that page is live, else the library's name.
+    pub(crate) fn trash_location(&self, t: &TrashEntry) -> String {
         let parent = t
             .parent
             .as_ref()

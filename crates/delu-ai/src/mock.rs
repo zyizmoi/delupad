@@ -300,7 +300,13 @@ fn context_of(quote: &str) -> String {
             .to_owned();
     }
     let from = hit.map_or(0, |i| i.saturating_sub(1));
-    let mut to = (hit.map_or(0, |i| i + 1) + 3).clamp(from + 3, words.len());
+    // a few words past the trigger, never past the sentence: when the trigger is near its end the
+    // two bounds cross (`clamp` panics on min > max, and a library call must never panic on a
+    // note), so the ceiling wins and the span ends there (QA 46: min 18 > max 17, on "Check me").
+    let ceiling = words.len();
+    let mut to = (hit.map_or(0, |i| i + 1) + 3)
+        .min(ceiling)
+        .max((from + 3).min(ceiling));
     if let Some(k) = words
         .get(from + 2..to)
         .and_then(|w| w.iter().position(|w| w.ends_with([',', ';', ':'])))
@@ -785,6 +791,29 @@ mod tests {
         for q in [q, long] {
             let c = context_of(q);
             assert!(!c.trim_end_matches('\u{2026}').ends_with(" a"), "{c}");
+        }
+    }
+
+    /// QA 46: "Check me" panicked on a 17-word sentence whose trigger word is last: the window's
+    /// floor (the trigger + 3) was past the end, and `clamp` panics when its bounds cross.
+    #[test]
+    fn a_trigger_at_the_end_of_a_short_sentence_does_not_panic() {
+        let q = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen always";
+        let words = q.split_whitespace().count();
+        assert_eq!(words, 17, "the exact shape QA hit: min 18 > max 17");
+        let c = context_of(q);
+        assert_eq!(c, "\u{2026}sixteen always", "the last words, no panic");
+        // every length from the trigger-at-the-end family is safe too
+        for n in 6..40 {
+            let q = format!(
+                "{} always",
+                (0..n - 1)
+                    .map(|i| i.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+            let c = context_of(&q);
+            assert!(q.contains(c.trim_matches('\u{2026}')), "{n}: {c}");
         }
     }
 
