@@ -2104,6 +2104,7 @@ impl Workspace {
                     .child(
                         div()
                             .id("privacy-guide")
+                            .debug_selector(|| "privacy-guide".into())
                             .text_size(px(12.5))
                             .font_weight(FontWeight(650.))
                             .text_color(ink(Token::Ink))
@@ -2209,6 +2210,7 @@ impl Workspace {
             // the phone's two-column cards (design: `.provgrid .pt`)
             return div()
                 .id(SharedString::from(format!("reader-provider-{q:?}")))
+                .debug_selector(move || q.name().to_owned())
                 .flex_1()
                 .min_w_0()
                 .min_h(px(56.))
@@ -2269,6 +2271,7 @@ impl Workspace {
         }
         div()
             .id(SharedString::from(format!("reader-provider-{q:?}")))
+            .debug_selector(move || q.name().to_owned())
             .px(px(10.))
             .py(px(8.))
             .flex()
@@ -2747,6 +2750,7 @@ impl Workspace {
                 .child(
                     div()
                         .id("cadence-review")
+                        .debug_selector(|| "cadence-review".into())
                         .font_weight(FontWeight(650.))
                         .text_color(ink(Token::Ink))
                         .cursor_pointer()
@@ -2805,6 +2809,14 @@ impl Workspace {
                 };
                 div()
                     .id(SharedString::from(format!("reader-cadence-{c:?}")))
+                    .debug_selector(move || {
+                        match c {
+                            Cadence::Paragraph => "reader-cadence-paragraph",
+                            Cadence::FiveMinutes => "reader-cadence-five",
+                            Cadence::OnAsk => "reader-cadence-ask",
+                        }
+                        .to_owned()
+                    })
                     .flex_1()
                     .h(px(if t { 42. } else { 30. }))
                     .flex()
@@ -2893,6 +2905,7 @@ impl Workspace {
             .child(
                 div()
                     .id("reader-less")
+                    .debug_selector(|| "reader-less".into())
                     .w(px(if t { 44. } else { 28. }))
                     .h(px(if t { 40. } else { 26. }))
                     .flex()
@@ -2913,6 +2926,7 @@ impl Workspace {
             .child(
                 div()
                     .id("reader-more")
+                    .debug_selector(|| "reader-more".into())
                     .w(px(if t { 44. } else { 28. }))
                     .h(px(if t { 40. } else { 26. }))
                     .flex()
@@ -2952,6 +2966,7 @@ impl Workspace {
                     .child("On battery, Delu reads only when I ask")
                     .child(
                         switch("reader-battery", prefs.battery_on_ask)
+                            .debug_selector(|| "reader-battery".into())
                             .ml_auto()
                             .on_click(cx.listener(|w, _, _, cx| {
                                 w.set_pref(
