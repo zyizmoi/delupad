@@ -478,6 +478,38 @@ pub struct RowMenu {
     pub from: Option<String>,
 }
 
+/// T3, the liquid edge (docs/plans/gpu-ui-ideas.html): the sidebar's edge bows into the page while
+/// the sidebar moves, as if its paper were turned down. One fill and one 1 px stroke of an eight-point
+/// cubic over a strip `BEND` wide; nothing is laid out and nothing is cached between frames.
+fn paint_bend(bounds: Bounds<Pixels>, bow: f32, window: &mut Window) {
+    use gpui::PathBuilder;
+    let (o, h) = (bounds.origin, bounds.size.height);
+    if bow.abs() < 0.01 || h <= px(0.) {
+        return;
+    }
+    let (x, y) = (o.x, o.y);
+    let ctrl = |k: f32| point(x + px(bow), y + h * k);
+    let mut fill = PathBuilder::fill();
+    fill.move_to(point(x, y));
+    fill.cubic_bezier_to(point(x, y + h), ctrl(1. / 3.), ctrl(2. / 3.));
+    fill.close();
+    if let Ok(path) = fill.build() {
+        window.paint_path(
+            path,
+            crate::delu_theme::color(crate::delu_theme::Token::Paper2),
+        );
+    }
+    let mut rule = PathBuilder::stroke(px(1.));
+    rule.move_to(point(x, y));
+    rule.cubic_bezier_to(point(x, y + h), ctrl(1. / 3.), ctrl(2. / 3.));
+    if let Ok(path) = rule.build() {
+        window.paint_path(
+            path,
+            crate::delu_theme::color(crate::delu_theme::Token::Rule),
+        );
+    }
+}
+
 /// What the main pane shows: the open document, a folder's page, 回收站 or 设置.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -626,8 +658,15 @@ pub struct Workspace {
     /// The sidebar was last shown or hidden by the user (⌘\\, the button): it slides, as design/motion.md
     /// says. A window that starts with it open, or opens it for a layout reason, draws it at once.
     pub(crate) sidebar_user: bool,
-    /// Counts the user's showings, so each one is a new arrival.
-    pub(crate) sidebar_epoch: u32,
+    /// Counts the user's toggles, so each one starts a new move (motion-v2 step 3).
+    pub(crate) sidebar_toggles: u32,
+    /// The sidebar's room in the pane: the move between shown and hidden (motion-v2 step 3). The
+    /// page's layout is the state it started from; only paint moves until the move lands.
+    pub(crate) sidebar_progress: crate::design::motion::Progress,
+    /// The target the last render gave the progress, and the toggle count it had seen: a change
+    /// that came from anywhere but the user's toggle lands at once instead of sliding.
+    sidebar_anim_target: bool,
+    sidebar_seen_toggles: u32,
     /// Counts entering and leaving 专注模式, so the bars that come back fade in each time (0: never yet).
     pub(crate) chrome_epoch: u32,
     /// The traffic lights have been put on the header row's middle after the window showed.
@@ -1321,7 +1360,10 @@ impl Workspace {
             // a sidebar taken from the main window is already there: too narrow, it hides rather than widening the window (`render`)
             sidebar_was_open: quick && sidebar_open,
             sidebar_user: false,
-            sidebar_epoch: 0,
+            sidebar_toggles: 0,
+            sidebar_progress: crate::design::motion::Progress::new(sidebar_open),
+            sidebar_anim_target: sidebar_open,
+            sidebar_seen_toggles: 0,
             chrome_epoch: 0,
             lights_placed: false,
             shell_views: Default::default(),
@@ -3814,30 +3856,66 @@ impl Workspace {
         let touch = crate::delu_mobile::touch_targets();
         // Trash keeps the library sidebar (navigation spec 9.4); only Settings swaps it
         let settings_view = self.view == View::Settings;
-        // the sidebar slides out over a page that has already taken its room (design/motion.md, "Shell")
-        let sb_pres = crate::design::motion::presence("sidebar", 0, self.sidebar_open, window);
-        let sb_leaving = sb_pres
-            .leaving()
-            .filter(|_| self.sidebar_user && crate::design::motion::animating());
-        let sb_on = self.sidebar_open || sb_leaving.is_some();
+        // The sidebar's room in the pane (motion-v2 step 3): the user's toggle starts a move, any
+        // other change of state (a window too narrow, 专注模式's own save, a test) lands at once.
+        let target = self.sidebar_open;
+        let requested = self.sidebar_toggles != self.sidebar_seen_toggles;
+        if requested {
+            self.sidebar_seen_toggles = self.sidebar_toggles;
+        }
+        let changed = target != self.sidebar_anim_target;
+        self.sidebar_anim_target = target;
+        if !crate::design::motion::animating() {
+            self.sidebar_progress.snap(target);
+        } else if requested && self.sidebar_user {
+            self.sidebar_progress.step(target);
+        } else if changed {
+            self.sidebar_progress.snap(target);
+        } else {
+            self.sidebar_progress.advance();
+        }
+        if self.sidebar_progress.moving() {
+            window.request_animation_frame();
+        }
+        let sb_shown = self.sidebar_progress.shown();
+        let sb_p = self.sidebar_progress.p();
+        // the sidebar's painted width, which is the room the pane gives up
+        let sb_w = if settings_view {
+            crate::settings::NAV_W
+        } else if crate::delu_mobile::touch_density() {
+            crate::delu_mobile::TOUCH_SIDEBAR_W
+        } else {
+            self.sidebar_w(window)
+        };
+        // The page's content glides while the page keeps the width it had, and the wrap is settled
+        // once, when the room lands. Content centred in the pane (the note's column, the Graph's
+        // canvas, Home's empty state) moves half the room; content anchored to the page's left inset
+        // (settings, a folder page, Trash, a quick list) moves with the pane's edge, all of it.
+        let centred = matches!(self.view, View::Doc | View::Graph | View::Default);
+        let reach = if centred { sb_w / 2. } else { sb_w };
+        let slide = if sb_shown {
+            -reach * sb_p
+        } else {
+            reach * sb_p
+        };
+        crate::delu_mobile::metrics::set_slide(slide);
+        let sb_on = sb_shown || self.sidebar_open || sb_p > 0.;
         let sidebar = match layout {
             // phones have the library screen, overlay widths the drawer (below)
             crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Overlay => None,
             crate::delu_mobile::Layout::Docked if sb_on && !settings_view => Some(if touch {
                 if crate::devtools::baseline() {
-                    self.render_touch_sidebar(crate::delu_mobile::TOUCH_SIDEBAR_W, window, cx)
+                    self.render_touch_sidebar(sb_w, window, cx)
                 } else {
-                    self.cached_touch_sidebar(crate::delu_mobile::TOUCH_SIDEBAR_W, cx)
+                    self.cached_touch_sidebar(sb_w, cx)
                 }
             } else {
-                let width = self.sidebar_w(window);
-                self.cached_sidebar(width, cx)
+                self.cached_sidebar(sb_w, cx)
             }),
             _ if sb_on => Some(if settings_view {
                 self.render_settings_sidebar(window, cx)
             } else {
-                let width = self.sidebar_w(window);
-                self.cached_sidebar(width, cx)
+                self.cached_sidebar(sb_w, cx)
             }),
             _ => None,
         };
@@ -3854,40 +3932,68 @@ impl Workspace {
         } else {
             None
         };
-        // shown by the user: it slides in from its own width; leaving, it is an overlay over the page
+        // The page keeps its room while the sidebar is on its way out, and the sidebar keeps its
+        // width while it is on its way in; either way it glides over the page, and the room
+        // changes once, on the frame the move lands (motion-v2 §2.3).
         let (sidebar_flow, sidebar_ghost) = {
             let part = sidebar.map(|s| {
-                let anim = self.sidebar_user && crate::design::motion::animating();
-                let arriving =
-                    crate::design::motion::arrive(("sidebar-arrive", self.sidebar_epoch), s)
-                        .travel(crate::design::motion::Travel::OwnWidthLeft)
-                        .over(if anim {
-                            crate::design::motion::MEDIUM
-                        } else {
-                            std::time::Duration::ZERO
-                        })
-                        .leave_if(sb_leaving);
+                let tx = if sb_shown {
+                    -sb_w * sb_p
+                } else {
+                    -sb_w * (1. - sb_p.min(1.))
+                };
+                // T3 (the GPU ideas, "A liquid edge"): Playful bends the sidebar's 1 px edge and
+                // the paper behind it into the page while it moves; Gentle and Off keep it straight.
+                let bend = (sb_p > 0. && crate::design::motion::playful()).then(|| {
+                    let bow = crate::design::motion::bend(sb_p.clamp(0., 1.));
+                    gpui::canvas(
+                        |bounds, _, _| bounds,
+                        move |bounds, _, window, _| paint_bend(bounds, bow, window),
+                    )
+                    .absolute()
+                    .left(px(sb_w))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(crate::design::motion::BEND + 1.))
+                });
+                let package = div()
+                    .relative()
+                    .w(px(sb_w))
+                    .h_full()
+                    .child(s)
+                    .children(bend);
                 crate::regions::part(div().flex_none().h_full(), &self.parts.sidebar, &self.focus)
                     .when(!touch && inset_top + inset_bottom > 0., |d| {
                         d.pt(px(inset_top))
                             .pb(px(if keyboard > 0. { 0. } else { inset_bottom }))
                     })
-                    .child(arriving)
+                    .child(crate::design::motion::slide_x(tx, package))
             });
-            if sb_leaving.is_some() {
+            let overlay = |p: gpui::Div| div().absolute().top_0().left_0().h_full().child(p);
+            if sb_shown && sb_p > 0. {
+                // the room is still in the pane while the sidebar glides over it, either way
                 (
-                    None,
-                    part.map(|p| div().absolute().top_0().left_0().h_full().child(p)),
+                    Some(div().w(px(sb_w)).flex_none().h_full()),
+                    part.map(overlay),
                 )
-            } else {
+            } else if !sb_shown && (self.sidebar_open || sb_p > 0.) {
+                // the page has no room for it: it glides in over the page, or back out from one
+                (None, part.map(overlay))
+            } else if sb_shown {
                 (part, None)
+            } else {
+                (None, None)
             }
         };
         // a menu over the drawer is modal (`Popover::dismiss`)
         crate::design::set_modal(self.mobile.drawer);
         let row_menu = self.render_row_menu(window, cx);
-        let resize = (self.sidebar_open && !touch && self.view != View::Settings)
-            .then(|| self.render_resize_handle(window, cx));
+        // the width handle belongs to the sidebar at rest, not to one still arriving
+        let resize = (self.sidebar_open
+            && !touch
+            && self.view != View::Settings
+            && !self.sidebar_progress.moving())
+        .then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
         let folder_drag_overlay = self.render_folder_drag_overlay(cx);
         let card_drag_overlay = self.render_card_drag_overlay(window, cx);
@@ -3942,9 +4048,9 @@ impl Workspace {
         } else {
             None
         };
-        // the page pane: the window less the sidebar (the Connections panel takes its own 340)
-        let pane_w =
-            crate::delu_mobile::pane_width(layout, vw, self.sidebar_open, self.sidebar_w(window));
+        // the page pane: the window less the sidebar's room. During a toggle this is the room the
+        // move started from, so the note is not laid out again per frame; it lands with the move.
+        let pane_w = crate::delu_mobile::pane_width(layout, vw, sb_shown, self.sidebar_w(window));
         // The margin's shape is one value for the frame, from the measured pane: the Connections
         // panel takes the margin's place beside the note, so the 620 measure never shrinks for
         // chrome (B2-12). Computed before the bars and the editor, which both lay out for it.
@@ -4004,41 +4110,47 @@ impl Workspace {
                 .children(self.render_history_banner(cx))
                 .children(self.sync_banner(cx))
                 .children(self.consent_banner(cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(
-                            div()
-                                .relative()
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                // a note that was just opened fades up from a third seen over 160 ms; it takes keys at once
-                                .children(self.editor.clone().map(|e| {
-                                    // cached: the caret's blink and the keys notify the editor alone
-                                    let id = e.entity_id();
-                                    let e = AnyView::from(e)
-                                        .cached(StyleRefinement::default().size_full());
-                                    crate::design::motion::arrive(("note-arrive", id), e)
-                                        .over(crate::design::motion::SHORT)
-                                        .seen(0.35)
-                                }))
-                                .children(
-                                    self.editor
-                                        .is_none()
-                                        .then(|| self.opening_placeholder(cx))
-                                        .flatten(),
-                                )
-                                .children(self.render_margin(window, cx))
-                                .children(
-                                    (!compact).then(|| self.reader_focus_footer(cx)).flatten(),
-                                ),
-                        )
-                        .children(self.gx_panel(pane_w, cx))
-                        .children(self.render_shortcuts(cx)),
-                )
+                .child({
+                    // The editor's content group (handle, text column, gap, margin) glides with the
+                    // sidebar's room while the pane keeps the width it had; layout stays put until the
+                    // room lands (motion-v2 §2.3, motion::slide_x).
+                    crate::design::motion::slide_x(
+                        crate::delu_mobile::metrics::slide(),
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    // a note that was just opened fades up from a third seen over 160 ms; it takes keys at once
+                                    .children(self.editor.clone().map(|e| {
+                                        // cached: the caret's blink and the keys notify the editor alone
+                                        let id = e.entity_id();
+                                        let e = AnyView::from(e)
+                                            .cached(StyleRefinement::default().size_full());
+                                        crate::design::motion::arrive(("note-arrive", id), e)
+                                            .over(crate::design::motion::SHORT)
+                                            .seen(0.35)
+                                    }))
+                                    .children(
+                                        self.editor
+                                            .is_none()
+                                            .then(|| self.opening_placeholder(cx))
+                                            .flatten(),
+                                    )
+                                    .children(self.render_margin(window, cx))
+                                    .children(
+                                        (!compact).then(|| self.reader_focus_footer(cx)).flatten(),
+                                    ),
+                            )
+                            .children(self.gx_panel(pane_w, cx))
+                            .children(self.render_shortcuts(cx)),
+                    )
+                })
                 .child(if compact {
                     if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() {
                         self.phone_dock(window, cx).into_any_element()

@@ -16,7 +16,7 @@ This file is the motion system: principles, tokens, what each surface does, and 
 
 **Nothing moves at rest.** There is no loop, pulse, shimmer or spinner. Every animation has an end time known when it starts. When the last one ends the app requests no frames, and idle CPU is 0 %.
 
-**Cheap to draw.** Opacity and a short translate. No blur, no gradient, no animated shadow, no layout animation of the text column. An animation repaints only what GPUI already repaints for the surface it is on.
+**Cheap to draw.** Opacity and a short translate. No blur, no gradient, no animated shadow. The text column's width and wrap never animate per frame: the sidebar's room changes in one layout at the end of its move, and the column glides by a prepaint offset in between (§4). An animation repaints only what GPUI already repaints for the surface it is on.
 
 **Three levels, and Off costs nothing.** Playful (the default) plays everything. Gentle plays short ease-outs and a small nudge, with no overshoot. Off is the static end state: every surface is simply there, nothing fades or travels, and no frame is asked for. The OS reduced-motion setting means Off, over any choice in Settings. At every level, things that follow a finger still follow it.
 
@@ -82,7 +82,7 @@ Code asks `motion::level()` and never reads the setting itself: `motion::animati
 2. **Triggered.** A user action or an app event starts it: a key, a click, a note arriving, a file event. A clock never does.
 3. **Input first.** Change state, then animate. Hit areas are at their final place from the first frame. A second action during an animation retargets from the current position; nothing queues.
 4. **Enter is slower than exit.** Arrive in `--dur-short` or `--dur-medium` on `--ease-out`, leave in `--dur-exit` on `--ease-in`.
-5. **Opacity plus one axis.** A surface fades and moves along the axis it came from. No scale on surfaces, no rotation. The text column never animates its layout: an opening card pushes neighbours at once.
+5. **Opacity plus one axis.** A surface fades and moves along the axis it came from. No scale on surfaces, no rotation. The text column's width and wrap never animate per frame: when the sidebar's room opens or closes, the page glides by a prepaint x offset and the room is laid out once, when the move lands (motion v2 §2.3). An opening card still pushes neighbours at once.
 6. **Bounce is for small things.** `--spring-soft` lands things the user was dragging. `--spring-pop` is for marks no bigger than a button. `--spring-hop` belongs to Delu and the pear button. Panels, pages and text never overshoot.
 7. **Focus rings are instant, and so is the caret under a key.** At Playful only, a caret moved by a pointer or a named jump (the palette, a margin note, the outline) glides when the move is more than about a line (§4, "Typing and the caret"); it never lags a typed key.
 8. **One at a time.** At most one decorative animation per surface. A new one replaces the old one.
@@ -97,7 +97,7 @@ The last column is what Gentle plays; Off draws every surface at its end state a
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Sidebar hide and show (⌘\\) | The sidebar slides its own width; the page takes the room at once, then its content fades the last step | `--dur-medium`, `--ease-out` in, `--dur-exit` `--ease-in` out | Instant |
+| Sidebar hide and show (⌘\\) | The sidebar's room opens or closes in one layout at the end; until then the page keeps its width, its content glides half the room's delta by a prepaint offset, and the sidebar slides over it locked to the same progress. Reopening mid-move turns it around from where it is. Playful springs it (ζ 0.70, 300 ms) and bends the sidebar's 1 px edge into the page (T3's page turned down, up to 14 px, straight by 70 %); Gentle eases it (200 ms in, 140 ms out) with a straight edge; Off is instant | `SIDEBAR_SPRING` 300 ms / `SIDEBAR_IN` 200, `SIDEBAR_OUT` 140, `BEND` 14 px | The room lands at once, no glide or bend |
 | Drawer (medium) | Scrim fades; the drawer springs in from the left edge by its own width (ζ 0.62, 360 ms). Closing: slides out, scrim fades | `--spring` 360 ms in, `--dur-exit` out | Scrim and drawer ease, 200 ms, 8 px |
 | Folder open and close | Children fade in 4 px down, staggered; the chevron swaps. Closing is instant | `--dur-short`, `--shift-s`, `--stagger` | Instant |
 | Row hover | Background colour | `--dur-micro` | Same |
@@ -475,7 +475,8 @@ Still true: no loops, no idle animation, no blur or gradients, no layout animati
 ## 7. How to check
 
 - Idle: after any animation ends the window requests no frames. `cicd/perf.yaml` (`idle` step) must still read 0 % at 2,000 notes.
-- Frame time: the harness (`app/tools/harness`) during a sheet open and the graph settle, inside 8 ms native and 16 ms web.
+- Frame time: the harness (`app/tools/harness`) during a sheet open and the graph settle, inside 8 ms native and 16 ms web. The sidebar's move is measured in [PERFORMANCE.md](../docs/architecture/PERFORMANCE.md), "The sidebar's move": a transition frame's draw is 3.7 ms median, 5.7 ms max in the web build, with no per-frame layout.
+- The move: `docs/screenshots/motion/sidebar-mid-1440.png` freezes it at 50 ms (the page glided right, the sidebar half in, its edge bowed) and `sidebar-drawer-mid-820.png` is the tablet drawer at 60 ms of its own spring.
 - Static frames: `scripts/design-diff.py` at 1438×1098 compares settled frames, so motion must end on the designed frame exactly.
 - Levels: set Motion to Off, Gentle and Playful in turn (and turn on the OS Reduce Motion, which must select Off) and walk the surfaces. Off draws every end state at once and schedules no frame; Gentle never overshoots; Playful plays the table above.
 - Presets, side by side: `docs/screenshots/motion/palette-mid-1440.png` and `palette-mid-390.png` freeze the palette's arrival at 60 ms in both presets (Playful has one staggered row on screen, Gentle has every row and no wait), and `palette-off-1440.png` is the OS reduced-motion setting: the palette is fully there on the first frame.
@@ -502,7 +503,7 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 | Margin note arrival and card opening | Built, on the card spring (ζ 0.70, 280 ms). Dismiss fades the card out over the strip, and the strip fades out over its last `--dur-exit` before the 8 s undo window ends (one extra callback). Closing an open card fades its surface out. Pin has Delu's reaction but no card exit |
 | Switch thumb pop | Built |
 | Note open fade, settings page arrival | Built |
-| Desktop sidebar collapse | Built (ghost drawn beside the page) |
+| Desktop and tablet sidebar, every screen | Built (motion v2 step 3): the room changes in one layout at the end of the move, the page glides by a prepaint offset (Home, Note, Graph, Settings, Trash and a quick page), a second ⌘\\ turns the move around, Playful springs it with T3's bent edge, Gentle eases it straight, Off is instant. The phone drawer stays the drawer of §4 |
 | Focus mode | The desktop top bar fades out as the focus strip fades in; the margin notes fade back on leaving. Not built: the margin notes fading out on entering |
 | Graph empty state, node settle, camera, hover | Built. Nodes settle on their spring (ζ 0.60, 520 ms, 9.5 % overshoot) and the camera eases to a pick, Focus and the zoom buttons (ζ 0.65, 420 ms; a pan or pinch cancels it). Hovering a note also fades the lines of notes that are not its neighbours with the labels (`--dur-micro`) |
 | Graph confirm | Built: the line is dashed first and drawn solid along its length over `--dur-medium`. Undo is instant, as designed |
