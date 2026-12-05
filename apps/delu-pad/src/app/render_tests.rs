@@ -57,7 +57,7 @@ fn trash_closes_back_to_where_it_was_opened(cx: &mut TestAppContext) {
         w.show_view(View::Trash, cx);
         assert_eq!(w.view, View::Trash);
         // close is Back: a step deferred to after the event
-        w.close_settings(window, cx);
+        w.close_surface(window, cx);
     });
     cx.run_until_parked();
     assert_eq!(ws.read_with(cx, |w, _| w.view), View::Default);
@@ -81,6 +81,493 @@ fn settings_pages_draw(cx: &mut TestAppContext) {
             ws.update(cx, |w, cx| w.open_settings(p, cx));
             draw(cx, &ws, s);
         }
+    }
+}
+
+/// A note of twelve paragraphs, enough for the page to scroll.
+fn long_note() -> String {
+    let mut s = String::from("# Parking\n\n");
+    for i in 0..12 {
+        s.push_str(&format!(
+            "Paragraph {i}: cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n"
+        ));
+    }
+    s
+}
+
+/// A note's selection as (anchor unit, anchor offset, head unit, head offset): block ids are new
+/// on every load, so a reloaded note is compared by unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NoteSel {
+    anchor: (usize, usize),
+    head: (usize, usize),
+}
+
+/// The open note's selection and its top row.
+fn note_place(w: &Workspace, cx: &gpui::App) -> (NoteSel, Option<(usize, f32)>) {
+    let ed = w.editor.clone().expect("the note is open");
+    let e = ed.read(cx);
+    let at = |p: delu_doc::editor::core::Pos| {
+        e.core
+            .units()
+            .iter()
+            .position(|u| u.id == p.block)
+            .map(|i| (i, p.offset))
+            .unwrap_or((usize::MAX, p.offset))
+    };
+    (
+        NoteSel {
+            anchor: at(e.core.sel.anchor),
+            head: at(e.core.sel.head),
+        },
+        e.scroll_top(),
+    )
+}
+
+/// A selection across words of one paragraph, and the page scrolled to `item` (the title is 0).
+fn set_note_place(ws: &Entity<Workspace>, cx: &mut VisualTestContext, words: &str, item: usize) {
+    select_words(ws, cx, words);
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.list.scroll_to(gpui::ListOffset {
+                item_ix: item,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        });
+    });
+    ws.update(cx, |_, cx| cx.notify());
+}
+
+/// Opens Settings by one of the five ways the owner listed, from the open note: the sidebar's
+/// button, ⌘,, the palette's "Open settings", the "Add key" toast's action, and the library
+/// switcher's Settings.
+fn open_settings_by(entry: usize, ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    match entry {
+        0 => {
+            let b = cx
+                .debug_bounds("sidebar-settings")
+                .expect("the sidebar's Settings button");
+            cx.simulate_click(b.center(), gpui::Modifiers::none());
+        }
+        1 => cx.simulate_keystrokes("cmd-,"),
+        2 => cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text("Open settings", cx));
+                let ix = w
+                    .palette_rows(cx)
+                    .iter()
+                    .position(
+                        |r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Open settings"),
+                    )
+                    .expect("the command is listed");
+                w.run_palette_row(ix, window, cx);
+            })
+        }),
+        3 => {
+            cx.update(|window, cx| ws.update(cx, |w, cx| w.open_reader_settings(true, window, cx)))
+        }
+        _ => {
+            let b = ws
+                .read_with(cx, |w, _| w.library_trigger_bounds())
+                .expect("the library switcher");
+            cx.simulate_click(b.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            let row = cx
+                .debug_bounds("library-settings-row")
+                .expect("the switcher's Settings row");
+            cx.simulate_click(row.center(), gpui::Modifiers::none());
+        }
+    }
+    cx.run_until_parked();
+}
+
+/// Every way into Settings has the same close, and it returns to the same note with the caret,
+/// the selection and the scroll where they were.
+#[gpui::test]
+fn settings_close_returns_to_the_same_note_from_every_entry(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    set_note_place(&ws, cx, "nobody checks the numbers", 4);
+    draw(cx, &ws, (1440., 900.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    let want = ws.read_with(cx, note_place);
+    assert!(want.0.anchor != want.0.head, "the test sets a selection");
+    for entry in 0..5 {
+        open_settings_by(entry, &ws, cx);
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Settings,
+            "entry {entry} opens Settings"
+        );
+        let b = cx
+            .debug_bounds("settings-close")
+            .unwrap_or_else(|| panic!("entry {entry}: the close is drawn"));
+        assert!(f32::from(b.size.width) >= 28., "entry {entry}");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc, "entry {entry}");
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.current.clone()),
+            Some(id.clone()),
+            "entry {entry}"
+        );
+        let got = ws.read_with(cx, note_place);
+        assert_eq!(got.0, want.0, "the selection, entry {entry}");
+        assert_eq!(got.1, want.1, "the scroll, entry {entry}");
+    }
+}
+
+/// The close is at the bar's right end at every width class, including 1000 with the sidebar
+/// hidden (where Settings has no section column) and the phone.
+#[gpui::test]
+fn settings_close_is_drawn_at_every_width(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h, sidebar) in [
+        (1440., 900., true),
+        (1100., 900., true),
+        (1000., 900., false),
+        (820., 1100., true),
+        (390., 844., true),
+    ] {
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = sidebar;
+            v.sidebar_auto_hidden = false;
+            v.open_settings(Page::General, cx);
+        });
+        draw(cx, &ws, (w, h));
+        let at = format!("{w} wide, sidebar {sidebar}");
+        let b = cx
+            .debug_bounds("settings-close")
+            .unwrap_or_else(|| panic!("the close at {at}"));
+        assert!(f32::from(b.size.width) >= 28., "a button at {at}");
+        assert!(
+            b.origin.x >= px(0.) && b.right() <= px(w),
+            "in the window at {at}: {b:?}"
+        );
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Doc, "back at {at}");
+    }
+}
+
+/// Esc in Settings is one layer at a time: a phone page goes to the page list, then Settings
+/// leaves.
+#[gpui::test]
+fn settings_esc_goes_from_a_phone_page_to_the_list_then_out(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::Editor, cx);
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !cx.update(|_, cx| crate::delu_settings::phone_list_open(cx)),
+        "a page, not the list"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+    assert!(
+        cx.update(|_, cx| crate::delu_settings::phone_list_open(cx)),
+        "the first Esc goes to the list"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Doc,
+        "the second Esc leaves Settings"
+    );
+}
+
+/// The tablet portrait's section list closes first; a second Esc leaves Settings.
+#[gpui::test]
+fn settings_esc_closes_the_tablet_section_list_first(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        w.open_settings(Page::General, cx);
+    });
+    draw(cx, &ws, (820., 1100.));
+    let b = cx
+        .debug_bounds("settings-pages-btn")
+        .expect("the tablet's section button");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (820., 1100.));
+    assert!(
+        cx.update(|_, cx| crate::delu_settings::pages_popup_open(cx)),
+        "the list is open"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (820., 1100.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+    assert!(
+        !cx.update(|_, cx| crate::delu_settings::pages_popup_open(cx)),
+        "the first Esc closes the list"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (820., 1100.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+}
+
+/// Settings opened from the Trash or the Graph closes back there, not to a note; the next close
+/// (the Trash's or the Graph's own) goes to the note. The tooltip names that place.
+#[gpui::test]
+fn settings_closed_after_trash_or_graph_returns_there(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    for (what, open) in [("Trash", 0), ("Graph", 1)] {
+        ws.update(cx, |w, cx| {
+            if open == 0 {
+                w.show_view(View::Trash, cx)
+            } else {
+                w.gx_open(Mode::Graph, cx)
+            }
+        });
+        draw(cx, &ws, (1440., 900.));
+        cx.update(|window, cx| {
+            window.dispatch_action(Box::new(super::OpenSettings), cx);
+        });
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings, "{what}");
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.back_name()),
+            what,
+            "the tooltip names where the close goes"
+        );
+        let b = cx
+            .debug_bounds("settings-close")
+            .expect("the close is drawn");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            if open == 0 { View::Trash } else { View::Graph },
+            "back on the {what}"
+        );
+        // its own close goes back to the note
+        let probe = if open == 0 {
+            "trash-close"
+        } else {
+            "graph-close"
+        };
+        let b = cx.debug_bounds(probe).expect("the surface's close");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Doc,
+            "and on to the note from {what}"
+        );
+    }
+}
+
+/// The Trash's, the Graph's and a folder page's close are on screen on a phone too, not pushed
+/// past the right edge by the controls that keep their place.
+#[gpui::test]
+fn surface_closes_are_on_screen_at_390(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            "Project/Alpha".to_owned(),
+            long_note().replace("# Parking", "# Alpha"),
+        )],
+    );
+    let (note, folder) = ws.read_with(cx, |w, _| {
+        (
+            w.entries
+                .iter()
+                .find(|e| e.meta.folder.is_none())
+                .map(|e| e.id.clone())
+                .expect("the note"),
+            w.entries
+                .iter()
+                .find(|e| e.meta.folder.is_some())
+                .map(|e| e.id.clone())
+                .expect("the folder"),
+        )
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&note, window, cx)));
+    draw(cx, &ws, (390., 844.));
+    for (what, probe) in [
+        ("trash", "trash-close"),
+        ("graph", "graph-close"),
+        ("folder", "folder-close"),
+    ] {
+        ws.update_in(cx, |w, window, cx| match what {
+            "trash" => w.show_view(View::Trash, cx),
+            "graph" => w.gx_open(Mode::Graph, cx),
+            _ => w.open(&folder, window, cx),
+        });
+        draw(cx, &ws, (390., 844.));
+        let b = cx
+            .debug_bounds(probe)
+            .unwrap_or_else(|| panic!("the close on {what}"));
+        assert!(
+            b.origin.x >= px(0.) && b.right() <= px(390.),
+            "the close on {what} on screen: {b:?}"
+        );
+        // and it works from the phone
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (390., 844.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Doc,
+            "back from {what}"
+        );
+    }
+}
+
+/// An overlay above the page takes the editor's hover handle and floating layers with it: the
+/// deferred handle used to paint over the drawer and Settings (owner's screenshot). With either
+/// open there is no handle to paint or to press.
+#[gpui::test]
+fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    // a hovered body block, as a pointer resting on it leaves
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            let mut found = None;
+            e.core.doc.for_each_block(|b| {
+                if found.is_none() && b.kind.has_text() && !b.text.text.is_empty() {
+                    found = Some(b.id);
+                }
+            });
+            e.hover = Some(found.expect("a text block"));
+            e.hover_clipped = false;
+            e.typing = false;
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    let handle = cx
+        .debug_bounds("block-handle")
+        .expect("the handle is drawn on a hover");
+    // the library drawer opens over the note
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.covered, "the editor knows the drawer covers it");
+        assert!(e.hover.is_none(), "a hover from before it opened goes");
+    });
+    assert!(
+        cx.debug_bounds("block-handle").is_none(),
+        "no handle paints over the drawer"
+    );
+    cx.simulate_click(handle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.menu.is_none(),
+            "no block menu opened from under the drawer"
+        );
+        assert!(e.slash.is_none());
+    });
+    // and Settings covers the editor the same way
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = false;
+        w.open_settings(Page::General, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .covered),
+        "Settings covers the editor"
+    );
+    assert!(
+        cx.debug_bounds("block-handle").is_none(),
+        "no handle over Settings"
+    );
+}
+
+#[gpui::test]
+fn trash_graph_and_folder_pages_close_back_to_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            "Project/Alpha".to_owned(),
+            long_note().replace("# Parking", "# Alpha"),
+        )],
+    );
+    draw(cx, &ws, (1440., 900.));
+    let (note, folder) = ws.read_with(cx, |w, _| {
+        let note = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.is_none())
+            .map(|e| e.id.clone())
+            .expect("the note");
+        let folder = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.is_some())
+            .map(|e| e.id.clone())
+            .expect("the folder");
+        (note, folder)
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&note, window, cx)));
+    draw(cx, &ws, (1440., 900.));
+    set_note_place(&ws, cx, "nobody checks the numbers", 3);
+    draw(cx, &ws, (1440., 900.));
+    let want = ws.read_with(cx, note_place);
+    let cases: [(&str, &str); 3] = [
+        ("trash", "trash-close"),
+        ("graph", "graph-close"),
+        ("folder", "folder-close"),
+    ];
+    for (what, probe) in cases {
+        ws.update_in(cx, |w, window, cx| match what {
+            "trash" => w.show_view(View::Trash, cx),
+            "graph" => w.gx_open(Mode::Graph, cx),
+            _ => w.open(&folder, window, cx),
+        });
+        draw(cx, &ws, (1440., 900.));
+        let b = cx
+            .debug_bounds(probe)
+            .unwrap_or_else(|| panic!("the close on {what}"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc, "{what}");
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.current.clone()),
+            Some(note.clone()),
+            "{what}"
+        );
+        let got = ws.read_with(cx, note_place);
+        assert_eq!(got.0, want.0, "the selection, {what}");
+        assert_eq!(got.1, want.1, "the scroll, {what}");
     }
 }
 

@@ -271,6 +271,11 @@ pub struct Editor {
     pub hover: Option<BlockId>,
     /// The hovered block's top has scrolled out of the page viewport (last frame).
     pub hover_clipped: bool,
+    /// An overlay is above the editor this frame (the library drawer, Settings, a sheet, a dialog
+    /// or a menu): no hover handle and no floating layer is drawn or hit-tested, and a hover left from
+    /// before it opened is dropped. Deferred draws paint after the whole tree, so a cached editor
+    /// would otherwise keep its handle over the overlay.
+    pub covered: bool,
     /// An edit since the pointer last moved: the hover handle hides until it moves.
     pub typing: bool,
     /// Blocks that can show the hover handle (set during render).
@@ -639,6 +644,7 @@ impl Editor {
             gap_press: None,
             hover: None,
             hover_clipped: false,
+            covered: false,
             typing: false,
             handle_targets: vec![],
             callout_zone: Rc::default(),

@@ -138,8 +138,12 @@ pub(crate) fn page_header_with(
                     .child(crate::design::Separator::new().vertical().h(px(18.))),
             )
         })
-        .child(ws.nav_arrows(false, cx))
-        .child(div().flex_none().w(px(12.)))
+        // The phone has no Forward button (design §10b): Back lives on the system gesture and the
+        // history entries, and the bar's room goes to the page's controls and the close.
+        .when(!phone, |d| {
+            d.child(ws.nav_arrows(false, cx))
+                .child(div().flex_none().w(px(12.)))
+        })
         .child(title)
         .child(div().flex_1())
 }
@@ -268,9 +272,13 @@ impl Workspace {
             .flex_none()
             .debug_selector(|| "trash-days-box".into())
             .child(auto);
+        let touch = self.layout_seen != crate::delu_mobile::Layout::Wide;
+        let close = self.surface_close(touch, "trash-close", cx);
         let (header, tools) = if phone {
             (
-                page_header(self, "回收站", 26., cx).child(search),
+                page_header(self, "回收站", 26., cx)
+                    .child(search)
+                    .child(close),
                 Some(
                     div()
                         .id("trash-tools")
@@ -291,7 +299,8 @@ impl Workspace {
                 page_header(self, "回收站", 26., cx)
                     .child(auto)
                     .children(empty)
-                    .child(search),
+                    .child(search)
+                    .child(close),
                 None,
             )
         };
