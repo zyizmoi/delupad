@@ -177,7 +177,7 @@ objc = "0.2"
 # VisualTestContext draw whole views in a debug build, where its debug_asserts
 # (one `hover` per element, one tooltip, ...) fire. Test builds only.
 [dev-dependencies]
-gpui = { path = "../../vendor/zed/crates/gpui", features = ["test-support"] }
+gpui = { path = "../../vendor/zed/crates/gpui", features = ["test-support", "debug-selectors"] }
 delu-doc = { workspace = true, features = ["test-state-root"] }
 
 # editor::text::tests drives the macOS text system directly.

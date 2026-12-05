@@ -902,9 +902,14 @@ pub(crate) fn desc(s: &'static str) -> Option<SharedString> {
 /// A `Switch` that takes the click (the switch itself only draws).
 pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
     let id = id.into();
+    // The element's own id, as a debug selector too: `__delu.hit(x, y)` can say that a tap at the
+    // switch's painted box reaches it (QA 57 could not tell a missing hit box from a missed tap).
+    // Formatted in the closure, so a release build (no selectors) allocates nothing.
+    let selector_id = id.clone();
     crate::design::focus::focusable(
         div()
             .id(id.clone())
+            .debug_selector(move || selector_id.to_string())
             .flex_none()
             .flex()
             .items_center()

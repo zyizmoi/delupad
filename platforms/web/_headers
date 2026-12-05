@@ -6,3 +6,14 @@
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
   Permissions-Policy: camera=(), geolocation=(), microphone=(self), payment=(), usb=()
+
+# The page and its JS glue are stable URLs, so they must be revalidated on every load: a cached
+# glue outliving a release is how an old wasm and a new page ended up together (QA 57). The wasm
+# URL carries a content hash (build.sh), so it can cache forever. No service worker caches any of
+# this: index.html removes one if an origin has it (see "No service worker" in README.md).
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/delu_pad.js
+  Cache-Control: no-cache

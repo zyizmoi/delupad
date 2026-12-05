@@ -173,6 +173,7 @@ pub(crate) fn phone_bottom_bar(
         .child(
             div()
                 .id("bb-search")
+                .debug_selector(|| "bb-search".into())
                 .flex_none()
                 .size(px(CONTROL))
                 .rounded_full()
@@ -189,6 +190,7 @@ pub(crate) fn phone_bottom_bar(
         .child(
             div()
                 .id("bb-notes")
+                .debug_selector(|| "bb-notes".into())
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
@@ -222,6 +224,7 @@ pub(crate) fn phone_bottom_bar(
         .child(
             div()
                 .id("bb-speak")
+                .debug_selector(|| "bb-speak".into())
                 .flex_none()
                 .size(px(CONTROL))
                 .rounded_full()
@@ -260,6 +263,7 @@ pub(crate) fn phone_bottom_bar(
         .child(
             div()
                 .id("bb-check")
+                .debug_selector(|| "bb-check".into())
                 .relative()
                 // the pear button's press and hop (`Shell::check_hop`; 0 at rest)
                 .top(px(check_dy))

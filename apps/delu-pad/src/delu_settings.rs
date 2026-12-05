@@ -1547,6 +1547,7 @@ impl Workspace {
             let reader = page == crate::settings::Page::Reader;
             div()
                 .id(SharedString::from(format!("settings-nav-{page:?}")))
+                .debug_selector(move || format!("settings-nav-{page:?}"))
                 .h(px(if t { 44. } else { 28. }))
                 .px(px(if t { 12. } else { 8. }))
                 .flex()

@@ -23,6 +23,10 @@ FAST=1 platforms/web/build.sh <directory>        # Debugging: release profile, s
 
 The generated `site/public/demo/` directory stays outside version control and deploys with the site (`cd site && npx wrangler@4 deploy`). Compressed transfers are about 7 MB of Wasm (Brotli) and 2 MB of fonts. The fonts are embedded in the Wasm (`assets/fonts/delu`) and registered with the text system before the first frame, so startup waits on no font request: the page preloads only the Wasm and the library bundle, and the dev server `scripts/web-serve.py` (started by `scripts/web-dev.sh`) marks every response no-cache (QA 56 E1) while the Wasm URL carries a content hash. The site's home page prefetches the Wasm when idle.
 
+### No service worker
+
+The web build has no service worker, and does not need one: the app is a static bundle, the Wasm URL carries a content hash (`build.sh`), and `_headers` makes the page and its JS glue revalidate on every load. A worker is the one thing that can keep an old `index.html` or glue beside a newer Wasm; that pairing fails at instantiate time with a WebAssembly LinkError (QA 57 on a leftover origin at `127.0.0.1:8791`). So `index.html` asks `navigator.serviceWorker.getRegistrations()` on every load, and when an origin still holds a registration (from an older build, another app, or a proxy) it unregisters it, deletes the origin's Cache Storage (only worker caches: IndexedDB and localStorage hold the user's library and settings and are left alone), and reloads once into the network build. The reloaded page deletes caches once more, because the old worker can re-add its navigation cache while the reload passes through it. The cleanup is small, runs in a fresh page only, and is inert on a clean origin. Do not add a caching worker later without folding the build hash into its cache name and deleting old caches on activate.
+
 ## Example libraries
 
 Persona materials live in the private `marketing/mock-users/<name>/` directory. For each library:

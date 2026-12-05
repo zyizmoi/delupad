@@ -711,6 +711,7 @@ impl Workspace {
             }));
         let footer = div()
             .flex_none()
+            .debug_selector(|| "lib-footer".into())
             .flex()
             .items_center()
             .gap(px(8.))
@@ -727,6 +728,7 @@ impl Workspace {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
+                    .debug_selector(|| "lib-foot-text".into())
                     .font_family(crate::theme::MONO_FONT)
                     .text_size(px(11.5))
                     .text_color(ink3)
@@ -749,6 +751,7 @@ impl Workspace {
             .child(
                 div()
                     .id("lib-folder")
+                    .debug_selector(|| "lib-folder".into())
                     .size(px(48.))
                     .flex_none()
                     .rounded_full()
@@ -765,6 +768,7 @@ impl Workspace {
             .child(
                 div()
                     .id("lib-new")
+                    .debug_selector(|| "lib-new".into())
                     .h(px(48.))
                     .flex_none()
                     .px(px(18.))
@@ -952,6 +956,7 @@ impl Workspace {
             }));
         let foot = div()
             .flex_none()
+            .debug_selector(|| "sb-footer".into())
             .flex()
             .items_center()
             .gap(px(2.))
@@ -971,6 +976,7 @@ impl Workspace {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
+                    .debug_selector(|| "sb-foot-text".into())
                     .child(format!(
                         "{lib_name} \u{b7} {}",
                         crate::plural::counted(files, "file")
@@ -985,6 +991,7 @@ impl Workspace {
             .child(
                 div()
                     .id("sb-new")
+                    .debug_selector(|| "sb-new".into())
                     .size(px(48.))
                     .flex()
                     .items_center()
@@ -999,6 +1006,7 @@ impl Workspace {
             .child(
                 div()
                     .id("sb-settings")
+                    .debug_selector(|| "sb-settings".into())
                     .size(px(48.))
                     .flex()
                     .items_center()
@@ -1340,6 +1348,7 @@ impl Workspace {
                     )
                     .child(
                         crate::ui::header_icon("doc-more", "dots")
+                            .debug_selector(|| "doc-more".into())
                             .size(px(48.))
                             .relative()
                             .has_popup()
