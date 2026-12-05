@@ -1,0 +1,38 @@
+# Build image for scripts/linux-personal.sh: Linux x86_64 under OrbStack/Docker (Rosetta on an
+# Apple Silicon Mac). Ubuntu 22.04 keeps the glibc 2.35 baseline platforms/linux/package-appimage.sh
+# enforces; the system libraries are platforms/linux/linux-deps.sh's apt list plus what the AppImage
+# packaging copies. Built once per toolchain; the script tags it with the rust-toolchain.toml channel.
+#
+# Only the build runs here. The personal key never reaches this image: the host pipes it on stdin to
+# a tmpfs file at run time (scripts/linux-personal-container.sh).
+FROM --platform=linux/amd64 ubuntu:22.04
+
+ARG RUST_VERSION=1.100.1
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    CARGO_HOME=/usr/local/cargo \
+    RUSTUP_HOME=/usr/local/rustup \
+    RUSTUP_TOOLCHAIN=${RUST_VERSION} \
+    CARGO_BUILD_JOBS=3 \
+    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# linux-deps.sh's apt set for GPUI, plus build tools, the AppImage packager's tools, and the
+# runtime packages package-appimage.sh copies copyright files from.
+RUN apt-get update \
+ && apt-get install --no-install-recommends -y \
+      ca-certificates curl git build-essential clang libclang-dev cmake pkg-config \
+      libfontconfig1-dev libfreetype-dev libxcb1-dev libxcb-xkb-dev \
+      libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
+      libssl-dev libvulkan-dev vulkan-tools \
+      imagemagick file binutils \
+      libxkbcommon0 libxkbcommon-x11-0 libxau6 libxdmcp6 libxcb-xkb1 libbsd0 libmd0 libx11-data \
+ && rm -rf /var/lib/apt/lists/*
+
+# The pinned toolchain, minimal profile: the Linux build needs no wasm or Android target. rustup is
+# what the host uses; the script pins RUSTUP_TOOLCHAIN so rust-toolchain.toml's other targets are
+# not downloaded here.
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+  | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION" \
+ && cargo --version && rustc --version
+
+WORKDIR /work

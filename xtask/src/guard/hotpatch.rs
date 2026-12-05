@@ -2,6 +2,10 @@
 //! cannot reach a release or CI build, and no dev-only feature of the app is a default one.
 //! It is allowed in scripts/mac-hot.sh, the justfile's hot recipe and docs only.
 //! See docs/research/research-hot-reload.md.
+//!
+//! The `personal` feature (a baked provider key for the owner's personal builds,
+//! scripts/linux-personal.sh and scripts/android-build.sh --personal) is in the same list: it must
+//! never be a default feature, so a release or CI graph can never carry the key.
 
 use crate::util::{self, Report, cargo};
 use anyhow::Result;
@@ -16,6 +20,7 @@ const DEV_FEATURES: &[&str] = &[
     "hotpatch",
     "devtools",
     "perf-hud",
+    "personal",
 ];
 
 fn tree(extra: &[&str]) -> Result<String> {

@@ -3,7 +3,14 @@
 #
 #   scripts/keys.sh set <name>    add or replace a key (the value is prompted for, hidden)
 #   scripts/keys.sh list          names and the last 4 characters of each key
+#   scripts/keys.sh has <name>    exit status only: 0 with the key, 1 without (no output)
+#   scripts/keys.sh get <name>    the key on stdout, for a build's stdin only (no newline)
 #   scripts/keys.sh rm <name>     delete a key
+#
+# `has` and `get` are for build scripts: scripts/linux-personal.sh and scripts/android-build.sh
+# --personal bake the owner's key into a personal build. `get` prints the secret; never redirect it
+# to a file in the repository, an argument, an environment variable or a log. A pipe is the one
+# intended use, so the value never shows in `ps`, shell history or a layer.
 #
 # Names are delu-llm's provider ids: anthropic, openai, openrouter, opencode-go,
 # vercel-ai-gateway (vercel-gateway is accepted), google, deepseek, and so on.
@@ -26,6 +33,8 @@ usage() {
   cat >&2 <<'EOF'
 usage: scripts/keys.sh [--service NAME] set <name>
        scripts/keys.sh [--service NAME] list
+       scripts/keys.sh [--service NAME] has <name>
+       scripts/keys.sh [--service NAME] get <name>
        scripts/keys.sh [--service NAME] rm <name>
 names: anthropic, openai, openrouter, opencode-go, vercel-ai-gateway, google, deepseek, ...
 EOF
@@ -120,6 +129,17 @@ case "$cmd" in
       n=$((n + 1))
     done < <(b_names)
     [ "$n" -gt 0 ] || echo "no dev keys yet (scripts/keys.sh set <name>)" >&2
+    ;;
+  has)
+    [ $# -eq 1 ] || usage
+    if b_exists "$(canonical "$1")"; then exit 0; else exit 1; fi
+    ;;
+  get)
+    [ $# -eq 1 ] || usage
+    name="$(canonical "$1")"
+    v="$(b_get "$name" || true)"
+    [ -n "$v" ] || die "no key named '$name'"
+    printf '%s' "$v"
     ;;
   rm)
     [ $# -eq 1 ] || usage
