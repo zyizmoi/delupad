@@ -41,9 +41,15 @@ for dirpath, dirs, files in os.walk(root):
             lazy.append(rel)
             continue
         if name.endswith(('.md', '.xml')):
-            text = data.decode()
-            for p in prefixes: text = text.replace(p, '')
-            data = text.encode()
+            try:
+                text = data.decode()
+            except UnicodeDecodeError:
+                # Not UTF-8: packed byte for byte, and the app reports it in its own words
+                # (docs/design/non-utf8-warning.md); decoding it here would rewrite the file.
+                pass
+            else:
+                for p in prefixes: text = text.replace(p, '')
+                data = text.encode()
         put(f, rel, data)
         n += 1; size += len(data)
 put(f, '.web/lazy', '\n'.join(lazy).encode())
