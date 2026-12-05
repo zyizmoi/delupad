@@ -644,7 +644,18 @@ impl MarginView {
 }
 
 /// A note's words with `*emphasis*` set in italics (the mockup's "ITE *Parking Generation* surveys").
+///
+/// This is the only styling the margin adds to model text. [`emphasis`] is where that is decided:
+/// never an underline, a colour or a link, and the schemes of any URL are already dropped when the
+/// reply is stored (`delu_ai::strip_url_schemes`), so nothing model-written can become a link.
 fn italics(s: &str) -> StyledText {
+    let (plain, marks) = emphasis(s);
+    StyledText::new(plain).with_highlights(marks)
+}
+
+/// Splits `*emphasis*` into the plain text and its italic byte ranges. The one style the margin
+/// gives model text: everything else is drawn as it came.
+fn emphasis(s: &str) -> (String, Vec<(std::ops::Range<usize>, HighlightStyle)>) {
     let (mut plain, mut marks) = (String::new(), Vec::new());
     for (i, part) in s.split('*').enumerate() {
         if i % 2 == 1 && !part.is_empty() {
@@ -658,7 +669,7 @@ fn italics(s: &str) -> StyledText {
         }
         plain.push_str(part);
     }
-    StyledText::new(plain).with_highlights(marks)
+    (plain, marks)
 }
 
 /// Where the leader meets the open card, from its top: the middle of the kind row, which the
@@ -1373,8 +1384,25 @@ fn fewer_prompt(
 
 #[cfg(test)]
 mod tests {
-    use super::detached_top;
+    use super::{detached_top, emphasis};
     use crate::delu_reader::layout::Want;
+    use gpui::{FontStyle, HighlightStyle};
+
+    #[test]
+    fn margin_text_gets_italics_and_never_a_link() {
+        // F25: a URL in model text is drawn as words. The margin's one mark is italic, with no
+        // underline or colour, so nothing in the card can read as a link.
+        let (plain, marks) = emphasis("See https://example.com/rent and *Parking* surveys");
+        assert_eq!(plain, "See https://example.com/rent and Parking surveys");
+        assert_eq!(marks.len(), 1);
+        let (range, style) = &marks[0];
+        assert_eq!(&plain[range.clone()], "Parking");
+        let only_italic: HighlightStyle = HighlightStyle {
+            font_style: Some(FontStyle::Italic),
+            ..Default::default()
+        };
+        assert_eq!(style, &only_italic);
+    }
 
     #[test]
     fn the_detached_box_sits_under_the_lowest_card() {

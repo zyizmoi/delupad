@@ -80,6 +80,7 @@ pub use schema::{
     AiAnnotation, Confidence, CritiqueResponse, FallacyName, Kind, Severity, Source,
     critique_json_schema,
 };
+pub use text::strip_url_schemes;
 pub use tiers::{
     AiTask, GO_DECISION_MODEL, GO_HEAVY_MODEL, GO_HY4_MODEL, GO_LIGHT_MODEL, ModelTier, TierModel,
     TierSettings, thinking_headroom, wire_effort,

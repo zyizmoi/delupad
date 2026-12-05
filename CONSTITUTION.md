@@ -1,6 +1,6 @@
 # Delu Pad constitution
 
-The non-negotiable engineering principles of Delu Pad. Last amended 4 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
+The non-negotiable engineering principles of Delu Pad. Last amended 5 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
 
 ## Preamble
 
@@ -143,11 +143,11 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Automatic cards: precision on the eval set | at least 85 % (a target) | measured | Owner, 4 Dec 2026. 82.6 % today (deepseek low, all 90, `docs/architecture/ai-tiers.md` section 7), 84.4 % dev, 78.6 % held_out: 2 to 6 points short |
 | Hard-negative false alarms | at most 20 % of hard-negative paragraphs | measured | Owner, 4 Dec 2026. 16.7 % today (22.2 % dev, 0 % held_out) |
 | Paragraphs per run | at most 8 | stated | `MAX_BLOCKS_PER_RUN` in `delu-ai` |
-| Context sent per run | 20k tokens default, 60k hard cap | stated | `research-tokens-evals.md`; Haiku 5.5 price jumps 5x above 100k prompt tokens |
+| Context sent per run | the whole note, one `<p>` per block, plus at most 5 earlier-note blocks of 800 chars and at most 8 blocks under review; no token cap in the code | stated | `ReaderSession::prepare` (`crates/delu-reader/src/session.rs:692-699`) puts every block of the note into `PromptInput.note`, and `build_prompt` (`crates/delu-ai/src/prompt.rs:262-280`) writes them all as `<p id>` parts in the cached prefix. `MAX_EARLIER` and `MAX_CHARS` (`crates/delu-reader/src/retrieve.rs:12-18`) bound earlier notes; `MAX_BLOCKS_PER_RUN` (`crates/delu-ai/src/engine.rs:23`) bounds the review. Measured 5 Dec 2026 through the mock's count (input chars / 4, `MockLlm` in `crates/delu-ai/src/mock.rs`): rules, settings and an empty note 1,191 tokens; a 5 KB note 2,609; 50 KB 14,739; 500 KB 136,489; 1M characters 271,989. The note is the only variable and it sets the bill. The real ceiling is the provider's context window, which refuses the call, and Haiku's price rises 5x above 100k prompt tokens. A hard cap would change the prompt and needs an eval run, so it is not enforced (audit D3, 4 Dec 2026); the whole note stays in the prefix because the cache depends on it |
 | Prompt cache hit rate in a sustained writing session | at least 80 % of prefix tokens read from cache | proposed | Hit rate = read / (read + write + uncached). `scripts/token-report.py` prints it and fails on a drop past the tolerance; the mock has no cache, so it is n/a until cassettes of a live run (or the app's per-run records) exist |
 | Gate (skip a paragraph without a full run) recall | at least 95 % on planted items, held-out split | stated | `research-tokens-evals.md` gate section |
 | Evals spend per live run | at most $0.50 by default | stated | `--max-usd` in `delu-evals` |
-| Cost per reader run, p95 | at most 2x the median | proposed | Catches runaway context. Mock run priced as Haiku 5.5 on 4 Dec 2026: median 116 micro-dollars, p95 196 (1.69x); tokens per run median 1,113, p95 1,274. Gate: `token-report` in `cicd/ci.yaml` and `cicd/perf.yaml`, against `evals/results/token-baseline.json` |
+| Cost per reader run, p95 | at most 2x the median | proposed | Catches runaway context. Mock run priced as Haiku 5.5 (90 runs, `evals/results/token-baseline.json`): median 129 micro-dollars, p95 209 (1.62x); tokens per run median 1,242, p95 1,404. Gate: `token-report` in `cicd/ci.yaml` and `cicd/perf.yaml`, against that file |
 | Tokens per run and cost per run, versus the baseline | median and p95 up by at most 5 % | proposed | `scripts/token-report.py --baseline` exits 1 past the tolerance (`tokens.tolerance` in `cicd/budgets.json`) |
 
 **How to measure.**
@@ -163,7 +163,8 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 - Do: keep the JSON schema byte-stable. Never put enabled kinds or user settings into it. Changing the output format invalidates the cache.
 - Do: key the cache session by a stable hash of vault and note, never by note text.
 - Do: gate before you call. Skip clean paragraphs, unchanged hashes and blocks under 25 words with local checks. Local embeddings, flat cosine and dedupe cost no tokens.
-- Do: send changed blocks, not the whole note, in the volatile tail. Cap the context. Fall back to an outline for long notes.
+- Do: send the whole note once, in the cached prefix: rules, settings, the note in document order, then the volatile tail. The tail carries the ids of the blocks under review and a word diff for edited ones, never the note again.
+- Do: keep the note the only variable cost, and size the read for it. A note past the provider's context window fails the call; that needs a design change (an outline mode), never a silent trim of the prompt.
 - Do: use the lowest thinking effort that passes the evals for each task (none for Decision). Cap `max_tokens` at the visible budget plus the effort's allowance. Drop a run that stops at the cap instead of parsing broken JSON. A tier or effort change needs an eval run.
 - Do: show the user cost before any bulk action ("Show estimate" before checking the whole library).
 - Do: measure cost before and after any change to a prompt, a schema or a gate, with the evals.
