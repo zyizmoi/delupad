@@ -812,12 +812,20 @@ impl Workspace {
                                 )
                             })
                             // as a page's row menu has it (after 新建, before the rest): its page in a window of its own
-                            .child(
-                                row("fr-window", "copy", crate::settings::text("在新窗口中打开"))
-                                    .on_click(cx.listener(move |w, _, window, cx| {
-                                        w.open_in_new_window(win.clone(), window, cx)
-                                    })),
-                            )
+                            .when(crate::quick_note::NEW_WINDOWS, |m| {
+                                m.child(
+                                    row(
+                                        "fr-window",
+                                        "copy",
+                                        crate::settings::text("在新窗口中打开"),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |w, _, window, cx| {
+                                            w.open_in_new_window(win.clone(), window, cx)
+                                        },
+                                    )),
+                                )
+                            })
                             .child(
                                 row("fr-rename", "pen-line", tr("重命名", "Rename")).on_click(
                                     cx.listener(move |w, _, window, cx| {
