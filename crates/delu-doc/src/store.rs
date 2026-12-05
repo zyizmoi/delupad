@@ -1615,6 +1615,14 @@ impl Store {
         }
     }
 
+    /// The first launch's Demo library: `Demo` in the user's Documents, a library of its own
+    /// beside the default one, so a demo full of notes is never mixed into the notes the
+    /// person writes (`src/welcome.rs` seeds it from the bundled demo bundle).
+    #[cfg(not(target_family = "wasm"))]
+    pub fn demo_dir() -> PathBuf {
+        Self::documents().join("Demo")
+    }
+
     /// 应用级设置: preferences, shortcuts, themes, emoji and the window's
     /// state, this computer's and apart from every top-level folder (each top-level folder keeps its
     /// own in its `.delu/library/`). Test runs (`DELU_HOME`) and the web build keep

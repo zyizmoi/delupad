@@ -77,6 +77,10 @@ steps:
     description: every relative link in a tracked Markdown file resolves (cargo xtask links)
     run: 'scripts/xtask.sh links'
 
+  - name: demo-seed
+    description: the first-launch demo bundle (apps/delu-pad/demo/demo.qmdb) is the seed in platforms/web/delu-demo today (platforms/web/demo_bundle.py --verify)
+    run: 'python3 platforms/web/demo_bundle.py --verify apps/delu-pad/demo/demo.qmdb'
+
   - name: check-shell
     description: shellcheck over the sh and bash scripts, warnings and errors (scripts/check-shell.sh)
     run: 'scripts/check-shell.sh'
@@ -88,7 +92,7 @@ steps:
   # The first compile-heavy step waits for every cheap gate above, so a failing guard costs seconds, not a build.
   - name: clippy
     description: every crate but the GPUI app, clippy with each crate's lint tier and -D warnings
-    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, big-files, secrets, check-screenshots, check-links, check-shell, deny]
+    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, big-files, secrets, check-screenshots, check-links, demo-seed, check-shell, deny]
     run: 'cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings'
 
   # Everything below depends only on the gates. max_active_steps caps how many run at once; the file order is the order

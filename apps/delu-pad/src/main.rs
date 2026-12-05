@@ -404,9 +404,8 @@ fn main() {
     // folder the user picked again at the next launch (docs/architecture/SANDBOX.md).
     #[cfg(target_os = "macos")]
     delu_doc::folder_access::install(Box::new(macos_access::Bookmarks));
-    let root = store::Store::legacy_dir();
     let fixed = std::env::var_os("DELU_HOME").is_some();
-    logging::write(&format!("library {}", root.display()));
+    let mut root = store::Store::legacy_dir();
     // The top-level folders: a folders.json (even an empty one: every folder removed) or the
     // library builds before it used means this computer has been here
     // before, and can show 更新日志.
@@ -415,14 +414,19 @@ fn main() {
             delu_doc::top_folders::TopFolders::list_file().as_path(),
         ))
         || welcome::seeded(&root).unwrap_or(false);
-    // A first launch goes straight in: the default library (an old `Delu Pad`
-    // is kept, `Store::default_in`) gets the welcome notes and becomes a top-level
-    // folder; the window opens on its first guide (`open_start`). That and
-    // opening the top-level folders (the seeded library is in the current format,
-    // so a new library has nothing to upgrade) run beside GPUI's own
-    // start-up, which takes longer; `start` waits for them.
-    let seed = (fixed || !existed) && (!scripted || selftest::active());
+    // A first launch opens the Demo library, a library of its own (`Demo` in the user's
+    // Documents): a library that is there is never touched, merged into or overwritten. A run
+    // given `DELU_HOME` (tests, dev scripts) seeds that folder instead.
     let first = !existed && !scripted && !fixed;
+    if first {
+        root = store::Store::demo_dir();
+    }
+    logging::write(&format!("library {}", root.display()));
+    // A first launch goes straight in: its Demo library gets the bundled notes and becomes a
+    // top-level folder; the window opens on its first note (`open_start`). That and opening
+    // the top-level folders run beside GPUI's own start-up, which takes longer; `start` waits
+    // for them.
+    let seed = (fixed || !existed) && (!scripted || selftest::active());
     let opening = std::thread::spawn(move || {
         if seed && let Err(err) = welcome::initialize(&root) {
             logging::fatal(
