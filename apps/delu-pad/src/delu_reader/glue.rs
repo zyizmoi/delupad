@@ -1710,10 +1710,15 @@ impl Workspace {
         if self.reader.editing.is_some() && self.reader.editing != id {
             self.reader_note_submit(cx);
         }
+        let opened = id.is_some() && self.reader.selected != id;
         let own = id
             .as_ref()
             .is_some_and(|i| self.reader.cards.iter().any(|c| &c.id == i && c.is_own()));
         self.reader.selected = id;
+        // a card or the phone sheet arriving is a playful moment: Delu perks up (its limiter decides)
+        if opened {
+            crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
+        }
         if self.reader.replying != self.reader.selected {
             self.reader.replying = None;
         }
