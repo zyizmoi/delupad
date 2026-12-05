@@ -278,6 +278,8 @@ pub struct Editor {
     pub covered: bool,
     /// An edit since the pointer last moved: the hover handle hides until it moves.
     pub typing: bool,
+    /// W2's caret glide, W5's typographer hint and the jump state between them.
+    pub(super) fx: super::effects::Effects,
     /// Blocks that can show the hover handle (set during render).
     pub handle_targets: Vec<BlockId>,
     /// Painted bounds of the callout bar and its colour panel (last frame).
@@ -649,6 +651,7 @@ impl Editor {
             hover_clipped: false,
             covered: false,
             typing: false,
+            fx: Default::default(),
             handle_targets: vec![],
             callout_zone: Rc::default(),
             caret_visible: true,
@@ -820,6 +823,8 @@ impl Editor {
     /// Markdown parsing allocates fresh block ids. Prefer the same paragraph
     /// near its old position, then fall back to that position in the new file.
     pub fn receive_markdown(&mut self, next: &Core, cx: &mut Context<Self>) {
+        // Another note: the old note's caret, glide and hint do not carry over.
+        self.fx.reset();
         let old_units = self.core.units();
         let new_units = next.units();
         let remap = |pos: Pos| {
@@ -3430,6 +3435,8 @@ impl Editor {
         let Some((pos, at_row_end)) = self.pos_at(ev.position) else {
             return;
         };
+        // W2: a click that moves the caret by more than a line glides there.
+        self.fx.arm_jump();
         // A press on a cell's left edge selects that one cell (Feishu).
         if ev.click_count == 1
             && !ev.modifiers.shift
@@ -4000,6 +4007,7 @@ impl Editor {
     pub fn scroll_to_block(&mut self, id: BlockId, cx: &mut Context<Self>) {
         self.reveal = Some((super::render::Reveal::Block(id), 0));
         if let Some(u) = self.core.units().iter().find(|u| u.id == id) {
+            self.fx.arm_jump();
             self.core.sel = Selection::caret(Pos::new(u.id, 0));
         }
         cx.notify();
@@ -4009,6 +4017,8 @@ impl Editor {
 
     fn type_text(&mut self, s: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.core.cell_sel = None;
+        // A key cancels any hint still waiting for its pause, and expires one on screen.
+        self.fx.typed();
         if s.is_empty() {
             self.core.delete_selection();
             return self.changed(window, cx);
@@ -4030,6 +4040,11 @@ impl Editor {
             self.core.markdown_divider();
         }
         self.core.markdown_inline_shortcut();
+        // W5: `--`, `...` and quotes become their typographic glyphs; the hint
+        // waits for the writer to pause before it appears.
+        if let Some(kind) = self.core.typographic_shortcut() {
+            self.note_typographic(kind, window, cx);
+        }
         if s == "/" || s == "、" {
             self.maybe_open_slash(s.len());
         } else if let Some(c) = s.chars().last().filter(|c| matches!(c, '@' | '＠')) {
