@@ -530,6 +530,9 @@ fn a_camera_move_starts_middles_and_settles(cx: &mut TestAppContext) {
     let end = rig.cells.cam.get().unwrap();
     assert_eq!(end, to, "the camera lands exactly");
     assert!(!rig.canvas.read_with(vcx, |c, _| c.is_flying()));
+    // the landing frame's render asked for the next frame before the paint had landed it: drain that one, then
+    // nothing schedules another
+    let _ = next_frame(vcx);
     assert_eq!(next_frame(vcx), 0, "a settled camera asks for no frames");
     motion::freeze(None);
 }
