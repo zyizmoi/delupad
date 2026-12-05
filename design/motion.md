@@ -36,7 +36,7 @@ CSS names are used in the mockups, Rust names in `design::motion`.
 | `--dur-beat` | `BEAT` | 560 ms | One Delu moment (hop, ear flick) |
 | `--dur-peek` | `PEEK` | 1100 ms | Delu's eyes open, glance and close |
 | `--dur-settle` | `SETTLE` | 1500 ms | The most a graph layout may run |
-| `--stagger` | `STAGGER` | 30 ms a step, 4 steps at most | Rows of one list arriving |
+| `--stagger` | `STAGGER` | 45 ms a step, 6 steps at most | Rows of one list arriving |
 | — | `BREATH` | 900 ms, once | The pad's soft-field breath while it thinks (D1); `DRIFT` is `--dur-medium`, and its `DRIFT_GAP` is 80 ms |
 
 Nothing interactive is longer than `--dur-medium`. `--dur-long` is for changes the user asked for by name.
@@ -91,14 +91,14 @@ Code asks `motion::level()` and never reads the setting itself: `motion::animati
 
 ## 4. Choreography by surface
 
-"Reduced" is what plays at the Reduced level. Where it says "fade", the time is the same unless a number is given.
+The last column is what Gentle plays; Off draws every surface at its end state at once, with no frames. At Gentle a spring becomes a short ease-out, a travel shrinks to at most 8 px, and a stagger does not wait.
 
 ### Shell
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
 | Sidebar hide and show (⌘\\) | The sidebar slides its own width; the page takes the room at once, then its content fades the last step | `--dur-medium`, `--ease-out` in, `--dur-exit` `--ease-in` out | Instant |
-| Drawer (medium) | Scrim fades; the drawer slides in from the left edge. Closing: slides out, scrim fades | `--dur-medium` in, `--dur-exit` out | Scrim and drawer fade, 160 ms |
+| Drawer (medium) | Scrim fades; the drawer springs in from the left edge by its own width (ζ 0.62, 360 ms). Closing: slides out, scrim fades | `--spring` 360 ms in, `--dur-exit` out | Scrim and drawer ease, 200 ms, 8 px |
 | Folder open and close | Children fade in 4 px down, staggered; the chevron swaps. Closing is instant | `--dur-short`, `--shift-s`, `--stagger` | Instant |
 | Row hover | Background colour | `--dur-micro` | Same |
 | Press, any button | 1 px down | `--dur-micro`, `--nudge` | Colour only |
@@ -156,8 +156,8 @@ Nothing here animates. A typed letter appears on its frame. The caret moves at o
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| A note arrives | Playful: the closed note leaves the sentence's line, at the text column's right edge (never over prose), and drifts along a short quadratic into its slot; its 2 px trail fades as it lands. The card is laid out in its slot from the first frame, so nothing re-measures. At most 3 notes per read, 80 ms apart; the rest are simply there. Silent: no badge, sound or toast | `--dur-medium` drift, `--shift-s`; at most 60 px of travel | Gentle: fades in 4 px from the margin's edge, 80 ms after the underline. Off: it is simply there |
-| Open | Neighbours give way at once. The card surface and border fade in, the body rises 4 px into place, and the leader is drawn from the text to the card | `--dur-medium`, `--ease-out`; leader `--dur-short` | Fade |
+| A note arrives | Playful, the first three of a read: the closed note leaves the sentence's line, at the text column's right edge (never over prose), and drifts along a short quadratic into its slot; its 2 px trail fades as it lands. The card is laid out in its slot from the first frame, so nothing re-measures. Later notes of the read are simply there. Silent: no badge, sound or toast | `--dur-medium` drift, `--shift-s`; at most 60 px of travel | Gentle: fades in 4 px from the margin's edge, 80 ms after the underline. Off: it is simply there |
+| Open | Neighbours give way at once. The card surface and border fade in, the body springs 4 px into place (ζ 0.70, 280 ms), and the leader is drawn from the text to the card | springs 280 ms; leader `--dur-short` | Fade, 200 ms |
 | Close | Card surface fades; the note is plain text again | `--dur-exit` | Same |
 | Next and previous (⌥] ⌥[) | The old card closes and the new one opens together; nothing slides between them | as above | Fades |
 | Fair point | The tick pops into the kind row, the card closes to its row. Delu nods (§5) | `--spring-pop` | Tick appears |
@@ -170,7 +170,7 @@ Nothing here animates. A typed letter appears on its frame. The caret moves at o
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Open | The sheet rises from the bottom edge by its own height. The page scrolls so the sentence stays visible, at once | `--dur-medium`, `--ease-out` | Fades in, 160 ms |
+| Open | The sheet springs up from the bottom edge by its own height (ζ 0.62, 360 ms): one small overshoot, never into the text. The page scrolls so the sentence stays visible, at once | `--spring` 360 ms | Fades in, 200 ms, 8 px |
 | Drag | Follows the finger 1:1. Above full height it resists (a third of the travel) | | Same |
 | Release | Settles to a detent, or closes, from where the finger left it | `--spring-soft` | Same curve; it follows a finger |
 | Close by button or back | Slides down | `--dur-exit`, `--ease-in` | Fades out |
@@ -209,20 +209,20 @@ A gate is the reader holding back: on battery, low power, window not focused, a 
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Open (⌘K) | Scrim fades in. The panel fades and drops 8 px into place. The input has focus on the first frame and keys typed during the fade land | `--dur-short`, `--shift-m` | Fade, 90 ms |
-| First results | Rows fade in, staggered, once per opening | `--dur-short`, `--stagger` | At once |
+| Open (⌘K) | Scrim fades in. The panel springs in 8 px into place (ζ 0.72, 240 ms). The input has focus on the first frame and keys typed during the fade land | spring 240 ms, `--shift-m` | Fade, 200 ms, 4 px |
+| First results | Rows fade in 45 ms apart, six steps at most, once per opening | `--dur-short`, `--stagger` | At once |
 | Typing | Rows replace at once. The panel changes height at once. Nothing staggers again | | Same |
 | Move selection | The selected fill jumps. Held arrow keys must never lag | | Same |
 | Close | Panel and scrim fade | `--dur-exit` | Same |
-| Phone | Full screen: rises 16 px and fades | `--dur-medium`, `--shift-l` | Fade |
+| Phone | Full screen: springs up 16 px (ζ 0.72, 240 ms) and fades | spring 240 ms, `--shift-l` | Fade, 200 ms |
 
 ### Slash menu and menus
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Open | Fades and moves 4 px away from its anchor (down when it hangs below, up when above). The first row is selected on the first frame | `--dur-short`, `--shift-s` | Fade, 90 ms |
+| Open | Springs in 4 px away from its anchor (down when it hangs below, up when above), ζ 0.72 over 240 ms. The first row is selected on the first frame | spring 240 ms, `--shift-s` | Fade, 200 ms, 4 px |
 | Filter by typing | Rows replace at once | | Same |
-| Submenu | Fades in 4 px sideways | `--dur-micro` | Fade |
+| Submenu | Springs in 4 px sideways, ζ 0.72 over 240 ms | spring 240 ms | Fade, 200 ms |
 | Choose | Menu disappears at once; the block changes on the same frame | | Same |
 | Close without choosing | Fades | `--dur-exit` | Same |
 | Tooltip | Fades in after the usual delay; no move | `--dur-micro` | Same |
@@ -251,15 +251,15 @@ A gate is the reader holding back: on battery, low power, window not focused, a 
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| First open, or after a large change | Nodes start at their stored places, or near their area's centre, and the layout runs until it is still, never past `--dur-settle`. Then it stops for good | `--dur-settle` cap | Drawn settled |
+| First open, or after a large change | Nodes start at their stored places, or near their area's centre, and spring into place (ζ 0.60, 520 ms) under the `--dur-settle` cap. Then it stops for good | spring 520 ms, `--dur-settle` cap | Drawn settled |
 | Open again | Stored positions, no layout, no animation | | Same |
 | Hover a node | Its label and edges go to full ink; the rest fades to 35 % | `--dur-micro` | Same |
-| Select a node | The camera moves to it; the side panel content fades in | `--dur-short`, `--ease-move` | Jump |
+| Select a node | The camera eases to it on a spring (ζ 0.65, 420 ms); the side panel content fades in | spring 420 ms | Jump |
 | Path reveal | The path is drawn from the start note to the end note, one edge after another, 60 ms each, 600 ms in all at most | `--ease-out` | All edges at once |
 | Drag a node | Follows the pointer 1:1; neighbours do not chase it. On release it stays | | Same |
 | Confirm a proposal | The dashed outline becomes solid, drawn along the edge. The toast arrives. Delu wiggles (§5) | `--dur-medium` | Swap |
 | Undo | The edge goes back to dashed at once; the toast leaves | `--dur-exit` | Same |
-| Zoom buttons, Tidy | Camera move; Tidy runs the layout once, capped at 3 s on battery | `--dur-short` | Jump |
+| Zoom buttons, Focus, Tidy | The camera eases: a spring (ζ 0.65, 420 ms) at Playful, `--ease-move` 160 ms at Gentle. Tidy runs the layout once, capped at 3 s on battery. A wheel, pinch or pan stays direct and cancels the move | spring 420 ms / `--ease-move` | Jump |
 | Pan and pinch | Follow the fingers. Momentum is the platform's | | Same |
 
 ### Focus mode
@@ -335,7 +335,7 @@ Delu is the pad in the sidebar's library row (and in the phone's library header)
 | **Hop** | "Check me" (button, ⌘↵, palette, dock) | The pad drops 1 px, hops 3 px and lands with a bounce. Eyes stay shut and the mouth rides along | `--dur-beat`, `--spring-hop` | 1 s |
 | **Nod** | Fair point | Two small dips, the second smaller: "mm, yes" | `--dur-beat` | 4 s |
 | **Sheepish** | Dismiss | The eyes open, look down and away, the turned corner droops and the mouth purses small, to the side it is not looking; then it shuts its eyes again | 880 ms | 4 s |
-| **Perk up** | Argue back | The eyes open wide, the mouth opens to an "oh!" and the corner stands up, then all three settle | 880 ms, `--spring-hop` on the eyes and the mouth | 4 s |
+| **Perk up** | Argue back; a sheet, a margin card or the library drawer arrives | The eyes open wide, the mouth opens to an "oh!" and the corner stands up, then all three settle | 880 ms, `--spring-hop` on the eyes and the mouth | 4 s |
 | **Ear flick** | Pin | The turned corner flips up and falls back | `--dur-beat`, `--spring-hop` | 4 s |
 | **Wiggle** | Confirm a relation; hello on first run | The pad rocks left, right, left and stops | `--dur-beat` | 4 s |
 | **Nap** | Focus mode on; the reader held by a gate (on battery, low power, a cap) | The eyes sink and flatten, the mouth lets out one long breath (it swells once) and one small "z" drifts up and fades. Delu then stays asleep, still, the mouth sunk with the eyes and a little smaller, for as long as the state lasts | `--dur-long`, the z `--dur-peek` | every change of state |
@@ -463,6 +463,7 @@ Still true: no loops, no idle animation, no blur or gradients, no layout animati
 - Frame time: the harness (`app/tools/harness`) during a sheet open and the graph settle, inside 8 ms native and 16 ms web.
 - Static frames: `scripts/design-diff.py` at 1438×1098 compares settled frames, so motion must end on the designed frame exactly.
 - Levels: set Motion to Off, Gentle and Playful in turn (and turn on the OS Reduce Motion, which must select Off) and walk the surfaces. Off draws every end state at once and schedules no frame; Gentle never overshoots; Playful plays the table above.
+- Presets, side by side: `docs/screenshots/motion/palette-mid-1440.png` and `palette-mid-390.png` freeze the palette's arrival at 60 ms in both presets (Playful has one staggered row on screen, Gentle has every row and no wait), and `palette-off-1440.png` is the OS reduced-motion setting: the palette is fully there on the first frame.
 - Unit tests in `design::motion`: curves start at 0 and end at 1, overshoot is bounded, every token is finite, the rate limiter drops what it should.
 
 ## 8. What is built in the app
@@ -479,16 +480,16 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 | Check me press hop | Built on the desktop top bar; the phone dock button does not hop yet |
 | Theme blink (veil and Delu's blink) | Built |
 | Menus, submenus, dropdowns, dialogs | Built, with exits. The editor's menus (block, right-click, link, emoji, cover, button, reminder and the rest of `Menu`) fade out over `--dur-exit` from the state they had (`render_overlays`). A menu that closes because an item was chosen also fades (the menu does not know why it closed); the block still changes on the same frame |
-| Palette and its scrim | Built, with the exit and the staggered first results (once per opening) |
+| Palette and its scrim | Built, with the panel's spring, the exit and the staggered first results (45 ms × 6, once per opening) |
 | Toast arrival | Built (the exit is the fade that was there) |
-| Phone bottom sheet rise, tablet drawer slide and scrim | Arrival and exit built; release-after-drag does not spring yet |
+| Phone bottom sheet rise, tablet drawer slide and scrim | Built: both spring in (ζ 0.62, 360 ms). Release-after-drag does not spring on native yet (the web build does) |
 | Underline draw-in, highlight sweep | Built |
-| Margin note arrival and card opening | Built. Dismiss fades the card out over the strip, and the strip fades out over its last `--dur-exit` before the 8 s undo window ends (one extra callback). Closing an open card fades its surface out. Pin has Delu's reaction but no card exit |
+| Margin note arrival and card opening | Built, on the card spring (ζ 0.70, 280 ms). Dismiss fades the card out over the strip, and the strip fades out over its last `--dur-exit` before the 8 s undo window ends (one extra callback). Closing an open card fades its surface out. Pin has Delu's reaction but no card exit |
 | Switch thumb pop | Built |
 | Note open fade, settings page arrival | Built |
 | Desktop sidebar collapse | Built (ghost drawn beside the page) |
 | Focus mode | The desktop top bar fades out as the focus strip fades in; the margin notes fade back on leaving. Not built: the margin notes fading out on entering |
-| Graph empty state, node settle, hover | Built. Hovering a note also fades the lines of notes that are not its neighbours with the labels (`--dur-micro`) |
+| Graph empty state, node settle, camera, hover | Built. Nodes settle on their spring (ζ 0.60, 520 ms, 9.5 % overshoot) and the camera eases to a pick, Focus and the zoom buttons (ζ 0.65, 420 ms; a pan or pinch cancels it). Hovering a note also fades the lines of notes that are not its neighbours with the labels (`--dur-micro`) |
 | Graph confirm | Built: the line is dashed first and drawn solid along its length over `--dur-medium`. Undo is instant, as designed |
 | Slash menu rows stagger | Built |
 | Drag lift | Not built |

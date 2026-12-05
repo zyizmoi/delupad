@@ -370,6 +370,8 @@ impl Render for MarginView {
                     crate::design::motion::arrive(format!("mn-open-{}", c.id), body)
                         .from(0., crate::design::motion::SHIFT_S)
                         .seen(0.5)
+                        .spring(0.70)
+                        .over(crate::design::motion::CARD)
                         .into_any_element()
                 } else if !c.is_own() && !dismissed && (0..FRESH_MS).contains(&(now - c.at)) {
                     if let Some(delay) = drifts.get(&c.id).copied() {
@@ -388,13 +390,14 @@ impl Render for MarginView {
                         )
                         .into_any_element()
                     } else if level == crate::design::motion::Level::Gentle {
-                        // Gentle: the note fades in place, as today.
+                        // Gentle: the note fades in place, 4 px, 80 ms after its underline.
                         crate::design::motion::arrive(format!("mn-new-{}", c.id), body)
                             .from(crate::design::motion::SHIFT_S, 0.)
                             .after(std::time::Duration::from_millis(80))
+                            .over(crate::design::motion::CARD)
                             .into_any_element()
                     } else {
-                        // Off: it is simply there.
+                        // Off, and a fourth note of one read at Playful: it is simply there.
                         body
                     }
                 } else {
@@ -402,6 +405,7 @@ impl Render for MarginView {
                 };
                 let body = if epoch > 0 && !c.is_own() && !dismissed {
                     crate::design::motion::arrive(format!("mn-calm-{}-{epoch}", c.id), body)
+                        .over(crate::design::motion::CARD)
                         .into_any_element()
                 } else {
                     body
