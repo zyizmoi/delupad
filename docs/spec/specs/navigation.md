@@ -175,7 +175,7 @@ One pure function decides what back does, in this order (it extends design-notes
 
 ### 6.4 Esc
 
-Esc keeps its meaning: close the top layer, then return to the caret (DESIGN.md §12). On a full-page view with nothing open on top, Esc leaves the view through history (§9). In a note, Esc never goes back: it would fire while writing.
+Esc keeps its meaning: close the top layer, then return to the caret (DESIGN.md §12). On a full-page view with nothing open on top, Esc leaves the view through history (§9). In Settings it is one layer at a time: a menu closes first, then a phone page goes to the Settings list (and the tablet portrait's section list closes), then Settings leaves. In a note, Esc never goes back: it would fire while writing.
 
 ---
 
@@ -307,13 +307,14 @@ The pattern: **a settings window closes like a window; a settings page leaves fr
 
 - Desktop and tablet landscape: a 28 px row (rows are 28 high, radius 6): `chevron-left` 16 px in `--ink-3`, then the **name of the place Back goes to** in UI 13 / 600 `--ink`, truncated, then an `esc` key cap at the right edge. For example "‹ Stop making cities build par… [esc]". With no previous place: "‹ Notes". Hover fill `--paper-3`. Tooltip: "Back to *title*  Esc".
 - Below it, 12 px down, the section label "Settings" stays, then the page list as today.
-- The top bar's right side loses "esc back to writing" and is empty. The crumb "Settings › Delu" stays at the left, after the global arrows.
-- Tablet portrait: the top bar's chevron (already in the mockup, before "Settings › Delu") is the exit, labelled by the crumb.
-- Phone: the chevron in the 48 px bar goes from a page to the Settings list, and from the list back to the previous place, labelled with that place ("‹ Parking reform").
+- A close at the right end of the settings top bar, on every layout: a ghost ✕ (28 px, 44 on touch, 48 on the phone bar), tooltip "Back to *title* (Esc)". It is one step with the exit row, Back, Esc and ⌘W, and it is always there, also at 1000 with the sidebar closed and on a phone, where the section column is hidden. It never steps inside Settings (owner, 5 Dec 2026; this supersedes "the right side is empty" above).
+- The crumb "Settings › Delu" stays at the left, after the global arrows.
+- Tablet portrait: the sidebar button opens the section list; Esc closes it first. The close in the bar leaves Settings.
+- Phone: the chevron in the 48 px bar goes from a page to the Settings list; the list's left control is the library drawer (owner's change, 5 Dec 2026). The ✕ close sits at the right end of the same bar on both, so Settings always has a way back to the note.
 
-**Why the destination's name and not "Back to writing".** You may have come from the Graph, Trash or a folder, so "writing" can be wrong; the name tells you exactly where you will land (principle 2) and matches the phone's "‹ Essays". The owner chose this over a fixed label (§14 Q3).
+**Why the destination's name and not "Back to writing".** You may have come from the Graph, Trash or a folder, so "writing" can be wrong; the name tells you exactly where you will land (principle 2) and matches the phone's "‹ Essays". The owner chose this over a fixed label (§14 Q3). The close's tooltip carries the same name.
 
-**Why not a close button (×) at the top left.** × reads as "dismiss a modal" or "discard", and Settings saves every change at once. A back chevron says "go back where you were", which is what it does.
+**Why not a close button (×) at the top left.** × reads as "dismiss a modal" or "discard", and Settings saves every change at once. A back chevron says "go back where you were", which is what it does. The ✕ added on 5 Dec 2026 is at the right end, the place a window's close is, and never at the top left where it would compete with the named exit; the tooltip says where it goes.
 
 **Behaviour.**
 
@@ -327,7 +328,7 @@ The pattern: **a settings window closes like a window; a settings page leaves fr
 | A Settings link that opens a note (for example "Show unused files") | A move like any other; Back returns to Settings on that page |
 | Esc with a field focused (the key field, a stepper) | First blurs the field and keeps typed text; a second Esc leaves |
 
-`settings_from` and `close_settings` are replaced by the history; `close_settings` becomes `go(Dir::Back)` with a fallback to the default page when the back stack is empty.
+`settings_from` and `close_settings` are replaced by the history; `close_surface` is `go(Dir::Back)` with a fallback to the default page when the back stack is empty, and Settings, the Graph, Trash and a folder page each call it from their close. The close control's tooltip, the exit row and the phone chevron all read the destination through `back_name`.
 
 ### 9.3 Graph
 

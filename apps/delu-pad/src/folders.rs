@@ -188,6 +188,12 @@ impl Workspace {
         }) {
             return false;
         }
+        // The note's position goes on its history entry before the editor is dropped: Back from the
+        // folder page must restore the caret, the selection and the scroll (`nav_capture` reads them
+        // from the editor).
+        if self.view != View::Folder {
+            self.nav_capture(cx);
+        }
         self.editor = None;
         // Left as when another page opens: what was written last stays a version (#488).
         if let Some(previous) = self.current.take()
@@ -214,9 +220,6 @@ impl Workspace {
             self.prepare_manual_order(false, cx);
         }
         self.folder_current = Some(id.to_string());
-        if self.view != View::Folder {
-            self.nav_capture(cx);
-        }
         self.view = View::Folder;
         self.nav_here(cx);
         self.row_menu = None;
