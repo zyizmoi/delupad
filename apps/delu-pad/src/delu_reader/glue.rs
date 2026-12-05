@@ -214,9 +214,9 @@ impl Workspace {
         crate::delu_mobile::metrics::set_tail_room(0.);
         self.reader.reserve.set(0.);
         self.reader.beside.set(false);
-        // phones, tablets: the glyph gutter or the column (design-notes 11.4); the editor lays out for it
-        let shape = crate::delu_mobile::metrics::margin_shape(layout, self.sidebar_open);
-        crate::delu_mobile::metrics::set_shape(shape);
+        // phones, tablets: the glyph gutter or the column (design-notes 11.4); the workspace computed
+        // this frame's shape once, before the editor laid out, and the Connections panel is in it
+        let shape = crate::delu_mobile::metrics::current_shape();
         if shape != crate::delu_mobile::metrics::MarginShape::Gutter {
             crate::delu_mobile::metrics::set_inflow(None);
         }
@@ -629,6 +629,9 @@ impl Workspace {
         // The consent sheet's answer is part of the settings, not the client: it changes while the
         // choice stays the same.
         let held = crate::delu_settings::consent_held(&prefs, Some(&choice));
+        if let Some(hold) = &self.reader.hold {
+            hold.set(held);
+        }
         if self.reader.consent_held != held {
             self.reader.consent_held = held;
             self.graph
@@ -646,6 +649,8 @@ impl Workspace {
         let bearer: Option<provider::Bearer> = None;
         let switched = self.reader.choice.is_some();
         let built = provider::build(&choice, bearer.as_ref());
+        built.hold.set(held);
+        self.reader.hold = Some(built.hold.clone());
         if let Some(b) = self.reader.bridge.as_mut() {
             b.set_client(&built);
         }
@@ -727,8 +732,8 @@ impl Workspace {
             cx.notify();
         }
         if held == "held until you choose"
-            && !crate::delu_consent::is_open(cx)
-            && crate::delu_consent::auto_allowed(cx)
+            && !crate::delu_consent::is_open(cx, cx.entity_id())
+            && crate::delu_consent::auto_allowed(cx, cx.entity_id())
             && self
                 .reader
                 .bridge
@@ -738,7 +743,7 @@ impl Workspace {
         {
             // The first automatic read that came due is the sheet's trigger (design §2.1); it runs
             // once after the choice. Not at launch: nothing is due before an edit.
-            crate::delu_consent::request(crate::delu_consent::Action::AutoRead, cx);
+            crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx);
         }
         let mut ticked = false;
         if held.is_empty() {
@@ -1051,6 +1056,10 @@ impl Workspace {
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
     /// call waits on a background thread (the first real call also starts the JS engine).
     pub(crate) fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+        // The one path that sends a reader run: none may start while the consent sheet is open.
+        if self.reader.consent_held {
+            return;
+        }
         if run.plan().manual {
             self.reader_start_streaming(run, cx);
             return;
@@ -1422,14 +1431,32 @@ impl Workspace {
             return;
         }
         self.reader_reply(&id, &body, cx);
-        self.reader
-            .reply_field
-            .update(cx, |f, cx| f.set_text("", cx));
+        // Held for the consent sheet: keep the author's words in the field until they choose.
+        if !self.reader.consent_held {
+            self.reader
+                .reply_field
+                .update(cx, |f, cx| f.set_text("", cx));
+        }
     }
 
     /// Argue back: the author's words and the mock reader's answer join the thread.
     pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) {
-        let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
+        let Some(path) = self.reader.path.clone() else {
+            return;
+        };
+        // Nothing is sent while the sheet is unanswered; Turn on Delu runs this reply once.
+        self.reader_sync_client(cx);
+        if crate::delu_consent::request(
+            crate::delu_consent::Action::Reply {
+                id: id.to_owned(),
+                body: body.to_owned(),
+            },
+            cx,
+        ) {
+            cx.notify();
+            return;
+        }
+        let Some(b) = self.reader.bridge.as_mut() else {
             return;
         };
         // Two phases: the author's words are stored at once, the model answers over the network.

@@ -21,6 +21,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) 
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
         super::bind_keys(cx);
+        crate::regions::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
         cx.set_global(SharedStore::with_top_folders(
             delu_doc::top_folders::TopFolders::transient(),
@@ -41,7 +42,14 @@ fn main_views_draw(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     for s in SIZES {
         draw(cx, &ws, s);
-        for v in [View::Default, View::Folder, View::Trash] {
+        for v in [
+            View::Default,
+            View::Folder,
+            View::Trash,
+            View::List(crate::delu_shell::Quick::Today),
+            View::List(crate::delu_shell::Quick::Inbox),
+            View::List(crate::delu_shell::Quick::Pinned),
+        ] {
             ws.update(cx, |w, cx| w.show_view(v, cx));
             draw(cx, &ws, s);
         }
@@ -726,6 +734,7 @@ fn open_files_with<'a>(
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
         super::bind_keys(cx);
+        crate::regions::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
         cx.set_global(SharedStore::with_top_folders(
             delu_doc::top_folders::TopFolders::transient(),
@@ -815,6 +824,34 @@ fn voice_card_keys_beat_the_editor(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, _| {
         assert_eq!(w.voice.surface, crate::voice::Surface::Closed)
     });
+}
+
+/// ⌘K then typing at once: every letter lands in the palette's field, not in the note behind it
+/// (audit 17: "parkng" arrived as "rkng").
+#[gpui::test]
+fn the_palette_takes_the_keys_from_the_first_frame(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let before = ws.read_with(cx, note_markdown);
+    // the keyboard: ⌘K, then six letters with no frame between them
+    cx.simulate_keystrokes("cmd-k");
+    cx.simulate_keystrokes("p a r k n g");
+    ws.read_with(cx, |w, cx| {
+        assert!(w.search_open, "the palette is open");
+        assert_eq!(w.search.read(cx).text, "parkng", "no keystroke is dropped");
+    });
+    // the sidebar row's search too (it dispatches the same action, from the row's own handler)
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    cx.simulate_keystrokes("p a r k n g");
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.search.read(cx).text, "parkng", "from the row")
+    });
+    // nothing of it reached the note
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    cx.run_until_parked();
+    let after = ws.read_with(cx, note_markdown);
+    assert_eq!(before, after, "the note is untouched");
 }
 
 /// ⌘K opens the palette whatever has (or lacks) the focus: a stale focus (the toast's Undo button, gone
@@ -1185,6 +1222,7 @@ fn open_in_subfolder_titled<'a>(
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
         super::bind_keys(cx);
+        crate::regions::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
         cx.set_global(SharedStore::with_top_folders(
             delu_doc::top_folders::TopFolders::transient(),
@@ -1425,6 +1463,34 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
     );
 }
 
+/// A window over one top-level folder lists that library's notes and folders: the library's own
+/// row goes and its contents take its place. (Dropping the depth-1 rows too emptied the whole
+/// Notes list of a one-library window.)
+#[gpui::test]
+fn a_single_library_lists_its_notes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        let names: Vec<&str> = w
+            .sidebar_model
+            .rows
+            .iter()
+            .map(|r| r.title.as_ref())
+            .collect();
+        assert!(
+            names.contains(&"Newsletter") && names.contains(&"Parking"),
+            "{names:?}"
+        );
+        assert!(
+            w.sidebar_model
+                .rows
+                .iter()
+                .all(|r| !r.id.starts_with("top:")),
+            "the library's own row is not drawn: {names:?}"
+        );
+    });
+}
+
 /// The Delu sidebar's Rename opens an inline field in the row: typing and Enter rename the note,
 /// Esc leaves the name as it was (QA 25, 29: the row menu's Rename did nothing).
 #[gpui::test]
@@ -1454,6 +1520,13 @@ fn the_sidebar_rename_edits_the_row_in_place(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.rename.is_some()),
         "the field opens"
     );
+    let focused = cx.update(|window, cx| {
+        ws.read(cx)
+            .rename
+            .as_ref()
+            .is_some_and(|r| r.field.read(cx).is_focused(window))
+    });
+    assert!(focused, "the rename field takes the keys");
     cx.simulate_input("Scratch");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -1685,18 +1758,26 @@ fn every_palette_command_runs_from_trash_graph_and_settings(cx: &mut TestAppCont
             open_page(&ws, cx, page, true);
             draw(cx, &ws, (1360., 900.));
             let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
-            cx.update(|window, cx| {
+            let listed = cx.update(|window, cx| {
                 ws.update(cx, |w, cx| {
                     w.open_search(window, cx);
                     w.search.update(cx, |f, cx| f.set_text(cmd.title, cx));
-                    let ix = w
-                        .palette_rows(cx)
+                    let rows = w.palette_rows(cx);
+                    let at = rows
                         .iter()
-                        .position(|r| matches!(r, Row::Command(i) if *i == c))
-                        .expect("the command is listed");
-                    w.run_palette_row(ix, window, cx);
+                        .position(|r| matches!(r, Row::Command(i) if *i == c));
+                    if cmd.ctx() == crate::delu_palette::CmdCtx::Note {
+                        assert!(at.is_none(), "{} is a note command, from {page}", cmd.title);
+                        w.close_search(window, cx);
+                        return false;
+                    }
+                    w.run_palette_row(at.expect("the command is listed"), window, cx);
+                    true
                 })
             });
+            if !listed {
+                continue;
+            }
             cx.run_until_parked();
             let at = format!("{} from {page}", cmd.title);
             ws.read_with(cx, |w, _| match cmd.title {
@@ -2474,6 +2555,425 @@ mod region_counts {
             }
         }
     }
+}
+
+/// The palette's placeholder is the design's phrase, not the legacy field label (B3-48).
+#[gpui::test]
+fn the_palette_placeholder_is_the_designs_phrase(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(
+            w.search.read(cx).placeholder().as_ref(),
+            "Search or jump to\u{2026}"
+        )
+    });
+}
+
+/// The note's own commands are offered on a note and nowhere else (B3-49): the Graph, Tensions,
+/// Trash and Settings keep the commands that work there.
+#[gpui::test]
+fn the_palette_offers_note_commands_only_on_a_note(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let titles = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| -> Vec<&'static str> {
+        ws.update(cx, |w, cx| {
+            w.search.update(cx, |f, cx| f.set_text("", cx));
+            w.palette_rows(cx)
+                .iter()
+                .filter_map(|r| match r {
+                    Row::Command(c) => Some(crate::delu_palette::COMMANDS[*c].title),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    let note = titles(&ws, cx);
+    for t in ["Check me", "Turn block into to-do", "Add link"] {
+        assert!(note.contains(&t), "{t} on a note");
+    }
+    for (page, view) in [
+        ("graph", View::Graph),
+        ("trash", View::Trash),
+        ("settings", View::Settings),
+    ] {
+        ws.update(cx, |w, cx| w.show_view(view, cx));
+        draw(cx, &ws, (1360., 900.));
+        let away = titles(&ws, cx);
+        for t in ["Check me", "Turn block into to-do", "Add link"] {
+            assert!(!away.contains(&t), "{t} from {page}");
+        }
+        assert!(
+            away.contains(&"Open graph"),
+            "the Graph command from {page}"
+        );
+    }
+}
+
+/// A folder in the palette is a folder row with its count, never a note with a doc icon; running
+/// it opens the folder's page (B3-50).
+#[gpui::test]
+fn a_folder_in_the_palette_is_a_folder_row(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Essays/Parking".to_owned(),
+                "# Parking\n\nCities copy the same quota.\n".to_owned(),
+            ),
+            ("Journal/Day".to_owned(), "# Day\n".to_owned()),
+        ],
+    );
+    draw(cx, &ws, (1360., 900.));
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the folder")
+    });
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.search.update(cx, |f, cx| f.set_text("Essays", cx));
+        let rows = w.palette_rows(cx).to_vec();
+        let folder = rows
+            .iter()
+            .position(|r| matches!(r, Row::Folder(_)))
+            .expect("a folder row");
+        let i = match rows[folder] {
+            Row::Folder(i) => i,
+            _ => unreachable!(),
+        };
+        assert_eq!(w.entries[i].id, essays);
+        // never a note as well
+        assert!(
+            !rows
+                .iter()
+                .any(|r| matches!(r, Row::Note(n) if w.entries[*n].meta.folder.is_some()))
+        );
+    });
+    // "Parking" is the note only
+    let rows = ws.update(cx, |w, cx| {
+        w.search.update(cx, |f, cx| f.set_text("Parking", cx));
+        w.palette_rows(cx).to_vec()
+    });
+    assert!(rows.iter().any(|r| matches!(r, Row::Note(_))));
+    assert!(!rows.iter().any(|r| matches!(r, Row::Folder(_))));
+    // Enter on the folder row opens its page
+    ws.update_in(cx, |w, window, cx| {
+        w.search.update(cx, |f, cx| f.set_text("Essays", cx));
+        let rows = w.palette_rows(cx);
+        let ix = rows
+            .iter()
+            .position(|r| matches!(r, Row::Folder(_)))
+            .expect("the folder row");
+        w.run_palette_row(ix, window, cx);
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Folder);
+        assert_eq!(w.folder_current.as_deref(), Some(essays.as_str()));
+        assert!(!w.search_open);
+    });
+}
+
+/// B2-23: a `Folder/*` line still hides the notes it does not name, but the folder now ends with
+/// "Show all n"; the click reveals them, and a reload hides them again. The count still says 3.
+#[gpui::test]
+fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned()),
+            ("Essays/B".to_owned(), "# B\n\nTwo.\n".to_owned()),
+            ("Essays/C".to_owned(), "# C\n\nThree.\n".to_owned()),
+            (
+                ".delu/folder-order".to_owned(),
+                "Essays\nEssays/*\nEssays/A.md\n".to_owned(),
+            ),
+        ],
+    );
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the folder")
+    });
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.expanded.insert(essays.clone());
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.sidebar_model.counts.get(&essays), Some(&3), "the count");
+        let rows = &w.sidebar_model.rows;
+        let more = rows
+            .iter()
+            .find(|r| r.hidden.is_some())
+            .expect("a Show all row");
+        assert_eq!(more.title.as_ref(), "Show all 2");
+        let a = rows
+            .iter()
+            .position(|r| r.title == "A")
+            .expect("A is listed");
+        let at = rows
+            .iter()
+            .position(|r| r.hidden.is_some())
+            .expect("the row");
+        assert!(at > a, "the row sits at the folder's foot");
+        assert!(!rows.iter().any(|r| r.title == "B" || r.title == "C"));
+    });
+    let b = cx.debug_bounds("dl-show-all").expect("the Show all row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        let rows = &w.sidebar_model.rows;
+        assert!(rows.iter().all(|r| r.hidden.is_none()), "the row is gone");
+        let names: Vec<&str> = rows.iter().map(|r| r.title.as_ref()).collect();
+        assert!(names.contains(&"B") && names.contains(&"C"), "{names:?}");
+        // A keeps its first place among the children
+        let kids: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.depth == 1)
+            .map(|r| r.title.as_ref())
+            .collect();
+        assert_eq!(kids.first(), Some(&"A"), "{kids:?}");
+    });
+    // a reload: the window's reveal is gone (nothing is saved), the hiding returns, the count holds
+    ws.update(cx, |w, cx| {
+        w.show_all_folders.clear();
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.sidebar_model.rows.iter().any(|r| r.hidden == Some(2)),
+            "hidden again"
+        );
+        assert_eq!(w.sidebar_model.counts.get(&essays), Some(&3));
+    });
+}
+
+/// B2-12, B2-62: the 620 measure holds with the Connections panel open, and the panel falls back
+/// to the sheet where a column would shrink it. The page spreads its air both sides with the
+/// sidebar closed (B2-62).
+#[gpui::test]
+fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
+    use crate::delu_mobile::metrics::{MarginShape, current_shape};
+    let (ws, cx) = open_with_note(cx);
+    // 1440, sidebar closed: the composition is centred, not pinned 98 px from the left
+    ws.update(cx, |w, _| w.sidebar_open = false);
+    draw(cx, &ws, (1440., 900.));
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    assert!((f32::from(text.origin.x) - 214.).abs() <= 1., "{text:?}");
+    assert!((f32::from(text.size.width) - 620.).abs() <= 1., "{text:?}");
+    // the sidebar open: the mockup's 98 px inset returns
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1440., 900.));
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    // the page starts after the sidebar, then the mockup's 98 px inset
+    let inset = f32::from(text.origin.x) - crate::theme::SIDEBAR_WIDTH;
+    assert!((inset - 98.).abs() <= 1., "{text:?}");
+    assert!((f32::from(text.size.width) - 620.).abs() <= 1., "{text:?}");
+    // the panel opens beside it: the measure does not move, the margin becomes the gutter
+    ws.update(cx, |w, cx| {
+        w.gx.panel = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let panel_text = cx.debug_bounds("page-text").expect("the text column");
+    assert!(
+        (f32::from(panel_text.size.width) - 620.).abs() <= 1.,
+        "{panel_text:?}"
+    );
+    assert_eq!(current_shape(), MarginShape::Gutter);
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_none(),
+        "a column at 1440"
+    );
+    // 1000 with the sidebar pinned: the panel is the sheet, and the measure is what it was without it
+    ws.update(cx, |w, cx| {
+        w.gx.panel = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1000., 900.));
+    let before = cx.debug_bounds("page-text").expect("the text column");
+    ws.update(cx, |w, cx| {
+        w.gx.panel = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1000., 900.));
+    let after = cx.debug_bounds("page-text").expect("the text column");
+    assert_eq!(
+        f32::from(before.size.width),
+        f32::from(after.size.width),
+        "the panel takes nothing from the measure"
+    );
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_some(),
+        "the sheet at 1000"
+    );
+}
+
+/// B2-42: the Connections pill is 26 high and shows its open state as an inset outline.
+#[gpui::test]
+fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        // connections to draw a chip for
+        w.gx.panel = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let chip = cx
+        .debug_bounds("tb-conn")
+        .expect("the reader's Connections chip");
+    assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
+    assert!(cx.debug_bounds("tb-conn-open").is_none(), "closed");
+    ws.update(cx, |w, cx| {
+        w.gx.panel = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let chip = cx.debug_bounds("tb-conn").expect("the chip while open");
+    assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
+    assert!(
+        cx.debug_bounds("tb-conn-open").is_some(),
+        "the inset outline marks it open"
+    );
+}
+
+/// B2-10: the cadence picked in the top bar's menu is saved, and the bridge follows the saved
+/// setting; a reload reads it back.
+#[gpui::test]
+fn the_cadence_menu_saves_its_choice(cx: &mut TestAppContext) {
+    use crate::delu_settings::Cadence;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.shell.cadence_open = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.select_cadence(Cadence::OnAsk, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.shell.cadence_open, "the menu closes");
+        assert_eq!(
+            crate::settings::prefs().reader.cadence,
+            Cadence::OnAsk,
+            "the choice is saved"
+        );
+        if let Some(b) = &w.reader.bridge {
+            assert_eq!(b.mode(), delu_ai::Mode::Manual, "the live bridge follows");
+        }
+        assert_eq!(
+            w.shell_mode_label(),
+            Cadence::OnAsk.label(),
+            "the button reads it"
+        );
+    });
+    // a reload: the same saved settings
+    crate::settings::load();
+    assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
+    // back to the demo's cadence
+    ws.update(cx, |w, cx| w.select_cadence(Cadence::Paragraph, cx));
+}
+
+/// B2-25: Today, Inbox and Pinned are pages: the sidebar row moves to a place with a header and a
+/// list of notes, nothing unfolds under the nav, and Back returns to the note.
+#[gpui::test]
+fn today_is_a_page_not_a_disclosure_row(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
+    let (ws, cx) = open_with_note(cx);
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    draw(cx, &ws, (1440., 900.));
+    let tree = ws.read_with(cx, |w, _| w.sidebar_model.rows.len());
+    let b = cx.debug_bounds("dl-quick-Today").expect("the Today row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::List(Quick::Today));
+        assert_eq!(
+            w.sidebar_model.rows.len(),
+            tree,
+            "no note rows unfold under the nav"
+        );
+        assert!(!w.sidebar_model.quick[0].is_empty(), "Today has notes");
+    });
+    // the page draws its notes
+    assert!(
+        cx.debug_bounds("quick-row").is_some(),
+        "the page lists notes"
+    );
+    // Back returns to the note
+    cx.simulate_keystrokes("cmd-[");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.current, Some(note));
+    });
+}
+
+/// The three pages' routes: `#/today`, `#/inbox`, `#/pinned`, each a place with a name.
+#[gpui::test]
+fn the_quick_pages_are_history_places(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
+    use crate::nav_history::{Place, Route, hash_for, route_from_hash};
+    let _ = open(cx);
+    for (q, place, hash) in [
+        (Quick::Today, Place::Today, "#/today"),
+        (Quick::Inbox, Place::Inbox, "#/inbox"),
+        (Quick::Pinned, Place::Pinned, "#/pinned"),
+    ] {
+        assert_eq!(hash_for(&place, "general"), hash);
+        assert_eq!(
+            route_from_hash(hash, |_| true),
+            Route::Open(place.clone()),
+            "{hash}"
+        );
+        assert_eq!(q.slug(), hash.trim_start_matches("#/"));
+    }
+}
+
+/// B2-25 on a phone: the drawer closes on the tap, the page fills the pane, and Back returns.
+#[gpui::test]
+fn the_phone_drawer_opens_the_today_page(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+    let row = cx
+        .debug_bounds("tr-quick-Today")
+        .expect("Today in the drawer");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "the drawer closed under the page");
+        assert_eq!(w.view, View::List(Quick::Today));
+    });
+    assert!(
+        cx.debug_bounds("quick-row").is_some(),
+        "the page fills the pane"
+    );
+    cx.simulate_keystrokes("cmd-[");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| assert_eq!(w.view, View::Doc));
 }
 
 /// The editor's text as Markdown, as the reader's mirror gets it.
@@ -4267,6 +4767,238 @@ fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
     }
 }
 
+/// QA 48 A12: Browser Back from an inner Settings page left Settings in one step; the phone's list
+/// of pages was never a stop. Each page is a browser entry of its own and `#/settings` is the
+/// list's address: this drives the address the browser reaches and asserts the screen drawn.
+#[gpui::test]
+fn a_settings_address_draws_its_page_and_the_phone_list(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(View::Settings, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("settings-phone-list").is_some(),
+        "the phone opens on the list"
+    );
+
+    // an inner page's address, as Back and Forward reach it
+    ws.update(cx, |w, cx| {
+        w.web_apply_settings_hash("#/settings/editor", cx)
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("settings-phone-list").is_none(),
+        "a page, not the list"
+    );
+    assert!(
+        cx.debug_bounds("settings-page-Editor").is_some(),
+        "the page the address names is drawn"
+    );
+
+    // Back, onto the list's address: the list is drawn, Settings stays open
+    ws.update(cx, |w, cx| w.web_apply_settings_hash("#/settings", cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("settings-phone-list").is_some(),
+        "Back lands on the list of pages"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+}
+
+/// QA 48 C10: the first F6 rang a row the arrow keys had walked earlier, not the open note, and the
+/// second kept the tree's ring. The ring is asserted on the drawn row, then its absence.
+#[gpui::test]
+fn f6_lands_on_the_open_notes_row_then_leaves_the_tree(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "Essays/Parking".to_owned(),
+            "# Parking\n\nCities copy the same parking quota.\n".to_owned(),
+        ),
+        (
+            "Essays/Zzz other".to_owned(),
+            "# Zzz other\n\nAnother page in the folder.\n".to_owned(),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |v, cx| {
+        v.sidebar_open = true;
+        v.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let (parking, essays_row) = ws.read_with(cx, |w, _| {
+        let parking = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the open note");
+        let essays = w
+            .entries
+            .iter()
+            .find(|e| e.meta.folder.as_deref() == Some("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the Essays folder");
+        let row = w
+            .more_bounds
+            .borrow()
+            .get(&format!("doc-{essays}"))
+            .copied()
+            .expect("the folder row is drawn");
+        (parking, row)
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    draw(cx, &ws, (1440., 900.));
+
+    // the arrow keys walk to another row first, as in the QA run
+    cx.simulate_click(
+        gpui::point(essays_row.left() - px(60.), essays_row.center().y),
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_keystrokes("down");
+    draw(cx, &ws, (1440., 900.));
+    let walked = ws.read_with(cx, |w, _| w.tree_cursor.clone());
+    assert_ne!(
+        walked.as_deref(),
+        Some(parking.as_str()),
+        "the cursor was moved off the open note"
+    );
+
+    // back into the note, then F6
+    cx.simulate_click(gpui::point(px(700.), px(420.)), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("f6");
+    draw(cx, &ws, (1440., 900.));
+    let lit = cx
+        .debug_bounds("sidebar-label-focused")
+        .expect("the cursor row is ringed");
+    let open_row = ws.read_with(cx, |w, _| {
+        w.more_bounds
+            .borrow()
+            .get(&format!("doc-{parking}"))
+            .copied()
+    });
+    let open_row = open_row.expect("the open note's row is drawn");
+    assert!(
+        (f32::from(lit.center().y) - f32::from(open_row.center().y)).abs() < 4.,
+        "F6 rings the open note's row, not the walked one: {} vs {}",
+        f32::from(lit.center().y),
+        f32::from(open_row.center().y)
+    );
+
+    // the second F6 leaves the tree: no ring, the header has the keys
+    cx.simulate_keystrokes("f6");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("sidebar-label-focused").is_none(),
+        "the tree's ring is gone"
+    );
+    let header = cx.update(|window, cx| {
+        ws.read_with(cx, |w, _| {
+            (
+                w.parts.header.contains_focused(window, cx),
+                w.tree_lit.clone(),
+            )
+        })
+    });
+    assert!(header.0, "the header part has the keys");
+    assert_eq!(header.1, None, "and the tree shows no lit row");
+}
+
+/// QA 48 C17: a scope names exactly the notes it singles out. The drawn canvas is read, not the
+/// scene's plan: every note in the folder is named, and a note outside it is not.
+#[gpui::test]
+fn a_scoped_folder_names_its_notes_and_no_others(cx: &mut TestAppContext) {
+    let mut files: Vec<(String, String)> = (1..=6)
+        .map(|i| {
+            let links: Vec<String> = (1..=6)
+                .filter(|j| *j != i)
+                .map(|j| format!("[[S{j}]]"))
+                .collect();
+            (
+                format!("Snailbox/S{i}"),
+                format!("# S{i}\n\nA note in the folder. {}\n", links.join(" ")),
+            )
+        })
+        .collect();
+    files.push((
+        "Cities/C1".to_owned(),
+        "# C1\n\nA note outside the scope. [[S1]]\n".to_owned(),
+    ));
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    ws.update(cx, |w, cx| {
+        w.gx.scope.scope = crate::delu_graph::ui::scope::Scope::Folder("Snailbox".to_owned());
+        if let Some(canvas) = w.gx.canvas.clone() {
+            canvas.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    let labels = ws.read_with(cx, |w, cx| {
+        w.gx.canvas
+            .as_ref()
+            .map(|c| c.read(cx).painted_labels())
+            .unwrap_or_default()
+    });
+    for i in 1..=6 {
+        assert!(
+            labels.iter().any(|l| l == &format!("S{i}")),
+            "S{i} is drawn: {labels:?}"
+        );
+    }
+    assert!(
+        !labels.iter().any(|l| l == "C1"),
+        "a note outside the scope is not named: {labels:?}"
+    );
+}
+
+/// QA 48 C12: the margin card's earlier note is drawn with its date when the library's file has
+/// one (the bundled fixture had lost it; the browser keeps a saved copy across builds, which the
+/// sample refresh in web.rs replaces). The drawn source line is asserted, not the lookup.
+#[gpui::test]
+fn a_dated_margin_source_is_drawn_with_its_date(cx: &mut TestAppContext) {
+    let note = "# In defence of boring software\n\nPick the dull tool and keep it for ten years.\n";
+    let annotation = r#"{"type":"created","event_id":"ev1","at":1,"annotation":{"id":"01QA48CARD00000000000000001","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{"exact":"Pick the dull tool and keep it for ten years.","prefix":"","suffix":"","start":36,"end":85},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{"note_id":"01QA48SRC","block_id":"b1","quote":"I kept the tool for six weeks."}]}}"#;
+    let files = [
+        (
+            "Essays/In defence of boring software".to_owned(),
+            format!("---\nid: 01QA48SELF\n---\n{note}"),
+        ),
+        (
+            "Essays/Why I quit tracking habits".to_owned(),
+            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
+                .to_owned(),
+        ),
+        (
+            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+            format!("{annotation}\n"),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "In defence of boring software")
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(
+        cx.debug_bounds("margin-source-dated").is_some(),
+        "the card's earlier note is drawn with its date"
+    );
+}
+
 /// UTF-16LE with its BOM: `FF FE` is invalid UTF-8, so the library refuses the file
 /// (`docs/design/non-utf8-warning.md` §1).
 fn utf16(text: &str) -> Vec<u8> {
@@ -4684,6 +5416,24 @@ fn ready_remote(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     });
 }
 
+fn consent_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::is_open(app, id))
+}
+
+fn consent_pending(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<crate::delu_consent::Action> {
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::pending(app, id))
+}
+
+fn consent_auto(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::auto_allowed(app, id))
+}
+
 #[gpui::test]
 fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -4711,10 +5461,8 @@ fn the_held_banner_draws_until_it_is_closed_for_the_session(cx: &mut TestAppCont
     ready_remote(&ws, cx);
     draw(cx, &ws, (1360., 900.));
     assert!(cx.debug_bounds("consent-banner").is_some());
-    cx.update(|_, app| {
-        app.global_mut::<crate::delu_consent::ConsentUi>()
-            .banner_hidden = true;
-    });
+    let id = ws.entity_id();
+    cx.update(|_, app| crate::delu_consent::hide_banner(app, id));
     draw(cx, &ws, (1360., 900.));
     assert!(cx.debug_bounds("consent-banner").is_none());
     // a new launch (a fresh UI) brings it back while the hold remains
@@ -4750,14 +5498,17 @@ fn fake_bridge(
 
     let mock = Arc::new(delu_ai::MockLlm::new());
     let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+    let client = crate::delu_reader::provider::Llm::test_client(shared, true);
+    let hold = client.test_hold();
     let built = crate::delu_reader::provider::Built {
-        client: delu_reader::SharedLlm::new(crate::delu_reader::provider::Llm(shared)),
+        client: delu_reader::SharedLlm::new(client),
         model: delu_ai::ModelRef {
             provider: delu_ai::ProviderKind::Anthropic,
             model: "claude-haiku-5-5".into(),
         },
         mock: false,
         refusal: None,
+        hold: hold.clone(),
     };
     ws.update(cx, |w, _| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
@@ -4765,9 +5516,197 @@ fn fake_bridge(
         w.reader.mock = false;
         w.reader.refusal = None;
         w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
         assert!(w.reader.consent_held);
     });
     mock
+}
+
+/// Every automatic path that can call a model opens the sheet and sends nothing while held:
+/// a relation pass and voice routing. (The filed read has its own test; Check me, a run and Argue
+/// back are above.)
+#[gpui::test]
+fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    let reset = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| app.set_global(crate::delu_consent::ConsentUi::default()));
+    };
+
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.start_library_pass(cx))
+    });
+    assert!(consent_open(&ws, cx), "the relation pass opened the sheet");
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::Relations)
+    );
+    assert_eq!(mock.calls(), 0);
+    reset(cx);
+
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.voice.ai_routing = true;
+                p.voice.suggest_title = true;
+            },
+            cx,
+        );
+        w.voice_test_card(WORDS, cx);
+        w.voice_route_ai(cx);
+    });
+    assert!(consent_open(&ws, cx), "voice routing opened the sheet");
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::VoiceRoute)
+    );
+    assert_eq!(mock.calls(), 0);
+    reset(cx);
+
+    // The title call, when the card offers a new note.
+    let offered = ws.update(cx, |w, cx| {
+        let ix = w.voice.session.suggestion().and_then(|s| {
+            s.options
+                .iter()
+                .position(|o| o.target == delu_voice::Target::NewNote)
+        });
+        if let Some(ix) = ix {
+            w.voice.card.selected = Some(ix);
+        }
+        w.voice.card.title_state = crate::voice::TitleState::Idle;
+        w.voice_maybe_title(cx);
+        ix.is_some()
+    });
+    assert!(offered, "the card offers a new note");
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::VoiceTitle)
+    );
+    assert_eq!(mock.calls(), 0);
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), 1, "Turn on Delu runs the held title once");
+}
+
+/// The sheet and its pending request belong to the window that asked; a second window is not
+/// covered by the first one's sheet.
+#[gpui::test]
+fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppContext) {
+    let (a, cx) = open_with_note(cx);
+    draw(cx, &a, (1360., 900.));
+    ready_remote(&a, cx);
+    draw(cx, &a, (1360., 900.));
+    let mock_a = fake_bridge(&a, cx);
+    let note = a.read_with(cx, |w, _| w.current.clone().expect("open"));
+    let b_handle = cx.update(|_window, app| {
+        app.open_window(gpui::WindowOptions::default(), |window, app| {
+            gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+        })
+        .expect("a second window")
+    });
+    b_handle
+        .update(cx, |w, window, cx| w.open(&note, window, cx))
+        .expect("opened");
+    let b = b_handle.root(cx).expect("the second window's root");
+    cx.run_until_parked();
+    b.update(cx, |w, cx| w.reader_apply_prefs(cx));
+    let mock_b = fake_bridge(&b, cx);
+
+    a.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&a, cx));
+    assert!(
+        !consent_open(&b, cx),
+        "the second window drew no sheet for the first's send"
+    );
+    assert_eq!(
+        consent_pending(&a, cx),
+        Some(crate::delu_consent::Action::CheckMe)
+    );
+    assert_eq!(mock_a.calls(), 0);
+
+    b.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&b, cx));
+    assert_eq!(
+        consent_pending(&b, cx),
+        Some(crate::delu_consent::Action::CheckMe)
+    );
+    assert_eq!(mock_b.calls(), 0);
+
+    a.update(cx, |w, cx| w.consent_dismiss(cx));
+    assert!(!consent_open(&a, cx));
+    assert!(
+        consent_open(&b, cx),
+        "dismissing one window leaves the other"
+    );
+}
+
+/// Confirming records the provider the sheet described, not one another window picked meanwhile.
+#[gpui::test]
+fn the_sheet_confirms_the_provider_it_described(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    assert!(consent_open(&ws, cx));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::Google,
+            cx,
+        )
+    });
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    let (anthropic, google) = ws.read_with(cx, |_, _| {
+        let p = crate::settings::prefs().reader;
+        (
+            p.is_confirmed(crate::delu_settings::Provider::Anthropic),
+            p.is_confirmed(crate::delu_settings::Provider::Google),
+        )
+    });
+    assert!(anthropic, "the sheet's provider is confirmed");
+    assert!(!google, "the provider changed behind the sheet is not");
+}
+
+/// A filed voice note's automatic read opens the sheet and sends nothing; after Not now it does not
+/// reopen.
+#[gpui::test]
+fn a_filed_voice_read_waits_and_does_not_rearm_after_not_now(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    let (id, path, text) = ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.voice.read_after_filing = true, cx);
+        let (path, text) = w.reader_note(cx).expect("the open note");
+        (w.current.clone().expect("open"), path, text)
+    });
+    let _ = path;
+    let filed = delu_voice::Filed {
+        text: text.clone(),
+        range: 0..text.len(),
+        hash: delu_voice::hash_bytes(&text),
+        quote: String::new(),
+        first_block: None,
+    };
+    ws.update(cx, |w, cx| w.voice_read_filed(&id, &filed, cx));
+    assert_eq!(mock.calls(), 0, "the filed read sent while held");
+    assert!(consent_open(&ws, cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::VoiceRead {
+            id: id.clone(),
+            filed: filed.clone(),
+        })
+    );
+
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    ws.update(cx, |w, cx| w.voice_read_filed(&id, &filed, cx));
+    assert!(!consent_open(&ws, cx), "Not now re-armed an automatic send");
+    assert_eq!(mock.calls(), 0);
 }
 
 /// No provider request is made while the hold is on: the bridge's MockLlm (the fake transport) is
@@ -4782,15 +5721,15 @@ fn the_hold_sends_nothing_and_confirming_releases_the_request(cx: &mut TestAppCo
     let mock = fake_bridge(&ws, cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     assert_eq!(mock.calls(), 0, "the hold sent nothing");
-    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(consent_open(&ws, cx));
     assert_eq!(
-        cx.update(|_, app| crate::delu_consent::pending(app)),
+        consent_pending(&ws, cx),
         Some(crate::delu_consent::Action::CheckMe)
     );
 
     ws.update(cx, |w, cx| w.consent_confirm(cx));
     cx.run_until_parked();
-    assert!(!cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(!consent_open(&ws, cx));
     assert!(mock.calls() > 0, "Turn on Delu releases the held Check me");
 }
 
@@ -4805,15 +5744,93 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     let mock = fake_bridge(&ws, cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
-    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(consent_open(&ws, cx));
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
     cx.run_until_parked();
     assert_eq!(mock.calls(), 0, "Not now sends nothing");
-    assert!(!cx.update(|_, app| crate::delu_consent::is_open(app)));
-    assert!(cx.update(|_, app| !crate::delu_consent::auto_allowed(app)));
+    assert!(!consent_open(&ws, cx));
+    assert!(!consent_auto(&ws, cx));
     assert!(
         ws.read_with(cx, |w, _| w.reader.consent_held),
         "the hold remains"
+    );
+    // An automatic send may not reopen it either.
+    let reopened = ws.update(cx, |_, cx| {
+        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
+    });
+    assert!(!reopened && !consent_open(&ws, cx));
+    // A send the person asks for again does reopen it.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&ws, cx));
+}
+
+/// An automatic read opens the sheet once; after Not now it never reopens by itself.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn an_automatic_read_opens_the_sheet_but_not_after_not_now(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    let opened = ws.update(cx, |_, cx| {
+        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
+    });
+    assert!(opened && consent_open(&ws, cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::AutoRead)
+    );
+    assert_eq!(mock.calls(), 0);
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    let again = ws.update(cx, |_, cx| {
+        crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx)
+    });
+    assert!(!again && !consent_open(&ws, cx));
+    assert_eq!(mock.calls(), 0);
+}
+
+/// The hold covers the sends that are not Check me: a run handed to `reader_start`, and Argue
+/// back. Neither reaches the client, and the reply waits for the sheet.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_hold_stops_a_run_and_argue_back(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.consent_held),
+        "the hold is on"
+    );
+
+    let run = ws.update(cx, |w, _cx| {
+        let path = w.reader.path.clone().expect("a note is open");
+        w.reader
+            .bridge
+            .as_mut()
+            .expect("bridge")
+            .check_me(&path)
+            .expect("a run")
+    });
+    let before = mock.calls();
+    ws.update(cx, |w, cx| w.reader_start(run, cx));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), before, "a run sent while held");
+
+    ws.update(cx, |w, cx| {
+        w.reader_reply("an-annotation", "my own words", cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), before, "Argue back sent while held");
+    assert!(consent_open(&ws, cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::Reply {
+            id: "an-annotation".to_owned(),
+            body: "my own words".to_owned(),
+        })
     );
 }
 

@@ -572,7 +572,7 @@ impl Workspace {
         let rows = tree.rows(|id| expanded.contains(id));
         match self.shell.order() {
             Some(order) if !order.is_empty() => {
-                crate::delu_shell::reorder(rows, order, self.shell.listed())
+                crate::delu_shell::reorder(rows, order, self.shell.listed(), &self.show_all_folders)
             }
             _ => rows,
         }
