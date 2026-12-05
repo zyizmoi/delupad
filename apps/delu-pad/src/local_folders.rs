@@ -12,6 +12,10 @@ use delu_doc::top_folders::{AddError, RenameError};
 use gpui::{prelude::FluentBuilder, *};
 use std::path::PathBuf;
 
+/// Whether the library's files are the system's: a web build keeps them in browser storage, so
+/// a row menu offers no Show in File Manager and no Copy Path there (QA 48 D1).
+pub(crate) const PATHS_ON_DISK: bool = !cfg!(target_family = "wasm");
+
 /// "在访达中显示", in the system's words.
 pub(crate) fn show_in_files() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -560,17 +564,21 @@ impl Workspace {
                             .description(tr("这个文件夹保持原名", "This folder keeps its name")),
                     )
                 })
-                .child(
-                    row("rr-reveal", "folder", show_in_files()).on_click(cx.listener(
-                        move |w, _, _, cx| {
-                            w.row_menu = None;
-                            cx.reveal_path(&path);
-                            cx.notify();
-                        },
-                    )),
-                )
+                .when(PATHS_ON_DISK, |m| {
+                    m.child(
+                        row("rr-reveal", "folder", show_in_files()).on_click(cx.listener(
+                            move |w, _, _, cx| {
+                                w.row_menu = None;
+                                cx.reveal_path(&path);
+                                cx.notify();
+                            },
+                        )),
+                    )
+                })
                 // the top-level folder itself: no path from it to copy
-                .children(crate::copy_path::items(&m.id, false, cx))
+                .when(PATHS_ON_DISK, |menu| {
+                    menu.children(crate::copy_path::items(&m.id, false, cx))
+                })
                 .child(crate::design::MenuSeparator::new());
         }
         menu = menu.child(

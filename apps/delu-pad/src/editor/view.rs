@@ -2621,10 +2621,9 @@ impl Editor {
             // Vim: Esc goes back to Normal, never into a block selection.
             self.discard_marked();
             self.vim.enter_normal(&mut self.core);
-        } else {
-            let h = self.core.sel.head.block;
-            self.core.select_block(h);
         }
+        // Nothing open and nothing selected: Esc returns to the caret and stops there (DESIGN.md
+        // §7: "Close the top layer, then return to the caret"), it does not select a block.
         self.toolbar_hidden = true;
         self.changed(window, cx);
     }
