@@ -410,6 +410,9 @@ pub struct Editor {
     pub created: u64,
     /// 阅读模式 (`reading.rs`), and the document as it was when it began.
     pub read_only: bool,
+    /// The file itself cannot be read (its bytes are not UTF-8): read-only for that
+    /// reason, not 阅读模式's, and no "Edit" is offered (`reading.rs`).
+    pub locked: bool,
     /// A Markdown file: only what Markdown can hold is offered (no colors,
     /// alignment, callouts, columns, add-on blocks, or icon).
     pub markdown: bool,
@@ -725,6 +728,7 @@ impl Editor {
             modified,
             created: modified,
             read_only: false,
+            locked: false,
             markdown: false,
             ro_doc: None,
             preview: false,
