@@ -541,6 +541,7 @@ These targets make "fast and light" measurable. CI runs the benchmarks on every 
 | Idle memory, 5k notes | < 150 MB | Zorite 86 to 138 MB; Obsidian 318 MB to 2 GB+, depending on plugins |
 | Memory, 50k notes | < 300 MB | Quiet 330 MB at 15k notes, two windows |
 | Typing latency, 10k-word note | < 8 ms per frame | Quiet: 5 ms at 1M characters |
+| Open a note, 10k words | < 100 ms (step plus first frame) | Measured 10.89 ms on the reference 5,000-note vault, 5 Dec 2026; 158-162 ms before "Linked here" stopped reading every note on open (`docs/architecture/PERFORMANCE.md`) |
 | Idle CPU | 0 % | GPUI redraws only on change |
 | Download size | <= 35 MB (guardrail against dramatic growth; was < 30 MB until 4 Dec 2026) | Quiet 18 MB; Obsidian 108 to 339 MB |
 | AI calls while idle | 0 | Triggers fire only on edits or a request |
