@@ -1395,7 +1395,7 @@ impl Element for RichTextElement {
         // The web build's Arabic and Hebrew faces are registered on the first block that shows
         // one (script_fonts); this redraw lets blocks shaped earlier pick them up.
         if crate::script_fonts::ensure(&self.text.text, cx) {
-            window.refresh();
+            window.request_animation_frame();
         }
         let font_size = px(self.spec.size);
         let line_height = px(self.spec.line_height);
@@ -3157,7 +3157,13 @@ mod tests {
         use gpui::{FontRun, PlatformTextSystem, px};
         let text = "مرحبا שלום";
         let fonts = gpui_apple::AppleTextSystem::new();
-        let font_id = fonts.font_id(&gpui::font(".SystemUIFont")).unwrap();
+        // The app's own fallback list (`font_for`), not a bare system font.
+        let mut ui = gpui::font(".SystemUIFont");
+        ui.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
+            "PingFang SC".into(),
+            "Apple Color Emoji".into(),
+        ]));
+        let font_id = fonts.font_id(&ui).unwrap();
         let layout = fonts.layout_line(
             text,
             px(16.),
