@@ -97,7 +97,7 @@ if (( clean )); then
       echo "no volume $v"
     fi
   done
-  # The personal artifacts carry the key, so --clean removes them as well.
+  # The personal artifacts carry the key, so --clean removes them (and their checksum list).
   arts=( "$out"/*-personal-*(N) )
   if (( ${#arts} )); then
     rm -f -- "${arts[@]}" || die "could not remove the personal artifacts in $out"
@@ -105,6 +105,7 @@ if (( clean )); then
   else
     echo "no *-personal-* artifacts in $out"
   fi
+  rm -f "$out/SHA256SUMS" || die "could not remove $out/SHA256SUMS"
   rm -f "$log" "$image_log" || die "could not remove the build logs"
   echo "the toolchain image stays: docker image rm $image"
   exit 0
@@ -158,10 +159,9 @@ unset key
 container_status=$pipe_status[2]
 
 # Prove the key stayed out of every layer and log that outlives the run. The 6-character tail is
-# never an argument (ps would show it): grep reads the pattern from a pipe (`-f -` for files, a
-# process substitution for a stream). grep -c reads the whole stream (no SIGPIPE) and prints a
+# never an argument (ps would show it): grep reads the pattern from stdin (`-f -`) and the data
+# from a file or a process substitution. grep -c reads the whole stream (no SIGPIPE) and prints a
 # count, so the secret itself never reaches the terminal.
-pattern() { print -rn -- "$tail" }
 scan_file() {
   local where=$1 file=$2 n=0
   n=$(grep -a -c -F -f - "$file" <<< "$tail" || true)
@@ -175,7 +175,7 @@ scan_file() {
 scan_stream() {
   local where=$1 n=0
   shift
-  n=$("$@" 2>/dev/null | grep -a -c -F -f <(pattern) || true)
+  n=$(grep -a -c -F -f - <("$@" 2>/dev/null) <<< "$tail" || true)
   n=${n:-0}
   if (( n > 0 )); then
     echo "linux-personal: key in $where: found" >&2
@@ -189,7 +189,7 @@ scan_stream "image history" docker history --no-trunc --format '{{.CreatedBy}}' 
 # The merged root filesystem of a container from the image, as one uncompressed stream. A named
 # container is used so it can be removed even if the scan fails.
 cid=$(docker create --platform linux/amd64 "$image" true)
-n=$(docker export "$cid" 2>/dev/null | grep -a -c -F -f <(pattern) || true)
+n=$(grep -a -c -F -f - <(docker export "$cid" 2>/dev/null) <<< "$tail" || true)
 docker rm -f "$cid" >/dev/null 2>&1 || true
 if (( ${n:-0} > 0 )); then
   echo "linux-personal: key in image layers: found" >&2
