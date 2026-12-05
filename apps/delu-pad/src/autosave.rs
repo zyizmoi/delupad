@@ -100,6 +100,7 @@ impl Workspace {
                 doc.plain_text(),
                 doc.reminders(),
                 doc.doc_links(),
+                delu_doc::markdown::wiki_links(&doc),
             );
             let result = writer.save_editor_naming_later(&job_id, &doc);
             let _ = tx.send(Saved {
