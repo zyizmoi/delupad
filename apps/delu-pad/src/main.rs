@@ -27,6 +27,12 @@ mod clipboard;
 mod devtools;
 #[cfg(feature = "perf-hud")]
 mod perf_hud;
+/// The provider key a personal build bakes in (build.rs, feature `personal`): a constant for
+/// `delu_settings::builtin` to fall back to. The generated file is in OUT_DIR, never the repo.
+#[cfg(feature = "personal")]
+mod personal_key {
+    include!(concat!(env!("OUT_DIR"), "/personal_key.rs"));
+}
 mod quick_note;
 mod shared_store;
 #[cfg(test)]

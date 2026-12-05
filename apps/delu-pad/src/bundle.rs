@@ -8,6 +8,34 @@
     allow(dead_code, reason = "the web build unpacks its bundle in src/web.rs")
 )]
 
+/// The library a web page opens with no `?lib=`: the show-off Demo, the same seed the
+/// desktop and Android first launches unpack. `?lib=delu` still opens the mockup library.
+pub(crate) const DEFAULT_WEB_LIBRARY: &str = "delu-demo";
+
+fn is_library_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The web page's library: `?lib=<name>` first, then `window.DELU_LIBRARY` (the page can set
+/// one, e.g. `scripts/web-demo.sh`), then [`DEFAULT_WEB_LIBRARY`]. A name that is not one path
+/// segment is ignored, so the two sources get the same filter.
+#[cfg_attr(
+    not(target_family = "wasm"),
+    allow(
+        dead_code,
+        reason = "web-only: the native builds seed their demo library from a bundle"
+    )
+)]
+pub(crate) fn library_name(from_query: Option<&str>, from_global: Option<&str>) -> String {
+    from_query
+        .filter(|n| is_library_name(n))
+        .or(from_global.filter(|n| is_library_name(n)))
+        .unwrap_or(DEFAULT_WEB_LIBRARY)
+        .to_owned()
+}
+
 /// Calls `put(relative path, data)` for every file in the bundle; returns how many.
 /// A path that climbs out of the library (`..`) is skipped.
 pub(crate) fn unpack(bytes: &[u8], mut put: impl FnMut(&str, Vec<u8>)) -> Result<usize, String> {
@@ -91,6 +119,24 @@ mod tests {
             out.extend(*data);
         }
         out
+    }
+
+    #[test]
+    fn default_web_library_is_the_demo() {
+        assert_eq!(super::library_name(None, None), "delu-demo");
+        // The old default and any other bundled library stay reachable by name.
+        assert_eq!(super::library_name(Some("delu"), None), "delu");
+        assert_eq!(
+            super::library_name(Some("delu-graph"), Some("delu")),
+            "delu-graph"
+        );
+        // The global is a fallback, and a name that is not one path segment is ignored by both.
+        assert_eq!(super::library_name(None, Some("delu")), "delu");
+        assert_eq!(
+            super::library_name(Some("../x"), Some("delu-demo")),
+            "delu-demo"
+        );
+        assert_eq!(super::library_name(Some(""), Some("")), "delu-demo");
     }
 
     #[test]
