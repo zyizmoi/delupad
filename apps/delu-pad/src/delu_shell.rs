@@ -2233,11 +2233,15 @@ impl Workspace {
         let size = if touch { 14.5 } else { UI };
         let title_w =
             bar_text_w(window, &title, size, FontWeight(600.)).clamp(TITLE_MIN, TITLE_MAX);
-        let crumb_w = if folder.is_empty() {
-            0.
-        } else {
+        // The design's fold order (design/design-notes.md §11.3): below 1000 the folder leaves
+        // the crumb. It must then take no room either, or a hidden crumb costs the Connections
+        // pill its words (QA 56 P3-3: at 820 the pill kept only its count).
+        let folder_can_show = !medium && self.current.is_some() && !folder.is_empty();
+        let crumb_w = if folder_can_show {
             // the folder, its 4 px padding, the 8 px gaps around the chevron and the chevron itself
             bar_text_w(window, &folder, size, FontWeight::NORMAL) + 40.
+        } else {
+            0.
         };
         let room = pane_w - left - right_base - BAR_GAP - BAR_EDGE - title_w;
         let extras = if reader && !compact {
@@ -2312,10 +2316,7 @@ impl Workspace {
             (plan.cadence, plan.mic, plan.mic_label) = (true, true, true);
         }
         let (show_cadence, mic_label) = (plan.cadence, plan.mic_label);
-        let (show_folder, show_status) = (
-            plan.folder && !medium && self.current.is_some() && !folder.is_empty(),
-            plan.words || held,
-        );
+        let (show_folder, show_status) = (plan.folder && folder_can_show, plan.words || held);
         // folded: the number of notes beside the mark, as the tablet frame draws it
         let counter = (!show_status)
             .then(|| self.reader.live().count())
