@@ -523,11 +523,14 @@ pub fn code_block(lang: &str) -> BlockKind {
     }
 }
 
+/// A callout as `/callout` makes it: the plain well fill with the pear `!`
+/// glyph, no colour of its own (`DESIGN.md` §3.2). A picked emoji is kept for
+/// the callout it was picked for.
 pub fn callout(emoji: Option<&str>) -> BlockKind {
     BlockKind::Callout {
-        emoji: emoji.map(str::to_string).unwrap_or_else(random_emoji),
-        bg: Some(crate::model::ColorName("light-orange".into())),
-        border: Some(crate::model::ColorName("orange".into())),
+        emoji: emoji.unwrap_or("!").to_string(),
+        bg: None,
+        border: None,
         text_color: None,
         md: None,
     }
@@ -541,18 +544,9 @@ pub fn same_kind(a: &BlockKind, b: &BlockKind) -> bool {
     }
 }
 
-pub const CALLOUT_EMOJI: [&str; 30] = [
-    "💡", "👍", "🌟", "🎉", "📌", "📚", "✏️", "✍️", "❤️", "📍", "🥖", "⚽", "🎹", "🎼", "⛱️", "🎨",
-    "🥇", "🏆", "🎁", "🌅", "🏕️", "🏖️", "🏝️", "🚅", "🥛", "🌰", "🍰", "🍞", "🦄", "🐵",
-];
-
 pub fn random_index(n: usize) -> usize {
     let r = uuid::Uuid::new_v4().as_u128();
     (r % n as u128) as usize
-}
-
-pub fn random_emoji() -> String {
-    CALLOUT_EMOJI[random_index(CALLOUT_EMOJI.len())].to_string()
 }
 
 use crate::lang::LANGS;
@@ -735,6 +729,30 @@ mod tests {
             filter_slash("").len(),
             SLASH_ITEMS.len(),
             "no query lists everything"
+        );
+    }
+
+    /// `/callout` makes the plain well + pear glyph; a picked emoji is kept and
+    /// still has no colour of its own (`DESIGN.md` §3.2).
+    #[test]
+    fn callout_has_a_plain_default() {
+        let plain = BlockKind::Callout {
+            emoji: "!".into(),
+            bg: None,
+            border: None,
+            text_color: None,
+            md: None,
+        };
+        assert_eq!(callout(None), plain);
+        assert_eq!(
+            callout(Some("💡")),
+            BlockKind::Callout {
+                emoji: "💡".into(),
+                bg: None,
+                border: None,
+                text_color: None,
+                md: None,
+            }
         );
     }
 

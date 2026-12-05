@@ -1317,10 +1317,11 @@ impl Editor {
     }
 
     pub fn new_callout_kind(&self) -> BlockKind {
-        // The last callout colours, and the last picked emoji (else a
-        // random one).
+        // The last callout colours only: a new callout starts with the pear
+        // `!` glyph, and a picked emoji stays with the callout it was picked
+        // for.
         let s = super::emoji::callout_setting();
-        let mut k = menus::callout(s.emoji.as_deref());
+        let mut k = menus::callout(None);
         if let BlockKind::Callout {
             bg: b, border: bo, ..
         } = &mut k
