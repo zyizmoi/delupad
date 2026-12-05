@@ -167,6 +167,10 @@ fn surfaces_of(view: View) -> &'static [&'static str] {
             "settings top bar, touch",
         ],
         View::Graph => &["graph header"],
+        View::List(_) => &[
+            "page header (trash, folder, empty library)",
+            "touch sidebar, drawer, phone library",
+        ],
     }
 }
 
@@ -247,6 +251,7 @@ fn views_are_registered() {
         View::Trash,
         View::Settings,
         View::Graph,
+        View::List(crate::delu_shell::Quick::Today),
     ] {
         for name in surfaces_of(view) {
             assert!(

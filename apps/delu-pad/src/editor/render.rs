@@ -2895,6 +2895,17 @@ impl Editor {
                     .child(list(self.list.clone(), cx.processor(Self::render_item)).size_full()),
             )
             .child(self.page_scrollbar())
+            // The text column's box, for the layout tests (`page-text`): where the wide page
+            // starts and how wide it is. Draws nothing.
+            .child(
+                div()
+                    .debug_selector(|| "page-text".into())
+                    .absolute()
+                    .top_0()
+                    .left(px(self.layout.ml))
+                    .w(px(self.layout.content))
+                    .h(px(1.)),
+            )
             .children(file_line)
             .children(catalogue)
             .children(overlays)
