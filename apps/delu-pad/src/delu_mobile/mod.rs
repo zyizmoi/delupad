@@ -1,7 +1,7 @@
 //! Phone and tablet support, phase one (design-notes 11): the platform pieces and reusable
 //! components, kept out of the shell so the desktop rebuild and this work do not collide.
 //!
-//! - [`size_class`]: width classes and the 1324 px three-pane threshold, with hysteresis.
+//! - [`size_class`]: the two width breakpoints (phone, overlay, docked) and hysteresis.
 //! - [`input`]: touch or pointer, hardware keyboard switch.
 //! - [`Env`]: both of those plus safe-area insets and the on-screen keyboard height, read once
 //!   per frame by [`sync`] and available app-wide through [`env`].
@@ -48,7 +48,7 @@ use gpui::{App, Global, Window};
 
 pub(crate) use input::{InputMode, InputState, PointerKind};
 pub(crate) use layer::MobileUi;
-pub(crate) use size_class::{Layout, LayoutTracker, SizeClass};
+pub(crate) use size_class::{Layout, LayoutTracker};
 
 /// Below this much of the window taken by something at the bottom, the on-screen keyboard is up.
 const KEYBOARD_MIN: f32 = 100.;
@@ -56,8 +56,11 @@ const KEYBOARD_MIN: f32 = 100.;
 /// Below this window width a tablet-class settings page stacks into one column, like the phone's.
 pub(crate) const TWO_COLUMN_MIN: f32 = 760.;
 
-/// The width of the page pane: the window minus the sidebar beside it (280 pinned at touch density,
-/// the dragged width on the desktop layout).
+/// The touch sidebar pinned beside the page (design-notes 11.1).
+pub(crate) const TOUCH_SIDEBAR_W: f32 = 280.;
+
+/// The width of the page pane: the window minus the sidebar beside it (the 280 px touch sidebar
+/// at touch density, the dragged width with a pointer).
 pub(crate) fn pane_width(
     layout: Layout,
     window_w: f32,
@@ -66,27 +69,17 @@ pub(crate) fn pane_width(
 ) -> f32 {
     if !sidebar_beside(layout, sidebar_open) {
         window_w
-    } else if layout == Layout::Wide {
+    } else if touch_density() {
+        window_w - TOUCH_SIDEBAR_W
+    } else {
         window_w - desktop_sidebar_w
-    } else {
-        window_w - 280.
     }
 }
 
-/// Whether a sidebar occupies the window's left edge at this layout: only the two desktop-sized
-/// layouts have one beside the page; on Compact and Medium the library is a screen or a drawer.
+/// Whether a sidebar occupies the window's left edge: only the docked layout has one beside the
+/// page; phone and overlay widths show the library as a screen or a drawer.
 pub(crate) fn sidebar_beside(layout: Layout, sidebar_open: bool) -> bool {
-    sidebar_open && matches!(layout, Layout::Expanded | Layout::Wide)
-}
-
-/// Whether the page's headers see a sidebar at the left. On native macOS that is what is on screen
-/// this frame; elsewhere the sidebar's own open flag, as before.
-pub(crate) fn sidebar_at_left(open: bool) -> bool {
-    if cfg!(target_os = "macos") {
-        metrics::beside()
-    } else {
-        open
-    }
+    sidebar_open && layout.docked()
 }
 
 /// Safe-area insets in logical px.
@@ -117,23 +110,49 @@ pub(crate) struct Env {
 impl Global for Env {}
 
 impl Env {
-    /// The width class.
-    pub(crate) fn size_class(&self) -> SizeClass {
-        self.layout.size_class()
-    }
-
     /// A phone on its side: the dock and status strip hide.
     pub(crate) fn short(&self) -> bool {
         size_class::is_short(self.size.1)
     }
 }
 
-static TOUCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    /// Per UI thread: all windows on one thread share the pointer, and render tests on their own
+    /// threads cannot see each other's finger.
+    static TOUCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
-/// True while touch metrics apply: the text selection is then the neutral `--sel` fill, because
-/// pear means "already highlighted" (design-notes 11.7).
+/// True while the primary pointer is coarse (touch), at every width: the density rule of
+/// design-notes 11.12. It never follows the width class.
+pub(crate) fn touch_density() -> bool {
+    TOUCH.with(std::cell::Cell::get)
+}
+
+/// A render test stands in for a tablet: the test window's pointer is a mouse, so set the input
+/// the way a coarse device would report it.
+#[cfg(test)]
+pub(crate) fn set_touch_for_test(cx: &mut App, touch: bool) {
+    if !cx.has_global::<Env>() {
+        cx.set_global(Env::default());
+    }
+    let mut env = *cx.global::<Env>();
+    env.input = InputState::new(touch);
+    // a fresh Env would take the window's own (mouse) pointer on its first sync
+    env.started = true;
+    TOUCH.with(|t| t.set(touch));
+    cx.set_global(env);
+}
+
+/// True when the chrome uses touch targets and touch type: a coarse pointer, or the phone shell,
+/// which is the design's phone at 15 to 15.5 whatever the pointer (design-notes 11.2).
+pub(crate) fn touch_targets() -> bool {
+    touch_density() || metrics::current().phone()
+}
+
+/// Touch metrics in the text layer: the selection is the neutral `--sel` fill then, because pear
+/// means "already highlighted" (design-notes 11.7).
 pub(crate) fn touch_selection() -> bool {
-    TOUCH.load(std::sync::atomic::Ordering::Relaxed)
+    touch_density()
 }
 
 /// `--sel`: light `oklch(86% 0.022 85)`, dark `oklch(35% 0.018 80)` (design-notes 11.7).
@@ -205,10 +224,7 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
         env.input.pointer(k);
     }
     env.input.set_soft_keyboard(env.keyboard >= KEYBOARD_MIN);
-    TOUCH.store(
-        env.input.mode() == InputMode::Touch,
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    TOUCH.with(|t| t.set(env.input.mode() == InputMode::Touch));
     cx.set_global(env);
     env
 }
@@ -369,11 +385,10 @@ mod tests {
     }
 
     #[test]
-    fn compact_and_medium_never_count_a_sidebar_beside_the_page() {
+    fn only_a_docked_sidebar_sits_beside_the_page() {
         assert!(!sidebar_beside(Layout::Compact, true));
-        assert!(!sidebar_beside(Layout::Medium, true));
-        assert!(sidebar_beside(Layout::Expanded, true));
-        assert!(sidebar_beside(Layout::Wide, true));
-        assert!(!sidebar_beside(Layout::Wide, false));
+        assert!(!sidebar_beside(Layout::Overlay, true));
+        assert!(sidebar_beside(Layout::Docked, true));
+        assert!(!sidebar_beside(Layout::Docked, false));
     }
 }

@@ -11,7 +11,7 @@ use gpui::{AppContext, Context, Entity, FocusHandle, Subscription, Task};
 use super::bridge::Bridge;
 use super::kinds;
 use crate::app::Workspace;
-use crate::delu_mobile::{Layout, SizeClass};
+use crate::delu_mobile::metrics::MarginShape;
 use crate::input::TextField;
 
 /// Width of the card column, px (design/mockup.html: 340 less what the open card overhangs).
@@ -37,13 +37,11 @@ pub(crate) enum MarginMode {
     Hidden,
 }
 
-/// The margin's mode for a window in `layout` (`delu_mobile::Layout`, the one size-class source; design-notes
-/// 11.1), whether the library is pinned, and the toggle state. Wide has room for library, text and margin;
-/// Expanded has it only while the library is closed.
-pub(crate) fn margin_mode(layout: Layout, sidebar_open: bool, open: bool) -> MarginMode {
-    let beside =
-        layout.three_pane() || (layout.size_class() == SizeClass::Expanded && !sidebar_open);
-    if beside {
+/// The margin's mode for this frame's shape (the pane's measured fit, `metrics::margin_shape`)
+/// and the toggle state. A column stands beside the text; a gutter is the glyphs, and its note
+/// opens as a panel or a sheet, or not at all while closed.
+pub(crate) fn margin_mode(shape: MarginShape, open: bool) -> MarginMode {
+    if shape == MarginShape::Column {
         MarginMode::Beside
     } else if open {
         MarginMode::Panel
@@ -786,26 +784,13 @@ mod tests {
     }
 
     #[test]
-    fn the_margin_follows_the_layout() {
-        // Wide: beside the text, library pinned or not
-        assert_eq!(margin_mode(Layout::Wide, true, false), MarginMode::Beside);
-        assert_eq!(margin_mode(Layout::Wide, false, true), MarginMode::Beside);
-        // Expanded: beside only while the library is closed
-        assert_eq!(
-            margin_mode(Layout::Expanded, false, false),
-            MarginMode::Beside
-        );
-        assert_eq!(
-            margin_mode(Layout::Expanded, true, false),
-            MarginMode::Hidden
-        );
-        assert_eq!(margin_mode(Layout::Expanded, true, true), MarginMode::Panel);
-        // Medium and Compact: behind the toggle
-        assert_eq!(
-            margin_mode(Layout::Medium, false, false),
-            MarginMode::Hidden
-        );
-        assert_eq!(margin_mode(Layout::Compact, false, true), MarginMode::Panel);
+    fn the_margin_follows_the_measured_shape() {
+        // a column stands beside the text, open or closed
+        assert_eq!(margin_mode(MarginShape::Column, false), MarginMode::Beside);
+        assert_eq!(margin_mode(MarginShape::Column, true), MarginMode::Beside);
+        // a gutter opens its note over the page only when asked
+        assert_eq!(margin_mode(MarginShape::Gutter, false), MarginMode::Hidden);
+        assert_eq!(margin_mode(MarginShape::Gutter, true), MarginMode::Panel);
     }
 
     #[test]

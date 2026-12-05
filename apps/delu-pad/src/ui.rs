@@ -1041,9 +1041,15 @@ pub(crate) fn tilde(p: &std::path::Path) -> String {
     }
 }
 
-/// The breadcrumbs' size in every page header (a document's, a folder's): shadcn's
-/// Breadcrumb, text-sm.
-pub const CRUMB_SIZE: f32 = 14.;
+/// The breadcrumbs' size in every page header (a document's, a folder's): 13 with a pointer,
+/// 14.5 at touch density, the same as `shell::chrome`'s crumb.
+pub fn crumb_size() -> f32 {
+    if crate::delu_mobile::touch_targets() {
+        14.5
+    } else {
+        13.
+    }
+}
 
 /// shadcn's Breadcrumb (the user's call, 2026-11-25): the crumbs before the page, their separators
 /// and the "…" in `muted-foreground` (BreadcrumbLink), `foreground` under the pointer; the current

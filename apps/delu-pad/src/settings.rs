@@ -201,6 +201,11 @@ pub struct Preferences {
     #[cfg(feature = "perf-hud")]
     #[serde(default)]
     pub developer_mode: bool,
+    /// The Perf HUD's top-left corner in window coordinates (dev preference, not note data);
+    /// `None` is its default corner, bottom-left above the status bar.
+    #[cfg(feature = "perf-hud")]
+    #[serde(default)]
+    pub perf_hud_pos: Option<(f32, f32)>,
     /// 打字机模式 (typewriter.rs): the caret's line stays in the middle of the page.
     pub typewriter: bool,
     /// 段落聚焦 (typewriter.rs): the paragraph being written stays clear, the others fade.
@@ -278,6 +283,8 @@ impl Default for Preferences {
             quick_note_drop_empty: false,
             #[cfg(feature = "perf-hud")]
             developer_mode: false,
+            #[cfg(feature = "perf-hud")]
+            perf_hud_pos: None,
             typewriter: false,
             paragraph_focus: false,
             vim: false,
@@ -2858,7 +2865,7 @@ impl Workspace {
                     }))).into_any_element(),
                 row(tr("性能浮层", "Performance overlay"),
                     Some(tr("帧时间、输入延迟、CPU、内存、唤醒次数和缓存命中率，在窗口右上角。开发者模式打开时，按 {key} 开关它。",
-                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, in a top corner. Use {key} to toggle it while developer mode is on.").replace("{key}", key).into()),
+                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, bottom-left above the status bar. Drag it anywhere; double-click or its reset control puts it back. Use {key} to toggle it while developer mode is on.").replace("{key}", key).into()),
                     keycap("perf-hud-key", key, false)).into_any_element(),
             ]))
             .into_any_element()
