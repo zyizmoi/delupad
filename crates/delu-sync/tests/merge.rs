@@ -252,6 +252,29 @@ fn frontmatter_different_keys_and_crlf() {
 }
 
 #[test]
+fn bom_frontmatter_and_divergent_body_merge_stays_byte_exact() {
+    for eol in ["\n", "\r\n"] {
+        let base = format!("\u{feff}---{eol}title: T{eol}---{eol}{eol}One. Two.{eol}");
+        let ours = base.replace("One.", "One!");
+        let theirs = base.replace("Two.", "Two!");
+        let want = format!("\u{feff}---{eol}title: T{eol}---{eol}{eol}One! Two!{eol}");
+        assert_eq!(clean(&base, &ours, &theirs), want, "eol {eol:?}");
+    }
+}
+
+#[test]
+fn bom_frontmatter_and_divergent_keys_merge_stays_byte_exact() {
+    for eol in ["\n", "\r\n"] {
+        let base =
+            format!("\u{feff}---{eol}title: T{eol}status: draft{eol}---{eol}{eol}Body.{eol}");
+        let ours = base.replace("title: T", "title: B");
+        let theirs = base.replace("draft", "done");
+        let want = format!("\u{feff}---{eol}title: B{eol}status: done{eol}---{eol}{eol}Body.{eol}");
+        assert_eq!(clean(&base, &ours, &theirs), want, "eol {eol:?}");
+    }
+}
+
+#[test]
 fn frontmatter_added_on_one_side() {
     let ours = format!("---\ntags: [x]\n---\n\n{BASE}");
     let theirs = BASE.replace("Monday", "Friday");
