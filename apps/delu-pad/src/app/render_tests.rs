@@ -475,7 +475,307 @@ fn the_note_title_fits_its_bar(cx: &mut TestAppContext) {
     }
 }
 
-/// The Graph's first-open card wraps its title inside the card, and the filter chips stay in
+/// QA 57: at 390 the Graph's status line and the phone's footers ran off their bars (the line was
+/// cut at the window edge, the library's footer under "New note"). A phone's strips and footers
+/// keep their one line inside the box, the text ending in an ellipsis (`text_ellipsis`, as the
+/// verified top-bar title does), never under the controls at their right.
+#[gpui::test]
+fn phone_strips_and_footers_truncate_inside_their_bars(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "A street is a room without a ceiling and a long title for the strip".to_owned(),
+            "# A street\n\nOne two three.\n".to_owned(),
+        ),
+        ("Two".to_owned(), "# Two\n\nTwo.\n".to_owned()),
+        ("Three".to_owned(), "# Three\n\nThree.\n".to_owned()),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    draw(cx, &ws, (390., 844.));
+    // the phone's Home is the library screen and its footer
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let bar = cx.debug_bounds("lib-footer").expect("the library footer");
+    assert_inside(cx, "lib-footer", "lib-foot-text");
+    let text = cx
+        .debug_bounds("lib-foot-text")
+        .expect("the footer's words");
+    let folder = cx.debug_bounds("lib-folder").expect("the folder button");
+    let new = cx.debug_bounds("lib-new").expect("New note");
+    assert!(
+        text.right() <= folder.left() + px(0.5),
+        "the footer's words run under the folder button: {text:?} vs {folder:?}"
+    );
+    assert!(
+        text.right() <= new.left() + px(4.),
+        "the footer's words run under New note: {text:?} vs {new:?}"
+    );
+    assert!(
+        text.size.width > px(40.) && text.right() <= bar.right(),
+        "a real run inside the bar: {text:?} in {bar:?}"
+    );
+    // the drawer's footer, over the note
+    ws.update_in(cx, |w, window, cx| {
+        w.open(&note, window, cx);
+        w.mobile.drawer = true;
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert_inside(cx, "sb-footer", "sb-foot-text");
+    let text = cx.debug_bounds("sb-foot-text").expect("the drawer's words");
+    let settings = cx
+        .debug_bounds("sb-settings")
+        .expect("the drawer's settings");
+    assert!(
+        text.right() <= settings.left() + px(0.5),
+        "the drawer's words run under its controls: {text:?} vs {settings:?}"
+    );
+    // the Graph's strip, with the open note's long title in its focus line
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    assert_inside(cx, "gx-strip", "gx-strip-text");
+    let strip = cx.debug_bounds("gx-strip").expect("the strip");
+    let text = cx.debug_bounds("gx-strip-text").expect("the strip's words");
+    assert!(
+        text.right() <= strip.right(),
+        "the strip's words run past it: {text:?} in {strip:?}"
+    );
+    assert!(
+        text.size.width < strip.size.width,
+        "the line is bounded by the strip, never the whole unbroken run: {text:?} in {strip:?}"
+    );
+}
+
+/// QA 57 item 4: a tap reaches the bar controls where they paint, after the sidebar's move has
+/// settled, at 1440, 1100 and 390, with the sidebar open and closed. The page-bar glide moves the
+/// leading cluster by a paint offset; a hit box left at the layout position would make Check me,
+/// the menu and the toggle dead (the two clicks QA lost at 1440).
+#[gpui::test]
+fn bar_controls_answer_where_they_paint_after_a_move(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let controls = [
+        "sidebar-toggle",
+        "reader-check",
+        "reader-mode",
+        "doc-more",
+        "bb-search",
+        "bb-notes",
+        "bb-check",
+    ];
+    for (w, h) in [(1440., 900.), (1100., 900.), (390., 844.)] {
+        for open in [false, true] {
+            // 390 is a phone: its "open sidebar" is the drawer over the note, tested below
+            if w <= 390. && open {
+                continue;
+            }
+            // the state a user's toggle settles into: one draw to move the room, one to rest
+            ws.update_in(cx, |w, _window, cx| {
+                let docked = crate::delu_mobile::env(cx).layout.docked();
+                w.sidebar_open = open && docked;
+                w.sidebar_auto_hidden = false;
+                w.sidebar_user = false;
+                w.mobile.drawer = open && !docked;
+                cx.notify();
+            });
+            draw(cx, &ws, (w, h));
+            draw(cx, &ws, (w, h));
+            let side = format!("{w}x{h}, sidebar {open}");
+            let mut seen = 0;
+            for sel in controls {
+                let Some(b) = cx.debug_bounds(sel) else {
+                    continue; // this width's bar hides it (the phone has no cadence control)
+                };
+                seen += 1;
+                assert!(
+                    b.origin.x >= px(0.) && b.right() <= px(w) + px(0.5),
+                    "{sel} paints outside the window on {side}: {b:?}"
+                );
+                let hits = cx.update(|window, _| window.debug_hit(b.center()));
+                assert!(
+                    hits.iter().any(|hit| hit == sel),
+                    "{sel} does not answer at its painted centre on {side}: {b:?} hits {hits:?}"
+                );
+            }
+            assert!(seen >= 2, "the bar's controls are drawn on {side}");
+        }
+    }
+    // the phone's drawer: its own controls answer where they paint
+    draw(cx, &ws, (390., 844.));
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    draw(cx, &ws, (390., 844.));
+    let settings = cx
+        .debug_bounds("sb-settings")
+        .expect("the drawer's settings");
+    let hits = cx.update(|window, _| window.debug_hit(settings.center()));
+    assert!(
+        hits.iter().any(|h| h == "sb-settings"),
+        "the drawer's control answers where it paints: {settings:?} {hits:?}"
+    );
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    // a real move, then the click QA lost: close the sidebar, settle it, press Check me
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = false;
+        w.toggle_sidebar_key(window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(crate::delu_mobile::metrics::slide(), 0., "the move landed");
+    let check = cx
+        .debug_bounds("reader-check")
+        .expect("Check me on the settled bar");
+    let hits = cx.update(|window, _| window.debug_hit(check.center()));
+    assert!(
+        hits.iter().any(|h| h == "reader-check"),
+        "the settled bar hits Check me: {check:?} {hits:?}"
+    );
+    cx.simulate_click(check.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_some(),
+            "the click ran Check me, as ⌘↵ does"
+        )
+    });
+    crate::design::motion::freeze(None);
+    // the Appearance switch QA could not hit: its box is a hit target, and a click flips the pref
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    draw(cx, &ws, (1440., 900.));
+    if let Some(fog) = cx.debug_bounds("pref-fog") {
+        let hits = cx.update(|window, _| window.debug_hit(fog.center()));
+        assert!(
+            hits.iter().any(|h| h == "pref-fog"),
+            "the switch answers where it paints: {fog:?} {hits:?}"
+        );
+        let before = crate::settings::paragraph_focus();
+        cx.simulate_click(fog.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        assert_ne!(
+            crate::settings::paragraph_focus(),
+            before,
+            "a click on the switch flips paragraph fog"
+        );
+        ws.update(cx, |w, cx| w.set_paragraph_focus(before, false, cx));
+    }
+}
+
+/// Settings' own column is a bar of controls too: every row answers where it paints, at 1440 (QA 57
+/// lost taps on this screen).
+#[gpui::test]
+fn settings_nav_rows_answer_where_they_paint(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, (1440., 900.));
+    for (sel, page) in [
+        ("settings-nav-Appearance", Page::Appearance),
+        ("settings-nav-Graph", Page::Graph),
+        ("settings-nav-About", Page::About),
+    ] {
+        let b = cx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("the {sel} row"));
+        let hits = cx.update(|window, _| window.debug_hit(b.center()));
+        assert!(
+            hits.iter().any(|hit| hit == sel),
+            "{sel} does not answer at its painted centre: {b:?} hits {hits:?}"
+        );
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.settings_page),
+            page,
+            "the click opened {page:?} from {sel}"
+        );
+    }
+}
+
+/// QA 57 item 5: the zoom buttons move the camera and the readout follows, once the button's move
+/// lands (the badge is drawn from the camera the canvas reports, not from the layout).
+#[gpui::test]
+fn the_graph_zoom_buttons_move_the_camera_and_the_readout(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    // a picked note: a press on a zoom button is the button's, not the canvas's (it used to clear
+    // the pick and refit, which hid the zoom it had just made)
+    let path = ws.read_with(cx, |w, _| {
+        w.gx.scene
+            .as_ref()
+            .and_then(|s| s.nodes.first().map(|n| n.key.as_str().to_owned()))
+            .expect("a node")
+    });
+    ws.update(cx, |w, cx| {
+        w.gx.selected = Some(path.clone());
+        w.gx.picked = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    // Off: the camera lands at once, as a reduced-motion system would
+    crate::delu_graph::ui::canvas::force_camera_off(true);
+    let zoom = ws.read_with(cx, |w, _| w.gx.cam.get().expect("fitted").zoom);
+    let plus = cx.debug_bounds("z-in").expect("the zoom-in button");
+    cx.simulate_click(plus.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.gx.selected.as_deref(),
+            Some(path.as_str()),
+            "the zoom button's press never reaches the canvas"
+        )
+    });
+    let zoomed = ws.read_with(cx, |w, _| w.gx.cam.get().expect("zoomed").zoom);
+    assert!(
+        (zoomed / zoom - 1.3).abs() < 0.01,
+        "one press of + zooms by 1.3: {zoom} -> {zoomed}"
+    );
+    let badge = cx
+        .debug_bounds("gx-zoom-pct")
+        .expect("the zoom readout is drawn");
+    assert!(
+        badge.size.width > px(10.) && badge.right() < px(1440.),
+        "the readout stands in the canvas: {badge:?}"
+    );
+    let minus = cx.debug_bounds("z-out").expect("the zoom-out button");
+    cx.simulate_click(minus.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let back = ws.read_with(cx, |w, _| w.gx.cam.get().expect("zoomed out").zoom);
+    assert!(
+        (back / zoomed - 1. / 1.3).abs() < 0.01,
+        "one press of − undoes it: {zoomed} -> {back}"
+    );
+    crate::delu_graph::ui::canvas::force_camera_off(false);
+}
+
+/// QA 57: the Graph's first-open card wraps its title inside the card, and the filter chips stay in
 /// their row at every width the QA frames use (owner's screenshot, native, 6 Dec 2026).
 #[gpui::test]
 fn graph_text_stays_inside_its_boxes(cx: &mut TestAppContext) {

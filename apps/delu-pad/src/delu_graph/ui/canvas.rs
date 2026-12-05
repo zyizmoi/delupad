@@ -701,6 +701,7 @@ impl Render for GraphCanvas {
                     .font_family(mono())
                     .text_size(px(11.))
                     .text_color(c(Token::Ink3))
+                    .debug_selector(|| "gx-zoom-pct".into())
                     .child(format!("{pct}%")),
             )
             .on_mouse_down(
