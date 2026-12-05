@@ -3352,7 +3352,7 @@ fn a_background_save_lands_in_order_with_the_edits_typed_meanwhile(cx: &mut Test
 /// text must not be written over the newer, neither window may read as saved while the disk is stale, and
 /// quitting then loses nothing.
 #[gpui::test]
-fn a_background_save_never_writes_older_text_over_a_sibling_windows_newer_save(
+async fn a_background_save_never_writes_older_text_over_a_sibling_windows_newer_save(
     cx: &mut TestAppContext,
 ) {
     use delu_doc::editor::core::{Pos, Selection};
@@ -3361,12 +3361,14 @@ fn a_background_save_never_writes_older_text_over_a_sibling_windows_newer_save(
     let id = a.read_with(cx, |w, _| w.current.clone().expect("open"));
     let path = a.read_with(cx, |w, _| w.store.file_path(&id).expect("a file"));
     // the second window, on the same note
-    let b = cx.update(|_window, app| {
-        app.open_window(gpui::WindowOptions::default(), |window, app| {
-            gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+    let b = cx
+        .update(|_window, app| {
+            app.open_window(gpui::WindowOptions::default(), |window, app| {
+                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+            })
         })
-        .expect("a second window")
-    });
+        .await
+        .expect("a second window");
     b.update(cx, |w, window, cx| w.open(&id, window, cx))
         .expect("opened");
     cx.run_until_parked();
@@ -5594,19 +5596,21 @@ fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {
 /// The sheet and its pending request belong to the window that asked; a second window is not
 /// covered by the first one's sheet.
 #[gpui::test]
-fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppContext) {
+async fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppContext) {
     let (a, cx) = open_with_note(cx);
     draw(cx, &a, (1360., 900.));
     ready_remote(&a, cx);
     draw(cx, &a, (1360., 900.));
     let mock_a = fake_bridge(&a, cx);
     let note = a.read_with(cx, |w, _| w.current.clone().expect("open"));
-    let b_handle = cx.update(|_window, app| {
-        app.open_window(gpui::WindowOptions::default(), |window, app| {
-            gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+    let b_handle = cx
+        .update(|_window, app| {
+            app.open_window(gpui::WindowOptions::default(), |window, app| {
+                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+            })
         })
-        .expect("a second window")
-    });
+        .await
+        .expect("a second window");
     b_handle
         .update(cx, |w, window, cx| w.open(&note, window, cx))
         .expect("opened");
