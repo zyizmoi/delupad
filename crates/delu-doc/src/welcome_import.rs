@@ -1,6 +1,6 @@
 //! The welcome notes built into this binary (`crate::welcome`), written into a
-//! library: as a folder of their own at its top, beside what is there (nothing in
-//! the library is overwritten or merged into), or, for a new library, at its root.
+//! library as a folder of their own at its top, beside what is there (nothing in
+//! the library is overwritten or merged into).
 //!
 //! The notes are plain Markdown files: links between them are wikilinks by title,
 //! so they meet wherever the folder goes. Only the files come from the bundle:
@@ -14,8 +14,7 @@ impl Store {
     /// them back). The folder's id.
     pub fn import_welcome(&mut self, files: &[(&str, &[u8])], title: &str) -> Result<String> {
         anyhow::ensure!(!self.flat, "旧格式的文档库没有真实文件夹");
-        let (folder, _) = self.put_welcome_batch(files, Some(title))?;
-        let folder = folder.unwrap_or_default();
+        let (folder, _) = self.put_welcome_batch(files, title)?;
         // First at the top, where a new folder shows; placed by hand there (the others numbered
         // with it, as a drag does) so a folder page's first opening has no order of its own to
         // write: 撤销 then takes back the import, not that.
@@ -32,19 +31,12 @@ impl Store {
         Ok(folder)
     }
 
-    /// `files` into an empty library's root, in order: how a first launch seeds one.
-    pub fn seed_welcome(&mut self, files: &[(&str, &[u8])]) -> Result<()> {
-        anyhow::ensure!(!self.flat, "旧格式的文档库没有真实文件夹");
-        self.put_welcome_batch(files, None)?;
-        Ok(())
-    }
-
-    /// `put_welcome` inside its batch, undone when it fails: (the folder if any, every entry made).
+    /// `put_welcome` inside its batch, undone when it fails: (the folder, every entry made).
     fn put_welcome_batch(
         &mut self,
         files: &[(&str, &[u8])],
-        title: Option<&str>,
-    ) -> Result<(Option<String>, Vec<String>)> {
+        title: &str,
+    ) -> Result<(String, Vec<String>)> {
         self.begin_batch()?;
         let mut made = vec![];
         let r = self.put_welcome(files, title, &mut made);
@@ -71,25 +63,18 @@ impl Store {
         Ok((folder, ids))
     }
 
-    /// Write the files under a new folder `title`, or at the root when `None`, and
-    /// index them: `made` is every file and folder written.
+    /// Write the files under a new folder `title` and index them: `made` is every file and
+    /// folder written.
     fn put_welcome(
         &mut self,
         files: &[(&str, &[u8])],
-        title: Option<&str>,
+        title: &str,
         made: &mut Vec<PathBuf>,
-    ) -> Result<(Option<String>, Vec<String>)> {
-        let dir = title.map_or_else(String::new, |t| {
-            self.free_name("", &file_name_for(t), None, None)
-        });
-        let top = if dir.is_empty() {
-            self.top_dir.clone()
-        } else {
-            let top = self.abs(&dir);
-            crate::vfs::create_dir(&top)?;
-            made.push(top.clone());
-            top
-        };
+    ) -> Result<(String, Vec<String>)> {
+        let dir = self.free_name("", &file_name_for(title), None, None);
+        let top = self.abs(&dir);
+        crate::vfs::create_dir(&top)?;
+        made.push(top.clone());
         let pages: Vec<&(&str, &[u8])> = files
             .iter()
             .filter(|(n, _)| !n.starts_with('.') && n.ends_with(".md"))
@@ -117,20 +102,18 @@ impl Store {
         }
         let t = now();
         let mut ids = vec![];
-        let folder = title.map(|_| uuid::Uuid::new_v4().to_string());
-        if let Some(id) = &folder {
-            self.index.insert(
-                id.clone(),
-                Meta {
-                    folder: Some(String::new()),
-                    rel: dir.clone(),
-                    created: t,
-                    modified: t,
-                    ..Default::default()
-                },
-            );
-            ids.push(id.clone());
-        }
+        let folder = uuid::Uuid::new_v4().to_string();
+        self.index.insert(
+            folder.clone(),
+            Meta {
+                folder: Some(String::new()),
+                rel: dir.clone(),
+                created: t,
+                modified: t,
+                ..Default::default()
+            },
+        );
+        ids.push(folder.clone());
         let mut groups: HashMap<&str, Vec<&str>> = HashMap::new();
         let mut by_rel: HashMap<&str, String> = HashMap::new();
         for r in &rels {
@@ -151,18 +134,12 @@ impl Store {
             ids.push(id);
         }
         derive_tree(&mut self.index);
-        for (parent, list) in &mut groups {
+        for list in groups.values_mut() {
             // Pages first, then folders, each by name.
             list.sort_by_key(|r| (r.ends_with('/'), r.to_lowercase()));
             for (i, r) in list.iter().enumerate() {
-                let Some(m) = by_rel.get(r).and_then(|id| self.index.get_mut(id)) else {
-                    continue;
-                };
-                let n = i as u64 + 1;
-                if dir.is_empty() && parent.is_empty() {
-                    m.top_order = Some(n);
-                } else {
-                    m.order = n;
+                if let Some(m) = by_rel.get(r).and_then(|id| self.index.get_mut(id)) {
+                    m.order = i as u64 + 1;
                 }
             }
         }
@@ -183,34 +160,25 @@ mod tests {
         root
     }
 
-    /// What `folder` (or the root when `None`) holds after a fresh opening: every note,
-    /// the first one Welcome, the pages in order.
-    fn check(root: &Path, folder: Option<&str>) {
+    /// What `folder` holds after a fresh opening: every note, the first one Welcome, the
+    /// pages in order.
+    fn check(root: &Path, folder: &str) {
         let mut s = Store::open_at(root.to_path_buf()).unwrap();
         let list = s.list();
         assert!(s.warnings.is_empty(), "{:?}", s.warnings);
-        let inside = |e: &&Entry| match folder {
-            Some(f) => e.meta.rel.starts_with(&format!("{}/", rel_of(&list, f))),
-            None => true,
-        };
+        let prefix = format!("{}/", rel_of(&list, folder));
         let docs: Vec<&Entry> = list
             .iter()
-            .filter(inside)
+            .filter(|e| e.meta.rel.starts_with(&prefix))
             .filter(|e| e.meta.folder.is_none())
             .collect();
         assert_eq!(docs.len(), FILES.len());
         // The level's own order: Welcome first, then the folder.
         let mut level: Vec<&Entry> = list
             .iter()
-            .filter(|e| e.meta.parent.as_deref() == folder)
+            .filter(|e| e.meta.parent.as_deref() == Some(folder))
             .collect();
-        level.sort_by_key(|e| {
-            if folder.is_some() {
-                e.meta.order
-            } else {
-                e.meta.top_order.unwrap_or(0)
-            }
-        });
+        level.sort_by_key(|e| e.meta.order);
         assert_eq!(level[0].title, "Welcome to Delu Pad");
         assert!(level[1..].iter().all(|e| e.meta.folder.is_some()));
         let learn = list
@@ -267,18 +235,8 @@ mod tests {
         let mut tops: Vec<&Entry> = list.iter().filter(|e| e.meta.parent.is_none()).collect();
         tops.sort_by_key(|e| e.meta.top_order);
         assert!(tops.iter().all(|e| e.meta.top_order.is_some()) && tops[0].id == b);
-        check(&root, Some(&a));
-        check(&root, Some(&b));
-        crate::vfs::remove_dir_all(&root).unwrap();
-    }
-
-    /// Seeded at the root of an empty library: every note there, in order, nothing lost on reopening.
-    #[test]
-    fn seeded_notes_open_at_the_root() {
-        let root = library();
-        let mut s = Store::open_at(root.clone()).unwrap();
-        s.seed_welcome(FILES).unwrap();
-        check(&root, None);
+        check(&root, &a);
+        check(&root, &b);
         crate::vfs::remove_dir_all(&root).unwrap();
     }
 
@@ -304,7 +262,7 @@ mod tests {
         assert!(!root.join(FOLDER).fs_exists());
         s.apply_file_history(&changes, true).unwrap();
         assert!(s.list().iter().any(|e| e.id == a));
-        check(&root, Some(&a));
+        check(&root, &a);
         crate::vfs::remove_dir_all(&root).unwrap();
     }
 

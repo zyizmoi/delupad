@@ -49,6 +49,11 @@ debug-api = []
 # Scripted UI driver and perf harness probes (src/devtools.rs). `gpui/render-counts` adds the per-view
 # render and cache-reuse counters that `bench` and `idle` report (vendor patch 0099).
 devtools = ["gpui/render-counts"]
+# The Perf HUD (src/perf_hud.rs): a translucent overlay of frame times, input latency, CPU, memory,
+# wake-ups and cache hit rates, with a Developer section in Settings. On in the personal dev builds
+# (scripts/mac-dev.sh: just dev, just dev-release), off in every release and CI graph. The same
+# `render-counts` counters, plus a fixed ring of per-frame costs (patch 0099).
+perf-hud = ["gpui/render-counts"]
 # `hotpatch`: Rust hot-patching with Dioxus's subsecond, driven by `dx serve --hotpatch`
 # (just hot, scripts/mac-hot.sh, docs/research/research-hot-reload.md). GPUI's own
 # `hot-reload` feature wraps every view render in subsecond and joins the dx dev server.
@@ -126,6 +131,10 @@ tokio = { version = "1", default-features = false, features = ["rt"] }
 # No Android backend in starship-battery: the "not on battery" gate reads unknown there.
 [target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
 starship-battery = { version = "0.12", default-features = false }
+
+# The Perf HUD's process sampler (feature `perf-hud`): mach rusage on macOS, /proc on Linux and Android.
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))'.dependencies]
+libc = { workspace = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gpui_platform = { path = "../../vendor/zed/crates/gpui_platform", default-features = false }

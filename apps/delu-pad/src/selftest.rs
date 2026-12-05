@@ -26,7 +26,7 @@ const DIR_ENV: &str = "DELU_SELF_TEST_DIR";
 /// Seconds one launch may take before it counts as hung (default 180).
 const TIMEOUT_ENV: &str = "DELU_SELF_TEST_TIMEOUT";
 
-/// Words the scenarios look for; unique enough not to occur in the welcome notes.
+/// Words the scenarios look for; unique enough not to occur in the demo library.
 const TITLE: &str = "Self-test 自检";
 const BODY: &str = "Quick brown fox 敏捷的狐狸 selftestneedle";
 /// What 复制为 Markdown makes of that document.
@@ -288,7 +288,7 @@ macro_rules! scenario {
 
 impl Run {
     async fn phase1(&mut self) {
-        scenario!(self, "first-launch-guides", self.first_launch());
+        scenario!(self, "first-launch-demo", self.first_launch());
         scenario!(self, "new-document-save", self.new_document());
         scenario!(self, "copy-as-markdown", self.copy_markdown());
         scenario!(self, "search", self.search());
@@ -444,12 +444,11 @@ impl Run {
 
     // ---- the scenarios
 
-    /// An empty library is seeded with the welcome notes, and the window draws.
+    /// An empty library is seeded with the Demo library (152 notes), the window draws, and it
+    /// opens on its first note.
     async fn first_launch(&mut self) -> Step {
-        self.until("the guides in the list", 30, |w, _, _| {
-            !w.entries.is_empty()
-        })
-        .await?;
+        self.until("the notes in the list", 30, |w, _, _| !w.entries.is_empty())
+            .await?;
         let root = crate::store::Store::active_dir();
         if !crate::welcome::seeded(&root).map_err(|e| e.to_string())? {
             return Err("library not marked as seeded".into());
@@ -457,18 +456,25 @@ impl Run {
         let ids: Vec<String> = self.ws(|w, _, _| {
             w.entries
                 .iter()
-                .filter(|e| e.meta.folder.is_none())
+                .filter(|e| e.meta.rel.ends_with(".md"))
                 .map(|e| e.id.clone())
                 .collect()
         })?;
-        if ids.len() < 3 {
-            return Err(format!("only {} welcome notes", ids.len()));
+        if ids.len() != 152 {
+            return Err(format!("{} notes in the demo library, not 152", ids.len()));
         }
         for id in &ids {
             let f = self.file_of(id)?;
             if !f.is_file() {
                 return Err(format!("{} is missing", f.display()));
             }
+        }
+        let open = self
+            .ws(|w, _, _| w.current.clone())?
+            .ok_or("the first launch opened no note")?;
+        let f = self.file_of(&open)?;
+        if f.file_name().and_then(|n| n.to_str()) != Some("Start here.md") {
+            return Err(format!("the first launch opened {}", f.display()));
         }
         self.render()?;
         Ok(())
