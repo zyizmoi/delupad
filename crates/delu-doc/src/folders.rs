@@ -97,7 +97,10 @@ impl Store {
             gates: self.gates.clone(),
             save_job: None,
             ledger: self.ledger.clone(),
-            relinked: Default::default(),
+            relinked: self.relinked.clone(),
+            rewrites: vec![],
+            relink_turn: self.relink_turn.clone(),
+            deferring: false,
             slim: only.is_some(),
         }
     }
@@ -142,10 +145,7 @@ impl Store {
         let written = writer.written.get_mut().remove(id);
         let copied = writer.copied.get_mut().remove(id);
         let titled = writer.titled.get_mut().remove(id);
-        // Links the writer's save followed for an editor that has yet to (`save_editor`).
-        if let Some(r) = writer.relinked.get_mut().remove(id) {
-            self.keep_relinks(id, r);
-        }
+        self.prune_relinks();
         let meta = writer.index.get(id).cloned();
         let seen = writer.inodes.get(id).cloned();
         self.warnings.append(&mut writer.warnings);
@@ -515,7 +515,7 @@ impl Store {
         parent: Option<&str>,
         before: Option<&str>,
     ) -> Result<()> {
-        self.move_in_tree_with(id, parent, before, true)
+        self.deferred(|s| s.move_in_tree_with(id, parent, before, true))
     }
 
     /// `hand_order`: also rewrite the siblings' order numbers, which a drop or

@@ -383,3 +383,111 @@ fn a_save_that_wrote_the_new_links_still_tells_the_editor() {
     );
     assert!(lib.s.follow_relinks(&today).is_none());
 }
+
+/// A background save took its text after the rename's rewrite has been made but before the editor
+/// followed it: the file now holds more than the links apart from the editor's baseline, so the next
+/// save cannot tell a rewrite from an edit by comparing them. It must still write the new link.
+#[test]
+fn a_late_background_save_does_not_make_the_next_save_write_the_old_link_back() {
+    let mut lib = Lib::new(
+        "late-job",
+        &[
+            ("Essays/Note.md", NOTE),
+            ("Journal/Today.md", "# Today\n\nsee [[Note]]\n"),
+        ],
+    );
+    let (today, doc) = open_in_a_window(&mut lib, "Journal/Today.md");
+    let n = lib.s.writes();
+    let mut job = lib.s.save_writer(&today);
+    job.save_editor_naming_later(&today, &typed(&doc, " one"))
+        .expect("the job's save");
+    assert_eq!(
+        lib.text("Journal/Today.md"),
+        "# Today\n\nsee [[Note]] one\n"
+    );
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    assert_eq!(
+        lib.text("Journal/Today.md"),
+        "# Today\n\nsee [[Renamed]] one\n"
+    );
+    lib.s.adopt_saved(n, &today, job);
+    lib.s
+        .save_editor(&today, &typed(&doc, " one two"))
+        .expect("the editor's save");
+    assert_eq!(
+        lib.text("Journal/Today.md"),
+        "# Today\n\nsee [[Renamed]] one two\n"
+    );
+}
+
+/// A file of every kind of Markdown a link can be near: only the targets of the links that are links
+/// are rewritten. Code (indented, fenced, tilde, inline), math and HTML comments are not links, and the
+/// lists, blank lines and spacing around them are the user's.
+const MIXED: &str = "---\ntitle: Mixed\nrelated: \"[[Note]]\"\n---\n# Mixed\n\n- plain [[Note]]\n- spaced [[ Note ]]\n- lower [[note]]\n- extension [[Note.MD]]\n- alias [[Note|the note]] and ![[Note#Goals]]\n\nA paragraph.\n\n    code [[Note]]\n\n<!-- [[Note]] -->\n\n+ plus bullet [[Note]]\n1) paren list [[Note]]\n\n```\n[[Note]]\n```\n\n~~~\n[[Note]]\n~~~\n\nInline `[[Note]]` and math $[[Note]]$ here\n\n$$\n[[Note]]\n$$\n\n| a | b |\n| - | - |\n| [[Note\\|alias]] | [[Note]] |\n\n> quote [[Note]]\n";
+
+const MIXED_RENAMED: &str = "---\ntitle: Mixed\nrelated: \"[[Note]]\"\n---\n# Mixed\n\n- plain [[Renamed]]\n- spaced [[ Renamed ]]\n- lower [[Renamed]]\n- extension [[Renamed.MD]]\n- alias [[Renamed|the note]] and ![[Renamed#Goals]]\n\nA paragraph.\n\n    code [[Note]]\n\n<!-- [[Note]] -->\n\n+ plus bullet [[Renamed]]\n1) paren list [[Renamed]]\n\n```\n[[Note]]\n```\n\n~~~\n[[Note]]\n~~~\n\nInline `[[Note]]` and math $[[Note]]$ here\n\n$$\n[[Note]]\n$$\n\n| a | b |\n| - | - |\n| [[Renamed\\|alias]] | [[Renamed]] |\n\n> quote [[Renamed]]\n";
+
+#[test]
+fn a_rename_edits_only_the_targets_of_real_links_in_mixed_markdown() {
+    let mut lib = Lib::new(
+        "mixed",
+        &[("Essays/Note.md", NOTE), ("Journal/Mixed.md", MIXED)],
+    );
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    let got = lib.bytes("Journal/Mixed.md");
+    assert_eq!(got, MIXED_RENAMED);
+    assert_eq!(got.lines().count(), MIXED.lines().count());
+}
+
+#[test]
+fn undoing_a_rename_in_mixed_markdown_gives_back_every_byte() {
+    let mut lib = Lib::new(
+        "mixed-undo",
+        &[("Essays/Note.md", NOTE), ("Journal/Mixed.md", MIXED)],
+    );
+    let journal = lib.s.track_file_changes();
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    let changes = journal.take();
+    assert_eq!(lib.bytes("Journal/Mixed.md"), MIXED_RENAMED);
+    lib.s.apply_file_history(&changes, false).expect("undo");
+    assert_eq!(lib.bytes("Journal/Mixed.md"), MIXED);
+    lib.s.apply_file_history(&changes, true).expect("redo");
+    assert_eq!(lib.bytes("Journal/Mixed.md"), MIXED_RENAMED);
+}
+
+/// A rename made by a copy of the library off the window's thread (`tree_writer`) that the window never
+/// takes over (it wrote something meanwhile) is still followed by the editor of a linking note.
+#[test]
+fn a_rename_by_a_copy_that_was_never_adopted_is_still_followed_by_the_editor() {
+    let mut lib = Lib::new(
+        "tree-writer",
+        &[
+            ("Essays/Note.md", NOTE),
+            ("Journal/Today.md", "# Today\n\nsee [[Note]]\n"),
+        ],
+    );
+    let (today, doc) = open_in_a_window(&mut lib, "Journal/Today.md");
+    let note = lib.id("Essays/Note.md");
+    let mut writer = lib.s.tree_writer();
+    writer.rename(&note, "Renamed").expect("rename by the copy");
+    drop(writer);
+    assert_eq!(lib.text("Journal/Today.md"), "# Today\n\nsee [[Renamed]]\n");
+    lib.s
+        .save_editor(&today, &typed(&doc, " more"))
+        .expect("save");
+    assert_eq!(
+        lib.text("Journal/Today.md"),
+        "# Today\n\nsee [[Renamed]] more\n"
+    );
+    let relinks = lib
+        .s
+        .follow_relinks(&today)
+        .expect("the editor follows too");
+    assert_eq!(
+        relinks.wikis.get("Note").map(String::as_str),
+        Some("Renamed")
+    );
+}
