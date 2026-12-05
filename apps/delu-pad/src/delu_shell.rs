@@ -2073,13 +2073,15 @@ impl Workspace {
                 0.
             } + if arrows_on { pair_w } else { 0. }
                 + if touch { 6. } else { 12. };
-        let gx_chip = self.gx_chip(cx).filter(|_| !touch);
-        let chip_text =
-            gx_chip.map(|(n, t, p)| crate::plural::chip_parts(n, t, p).join(" \u{b7} "));
         // What the right side keeps in any case, and what goes as the room shortens, in the
         // design's order (design/navigation/desktop-medium.png): the mic's word, then the cadence
         // list, then the folder and the status words; the title keeps its minimum. Phones keep all.
         let compact = env.layout == crate::delu_mobile::Layout::Compact;
+        // The pill shows on every bar but the phone's (its own dock carries it, B7); a narrow bar
+        // keeps its glyph alone before it goes (B2-42, QA 49 A8: it was gone at 1000).
+        let gx_chip = self.gx_chip(cx).filter(|_| !compact);
+        let chip_text =
+            gx_chip.map(|(n, t, p)| crate::plural::chip_parts(n, t, p).join(" \u{b7} "));
         let gap = if touch { 6. } else { 10. };
         // Measured in the render tests: 100 px at the tablet size, 131 with the key cap the
         // two-pane touch bar shows, 113 on the desktop (the frames' 112).

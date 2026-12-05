@@ -305,11 +305,34 @@ async fn restore_inner(lib: &str, root: &Path) -> Result<Restored, StorageError>
         log::info!("{n} files from the opened folder");
         loaded = true;
     }
+    if loaded {
+        apply_times(root);
+    }
     Ok(if loaded {
         Restored::Loaded
     } else {
         Restored::Fresh
     })
+}
+
+/// `.web/times` (a parity library): "<path>\t<ms ago>" gives files a last-changed time that long
+/// before now. The storage keeps bytes, not virtual times, so a restored library takes them again
+/// on every visit: the demo's "2 min ago" reads the same each time, and a pin's date is not the
+/// moment the tab opened.
+fn apply_times(root: &Path) {
+    let Ok(text) = delu_doc::vfs::read_to_string(root.join(".web/times")) else {
+        return;
+    };
+    let now = delu_doc::time::now_ms() as f64;
+    for line in text.lines() {
+        let Some((p, ms)) = line.split_once('\t') else {
+            continue;
+        };
+        let Ok(ago) = ms.trim().parse::<f64>() else {
+            continue;
+        };
+        delu_doc::vfs::set_modified_ms(&root.join(p), now - ago);
+    }
 }
 
 /// Write the whole library out and mark the copy complete: the first run's seed, a reload under a

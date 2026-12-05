@@ -1426,6 +1426,14 @@ impl Workspace {
     pub(crate) fn settings_esc_layer(&mut self, cx: &mut Context<Self>) -> bool {
         let layout = delu_mobile::metrics::current();
         if layout == Layout::Compact && !phone_list_open(cx) {
+            // the page's entry in the browser's history goes back too, so Back and Esc agree
+            #[cfg(target_family = "wasm")]
+            {
+                if self.web_settings_list(cx) {
+                    return true;
+                }
+                self.web_apply_settings_hash("#/settings", cx);
+            }
             set_phone_list(true, cx);
             cx.notify();
             return true;
@@ -1666,6 +1674,16 @@ impl Workspace {
                                             if list {
                                                 w.toggle_drawer(cx)
                                             } else {
+                                                // a page pushed from the list goes back to it in
+                                                // the browser's history too (QA 49 D1); a deep
+                                                // link's page only moves the address to the list
+                                                #[cfg(target_family = "wasm")]
+                                                {
+                                                    if w.web_settings_list(cx) {
+                                                        return;
+                                                    }
+                                                    w.web_apply_settings_hash("#/settings", cx);
+                                                }
                                                 set_phone_list(true, cx);
                                                 cx.notify();
                                             }

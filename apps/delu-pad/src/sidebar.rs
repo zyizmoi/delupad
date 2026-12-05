@@ -410,24 +410,27 @@ impl Workspace {
                         w.open_move(vec![mv.clone()], window, cx)
                     })),
             )
-            .child(
-                // the file (or folder) picked out in Finder, as a 本机文件夹's row offers
-                item("rm-reveal", "folder", crate::local_folders::show_in_files())
-                    .on_hover(set_sub(false))
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        w.row_menu = None;
-                        if let Some(path) = w.store.file_path(&path) {
-                            cx.reveal_path(&path);
-                        }
-                        cx.notify();
-                    })),
-            )
-            // 复制路径, 复制相对路径 (#549): the file an AI tool opens
-            .children(
-                crate::copy_path::items(&m.id, true, cx)
-                    .into_iter()
-                    .map(|i| i.on_hover(set_sub(false))),
-            )
+            // the file (or folder) picked out in Finder, and its path: the system's files, so
+            // not on the web (QA 48 D1)
+            .when(crate::local_folders::PATHS_ON_DISK, |d| {
+                d.child(
+                    item("rm-reveal", "folder", crate::local_folders::show_in_files())
+                        .on_hover(set_sub(false))
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.row_menu = None;
+                            if let Some(path) = w.store.file_path(&path) {
+                                cx.reveal_path(&path);
+                            }
+                            cx.notify();
+                        })),
+                )
+                // 复制路径, 复制相对路径 (#549): the file an AI tool opens
+                .children(
+                    crate::copy_path::items(&m.id, true, cx)
+                        .into_iter()
+                        .map(|i| i.on_hover(set_sub(false))),
+                )
+            })
             .child(
                 item(
                     "rm-pin",
