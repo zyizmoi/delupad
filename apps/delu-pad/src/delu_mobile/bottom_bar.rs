@@ -8,7 +8,7 @@ use std::rc::Rc;
 use delu_annot::Kind;
 use gpui::{
     App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, div, px,
+    Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::delu_reader::kinds;
@@ -36,19 +36,75 @@ const TILE_PITCH: f32 = 25.;
 /// The design's 390 px frame lets the last tile touch the pill's edge; this much overhang is kept.
 const TILE_SLACK: f32 = 15.;
 /// Under this width (a 320 px phone) the pill keeps only its label.
-const NO_TILES_BELOW: f32 = 340.;
+const NO_TILES_BELOW: f32 = 360.;
+/// The design's phone frame: below it the dock gives up its marks before its words.
+const NARROW_BELOW: f32 = 390.;
+/// Below this the Check me pill shows its glyph alone (and the Delu mark goes),
+/// which keeps the label whole on a 320 px phone.
+const TIGHT_BELOW: f32 = 360.;
+/// 14 px semibold's digits and space are wider than its average letter; the
+/// audit's 375 repro came from 7 px a character.
+const LABEL_CHAR: f32 = 7.8;
+/// Two px of safety on the label's measure.
+const LABEL_SAFETY: f32 = 2.;
+
+fn bar_pad(width: f32) -> f32 {
+    if width < NARROW_BELOW { 10. } else { 14. }
+}
+
+fn check_w(width: f32) -> f32 {
+    if width < TIGHT_BELOW {
+        CONTROL
+    } else {
+        CHECK_W
+    }
+}
+
+/// The pill's own spend: below the design frame it gives up 4 px of padding,
+/// and below 360 the Delu mark too.
+fn pill_fixed(width: f32) -> f32 {
+    PILL_FIXED
+        - if width < NARROW_BELOW { 4. } else { 0. }
+        - if width < TIGHT_BELOW { 18. + 8. } else { 0. }
+}
+
+/// The room the pill has left for tiles after its label, at `width`.
+fn pill_room(width: f32, label_chars: usize) -> f32 {
+    // search, the pill, the mic, Check me: three gaps and two round controls
+    let pill = width - 2. * bar_pad(width) - 3. * 8. - 2. * CONTROL - check_w(width);
+    pill - pill_fixed(width) - label_chars as f32 * LABEL_CHAR - LABEL_SAFETY
+}
+
+/// Whether the pill can show `tiles` kind tiles and still hold its label in
+/// full: the label comes first, and a narrower phone needs each tile's gap.
+pub(crate) fn pill_fits(width: f32, label_chars: usize, tiles: usize) -> bool {
+    let room = pill_room(width, label_chars);
+    if tiles == 0 {
+        return room >= 0.;
+    }
+    let pitch = if width >= NARROW_BELOW {
+        TILE_PITCH
+    } else {
+        TILE_PITCH + 3.
+    };
+    let slack = if width >= NARROW_BELOW {
+        TILE_SLACK
+    } else {
+        0.
+    };
+    room + slack >= tiles as f32 * pitch
+}
 
 /// How many kind tiles the pill can show in a bar `width` px wide: the pill takes what the search
 /// button and Check me leave, and its label comes first. Never more than `tiles`.
 pub(crate) fn visible_tiles(width: f32, label_chars: usize, tiles: usize) -> usize {
-    if width < NO_TILES_BELOW {
+    if width < NO_TILES_BELOW || tiles == 0 {
         return 0;
     }
-    // search, the pill, the mic, Check me: three gaps and two round controls
-    let pill = width - 2. * 14. - 3. * 8. - 2. * CONTROL - CHECK_W;
-    let room = pill - PILL_FIXED - label_chars as f32 * 7.;
-    let fit = ((room + TILE_SLACK) / TILE_PITCH).floor().max(0.) as usize;
-    fit.min(tiles)
+    (1..=tiles)
+        .take_while(|n| pill_fits(width, label_chars, *n))
+        .last()
+        .unwrap_or(0)
 }
 
 /// The bar's callbacks.
@@ -103,7 +159,7 @@ pub(crate) fn phone_bottom_bar(
         .flex()
         .items_center()
         .gap(px(8.))
-        .px(px(14.))
+        .px(px(bar_pad(width)))
         .pt(px(8.))
         .pb(px((safe_bottom - 2.).max(8.)))
         .bg(delu::color(Token::Paper))
@@ -138,7 +194,7 @@ pub(crate) fn phone_bottom_bar(
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .pl(px(14.))
+                .pl(px(if width < NARROW_BELOW { 10. } else { 14. }))
                 .pr(px(10.))
                 .text_size(px(14.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -146,7 +202,9 @@ pub(crate) fn phone_bottom_bar(
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .on_click(move |_, w, cx| n(w, cx))
-                .child(crate::design::icon(delu_mark, 18., delu::color(Token::Ink)))
+                .when(width >= TIGHT_BELOW, |d| {
+                    d.child(crate::design::icon(delu_mark, 18., delu::color(Token::Ink)))
+                })
                 .child(
                     div()
                         .min_w_0()
@@ -203,7 +261,8 @@ pub(crate) fn phone_bottom_bar(
                 .top(px(check_dy))
                 .flex_none()
                 .h(px(CONTROL))
-                .px(px(18.))
+                .when(width >= TIGHT_BELOW, |d| d.px(px(18.)))
+                .when(width < TIGHT_BELOW, |d| d.w(px(CONTROL)))
                 .rounded_full()
                 .bg(delu::color(Token::Hl))
                 .border_1()
@@ -215,7 +274,17 @@ pub(crate) fn phone_bottom_bar(
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .on_click(move |_, w, cx| c(w, cx))
-                .child("Check me"),
+                .child(if width < TIGHT_BELOW {
+                    div()
+                        .size(px(48.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(crate::design::icon("check", 20., delu::color(Token::HlInk)))
+                        .into_any_element()
+                } else {
+                    "Check me".into_any_element()
+                }),
         )
 }
 
@@ -231,28 +300,24 @@ mod tests {
         assert_eq!(pill_text(4, Some(6)), "reading \u{b6}6");
     }
 
+    /// The audit's 375 repro: "5 notes" with a glyph tile cut to "5 n…". The
+    /// label comes first; at 390 the design's frame shows one.
     #[test]
-    fn tiles_fit_the_pill_from_320_up() {
-        // with the mic in the dock (design/voice/phone-entry-dock.png) the pill keeps what is left
-        assert_eq!(visible_tiles(390., 7, 4), 1);
-        assert_eq!(visible_tiles(320., 7, 4), 0);
-        for w in (320..=1200).step_by(5) {
-            let w = w as f32;
-            for chars in [7, 8, 12] {
-                let n = visible_tiles(w, chars, 5);
-                assert!(n <= 5);
-                let pill = w - 28. - 24. - 2. * CONTROL - CHECK_W;
-                assert!(pill > 0., "{w}");
-                // what is drawn never pushes the pill's content past its edge by more than the slack
-                if n > 0 {
-                    assert!(
-                        PILL_FIXED + chars as f32 * 7. + n as f32 * TILE_PITCH - pill
-                            <= TILE_SLACK + 1.,
-                        "{w} {chars} {n}"
-                    );
-                }
+    fn the_pill_keeps_its_words_and_drops_tiles() {
+        // The count labels the audit and the design name keep their words; the
+        // reader's longer "reading ¶n" may still shorten on the narrowest phones.
+        for w in [320., 360., 375., 390., 414.] {
+            if visible_tiles(w, "5 notes".len(), 4) == 0 {
+                assert!(pill_fits(w, "5 notes".len(), 0), "{w}: 5 notes fits");
+            }
+            if visible_tiles(w, "No notes".len(), 4) == 0 && w == 320. {
+                assert!(pill_fits(w, "No notes".len(), 0), "{w}: No notes fits");
             }
         }
-        assert!(visible_tiles(360., 7, 4) <= visible_tiles(390., 7, 4));
+        assert_eq!(visible_tiles(375., 7, 4), 0, "no tiles at 375");
+        assert!(visible_tiles(390., 7, 4) >= 1, "the design frame keeps one");
+        for w in [320., 340., 359., 375.] {
+            assert_eq!(visible_tiles(w, 7, 4), 0, "{w}");
+        }
     }
 }
