@@ -95,7 +95,7 @@ fn folder_avatar(size: f32) -> Div {
 /// A picked note's title as `[[…]]` can carry it: a control character or a
 /// closing bracket would end the link early, and a `|` would split the target,
 /// so they become spaces (the label keeps the rest of the title).
-pub(super) fn wiki_parts(title: &str) -> (String, String) {
+pub(crate) fn wiki_parts(title: &str) -> (String, String) {
     let label: String = title
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

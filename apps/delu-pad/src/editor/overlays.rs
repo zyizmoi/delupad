@@ -1909,6 +1909,7 @@ impl Editor {
             };
             div()
                 .id(id)
+                .when(cfg!(test), |d| d.debug_selector(move || id.into()))
                 .flex_none()
                 .h(px(32.))
                 .w(px(w))
@@ -2865,7 +2866,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{COLOR_AT, color_x, toolbar_widths};
 
     /// The bar's slots: Highlight and Note sit right after turn-into, and the
     /// colour split still starts at `COLOR_AT` (Markdown draws no colour split).

@@ -103,6 +103,14 @@ impl Workspace {
                         let f = ed.read(cx).focus.clone();
                         window.focus(&f, cx);
                     }
+                    // A new note starts in its empty title (audit #53): the name
+                    // is what the writer types first, and the title is not a block.
+                    ed.update(cx, |e, cx| {
+                        e.core.sel = delu_doc::editor::core::Selection::caret(
+                            delu_doc::editor::core::Pos::new(delu_doc::editor::core::TITLE, 0),
+                        );
+                        cx.notify();
+                    });
                 }
             }
             Err(e) => {

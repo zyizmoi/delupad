@@ -391,9 +391,9 @@ mod tests {
         assert_eq!(
             super::keys("⌘ + Shift + J"),
             if cfg!(target_os = "macos") {
-                "⌘ + Shift + J"
+                "⌘⇧J"
             } else {
-                "Ctrl + Shift + J"
+                "Ctrl+Shift+J"
             }
         );
         assert_eq!(super::info("workspace::ToggleVim").map(|i| i.0), Some(2));
