@@ -7,6 +7,11 @@
 # Cargo.lock's wasm-bindgen (WASM_BINDGEN=<path> to override), wasm-opt (binaryen).
 set -e
 here=${0:A:h}; repo=${here:h:h}
+# The whole web build (cargo, wasm-bindgen, wasm-opt) is one queued task (docs/development/build-queue.md).
+# A watcher (just web WATCH=1) stays a plain process; each rebuild it starts queues here.
+if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
+  exec "$repo/scripts/queue.sh" zsh "$here/build.sh" "$@"
+fi
 out=${1:?usage: platforms/web/build.sh <out dir>}
 mkdir -p "$out"; out=${out:A}
 # Drop generated output from earlier builds (renamed bundles would otherwise pile up and inflate the folder).
