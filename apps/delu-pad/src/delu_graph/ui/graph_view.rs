@@ -1045,7 +1045,7 @@ impl Workspace {
         let draw = self.gx.drawn.as_ref().and_then(|(id, at)| {
             let t = crate::design::motion::since(*at).as_secs_f32()
                 / crate::design::motion::MEDIUM.as_secs_f32();
-            (t < 1. && crate::design::motion::full())
+            (t < 1. && crate::design::motion::playful())
                 .then(|| (id.clone(), crate::design::motion::ease_out(t)))
         });
         if draw.is_none() && self.gx.drawn.is_some() {

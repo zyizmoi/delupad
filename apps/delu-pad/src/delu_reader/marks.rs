@@ -41,21 +41,24 @@ pub(crate) fn fade(now: i64, at: i64) -> f32 {
 pub(crate) const DRAW_MS: i64 = crate::design::motion::MEDIUM_MS;
 
 /// How an underline made at `at` shows when it is `now`: (opacity, the share of its length drawn).
-/// With full motion it is drawn from its first word to its last at full colour over [`DRAW_MS`];
-/// with reduced motion it fades in whole over [`FADE_MS`]. Either way it is (1, 1) once that time
-/// has passed, and an `at` in the future counts as old.
-pub(crate) fn arrival(now: i64, at: i64, full: bool) -> (f32, f32) {
-    if !full {
-        return (fade(now, at), 1.);
+/// Playful draws it from its first word to its last at full colour over [`DRAW_MS`]; Gentle fades it
+/// in whole over [`FADE_MS`] (a short ease, no draw); Off has it there already. Either way it is
+/// (1, 1) once that time has passed, and an `at` in the future counts as old.
+pub(crate) fn arrival(now: i64, at: i64, level: crate::design::motion::Level) -> (f32, f32) {
+    match level {
+        crate::design::motion::Level::Off => (1., 1.),
+        crate::design::motion::Level::Gentle => (fade(now, at), 1.),
+        crate::design::motion::Level::Playful => {
+            let age = now - at;
+            if !(0..DRAW_MS).contains(&age) {
+                return (1., 1.);
+            }
+            (
+                1.,
+                crate::design::motion::ease_out(age as f32 / DRAW_MS as f32),
+            )
+        }
     }
-    let age = now - at;
-    if !(0..DRAW_MS).contains(&age) {
-        return (1., 1.);
-    }
-    (
-        1.,
-        crate::design::motion::ease_out(age as f32 / DRAW_MS as f32),
-    )
 }
 
 /// The first `drawn` share (0 to 1) of `rects`' total width, in reading order: whole lines, then
@@ -161,12 +164,13 @@ pub(crate) fn paint_highlights(
     window: &mut Window,
 ) {
     let base = crate::delu_theme::color(crate::delu_theme::Token::HlMark);
-    let (now, full) = (super::clock::now_ms() as i64, crate::design::motion::full());
+    let now = super::clock::now_ms() as i64;
+    let level = crate::design::motion::level();
     for m in marks.iter().filter(|m| m.kind == Kind::Highlight) {
         if text.get(m.range.clone()) != Some(m.quote.as_str()) {
             continue;
         }
-        let (fade, drawn) = arrival(now, m.at, full);
+        let (fade, drawn) = arrival(now, m.at, level);
         let mut rects = rects_for(m.range.clone());
         let mut fill_color = base;
         if fade < 1. || drawn < 1. {
@@ -275,16 +279,19 @@ mod tests {
 
     #[test]
     fn new_underlines_are_drawn_along_their_words_over_240_ms_once() {
-        assert_eq!(arrival(1_000, 1_000, true), (1., 0.));
-        let (opacity, drawn) = arrival(1_100, 1_000, true);
+        use crate::design::motion::Level;
+        assert_eq!(arrival(1_000, 1_000, Level::Playful), (1., 0.));
+        let (opacity, drawn) = arrival(1_100, 1_000, Level::Playful);
         assert!(opacity == 1. && drawn > 0.5 && drawn < 1.);
-        assert_eq!(arrival(1_240, 1_000, true), (1., 1.));
-        assert_eq!(arrival(9_999, 1_000, true), (1., 1.));
+        assert_eq!(arrival(1_240, 1_000, Level::Playful), (1., 1.));
+        assert_eq!(arrival(9_999, 1_000, Level::Playful), (1., 1.));
         // a clock that moved back: old, nothing starts
-        assert_eq!(arrival(1_000, 5_000, true), (1., 1.));
-        // reduced motion: the whole line fades in instead, over 160 ms
-        assert_eq!(arrival(1_000, 1_000, false), (0., 1.));
-        assert_eq!(arrival(1_160, 1_000, false), (1., 1.));
+        assert_eq!(arrival(1_000, 5_000, Level::Playful), (1., 1.));
+        // Gentle: the whole line fades in instead, over 160 ms, with no draw
+        assert_eq!(arrival(1_000, 1_000, Level::Gentle), (0., 1.));
+        assert_eq!(arrival(1_160, 1_000, Level::Gentle), (1., 1.));
+        // Off: it is simply there
+        assert_eq!(arrival(1_000, 1_000, Level::Off), (1., 1.));
     }
 
     #[test]

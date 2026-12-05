@@ -106,7 +106,7 @@ impl Focus {
         if now < self.since {
             return self.from;
         }
-        if !crate::settings::motion_high() {
+        if !crate::design::motion::animating() {
             return target;
         }
         let t = ((now - self.since).as_secs_f32() / if self.reveal { FADE_IN } else { FADE_OUT })
@@ -115,7 +115,7 @@ impl Focus {
         self.from + (target - self.from) * e
     }
     fn moving(&self) -> bool {
-        let fade = if crate::settings::motion_high() {
+        let fade = if crate::design::motion::animating() {
             if self.reveal { FADE_IN } else { FADE_OUT }
         } else {
             0.
