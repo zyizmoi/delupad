@@ -4381,10 +4381,9 @@ impl Store {
         self.follow_folder_order(&named, &named_dirs);
         self.keep_emptied(left);
         let saved = self.save_index();
-        // The links that follow: a file at a time, each under a lock of its own when the caller has let go
-        // of the library's (`deferring`: a rename, a move, an undo, which take theirs themselves), else
-        // here, under the caller's.
-        self.relink_pre(&mut job);
+        // The links that follow, including those read before the move: a file at a time, each under a
+        // lock of its own when the caller has let go of the library's (`deferring`: a rename, a move,
+        // an undo, which take theirs themselves), else here, under the caller's.
         if self.deferring {
             self.rewrites.push(job);
         } else {

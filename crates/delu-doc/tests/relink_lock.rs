@@ -22,9 +22,8 @@ fn typed(doc: &Document, text: &str) -> Document {
     core.doc.clone()
 }
 
-#[test]
-fn a_save_made_during_a_big_rename_waits_for_a_file_not_for_the_rename() {
-    let dir = std::env::temp_dir().join(format!("delu-relink-lock-{}", std::process::id()));
+fn interleaved(name: &str, link: &str) {
+    let dir = std::env::temp_dir().join(format!("delu-relink-lock-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Journal")).expect("dir");
     std::fs::create_dir_all(dir.join("Essays")).expect("dir");
@@ -34,7 +33,7 @@ fn a_save_made_during_a_big_rename_waits_for_a_file_not_for_the_rename() {
     for i in 0..40 {
         std::fs::write(
             dir.join(format!("Journal/Day {i}.md")),
-            format!("# Day {i}\n\nsee [[Note]] and [[Note|n]]\n"),
+            format!("# Day {i}\n\nsee {link}\n"),
         )
         .expect("linker");
     }
@@ -75,10 +74,24 @@ fn a_save_made_during_a_big_rename_waits_for_a_file_not_for_the_rename() {
     let total = t.elapsed();
     stop.store(true, Ordering::SeqCst);
     let (worst, saves) = worker.join().expect("worker");
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(saves >= 4, "the other window saved {saves} times");
     assert!(
         worst < total / 3,
         "a save waited {worst:?} of a rename that took {total:?}"
+    );
+    assert!(saves >= 4, "the other window saved {saves} times");
+}
+
+#[test]
+fn a_save_made_during_a_big_rename_waits_for_a_file_not_for_the_rename() {
+    interleaved("wiki", "[[Note]] and [[Note|n]]");
+}
+
+/// Standard Markdown links took the document-serialisation path, which wrote under the rename's
+/// whole-library lock; they must take the same per-file ticket and short lock as wikilinks.
+#[test]
+fn a_save_made_during_a_big_rename_with_markdown_links_waits_for_a_file_not_for_the_rename() {
+    interleaved(
+        "markdown",
+        "[Note](../Essays/Note.md) and [n](../Essays/Note.md#Goals)",
     );
 }

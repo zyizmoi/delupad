@@ -305,18 +305,25 @@ impl Relinks {
         changed
     }
 
-    /// What two rewrites in a row come to: `later` follows this.
+    /// What two rewrites in a row come to: `later` follows this. A pair that composes back to the
+    /// same target (case aside) is dropped: an undo restores the bytes, so there is nothing for an
+    /// editor to follow, and no link the author wrote is re-cased.
     pub fn then(&mut self, later: Relinks) {
         fn chain(into: &mut HashMap<String, String>, later: HashMap<String, String>) {
             for new in into.values_mut() {
-                if let Some(n) = later.get(new.as_str()) {
+                if let Some((_, n)) = later
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(new.as_str()))
+                {
                     new.clone_from(n);
                 }
             }
             for (old, new) in later {
                 into.entry(old).or_insert(new);
             }
-            into.retain(|old, new| old != new);
+            // A pair that came back to what it was (case aside) is an undone rewrite: there is
+            // nothing for an editor holding that text to follow, and its case is the author's.
+            into.retain(|old, new| !old.eq_ignore_ascii_case(new));
         }
         chain(&mut self.files, later.files);
         chain(&mut self.wikis, later.wikis);
@@ -467,7 +474,9 @@ struct Gesture {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Ledger(Arc<Mutex<VecDeque<Gesture>>>);
 
-/// Gestures kept, and the files and bytes one may hold.
+/// Gestures kept, and the files and bytes one may hold. Past these caps undo is no longer byte-exact:
+/// with no record of what the rewrite changed, it falls back to rewriting the links as any move does,
+/// so a link's own letter case and any other byte on those lines come from the current names.
 const KEEP_GESTURES: usize = 8;
 const MAX_GESTURE_FILES: usize = 2048;
 const MAX_GESTURE_BYTES: usize = 256 * 1024;
@@ -910,7 +919,9 @@ impl Store {
     /// The links of the files `job` names follow what moved, a file at a time. `locked`: the caller holds
     /// the library's write lock for it all (a batch, or a write that goes on). Otherwise each file is
     /// written under a lock of its own, taken after the file's turn in its save queue, so a save of another
-    /// note (⌘S, a switch, quitting) waits for one file's write and never for all of them.
+    /// note (⌘S, a switch, quitting) waits for one file's write and never for all of them. The files read
+    /// before the move (`pre`: non-Markdown pages, pictures and mentions) take that same path: their plan
+    /// was made from the old text, but the write is a file of its own, not part of the move.
     ///
     /// The old text of a file is kept as a version before its write, outside the lock: it is what makes a
     /// rename undoable after a restart, or past what the app remembers of it (`Ledger`), so it is not skipped,
@@ -919,6 +930,9 @@ impl Store {
         let cands = std::mem::take(&mut job.cands);
         for c in &cands {
             self.relink_one(&mut job, c, locked, None);
+        }
+        for (c, text, doc) in std::mem::take(&mut job.pre) {
+            self.relink_one(&mut job, &c, locked, Some((text, doc)));
         }
         let prog = std::mem::take(&mut job.prog);
         #[cfg(unix)]
@@ -931,14 +945,6 @@ impl Store {
             crate::versions::fit_budget(&self.history_base());
         }
         self.ledger.record(job.gesture, prog.rewrote);
-    }
-
-    /// The links of the files that moved and of the pages that are not Markdown, read before the move
-    /// (`Rewrite::pre`): at once, under the lock the caller holds.
-    pub(crate) fn relink_pre(&mut self, job: &mut Rewrite) {
-        for (c, text, doc) in std::mem::take(&mut job.pre) {
-            self.relink_one(job, &c, true, Some((text, doc)));
-        }
     }
 
     fn relink_one(
@@ -1228,6 +1234,25 @@ mod tests {
         r.then(back);
         assert_eq!(r.wikis.get("A"), None, "renamed back: nothing to follow");
         assert_eq!(r.url("delu-wiki:B#h|x").as_deref(), Some("delu-wiki:A#h|x"));
+    }
+
+    #[test]
+    fn an_undo_that_restores_the_bytes_leaves_the_written_link_alone() {
+        let mut r = Relinks::default();
+        r.wikis.insert("note".into(), "Renamed".into());
+        let mut back = Relinks::default();
+        back.wikis.insert("Renamed".into(), "Note".into());
+        r.then(back);
+        assert_eq!(
+            r.wikis.get("note"),
+            None,
+            "the link's own case is the author's"
+        );
+        // An editor that did see the renamed text still follows it back.
+        assert_eq!(
+            r.url("delu-wiki:Renamed#h|x").as_deref(),
+            Some("delu-wiki:Note#h|x")
+        );
     }
 
     #[test]
