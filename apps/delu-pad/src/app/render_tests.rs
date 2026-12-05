@@ -6814,6 +6814,73 @@ fn the_consent_sheet_is_the_only_sheet_on_a_phone_and_its_buttons_work(cx: &mut 
     );
 }
 
+/// A phone's safe area can arrive after the sheet's first frame (a browser bar collapsing, a home
+/// indicator appearing). The sheet must reflow to it, and its hitboxes must move with the paint: a
+/// tap at the old painted center then lands on Not now, 58 px below, never on the primary; the new
+/// painted center confirms.
+#[gpui::test]
+fn a_phone_consent_sheet_refits_when_the_safe_area_arrives(cx: &mut TestAppContext) {
+    // The paint offsets come from the arrival animation, which a test's clock does not advance:
+    // pin it settled so the bounds are the final frame's.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(300)));
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let before = cx
+        .debug_bounds("consent-turn-on")
+        .expect("Turn on Delu is drawn");
+    let before_not_now = cx
+        .debug_bounds("consent-not-now")
+        .expect("Not now is drawn");
+    crate::delu_mobile::set_safe(crate::delu_mobile::Insets {
+        bottom: 58.,
+        ..Default::default()
+    });
+    // gpui_web's safe-area observer calls window.refresh() when the probe's box changes.
+    ws.update(cx, |_, cx| cx.notify());
+    draw(cx, &ws, (390., 844.));
+    let after = cx
+        .debug_bounds("consent-turn-on")
+        .expect("Turn on Delu is still drawn");
+    let after_not_now = cx
+        .debug_bounds("consent-not-now")
+        .expect("Not now is still drawn");
+    assert_eq!(
+        before.origin.y - after.origin.y,
+        px(58.),
+        "the sheet moved up by the new safe inset: {before:?} -> {after:?}"
+    );
+    assert_eq!(
+        before_not_now.origin.y - after_not_now.origin.y,
+        px(58.),
+        "both buttons move together: {before_not_now:?} -> {after_not_now:?}"
+    );
+    assert!(
+        before.center().y > after.bottom()
+            && after_not_now.origin.y <= before.center().y
+            && before.center().y <= after_not_now.bottom(),
+        "the old painted center is on Not now, not the primary: new {after:?} {after_not_now:?}, old center {:?}",
+        before.center()
+    );
+    // The pointer path uses the same geometry as the paint: the new center confirms, once.
+    cx.simulate_click(after.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !consent_open(&ws, cx),
+        "a click at the painted center closed the sheet"
+    );
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.consent_held),
+        "it was Turn on Delu that confirmed"
+    );
+    crate::delu_mobile::clear_safe();
+    crate::design::motion::freeze(None);
+}
+
 /// QA 50 P3-6: at 820 and 390 a tap on a margin glyph did nothing, and only a tap on the
 /// annotation's text line opened its card. The glyph has to be a hit area of its own.
 #[cfg(not(target_family = "wasm"))]
