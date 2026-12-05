@@ -28,6 +28,7 @@ impl Workspace {
                 p.voice.max_minutes = LENGTHS[to];
             }
         };
+        let maker = crate::voice::Maker::current();
         let col = div()
             .w_full()
             .flex()
@@ -44,8 +45,8 @@ impl Workspace {
                     )
                     .into_any_element(),
                     row(
-                        "Browser speech service",
-                        desc("Only for browsers that cannot do it on the device. They send your voice to their maker while you speak, and only after you say yes."),
+                        maker.row_label(),
+                        desc(maker.row_description()),
                         if p.cloud_consent {
                             button("voice-forget-cloud", "Forget my choice")
                                 .on_click(cx.listener(|w, _, _, cx| {
@@ -53,12 +54,15 @@ impl Workspace {
                                 }))
                                 .into_any_element()
                         } else {
-                            div().text_size(px(12.5)).child("not used").into_any_element()
+                            div().text_size(px(12.5)).child("Not used").into_any_element()
                         },
                     )
                     .into_any_element(),
                 ],
             ))
+            .child(div().px(px(4.)).text_size(px(12.)).text_color(crate::delu_theme::color(
+                crate::delu_theme::Token::Ink3,
+            )).child("Voice audio goes to the engine above, only while you speak. It never goes to Delu."))
             .child(group(
                 "group-voice-filing",
                 Some("Filing"),
@@ -149,7 +153,7 @@ impl Workspace {
                 vec![row(
                     "Keep the recording",
                     desc(if cfg!(target_family = "wasm") {
-                        "Not available on the web: the browser's speech recognition gives the words but not the recording, so nothing is kept. The desktop and phone apps can keep it."
+                        "No recording is kept on the web: the browser's speech recognition gives the words but not the recording. The desktop and phone apps can keep it."
                     } else {
                         "Off: the recording is deleted when the text is ready."
                     }),
