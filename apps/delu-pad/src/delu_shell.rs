@@ -1317,6 +1317,7 @@ impl Workspace {
             .child(
                 crate::ui::header_icon("dl-settings", "sliders")
                     .size(px(28.))
+                    .debug_selector(|| "sidebar-settings".into())
                     .tip("Settings", None)
                     .on_click(cx.listener(|w, _, _, cx| w.show_view(View::Settings, cx))),
             );
@@ -1496,6 +1497,7 @@ impl Workspace {
             )
             .child(
                 MenuItem::new("library-settings")
+                    .debug_selector(|| "library-settings-row".into())
                     .icon("sliders")
                     .label("Settings")
                     .shortcut("\u{2318},")

@@ -834,6 +834,18 @@ pub(crate) fn phone_list_open(cx: &App) -> bool {
     cx.has_global::<PhoneList>() && cx.global::<PhoneList>().0
 }
 
+/// Whether the tablet portrait's section list (the popup under the sidebar button) is open.
+pub(crate) fn pages_popup_open(cx: &App) -> bool {
+    cx.has_global::<PagesOpen>() && cx.global::<PagesOpen>().0
+}
+
+/// Closes the tablet portrait's section list, if it is open.
+pub(crate) fn close_pages_popup(cx: &mut App) {
+    if pages_popup_open(cx) {
+        cx.set_global(PagesOpen(false));
+    }
+}
+
 /// Shows the phone's list of pages (true), or a page (false).
 pub(crate) fn set_phone_list(on: bool, cx: &mut App) {
     cx.set_global(PhoneList(on));
@@ -1155,6 +1167,25 @@ fn input_face(id: &'static str) -> Stateful<Div> {
 }
 
 impl Workspace {
+    /// Esc inside Settings, one layer at a time: a page on a phone goes to the page list, and the
+    /// tablet portrait's section list closes. False when nothing is above Settings, so Esc then
+    /// leaves it (navigation spec 9.2, 6.4). The page-level chevron means only this; the close
+    /// means only leaving, and the two are never one control.
+    pub(crate) fn settings_esc_layer(&mut self, cx: &mut Context<Self>) -> bool {
+        let layout = delu_mobile::metrics::current();
+        if layout == Layout::Compact && !phone_list_open(cx) {
+            set_phone_list(true, cx);
+            cx.notify();
+            return true;
+        }
+        if pages_popup_open(cx) {
+            close_pages_popup(cx);
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
     /// The settings window's section list (design: 216 px, "Settings" label, rows of 28 px).
     pub(crate) fn settings_nav(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.settings_page;
@@ -1265,7 +1296,7 @@ impl Workspace {
             )
             .when(!t, |d| d.child(kbd("esc")))
             .tip(&format!("Back to {name}"), Some("Esc"))
-            .on_click(cx.listener(|w, _, window, cx| w.close_settings(window, cx)))
+            .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)))
     }
 
     /// The 44 px bar over a settings page: the crumb and the pair.
@@ -1388,6 +1419,8 @@ impl Workspace {
                                             }
                                         })),
                                 )
+                                .child(div().flex_1())
+                                .child(self.surface_close(true, "settings-close", cx))
                                 .into_any_element()
                             } else {
                                 // tablet portrait: the bar of a note. The sidebar button opens the
@@ -1396,6 +1429,7 @@ impl Workspace {
                                 d.child(
                                     div()
                                         .id("tb-sidebar")
+                                        .debug_selector(|| "settings-pages-btn".into())
                                         .no_drag()
                                         .size(px(48.))
                                         .flex_none()
@@ -1427,6 +1461,8 @@ impl Workspace {
                                                 .child(self.settings_page.title_en()),
                                         ),
                                 )
+                                .child(div().flex_1())
+                                .child(self.surface_close(true, "settings-close", cx))
                                 .into_any_element()
                             }
                         }),
@@ -1481,6 +1517,8 @@ impl Workspace {
                             .child(self.settings_page.title_en()),
                     ),
             )
+            .child(div().flex_1())
+            .child(self.surface_close(false, "settings-close", cx))
             .into_any_element()
     }
 

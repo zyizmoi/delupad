@@ -2133,7 +2133,7 @@ impl Workspace {
     pub(crate) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // ⌘W in 设置, the Graph or 回收站 closes the view and goes back; a second one closes the window
         if matches!(self.view, View::Settings | View::Graph | View::Trash) {
-            self.go(crate::nav_history::Dir::Back, window, cx);
+            self.close_surface(window, cx);
             return;
         }
         // A browser tab is the window and the page is the app: removing the window quits the web
@@ -3432,6 +3432,39 @@ impl Workspace {
         #[cfg(target_os = "android")]
         self.android_sync_back(window, cx);
         self.shell_home(window, cx);
+        // An overlay above the page takes the editor's floating block UI with it. GPUI paints
+        // deferred draws after the whole tree, so a deferred handle would sit over the drawer or
+        // Settings; the editor drops its hover handle and floating layers instead, and re-renders
+        // (a cached editor otherwise keeps its last deferred draws) when this changes. See
+        // `Editor::set_covered`.
+        let editor_covered = self.view != View::Doc
+            || self.mobile.drawer
+            || self.search_open
+            || self.confirm.is_some()
+            || self.doc_info.is_some()
+            || self.doc_props.is_some()
+            || self.export_md.is_some()
+            || self.import_apps.is_some()
+            || self.preview.is_some()
+            || self.history.is_some()
+            || self.doc_menu
+            || self.mode_menu
+            || self.nav_menu.is_some()
+            || self.shell.lib_open
+            || self.gx.scope.open
+            || self.row_menu.is_some()
+            || self.trash_menu.is_some()
+            || self.trash_days_menu
+            || self.create_menu.is_some()
+            || self.theme_menu.is_some()
+            || self.pref_menu.is_some()
+            || self.font_menu.is_some()
+            || self.voice.surface != crate::voice::Surface::Closed
+            || (self.reader.selected.is_some()
+                && crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact);
+        if let Some(editor) = self.editor.clone() {
+            editor.update(cx, |e, cx| e.set_covered(editor_covered, cx));
+        }
         // No page picked: the default folder's page; with no folder open, the empty state. (The phone's home is its library.)
         if self.view == View::Default
             && !compact
@@ -4133,17 +4166,26 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                // Esc leaves 设置 (unless its filter field has the caret), and 回收站 the same
-                // way, through the history (its own menus and dialogs first).
+                // Esc leaves 设置 one layer at a time: a phone page goes to the page list, the
+                // tablet's section list closes first, then Settings itself. 回收站 leaves after its
+                // own menus and dialogs. Both go through the surface close (navigation spec 9.2).
                 if ev.keystroke.key == "escape"
-                    && (w.view == View::Settings
-                        || (w.view == View::Trash
-                            && w.confirm.is_none()
-                            && w.trash_menu.is_none()
-                            && !w.trash_days_menu))
+                    && w.view == View::Settings
                     && !w.settings_filter.read(cx).is_focused(window)
                 {
-                    w.close_settings(window, cx);
+                    if !w.settings_esc_layer(cx) {
+                        w.close_surface(window, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                if ev.keystroke.key == "escape"
+                    && w.view == View::Trash
+                    && w.confirm.is_none()
+                    && w.trash_menu.is_none()
+                    && !w.trash_days_menu
+                {
+                    w.close_surface(window, cx);
                     cx.stop_propagation();
                     return;
                 }
