@@ -2846,7 +2846,7 @@ impl Workspace {
     #[cfg(feature = "perf-hud")]
     fn developer_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
-        let key = crate::shortcuts::hint("perf_hud::TogglePerfHud", "⌘⇧P");
+        let key = crate::shortcuts::hint("workspace::TogglePerfHud", "⌘⇧P");
         div().w_full().flex().flex_col().gap(px(SECTION_GAP))
             .child(group("group-developer", Some(tr("开发", "Developer")), vec![
                 row(tr("开发者模式", "Developer mode"),
