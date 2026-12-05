@@ -832,6 +832,8 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "Minimize" => (0, "最小化窗口", "Minimize window"),
         "ToggleFullScreen" => (0, "进入 / 退出全屏", "Enter / exit full screen"),
         "OpenSettings" => (0, "打开设置", "Open Settings"),
+        #[cfg(feature = "perf-hud")]
+        "TogglePerfHud" => (0, "开发者模式 · 性能浮层", "Developer: performance overlay"),
         "ToggleSidebar" => (0, "展开 / 收起侧栏", "Toggle sidebar"),
         "RevealInSidebar" => (0, "在侧栏中显示", "Reveal in sidebar"),
         "CopyPath" => (1, "复制路径", "Copy path"),

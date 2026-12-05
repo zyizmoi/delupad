@@ -25,6 +25,8 @@ mod changelog;
 mod clipboard;
 #[cfg(feature = "devtools")]
 mod devtools;
+#[cfg(feature = "perf-hud")]
+mod perf_hud;
 mod quick_note;
 mod shared_store;
 #[cfg(test)]
