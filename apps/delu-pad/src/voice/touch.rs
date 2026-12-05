@@ -47,7 +47,7 @@ impl Workspace {
         };
         if let Err(e) = self.voice.session.resume(engine.as_mut()) {
             self.voice.tasks.clear();
-            self.voice_surface(Surface::Failed(e.to_string()), cx);
+            self.voice_surface(Surface::Failed(super::flow::failure_text(&e)), cx);
             return;
         }
         if let Some(at) = self.voice.paused_at.take() {
