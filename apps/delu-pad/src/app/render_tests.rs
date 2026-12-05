@@ -47,7 +47,10 @@ fn draw_graph_until_ready(cx: &mut VisualTestContext, ws: &Entity<Workspace>, si
         draw(cx, ws, size);
         let settled = ws.read_with(cx, |w, cx| {
             let g = w.graph.read(cx);
-            g.status().phase == Phase::Ready && !g.layout_holds_scene() && !g.positions().is_empty()
+            let st = g.status();
+            // ready, and no layout running or about to (the build schedules one after install):
+            // a scene from a half-laid graph draws a few labels and no more
+            st.phase == Phase::Ready && !st.layout_hot && !g.positions().is_empty()
         });
         if settled {
             return;
@@ -225,6 +228,36 @@ fn editor_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
                 .is_some_and(|ed| ed.read(cx).focus.is_focused(window))
         })
     })
+}
+
+/// QA 47 item 2: the palette's "Open settings" from the Graph. The entries above call the
+/// palette's row directly from a note; the real route is the field's Enter on the Graph page,
+/// where the old dispatched action reached no handler and the page stayed on the Graph.
+#[gpui::test]
+fn open_settings_from_the_graph_by_the_palettes_enter(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("Open settings", cx));
+        });
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    // the field's own Enter: the keymap's Submit, then the palette's run
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Settings,
+        "the Graph's palette Enter opens Settings"
+    );
 }
 
 /// Every way into Settings has the same close, and it returns to the same note with the caret,
@@ -1431,6 +1464,26 @@ fn back_is_never_greyed_on_a_full_page(cx: &mut TestAppContext) {
         assert_eq!(w.nav_dest(Dir::Back), Some(Place::Default));
         assert_eq!(w.back_name(), "Notes");
     });
+}
+
+/// QA 54 B: Back is never greyed. On a fresh note (no place before it) it goes to the default
+/// page, the library the button names ("Back to Notes"), instead of doing nothing.
+#[gpui::test]
+fn back_on_a_fresh_note_goes_to_the_library(cx: &mut TestAppContext) {
+    use crate::nav_history::{Dir, Place};
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        // a window that opened on the note: one place, nothing behind it
+        w.nav = Default::default();
+        w.nav_here(cx);
+        assert_eq!(w.nav_dest(Dir::Back), Some(Place::Default));
+        assert_eq!(w.back_name(), "Notes");
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("nav-back").is_some(),
+        "Back is drawn (never greyed) on a fresh note"
+    );
 }
 
 /// The sidebar builds the rows in view, whatever the library's size, and its model is rebuilt
@@ -2978,6 +3031,69 @@ fn escape_closes_the_phone_connections_sheet(cx: &mut TestAppContext) {
     });
 }
 
+/// QA 54 F: Esc closes the Connections panel at 1440 too, where it takes the margin's place,
+/// as the top layer before the note's block selection (the spec's "close (Esc)").
+#[gpui::test]
+fn escape_closes_the_connections_panel_at_1440(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx.panel = true;
+        w.reader.selected = Some("qa-54-block".into());
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_none(),
+        "the margin's place, not the sheet"
+    );
+    assert!(ws.read_with(cx, |w, _| w.gx.panel), "the panel is open");
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.gx.panel, "Esc closed the panel");
+        assert!(
+            w.reader.selected.is_some(),
+            "the note's selection underneath is the next layer"
+        );
+    });
+}
+
+/// QA 54 G: Esc on the gutter's block menu closes it and deselects the block (the tan
+/// selection stayed behind after the B2 fix).
+#[gpui::test]
+fn escape_on_the_block_menu_closes_it_and_deselects(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let block = ed.read_with(cx, |e, _| {
+            let mut found = None;
+            e.core.doc.for_each_block(|b| {
+                if found.is_none() && b.kind.has_text() && !b.text.text.is_empty() {
+                    found = Some(b.id);
+                }
+            });
+            found.expect("a text block")
+        });
+        ed.update(cx, |e, cx| e.open_block_menu(block, false, window, cx));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.menu.is_some(), "the block menu is open");
+        assert!(e.core.in_block_mode(), "and its block is selected");
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.menu.is_none(), "Esc closed the menu");
+        assert!(!e.core.in_block_mode(), "and deselected the block");
+    });
+}
+
 /// B2-42: the Connections pill is 26 high and shows its open state as an inset outline.
 #[gpui::test]
 fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
@@ -4501,6 +4617,41 @@ fn a_drawer_rows_menu_opens_by_long_press_and_right_click(cx: &mut TestAppContex
             "a right-click opens the row menu"
         );
     });
+}
+
+/// QA 46: the browser's longPress probe opens a drawer row's menu without taking the keys. A focus
+/// from a script is no tap: the mobile browser zooms the page in on one (the app redrew at a third
+/// of its width at DPR 3), so the probe's opener leaves the focus where it was.
+#[gpui::test]
+fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    // the drawer's 160 ms presence runs on the wall clock (design::motion), not the test clock
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    let slot = format!("touch-more-{id}");
+    let more = ws
+        .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
+        .expect("the row is drawn");
+    let at = gpui::point(more.left() - px(40.), more.center().y);
+    ws.update_in(cx, |w, window, cx| {
+        w.open_touch_row_menu_at(&id, at, gpui::Anchor::TopLeft, false, window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.row_menu.as_ref().map(|m| m.id.as_str()),
+            Some(id.as_str()),
+            "the probe's long press opens the row's menu"
+        );
+    });
+    assert!(editor_focused(&ws, cx), "the keys stay where they were");
 }
 
 /// QA 45 item 3: the arrow keys walk the sidebar's rows, and the row the keys are on is lit (its

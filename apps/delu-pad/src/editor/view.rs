@@ -2579,6 +2579,11 @@ impl Editor {
 
     fn on_escape(&mut self, _: &k::Escape, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu_holds_keys() && self.focus.is_focused(window) {
+            // the handle's block menu selected the block: Esc closes the menu and deselects it
+            // (QA 54 G; the tan selection stayed behind)
+            if matches!(self.menu, Some(Menu::Block { .. })) {
+                self.core.clear_block_sel();
+            }
             self.menu = None;
             return cx.notify();
         }
@@ -2597,6 +2602,9 @@ impl Editor {
         if self.mention.is_some() {
             self.mention = None;
         } else if self.slash.is_some() || self.menu.is_some() {
+            if matches!(self.menu, Some(Menu::Block { .. })) {
+                self.core.clear_block_sel();
+            }
             self.slash = None;
             self.menu = None;
         } else if self.find.is_some() {

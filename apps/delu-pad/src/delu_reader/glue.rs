@@ -1337,12 +1337,14 @@ impl Workspace {
             return;
         };
         let ann = AnnotationId::new(id);
-        let kind = self
-            .reader
-            .cards
-            .iter()
-            .find(|c| c.id == id)
-            .map(|c| c.kind);
+        let card = self.reader.cards.iter().find(|c| c.id == id);
+        let kind = card.map(|c| c.kind);
+        // the footer pin is a toggle: on a pinned note the same press takes the pin off (QA 55)
+        let action = if action == Action::Pin && card.is_some_and(|c| c.state == State::Pinned) {
+            Action::Unpin
+        } else {
+            action
+        };
         if let Err(e) = b.act(&path, &ann, action) {
             self.reader_trouble(e.friendly(), cx);
             return;
@@ -1351,7 +1353,7 @@ impl Workspace {
             match action {
                 Action::Accept => crate::delu_face::Moment::Nod,
                 Action::Dismiss => crate::delu_face::Moment::Sheepish,
-                Action::Pin => crate::delu_face::Moment::Flick,
+                Action::Pin | Action::Unpin => crate::delu_face::Moment::Flick,
             },
             cx,
         );

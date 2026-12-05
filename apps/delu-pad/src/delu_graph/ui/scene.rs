@@ -1143,6 +1143,13 @@ fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32) {
                 return true;
             }
         }
+        if l.scoped {
+            // The scope exists to name these notes: when every side is taken, the label stays on
+            // its dot and the area names after it give way (QA 47 item 9: too few in-scope notes
+            // were labelled; every in-scope note is named first).
+            kept.push(label_rect(l));
+            return true;
+        }
         false
     });
 }
@@ -1420,6 +1427,43 @@ mod tests {
                 f.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>()
             );
         }
+    }
+
+    /// QA 47 item 9: a scope names more notes than the sides around one dot can hold (the demo's
+    /// Snailbox has fifteen). The scope exists to name them all, so the labels stay where every
+    /// side is taken; the area names after them give way.
+    #[test]
+    fn every_scoped_note_is_named_even_when_no_side_is_free() {
+        let mut s = ring(15, 0);
+        for (i, n) in s.nodes.iter_mut().enumerate() {
+            n.p = [200. + (i % 5) as f32 * 14., 200. + (i / 5) as f32 * 14.];
+            n.title = "Cities should build for the tired".into();
+        }
+        s.areas.push(SArea {
+            id: 0,
+            label: "Snailbox".into(),
+            keywords: Vec::new(),
+            size: 15,
+            c: [228., 228.],
+            r: 120.,
+        });
+        let keep: HashSet<u32> = (0..15).collect();
+        let mut p = params(1.);
+        p.scope = Some(&keep);
+        let f = s.frame(&p);
+        let named = f
+            .labels
+            .iter()
+            .filter(|l| {
+                l.style == LabelStyle::Note && l.text == "Cities should build for the\u{2026}"
+            })
+            .count();
+        assert_eq!(
+            named,
+            15,
+            "every in-scope note is named: {:?}",
+            f.labels.iter().map(|l| l.text.as_str()).collect::<Vec<_>>()
+        );
     }
 
     #[test]

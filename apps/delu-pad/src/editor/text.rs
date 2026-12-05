@@ -1078,6 +1078,43 @@ fn font_for(spec: &TextSpec, m: &Marks) -> Font {
     }
 }
 
+/// What a shaped line depends on: the block, its text, its runs' marks (which choose the faces,
+/// weights and colours), its look, and the theme generation. A mark change must move it: toggling
+/// bold over the same text is a new layout, not the regular's reused (QA 54 G: the screenshots of
+/// bold on and off were pixel-identical because the key saw only the text).
+fn layout_seed(
+    id: BlockId,
+    text: &str,
+    runs: &[crate::model::Run],
+    placeholder: Option<&str>,
+    marked: Option<&Range<usize>>,
+    spec: &TextSpec,
+) -> u64 {
+    let mut kh = FxHasher::default();
+    id.hash(&mut kh);
+    text.hash(&mut kh);
+    placeholder.hash(&mut kh);
+    marked.map(|r| (r.start, r.end)).hash(&mut kh);
+    for r in runs {
+        r.len.hash(&mut kh);
+        r.marks.hash(&mut kh);
+    }
+    spec.size.to_bits().hash(&mut kh);
+    spec.line_height.to_bits().hash(&mut kh);
+    spec.weight.0.to_bits().hash(&mut kh);
+    spec.mono.hash(&mut kh);
+    spec.wrap.hash(&mut kh);
+    spec.letter_spacing.to_bits().hash(&mut kh);
+    spec.doc_font.hash(&mut kh);
+    spec.font.hash(&mut kh);
+    spec.italic.hash(&mut kh);
+    spec.caption_math.hash(&mut kh);
+    f32::from(spec.shift.x).to_bits().hash(&mut kh);
+    f32::from(spec.shift.y).to_bits().hash(&mut kh);
+    crate::themes::generation().hash(&mut kh);
+    kh.finish()
+}
+
 /// `strong { font-weight }` (700).
 fn bold_weight() -> FontWeight {
     FontWeight(theme::style().num("strong.weight"))
@@ -1522,25 +1559,14 @@ impl Element for RichTextElement {
         // key, so it takes the old path. The theme generation covers font and zoom changes.
         let cacheable =
             eq_src.is_empty() && self.spec.breaks.is_none() && self.spec.font_runs.is_none();
-        let mut kh = FxHasher::default();
-        self.id.hash(&mut kh);
-        text.as_ref().hash(&mut kh);
-        self.placeholder.as_deref().hash(&mut kh);
-        self.marked.as_ref().map(|r| (r.start, r.end)).hash(&mut kh);
-        fs.to_bits().hash(&mut kh);
-        self.spec.line_height.to_bits().hash(&mut kh);
-        self.spec.weight.0.to_bits().hash(&mut kh);
-        self.spec.mono.hash(&mut kh);
-        self.spec.wrap.hash(&mut kh);
-        self.spec.letter_spacing.to_bits().hash(&mut kh);
-        self.spec.doc_font.hash(&mut kh);
-        self.spec.font.hash(&mut kh);
-        self.spec.italic.hash(&mut kh);
-        self.spec.caption_math.hash(&mut kh);
-        f32::from(self.spec.shift.x).to_bits().hash(&mut kh);
-        f32::from(self.spec.shift.y).to_bits().hash(&mut kh);
-        crate::themes::generation().hash(&mut kh);
-        let key_seed = kh.finish();
+        let key_seed = layout_seed(
+            self.id,
+            text.as_ref(),
+            &self.text.runs,
+            self.placeholder.as_deref(),
+            self.marked.as_ref(),
+            &self.spec,
+        );
         let cache = self.cache.clone();
         let layout_id =
             window.request_measured_layout(style, move |known, available, window, _cx| {
@@ -3245,6 +3271,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// QA 54 G: a mark change reshapes the line. Bold, italic and code choose other faces, so
+    /// the layout key must move; it used to see only the text, and a bold toggle repainted the
+    /// regular's layout (the screenshots were pixel-identical).
+    #[test]
+    fn a_mark_change_moves_the_layout_key() {
+        let spec = super::TextSpec::body();
+        let mut text = crate::model::RichText::plain("a bold word");
+        let id = crate::model::BlockId(1);
+        let seed = |t: &crate::model::RichText| {
+            super::layout_seed(id, &t.text, &t.runs, None, None, &spec)
+        };
+        let plain = seed(&text);
+        assert_eq!(plain, seed(&text), "the same text and marks: one layout");
+        text.runs[0].marks.bold = true;
+        let bold = seed(&text);
+        assert_ne!(plain, bold, "bold is a new layout");
+        text.runs[0].marks.bold = false;
+        text.runs[0].marks.italic = true;
+        assert_ne!(plain, seed(&text), "italic is a new layout");
+        text.runs[0].marks.italic = false;
+        text.runs[0].marks.code = true;
+        assert_ne!(plain, seed(&text), "code is a new layout");
+        text.runs[0].marks.code = false;
+        text.runs[0].marks.underline = true;
+        assert_ne!(plain, seed(&text), "underline is a new layout");
+        text.runs[0].marks.underline = false;
+        text.runs[0].marks.strike = true;
+        assert_ne!(plain, seed(&text), "strike is a new layout");
     }
 
     /// #419: curly quotes are drawn in `QUOTE_FONT` whatever the run's weight
