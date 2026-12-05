@@ -58,15 +58,14 @@ pub(crate) struct HttpFetch;
 
 impl Fetch for HttpFetch {
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
-        use delu_ports::{HttpClient as _, HttpMethod, HttpRequest};
+        use delu_ports::{HttpMethod, HttpRequest};
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
         let req = HttpRequest::new(HttpMethod::Get, url).timeout_ms(900_000);
-        let res = rt
-            .block_on(delu_llm::NativeHttp::following_https_redirects().send(req))
-            .map_err(|e| e.to_string())?;
+        let http = crate::delu_egress::model_http();
+        let res = rt.block_on(http.send(req)).map_err(|e| e.to_string())?;
         check_response(res.status, res.body.len() as u64, max_bytes)?;
         Ok(res.body)
     }

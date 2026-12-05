@@ -21,8 +21,9 @@ use delu_reader::{
 };
 
 use super::clock::{SysClock, UlidIds, now_ms};
-use super::provider::{Built, Choice, Llm};
+use super::provider::Choice;
 use super::vault::SidecarVault;
+use crate::delu_egress::{Built, Egress, HoldFlag};
 use crate::delu_settings::Provider;
 
 /// Polls a future once. `None` if it is not ready, which the mirror's vault and the mock model
@@ -125,7 +126,7 @@ pub(crate) fn with_id(md: &str, path: &str) -> String {
 /// The reader for one library: workspace, session, and the text last mirrored per note.
 pub(crate) struct Bridge {
     ws: Ws,
-    session: ReaderSession<Llm>,
+    session: ReaderSession<Egress>,
     vault: SidecarVault,
     /// An embedder is set (asking the session would load a lazy model).
     #[cfg_attr(
@@ -240,7 +241,7 @@ impl Bridge {
         let ws = drive(Workspace::open(vault.clone(), SysClock, UlidIds))
             .ok_or(BridgeError::NotReady)??;
         // The mock until the app picks the provider the settings name (`set_client`).
-        let mock = super::provider::build(
+        let mock = crate::delu_egress::build(
             &Choice {
                 provider: Provider::Mock,
                 model: "mock".into(),
@@ -248,6 +249,7 @@ impl Bridge {
                 chatgpt: false,
             },
             None,
+            HoldFlag::new(),
         );
         let session = ReaderSession::new(mock.client, mock.model, settings);
         Ok(Self {
@@ -534,7 +536,7 @@ impl Bridge {
     }
 
     /// Sends a run to the model and waits for the reply, without borrowing the bridge.
-    pub(crate) fn client(&self) -> SharedLlm<Llm> {
+    pub(crate) fn client(&self) -> SharedLlm<Egress> {
         self.session.client()
     }
 
@@ -733,7 +735,7 @@ impl Bridge {
         pending: delu_reader::PendingReply,
         result: Result<CompletionResponse, LlmError>,
     ) -> Result<ReplyOutcome, BridgeError> {
-        Ok(drive(ReaderSession::<Llm>::finish_reply(
+        Ok(drive(ReaderSession::<Egress>::finish_reply(
             &self.ws, pending, result,
         ))
         .ok_or(BridgeError::NotReady)??)

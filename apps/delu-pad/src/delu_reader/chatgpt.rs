@@ -9,7 +9,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use delu_ai::{LlmError, LlmFuture};
-use delu_llm::NativeHttp;
 use delu_native::LoopbackRedirect;
 use delu_native::chatgpt_auth::{self as auth, OAuthTokens, PendingSignIn, Pkce, SignInConfig};
 use delu_ports::{HttpClient, OAuthRedirect, SecretStore, SecretValue};
@@ -117,7 +116,8 @@ pub(crate) fn sign_in_blocking<S: SecretStore + ?Sized>(
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    rt.block_on(finish(started, &NativeHttp::new(), store, token_url))
+    let http = crate::delu_egress::oauth_http();
+    rt.block_on(finish(started, &*http, store, token_url))
 }
 
 /// The bearer token of the signed-in account for `delu-llm`, refreshed when it is about to expire.
@@ -126,7 +126,7 @@ pub(crate) fn sign_in_blocking<S: SecretStore + ?Sized>(
 pub(crate) struct Bearer<S> {
     store: S,
     token_url: String,
-    http: NativeHttp,
+    http: crate::delu_egress::HttpArc,
     refreshing: futures::lock::Mutex<()>,
 }
 
@@ -141,7 +141,7 @@ impl<S: SecretStore> Bearer<S> {
         Self {
             store,
             token_url: token_url.to_owned(),
-            http: NativeHttp::new(),
+            http: crate::delu_egress::oauth_http(),
             refreshing: futures::lock::Mutex::new(()),
         }
     }

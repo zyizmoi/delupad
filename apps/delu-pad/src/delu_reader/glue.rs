@@ -648,7 +648,11 @@ impl Workspace {
         #[cfg(target_family = "wasm")]
         let bearer: Option<provider::Bearer> = None;
         let switched = self.reader.choice.is_some();
-        let built = provider::build(&choice, bearer.as_ref());
+        let built = crate::delu_egress::build(
+            &choice,
+            bearer.as_ref(),
+            crate::delu_egress::HoldFlag::new(),
+        );
         built.hold.set(held);
         self.reader.hold = Some(built.hold.clone());
         if let Some(b) = self.reader.bridge.as_mut() {
@@ -1568,6 +1572,9 @@ impl Workspace {
     /// awaited: the caller must not tick, and the answer's arrival evaluates again. Any failure lets
     /// the paragraph through (the gate fails open).
     fn reader_ask_decision(&mut self, now: u64, cx: &mut Context<Self>) -> bool {
+        let Some((egress, _)) = self.reader.llm.clone() else {
+            return false;
+        };
         let (Some(path), Some(b), Some(d)) = (
             self.reader.path.clone(),
             self.reader.bridge.as_ref(),
@@ -1597,11 +1604,10 @@ impl Workspace {
         self.reader.status = Status::Reading;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let http = delu_llm::FetchHttp::new();
             let mut done = Vec::new();
             for t in pending {
                 let t0 = super::clock::now_ms();
-                let ask = Box::pin(gate.assess_measured(&http, &key, &t.text, &title));
+                let ask = Box::pin(gate.assess_measured(&*egress, &key, &t.text, &title));
                 let limit = Box::pin(cx.background_executor().timer(DECISION_LIMIT));
                 let (outcome, usage) = match futures::future::select(ask, limit).await {
                     futures::future::Either::Left((r, _)) => r,

@@ -259,7 +259,9 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
                 k.as_string().unwrap_or_default(),
             );
             wasm_bindgen_futures::future_to_promise(async move {
-                Ok(JsValue::from_str(&super::llm::probe(&p, &u, &k).await))
+                Ok(JsValue::from_str(
+                    &crate::delu_egress::probe(&p, &u, &k).await,
+                ))
             })
         },
     );
