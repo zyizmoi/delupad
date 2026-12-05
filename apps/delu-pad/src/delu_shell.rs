@@ -1456,7 +1456,12 @@ impl Workspace {
         let (true, Some(b)) = (self.shell.cadence_open, self.shell.cadence_bounds.get()) else {
             return out;
         };
-        let now = self.reader.bridge.as_ref().map(|b| b.mode());
+        let consent_held = self.reader.consent_held;
+        let now = if consent_held {
+            Some(delu_ai::Mode::Manual)
+        } else {
+            self.reader.bridge.as_ref().map(|b| b.mode())
+        };
         let close = |w: &mut Self, cx: &mut Context<Self>| {
             w.shell.cadence_open = false;
             cx.notify();
@@ -1479,10 +1484,13 @@ impl Workspace {
                     .label(label)
                     .checked(now == Some(mode))
                     .on_click(cx.listener(move |w, _, _, cx| {
-                        if let Some(br) = w.reader.bridge.as_mut() {
+                        w.shell.cadence_open = false;
+                        if consent_held {
+                            // changing a held cadence is the sheet's question, never a silent edit
+                            crate::delu_consent::review(cx);
+                        } else if let Some(br) = w.reader.bridge.as_mut() {
                             br.set_mode(mode);
                         }
-                        w.shell.cadence_open = false;
                         cx.notify();
                     })),
             );
@@ -1638,6 +1646,9 @@ impl Workspace {
     }
 
     fn shell_mode_label(&self) -> &'static str {
+        if self.reader.consent_held {
+            return "Only when I ask";
+        }
         match self.reader.bridge.as_ref().map(|b| b.mode()) {
             Some(delu_ai::Mode::Every5Min) => "Every 5 minutes",
             Some(delu_ai::Mode::Manual) => "Only when I ask",
@@ -2018,7 +2029,7 @@ impl Workspace {
                         .text_color(ink3)
                         .whitespace_nowrap()
                         .child(glyph(delu_mark, ink2))
-                        .children(counter.map(|n| {
+                        .children(counter.filter(|_| !self.reader.consent_held).map(|n| {
                             div()
                                 .font_weight(FontWeight(600.))
                                 .text_color(ink2)
@@ -2040,11 +2051,20 @@ impl Workspace {
                                         .child("Delu")
                                 }))
                                 .children(show_status.then(|| {
-                                    div().child(if long_status {
-                                        format!("\u{b7} {status}")
-                                    } else {
-                                        status.clone()
-                                    })
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .children(
+                                            self.reader
+                                                .consent_held
+                                                .then(|| crate::design::icon("lock", 12., ink3)),
+                                        )
+                                        .child(if long_status {
+                                            format!("\u{b7} {status}")
+                                        } else {
+                                            status.clone()
+                                        })
                                 })),
                         )
                         .when(!wide, |d| {
@@ -2191,7 +2211,9 @@ impl Workspace {
             Some(delu_ai::Mode::Every5Min) => "Delu reads again every 5 minutes",
             _ => "Delu reads again when you finish a paragraph",
         };
-        let state = if self.reader.status == crate::delu_reader::state::Status::Reading {
+        let state = if self.reader.consent_held {
+            "no draft sent until you choose".to_string()
+        } else if self.reader.status == crate::delu_reader::state::Status::Reading {
             "Delu is reading\u{2026}".to_string()
         } else {
             when.to_string()
