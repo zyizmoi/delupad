@@ -88,6 +88,8 @@ enum Remote {
     Queued,
     Pending,
     Failed,
+    /// Never fetched: plain http, or a private address (Sec B7).
+    Refused,
 }
 
 /// Where an image's pixels come from this frame.
@@ -101,6 +103,9 @@ enum Src {
     Failed,
     /// A remote image not fetched: 设置 turned downloads off.
     Blocked,
+    /// A remote image never fetched: plain http, or a private address (Sec B7). No Retry:
+    /// the policy is the reason, and asking again cannot change it.
+    Refused,
 }
 
 struct Resize {
@@ -945,8 +950,13 @@ impl ImageUi {
 
     fn resolve(&self, src: &str) -> Src {
         if src.starts_with("http://") || src.starts_with("https://") {
-            if self.remote.borrow().get(src) == Some(&Remote::Failed) {
-                return Src::Failed;
+            if refusal(src) {
+                return Src::Refused;
+            }
+            match self.remote.borrow().get(src) {
+                Some(Remote::Failed) => return Src::Failed,
+                Some(Remote::Refused) => return Src::Refused,
+                _ => {}
             }
             let p = self.remote_path(src);
             if self.dims.borrow().contains_key(&p) || p.fs_exists() {
@@ -1075,6 +1085,7 @@ fn error_el(
     h: f32,
     missing: bool,
     blocked: bool,
+    refused: bool,
     border: Hsla,
     retry: Option<Rc<dyn Fn(&mut App)>>,
 ) -> AnyElement {
@@ -1101,6 +1112,15 @@ fn error_el(
     };
     let body = if missing {
         (w > 58. && h > 58.).then(|| text(crate::settings::text("文件不存在")).into_any_element())
+    } else if refused && w > 220. && h > 58. {
+        // Sec B7: the address is the reason, and no Retry is offered for a policy
+        Some(
+            text(crate::settings::tr(
+                "http 和私有地址的图片不会下载。",
+                "http and private addresses are never fetched.",
+            ))
+            .into_any_element(),
+        )
     } else if blocked && w > 220. && h > 58. {
         Some(
             text("")
@@ -1237,16 +1257,17 @@ impl R<'_> {
                             .object_fit(ObjectFit::Fill)
                             .with_loading(loading_el)
                             .with_fallback(move || {
-                                error_el(bw, bh, false, false, ring, Some(r.clone()))
+                                error_el(bw, bh, false, false, false, ring, Some(r.clone()))
                             })
                             .id(("img", id.0)),
                     )
                     .into_any_element()
             }
             Src::Pending => loading_el(),
-            Src::Missing => error_el(bw, bh, true, false, ring, None),
-            Src::Failed => error_el(bw, bh, false, false, ring, Some(retry)),
-            Src::Blocked => error_el(bw, bh, false, true, ring, Some(retry)),
+            Src::Missing => error_el(bw, bh, true, false, false, ring, None),
+            Src::Failed => error_el(bw, bh, false, false, false, ring, Some(retry)),
+            Src::Blocked => error_el(bw, bh, false, true, false, ring, Some(retry)),
+            Src::Refused => error_el(bw, bh, false, false, true, ring, None),
         };
         // `.img:after`: drawn inside the image — a 2pt accent ring when
         // selected, the calm hairline under the pointer.
@@ -3085,13 +3106,19 @@ impl Editor {
                 .background_executor()
                 .spawn(async move { download(&u, &dest) });
             cx.spawn(async move |this, cx| {
-                let ok = task.await;
+                let done = task.await;
                 let _ = this.update(cx, |e, cx| {
-                    if ok {
-                        e.img.remote.borrow_mut().remove(&url);
-                        e.adopt_remote(cx);
-                    } else {
-                        e.img.remote.borrow_mut().insert(url, Remote::Failed);
+                    match done {
+                        Fetched::Ok => {
+                            e.img.remote.borrow_mut().remove(&url);
+                            e.adopt_remote(cx);
+                        }
+                        Fetched::Refused => {
+                            e.img.remote.borrow_mut().insert(url, Remote::Refused);
+                        }
+                        Fetched::Failed => {
+                            e.img.remote.borrow_mut().insert(url, Remote::Failed);
+                        }
                     }
                     e.img.generation += 1;
                     cx.notify();
@@ -3237,37 +3264,46 @@ enum Reach {
     Any,
 }
 
-fn download(url: &str, dest: &Path) -> bool {
+fn download(url: &str, dest: &Path) -> Fetched {
     download_with(url, dest, Reach::Public)
 }
 
 /// `download` without the public-address policy: loopback servers in tests only.
 #[cfg(test)]
-fn download_any(url: &str, dest: &Path) -> bool {
+fn download_any(url: &str, dest: &Path) -> Fetched {
     download_with(url, dest, Reach::Any)
 }
 
-fn download_with(url: &str, dest: &Path, reach: Reach) -> bool {
+/// What a fetch did: the policy may refuse it before any request (the placeholder says why),
+/// or the request may fail (Retry can help).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fetched {
+    Ok,
+    Refused,
+    Failed,
+}
+
+fn download_with(url: &str, dest: &Path, reach: Reach) -> Fetched {
     // The policy comes first: a refused URL makes no folder, no `.part` file and no request.
     let (proto, pins) = match reach {
         Reach::Public => match public_pins(url) {
             Some(pins) => ("=https", pins),
-            None => return false,
+            None => return Fetched::Refused,
         },
         #[cfg(test)]
         Reach::Any => ("=http,https", Vec::new()),
     };
     let Some(dir) = dest.parent() else {
-        return false;
+        return Fetched::Failed;
     };
     let Some(assets) = dir.parent() else {
-        return false;
+        return Fetched::Failed;
     };
     if !assets.fs_symlink_metadata().is_ok_and(|m| m.is_dir())
         || delu_doc::vfs::create_dir_all(dir).is_err()
         || !dir.fs_symlink_metadata().is_ok_and(|m| m.is_dir())
     {
-        return false;
+        return Fetched::Failed;
     }
     let tmp = dest.with_extension(format!("{}.part", uuid::Uuid::new_v4()));
     let Ok(file) = std::fs::OpenOptions::new()
@@ -3275,7 +3311,7 @@ fn download_with(url: &str, dest: &Path, reach: Reach) -> bool {
         .create_new(true)
         .open(&tmp)
     else {
-        return false;
+        return Fetched::Failed;
     };
     let mut curl = std::process::Command::new("curl");
     curl.args(curl_args(url, proto, &pins))
@@ -3300,7 +3336,7 @@ fn download_with(url: &str, dest: &Path, reach: Reach) -> bool {
     if !ok {
         let _ = delu_doc::vfs::remove_file(&tmp);
     }
-    ok
+    if ok { Fetched::Ok } else { Fetched::Failed }
 }
 
 /// The curl arguments for one fetch. `proto`: what the first hop may speak; redirects are
@@ -3335,6 +3371,23 @@ fn curl_args(url: &str, proto: &str, pins: &[(String, u16, std::net::IpAddr)]) -
     args.push("--".to_owned());
     args.push(url.to_owned());
     args
+}
+
+/// Whether `url` is never fetched: plain http, or a private address (Sec B7). The note keeps a
+/// placeholder that says why, with no Retry: asking again cannot change the policy.
+fn refusal(url: &str) -> bool {
+    let Some((host, _, https)) = host_of(url) else {
+        return false;
+    };
+    if !https {
+        return true;
+    }
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".local") || lower.ends_with(".localhost") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| !is_public(ip))
 }
 
 /// The addresses curl may use for `url`: `https` to a host whose every address is public.
@@ -3929,10 +3982,10 @@ mod tests {
             let _ = s.write_all(&body);
         });
         let dest = dir.join("out");
-        assert!(super::download_any(
-            &format!("http://127.0.0.1:{port}/x"),
-            &dest
-        ));
+        assert_eq!(
+            super::download_any(&format!("http://127.0.0.1:{port}/x"), &dest),
+            super::Fetched::Ok
+        );
         let ua = rx.recv().unwrap();
         assert!(ua.starts_with("user-agent: mozilla/5.0"), "got: {ua:?}");
         assert!(dest.fs_is_file());
@@ -4061,6 +4114,32 @@ mod tests {
         port
     }
 
+    /// Sec B7, QA 49 E2: plain http and private addresses are never fetched. The note keeps a
+    /// placeholder that says why, and offers no Retry: the address is the reason.
+    #[test]
+    fn plain_http_and_private_addresses_are_refused() {
+        for url in [
+            "http://e.com/a.png",
+            "http://192.168.1.20/a.png",
+            "https://192.168.1.20/a.png",
+            "https://10.0.0.5/a.png",
+            "https://172.16.4.2/a.png",
+            "https://127.0.0.1/a.png",
+            "https://[::1]/a.png",
+            "https://localhost/a.png",
+            "https://nas.local/a.png",
+        ] {
+            assert!(super::refusal(url), "{url}");
+        }
+        for url in [
+            "https://e.com/a.png",
+            "https://1.1.1.1/a.png",
+            "https://[2606:4700:4700::1111]/a.png",
+        ] {
+            assert!(!super::refusal(url), "{url}");
+        }
+    }
+
     /// The policy is checked before anything is written or requested: a loopback address, a
     /// public plain-http URL and a malformed one are refused, and the socket accepts nothing.
     #[test]
@@ -4079,7 +4158,11 @@ mod tests {
             "http://1.1.1.1/x.png".to_owned(),
             "ftp://1.1.1.1/x.png".to_owned(),
         ] {
-            assert!(!super::download(&url, &dest), "{url}");
+            assert_eq!(
+                super::download(&url, &dest),
+                super::Fetched::Refused,
+                "{url}"
+            );
         }
         assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
         assert!(l.accept().is_err(), "the policy let a request out");
@@ -4098,24 +4181,24 @@ mod tests {
             format!("HTTP/1.1 {line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         };
         let port = serve(1, move |_| status("404 Not Found"));
-        assert!(!super::download_any(
-            &format!("http://127.0.0.1:{port}/x"),
-            &dest
-        ));
+        assert_eq!(
+            super::download_any(&format!("http://127.0.0.1:{port}/x"), &dest),
+            super::Fetched::Failed
+        );
         let port = serve(1, move |_| status("500 Internal Server Error"));
-        assert!(!super::download_any(
-            &format!("http://127.0.0.1:{port}/x"),
-            &dest
-        ));
+        assert_eq!(
+            super::download_any(&format!("http://127.0.0.1:{port}/x"), &dest),
+            super::Fetched::Failed
+        );
         // Plain http redirects are refused outright (https only), so this is already a failure.
         let port = serve(1, |_| {
             "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 .to_owned()
         });
-        assert!(!super::download_any(
-            &format!("http://127.0.0.1:{port}/x"),
-            &dest
-        ));
+        assert_eq!(
+            super::download_any(&format!("http://127.0.0.1:{port}/x"), &dest),
+            super::Fetched::Failed
+        );
         assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
