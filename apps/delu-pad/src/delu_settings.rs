@@ -3281,12 +3281,13 @@ impl Workspace {
                     Button::outline("network-guide-close")
                         .sized(ButtonSize::Sm)
                         .label("Close")
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            let ws = cx.entity().downgrade();
-                            let _ = ws.update(cx, |w, cx| {
-                                w.guide = None;
-                                cx.notify();
-                            });
+                        .debug_selector(|| "network-guide-close".into())
+                        // The listener already runs inside this window's `Workspace` update: setting
+                        // the field and notifying is the whole close (a `ws.update` here is a second
+                        // borrow of the same entity, which panics and leaves the guide drawn).
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.guide = None;
+                            cx.notify();
                         })),
                 ),
             );
@@ -3294,14 +3295,13 @@ impl Workspace {
             deferred(
                 crate::design::scrim()
                     .id("network-guide-mask")
+                    .debug_selector(|| "network-guide-mask".into())
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|_, _, _, cx| {
-                            let ws = cx.entity().downgrade();
-                            let _ = ws.update(cx, |w, cx| {
-                                w.guide = None;
-                                cx.notify();
-                            });
+                        // Same rule as the Close button: the listener holds this Workspace.
+                        cx.listener(|w, _, _, cx| {
+                            w.guide = None;
+                            cx.notify();
                         }),
                     )
                     .child(modal),

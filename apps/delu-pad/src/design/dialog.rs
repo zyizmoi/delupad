@@ -122,6 +122,8 @@ fn close_button(on_close: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>) -> im
         .absolute()
         .top(px(16.))
         .right(px(16.))
+        // one dialog at a time: the tests find its ✕ by this name
+        .debug_selector(|| "dialog-close".into())
         .on_click(move |e, window, cx| on_close(e, window, cx))
 }
 impl RenderOnce for Dialog {
