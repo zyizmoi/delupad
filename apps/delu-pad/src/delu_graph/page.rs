@@ -87,7 +87,10 @@ impl Workspace {
                 row("Checks per hour", desc("Their own cap. The dollars count toward Delu's daily limit"),
                     counter("graph-checks", p.hourly_cap().to_string(), |p| p.graph.step_checks(-1), |p| p.graph.step_checks(1), cx)).into_any_element(),
                 row("Check the whole library once", Some(estimate.into()),
-                    button("graph-pass", "Check").on_click(cx.listener(|w, _, _, cx| w.graph.update(cx, |g, cx| g.start_library_pass(cx))))).into_any_element(),
+                    button("graph-pass", "Check").on_click(cx.listener(|w, _, _, cx| {
+                        let asked_by = cx.entity_id();
+                        w.graph.update(cx, |g, cx| g.start_library_pass(asked_by, cx))
+                    }))).into_any_element(),
                 row("Status", Some(format!("{held} \u{b7} {}/{} checks this hour", st.checks_used, st.checks_cap).into()), div()).into_any_element(),
                 row("Confirming writes to the note", desc("One frontmatter key per relation you confirm, never Delu's words"),
                     div().text_size(px(12.5)).child("always on")).into_any_element(),

@@ -303,6 +303,22 @@ fn path() -> std::path::PathBuf {
     crate::store::Store::settings_dir().join("preferences.json")
 }
 
+/// A web page load forgets the consent answer saved by an earlier page, because the key lives in
+/// this page's memory. Within the page, only answers given since its first load survive: a second
+/// `load` at startup must not bring an old answer back from disk. Native tests drive this helper.
+#[cfg(any(test, target_family = "wasm"))]
+fn page_consent(
+    cleared: &AtomicBool,
+    page: Vec<crate::delu_settings::Provider>,
+    loaded: &mut Vec<crate::delu_settings::Provider>,
+) {
+    if cleared.swap(true, Ordering::Relaxed) {
+        *loaded = page;
+    } else {
+        loaded.clear();
+    }
+}
+
 /// The preferences: this computer's (应用级), the document theme, font and
 /// 正文字号 the top-level folder in front's own (W21: they go with its folder).
 pub fn load() {
@@ -324,9 +340,14 @@ pub fn load() {
     #[cfg(target_family = "wasm")]
     {
         static CLEARED: AtomicBool = AtomicBool::new(false);
-        if !CLEARED.swap(true, Ordering::Relaxed) {
-            p.reader.confirmed.clear();
-        }
+        // What this page has confirmed so far; the disk may still hold another page's answer.
+        let page = PREFS
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|q| q.reader.confirmed.clone())
+            .unwrap_or_default();
+        page_consent(&CLEARED, page, &mut p.reader.confirmed);
     }
     #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
     crate::delu_settings::preselect_dev_proxy(&mut p.reader);
@@ -608,13 +629,19 @@ pub(crate) fn clear_prefs_for_test() {
 
 pub fn prefs() -> Preferences {
     #[cfg(test)]
-    if let Some(p) = TEST_PREFS.with(|t| t.borrow().clone()) {
-        return p;
+    {
+        // A test thread and any thread it spawns read only their own snapshot. `apply` (from
+        // `fresh`, `load` or `save`) sets it; a thread that never did gets defaults rather than
+        // another test's preferences from the process-wide copy.
+        TEST_PREFS.with(|t| t.borrow().clone()).unwrap_or_default()
     }
-    if PREFS.read().unwrap().is_none() {
-        load();
+    #[cfg(not(test))]
+    {
+        if PREFS.read().unwrap().is_none() {
+            load();
+        }
+        PREFS.read().unwrap().clone().unwrap_or_default()
     }
-    PREFS.read().unwrap().clone().unwrap_or_default()
 }
 
 pub(crate) fn save(p: &Preferences) -> anyhow::Result<()> {
@@ -4497,7 +4524,7 @@ mod tests {
 
 #[cfg(test)]
 mod prefs_tests {
-    use super::Preferences;
+    use super::{AtomicBool, Preferences, page_consent};
 
     /// 快捷新建默认类型 decides what ⌘N and a folder's right-click 新建文档 make, after a restart too.
     #[test]
@@ -4536,6 +4563,36 @@ mod prefs_tests {
         p.sidebar_closed = true;
         let back: Preferences = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert!(back.sidebar_closed);
+    }
+
+    /// The first load of a web page forgets a stored answer; a second startup load cannot bring it
+    /// back; an answer given in this page survives; a new page starts clear.
+    #[test]
+    fn the_web_consent_is_per_page() {
+        use crate::delu_settings::Provider;
+        let flag = AtomicBool::new(false);
+        let mut loaded = vec![Provider::Anthropic];
+        page_consent(&flag, Vec::new(), &mut loaded);
+        assert!(
+            loaded.is_empty(),
+            "the first load forgets the stored answer"
+        );
+
+        // A second load before the person answers still sees nothing from disk.
+        page_consent(&flag, Vec::new(), &mut loaded);
+        assert!(loaded.is_empty(), "the stored answer stays out");
+
+        // Once this page answers, later loads keep the page's answer.
+        page_consent(&flag, vec![Provider::Anthropic], &mut loaded);
+        assert_eq!(
+            loaded,
+            vec![Provider::Anthropic],
+            "the page's answer survives a reload"
+        );
+
+        let fresh = AtomicBool::new(false);
+        page_consent(&fresh, Vec::new(), &mut loaded);
+        assert!(loaded.is_empty(), "a new page starts clear");
     }
 }
 

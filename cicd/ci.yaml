@@ -165,6 +165,16 @@ steps:
     timeout_sec: 5400
     run: 'cargo build -p delu-pad --locked --features dev-keys'
 
+  # The app compiled for Android with the APK build's target, profile and features: a cfg break on
+  # that target alone (nav_history.rs once) is invisible to app-build and the wasm steps. The script
+  # prints a notice and passes where the NDK, cargo-ndk or the target is missing, so this step never
+  # makes CI unusable on a machine without an Android toolchain.
+  - name: app-check-android
+    description: the app compiles for aarch64-linux-android as the APK build targets it (zsh scripts/android-check.sh; passes with a notice without an NDK)
+    depends: clippy
+    timeout_sec: 5400
+    run: 'zsh scripts/android-check.sh'
+
   # The app's clippy gates: the native lint over every app target, and the wasm32 build of delu-pad (web).
   - name: app-clippy
     description: app native clippy over every target, -D warnings
