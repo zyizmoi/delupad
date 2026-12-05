@@ -1005,6 +1005,7 @@ impl Workspace {
     /// (spec 5.3, 6.3). The read-only guide is a dialog at every width (owner decision, QA 53).
     #[cfg(any(target_family = "wasm", target_os = "android", test))]
     pub(crate) fn nav_layer_open(&self) -> bool {
+        let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         self.guide.is_some()
             || self.nav_menu.is_some()
             || self.search_open
@@ -1012,8 +1013,8 @@ impl Workspace {
             || self.mode_menu
             || self.mobile.drawer
             || self.confirm.is_some()
-            || (self.reader.selected.is_some()
-                && crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact)
+            || connections_sheet_is_layer(self.gx.panel, compact)
+            || (self.reader.selected.is_some() && compact)
     }
 
     /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
@@ -1033,11 +1034,22 @@ impl Workspace {
             self.mode_menu = false;
         } else if self.mobile.drawer {
             self.mobile.drawer = false;
+        } else if self.close_connections_sheet(window, cx) {
+            // the Connections sheet is the top layer over a phone note; Esc closes it first too
+            // (QA 52 F4)
         } else if self.reader.selected.is_some() {
             self.reader_select(None, window, cx);
         }
         cx.notify();
     }
+}
+
+/// The Connections panel is a layer only where it is a sheet — the phone layout — and part of the
+/// page where it is the column beside the note. Back closes it before history there, as the
+/// drawer and the settings page close (spec 6.3); on a wide window it stays while the page changes.
+#[cfg(any(target_family = "wasm", target_os = "android", test))]
+pub(crate) fn connections_sheet_is_layer(panel_open: bool, compact: bool) -> bool {
+    panel_open && compact
 }
 
 /// The settings page in an address: an id of the page, never text of the user's.
@@ -1358,10 +1370,15 @@ impl Workspace {
             && !crate::delu_settings::phone_list_open(cx)
     }
 
-    /// What `back_step` sees now.
-    fn android_back_step(&self, cx: &App) -> BackStep {
+    /// What `back_step` sees now. The Connections sheet is a layer wherever it is a sheet, which
+    /// `nav_layer_open` cannot see without the window.
+    fn android_back_step(&self, window: &Window, cx: &App) -> BackStep {
+        let sheet = self.view == crate::app::View::Doc
+            && self.gx.panel
+            && self.reader.path.is_some()
+            && self.gx_panel_is_sheet(window);
         back_step(
-            self.nav_layer_open(),
+            self.nav_layer_open() || sheet,
             self.settings_page_open(cx),
             self.nav_dest(Dir::Back).is_some(),
             self.view == crate::app::View::Doc,
@@ -1369,7 +1386,8 @@ impl Workspace {
     }
 
     fn android_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.android_back_step(cx) {
+        let step = self.android_back_step(window, cx);
+        match step {
             BackStep::CloseLayer => self.nav_close_layer(window, cx),
             BackStep::SettingsList => {
                 crate::delu_settings::set_phone_list(true, cx);
@@ -1386,7 +1404,7 @@ impl Workspace {
     /// nothing before it (case 6), where the system sends the app to the background with its
     /// own animation. Asked each frame, so a note opened by a tap enables it too.
     pub(crate) fn android_sync_back(&self, window: &Window, cx: &App) {
-        window.set_back_enabled(self.android_back_step(cx) != BackStep::Unhandled);
+        window.set_back_enabled(self.android_back_step(window, cx) != BackStep::Unhandled);
     }
 }
 
@@ -1862,5 +1880,20 @@ mod tests {
         for ((l, s, b, o), want) in table {
             assert_eq!(back_step(l, s, b, o), want);
         }
+    }
+
+    #[test]
+    fn the_connections_sheet_closes_before_history_on_a_phone() {
+        use super::connections_sheet_is_layer;
+        // The panel is a sheet over the note only in the phone layout.
+        assert!(connections_sheet_is_layer(true, true));
+        assert!(!connections_sheet_is_layer(true, false));
+        assert!(!connections_sheet_is_layer(false, true));
+        // With the sheet open, Back closes it (CloseLayer) instead of leaving the note.
+        let sheet = connections_sheet_is_layer(true, true);
+        assert_eq!(back_step(sheet, false, true, true), BackStep::CloseLayer);
+        // The column beside a wide note is part of the page: Back takes history.
+        let column = connections_sheet_is_layer(true, false);
+        assert_eq!(back_step(column, false, true, true), BackStep::History);
     }
 }
