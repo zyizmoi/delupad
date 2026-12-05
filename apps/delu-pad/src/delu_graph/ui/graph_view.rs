@@ -152,6 +152,41 @@ impl Workspace {
                     w.gx_set_mode(to, cx);
                 }))
         };
+        let scope_open = self.gx.scope.open;
+        let scope_rec = self.gx.scope.bounds.clone();
+        let scope = div()
+            .id("gx-scope")
+            .when(cfg!(test), |d| d.debug_selector(|| "gx-scope".into()))
+            .relative()
+            .cursor_pointer()
+            .when(scope_open, |d| d.bg(c(Token::Paper3)))
+            .hover(|s| s.bg(c(Token::Paper3)))
+            .no_drag()
+            .h(px(28.))
+            .px(px(10.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .bg(c(Token::Raised))
+            .text_size(px(12.5))
+            .font_weight(FontWeight(600.))
+            .child(self.gx.scope.scope.label())
+            .child(icon("dl-chev-d", 16., c(Token::Ink3)))
+            .child(
+                canvas(move |b, _, _| scope_rec.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            // a second press closes it (the outside-press dismissal leaves this button alone)
+            .on_click(cx.listener(|w, _, _, cx| {
+                w.gx.scope.open = !w.gx.scope.open;
+                cx.notify();
+            }));
+        // the first segment goes back to the graph, as Esc does
         let table = mode == Mode::Table;
         let layout_class = crate::delu_mobile::metrics::current();
         if layout_class != crate::delu_mobile::Layout::Wide {
@@ -229,6 +264,9 @@ impl Workspace {
                 // selected tab names the page, and the canvas names the Graph
                 .when(!phone, |d| d.child(crumb_touch(mode)))
                 .child(div().flex_1())
+                // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
+                // in its filter sheet (design/ideas/phone-graph-filters.png)
+                .when(!phone, |d| d.child(scope))
                 .when(phone && matches!(mode, Mode::Graph | Mode::Table), |d| {
                     // the relation chips live in a sheet on the phone (spec 6.13)
                     d.child(
@@ -364,41 +402,6 @@ impl Workspace {
             None => find.child("Find a note"),
         }
         .when(!find_on, |d| d.child(div().ml_auto().child(kbd("/"))));
-        let scope_open = self.gx.scope.open;
-        let scope_rec = self.gx.scope.bounds.clone();
-        let scope = div()
-            .id("gx-scope")
-            .when(cfg!(test), |d| d.debug_selector(|| "gx-scope".into()))
-            .relative()
-            .cursor_pointer()
-            .when(scope_open, |d| d.bg(c(Token::Paper3)))
-            .hover(|s| s.bg(c(Token::Paper3)))
-            .no_drag()
-            .h(px(28.))
-            .px(px(10.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(Token::Rule2))
-            .bg(c(Token::Raised))
-            .text_size(px(12.5))
-            .font_weight(FontWeight(600.))
-            .child(self.gx.scope.scope.label())
-            .child(icon("dl-chev-d", 16., c(Token::Ink3)))
-            .child(
-                canvas(move |b, _, _| scope_rec.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
-            // a second press closes it (the outside-press dismissal leaves this button alone)
-            .on_click(cx.listener(|w, _, _, cx| {
-                w.gx.scope.open = !w.gx.scope.open;
-                cx.notify();
-            }));
-        // the first segment goes back to the graph, as Esc does
         let back = |cx: &mut Context<Self>| {
             div()
                 .id("gx-crumb-graph")

@@ -1888,6 +1888,12 @@ impl Editor {
         // Highlight and Note first: they are what the app is for (DESIGN.md §7).
         // The pear tile is the highlighter's, as on the phone's bar.
         let reader_btn = |id: &'static str, label: &'static str, w: f32, highlight: bool| {
+            // the cap the action has now, from Settings › Shortcuts (B3, QA 49 B3)
+            let keys = if highlight {
+                crate::shortcuts::hint("Highlight", "⌘ + ⇧ + Y")
+            } else {
+                crate::shortcuts::hint("MarginNote", "⌘ + ⇧ + K")
+            };
             let tile = if highlight {
                 div()
                     .flex_none()
@@ -1934,6 +1940,7 @@ impl Editor {
                         }
                     }),
                 )
+                .tip_md(label, Some(keys), None)
                 .child(tile)
                 .child(label)
         };
