@@ -2529,6 +2529,7 @@ impl Workspace {
                 .children(chip_el)
                 .children(show_cadence.then(|| {
                     ghost("reader-mode")
+                        .debug_selector(|| "reader-mode".into())
                         .no_drag()
                         .relative()
                         .child(mode)
@@ -2550,6 +2551,7 @@ impl Workspace {
                 .child(
                     div()
                         .id("reader-check")
+                        .debug_selector(|| "reader-check".into())
                         .no_drag()
                         .flex_none()
                         .whitespace_nowrap()
@@ -2586,6 +2588,7 @@ impl Workspace {
             .when(self.current.is_some(), |d| {
                 d.child(
                     crate::ui::header_icon("doc-more", "dots")
+                        .debug_selector(|| "doc-more".into())
                         .size(px(if touch { 44. } else { 28. }))
                         .relative()
                         .has_popup()

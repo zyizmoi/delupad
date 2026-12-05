@@ -1350,6 +1350,12 @@ impl Core {
     /// Replace `range` in the caret block (IME / input handler path).
     pub fn replace_in_block(&mut self, id: BlockId, range: Range<usize>, s: &str) {
         self.checkpoint(EditKind::Typing);
+        self.replace_in_block_now(id, range, s);
+    }
+
+    /// [`Self::replace_in_block`] after its caller took the undo snapshot: the edit lands in
+    /// the step just opened rather than starting one of its own.
+    fn replace_in_block_now(&mut self, id: BlockId, range: Range<usize>, s: &str) {
         let marks = self
             .text_of(id)
             .map(|t| t.marks_at(range.start))
@@ -4098,7 +4104,12 @@ impl Core {
         {
             return None;
         }
-        self.replace_in_block(p.block, range, glyph);
+        // The substitution is its own undo step (W5, as macOS and Word do): the first ⌘Z
+        // gives back the characters typed (-- for —), the next undoes the typing that led
+        // there. Without it the substitution would coalesce with the run and one ⌘Z take all.
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        self.replace_in_block_now(p.block, range, glyph);
         Some(kind)
     }
 
@@ -6075,7 +6086,8 @@ mod tests {
             c.text_of(b).unwrap().text,
             "He said \u{2014} and then stopped\u{2026} She said \u{201c}hi\u{201d} and \u{2018}bye\u{2019}, don\u{2019}t."
         );
-        // The substitution is undoable with the key that caused it.
+        // W5 (QA 57): the substitution is its own step. The first ⌘Z gives back the typed
+        // character, and only the next one undoes the run that led to it.
         let mut c = doc("<title>T</title><p></p>");
         let b = id(&c, 1);
         c.sel = Selection::caret(Pos::new(b, 0));
@@ -6085,7 +6097,35 @@ mod tests {
         assert_eq!(c.typographic_shortcut(), Some(Typographic::Apostrophe));
         assert_eq!(c.text_of(b).unwrap().text, "don\u{2019}");
         assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "don'");
+        assert!(c.undo());
         assert_eq!(c.text_of(b).unwrap().text, "don");
+        // A run typed before the substitution is one step, and the dashes are the next.
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed_smart(&mut c, "so --");
+        assert_eq!(c.text_of(b).unwrap().text, "so \u{2014}");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "so --");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "");
+        // Typing after the substitution is a step of its own, not part of the one before it.
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed_smart(&mut c, "a--b");
+        assert_eq!(c.text_of(b).unwrap().text, "a\u{2014}b");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "a\u{2014}");
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "a--");
+        assert!(c.undo());
+        assert_eq!(
+            c.text_of(b).unwrap().text,
+            "",
+            "the run before the substitution is one step"
+        );
         // A divider in the making stays three dashes (the block shortcut takes it).
         let mut c = doc("<title>T</title><p></p>");
         let b = id(&c, 1);

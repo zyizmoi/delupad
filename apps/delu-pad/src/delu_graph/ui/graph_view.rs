@@ -1229,6 +1229,7 @@ impl Workspace {
         let zb = |id: &'static str, name: &'static str, f: Option<f32>, cx: &mut Context<Self>| {
             div()
                 .id(id)
+                .debug_selector(move || id.into())
                 .size(px(32.))
                 .flex()
                 .items_center()
@@ -1251,6 +1252,10 @@ impl Workspace {
                 .absolute()
                 .right(px(16.))
                 .bottom(px(16.))
+                // A press on a zoom button is the button's alone: without it the canvas under the
+                // overlay also takes the press, clears the picked note and refits, which hides the
+                // zoom it just made (QA 57: "+ did nothing").
+                .occlude()
                 .flex()
                 .flex_col()
                 .rounded(px(6.))
@@ -1271,9 +1276,11 @@ impl Workspace {
             v.push(
                 div()
                     .id("gx-loose-pill")
+                    .debug_selector(|| "gx-loose-pill".into())
                     .absolute()
                     .left(px(20.))
                     .bottom(px(16.))
+                    .occlude()
                     .h(px(28.))
                     .px(px(10.))
                     .flex()
@@ -1968,13 +1975,26 @@ impl Workspace {
             .text_size(px(11.))
             .text_color(c(Token::Ink3))
             .whitespace_nowrap()
-            // a phone's strip is wider than the screen: it scrolls sideways instead of running off the edge
-            .when(phone, |d| d.overflow_x_scroll())
-            .when(!phone, |d| d.overflow_hidden())
-            .children(
-                left.into_iter()
-                    .map(|s| div().flex_none().child(s).into_any_element()),
-            );
+            .overflow_hidden()
+            // A phone has no room for the whole line and a sideways scroll hides its end: the
+            // line is one run that ends in an ellipsis, inside the strip (QA 57).
+            .when(phone, |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .debug_selector(|| "gx-strip-text".into())
+                        .child(left.join("  ")),
+                )
+            })
+            .when(!phone, |d| {
+                d.children(
+                    left.into_iter()
+                        .map(|s| div().flex_none().child(s).into_any_element()),
+                )
+            });
         // never a modal: a failure is one line in the strip (spec 6.5, Error)
         if let Some(e) = st.error.as_deref() {
             row = row.child(
@@ -1988,20 +2008,25 @@ impl Workspace {
         }
         if hidden > 0 {
             row = row
-                .child(div().text_color(c(Token::Ink2)).child(if hidden == 1 {
-                    format!(
-                        "{} hidden",
-                        Filter::ALL
-                            .iter()
-                            .find(|f| self.gx.mask & f.bit() == 0)
-                            .map_or("", |f| f.label())
-                    )
-                } else {
-                    format!("{hidden} types hidden")
-                }))
+                // a phone's line is short: the count goes, its action stays (the filters sheet
+                // names what is hidden)
+                .when(!phone, |d| {
+                    d.child(div().text_color(c(Token::Ink2)).child(if hidden == 1 {
+                        format!(
+                            "{} hidden",
+                            Filter::ALL
+                                .iter()
+                                .find(|f| self.gx.mask & f.bit() == 0)
+                                .map_or("", |f| f.label())
+                        )
+                    } else {
+                        format!("{hidden} types hidden")
+                    }))
+                })
                 .child(
                     div()
                         .id("st-all")
+                        .flex_none()
                         .text_color(c(Token::Ink2))
                         .underline()
                         .cursor_pointer()
@@ -2014,14 +2039,17 @@ impl Workspace {
         }
         if guard {
             row = row
-                .child(
-                    div()
-                        .text_color(c(Token::Ink2))
-                        .child("Showing area links only"),
-                )
+                .when(!phone, |d| {
+                    d.child(
+                        div()
+                            .text_color(c(Token::Ink2))
+                            .child("Showing area links only"),
+                    )
+                })
                 .child(
                     div()
                         .id("st-show")
+                        .flex_none()
                         .text_color(c(Token::Ink2))
                         .underline()
                         .cursor_pointer()
@@ -2032,8 +2060,14 @@ impl Workspace {
                         })),
                 );
         }
-        row.child(div().flex_1())
-            .when(!phone, |d| d.child(div().child("on this device")))
+        if phone {
+            // the phone's line is the one thing in the strip: a second flex spacer would split
+            // the room with it and leave the ellipsis half-way (QA 57)
+            row
+        } else {
+            row.child(div().flex_1())
+                .child(div().child("on this device"))
+        }
     }
 
     /// The whole Graph screen, in place of the editor.
