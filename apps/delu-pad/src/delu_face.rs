@@ -538,7 +538,7 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
         );
         // a worry the limiter drops, or that may not move, still ends the thinking pose
         let ended_thinking = m == Moment::Worry && was_thinking;
-        if !motion::full() {
+        if !motion::playful() {
             // the still drawing changes; nothing moves
             return state || ended_thinking;
         }
@@ -564,7 +564,7 @@ pub(crate) fn hello() {
     thread_local! {
         static SAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
-    if SAID.replace(true) || !motion::full() {
+    if SAID.replace(true) || !motion::playful() {
         return;
     }
     FACE.with_borrow_mut(|f| f.playing = Some((Moment::Hello, motion::now())));
@@ -677,7 +677,7 @@ pub(crate) fn face_in(s: f32, coat: Coat, window: &mut Window) -> Div {
             return held(f);
         };
         let t = motion::since(at).as_secs_f32() / m.length().as_secs_f32();
-        if t >= 1. || !motion::full() {
+        if t >= 1. || !motion::playful() {
             f.playing = None;
             return held(f);
         }
@@ -704,7 +704,7 @@ pub(crate) fn held(
 ) -> Div {
     let mut t = 1.;
     if let Some(entry) = h.entry()
-        && motion::full()
+        && motion::playful()
         && let Some(at) = entered
     {
         let k = at.elapsed().as_secs_f32() / entry.as_secs_f32();
@@ -721,7 +721,7 @@ pub(crate) fn held(
 pub(crate) fn glad_hop(s: f32, born: Instant, coat: Coat) -> Div {
     let k = (born.elapsed().as_secs_f32() - 0.12) / BEAT.as_secs_f32();
     let mut p = Held::Glad.pose(1.);
-    if motion::full() && (0.0..1.0).contains(&k) {
+    if motion::playful() && (0.0..1.0).contains(&k) {
         p = Pose {
             glad: true,
             mouth: p.mouth,
@@ -740,7 +740,11 @@ pub(crate) const WORRY_WAIT: Duration = Duration::from_millis(120);
 /// frames. At the Reduced level the wave is there from the first frame and nothing moves.
 pub(crate) fn worried_at(s: f32, born: Instant, coat: Coat) -> Div {
     let k = (born.elapsed().as_secs_f32() - WORRY_WAIT.as_secs_f32()) / MEDIUM.as_secs_f32();
-    let t = if motion::full() { k.clamp(0., 1.) } else { 1. };
+    let t = if motion::playful() {
+        k.clamp(0., 1.)
+    } else {
+        1.
+    };
     draw(s, Held::Worried.pose(t), coat)
 }
 
