@@ -283,6 +283,10 @@ impl Workspace {
         let Some(id) = self.current.clone() else {
             return;
         };
+        // The file cannot be read, so there is no editing to switch on (§4.3).
+        if !reading && self.editor.as_ref().is_some_and(|e| e.read(cx).locked) {
+            return;
+        }
         if self.reading() == reading {
             return;
         }

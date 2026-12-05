@@ -450,9 +450,11 @@ impl Workspace {
         out
     }
 
-    /// One sidebar row: 28 px, 6 radius, the mockup's gaps.
+    /// One sidebar row: 28 px, 6 radius, the mockup's gaps. `refused` is the file the row
+    /// stands for when it is one the library refused (`NotUtf8File`): its title is the
+    /// path in mono, its badge says why, and its click explains rather than opens.
     #[allow(clippy::too_many_arguments)]
-    fn shell_row(
+    pub(crate) fn shell_row(
         &self,
         key: &str,
         id: &str,
@@ -462,9 +464,12 @@ impl Workspace {
         count: Option<usize>,
         active: bool,
         folder: bool,
+        refused: Option<&delu_doc::not_utf8::NotUtf8File>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
+        let refused_path = refused.map(|f| f.path.clone());
+        let is_refused = refused.is_some();
         // Today / Inbox / Pinned and Graph are not notes: their own handler (below) answers the click
         let special = matches!(key, "quick" | "graph" | "voice");
         let probe = crate::devtools::row_probe(label.clone());
@@ -481,7 +486,7 @@ impl Workspace {
         let group = SharedString::from(format!("dl-row-{key}-{id}"));
         let count_group = (key == "doc").then(|| group.clone());
         // the row the keys are on while the keyboard moved last (`tree_keys`)
-        let ringed = key == "doc" && self.tree_lit.as_deref() == Some(id);
+        let ringed = (key == "doc" || key == "refused") && self.tree_lit.as_deref() == Some(id);
         let is_doc = key == "doc";
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
             .then(|| self.shell_row_buttons(group.clone(), id, key, folder, cx));
@@ -500,7 +505,7 @@ impl Workspace {
             .rounded(px(6.))
             .cursor_default()
             .overflow_hidden()
-            .text_size(px(UI))
+            .text_size(px(if is_refused { 12. } else { UI }))
             .line_height(px(18.))
             .text_color(if active {
                 c(Token::Ink)
@@ -552,6 +557,8 @@ impl Workspace {
                         d.group_hover(group.clone(), |s| s.pr(px(ROW_MORE_GAP)))
                     })
                     .when(ringed, |d| d.pr(px(ROW_MORE_GAP)))
+                    // the title is a path, so it is mono ("Mono is the file")
+                    .when(is_refused, |d| d.font_family(crate::theme::MONO_FONT))
                     .child(
                         div()
                             .min_w_0()
@@ -561,20 +568,44 @@ impl Workspace {
                             .child(label),
                     ),
             })
-            .children(count.map(|n| {
-                div()
-                    .flex_none()
-                    // the hover buttons take the row's right end
-                    .when_some(count_group, |d, g| d.group_hover(g, |s| s.opacity(0.)))
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c(Token::Ink3))
-                    .child(n.to_string())
-            }))
+            .children(match refused {
+                // No fill, border, icon or radius: it takes the slot a row's count uses.
+                Some(_) => Some(
+                    div()
+                        .flex_none()
+                        .font_family(crate::theme::MONO_FONT)
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c(Token::Ink2))
+                        .child(delu_doc::not_utf8::NOT_UTF8_BADGE),
+                ),
+                None => count.map(|n| {
+                    div()
+                        .flex_none()
+                        // the hover buttons take the row's right end
+                        .when_some(count_group, |d, g| d.group_hover(g, |s| s.opacity(0.)))
+                        .font_family(crate::theme::MONO_FONT)
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c(Token::Ink3))
+                        .child(n.to_string())
+                }),
+            })
             .children(buttons)
+            // the full sentence behind the compact badge (owner decision on §10.1)
+            .when(is_refused, |d| {
+                d.tip_label(
+                    delu_doc::not_utf8::NOT_UTF8_LABEL.to_string(),
+                    crate::ui::TipSide::Below,
+                )
+            })
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
                 if w.rename.as_ref().is_some_and(|r| r.id == open_id) {
+                    return;
+                }
+                // A file the library cannot read opens its explanation, not a document
+                if let Some(path) = &refused_path {
+                    w.open_refused(path, cx);
                     return;
                 }
                 // the keys start from the row that was clicked; a folder keeps them (a note's
@@ -597,6 +628,10 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |w, ev: &MouseDownEvent, window, cx| {
+                    // no row menu: every action in it would touch the file's name or bytes
+                    if is_refused {
+                        return;
+                    }
                     w.row_menu = Some(RowMenu {
                         id: menu_id.clone(),
                         pos: ev.position,
@@ -1056,6 +1091,7 @@ impl Workspace {
                     count,
                     false,
                     false,
+                    None,
                     cx,
                 )
                 .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
@@ -1085,6 +1121,7 @@ impl Workspace {
                         None,
                         active,
                         false,
+                        None,
                         cx,
                     ));
                 }
@@ -1103,6 +1140,7 @@ impl Workspace {
                     Some(self.voice.unfiled_count),
                     self.voice.surface == crate::voice::Surface::Unfiled,
                     false,
+                    None,
                     cx,
                 )
                 .on_click(cx.listener(|w, _: &ClickEvent, _, cx| w.voice_show_unfiled(cx))),
@@ -1119,6 +1157,7 @@ impl Workspace {
                 None,
                 graph_active,
                 false,
+                None,
                 cx,
             )
             .child(
@@ -1150,7 +1189,12 @@ impl Workspace {
         } else {
             0
         };
-        let layout = crate::sidebar_model::Layout::new(tree.len(), linked_n, show_all.is_some());
+        let layout = crate::sidebar_model::Layout::new(
+            tree.len(),
+            linked_n,
+            show_all.is_some(),
+            self.refused.len(),
+        );
         let scroll = self.sidebar_model.scroll.clone();
         let list = uniform_list(
             "dl-tree",
@@ -1182,6 +1226,7 @@ impl Workspace {
                                         r.count,
                                         false,
                                         true,
+                                        None,
                                         cx,
                                     )
                                 } else {
@@ -1195,9 +1240,55 @@ impl Workspace {
                                         None,
                                         active,
                                         false,
+                                        None,
                                         cx,
                                     )
                                 }
+                            }
+                            Item::RefusedLabel => {
+                                // the same 29 px slot and baseline as "Linked here"; a fact, not an error
+                                return div()
+                                    .relative()
+                                    .top(px(crate::sidebar_model::LINKED_SHIFT - 1.))
+                                    .w_full()
+                                    .h(px(crate::sidebar_model::ROW_H))
+                                    .pl(px(16.))
+                                    .pr(px(8.))
+                                    .pb(px(4.))
+                                    .flex()
+                                    .items_end()
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .font_weight(FontWeight(600.))
+                                    .text_color(ink3)
+                                    .child(delu_doc::not_utf8::NOT_UTF8_LABEL)
+                                    .child(
+                                        div()
+                                            .ml_auto()
+                                            .font_family(crate::theme::MONO_FONT)
+                                            .text_size(px(11.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(w.refused.len().to_string()),
+                                    )
+                                    .into_any_element();
+                            }
+                            Item::Refused(k) => {
+                                let Some(f) = w.refused.get(k) else {
+                                    return div().into_any_element();
+                                };
+                                let rid = crate::tree_keys::refused_key(f);
+                                w.shell_row(
+                                    "refused",
+                                    &rid,
+                                    f.rel.clone().into(),
+                                    8.,
+                                    None,
+                                    None,
+                                    false,
+                                    false,
+                                    Some(f),
+                                    cx,
+                                )
                             }
                             Item::Label => {
                                 // text 18 px under the row above (the mockup's .sb-label), 6 above the first link
@@ -1231,6 +1322,7 @@ impl Workspace {
                                     None,
                                     false,
                                     false,
+                                    None,
                                     cx,
                                 )
                             }
@@ -1244,14 +1336,15 @@ impl Workspace {
                                     show_all,
                                     w.gx.panel,
                                     false,
+                                    None,
                                     cx,
                                 )
                                 .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                                     w.gx_show_connections(cx)
                                 })),
                         };
-                        // under "Linked here" the rows sit lower than their slot, as the label does
-                        let shift = if linked_n > 0 && i >= layout.first_linked() {
+                        // under a label the rows sit lower than their slot, as the label does
+                        let shift = if layout.shifted_from().is_some_and(|s| i >= s) {
                             crate::sidebar_model::LINKED_SHIFT
                         } else {
                             0.
@@ -1314,6 +1407,12 @@ impl Workspace {
                         crate::plural::counted(files, "file")
                     )),
             )
+            .children((!self.refused.is_empty()).then(|| {
+                div()
+                    .flex_none()
+                    .text_color(c(Token::Ink2))
+                    .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
+            }))
             .child(
                 crate::ui::header_icon("dl-settings", "sliders")
                     .size(px(28.))
@@ -2093,6 +2192,16 @@ impl Workspace {
             crate::app::SaveStatus::Saving => "saving\u{2026}",
             crate::app::SaveStatus::Failed(_) => "not saved",
             _ if self.unsaved => "saving\u{2026}",
+            // The file is not text any more: nothing here is saved, and the note says why (§4.3).
+            _ if !self.refused.is_empty()
+                && self
+                    .current
+                    .as_deref()
+                    .and_then(|id| self.open_refused_file(id))
+                    .is_some() =>
+            {
+                "read only"
+            }
             _ => "saved",
         };
         let reader =

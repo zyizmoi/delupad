@@ -144,7 +144,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// One touch row. `two` adds the mono line under the title (the phone's note rows).
+    /// One touch row. `two` adds the mono line under the title (the phone's note rows); a
+    /// `refused` row is a file the library could not read (its path, and the sentence).
     #[allow(clippy::too_many_arguments)]
     fn touch_row(
         &self,
@@ -157,10 +158,14 @@ impl Workspace {
         level2: bool,
         active: bool,
         folder: bool,
+        refused: Option<&delu_doc::not_utf8::NotUtf8File>,
         m: Rows,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (open_id, menu_id) = (id.to_string(), id.to_string());
+        let refused_path = refused.map(|f| f.path.clone());
+
+        let is_refused = refused.is_some();
         let key = key.to_string();
         // a library row has its menu: a "..." that is always drawn (a touch screen has no hover), a
         // long press (design-notes: Library row, 500 ms) and a right-click
@@ -236,6 +241,18 @@ impl Workspace {
         };
         let two = sub.is_some();
         let probe = crate::devtools::row_probe(label.clone());
+        // Tests read a refused row's words (the phone's sentence, or the badge) from the probe;
+        // without the `devtools` feature the probe is a stub and the words are dropped.
+        let words = is_refused.then(|| {
+            if two {
+                sub.clone().unwrap_or_default()
+            } else {
+                delu_doc::not_utf8::NOT_UTF8_BADGE.to_string()
+            }
+        });
+        let words_probe = words.and_then(crate::devtools::row_probe);
+        // the row the keys are on, while the keyboard moved last (`tree_keys`, the drawer's too)
+        let ringed = self.tree_lit.as_deref() == Some(id);
         // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
         let hover = super::env(cx).input.hover();
         div()
@@ -270,7 +287,20 @@ impl Workspace {
             .when(hover && !active, |d| {
                 d.hover(|s| s.bg(Theme::sidebar_hover()))
             })
+            .when(ringed, |d| {
+                d.child(
+                    // inside the row: its clip would cut a ring outside it
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(m.radius))
+                        .border(px(crate::design::focus::RING_W))
+                        .border_color(crate::design::color::focus_ring())
+                        .when(cfg!(test), |d| d.debug_selector(|| "touch-row-ring".into())),
+                )
+            })
             .children(probe)
+            .children(words_probe)
             .children(lead)
             .child(
                 div()
@@ -280,26 +310,57 @@ impl Workspace {
                     .whitespace_nowrap()
                     .flex()
                     .flex_col()
-                    .child(div().overflow_hidden().text_ellipsis().child(label))
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            // the path is a file, so it is mono where the row has no sentence under it
+                            .when(is_refused && !two, |d| {
+                                d.font_family(crate::theme::MONO_FONT)
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::NORMAL)
+                            })
+                            .child(label),
+                    )
                     .children(sub.map(|s| {
                         div()
                             .font_family(crate::theme::MONO_FONT)
                             .text_size(px(11.5))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(c(Token::Ink3))
+                            .font_weight(if is_refused {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if is_refused {
+                                c(Token::Ink2)
+                            } else {
+                                c(Token::Ink3)
+                            })
                             .mt(px(1.))
                             .child(s)
                     })),
             )
-            .children(count.map(|n| {
-                div()
-                    .flex_none()
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(m.count))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c(Token::Ink3))
-                    .child(n.to_string())
-            }))
+            .children(match refused {
+                // a fact from the file's metadata: no fill, border, icon or radius
+                Some(_) => Some(
+                    div()
+                        .flex_none()
+                        .font_family(crate::theme::MONO_FONT)
+                        .text_size(px(m.count))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c(Token::Ink2))
+                        .child(delu_doc::not_utf8::NOT_UTF8_BADGE),
+                ),
+                None => count.map(|n| {
+                    div()
+                        .flex_none()
+                        .font_family(crate::theme::MONO_FONT)
+                        .text_size(px(m.count))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c(Token::Ink3))
+                        .child(n.to_string())
+                }),
+            })
             .children(more_btn)
             .children(press)
             .on_mouse_down(
@@ -307,7 +368,8 @@ impl Workspace {
                 cx.listener({
                     let id = id.to_string();
                     move |w, ev: &gpui::MouseDownEvent, window, cx| {
-                        if id.is_empty() || !w.row_has_menu(&id) {
+                        // no row menu: every action in it would touch the file's name or bytes
+                        if is_refused || id.is_empty() || !w.row_has_menu(&id) {
                             return;
                         }
                         w.open_touch_row_menu(&id, ev.position, gpui::Anchor::TopLeft, window, cx);
@@ -315,7 +377,11 @@ impl Workspace {
                 }),
             )
             .on_click(cx.listener(move |w, _: &gpui::ClickEvent, window, cx| {
-                if key == "graph" {
+                // A file the library cannot read opens its explanation, not a document
+                if let Some(path) = &refused_path {
+                    w.mobile.drawer = false;
+                    w.open_refused(path, cx);
+                } else if key == "graph" {
                     w.mobile.drawer = false;
                     if open_id == "all-connections" {
                         w.gx_show_connections(cx);
@@ -375,6 +441,7 @@ impl Workspace {
                     false,
                     false,
                     false,
+                    None,
                     m,
                     cx,
                 )
@@ -397,7 +464,7 @@ impl Workspace {
                 for (id, title) in items {
                     let active = current.as_deref() == Some(id.as_str());
                     q = q.child(self.touch_row(
-                        "doc", &id, title, None, None, None, true, active, false, m, cx,
+                        "doc", &id, title, None, None, None, true, active, false, None, m, cx,
                     ));
                 }
             }
@@ -413,6 +480,7 @@ impl Workspace {
             false,
             graph_on,
             false,
+            None,
             m,
             cx,
         ));
@@ -438,6 +506,7 @@ impl Workspace {
                     depth > 0 && false,
                     false,
                     true,
+                    None,
                     m,
                     cx,
                 ));
@@ -458,13 +527,61 @@ impl Workspace {
                     }
                 });
                 notes = notes.child(self.touch_row(
-                    "doc", &e.id, title, sub, None, None, true, active, false, m, cx,
+                    "doc", &e.id, title, sub, None, None, true, active, false, None, m, cx,
                 ));
             }
             row_y += m.height;
         }
+        // Files the library could not read: a group of their own after the notes, before "Linked here"
+        if !self.refused.is_empty() {
+            notes = notes.child(Self::touch_refused_label(self.refused.len(), m));
+            for f in &self.refused {
+                // the phone's second line says the whole sentence; a tablet or the drawer shows the badge
+                let sub = phone.then(|| delu_doc::not_utf8::NOT_UTF8_LABEL.to_string());
+                notes = notes.child(self.touch_row(
+                    "refused",
+                    &crate::tree_keys::refused_key(f),
+                    f.rel.clone(),
+                    sub,
+                    None,
+                    None,
+                    false,
+                    false,
+                    false,
+                    Some(f),
+                    m,
+                    cx,
+                ));
+            }
+        }
         self.mobile.active_y = active_y;
         (q.into_any_element(), notes.into_any_element())
+    }
+
+    /// The refused group's label: the sentence, and the count at the right.
+    fn touch_refused_label(n: usize, m: Rows) -> AnyElement {
+        div()
+            .flex_none()
+            .pt(px(16.))
+            .pb(px(6.))
+            .pl(px(18.))
+            .pr(px(8.))
+            .flex()
+            .items_center()
+            .text_size(px(m.label))
+            .line_height(px(16.))
+            .font_weight(FontWeight(650.))
+            .text_color(c(Token::Ink3))
+            .child(delu_doc::not_utf8::NOT_UTF8_LABEL)
+            .child(
+                div()
+                    .ml_auto()
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(m.count))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(n.to_string()),
+            )
+            .into_any_element()
     }
 
     fn touch_label(text: &str, m: Rows) -> AnyElement {
@@ -487,6 +604,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // the keyboard's cursor is the sidebar's and the drawer's, not this screen's
+        self.tree_lit = None;
         let ink3 = c(Token::Ink3);
         let tops = self.store.shown_tops();
         let active = self.store.active_top();
@@ -594,6 +713,12 @@ impl Workspace {
                         crate::plural::counted(files, "file")
                     )),
             )
+            .children((!self.refused.is_empty()).then(|| {
+                div()
+                    .flex_none()
+                    .text_color(c(Token::Ink2))
+                    .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
+            }))
             .child(
                 div()
                     .id("lib-folder")
@@ -661,6 +786,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.sync_sidebar_state(cx);
+        // the row the keys are on, while the keyboard moved last (the drawer's too)
+        self.tree_lit = self.tree_ring(window);
         let ink3 = c(Token::Ink3);
         let tops = self.store.shown_tops();
         let active = self.store.active_top();
@@ -692,6 +819,7 @@ impl Workspace {
                 false,
                 false,
                 false,
+                None,
                 TABLET,
                 cx,
             ));
@@ -710,6 +838,7 @@ impl Workspace {
                 false,
                 self.gx.panel,
                 false,
+                None,
                 TABLET,
                 cx,
             ));
@@ -826,6 +955,12 @@ impl Workspace {
                         crate::plural::counted(files, "file")
                     )),
             )
+            .children((!self.refused.is_empty()).then(|| {
+                div()
+                    .flex_none()
+                    .text_color(c(Token::Ink2))
+                    .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
+            }))
             .child(
                 div()
                     .id("sb-new")
