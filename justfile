@@ -19,6 +19,10 @@ default:
 setup:
     scripts/install-hooks.sh
 
+# Warm a new worktree's target/ from main-ci's dev build output (docs/development/worktree-warming.md).
+warm-worktree *args:
+    scripts/warm-worktree.sh "$@"
+
 # Dev run of the mac app on a scratch library, rebuilt and relaunched on change (scripts/mac-dev.sh).
 dev *args:
     scripts/install-hooks.sh

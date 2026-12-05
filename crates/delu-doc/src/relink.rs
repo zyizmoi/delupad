@@ -306,27 +306,29 @@ impl Relinks {
     }
 
     /// What two rewrites in a row come to: `later` follows this. A pair that composes back to the
-    /// same target (case aside) is dropped: an undo restores the bytes, so there is nothing for an
-    /// editor to follow, and no link the author wrote is re-cased.
+    /// same target is dropped: an undo restores the bytes, so there is nothing for an editor to
+    /// follow. Each kind uses its resolver's case rule: plain file URLs are exact paths (a real
+    /// case-only rename must be followed), wikis resolve by Unicode lower-case.
     pub fn then(&mut self, later: Relinks) {
-        fn chain(into: &mut HashMap<String, String>, later: HashMap<String, String>) {
+        fn chain(
+            into: &mut HashMap<String, String>,
+            later: HashMap<String, String>,
+            same: impl Fn(&str, &str) -> bool,
+        ) {
             for new in into.values_mut() {
-                if let Some((_, n)) = later
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(new.as_str()))
-                {
+                if let Some((_, n)) = later.iter().find(|(k, _)| same(k.as_str(), new.as_str())) {
                     new.clone_from(n);
                 }
             }
             for (old, new) in later {
                 into.entry(old).or_insert(new);
             }
-            // A pair that came back to what it was (case aside) is an undone rewrite: there is
-            // nothing for an editor holding that text to follow, and its case is the author's.
-            into.retain(|old, new| !old.eq_ignore_ascii_case(new));
+            into.retain(|old, new| !same(old.as_str(), new.as_str()));
         }
-        chain(&mut self.files, later.files);
-        chain(&mut self.wikis, later.wikis);
+        chain(&mut self.files, later.files, |a, b| a == b);
+        chain(&mut self.wikis, later.wikis, |a, b| {
+            a.to_lowercase() == b.to_lowercase()
+        });
     }
 
     /// What was rewritten between `was` and `now`, when that is all that differs: the links (in the
@@ -1253,6 +1255,30 @@ mod tests {
             r.url("delu-wiki:Renamed#h|x").as_deref(),
             Some("delu-wiki:Note#h|x")
         );
+    }
+
+    #[test]
+    fn a_case_only_rename_of_a_plain_file_is_followed() {
+        let mut r = Relinks::default();
+        r.files.insert("Note.md".into(), "Renamed.md".into());
+        let mut back = Relinks::default();
+        back.files.insert("Renamed.md".into(), "note.md".into());
+        r.then(back);
+        assert_eq!(
+            r.files.get("Note.md").map(String::as_str),
+            Some("note.md"),
+            "plain paths resolve with the filesystem's case"
+        );
+    }
+
+    #[test]
+    fn a_non_ascii_wiki_round_trip_leaves_no_follow() {
+        let mut r = Relinks::default();
+        r.wikis.insert("ärger".into(), "Renamed".into());
+        let mut back = Relinks::default();
+        back.wikis.insert("Renamed".into(), "Ärger".into());
+        r.then(back);
+        assert_eq!(r.wikis.get("ärger"), None);
     }
 
     #[test]
