@@ -23,13 +23,15 @@ use web_time::Instant;
 pub(crate) const SAVE_DELAY: Duration = Duration::from_millis(500);
 const SAVE_MAX_DELAY: Duration = Duration::from_secs(2);
 
-/// What a save brings back for the entry's row: title, icon, plain body, reminders, links.
+/// What a save brings back for the entry's row: title, icon, plain body, reminders, mentions and
+/// `[[…]]` links (the last for the sidebar's "Linked here" until the library lists the note again).
 pub(crate) type SaveParts = (
     String,
     Option<String>,
     String,
     Vec<crate::model::InlineReminder>,
     Vec<crate::model::DocLink>,
+    Vec<String>,
 );
 
 actions!(
@@ -3173,11 +3175,12 @@ impl Workspace {
         ed: Option<Entity<Editor>>,
         meta: crate::store::Meta,
         name_due: bool,
-        (title, icon, body, reminders, links): SaveParts,
+        (title, icon, body, reminders, links, wiki): SaveParts,
         clean: bool,
         cx: &mut Context<Self>,
     ) {
         let id = &id;
+        self.shell.note_saved_wiki(id, meta.modified, wiki);
         self.graph_saved(cx);
         // The file's name follows the new title off this thread (links to it are rewritten, a 正文's folder moves).
         if name_due {
@@ -3311,6 +3314,7 @@ impl Workspace {
             doc.plain_text(),
             doc.reminders(),
             doc.doc_links(),
+            delu_doc::markdown::wiki_links(doc),
         );
         match self
             .store
