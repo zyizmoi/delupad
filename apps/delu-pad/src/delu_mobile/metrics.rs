@@ -108,10 +108,19 @@ pub(crate) enum MarginShape {
 
 /// The layout's margin shape: the column where there is room (Wide, and Expanded with the
 /// library closed), the glyph gutter everywhere else (design-notes 11.4).
-pub(crate) fn margin_shape(layout: Layout, library_pinned: bool) -> MarginShape {
+///
+/// The Connections panel takes the margin's place beside the text (idea-visualisation spec §6.2):
+/// while it is open the margin is the glyph gutter, so the 620 measure never shrinks for chrome.
+/// The workspace computes this once per frame, from the frame's own panel state, and records it
+/// ([`set_shape`]); the editor and the top bar read that one value.
+pub(crate) fn margin_shape(
+    layout: Layout,
+    library_pinned: bool,
+    connections_panel: bool,
+) -> MarginShape {
     match layout {
-        Layout::Wide => MarginShape::Column,
-        Layout::Expanded if !library_pinned => MarginShape::Column,
+        Layout::Wide if !connections_panel => MarginShape::Column,
+        Layout::Expanded if !library_pinned && !connections_panel => MarginShape::Column,
         _ => MarginShape::Gutter,
     }
 }
@@ -405,11 +414,37 @@ mod tests {
 
     #[test]
     fn the_margin_is_a_column_only_where_there_is_room() {
-        assert_eq!(margin_shape(Layout::Wide, true), MarginShape::Column);
-        assert_eq!(margin_shape(Layout::Expanded, false), MarginShape::Column);
-        assert_eq!(margin_shape(Layout::Expanded, true), MarginShape::Gutter);
-        assert_eq!(margin_shape(Layout::Medium, false), MarginShape::Gutter);
-        assert_eq!(margin_shape(Layout::Compact, false), MarginShape::Gutter);
+        assert_eq!(margin_shape(Layout::Wide, true, false), MarginShape::Column);
+        assert_eq!(
+            margin_shape(Layout::Wide, false, false),
+            MarginShape::Column
+        );
+        assert_eq!(
+            margin_shape(Layout::Expanded, false, false),
+            MarginShape::Column
+        );
+        assert_eq!(
+            margin_shape(Layout::Expanded, true, false),
+            MarginShape::Gutter
+        );
+        assert_eq!(
+            margin_shape(Layout::Medium, false, false),
+            MarginShape::Gutter
+        );
+        assert_eq!(
+            margin_shape(Layout::Compact, false, false),
+            MarginShape::Gutter
+        );
+        // the Connections panel is the margin's replacement: the gutter, so the measure holds
+        assert_eq!(margin_shape(Layout::Wide, false, true), MarginShape::Gutter);
+        assert_eq!(
+            margin_shape(Layout::Expanded, false, true),
+            MarginShape::Gutter
+        );
+        assert_eq!(
+            margin_shape(Layout::Expanded, true, true),
+            MarginShape::Gutter
+        );
     }
 
     #[test]

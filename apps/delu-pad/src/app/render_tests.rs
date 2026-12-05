@@ -41,7 +41,14 @@ fn main_views_draw(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     for s in SIZES {
         draw(cx, &ws, s);
-        for v in [View::Default, View::Folder, View::Trash] {
+        for v in [
+            View::Default,
+            View::Folder,
+            View::Trash,
+            View::List(crate::delu_shell::Quick::Today),
+            View::List(crate::delu_shell::Quick::Inbox),
+            View::List(crate::delu_shell::Quick::Pinned),
+        ] {
             ws.update(cx, |w, cx| w.show_view(v, cx));
             draw(cx, &ws, s);
         }
@@ -817,6 +824,34 @@ fn voice_card_keys_beat_the_editor(cx: &mut TestAppContext) {
     });
 }
 
+/// ⌘K then typing at once: every letter lands in the palette's field, not in the note behind it
+/// (audit 17: "parkng" arrived as "rkng").
+#[gpui::test]
+fn the_palette_takes_the_keys_from_the_first_frame(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let before = ws.read_with(cx, note_markdown);
+    // the keyboard: ⌘K, then six letters with no frame between them
+    cx.simulate_keystrokes("cmd-k");
+    cx.simulate_keystrokes("p a r k n g");
+    ws.read_with(cx, |w, cx| {
+        assert!(w.search_open, "the palette is open");
+        assert_eq!(w.search.read(cx).text, "parkng", "no keystroke is dropped");
+    });
+    // the sidebar row's search too (it dispatches the same action, from the row's own handler)
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    cx.simulate_keystrokes("p a r k n g");
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.search.read(cx).text, "parkng", "from the row")
+    });
+    // nothing of it reached the note
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    cx.run_until_parked();
+    let after = ws.read_with(cx, note_markdown);
+    assert_eq!(before, after, "the note is untouched");
+}
+
 /// ⌘K opens the palette whatever has (or lacks) the focus: a stale focus (the toast's Undo button, gone
 /// once clicked) or none at all (a fresh load) leaves the window root as the dispatch path, and the
 /// workspace's own listeners are not on it.
@@ -1425,6 +1460,34 @@ fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppCo
     );
 }
 
+/// A window over one top-level folder lists that library's notes and folders: the library's own
+/// row goes and its contents take its place. (Dropping the depth-1 rows too emptied the whole
+/// Notes list of a one-library window.)
+#[gpui::test]
+fn a_single_library_lists_its_notes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        let names: Vec<&str> = w
+            .sidebar_model
+            .rows
+            .iter()
+            .map(|r| r.title.as_ref())
+            .collect();
+        assert!(
+            names.contains(&"Newsletter") && names.contains(&"Parking"),
+            "{names:?}"
+        );
+        assert!(
+            w.sidebar_model
+                .rows
+                .iter()
+                .all(|r| !r.id.starts_with("top:")),
+            "the library's own row is not drawn: {names:?}"
+        );
+    });
+}
+
 /// The Delu sidebar's Rename opens an inline field in the row: typing and Enter rename the note,
 /// Esc leaves the name as it was (QA 25, 29: the row menu's Rename did nothing).
 #[gpui::test]
@@ -1454,6 +1517,13 @@ fn the_sidebar_rename_edits_the_row_in_place(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.rename.is_some()),
         "the field opens"
     );
+    let focused = cx.update(|window, cx| {
+        ws.read(cx)
+            .rename
+            .as_ref()
+            .is_some_and(|r| r.field.read(cx).is_focused(window))
+    });
+    assert!(focused, "the rename field takes the keys");
     cx.simulate_input("Scratch");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -1685,18 +1755,26 @@ fn every_palette_command_runs_from_trash_graph_and_settings(cx: &mut TestAppCont
             open_page(&ws, cx, page, true);
             draw(cx, &ws, (1360., 900.));
             let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
-            cx.update(|window, cx| {
+            let listed = cx.update(|window, cx| {
                 ws.update(cx, |w, cx| {
                     w.open_search(window, cx);
                     w.search.update(cx, |f, cx| f.set_text(cmd.title, cx));
-                    let ix = w
-                        .palette_rows(cx)
+                    let rows = w.palette_rows(cx);
+                    let at = rows
                         .iter()
-                        .position(|r| matches!(r, Row::Command(i) if *i == c))
-                        .expect("the command is listed");
-                    w.run_palette_row(ix, window, cx);
+                        .position(|r| matches!(r, Row::Command(i) if *i == c));
+                    if cmd.ctx() == crate::delu_palette::CmdCtx::Note {
+                        assert!(at.is_none(), "{} is a note command, from {page}", cmd.title);
+                        w.close_search(window, cx);
+                        return false;
+                    }
+                    w.run_palette_row(at.expect("the command is listed"), window, cx);
+                    true
                 })
             });
+            if !listed {
+                continue;
+            }
             cx.run_until_parked();
             let at = format!("{} from {page}", cmd.title);
             ws.read_with(cx, |w, _| match cmd.title {
@@ -2474,6 +2552,423 @@ mod region_counts {
             }
         }
     }
+}
+
+/// The palette's placeholder is the design's phrase, not the legacy field label (B3-48).
+#[gpui::test]
+fn the_palette_placeholder_is_the_designs_phrase(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(
+            w.search.read(cx).placeholder().as_ref(),
+            "Search or jump to\u{2026}"
+        )
+    });
+}
+
+/// The note's own commands are offered on a note and nowhere else (B3-49): the Graph, Tensions,
+/// Trash and Settings keep the commands that work there.
+#[gpui::test]
+fn the_palette_offers_note_commands_only_on_a_note(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let titles = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| -> Vec<&'static str> {
+        ws.update(cx, |w, cx| {
+            w.search.update(cx, |f, cx| f.set_text("", cx));
+            w.palette_rows(cx)
+                .iter()
+                .filter_map(|r| match r {
+                    Row::Command(c) => Some(crate::delu_palette::COMMANDS[*c].title),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    let note = titles(&ws, cx);
+    for t in ["Check me", "Turn block into to-do", "Add link"] {
+        assert!(note.contains(&t), "{t} on a note");
+    }
+    for (page, view) in [
+        ("graph", View::Graph),
+        ("trash", View::Trash),
+        ("settings", View::Settings),
+    ] {
+        ws.update(cx, |w, cx| w.show_view(view, cx));
+        draw(cx, &ws, (1360., 900.));
+        let away = titles(&ws, cx);
+        for t in ["Check me", "Turn block into to-do", "Add link"] {
+            assert!(!away.contains(&t), "{t} from {page}");
+        }
+        assert!(
+            away.contains(&"Open graph"),
+            "the Graph command from {page}"
+        );
+    }
+}
+
+/// A folder in the palette is a folder row with its count, never a note with a doc icon; running
+/// it opens the folder's page (B3-50).
+#[gpui::test]
+fn a_folder_in_the_palette_is_a_folder_row(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Essays/Parking".to_owned(),
+                "# Parking\n\nCities copy the same quota.\n".to_owned(),
+            ),
+            ("Journal/Day".to_owned(), "# Day\n".to_owned()),
+        ],
+    );
+    draw(cx, &ws, (1360., 900.));
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the folder")
+    });
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.search.update(cx, |f, cx| f.set_text("Essays", cx));
+        let rows = w.palette_rows(cx).to_vec();
+        let folder = rows
+            .iter()
+            .position(|r| matches!(r, Row::Folder(_)))
+            .expect("a folder row");
+        let i = match rows[folder] {
+            Row::Folder(i) => i,
+            _ => unreachable!(),
+        };
+        assert_eq!(w.entries[i].id, essays);
+        // never a note as well
+        assert!(
+            !rows
+                .iter()
+                .any(|r| matches!(r, Row::Note(n) if w.entries[*n].meta.folder.is_some()))
+        );
+    });
+    // "Parking" is the note only
+    let rows = ws.update(cx, |w, cx| {
+        w.search.update(cx, |f, cx| f.set_text("Parking", cx));
+        w.palette_rows(cx).to_vec()
+    });
+    assert!(rows.iter().any(|r| matches!(r, Row::Note(_))));
+    assert!(!rows.iter().any(|r| matches!(r, Row::Folder(_))));
+    // Enter on the folder row opens its page
+    ws.update_in(cx, |w, window, cx| {
+        w.search.update(cx, |f, cx| f.set_text("Essays", cx));
+        let rows = w.palette_rows(cx);
+        let ix = rows
+            .iter()
+            .position(|r| matches!(r, Row::Folder(_)))
+            .expect("the folder row");
+        w.run_palette_row(ix, window, cx);
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Folder);
+        assert_eq!(w.folder_current.as_deref(), Some(essays.as_str()));
+        assert!(!w.search_open);
+    });
+}
+
+/// B2-23: a `Folder/*` line still hides the notes it does not name, but the folder now ends with
+/// "Show all n"; the click reveals them, and a reload hides them again. The count still says 3.
+#[gpui::test]
+fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned()),
+            ("Essays/B".to_owned(), "# B\n\nTwo.\n".to_owned()),
+            ("Essays/C".to_owned(), "# C\n\nThree.\n".to_owned()),
+            (
+                ".delu/folder-order".to_owned(),
+                "Essays\nEssays/*\nEssays/A.md\n".to_owned(),
+            ),
+        ],
+    );
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the folder")
+    });
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.expanded.insert(essays.clone());
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.sidebar_model.counts.get(&essays), Some(&3), "the count");
+        let rows = &w.sidebar_model.rows;
+        let more = rows
+            .iter()
+            .find(|r| r.hidden.is_some())
+            .expect("a Show all row");
+        assert_eq!(more.title.as_ref(), "Show all 2");
+        let a = rows
+            .iter()
+            .position(|r| r.title == "A")
+            .expect("A is listed");
+        let at = rows
+            .iter()
+            .position(|r| r.hidden.is_some())
+            .expect("the row");
+        assert!(at > a, "the row sits at the folder's foot");
+        assert!(!rows.iter().any(|r| r.title == "B" || r.title == "C"));
+    });
+    let b = cx.debug_bounds("dl-show-all").expect("the Show all row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        let rows = &w.sidebar_model.rows;
+        assert!(rows.iter().all(|r| r.hidden.is_none()), "the row is gone");
+        let names: Vec<&str> = rows.iter().map(|r| r.title.as_ref()).collect();
+        assert!(names.contains(&"B") && names.contains(&"C"), "{names:?}");
+        // A keeps its first place among the children
+        let kids: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.depth == 1)
+            .map(|r| r.title.as_ref())
+            .collect();
+        assert_eq!(kids.first(), Some(&"A"), "{kids:?}");
+    });
+    // a reload: the window's reveal is gone (nothing is saved), the hiding returns, the count holds
+    ws.update(cx, |w, cx| {
+        w.show_all_folders.clear();
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.sidebar_model.rows.iter().any(|r| r.hidden == Some(2)),
+            "hidden again"
+        );
+        assert_eq!(w.sidebar_model.counts.get(&essays), Some(&3));
+    });
+}
+
+/// B2-12, B2-62: the 620 measure holds with the Connections panel open, and the panel falls back
+/// to the sheet where a column would shrink it. The page spreads its air both sides with the
+/// sidebar closed (B2-62).
+#[gpui::test]
+fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
+    use crate::delu_mobile::metrics::{MarginShape, current_shape};
+    let (ws, cx) = open_with_note(cx);
+    // 1440, sidebar closed: the composition is centred, not pinned 98 px from the left
+    ws.update(cx, |w, _| w.sidebar_open = false);
+    draw(cx, &ws, (1440., 900.));
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    assert!((f32::from(text.origin.x) - 214.).abs() <= 1., "{text:?}");
+    assert!((f32::from(text.size.width) - 620.).abs() <= 1., "{text:?}");
+    // the sidebar open: the mockup's 98 px inset returns
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1440., 900.));
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    // the page starts after the sidebar, then the mockup's 98 px inset
+    let inset = f32::from(text.origin.x) - crate::theme::SIDEBAR_WIDTH;
+    assert!((inset - 98.).abs() <= 1., "{text:?}");
+    assert!((f32::from(text.size.width) - 620.).abs() <= 1., "{text:?}");
+    // the panel opens beside it: the measure does not move, the margin becomes the gutter
+    ws.update(cx, |w, cx| {
+        w.gx.panel = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let panel_text = cx.debug_bounds("page-text").expect("the text column");
+    assert!(
+        (f32::from(panel_text.size.width) - 620.).abs() <= 1.,
+        "{panel_text:?}"
+    );
+    assert_eq!(current_shape(), MarginShape::Gutter);
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_none(),
+        "a column at 1440"
+    );
+    // 1000 with the sidebar pinned: the panel is the sheet, and the measure is what it was without it
+    ws.update(cx, |w, cx| {
+        w.gx.panel = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1000., 900.));
+    let before = cx.debug_bounds("page-text").expect("the text column");
+    ws.update(cx, |w, cx| {
+        w.gx.panel = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1000., 900.));
+    let after = cx.debug_bounds("page-text").expect("the text column");
+    assert_eq!(
+        f32::from(before.size.width),
+        f32::from(after.size.width),
+        "the panel takes nothing from the measure"
+    );
+    assert!(
+        cx.debug_bounds("gx-panel-sheet").is_some(),
+        "the sheet at 1000"
+    );
+}
+
+/// B2-42: the Connections pill is 26 high and shows its open state as an inset outline.
+#[gpui::test]
+fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        // connections to draw a chip for
+        w.gx.panel = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let chip = cx
+        .debug_bounds("tb-conn")
+        .expect("the reader's Connections chip");
+    assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
+    assert!(cx.debug_bounds("tb-conn-open").is_none(), "closed");
+    ws.update(cx, |w, cx| {
+        w.gx.panel = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let chip = cx.debug_bounds("tb-conn").expect("the chip while open");
+    assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
+    assert!(
+        cx.debug_bounds("tb-conn-open").is_some(),
+        "the inset outline marks it open"
+    );
+}
+
+/// B2-10: the cadence picked in the top bar's menu is saved, and the bridge follows the saved
+/// setting; a reload reads it back.
+#[gpui::test]
+fn the_cadence_menu_saves_its_choice(cx: &mut TestAppContext) {
+    use crate::delu_settings::Cadence;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.shell.cadence_open = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.select_cadence(Cadence::OnAsk, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.shell.cadence_open, "the menu closes");
+        assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
+        assert_eq!(
+            w.reader.bridge.as_ref().map(|b| b.mode()),
+            Some(delu_ai::Mode::Manual),
+            "the live bridge follows"
+        );
+        assert_eq!(
+            w.shell_mode_label(),
+            Cadence::OnAsk.label(),
+            "the button reads it"
+        );
+    });
+    // a reload: the same saved settings
+    crate::settings::load();
+    assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
+    // back to the demo's cadence
+    ws.update(cx, |w, cx| w.select_cadence(Cadence::Paragraph, cx));
+}
+
+/// B2-25: Today, Inbox and Pinned are pages: the sidebar row moves to a place with a header and a
+/// list of notes, nothing unfolds under the nav, and Back returns to the note.
+#[gpui::test]
+fn today_is_a_page_not_a_disclosure_row(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
+    let (ws, cx) = open_with_note(cx);
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    draw(cx, &ws, (1440., 900.));
+    let tree = ws.read_with(cx, |w, _| w.sidebar_model.rows.len());
+    let b = cx.debug_bounds("dl-quick-Today").expect("the Today row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::List(Quick::Today));
+        assert_eq!(
+            w.sidebar_model.rows.len(),
+            tree,
+            "no note rows unfold under the nav"
+        );
+        assert!(!w.sidebar_model.quick[0].is_empty(), "Today has notes");
+    });
+    // the page draws its notes
+    assert!(
+        cx.debug_bounds("quick-row").is_some(),
+        "the page lists notes"
+    );
+    // Back returns to the note
+    cx.simulate_keystrokes("cmd-[");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.current, Some(note));
+    });
+}
+
+/// The three pages' routes: `#/today`, `#/inbox`, `#/pinned`, each a place with a name.
+#[gpui::test]
+fn the_quick_pages_are_history_places(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
+    use crate::nav_history::{Place, Route, hash_for, route_from_hash};
+    let _ = open(cx);
+    for (q, place, hash) in [
+        (Quick::Today, Place::Today, "#/today"),
+        (Quick::Inbox, Place::Inbox, "#/inbox"),
+        (Quick::Pinned, Place::Pinned, "#/pinned"),
+    ] {
+        assert_eq!(hash_for(&place, "general"), hash);
+        assert_eq!(
+            route_from_hash(hash, |_| true),
+            Route::Open(place.clone()),
+            "{hash}"
+        );
+        assert_eq!(q.slug(), hash.trim_start_matches("#/"));
+    }
+}
+
+/// B2-25 on a phone: the drawer closes on the tap, the page fills the pane, and Back returns.
+#[gpui::test]
+fn the_phone_drawer_opens_the_today_page(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("phone-sidebar")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+    let row = cx
+        .debug_bounds("tr-quick-Today")
+        .expect("Today in the drawer");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "the drawer closed under the page");
+        assert_eq!(w.view, View::List(Quick::Today));
+    });
+    assert!(
+        cx.debug_bounds("quick-row").is_some(),
+        "the page fills the pane"
+    );
+    cx.simulate_keystrokes("cmd-[");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| assert_eq!(w.view, View::Doc));
 }
 
 /// The editor's text as Markdown, as the reader's mirror gets it.

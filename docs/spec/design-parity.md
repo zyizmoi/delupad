@@ -35,7 +35,7 @@ What the 0.38% is (light): the status bar path text and the sidebar footer (web-
 - Check me key cap: the glyphs inside the key cap differ slightly from the mockup's.
 
 ## Choices
-- Folder order and default expansion: `.delu/folder-order` in the library (a " +" suffix opens a folder by default; `Folder/*` shows only the children listed by name; `- Name` hides a folder from the tree, its notes still count).
+- Folder order and default expansion: `.delu/folder-order` in the library (a " +" suffix opens a folder by default; `Folder/*` shows only the children listed by name, and a folder that hides any ends with "Show all n", which reveals them for the session; `- Name` hides a folder from the tree, its notes still count).
 - Demo data: `platforms/web/demo_filler.py` adds sample notes on a staged copy at build time (never in the repo): Essays 7, Reading notes 38, Life admin 12, Journal 214, Inbox 3 (the notes outside any folder), plus 138 in an `Archive` folder the tree hides, so the footer reads 412 files. The mockup's own folder counts add to 274, so the other 138 have to live somewhere. Bundle size 2.8 KB to 7.1 KB packed; first load measured 3 runs each with and without the filler (median 2.8 s both, runs vary 2.3-6.3 s), no measurable cost.
 - The contradiction card sits 9 px higher than its paragraph, as in the mockup (`--y:-6px`).
 - Today = notes modified today. Pinned = frontmatter `pinned: true`. Inbox = notes in a folder named Inbox or with no folder.

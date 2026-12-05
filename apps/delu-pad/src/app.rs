@@ -478,6 +478,8 @@ pub enum View {
     Settings,
     /// The idea graph and its lists (delu_graph/ui/).
     Graph,
+    /// Today, Inbox or Pinned: a page of notes (B2-25). Not a full-page surface: the sidebar stays.
+    List(crate::delu_shell::Quick),
 }
 
 /// A confirmation dialog and the pages it is about.
@@ -653,6 +655,9 @@ pub struct Workspace {
     pub(crate) window: AnyWindowHandle,
     /// The search dialog (command-center style) is open.
     pub search_open: bool,
+    /// The palette's field has not taken the keys yet: keys typed before its first painted frame go
+    /// into it from the root listener (B3-17). Cleared by the field's prepaint and on close.
+    pub(crate) search_focus_pending: std::rc::Rc<std::cell::Cell<bool>>,
     /// The document being read off the main thread because it was still
     /// only in iCloud (#406); opened when it arrives unless another was.
     pub downloading: Option<String>,
@@ -713,6 +718,9 @@ pub struct Workspace {
     pub(crate) synced_note_generation: u64,
     pub list_scroll: ScrollHandle,
     pub search_scroll: ScrollHandle,
+    /// The Today, Inbox and Pinned pages' list (one handle for the three; the page starts at its
+    /// top again when another opens).
+    pub(crate) quick_scroll: UniformListScrollHandle,
     /// Lowercased titles and bodies and the last query's hits, see [`crate::search::SearchCache`].
     pub search_cache: std::cell::RefCell<crate::search::SearchCache>,
     /// The palette's rows for the last (query, entries generation, case option); see `palette_rows`.
@@ -754,6 +762,10 @@ pub struct Workspace {
     pub folded_tops: std::collections::HashSet<String>,
     /// Expanded pages of the 我的文档 tree.
     pub expanded: HashSet<String>,
+    /// Folders whose "Show all n" was pressed: their `Folder/*` line hides nothing for the session
+    /// (B2-23). The reveal clears when the library is listed again (`show_all_gen`).
+    pub(crate) show_all_folders: HashSet<String>,
+    pub(crate) show_all_gen: u64,
     pub move_dlg: Option<crate::tree::MoveDialog>,
     /// 导出 Markdown 设置.
     pub export_md: Option<crate::transfer::ExportMd>,
@@ -944,7 +956,9 @@ impl Workspace {
         let start_later = listed.is_none();
         let entries = listed.unwrap_or_default();
         let search = cx.new(|cx| {
-            let mut f = TextField::new("搜索", cx);
+            // the design's phrase (DESIGN.md 10b, design-notes 7); the palette is the command center
+            let mut f =
+                TextField::new(crate::settings::tr("搜索或跳转…", "Search or jump to…"), cx);
             f.placeholder_color = Theme::text_disabled();
             f
         });
@@ -1294,6 +1308,7 @@ impl Workspace {
             tree_writes: Default::default(),
             window: window.window_handle(),
             search_open: false,
+            search_focus_pending: Default::default(),
             downloading: None,
             opening: None,
             preloaded: None,
@@ -1331,6 +1346,7 @@ impl Workspace {
             synced_note_generation: 0,
             list_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
+            quick_scroll: UniformListScrollHandle::new(),
             search_cache: Default::default(),
             palette_memo: Default::default(),
             palette_tags: Default::default(),
@@ -1358,6 +1374,8 @@ impl Workspace {
             shortcuts: false,
             folded_tops: Default::default(),
             expanded: HashSet::new(),
+            show_all_folders: HashSet::new(),
+            show_all_gen: u64::MAX,
             move_dlg: None,
             export_md: None,
             import_apps: None,
@@ -2543,7 +2561,21 @@ impl Workspace {
         if view == View::Trash {
             self.trash = self.store.list_trash();
         }
+        // a page for a note list starts at its top; today's list is yesterday's no more
+        if matches!(view, View::List(_)) && view != self.view {
+            self.quick_scroll
+                .scroll_to_item(0, gpui::ScrollStrategy::Top);
+        }
         self.view = view;
+        // A list page has no editor to take the keys, so the workspace root takes them (B2-25):
+        // otherwise a key pressed on the page reaches no handler. Deferred: the frame that draws
+        // the page is still on this window's stack.
+        if matches!(view, View::List(_)) {
+            let (window, focus) = (self.window, self.focus.clone());
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| window.focus(&focus, cx));
+            });
+        }
         self.row_menu = None;
         self.trash_menu = None;
         self.trash_days_menu = false;
@@ -3738,6 +3770,18 @@ impl Workspace {
         } else {
             None
         };
+        // The margin's shape is one value for the frame: the Connections panel takes the margin's
+        // place beside the note, so the 620 measure never shrinks for chrome (B2-12). Computed before
+        // the bars and the editor, which both lay out for it.
+        crate::delu_mobile::metrics::set_shape(crate::delu_mobile::metrics::margin_shape(
+            layout,
+            self.sidebar_open,
+            // the panel draws only over the note it reads; without one it takes no room
+            self.view == View::Doc && self.gx.panel && self.reader.path.is_some(),
+        ));
+        // the page pane: the window less the sidebar (the Connections panel takes its own 340)
+        let pane_w =
+            crate::delu_mobile::pane_width(layout, vw, self.sidebar_open, self.sidebar_w(window));
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
@@ -3820,7 +3864,7 @@ impl Workspace {
                                     (!compact).then(|| self.reader_focus_footer(cx)).flatten(),
                                 ),
                         )
-                        .children(self.gx_panel(cx))
+                        .children(self.gx_panel(pane_w, cx))
                         .children(self.render_shortcuts(cx)),
                 )
                 .child(if compact {
@@ -3849,6 +3893,7 @@ impl Workspace {
                     .into_any_element()
             }
             View::Graph => self.gx_view(window, cx),
+            View::List(kind) => self.render_quick_page(kind, cx),
         };
         let move_dlg = self.render_move_dialog(cx);
         let sync_dlg = self.sync_merge_dialog(cx);
@@ -4315,6 +4360,23 @@ impl Workspace {
             )
             .capture_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
+                // The palette's first frame has not come yet: a printable key goes into its field,
+                // not into the note behind it (B3-17). Once the field has the keys, this is off.
+                if w.search_open
+                    && w.search_focus_pending.get()
+                    && !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && let Some(ch) = k.key_char.as_deref().filter(|c| !c.is_empty())
+                {
+                    let ch = ch.to_owned();
+                    w.search.update(cx, |f, cx| {
+                        let text = format!("{}{ch}", f.text);
+                        f.set_text(&text, cx);
+                    });
+                    w.search_sel = w.default_search_sel(cx);
+                    w.notify_palette(cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.voice_key(k.key.as_str(), window, cx)
                 {

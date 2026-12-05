@@ -80,9 +80,6 @@ const TABLET: Rows = Rows {
     radius: 6.,
 };
 
-/// The quick rows, in the order of `shell.quick`.
-const QUICK: [&str; 3] = ["Today", "Inbox", "Pinned"];
-
 impl Workspace {
     /// The note rows of the tree, in the library's folder order: what both the phone screen and
     /// the tablet sidebar list under "Notes".
@@ -92,16 +89,13 @@ impl Workspace {
         let rows: Vec<(&Entry, usize)> = crate::tree::Tree::new(&self.entries)
             .rows(|id| crate::shared_store::top_of_row(id).is_some() || self.expanded.contains(id))
             .into_iter()
-            .filter(|(e, d)| {
-                !(single
-                    && (crate::shared_store::top_of_row(&e.id).is_some()
-                        || (*d == 1 && self.shell_is_note(e))))
-            })
+            // the library's own row goes with one top-level folder; its contents take its place
+            .filter(|(e, _)| !(single && crate::shared_store::top_of_row(&e.id).is_some()))
             .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
             .collect();
         match self.shell.order() {
             Some(order) if !order.is_empty() => {
-                crate::delu_shell::reorder(rows, order, self.shell.listed())
+                crate::delu_shell::reorder(rows, order, self.shell.listed(), &self.show_all_folders)
             }
             _ => rows,
         }
@@ -323,10 +317,16 @@ impl Workspace {
                         w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
                     }
                 } else if key == "quick" {
-                    // Today, Inbox and Pinned open into their list of notes, as on the desktop
-                    if let Some(i) = QUICK.iter().position(|n| *n == open_id) {
-                        w.shell.quick[i] = !w.shell.quick[i];
+                    // Today, Inbox and Pinned are pages, as on the desktop: the drawer closes under
+                    // the page it opened, and the workspace root takes the keys (B2-25)
+                    w.mobile.drawer = false;
+                    if let Some(kind) = crate::delu_shell::Quick::ALL
+                        .into_iter()
+                        .find(|q| q.title() == open_id)
+                    {
+                        w.show_view(View::List(kind), cx);
                     }
+                    window.focus(&w.focus, cx);
                     cx.notify();
                 } else if folder {
                     if !w.expanded.remove(&open_id) {
@@ -363,7 +363,11 @@ impl Workspace {
             ("Pinned", "pin-tack", None),
         ];
         let mut q = div().flex_none().flex().flex_col().px(px(8.));
-        for (i, (name, ico, n)) in quick.into_iter().enumerate() {
+        for (name, ico, n) in quick.into_iter() {
+            let active = crate::delu_shell::Quick::ALL
+                .into_iter()
+                .find(|k| k.title() == name)
+                .is_some_and(|k| self.view == View::List(k));
             q = q.child(
                 self.touch_row(
                     "quick",
@@ -373,34 +377,13 @@ impl Workspace {
                     Some(ic(ico)),
                     n,
                     false,
-                    false,
+                    active,
                     false,
                     m,
                     cx,
                 )
                 .into_any_element(),
             );
-            if self.shell.quick[i] {
-                let items = self.sidebar_model.quick[i].clone();
-                if items.is_empty() {
-                    q = q.child(
-                        div()
-                            .pl(px(m.lv2))
-                            .h(px(m.height * 0.7))
-                            .flex()
-                            .items_center()
-                            .text_size(px(m.font - 2.))
-                            .text_color(ink3)
-                            .child("Nothing here yet"),
-                    );
-                }
-                for (id, title) in items {
-                    let active = current.as_deref() == Some(id.as_str());
-                    q = q.child(self.touch_row(
-                        "doc", &id, title, None, None, None, true, active, false, m, cx,
-                    ));
-                }
-            }
         }
         let graph_on = self.view == View::Graph;
         q = q.child(self.touch_row(

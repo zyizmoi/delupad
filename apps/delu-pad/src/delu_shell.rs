@@ -11,8 +11,6 @@ use std::collections::HashMap;
 /// Window state of the shell.
 #[derive(Default)]
 pub(crate) struct Shell {
-    /// Today, Inbox and Pinned: which are opened into a list of notes.
-    pub(crate) quick: [bool; 3],
     /// The note whose folders were last opened in the sidebar.
     revealed: Option<String>,
     /// Tries made to open the latest note on the empty page (guards a note that will not open).
@@ -36,6 +34,67 @@ pub(crate) struct Shell {
     lib_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// When "Check me" was last pressed: the pear button hops from then (design/motion.md).
     pub(crate) check_at: std::cell::Cell<Option<web_time::Instant>>,
+}
+
+/// The sidebar's three places, each a page of its own (navigation spec 5.1; audit 25): Today,
+/// Inbox and Pinned are destinations, not rows that unfold into a list under the nav.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Quick {
+    Today,
+    Inbox,
+    Pinned,
+}
+
+impl Quick {
+    /// The three, in the sidebar's order.
+    pub const ALL: [Quick; 3] = [Quick::Today, Quick::Inbox, Quick::Pinned];
+
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Quick::Today => "Today",
+            Quick::Inbox => "Inbox",
+            Quick::Pinned => "Pinned",
+        }
+    }
+
+    #[must_use]
+    pub fn icon(self) -> &'static str {
+        match self {
+            Quick::Today => "today",
+            Quick::Inbox => "inbox",
+            Quick::Pinned => "pin-tack",
+        }
+    }
+
+    /// Its list in `SidebarModel::quick` (and the page's rows).
+    #[must_use]
+    pub fn index(self) -> usize {
+        match self {
+            Quick::Today => 0,
+            Quick::Inbox => 1,
+            Quick::Pinned => 2,
+        }
+    }
+
+    /// The web history hash's name (`#/today`, navigation spec 8.2): the routes are the web's and
+    /// the tests'.
+    #[cfg(any(target_family = "wasm", test))]
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Quick::Today => "today",
+            Quick::Inbox => "inbox",
+            Quick::Pinned => "pinned",
+        }
+    }
+
+    /// The place a route's name says, if any.
+    #[cfg(any(target_family = "wasm", test))]
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        Quick::ALL.into_iter().find(|q| q.slug() == slug)
+    }
 }
 
 impl Shell {
@@ -86,7 +145,11 @@ fn c(t: Token) -> Hsla {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BarPlan {
     pub folder: bool,
+    /// The Connections pill with its words and the tension tile.
     pub chip: bool,
+    /// The pill as its graph glyph alone: the step between the whole pill and losing it, so the
+    /// title is never cut to keep the chip's words (owner, 5 Dec 2026).
+    pub chip_glyph: bool,
     pub words: bool,
     /// The cadence list ("After each paragraph").
     pub cadence: bool,
@@ -187,10 +250,11 @@ pub(crate) fn folder_w(name: &str) -> f32 {
 pub(crate) fn words_w(chars: usize, touch: bool) -> f32 {
     26. + chars as f32 * if touch { 6.5 } else { 5.6 }
 }
-/// The Connections chip with its gap (frames: "6 connections" 125 + 10).
+/// The Connections pill with its gap (frames: "6 connections" 125 + 10): the 8 and 9 px padding,
+/// the 16 px graph glyph and the text at 12.5 semibold; a tension adds the 16 px tile and its gaps.
 #[cfg(test)]
 pub(crate) fn chip_w(chars: usize) -> f32 {
-    38. + chars as f32 * 7.4
+    39. + chars as f32 * 7.4
 }
 
 /// `room`: the pane minus everything that never leaves (left side, Check me, More, the counter,
@@ -217,7 +281,9 @@ pub(crate) fn bar_plan(
         }
         ok
     };
+    let chip_w = chip;
     let chip = chip > 0. && take(chip);
+    let chip_glyph = !chip && chip_w > 0. && take(chip_w_icon());
     let cadence = extras.cadence > 0. && take(extras.cadence);
     let mic = extras.mic_icon > 0. && take(extras.mic_icon);
     let mic_label = mic && extras.mic_label > 0. && take(extras.mic_label);
@@ -225,11 +291,17 @@ pub(crate) fn bar_plan(
     BarPlan {
         folder: keep_folder,
         chip,
+        chip_glyph,
         words,
         cadence,
         mic,
         mic_label,
     }
+}
+
+/// The pill with its glyph alone: its 8 and 9 px padding and the 16 px graph glyph.
+pub(crate) fn chip_w_icon() -> f32 {
+    33.
 }
 
 /// Sidebar and top-bar rows share the mockup's 13 px UI size.
@@ -255,17 +327,36 @@ pub(crate) fn hidden_by_order(order: &[String], e: &Entry) -> bool {
 }
 
 /// The place of the line of the folder order that names `e`.
-fn order_rank(order: &[String], e: &Entry) -> Option<usize> {
+pub(crate) fn order_rank(order: &[String], e: &Entry) -> Option<usize> {
     order
         .iter()
         .position(|n| name_is(n.strip_suffix(" +").unwrap_or(n), e))
 }
 
+/// Whether a line "Dir/*" of the folder order covers direct children of `dir`.
+pub(crate) fn wildcard_covers(order: &[String], dir: &str) -> bool {
+    order.iter().any(|n| {
+        n.strip_suffix("/*")
+            .is_some_and(|d| d.eq_ignore_ascii_case(dir))
+    })
+}
+
+/// Whether the folder order names `e` (by an order line or a renamed note's old name).
+pub(crate) fn named_by_order(
+    order: &[String],
+    listed: &std::collections::HashMap<String, usize>,
+    e: &Entry,
+) -> bool {
+    order_rank(order, e).is_some() || listed.contains_key(&e.id)
+}
+
 /// The tree's rows with every folder's children in the order the library lists (unlisted ones after, as they were).
+/// `show_all`: folders whose "Show all n" was pressed, whose `Folder/*` line then hides nothing.
 pub(crate) fn reorder<'a>(
     rows: Vec<(&'a Entry, usize)>,
     order: &[String],
     listed: &std::collections::HashMap<String, usize>,
+    show_all: &std::collections::HashSet<String>,
 ) -> Vec<(&'a Entry, usize)> {
     let Some(base) = rows.iter().map(|r| r.1).min() else {
         return rows;
@@ -286,14 +377,17 @@ pub(crate) fn reorder<'a>(
     };
     // a "- Name" line hides that folder from the tree (its notes still count in the footer)
     groups.retain(|g| g.first().is_none_or(|(e, _)| !hidden_by_order(order, e)));
-    // a "Folder/*" line shows only the children listed by name
+    // a "Folder/*" line shows only the children listed by name, until the folder says "Show all n"
     let only = |e: &Entry| {
         e.meta.rel.rsplit_once('/').is_some_and(|(dir, _)| {
-            order.iter().any(|n| {
-                n.strip_suffix("/*")
-                    .is_some_and(|d| d.eq_ignore_ascii_case(dir))
-            })
-        }) && rank(e) == usize::MAX
+            wildcard_covers(order, dir)
+                && rank(e) == usize::MAX
+                && !e
+                    .meta
+                    .parent
+                    .as_deref()
+                    .is_some_and(|p| show_all.contains(p))
+        })
     };
     groups.retain(|g| g.first().is_none_or(|(e, _)| !only(e)));
     groups.sort_by_key(|g| g.first().map_or(usize::MAX, |(e, _)| rank(e)));
@@ -302,7 +396,7 @@ pub(crate) fn reorder<'a>(
         .flat_map(|mut g| {
             let head = g.remove(0);
             let mut out = vec![head];
-            out.extend(reorder(g, order, listed));
+            out.extend(reorder(g, order, listed, show_all));
             out
         })
         .collect()
@@ -798,19 +892,6 @@ impl Workspace {
                 let up: Vec<String> = self.ancestors(&id).iter().map(|e| e.id.clone()).collect();
                 self.expanded.extend(up);
             }
-            if self
-                .entries
-                .iter()
-                .find(|e| Some(&e.id) == self.current.as_ref())
-                .is_some_and(|e| {
-                    e.meta
-                        .parent
-                        .as_deref()
-                        .is_none_or(|p| crate::shared_store::top_of_row(p).is_some())
-                })
-            {
-                self.shell.quick[1] = true;
-            }
             self.shell.revealed = self.current.clone();
             self.shell.linked = self.shell_backlinks();
         }
@@ -1030,65 +1111,36 @@ impl Workspace {
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
             }));
 
-        // Today, Inbox, Pinned: from the model, built when the library changes (not per frame). A
-        // section the sidebar has no room to show is never scrolled to (this part does not scroll), so
-        // at most QUICK_SHOWN rows of each are built.
-        const QUICK_SHOWN: usize = 40;
+        // Today, Inbox, Pinned: destinations (navigation spec 5.1), each its own page, so the nav
+        // never grows a list under itself (B2-25). The Inbox count stays.
         let mut quick_rows = div().flex_none().flex().flex_col().gap(px(1.)).px(px(8.));
-        for (i, (name, ic)) in [
-            ("Today", "today"),
-            ("Inbox", "inbox"),
-            ("Pinned", "pin-tack"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let items = &self.sidebar_model.quick[i];
-            let open = self.shell.quick[i];
-            let count = (i == 1 && !items.is_empty()).then_some(items.len());
+        for kind in Quick::ALL {
+            let n = self.sidebar_model.quick[kind.index()].len();
+            let active = self.view == View::List(kind);
             quick_rows = quick_rows.child(
                 self.shell_row(
                     "quick",
-                    name,
-                    name.into(),
+                    kind.title(),
+                    kind.title().into(),
                     8.,
-                    Some(glyph(ic, ink3).into_any_element()),
-                    count,
-                    false,
+                    Some(glyph(kind.icon(), ink3).into_any_element()),
+                    (kind == Quick::Inbox && n > 0).then_some(n),
+                    active,
                     false,
                     cx,
                 )
+                .debug_selector(move || {
+                    match kind {
+                        Quick::Today => "dl-quick-Today",
+                        Quick::Inbox => "dl-quick-Inbox",
+                        Quick::Pinned => "dl-quick-Pinned",
+                    }
+                    .into()
+                })
                 .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
-                    w.shell.quick[i] = !w.shell.quick[i];
-                    cx.notify();
+                    w.show_view(View::List(kind), cx);
                 })),
             );
-            if open {
-                if items.is_empty() {
-                    quick_rows = quick_rows.child(
-                        div()
-                            .pl(px(32.))
-                            .h(px(24.))
-                            .text_size(px(12.))
-                            .text_color(ink3)
-                            .child("Nothing here yet"),
-                    );
-                }
-                for (id, title) in items.iter().take(QUICK_SHOWN) {
-                    let active = current.as_deref() == Some(id.as_str());
-                    quick_rows = quick_rows.child(self.shell_row(
-                        name,
-                        id,
-                        title.clone().into(),
-                        32.,
-                        None,
-                        None,
-                        active,
-                        false,
-                        cx,
-                    ));
-                }
-            }
         }
 
         // Unfiled voice notes: a row under Pinned, hidden at 0 (spec §7.6)
@@ -1169,6 +1221,36 @@ impl Workspace {
                         let row = match layout.at(i) {
                             Item::Tree(k) => {
                                 let r = &tree[k];
+                                if let Some(n) = r.hidden {
+                                    // "Show all n": the notes a Folder/* line hides, revealed for
+                                    // the session. Not a library row: no hover buttons, no menu.
+                                    return div()
+                                        // the row's own id says which folder; the probe is one name
+                                        // (a test looks up a fixed selector)
+                                        .debug_selector(|| "dl-show-all".into())
+                                        .id(SharedString::from(r.id.clone()))
+                                        .h(px(28.))
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .pl(px(30. + 14. * r.depth.saturating_sub(1) as f32))
+                                        .pr(px(8.))
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .text_size(px(UI))
+                                        .line_height(px(18.))
+                                        .text_color(ink3)
+                                        .hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
+                                        .child(format!("Show all {n}"))
+                                        .on_click({
+                                            let fid = r.id.trim_start_matches("more:").to_string();
+                                            cx.listener(move |w, _: &ClickEvent, _, cx| {
+                                                w.show_all_folders.insert(fid.clone());
+                                                cx.notify();
+                                            })
+                                        })
+                                        .into_any_element();
+                                }
                                 if r.folder {
                                     let lead =
                                         glyph(if r.open { "dl-chev-d" } else { "dl-chev-r" }, ink3)
@@ -1341,6 +1423,210 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Picks when Delu reads from the top bar's menu: saved with the other Delu settings, so a reload
+    /// keeps it, and the bridge follows through `reader_apply_prefs` (B2-10). A second press of a
+    /// checked row closes the menu and changes nothing.
+    pub(crate) fn select_cadence(
+        &mut self,
+        cadence: crate::delu_settings::Cadence,
+        cx: &mut Context<Self>,
+    ) {
+        self.shell.cadence_open = false;
+        // the bridge applies the saved ReaderPrefs (`set_pref` → `reader_apply_prefs`); setting it here
+        // too would fight the save on a write that failed
+        self.set_pref(|p| p.reader.cadence = cadence, cx);
+        cx.notify();
+    }
+
+    /// Today, Inbox or Pinned: a page of its notes (navigation spec 5.1, mockup-navigation
+    /// `.nv-page`): the page header with the arrows and the sidebar toggle, a 28 px title, how many
+    /// notes, then one row a note — its page glyph, title, folder and when it was last written.
+    /// The sidebar stays (these are not full-page surfaces), so Back is the way out.
+    pub(crate) fn render_quick_page(&mut self, kind: Quick, cx: &mut Context<Self>) -> AnyElement {
+        // the list is the model's, built when the library changed; build it now if nothing has
+        let single = self.store.shown_tops().len() <= 1;
+        self.sync_sidebar_model(single);
+        let ink2 = c(Token::Ink2);
+        let ink3 = c(Token::Ink3);
+        let ids = self.sidebar_model.quick[kind.index()].clone();
+        let n = ids.len();
+        let title = div()
+            .text_size(px(17.))
+            .line_height(px(24.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(kind.title());
+        let header = crate::trash::page_header_with(self, title, 18., cx);
+        let intro = if n == 1 {
+            "1 note".to_string()
+        } else {
+            format!("{n} notes")
+        };
+        let heading = div()
+            .flex_none()
+            .px(px(40.))
+            .pt(px(26.))
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .line_height(px(31.))
+                    .font_weight(FontWeight(750.))
+                    .child(kind.title()),
+            )
+            .child(
+                div()
+                    .mt(px(6.))
+                    .text_size(px(14.5))
+                    .text_color(ink2)
+                    .child(intro),
+            );
+        // the columns' labels: Note, In, Edited (mockup-navigation `.nv-list .lh`)
+        let cols = div().flex_none().px(px(40.)).pt(px(24.)).child(
+            div()
+                .max_w(px(880.))
+                .h(px(32.))
+                .flex()
+                .items_end()
+                .gap(px(16.))
+                .px(px(8.))
+                .pb(px(8.))
+                .text_size(px(12.5))
+                .font_weight(FontWeight(650.))
+                .text_color(ink3)
+                .child(div().flex_1().child("Note"))
+                .child(div().w(px(190.)).child("In"))
+                .child(div().w(px(110.)).child("Edited")),
+        );
+        let scroll = self.quick_scroll.clone();
+        let list: AnyElement = if n == 0 {
+            div()
+                .px(px(40.))
+                .pt(px(20.))
+                .text_size(px(14.))
+                .text_color(ink3)
+                .child("Nothing here yet")
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .px(px(40.))
+                .child(
+                    uniform_list(
+                        "quick-rows",
+                        n,
+                        cx.processor(move |w, range: std::ops::Range<usize>, _, cx| {
+                            let ids = &ids;
+                            range
+                                .map(|i| {
+                                    let Some(e) = ids.get(i).and_then(|ix| w.entries.get(*ix))
+                                    else {
+                                        return div().into_any_element();
+                                    };
+                                    w.quick_note_row(e, cx)
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .max_w(px(880.))
+                    .track_scroll(&scroll)
+                    .size_full(),
+                )
+                .into_any_element()
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(heading)
+            .child(cols)
+            .child(list)
+            .into_any_element()
+    }
+
+    /// One row of a Today, Inbox or Pinned page: 40 px, a hairline above, the page glyph and the
+    /// title, the folder it is in, and when it was last written.
+    fn quick_note_row(&self, e: &Entry, cx: &mut Context<Self>) -> AnyElement {
+        let ink3 = c(Token::Ink3);
+        let id = e.id.clone();
+        let folder = e
+            .meta
+            .parent
+            .as_ref()
+            .and_then(|p| self.entries.iter().find(|x| &x.id == p))
+            .map(|x| crate::settings::display_title(&x.title))
+            .unwrap_or_else(|| "Notes".to_string());
+        div()
+            .id(SharedString::from(format!("quick-row-{}", e.id)))
+            .debug_selector(|| "quick-row".into())
+            .h(px(40.))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .px(px(8.))
+            .border_t_1()
+            .border_color(c(Token::Rule))
+            .cursor_pointer()
+            .hover(|d| d.bg(c(Token::Paper3).opacity(0.6)))
+            .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
+                w.open(&id, window, cx);
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    // the page glyph carries its own 10 px after it (design `.nv-list .lr .t`)
+                    .gap(px(0.))
+                    .text_size(px(13.5))
+                    .child(crate::search::doc_icon_named(crate::search::file_glyph(
+                        &e.meta,
+                    )))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(crate::settings::display_title(&e.title)),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(190.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(13.))
+                    .text_color(ink3)
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(icon("folder", 14., ink3))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(folder),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(110.))
+                    .flex_none()
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(11.))
+                    .text_color(ink3)
+                    .whitespace_nowrap()
+                    .child(crate::ui::format_visit(e.meta.modified)),
+            )
+            .into_any_element()
+    }
+
     /// Esc on the open cadence dropdown shuts it: whether one was open.
     pub(crate) fn close_cadence_menu(&mut self, cx: &mut Context<Self>) -> bool {
         let was = std::mem::take(&mut self.shell.cadence_open);
@@ -1357,7 +1643,7 @@ impl Workspace {
         let (true, Some(b)) = (self.shell.cadence_open, self.shell.cadence_bounds.get()) else {
             return out;
         };
-        let now = self.reader.bridge.as_ref().map(|b| b.mode());
+        let cadence = crate::settings::prefs().reader.cadence;
         let close = |w: &mut Self, cx: &mut Context<Self>| {
             w.shell.cadence_open = false;
             cx.notify();
@@ -1367,24 +1653,13 @@ impl Workspace {
             .w(px(220.))
             .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
             .keyboard(crate::docmenu::on_ws(cx, close));
-        for (i, (mode, label)) in [
-            (delu_ai::Mode::AfterParagraph, "After each paragraph"),
-            (delu_ai::Mode::Every5Min, "Every 5 minutes"),
-            (delu_ai::Mode::Manual, "Only when I ask"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (i, c) in crate::delu_settings::Cadence::ALL.into_iter().enumerate() {
             menu = menu.child(
                 MenuItem::new(SharedString::from(format!("cadence-{i}")))
-                    .label(label)
-                    .checked(now == Some(mode))
+                    .label(c.label())
+                    .checked(cadence == c)
                     .on_click(cx.listener(move |w, _, _, cx| {
-                        if let Some(br) = w.reader.bridge.as_mut() {
-                            br.set_mode(mode);
-                        }
-                        w.shell.cadence_open = false;
-                        cx.notify();
+                        w.select_cadence(c, cx);
                     })),
             );
         }
@@ -1538,12 +1813,15 @@ impl Workspace {
         }
     }
 
-    fn shell_mode_label(&self) -> &'static str {
-        match self.reader.bridge.as_ref().map(|b| b.mode()) {
-            Some(delu_ai::Mode::Every5Min) => "Every 5 minutes",
-            Some(delu_ai::Mode::Manual) => "Only when I ask",
-            _ => "After each paragraph",
-        }
+    pub(crate) fn shell_mode_label(&self) -> &'static str {
+        // the bridge's live mode, named by the one table (B2-10)
+        crate::delu_settings::Cadence::from_mode(
+            self.reader
+                .bridge
+                .as_ref()
+                .map_or(delu_ai::Mode::AfterParagraph, |b| b.mode()),
+        )
+        .label()
     }
 
     /// The top bar of the mockup: crumb on the left; the reader's state, cadence, Check me and "more" on the right.
@@ -1615,7 +1893,8 @@ impl Workspace {
         let env = crate::delu_mobile::env(cx);
         let touch = env.layout != crate::delu_mobile::Layout::Wide;
         let medium = env.layout == crate::delu_mobile::Layout::Medium;
-        let wide = crate::delu_mobile::metrics::margin_shape(env.layout, self.sidebar_open)
+        // the frame's one shape: with the Connections panel open this is the gutter (B2-12)
+        let wide = crate::delu_mobile::metrics::current_shape()
             == crate::delu_mobile::metrics::MarginShape::Column;
         let bh = if touch { 44. } else { 28. };
         let long_status = !touch || (!medium && !self.sidebar_open);
@@ -1757,9 +2036,13 @@ impl Workspace {
         } else {
             0.
         };
-        let chip_w = chip_text
-            .as_deref()
-            .map_or(0., |t| bar_text_w(window, t, 12.5, FontWeight(600.)) + 38.);
+        // padding, the graph glyph, the contradiction tile when there are tensions, and the gaps
+        let chip_tensions = gx_chip.map_or(0, |(_, t, _)| t);
+        let chip_w = chip_text.as_deref().map_or(0., |t| {
+            bar_text_w(window, t, 12.5, FontWeight(600.))
+                + 39.
+                + if chip_tensions > 0 { 22. } else { 0. }
+        });
         let mut plan = bar_plan(room, title_slack, crumb_w, words_extra, chip_w, extras);
         if compact {
             (plan.cadence, plan.mic, plan.mic_label) = (true, true, true);
@@ -1774,35 +2057,80 @@ impl Workspace {
             .then(|| self.reader.live().count())
             .filter(|n| *n > 0);
         let arrows = (!self.focus_mode.on()).then(|| self.nav_arrows(touch, cx));
-        let chip_el = gx_chip.filter(|_| plan.chip).map(|(n, t, p)| {
-            let on = self.gx.panel;
-            // a new note says so too: the chip is how the Connections are reached (spec 5)
-            let parts = crate::plural::chip_parts(n, t, p);
-            div()
-                .id("tb-conn")
-                .no_drag()
-                .h(px(bh))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(if on { c(Token::Rule3) } else { c(Token::Rule2) })
-                .bg(if on {
-                    c(Token::Paper3)
-                } else {
-                    c(Token::Raised)
-                })
-                .text_size(px(12.5))
-                .font_weight(FontWeight(600.))
-                .text_color(ink2)
-                .flex_none()
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .child(parts.join(" \u{b7} "))
-                .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
-        });
+        // The Connections pill (design/mockup.html `.cchip`): 26 high, pill, --paper-3, the graph
+        // glyph at its left and the contradiction tile before the tension count (B2-42). Open, it
+        // keeps an inset 1.5 px --rule-3 outline so nothing moves; pressed, it sits 1 px lower.
+        // Narrow bars keep the glyph alone before the chip goes (owner, 5 Dec 2026).
+        let chip_el = gx_chip
+            .filter(|_| plan.chip || plan.chip_glyph)
+            .map(|(n, t, p)| {
+                let on = self.gx.panel;
+                // a new note says so too: the chip is how the Connections are reached (spec 5)
+                let parts = crate::plural::chip_parts(n, t, p);
+                let label = parts.join(" \u{b7} ");
+                let glyph_only = !plan.chip;
+                let hue = crate::delu_reader::kinds::style(delu_annot::Kind::Contradiction).hue();
+                let tile = (t > 0).then(|| {
+                    div()
+                        .flex_none()
+                        .size(px(16.))
+                        .rounded(px(4.))
+                        .bg(hue.tint)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon("kind-contradiction", 12., hue.ink))
+                });
+                let text = (!glyph_only).then(|| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(parts[0].clone())
+                        .children(tile)
+                        .children(parts.get(1).cloned())
+                        .children(parts.get(2).cloned())
+                });
+                div()
+                    .id("tb-conn")
+                    .debug_selector(|| "tb-conn".into())
+                    .no_drag()
+                    .relative()
+                    .h(px(if touch { bh } else { 26. }))
+                    .pl(px(8.))
+                    .pr(px(9.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded_full()
+                    .bg(c(Token::Paper3))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight(600.))
+                    .text_color(ink)
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(Token::Paper3)))
+                    .active(|s| s.top(px(1.)))
+                    .when(glyph_only, |d| d.tip(&label, None))
+                    .child(glyph("dl-graph", ink3))
+                    .children(text)
+                    .when(on, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "tb-conn-open".into())
+                                .absolute()
+                                .top(px(1.5))
+                                .left(px(1.5))
+                                .right(px(1.5))
+                                .bottom(px(1.5))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(c(Token::Rule3)),
+                        )
+                    })
+                    .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+            });
         div()
             .id("top-bar")
             .h(px(if touch { 56. } else { crate::app::HEADER_H }))
@@ -2307,7 +2635,7 @@ mod tests {
             .filter(|e| e.meta.folder.is_none())
             .map(|e| (e, 1))
             .collect();
-        let shown = super::reorder(rows, &order, &Default::default());
+        let shown = super::reorder(rows, &order, &Default::default(), &Default::default());
         let names: Vec<&str> = shown.iter().map(|r| r.0.meta.rel.as_str()).collect();
         assert!(shown.iter().any(|r| r.0.id == id), "{names:?}");
         assert_eq!(names, ["Essays/Alpha.md", "Essays/Gamma.md"]);
@@ -2348,6 +2676,7 @@ mod tests {
             BarPlan {
                 folder: true,
                 chip: false,
+                chip_glyph: false,
                 words: true,
                 cadence: false,
                 mic: false,
@@ -2369,6 +2698,7 @@ mod tests {
             BarPlan {
                 folder: true,
                 chip: true,
+                chip_glyph: false,
                 words: true,
                 cadence: false,
                 mic: false,
@@ -2389,7 +2719,9 @@ mod tests {
             p,
             BarPlan {
                 folder: true,
+                // the pill's words do not fit; its glyph does, and the title keeps its whole width
                 chip: false,
+                chip_glyph: true,
                 words: false,
                 cadence: false,
                 mic: false,
@@ -2420,6 +2752,7 @@ mod tests {
             BarPlan {
                 folder: true,
                 chip: false,
+                chip_glyph: false,
                 words: false,
                 cadence: false,
                 mic: false,
@@ -2452,6 +2785,22 @@ mod tests {
         assert!(!bar_plan(0., 80., 90., 40., 60., Extras::default()).folder);
         // and it does not wait for the status words
         assert!(bar_plan(95., 0., 90., 40., 60., Extras::default()).folder);
+    }
+
+    /// Owner, 5 Dec 2026: the pill first loses its words (the glyph stays), then goes, both before
+    /// the title is cut below its minimum.
+    #[test]
+    fn the_chip_loses_its_words_before_it_goes() {
+        use super::*;
+        let chip = chip_w("6 connections".len());
+        assert!(chip > chip_w_icon());
+        assert!(bar_plan(chip + 1., 0., 0., 0., chip, Extras::default()).chip);
+        let p = bar_plan(chip - 1., 0., 0., 0., chip, Extras::default());
+        assert!(p.chip_glyph && !p.chip);
+        let p = bar_plan(chip_w_icon() - 1., 0., 0., 0., chip, Extras::default());
+        assert!(!p.chip && !p.chip_glyph);
+        // no connections: no pill, and no room spent on its glyph
+        assert!(!bar_plan(100., 0., 0., 0., 0., Extras::default()).chip_glyph);
     }
 
     /// QA 24 item 7: at medium widths the title is whole and Speak, the mode list and the chip go
