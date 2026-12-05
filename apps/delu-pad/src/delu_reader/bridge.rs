@@ -638,6 +638,7 @@ impl Bridge {
             Action::Accept => drive(self.session.accept(&self.ws, &vp, id, now)),
             Action::Dismiss => drive(self.session.dismiss(&self.ws, &vp, id, now)),
             Action::Pin => drive(self.session.pin(&self.ws, &vp, id, now)),
+            Action::Unpin => drive(self.session.unpin(&self.ws, &vp, id)),
         };
         Ok(r.ok_or(BridgeError::NotReady)??)
     }
@@ -852,6 +853,8 @@ pub(crate) enum Action {
     Dismiss,
     /// Pin.
     Pin,
+    /// Unpin: the pin is a toggle (QA 55).
+    Unpin,
 }
 
 impl Action {
@@ -875,6 +878,7 @@ impl Action {
             "accept" | "fair" | "fair_point" => Some(Self::Accept),
             "dismiss" => Some(Self::Dismiss),
             "pin" => Some(Self::Pin),
+            "unpin" => Some(Self::Unpin),
             _ => None,
         }
     }

@@ -2048,6 +2048,12 @@ impl Workspace {
         }
     }
 
+    /// A step to the library is the user's: the no-home page (see [`Self::shell_home`]) must not
+    /// reopen the latest note under them (QA 54 B: a fresh note's Back looked like nothing).
+    pub(crate) fn shell_hold_home(&mut self) {
+        self.shell.home_tries = 3;
+    }
+
     pub(crate) fn shell_mode_label(&self) -> &'static str {
         // a held reader reads only on Check me (Sec B8); otherwise the bridge's live mode, named
         // by the one table (B2-10)

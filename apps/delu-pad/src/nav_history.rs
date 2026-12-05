@@ -357,6 +357,17 @@ impl NavHistory {
 #[cfg(any(target_family = "wasm", test))]
 const MIRROR_VERSION: u64 = 1;
 
+/// Where a step lands: the target place, or for Back with nothing before it the default page —
+/// Back is never greyed, and the button says "Back to Notes" (QA 54 B). `None` for a Forward
+/// with nothing ahead.
+fn step_place(target: Option<Place>, dir: Dir, n: usize) -> Option<Place> {
+    match target {
+        Some(p) => Some(p),
+        None if dir == Dir::Back && n == 0 => Some(Place::Default),
+        None => None,
+    }
+}
+
 #[cfg(any(target_family = "wasm", test))]
 mod mirror {
     use super::{Entry, MAX, NavHistory, Place, Pos};
@@ -872,17 +883,14 @@ impl Workspace {
 
     /// Whether Back leads off a full-page view with nothing before it: to the default page, so the
     /// arrow is never greyed in Settings, the Graph and Trash (owner, 4 Dec 2026).
-    fn nav_full_page(&self) -> bool {
-        use crate::app::View;
-        matches!(self.view, View::Settings | View::Graph | View::Trash)
-    }
-
     /// Where a step in `dir` goes, if anywhere.
     pub(crate) fn nav_dest(&self, dir: Dir) -> Option<Place> {
         self.nav
             .peek(dir, |p| self.nav_exists(p))
             .cloned()
-            .or_else(|| (dir == Dir::Back && self.nav_full_page()).then_some(Place::Default))
+            // Back is never greyed: with nothing before, it goes to the default page, whose name
+            // the button carries ("Back to Notes") on a note as on a full-page view (QA 54 B)
+            .or_else(|| (dir == Dir::Back).then_some(Place::Default))
     }
 
     /// The name of a place, as the sidebar names it; looked up now.
@@ -946,19 +954,25 @@ impl Workspace {
             _ => true,
         };
         let target = self.nav.target(dir, n, exists);
-        // the browser's history is the stack on the web: it steps, popstate tells the app
+        // the browser's history is the stack on the web: it steps, popstate tells the app. With no
+        // entry of ours before it, the step is the default page, an in-app move: a browser step
+        // would leave the app (QA 54 B: a fresh note's Back did nothing).
         #[cfg(target_family = "wasm")]
-        if target.is_some() {
-            let steps = self.nav.steps(dir, n, |p| self.nav_exists(p)).unwrap_or(1) as i32;
+        if target.is_some()
+            && let Some(steps) = self.nav.steps(dir, n, |p| self.nav_exists(p))
+        {
             self.nav.cancel_step(dir);
+            let steps = steps as i32;
             crate::web::nav::go(if dir == Dir::Back { -steps } else { steps });
             return;
         }
-        let place = match target {
-            Some(p) => p,
-            None if dir == Dir::Back && n == 0 && self.nav_full_page() => Place::Default,
-            None => return,
+        let Some(place) = step_place(target, dir, n) else {
+            return;
         };
+        if place == Place::Default && dir == Dir::Back {
+            // the library, not the no-home page reopening the latest note
+            self.shell_hold_home();
+        }
         self.open_place(place, window, cx);
     }
 
@@ -1412,7 +1426,7 @@ impl Workspace {
 mod tests {
     use super::{
         BackStep, Dir, Entry, MAX, NavHistory, Place, Pos, Route, SamePlaceStep, back_step,
-        hash_for, route_from_hash, same_place_step, web_direction,
+        hash_for, route_from_hash, same_place_step, step_place, web_direction,
     };
 
     #[test]
@@ -1428,6 +1442,17 @@ mod tests {
             .map(|(s, e)| (s, e.place.clone()))
             .collect();
         assert_eq!(rows, vec![(3, n("a"))]);
+    }
+
+    /// QA 54 B: Back with nothing before it lands on the default page (the library the button
+    /// names); Forward with nothing ahead does nothing.
+    #[test]
+    fn back_with_nothing_before_lands_on_the_library() {
+        assert_eq!(step_place(None, Dir::Back, 0), Some(Place::Default));
+        assert_eq!(step_place(None, Dir::Forward, 0), None);
+        assert_eq!(step_place(None, Dir::Back, 1), None);
+        let p = n("a");
+        assert_eq!(step_place(Some(p.clone()), Dir::Back, 0), Some(p));
     }
 
     /// QA 49 D1: the browser's Back from an inner Settings page lands on the page before it (or
