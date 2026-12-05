@@ -373,7 +373,6 @@ fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
         let layout = ws.read_with(cx, |_, cx| crate::delu_mobile::env(cx).layout);
         let docked = layout.docked();
         let mut at = None;
-        let mut shown: Option<bool> = None;
         for open in [false, true] {
             for screen in screens {
                 if screen == "home" && layout.phone() {
@@ -408,12 +407,9 @@ fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
                     }
                     cx.notify();
                 });
-                // the sidebar's own arrival runs on the wall clock; a screen change can start it
-                // again, so let it land before measuring its header toggle
-                if open || shown != Some(open) {
-                    std::thread::sleep(std::time::Duration::from_millis(300));
-                    shown = Some(open);
-                }
+                // every screen change can start an arrival on the wall clock; under load a 240 ms
+                // transition can still be in flight when the next screen draws, so let it land
+                std::thread::sleep(std::time::Duration::from_millis(300));
                 draw(cx, &ws, (w, h));
                 draw(cx, &ws, (w, h));
                 let side = format!("{screen} at {w}, sidebar {open}");
