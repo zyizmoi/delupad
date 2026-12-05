@@ -493,6 +493,33 @@ fn frontmatter_set_through_a_save_is_byte_exact() {
 }
 
 #[test]
+fn a_double_bom_note_has_no_front_matter() {
+    let double = format!("{BOM}{BOM}---\ntitle: T\n---\nBody\n");
+    let single = format!("{BOM}---\ntitle: T\n---\nBody\n");
+    let mut lib = Lib::new(&[
+        ("Double.md".to_string(), double),
+        ("Single.md".to_string(), single),
+    ]);
+    let id_of = |lib: &mut Lib, rel: &str| {
+        lib.store
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == rel)
+            .unwrap_or_else(|| panic!("{rel} is listed"))
+            .id
+    };
+    let double_id = id_of(&mut lib, "Double.md");
+    let single_id = id_of(&mut lib, "Single.md");
+    // The second U+FEFF is body text: the note starts with no front matter at all.
+    assert_eq!(lib.store.front_matter_of(&double_id), "");
+    // The single-BOM note keeps its block, without the BOM itself.
+    assert_eq!(
+        lib.store.front_matter_of(&single_id),
+        "---\ntitle: T\n---\n"
+    );
+}
+
+#[test]
 fn the_title_reader_keeps_the_authors_key() {
     let front = "---\ntitle: The author's\n---\n";
     assert_eq!(full_title("", "stem"), "stem");
