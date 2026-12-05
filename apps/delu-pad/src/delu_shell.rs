@@ -2615,8 +2615,25 @@ impl Workspace {
     }
 
     /// The status bar of the mockup: path and saved state on the left; reader, words and format on the right.
-    pub(crate) fn delu_status_bar(&self, safe_bottom: f32) -> impl IntoElement {
+    pub(crate) fn delu_status_bar(
+        &mut self,
+        safe_bottom: f32,
+        window: &mut Window,
+    ) -> impl IntoElement {
         let ink3 = c(Token::Ink3);
+        // A3: the pear breath, while it runs; the status word carries the state after.
+        let pulse = self.save_pulse.and_then(|start| {
+            match crate::shell::status_bar::pulse(crate::design::motion::since(start)) {
+                Some(p) => {
+                    window.request_animation_frame();
+                    Some(p)
+                }
+                None => {
+                    self.save_pulse = None;
+                    None
+                }
+            }
+        });
         let entry = self
             .current
             .as_ref()
@@ -2671,6 +2688,7 @@ impl Workspace {
             when.to_string()
         };
         div()
+            .relative()
             .h(px(28. + safe_bottom))
             .pb(px(safe_bottom))
             .flex_none()
@@ -2721,6 +2739,18 @@ impl Workspace {
                     div()
                         .when(cfg!(test), |d| d.debug_selector(|| "status-format".into()))
                         .child("Markdown"),
+                )
+            })
+            .when_some(pulse, |d, p| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h(px(2.))
+                        .w(relative(p.width))
+                        .bg(c(Token::Hl).opacity(p.alpha))
+                        .when(cfg!(test), |d| d.debug_selector(|| "save-pulse".into())),
                 )
             })
     }
