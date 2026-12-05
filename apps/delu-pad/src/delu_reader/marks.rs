@@ -203,9 +203,7 @@ pub(crate) fn paint_mark(
         return;
     }
     // phones and tablets: the writer's own note leaves no line under the text, only the gutter tile
-    if kind == Kind::Comment
-        && crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Wide
-    {
+    if kind == Kind::Comment && crate::delu_mobile::touch_targets() {
         return;
     }
     let st = kinds::style(kind);

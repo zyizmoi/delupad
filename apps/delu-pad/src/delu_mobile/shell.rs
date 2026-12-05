@@ -870,53 +870,47 @@ impl Workspace {
                 cx,
             ));
         }
-        let pinned = env.size_class() == super::SizeClass::Expanded;
         let vault = div()
             .flex_none()
             .mx(px(8.))
             .mt(px(6.))
             .mb(px(4.))
-            .h(px(44.))
-            .pl(px(10.))
+            .h(px(crate::shell::chrome::bar_h()))
+            .pl(px((crate::design::chrome::leading_inset() - 8.).max(0.)))
+            .pr(px(8.))
             .flex()
             .items_center()
             .gap(px(8.))
             .font_weight(FontWeight(700.))
             .text_size(px(16.))
             .text_color(c(Token::Ink))
+            .child(crate::shell::chrome::sidebar_toggle(
+                self,
+                crate::shell::chrome::Toggle::Library,
+                cx,
+            ))
             .child(
                 self.library_trigger(
                     div()
                         .id("lib-switch")
+                        .flex_1()
+                        .min_w_0()
                         .h_full()
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .child(crate::delu_face::face(26., window))
-                        .child(lib_name.clone())
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(lib_name.clone()),
+                        )
                         .child(icon("dl-chev-d", 16., ink3)),
                     cx,
                 ),
-            )
-            .child(
-                div()
-                    .ml_auto()
-                    .id("sb-toggle")
-                    .size(px(48.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(10.))
-                    .cursor_pointer()
-                    .child(icon("sidebar", 20., c(Token::Ink2)))
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        if pinned {
-                            w.set_sidebar(false, cx)
-                        } else {
-                            w.mobile.drawer = false;
-                            cx.notify()
-                        }
-                    })),
             );
         let search = div()
             .id("sb-search")
@@ -1026,10 +1020,9 @@ impl Workspace {
             .bg(c(Token::Paper2))
             .pt(px(env.safe.top))
             .border_r_1()
-            // the strip by the traffic lights drags the window like a native title bar
-            .child(crate::design::chrome::titlebar_row())
             .border_color(c(Token::Rule))
-            .child(vault)
+            // the header clears the traffic lights horizontally and drags the window
+            .child(vault.title_bar())
             .child(search)
             .child(quick)
             .child(Self::touch_label("Notes", TABLET))
@@ -1106,7 +1099,13 @@ impl Workspace {
         let width = (super::env(cx).size.0 * 0.86).min(320.);
         // The rows record their boxes as they paint; this frame's list replaces the last one.
         self.mobile.press_rows.borrow_mut().clear();
-        let side = self.render_touch_sidebar(width, window, cx);
+        // a finger gets the touch sidebar; a mouse a drawer-width desktop sidebar, so the type at
+        // a 820 px window is the same as at 1440 (design-notes 11.12: density, not width)
+        let side = if super::touch_targets() {
+            self.render_touch_sidebar(width, window, cx)
+        } else {
+            self.render_delu_sidebar(width, window, cx)
+        };
         if opening && let Some(y) = self.mobile.active_y {
             let room = f32::from(window.viewport_size().height) * 0.3;
             self.list_scroll
@@ -1216,30 +1215,6 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// The top-left control of a phone page: the sidebar glyph, labelled "Show sidebar". It opens the
-    /// library drawer over the page, and shuts it again (owner's change, 5 Dec 2026).
-    pub(crate) fn drawer_control(
-        &self,
-        id: &'static str,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        use crate::ui::{TipExt as _, TitleBarExt as _};
-        div()
-            .id(id)
-            .debug_selector(|| id.into())
-            .no_drag()
-            .size(px(48.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(10.))
-            .cursor_pointer()
-            .child(icon("sidebar", 20., c(Token::Ink2)))
-            .on_click(cx.listener(|w, _, _, cx| w.toggle_drawer(cx)))
-            .tip_label("Show sidebar".into(), crate::ui::TipSide::Below)
-    }
-
     /// Opens the library drawer, or shuts it.
     pub(crate) fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
         self.mobile.drawer = !self.mobile.drawer;
@@ -1259,27 +1234,39 @@ impl Workspace {
             })
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
             .unwrap_or_default();
-        let _ = folder;
         let count = self.reader.live().count();
         let (ink, ink2) = (c(Token::Ink), c(Token::Ink2));
         let record_more = self.more_btn_bounds.clone();
         div()
             .id("top-bar")
-            .h(px(48.))
+            .h(px(crate::shell::chrome::bar_h()))
             .flex_none()
             .flex()
             .items_center()
-            .pl(px(
-                4. + crate::design::chrome::bar_clear(super::metrics::beside())
-            ))
-            .pr(px(4.))
+            .gap(crate::shell::chrome::gap())
+            .pl(crate::shell::chrome::lead())
+            .pr(crate::shell::chrome::bar_pr())
             .text_size(px(15.5))
             .text_color(ink2)
             .title_bar()
             .child(
                 // the library as a drawer over the note (owner's change, 5 Dec 2026); History Back and
                 // Forward stay on the system back, Android back and the history entries
-                self.drawer_control("phone-sidebar", cx),
+                crate::shell::chrome::leading(
+                    self,
+                    Some(crate::shell::chrome::Toggle::Library),
+                    false,
+                    cx,
+                ),
+            )
+            .child(
+                crate::shell::chrome::title(if folder.is_empty() {
+                    "Notes".to_string()
+                } else {
+                    folder
+                })
+                .flex_1()
+                .min_w_0(),
             )
             .child(
                 div()

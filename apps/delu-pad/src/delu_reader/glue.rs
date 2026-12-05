@@ -105,10 +105,8 @@ impl Workspace {
             FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
             StatefulInteractiveElement, Styled, div, px,
         };
-        if !matches!(
-            crate::delu_mobile::metrics::current(),
-            crate::delu_mobile::Layout::Medium | crate::delu_mobile::Layout::Expanded
-        ) || self.shell.linked.is_empty()
+        if !crate::delu_mobile::touch_density()
+            || self.shell.linked.is_empty()
             || self.view != crate::app::View::Doc
         {
             return None;
@@ -206,7 +204,6 @@ impl Workspace {
     pub(crate) fn render_margin(
         &self,
         _window: &Window,
-        layout: crate::delu_mobile::Layout,
         cx: &mut gpui::Context<Self>,
     ) -> Option<gpui::AnyElement> {
         use crate::delu_theme::{self as delu, Token};
@@ -240,7 +237,7 @@ impl Workspace {
             );
         }
         use super::state::{MarginMode, margin_mode};
-        match margin_mode(layout, self.sidebar_open, self.reader.margin_open) {
+        match margin_mode(shape, self.reader.margin_open) {
             MarginMode::Beside => {
                 // focus mode reserves nothing: the text column stays centred (design/mockup.html `.is-focus`) and the
                 // 28 px gap and 40 px glyph gutter hang into the free space beside it
