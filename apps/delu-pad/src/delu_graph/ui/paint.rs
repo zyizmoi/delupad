@@ -232,6 +232,9 @@ pub(crate) enum Detail {
     /// The view is being zoomed: as [Detail::Pan], and the lines are stroked only where the canvas shows them (a zoom
     /// changes every line, so the margin kept for a pan would be stroked again on every step).
     Zoom,
+    /// The camera is flying to a new zoom (G5: a zoom button, Fit, an area opening): as [Detail::Zoom], and the
+    /// semantic-zoom labels come along, because labels arriving as they can be read is the point of the move.
+    Camera,
 }
 
 impl Detail {
@@ -429,7 +432,7 @@ pub(crate) fn paint_frame_cached(
             cache.keep(akey);
             continue;
         }
-        let visible_only = detail == Detail::Zoom;
+        let visible_only = matches!(detail, Detail::Zoom | Detail::Camera);
         fn shown_of<'a>(es: &[&'a DrawEdge], visible_only: bool) -> Vec<&'a DrawEdge> {
             if visible_only {
                 es.iter().copied().filter(|e| e.vis).collect()
@@ -633,14 +636,16 @@ pub(crate) fn paint_frame_cached(
         }
     }
     // labels
-    let shown_labels = if detail.moving() {
-        Detail::MOVING_LABELS
-    } else {
+    let shown_labels = if matches!(detail, Detail::Full | Detail::Camera) {
         usize::MAX
+    } else {
+        Detail::MOVING_LABELS
     };
     for l in f.labels.iter().take(shown_labels) {
         stats.labels += 1;
-        match l.style {
+        // a label's stage has arrived this far: the whole label (halo included) fades in at its semantic-zoom
+        // threshold (G5). The layer opacity leaves the shaped line's cached colour alone.
+        window.with_element_opacity(Some(l.alpha), |window| match l.style {
             LabelStyle::Note => text(
                 window,
                 cx,
@@ -719,7 +724,7 @@ pub(crate) fn paint_frame_cached(
                 true,
                 false,
             ),
-        }
+        });
     }
     stats
 }

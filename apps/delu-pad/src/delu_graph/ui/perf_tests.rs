@@ -64,6 +64,7 @@ pub(super) fn params(cam: Camera) -> Params<'static> {
         touch: false,
         hover: None,
         draw: None,
+        depth: Default::default(),
     }
 }
 
@@ -115,7 +116,7 @@ fn frame_cost_for_500_notes_and_1000_lines() {
     assert!(frame_us < 200_000. && tess_us < 400_000.);
 }
 
-use super::canvas::{COUNTS, Cells, GraphCanvas, Input, Out, PAINT_NS, Sink};
+use super::canvas::{COUNTS, Cells, GraphCanvas, Input, Out, PAINT_NS, PAINT_SAMPLES, Sink};
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement, Render,
     Styled, TestAppContext, Window, div, point, px,
@@ -482,4 +483,172 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
         "a cached sibling renders during a pan: {}",
         SIDE.with(Cell::get)
     );
+}
+
+/// Runs the frame the canvas asked for (GPUI tests have no platform frame loop), then parks.
+fn next_frame(vcx: &mut gpui::VisualTestContext) -> usize {
+    let n = vcx.update(|window, cx| window.simulate_next_frame(cx));
+    vcx.run_until_parked();
+    n
+}
+
+/// G5: a camera move is one shot. It starts where the camera was, passes between the two places in the middle, lands
+/// exactly on the target, and then asks for no more frames.
+#[gpui::test]
+fn a_camera_move_starts_middles_and_settles(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    let (rig, vcx) = rig(cx, 500);
+    let from = rig.cells.cam.get().expect("fitted");
+    let to = Camera {
+        x: from.x + 80.,
+        y: from.y - 40.,
+        zoom: from.zoom * 1.5,
+    };
+    motion::freeze(Some(std::time::Duration::ZERO));
+    rig.canvas.update(vcx, |c, cx| c.ease_to(to, cx));
+    vcx.run_until_parked();
+    let start = rig.cells.cam.get().unwrap();
+    assert!((start.x - from.x).abs() < 0.01, "{start:?} {from:?}");
+    assert!((start.zoom / from.zoom - 1.).abs() < 1e-4);
+    assert!(rig.canvas.read_with(vcx, |c, _| c.is_flying()));
+    assert!(next_frame(vcx) > 0, "a moving camera asks for a frame");
+
+    // an eighth of the move: the spring has not reached the target yet (half of it already overshoots a little)
+    motion::freeze(Some(motion::CAMERA / 8));
+    assert!(next_frame(vcx) > 0);
+    let mid = rig.cells.cam.get().unwrap();
+    assert!(mid.x > from.x && mid.x < to.x, "mid x {}", mid.x);
+    assert!(mid.y < from.y && mid.y > to.y, "mid y {}", mid.y);
+    assert!(
+        mid.zoom > from.zoom && mid.zoom < to.zoom,
+        "mid zoom {}",
+        mid.zoom
+    );
+
+    motion::freeze(Some(motion::CAMERA + std::time::Duration::from_millis(1)));
+    assert!(next_frame(vcx) > 0);
+    let end = rig.cells.cam.get().unwrap();
+    assert_eq!(end, to, "the camera lands exactly");
+    assert!(!rig.canvas.read_with(vcx, |c, _| c.is_flying()));
+    // the landing frame's render asked for the next frame before the paint had landed it: drain that one, then
+    // nothing schedules another
+    let _ = next_frame(vcx);
+    assert_eq!(next_frame(vcx), 0, "a settled camera asks for no frames");
+    motion::freeze(None);
+}
+
+/// G5: Off (the OS reduced-motion setting) is an instant state: the camera is there at once, with no frame asked for.
+#[gpui::test]
+fn off_lands_the_camera_at_once(cx: &mut TestAppContext) {
+    let (rig, vcx) = rig(cx, 500);
+    let from = rig.cells.cam.get().expect("fitted");
+    let to = Camera {
+        x: from.x + 80.,
+        y: from.y,
+        zoom: from.zoom * 2.,
+    };
+    super::canvas::force_camera_off(true);
+    rig.canvas.update(vcx, |c, cx| c.ease_to(to, cx));
+    vcx.run_until_parked();
+    assert_eq!(rig.cells.cam.get().unwrap(), to);
+    assert!(!rig.canvas.read_with(vcx, |c, _| c.is_flying()));
+    assert_eq!(next_frame(vcx), 0);
+    super::canvas::force_camera_off(false);
+}
+
+/// `samples` in ms, sorted, at `p` (0 to 100).
+fn pct(samples: &mut [f64], p: f64) -> f64 {
+    samples.sort_by(f64::total_cmp);
+    let i = ((samples.len() - 1) as f64 * p / 100.).round() as usize;
+    samples[i]
+}
+
+/// The 2k-note scene: frame preparation at fit and near, and a pan's per-frame paint cost (G5's budget, measured before
+/// and after the camera work). The dev profile is an upper bound; the assertion is generous so a slow machine passes.
+#[gpui::test]
+fn frame_cost_for_2000_notes(cx: &mut TestAppContext) {
+    let s = grid_scene(2000);
+    let fit = s.fit([1200., 800.], 72.);
+    let at = |zoom: f32| Params {
+        cam: Camera {
+            x: fit.x,
+            y: fit.y,
+            zoom,
+        },
+        ..params(fit)
+    };
+    let fit_us = avg_us(20, || {
+        std::hint::black_box(s.frame(&at(fit.zoom)));
+    });
+    let near_us = avg_us(20, || {
+        std::hint::black_box(s.frame(&at(1.)));
+    });
+    let f = s.frame(&at(fit.zoom));
+    let near = s.frame(&at(1.));
+    println!(
+        "graph 2k frame prep (dev): fit zoom {:.2}: {fit_us:.0} us ({} nodes, {} lines, {} labels); near zoom 1.0: {near_us:.0} us ({} nodes, {} lines, {} labels)",
+        fit.zoom,
+        f.nodes.len(),
+        f.edges.len(),
+        f.labels.len(),
+        near.nodes.len(),
+        near.edges.len(),
+        near.labels.len()
+    );
+
+    let (rig, vcx) = rig(cx, 2000);
+    // near zoom, where the semantic labels are on: the case G5 changes
+    let fitted = rig.cells.cam.get().expect("fitted");
+    rig.cells.cam.set(Some(Camera { zoom: 1., ..fitted }));
+    // warm the atlas and the line cache with one drag, then let it settle
+    let drag = |vcx: &mut gpui::VisualTestContext, moves: usize, step: f32| {
+        vcx.simulate_mouse_down(
+            point(px(600.), px(400.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        for i in 1..=moves {
+            vcx.simulate_mouse_move(
+                point(px(600. + i as f32 * step), px(400.)),
+                MouseButton::Left,
+                Modifiers::none(),
+            );
+            vcx.run_until_parked();
+        }
+        vcx.simulate_mouse_up(
+            point(px(600. + moves as f32 * step), px(400.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        vcx.executor()
+            .advance_clock(super::canvas::SETTLE + std::time::Duration::from_millis(50));
+        vcx.run_until_parked();
+    };
+    drag(vcx, 10, 2.);
+
+    let measure = |vcx: &mut gpui::VisualTestContext| {
+        PAINT_SAMPLES.with(|s| s.borrow_mut().clear());
+        let moves = 60;
+        drag(vcx, moves, -2.);
+        let mut ms: Vec<f64> = PAINT_SAMPLES
+            .with(|s| std::mem::take(&mut *s.borrow_mut()))
+            .into_iter()
+            .map(|ns| ns as f64 / 1e6)
+            .collect();
+        assert!(ms.len() >= moves, "{} paints", ms.len());
+        (
+            pct(&mut ms, 50.),
+            pct(&mut ms, 95.),
+            pct(&mut ms, 100.),
+            ms.len(),
+        )
+    };
+    let (p50, p95, max, painted) = measure(vcx);
+    super::scene::baseline_frame(true);
+    let (old_p50, old_p95, old_max, old_painted) = measure(vcx);
+    super::scene::baseline_frame(false);
+    println!(
+        "graph 2k pan at zoom 1.0 (dev profile): G5 canvas paint p50 {p50:.2} ms, p95 {p95:.2} ms, max {max:.2} ms over {painted} paints; before G5 p50 {old_p50:.2} ms, p95 {old_p95:.2} ms, max {old_max:.2} ms over {old_painted} paints"
+    );
+    assert!(fit_us < 200_000. && near_us < 300_000. && p95 < 50.);
 }
