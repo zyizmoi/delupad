@@ -1,10 +1,13 @@
 //! The AI provider layer for the reader: rig-core through `delu-llm`, the same code on desktop and
 //! in the browser (where it runs over `fetch`). Keys come from the secret store, never the environment.
 
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
 use delu_ai::{ConfigError, ProviderConfig};
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
 use delu_llm::SharedSecrets;
 
 /// The client for one configured provider (see `delu_llm::client_for`).
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
 pub(crate) fn client(
     config: &ProviderConfig,
     secrets: SharedSecrets,
@@ -14,7 +17,7 @@ pub(crate) fn client(
 
 /// A one-off call for the web debug API: stores `key` in a session-only store, sends one request
 /// with both cache breakpoints and a JSON schema to `base_url`, returns the reply or the error as JSON.
-#[cfg(target_family = "wasm")]
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
 pub(crate) async fn probe(provider: &str, base_url: &str, key: &str) -> String {
     use std::sync::Arc;
 

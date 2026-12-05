@@ -114,6 +114,13 @@ impl Host {
 
     /// The lights' box in window coordinates, as (x, y, width, height).
     #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only: the chrome tests check the system lights' box"
+        )
+    )]
     pub fn lights_rect(self) -> Option<(f32, f32, f32, f32)> {
         self.lights_drawn().then(|| {
             let at = lights_at();
@@ -162,22 +169,10 @@ pub fn lights_at() -> Point<Pixels> {
     gpui::point(px(LIGHTS_X), px((TITLE_BAR_HEIGHT - LIGHT_D) / 2.))
 }
 
-/// Whether this build's window has system lights at its top left at all (macOS only).
-#[must_use]
-pub fn has_lights() -> bool {
-    cfg!(target_os = "macos")
-}
-
 /// [`Host::top_clear`] for this window.
 #[must_use]
 pub fn top_clear() -> f32 {
     Host::current().top_clear()
-}
-
-/// [`Host::row_lead`] for this build.
-#[must_use]
-pub fn row_lead() -> f32 {
-    Host::current().row_lead()
 }
 
 /// [`Host::leading_inset`] for this window.

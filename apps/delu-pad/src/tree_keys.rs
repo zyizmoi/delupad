@@ -117,7 +117,7 @@ impl Workspace {
                 let Some(b) = self.tree_row_box(i) else {
                     return false;
                 };
-                let pos = point(b.left() + px(24.), b.bottom());
+                let pos = point(b.left(), b.bottom());
                 self.row_menu = Some(RowMenu {
                     id: id_at(i),
                     pos,
@@ -131,6 +131,8 @@ impl Workspace {
             }
             _ => {}
         }
+        // the keyboard moved last: the cursor row shows its ring and its buttons
+        crate::design::focus::show(window);
         let depths: Vec<usize> = rows.iter().map(|r| r.1).collect();
         let Some(step) = tree_step(
             &depths,
@@ -160,8 +162,7 @@ impl Workspace {
         cx.notify();
         true
     }
-
-    /// The row the focus ring goes on this frame, if any.
+    /// The row the keyboard focus ring marks in the tree.
     pub(crate) fn tree_ring(&self, window: &Window) -> Option<String> {
         (crate::design::focus::visible() && self.focus.is_focused(window))
             .then(|| self.tree_cursor.clone())

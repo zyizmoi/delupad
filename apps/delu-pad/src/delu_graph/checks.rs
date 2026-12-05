@@ -6,15 +6,17 @@
 //! word, a reason of at most 140 characters) before it is logged as a proposal. Nothing here writes a
 //! note, and the reason is shown on the card and nowhere else.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 
 use delu_ai::{
     CacheTtl, CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message,
     ModelRef, Part, Role, SessionKey, Usage,
 };
+#[cfg(test)]
+use delu_graph::Reason;
 use delu_graph::{
     CheckOutcome, Denied, Dropped, EdgeId, EdgeType, GraphEngine, MAX_QUOTE_CHARS, NoteKey,
-    NoteTexts, RawRelation, Reason, RelationEvent, Status, check_relation, content_hash,
+    NoteTexts, RawRelation, RelationEvent, Status, check_relation,
 };
 
 use super::build::basis;
@@ -555,19 +557,9 @@ impl LlmClient for RelationMock {
     }
 }
 
-/// The reason a proposal is shown with, checked as a log would.
+#[cfg(test)]
 pub(crate) fn reason_ok(s: &str) -> bool {
     Reason::new(s).is_ok()
-}
-
-/// Hash of a note's text, as the graph keeps it.
-pub(crate) fn hash(text: &str) -> u64 {
-    content_hash(text)
-}
-
-/// A map of the text needed to judge a pair.
-pub(crate) fn texts_for(core: &GraphCore, pair: &Pair) -> HashMap<NoteKey, String> {
-    core.texts(&[&pair.a, &pair.b])
 }
 
 #[cfg(test)]

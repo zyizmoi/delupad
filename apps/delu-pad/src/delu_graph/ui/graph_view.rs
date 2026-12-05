@@ -2013,7 +2013,6 @@ pub(crate) fn fmt_n(n: usize) -> String {
     out
 }
 
-#[allow(dead_code)]
 /// The breadcrumb of the touch top bar: "Graph", then the view when it is not the graph itself.
 fn crumb_touch(mode: Mode) -> Div {
     let tail = match mode {

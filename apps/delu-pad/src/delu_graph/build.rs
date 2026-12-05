@@ -24,6 +24,7 @@ use delu_graph::{
 use super::library::read_note;
 
 /// Notes read and parsed per step when a job runs to the end in one go (bounds the text held at once).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CHUNK: usize = 256;
 
 /// Everything a build reads. Owned, so a job can move to another thread.
@@ -62,8 +63,6 @@ pub(crate) struct Built {
     pub(crate) keys: Vec<NoteKey>,
     /// Their vectors.
     pub(crate) embedded: Vec<EmbeddedNote>,
-    /// Notes embedded this time (the rest came from `previous`).
-    pub(crate) embedded_fresh: usize,
     /// True if the vectors differ from `previous` and the cache is due a write.
     pub(crate) vectors_changed: bool,
     /// Where the notes are now; the caller saves it when it differs from what it had.
@@ -75,8 +74,22 @@ pub(crate) enum Step {
     /// More to do.
     More {
         /// Units done in this stage.
+        #[cfg_attr(
+            not(target_family = "wasm"),
+            expect(
+                dead_code,
+                reason = "web-only: the browser reports build stage progress"
+            )
+        )]
         done: usize,
         /// Units in this stage.
+        #[cfg_attr(
+            not(target_family = "wasm"),
+            expect(
+                dead_code,
+                reason = "web-only: the browser reports build stage progress"
+            )
+        )]
         total: usize,
     },
     /// Finished.
@@ -246,6 +259,7 @@ impl BuildJob {
     }
 
     /// Runs to the end.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn run(mut self) -> Built {
         loop {
             if let Step::Done(b) = self.step(CHUNK) {
@@ -528,7 +542,6 @@ impl BuildJob {
             engine,
             keys: std::mem::take(&mut self.keys),
             embedded,
-            embedded_fresh: self.fresh,
             vectors_changed,
             places: std::mem::take(&mut self.places),
         }
@@ -578,10 +591,24 @@ pub(crate) struct Updated {
     /// The vectors, with the edited notes' replaced.
     pub(crate) embedded: HashMap<NoteKey, EmbeddedNote>,
     /// Notes whose text changed.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only: the update tests assert how many notes changed"
+        )
+    )]
     pub(crate) edited: usize,
     /// Edge changes since the areas were found (0 when this update found them again).
     pub(crate) churn: usize,
     /// True if the areas were found again (Leiden and the hubs).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only: the update tests assert whether areas were found again"
+        )
+    )]
     pub(crate) areas_refreshed: bool,
     /// True if a vector changed, so the cache is due a write.
     pub(crate) vectors_changed: bool,
@@ -596,6 +623,13 @@ pub(crate) enum UpdateOutcome {
     Full {
         engine: Box<PetGraphEngine>,
         embedded: HashMap<NoteKey, EmbeddedNote>,
+        #[cfg_attr(
+            not(test),
+            expect(
+                dead_code,
+                reason = "test-only: the update tests assert why a full build was chosen"
+            )
+        )]
         why: &'static str,
     },
 }

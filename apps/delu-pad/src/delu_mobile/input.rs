@@ -12,6 +12,13 @@ pub(crate) enum PointerKind {
     /// A finger.
     Touch,
     /// A stylus.
+    #[cfg_attr(
+        not(any(test, target_family = "wasm")),
+        expect(
+            dead_code,
+            reason = "web-only: the browser reports stylus pointer events"
+        )
+    )]
     Pen,
     /// A mouse or trackpad.
     #[default]
@@ -20,6 +27,13 @@ pub(crate) enum PointerKind {
 
 impl PointerKind {
     /// Parses the DOM's `PointerEvent.pointerType`.
+    #[cfg_attr(
+        not(any(test, target_family = "wasm")),
+        expect(
+            dead_code,
+            reason = "web-only: only the browser parses DOM pointer types"
+        )
+    )]
     pub(crate) fn from_dom(s: &str) -> Option<Self> {
         match s {
             "touch" => Some(Self::Touch),
@@ -97,11 +111,6 @@ impl InputState {
     /// Whether a physical key has been pressed since the on-screen keyboard last opened.
     pub(crate) fn hardware_keyboard(&self) -> bool {
         self.hardware_keyboard
-    }
-
-    /// The last pointer type seen.
-    pub(crate) fn last_pointer(&self) -> PointerKind {
-        self.last_pointer
     }
 
     /// Whether the on-screen keyboard is up.

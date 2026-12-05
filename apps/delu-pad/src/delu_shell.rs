@@ -111,6 +111,8 @@ pub(crate) fn title_need(chars: usize, touch: bool) -> f32 {
     (chars as f32 * if touch { 7.4 } else { 6.9 }).clamp(TITLE_MIN, TITLE_MAX)
 }
 
+/// The least the title is cut to, to keep the crumb's folder beside it.
+const TITLE_FLOOR: f32 = 120.;
 /// The shortest title a bar keeps uncut: the frames' "Stop making cities build parking" is 201 wide.
 const TITLE_MIN: f32 = 200.;
 /// The least gap the bar keeps between the crumb and the right side (the bar's 16 px spacer).
@@ -141,12 +143,16 @@ pub(crate) fn chip_w(chars: usize) -> f32 {
 /// Speak, the mode list and the chip are gone before the title is ever cut.
 pub(crate) fn bar_plan(
     room: f32,
+    title_slack: f32,
     folder: f32,
     words_extra: f32,
     chip: f32,
     extras: Extras,
 ) -> BarPlan {
-    let mut room = room;
+    // The folder is asked first: it shows whenever it fits, the title giving up its slack
+    // (what it holds beyond [`TITLE_FLOOR`]) before the folder goes (QA 45 item 1).
+    let keep_folder = folder > 0. && room + title_slack.max(0.) >= folder;
+    let mut room = if keep_folder { room - folder } else { room };
     let mut take = |w: f32| {
         let ok = room >= w;
         if ok {
@@ -159,9 +165,8 @@ pub(crate) fn bar_plan(
     let mic = extras.mic_icon > 0. && take(extras.mic_icon);
     let mic_label = mic && extras.mic_label > 0. && take(extras.mic_label);
     let words = take(words_extra);
-    let folder = words && take(folder);
     BarPlan {
-        folder,
+        folder: keep_folder,
         chip,
         words,
         cadence,
@@ -173,11 +178,23 @@ pub(crate) fn bar_plan(
 /// Sidebar and top-bar rows share the mockup's 13 px UI size.
 const UI: f32 = 13.;
 
+/// Room the title gives the floating ⋯ when a row's buttons are shown: the row's own 8 px right
+/// padding plus the 16 px button leaves the mockup's gap before its glyph (design/mockup.html).
+const ROW_MORE_GAP: f32 = 24.;
+
 /// Whether a line of `.delu/folder-order` names `e`: by path (with or without `.md`) or by title.
 pub(crate) fn name_is(name: &str, e: &Entry) -> bool {
     name.eq_ignore_ascii_case(&e.meta.rel)
         || name.eq_ignore_ascii_case(e.meta.rel.trim_end_matches(".md"))
         || name.eq_ignore_ascii_case(&e.title)
+}
+
+/// Whether the library's folder order hides `e` (a `- Name` line). The sidebar, the Move dialog and
+/// the folder pages all ask here, so a folder cannot be listed in one and missing from another.
+pub(crate) fn hidden_by_order(order: &[String], e: &Entry) -> bool {
+    order
+        .iter()
+        .any(|n| n.strip_prefix("- ").is_some_and(|name| name_is(name, e)))
 }
 
 /// The place of the line of the folder order that names `e`.
@@ -211,13 +228,7 @@ pub(crate) fn reorder<'a>(
             .unwrap_or(usize::MAX)
     };
     // a "- Name" line hides that folder from the tree (its notes still count in the footer)
-    groups.retain(|g| {
-        g.first().is_none_or(|(e, _)| {
-            !order
-                .iter()
-                .any(|n| n.strip_prefix("- ").is_some_and(|n| name_is(n, e)))
-        })
-    });
+    groups.retain(|g| g.first().is_none_or(|(e, _)| !hidden_by_order(order, e)));
     // a "Folder/*" line shows only the children listed by name
     let only = |e: &Entry| {
         e.meta.rel.rsplit_once('/').is_some_and(|(dir, _)| {
@@ -413,11 +424,14 @@ impl Workspace {
         // a library row (not Today, Graph or a Linked-here link) has the hover buttons
         let group = SharedString::from(format!("dl-row-{key}-{id}"));
         let count_group = (key == "doc").then(|| group.clone());
+        // the row the keys are on while the keyboard moved last (`tree_keys`)
+        let ringed = key == "doc" && self.tree_lit.as_deref() == Some(id);
+        let is_doc = key == "doc";
         let buttons = (key == "doc" && field.is_none() && self.batch.is_none())
             .then(|| self.shell_row_buttons(group.clone(), id, key, folder, cx));
         div()
             .relative()
-            .group(group)
+            .group(group.clone())
             .id(SharedString::from(format!("dl-{key}-{id}")))
             .h(px(28.))
             .w_full()
@@ -443,6 +457,17 @@ impl Workspace {
             .when(!active, |d| {
                 d.hover(|s| s.bg(c(Token::Paper3).opacity(0.6)))
             })
+            .when(ringed, |d| {
+                d.bg(c(Token::Paper3).opacity(0.6)).child(
+                    // inside the row: its clip would cut a ring outside it
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(6.))
+                        .border(px(crate::design::focus::RING_W))
+                        .border_color(crate::design::color::focus_ring()),
+                )
+            })
             .children(probe)
             .children(lead)
             .child(match field {
@@ -465,7 +490,20 @@ impl Workspace {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(label),
+                    // the hover/ringed buttons float at the row's right end: keep the mockup's gap
+                    // between the last glyph of the title and the "..."
+                    .when(is_doc, |d| {
+                        d.group_hover(group.clone(), |s| s.pr(px(ROW_MORE_GAP)))
+                    })
+                    .when(ringed, |d| d.pr(px(ROW_MORE_GAP)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .when(cfg!(test) && ringed, |d| {
+                                d.debug_selector(|| "sidebar-label-focused".into())
+                            })
+                            .child(label),
+                    ),
             })
             .children(count.map(|n| {
                 div()
@@ -482,6 +520,14 @@ impl Workspace {
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
                 if w.rename.as_ref().is_some_and(|r| r.id == open_id) {
                     return;
+                }
+                // the keys start from the row that was clicked; a folder keeps them (a note's
+                // page takes them)
+                if is_doc {
+                    w.tree_cursor = Some(open_id.clone());
+                    if folder {
+                        window.focus(&w.focus, cx);
+                    }
                 }
                 if folder {
                     if !w.expanded.remove(&open_id) {
@@ -828,6 +874,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.sync_sidebar_state(cx);
+        // the row the keys are on, while the keyboard moved last: its ring and its buttons
+        self.tree_lit = self.tree_ring(window);
         let current = if self.view == View::Doc {
             self.current.clone()
         } else {
@@ -1310,7 +1358,8 @@ impl Workspace {
         was
     }
 
-    /// Where the library switcher's button was drawn last.
+    /// Where the library switcher's button was drawn last (the render tests read it).
+    #[cfg(test)]
     pub(crate) fn library_trigger_bounds(&self) -> Option<Bounds<Pixels>> {
         self.shell.lib_bounds.get()
     }
@@ -1607,8 +1656,16 @@ impl Workspace {
         } else {
             Extras::default()
         };
+        // At 1100 and up the title may give up its slack so the folder stays (QA 45 item 1).
+        // Below that, and on touch layouts, the whole title still wins (QA 24 item 7).
+        let title_slack = if !touch && pane_w >= 1100. {
+            (title_need(title.chars().count(), touch) - TITLE_FLOOR).max(0.)
+        } else {
+            0.
+        };
         let mut plan = bar_plan(
             room,
+            title_slack,
             folder_w(&folder),
             if reader {
                 (words_w(
@@ -1630,7 +1687,10 @@ impl Workspace {
             (plan.cadence, plan.mic, plan.mic_label) = (true, true, true);
         }
         let (show_cadence, mic_label) = (plan.cadence, plan.mic_label);
-        let (show_folder, show_status) = (plan.folder && !medium, plan.words);
+        let (show_folder, show_status) = (
+            plan.folder && !medium && self.current.is_some() && !folder.is_empty(),
+            plan.words,
+        );
         // folded: the number of notes beside the mark, as the tablet frame draws it
         let counter = (!show_status)
             .then(|| self.reader.live().count())
@@ -1972,7 +2032,13 @@ impl Workspace {
                     .text_ellipsis()
                     .child(path),
             )
-            .child(div().child(saved))
+            .when(self.current.is_some(), |d| {
+                d.child(
+                    div()
+                        .when(cfg!(test), |d| d.debug_selector(|| "status-saved".into()))
+                        .child(saved),
+                )
+            })
             .child(div().flex_1())
             .when(reader, |d| {
                 d.child(
@@ -1984,8 +2050,18 @@ impl Workspace {
                         .child(state),
                 )
             })
-            .child(div().child(format!("{words} words")))
-            .child(div().child("Markdown"))
+            .when(self.current.is_some(), |d| {
+                d.child(
+                    div()
+                        .when(cfg!(test), |d| d.debug_selector(|| "status-words".into()))
+                        .child(format!("{words} words")),
+                )
+                .child(
+                    div()
+                        .when(cfg!(test), |d| d.debug_selector(|| "status-format".into()))
+                        .child("Markdown"),
+                )
+            })
     }
 }
 
@@ -2183,6 +2259,7 @@ mod tests {
         assert!((status - 147.).abs() < 12., "{status}");
         let p = bar_plan(
             room(898., 86., desk_right),
+            0.,
             folder_w("Essays"),
             status - COUNTER_W,
             0.,
@@ -2203,6 +2280,7 @@ mod tests {
         let w = words_w("Delu · read to ¶3 · 1 note".chars().count(), false) - COUNTER_W;
         let p = bar_plan(
             room(1190., 86., desk_right),
+            0.,
             folder_w("Reading notes"),
             w,
             chip_w("6 connections".len()),
@@ -2219,10 +2297,11 @@ mod tests {
                 mic_label: false
             }
         );
-        // the folder leaves first, then the words fold to the counter; the chip stays longest
-        // (QA 22: a note's tensions do not vanish beside a long status)
+        // the folder is asked first (QA 45 item 1: it shows whenever it fits), then the chip, then
+        // the words fold to the counter
         let p = bar_plan(
             room(910., 86., desk_right),
+            0.,
             folder_w("Reading notes"),
             w,
             chip_w(13),
@@ -2231,8 +2310,8 @@ mod tests {
         assert_eq!(
             p,
             BarPlan {
-                folder: false,
-                chip: true,
+                folder: true,
+                chip: false,
                 words: false,
                 cadence: false,
                 mic: false,
@@ -2247,11 +2326,12 @@ mod tests {
             false,
         ) - COUNTER_W;
         let chip = chip_w("24 connections · 1 tension · 1 proposed".len());
-        assert!(bar_plan(long + chip + 1., 0., long, chip, Extras::default()).chip);
-        assert!(bar_plan(chip + 1., 0., long, chip, Extras::default()).chip);
-        assert!(bar_plan(long + chip + 1., 0., long, chip, Extras::default()).words);
+        assert!(bar_plan(long + chip + 1., 0., 0., long, chip, Extras::default()).chip);
+        assert!(bar_plan(chip + 1., 0., 0., long, chip, Extras::default()).chip);
+        assert!(bar_plan(long + chip + 1., 0., 0., long, chip, Extras::default()).words);
         let p = bar_plan(
             room(780., 86., desk_right),
+            0.,
             folder_w("Essays"),
             status - COUNTER_W,
             0.,
@@ -2260,7 +2340,7 @@ mod tests {
         assert_eq!(
             p,
             BarPlan {
-                folder: false,
+                folder: true,
                 chip: false,
                 words: false,
                 cadence: false,
@@ -2273,6 +2353,7 @@ mod tests {
         let p = bar_plan(
             room(820., 160., touch_right),
             0.,
+            0.,
             words_w("4 notes".len(), true) - COUNTER_W,
             0.,
             Extras::default(),
@@ -2282,6 +2363,17 @@ mod tests {
         assert!((folder_w("Essays") - 76.).abs() < 6.);
         assert!((folder_w("Reading notes") - 119.).abs() < 6.);
         assert!((chip_w("6 connections".len()) - 135.).abs() < 6.);
+    }
+
+    /// QA 45 item 1: the folder is kept while it fits, the title giving up room first.
+    #[test]
+    fn the_folder_is_kept_before_the_title_is_cut() {
+        use super::*;
+        // no room beyond the title, but the title could be cut by 100: the folder stays
+        assert!(bar_plan(0., 100., 90., 40., 60., Extras::default()).folder);
+        assert!(!bar_plan(0., 80., 90., 40., 60., Extras::default()).folder);
+        // and it does not wait for the status words
+        assert!(bar_plan(95., 0., 90., 40., 60., Extras::default()).folder);
     }
 
     /// QA 24 item 7: at medium widths the title is whole and Speak, the mode list and the chip go
@@ -2301,17 +2393,17 @@ mod tests {
         };
         let chip = chip_w(13);
         // plenty of room: everything
-        let p = bar_plan(900., 80., 90., chip, extras);
+        let p = bar_plan(900., 0., 80., 90., chip, extras);
         assert!(p.chip && p.cadence && p.mic && p.mic_label && p.words && p.folder);
         // short of room: the folder, the words, the mic's word and then the mic go first, the chip last
-        let p = bar_plan(chip + 181. + 38. + 10., 80., 90., chip, extras);
+        let p = bar_plan(chip + 181. + 38. + 10., 0., 0., 90., chip, extras);
         assert!(p.chip && p.cadence && p.mic && !p.mic_label && !p.words);
-        let p = bar_plan(chip + 181. + 10., 80., 90., chip, extras);
+        let p = bar_plan(chip + 181. + 10., 0., 0., 90., chip, extras);
         assert!(p.chip && p.cadence && !p.mic);
-        let p = bar_plan(chip + 10., 80., 90., chip, extras);
+        let p = bar_plan(chip + 10., 0., 0., 90., chip, extras);
         assert!(p.chip && !p.cadence);
         // no room left after the whole title: only Check me, the counter and More remain
-        let p = bar_plan(0., 80., 90., chip, extras);
+        let p = bar_plan(0., 0., 80., 90., chip, extras);
         assert!(!p.chip && !p.cadence && !p.mic && !p.words && !p.folder);
     }
 }

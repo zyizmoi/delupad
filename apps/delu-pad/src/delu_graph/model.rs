@@ -45,6 +45,13 @@ use delu_graph::LayoutProgress;
 /// A graph of at most this many notes is updated on the UI thread: the update is budgeted at 50 ms
 /// there (CONSTITUTION article 4), and no frame ever sees the graph missing. Bigger ones update on the
 /// background executor.
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the browser slices graph updates by note count instead of this threshold"
+    )
+)]
 const INLINE_UPDATE_NOTES: usize = 2_500;
 /// A save settles this long before the build starts, so a burst of saves is one build.
 const DEBOUNCE: Duration = Duration::from_secs(3);
@@ -1226,11 +1233,6 @@ impl GraphModel {
         Ok(())
     }
 
-    /// The relation the toast's Undo would take back, if the last action was a Confirm.
-    pub(crate) fn last_confirmed(&self) -> Option<EdgeId> {
-        self.core.as_ref().and_then(GraphCore::last_confirmed)
-    }
-
     // ---- what the UI reads
 
     /// The engine, for anything the typed helpers below do not cover.
@@ -1315,11 +1317,6 @@ impl GraphModel {
             .unwrap_or_default()
     }
 
-    /// The recent relation checks and what they cost, for the token report.
-    pub(crate) fn usage(&self) -> &UsageLedger {
-        &self.usage
-    }
-
     /// The status for the chip and the queue's strip.
     pub(crate) fn status(&self) -> GraphStatus {
         let stats = self.engine().map(GraphEngine::stats);
@@ -1342,15 +1339,5 @@ impl GraphModel {
             layout_hot: self.layout_hot,
             error: self.error.clone(),
         }
-    }
-
-    /// True while anything is scheduled or running. At rest this is false: no task, no timer.
-    pub(crate) fn busy(&self) -> bool {
-        self.building || self.checking || self.layout_task.is_some() || self.debounce.is_some()
-    }
-
-    /// Approximate memory held by the model's own data, bytes (vectors; the engine is counted by the process).
-    pub(crate) fn vector_bytes(&self) -> usize {
-        self.core.as_ref().map_or(0, GraphCore::vector_bytes)
     }
 }

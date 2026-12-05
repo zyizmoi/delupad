@@ -195,12 +195,6 @@ impl Button {
         self.on_wash = true;
         self
     }
-    /// Keeps its face under the pointer: the editor's block handle, white beside the white card
-    /// it lifts (maintainer 2026-11-25: the hover grey read as a different control).
-    pub fn still(mut self) -> Self {
-        self.still = true;
-        self
-    }
     /// The label centred by its look (`UiText::optical`): on the header row, level with the
     /// traffic lights and the crumbs.
     pub fn optical(mut self) -> Self {

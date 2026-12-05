@@ -564,8 +564,8 @@ impl Workspace {
                 .into_any_element()
         })
     }
-
-    /// A long press at `p` (debug API and tests).
+    /// A long press at `p` (the browser's `__delu.longPress()` debug API).
+    #[cfg(all(target_family = "wasm", feature = "debug-api"))]
     pub(crate) fn mobile_long_press(
         &mut self,
         p: Point<Pixels>,

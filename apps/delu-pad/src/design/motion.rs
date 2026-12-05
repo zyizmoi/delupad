@@ -60,11 +60,19 @@ pub fn ease_out(t: f32) -> f32 {
 pub fn ease_in(t: f32) -> f32 {
     bezier(0.7, 0., 0.84, 0., t)
 }
-/// `--ease-move`: `cubic-bezier(0.65, 0, 0.35, 1)`, for things that move in place.
+#[cfg(test)]
 pub fn ease_move(t: f32) -> f32 {
     bezier(0.65, 0., 0.35, 1., t)
 }
+
 /// `--spring-soft`: damping ratio 0.82, 1 % overshoot. Lands what the user was dragging.
+#[cfg_attr(
+    not(any(test, target_family = "wasm")),
+    expect(
+        dead_code,
+        reason = "web-only: the browser uses the soft spring in the drag release"
+    )
+)]
 pub fn spring_soft(t: f32) -> f32 {
     spring(0.82, t)
 }
@@ -449,6 +457,13 @@ pub fn presence(kind: &'static str, n: u64, open: bool, window: &Window) -> Pres
 /// The release spring: how far from rest a thing let go at `from` px is, `elapsed` after the finger
 /// lifted ([`spring_soft`] over [`MEDIUM`]). None once it is at rest. At the Reduced level it is at
 /// rest at once: the thing still follows a finger, but it does not spring.
+#[cfg_attr(
+    not(any(test, target_family = "wasm")),
+    expect(
+        dead_code,
+        reason = "web-only: the browser springs a released sheet back to rest"
+    )
+)]
 pub fn release(from: f32, elapsed: Duration) -> Option<f32> {
     if elapsed >= MEDIUM || from == 0. || !full() {
         return None;

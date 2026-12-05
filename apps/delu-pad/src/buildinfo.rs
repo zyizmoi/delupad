@@ -10,14 +10,6 @@ const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PRERELEASE: Option<&str> = option_env!("DELU_PRERELEASE");
 const BUILD_ID: Option<&str> = option_env!("DELU_BUILD_ID");
 
-/// Which release channel this build is from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Channel {
-    Stable,
-    Beta,
-    Nightly,
-}
-
 /// The version of this build, as SemVer without build metadata: `0.1.0`, `0.2.0-beta.1`, `0.1.0-nightly.20261204`.
 pub(crate) fn version() -> String {
     compose(CRATE_VERSION, PRERELEASE)
@@ -26,11 +18,6 @@ pub(crate) fn version() -> String {
 /// `version()` plus `+<commit>` when the build knows its commit: what About and bug reports show.
 pub(crate) fn display() -> String {
     with_build(&version(), BUILD_ID)
-}
-
-/// The channel of this build.
-pub(crate) fn channel() -> Channel {
-    channel_of(&version())
 }
 
 /// The user agent for AI providers: `delu-pad/<version>`. No build id, OS or device (BRIEF: no telemetry).
@@ -57,14 +44,6 @@ fn with_build(version: &str, id: Option<&str>) -> String {
     match id.filter(|i| !i.is_empty()) {
         Some(id) => format!("{version}+{id}"),
         None => version.to_owned(),
-    }
-}
-
-fn channel_of(version: &str) -> Channel {
-    match version.split_once('-').map(|(_, pre)| pre) {
-        None => Channel::Stable,
-        Some(pre) if pre.starts_with("nightly") => Channel::Nightly,
-        Some(_) => Channel::Beta,
     }
 }
 
@@ -98,9 +77,6 @@ mod tests {
 
     #[test]
     fn channels() {
-        assert_eq!(channel_of("0.1.0"), Channel::Stable);
-        assert_eq!(channel_of("0.2.0-beta.1"), Channel::Beta);
-        assert_eq!(channel_of("0.1.0-nightly.20261204"), Channel::Nightly);
         assert_eq!(
             delu_annot::Channel::of_version("0.1.0-nightly.20261204"),
             delu_annot::Channel::Prerelease

@@ -11,23 +11,85 @@
 //! shadcn's colours are OKLCH; the hex here is their sRGB.
 
 // A token set: the whole of it is kept, ahead of the components that will use each token.
-#![allow(dead_code)]
 
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the destructive, chip and closable badges are drawn by desktop screens"
+    )
+)]
 pub mod badge;
 mod base;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the Lg button size and optical label belong to desktop chrome"
+    )
+)]
 pub mod button;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the Card component belongs to the desktop gallery"
+    )
+)]
 pub mod card;
 pub mod chrome;
 #[cfg(test)]
 mod chrome_tests;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: desktop forms draw the Swatch, Slider and disabled control states"
+    )
+)]
 pub mod control;
 pub mod dialog;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: desktop forms use these text-field states; the browser uses its own markup"
+    )
+)]
 pub mod field;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the desktop focus ring picks and disabled states"
+    )
+)]
 pub mod focus;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: browser menu rows do not need the desktop glyph inset"
+    )
+)]
 pub mod menu;
 pub mod motion;
 pub mod scroll;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the desktop toast draws its own close button"
+    )
+)]
 pub mod toast;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the desktop toolbar sizes and block handle are not drawn in the browser"
+    )
+)]
 pub mod toolbar;
 
 // The library's surface, whether or not every piece has a caller yet.
@@ -58,7 +120,7 @@ pub use toolbar::ToggleSize;
 pub use toolbar::{ButtonGroup, ButtonGroupSeparator, Toggle, Toolbar};
 
 use crate::delu_theme::{self as delu, Token};
-use crate::theme::{dark, rgbaf};
+use crate::theme::dark;
 use gpui::{
     BoxShadow, Div, ElementId, Hsla, InteractiveElement, Stateful, Styled, div, point, px, rgb,
 };
@@ -74,32 +136,6 @@ pub fn inset_list(id: impl Into<ElementId>) -> Stateful<Div> {
         .flex()
         .flex_col()
         .shadow(vec![shadow::ring(color::border(), 0.5)])
-}
-
-/// The neutral ramp (Tailwind's neutral, which shadcn's Neutral theme is built from).
-pub mod neutral {
-    pub const N0: u32 = 0xffffff;
-    /// oklch(0.985 0 0)
-    pub const N50: u32 = 0xfafafa;
-    /// oklch(0.97 0 0)
-    pub const N100: u32 = 0xf5f5f5;
-    /// oklch(0.922 0 0)
-    pub const N200: u32 = 0xe5e5e5;
-    pub const N300: u32 = 0xd4d4d4;
-    /// oklch(0.708 0 0)
-    pub const N400: u32 = 0xa1a1a1;
-    /// oklch(0.556 0 0)
-    pub const N500: u32 = 0x737373;
-    /// oklch(0.439 0 0)
-    pub const N600: u32 = 0x525252;
-    /// oklch(0.371 0 0)
-    pub const N700: u32 = 0x404040;
-    /// oklch(0.269 0 0)
-    pub const N800: u32 = 0x262626;
-    /// oklch(0.205 0 0)
-    pub const N900: u32 = 0x171717;
-    /// oklch(0.145 0 0)
-    pub const N950: u32 = 0x0a0a0a;
 }
 
 fn hex(v: u32) -> Hsla {
@@ -137,6 +173,13 @@ pub mod color {
     pub fn popover() -> Hsla {
         delu::color(Token::Raised)
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the browser uses theme tokens directly for card fills"
+        )
+    )]
     pub fn card() -> Hsla {
         popover()
     }
@@ -244,6 +287,13 @@ pub mod color {
 
 /// The option colours of 单选 / 多选 (shadcn has none; ours): Tailwind's 200 fill under its 800
 /// text, its 950 at 60% under the 400 / 500 in the dark.
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the chip palette colours desktop gallery rows; the browser reads theme tokens"
+    )
+)]
 pub mod chip {
     use super::{alpha, dark, hex};
     use gpui::Hsla;
@@ -295,8 +345,6 @@ pub mod menu_w {
     pub const SM: f32 = 224.;
     /// Menus whose rows carry a description or a shortcut, and the editor's block menus.
     pub const MD: f32 = 256.;
-    /// The roomiest menus.
-    pub const LG: f32 = 288.;
 }
 
 /// Corner radii: the mockups' scale (`--r-xs` to `--r-lg`, the phone sheet's 22, and the pill). Every
@@ -311,6 +359,10 @@ pub mod radius {
     /// The palette, dialogs, cards, toasts.
     pub const LG: f32 = 14.;
     /// The phone sheet's top corners.
+    #[expect(
+        dead_code,
+        reason = "documented top-corner radius in DESIGN_SYSTEM.md; the phone sheet uses it"
+    )]
     pub const XL: f32 = 22.;
     /// Badges and switches (`rounded-4xl` / `rounded-full`).
     pub const PILL: f32 = 999.;
@@ -358,7 +410,21 @@ pub struct Geo {
     pub popover_pad: f32,
     pub popover_gap: f32,
     /// Between the lines of a filter / sort panel.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the browser's filter and sort panels do not use this geometry"
+        )
+    )]
     pub panel_gap: f32,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the browser's filter and sort panels do not use this geometry"
+        )
+    )]
     pub label_gap: f32,
     /// Between a settings page's sections (a caption and its card): shadcn's settings forms, `gap-8`.
     pub section_gap: f32,
@@ -377,20 +443,12 @@ pub struct Geo {
     pub thumb: f32,
     /// Toolbar buttons and icon buttons; their corners.
     pub tool_h: f32,
-    pub tool_r: f32,
     /// A segmented control: height, inner padding, corners.
     pub seg_h: f32,
     pub seg_pad: f32,
     pub seg_r: f32,
-    /// The grid: head, the two short row heights, cell padding, a table-in-a-page's corners.
-    pub table_head: f32,
-    pub row_short: f32,
-    pub row_medium: f32,
-    pub cell_px: f32,
-    pub frame_r: f32,
     /// Cards in a page; a line in one (`Item`): least height, padding.
     pub card_r: f32,
-    pub item_h: f32,
     pub item_px: f32,
     pub item_py: f32,
     /// Toasts: corners and padding; tooltips: corners and padding.
@@ -400,10 +458,6 @@ pub struct Geo {
     pub tip_r: f32,
     pub tip_px: f32,
     pub tip_py: f32,
-    /// The add-record line, the 统计 bar, a 分组 header.
-    pub add_row_h: f32,
-    pub footer_h: f32,
-    pub group_h: f32,
 }
 
 /// The base radius (`--radius`, 0.625rem). Vega's corners all hang off it — `rounded-sm` R−4,
@@ -455,17 +509,10 @@ pub const G: Geo = Geo {
     switch_h: 18.,
     thumb: 14.,
     tool_h: 28.,
-    tool_r: radius::SM,
     seg_h: 36.,
     seg_pad: 3.,
     seg_r: radius::MD,
-    table_head: 40.,
-    row_short: 36.,
-    row_medium: 44.,
-    cell_px: 8.,
-    frame_r: radius::LG,
     card_r: radius::LG,
-    item_h: 48.,
     item_px: 16.,
     item_py: 14.,
     toast_r: radius::LG,
@@ -474,16 +521,7 @@ pub const G: Geo = Geo {
     tip_r: radius::SM,
     tip_px: 12.,
     tip_py: 6.,
-    add_row_h: 36.,
-    footer_h: 40.,
-    group_h: 36.,
 };
-
-/// How far a page's own surface sits in from the pane under the header, on the sides and at the
-/// foot: the header's margin round its buttons, so the surface lines up with them. At the top it
-/// starts at the header's foot (that margin is already above it). The 数据库's sheet and the board's
-/// floating controls (menu, tool bar, styles panel, zoom, help) both keep to it.
-pub const PAGE_INSET: f32 = (crate::app::HEADER_H - crate::app::HEADER_ACTIONS_H) / 2.;
 
 /// The geometry (a function, so a later density or step-up can choose).
 pub fn geo() -> &'static Geo {
@@ -557,6 +595,13 @@ pub mod shadow {
         note()
     }
     /// A card on a page and a table in one: the 1 px edge and the note shadow.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the browser shell does not draw cards or tables with this shadow"
+        )
+    )]
     pub fn frame() -> Vec<BoxShadow> {
         let mut v = vec![edge()];
         v.extend(note());
@@ -571,16 +616,6 @@ pub mod shadow {
         let mut v = vec![edge()];
         v.extend(pop());
         v
-    }
-    /// A frozen column's edge over the columns scrolled under it (飞书's): a hairline cast to the right, on an element at that edge.
-    pub fn sticky() -> Vec<BoxShadow> {
-        let a = if dark() { 0.3 } else { 0.1 };
-        let side = |x: f32, blur: f32, spread: f32| {
-            let mut d = s(rgbaf(0, 0, 0, a), 0., blur, spread);
-            d.offset.x = px(x);
-            d
-        };
-        vec![side(1., 3., 0.), side(1., 2., -1.)]
     }
     /// A dialog: the popover's edge and the same pop shadow.
     pub fn dialog() -> Vec<BoxShadow> {

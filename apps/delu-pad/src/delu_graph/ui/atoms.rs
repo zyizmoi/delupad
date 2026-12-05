@@ -1,6 +1,5 @@
 //! Small parts the graph screens share, drawn from design/mockup-ideas.html (.kbd, .btn, .fchip, .mseg, .kg).
 
-use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use super::paint::{plum, shape};
@@ -125,65 +124,6 @@ pub(crate) fn kg_plum(size: f32) -> Div {
         .rounded(px(if size > 18. { 6. } else { 5. }))
         .bg(plum().tint)
         .child(icon("dl-ne", size - 6., plum().ink))
-}
-
-/// A segmented control (.mseg): the labels, which is on, and a click for each.
-pub(crate) fn seg(
-    id: &'static str,
-    labels: &[&'static str],
-    on: usize,
-    disabled: Option<usize>,
-    click: impl Fn(usize) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
-) -> Div {
-    let mut d = div()
-        .flex()
-        .flex_none()
-        .gap(px(2.))
-        .p(px(2.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(c(Token::Rule2))
-        .bg(c(Token::Paper2));
-    for (i, l) in labels.iter().enumerate() {
-        let item = div()
-            .id(SharedString::from(format!("{id}-{i}")))
-            .h(px(22.))
-            .px(px(9.))
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .rounded(px(4.))
-            .text_size(px(12.))
-            .whitespace_nowrap()
-            .font_weight(if i == on {
-                FontWeight(650.)
-            } else {
-                FontWeight(550.)
-            })
-            .text_color(if disabled == Some(i) {
-                c(Token::Ink4)
-            } else if i == on {
-                c(Token::Ink)
-            } else {
-                c(Token::Ink2)
-            })
-            .when(i == on, |d| {
-                d.bg(c(Token::Raised)).shadow(vec![BoxShadow {
-                    color: gpui::black().opacity(0.07),
-                    offset: point(px(0.), px(1.)),
-                    blur_radius: px(2.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-            })
-            .child(*l);
-        d = d.child(if disabled == Some(i) {
-            item.into_any_element()
-        } else {
-            item.cursor_pointer().on_click(click(i)).into_any_element()
-        });
-    }
-    d
 }
 
 /// A mono count after a title.

@@ -5,7 +5,6 @@
 use crate::app::{Confirm, Workspace};
 use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover};
 use crate::theme::{self, Theme};
-use crate::ui::icon;
 use gpui::{prelude::FluentBuilder, *};
 
 /// Row "…" menu geometry (`design::menu`): rows, separators, padding.
@@ -28,78 +27,20 @@ const fn row_sub_top(menu_top: f32) -> f32 {
 const _: () = assert!(row_menu_height(ROW_ITEMS, ROW_DIVIDERS) == 377.);
 const _: () = assert!(row_sub_top(0.) == 232.5);
 
-/// Sidebar geometry (measured from the window edge), shared by the
-/// document sidebar and 设置's: selection pills start 14pt in, every row is
-/// 30pt with radius 9, `ROW_GAP` (1) apart, glyphs (18pt) centre at 37pt and
-/// labels start at 54pt; groups are 16pt apart, a section header is 34pt
-/// (6 above its 28pt label).
-pub(crate) const SB_X: f32 = 14.;
 pub(crate) const ROW_H: f32 = 30.;
 
 /// How far each level of the tree steps in (rows, and dragging a row across levels): 14 (the
 /// maintainer's pick, 2026-11-25, after trying 12, 14 and 18).
 pub(crate) const INDENT: f32 = 14.;
 
-const DOC_ROW_H: f32 = ROW_H;
 pub(crate) const ROW_R: f32 = 9.;
 pub(crate) const ROW_GAP: f32 = crate::design::G.sidebar_gap;
 pub(crate) const ROW_ICON: f32 = 18.;
-pub(crate) const GROUP_GAP: f32 = 16.;
 /// Room above each top-level folder's heading after the first: the groups stand apart.
 pub(crate) const TOP_GAP: f32 = 12.;
-/// How far the list tucks up under the window's header, its first heading that much nearer the
-/// traffic lights (a centre 35pt below theirs, as in macOS 26's Notes).
-pub(crate) const LIST_LIFT: f32 = 4.;
-pub(crate) const SECTION_H: f32 = 34.;
-pub(crate) const SECTION_TOP: f32 = 6.;
-/// 我的文档's heading is a row like the others: a `ROW_H` wash, `ROW_GAP` above the first row.
-pub(crate) const LIBRARY_H: f32 = SECTION_TOP + ROW_H + ROW_GAP;
 
 /// 批量操作 caps at 50 pages.
 pub(crate) const BATCH_LIMIT: usize = 50;
-
-/// The footer row: like a row of the list (same pill, glyph and label columns) under
-/// the footer line, so the bottom corner mirrors the top.
-pub(crate) fn footer_row(
-    id: &'static str,
-    glyph: &'static str,
-    label: &'static str,
-) -> crate::design::focus::Focusable {
-    crate::design::focus::focusable(
-        div()
-            .id(id)
-            .h(px(ROW_H))
-            .pl(px(6.))
-            .pr(px(4.))
-            .flex()
-            .items_center()
-            .rounded(px(ROW_R))
-            .cursor_default()
-            .text_size(px(theme::ui_font()))
-            .line_height(px(20.))
-            .text_color(Theme::sidebar_text())
-            .hover(|s| s.bg(Theme::sidebar_hover()))
-            .child(
-                div()
-                    .size(px(20.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .mr(px(9.))
-                    .child(icon(glyph, ROW_ICON, Theme::icon())),
-            )
-            .child(label),
-        ROW_R,
-    )
-    .relative()
-    .children(crate::devtools::row_probe(label))
-}
-
-/// The footer's divider and padding around `row`.
-pub(crate) fn footer_slot(row: impl IntoElement) -> Div {
-    div().pt(px(6.)).pb(px(10.)).px(px(SB_X)).child(row)
-}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Check {

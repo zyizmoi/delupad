@@ -216,9 +216,6 @@ pub struct BlockDrag {
     size: Size<Pixels>,
     /// The pointer from the card's top-left, as pressed: the card keeps it.
     grab: Point<Pixels>,
-    /// The handle pressed, and where it sits on the card.
-    #[allow(dead_code)] // the card no longer carries a handle
-    handle: (BlockId, Point<Pixels>),
     /// The window was active at the press (losing focus cancels).
     active: Option<bool>,
     /// Where the blocks are taken from (None: from several containers), and
@@ -238,9 +235,6 @@ struct BlockDrop {
     /// The 2px line (window coordinates): where dropped files land, and
     /// where an image goes beside another.
     line: Bounds<Pixels>,
-    /// The container the blocks land in, tinted (as laid out before the drag).
-    #[allow(dead_code)] // the tint is gone: Delu Pad shows only the drop line
-    area: Option<(BlockId, Bounds<Pixels>)>,
 }
 
 /// A drop found by walking the page under the pointer.
@@ -456,9 +450,6 @@ impl Editor {
         let size = union.map_or(size(px(0.), px(0.)), |b| b.size);
         // The card starts as the blocks' slot: where they are, PAD wider.
         let card = union.map_or(at, |b| point(b.left() - px(PAD), b.top()));
-        let handle = self
-            .handle_rect(id, false)
-            .map_or(point(px(-48. - PAD), px(0.)), |h| h.origin - card);
         let run = self.run_of(&ids);
         // The margin that goes with them: below them (above the block
         // after), or above them when they end their list.
@@ -498,7 +489,6 @@ impl Editor {
             scrolled: None,
             size,
             grab: at - card,
-            handle: (id, handle),
             active: None,
             from_run: run,
             pitch,
@@ -1077,7 +1067,6 @@ impl Editor {
                         place: DropPlace::After,
                         side: Some(left),
                         line,
-                        area: None,
                     });
                 }
             }
@@ -1159,21 +1148,11 @@ impl Editor {
             point(own.left(), top),
             point(right.max(own.left() + px(INDENT * 2.)), top + px(2.)),
         );
-        let area = chain
-            .last()
-            .filter(|b| {
-                !matches!(
-                    b.kind,
-                    BlockKind::Column { .. } | BlockKind::Callout { .. } | BlockKind::Grid
-                )
-            })
-            .and_then(|b| Some((b.id, w.span(b)?)));
         Some(BlockDrop {
             target: hit.target,
             place: hit.place,
             side: None,
             line,
-            area,
         })
     }
 
@@ -1321,32 +1300,6 @@ impl Editor {
                 .with_priority(4)
                 .into_any_element(),
         )
-    }
-
-    /// How far the top and the bottom of block `id` (with any rows under it)
-    /// are drawn from where they were before the drag.
-    #[allow(dead_code)] // used by the tint Delu Pad no longer draws
-    fn painted_span(&self, id: BlockId) -> (f32, f32) {
-        let Some((flow, ix)) = self.place_of(id) else {
-            return (0., 0.);
-        };
-        let grown = self
-            .block_drag
-            .as_ref()
-            .and_then(|d| d.land.as_ref())
-            .and_then(|l| l.grown.iter().find(|g| g.0 == id))
-            .map_or(0., |g| g.1);
-        let last = match flow {
-            Flow::Rows => self
-                .core
-                .path(id)
-                .and_then(|p| row_path(&p))
-                .map_or(ix, |p| {
-                    rows_after(&self.items, &p).saturating_sub(1).max(ix)
-                }),
-            Flow::In(_) => ix,
-        };
-        (self.room(flow, ix).0, self.room(flow, last).0 + grown)
     }
 
     /// The moved blocks, drawn again on a card the slot's size and shape,

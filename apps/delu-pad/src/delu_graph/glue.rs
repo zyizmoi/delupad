@@ -97,6 +97,13 @@ impl Workspace {
     }
 
     /// The embedding model appeared or went away.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the desktop sync pushes the embedder into the graph"
+        )
+    )]
     pub(crate) fn graph_push_embedder(&mut self, cx: &mut Context<Self>) {
         let embedder = self.graph_embedder();
         self.graph.update(cx, |g, cx| {
@@ -117,6 +124,13 @@ impl Workspace {
     }
 
     /// The watcher saw these notes change (paths relative to the library).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the desktop file watcher reports changed notes to the graph"
+        )
+    )]
     pub(crate) fn graph_changed(
         &mut self,
         changed: Vec<String>,
@@ -217,6 +231,20 @@ impl Workspace {
     }
 
     /// Quitting: the cache and the small state files are written.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the desktop app flushes the graph cache on quit"
+        )
+    )]
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(
+            dead_code,
+            reason = "web-only: the browser flushes the graph cache on page unload"
+        )
+    )]
     pub(crate) fn graph_on_quit(&mut self, cx: &mut Context<Self>) {
         self.graph.update(cx, |g, _| g.flush_cache());
     }
