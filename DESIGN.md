@@ -560,7 +560,7 @@ Rules:
 - **Bounce is for small things.** Panels, pages and text never overshoot. No layout animation of the text column: an opening note pushes neighbours at once, and the in-flow card appears at full height.
 - **Delu has character.** The pad in the sidebar peeks at a new note, hops on "Check me", nods at "Fair point", looks sheepish at "Dismiss", perks up at "Argue back" and naps in focus mode. Every moment answers something the writer did, is rate-limited, and is dropped while they type ([motion.md §5](design/motion.md)). In the voice surfaces it listens: perked up while you speak, one hop when you file (§11b).
 - Working state is a text change: "reading ¶6", "Reading notes for meaning · 140 of 412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
-- **Reduced motion** (Settings › Motion › Gentle, or the OS setting): fades only, no travel, no springs, no Delu moments. Finger-following stays. The Graph appears settled.
+- **Three levels.** Settings › Motion is Off, Gentle or Playful, and the OS reduced-motion setting always means Off. Off is the static end state: nothing fades, travels or asks for a frame. Gentle is short ease-outs with at most an 8 px nudge, no springs, no stagger and no Delu moments. Playful plays everything: springs with a little overshoot, staggered entrances, Delu's reactions. At every level finger-following stays, and the Graph appears settled at Off and Gentle.
 - Haptics: one light tick on block lift and swipe commit where the platform offers it. Never required.
 
 ---

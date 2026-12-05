@@ -302,7 +302,7 @@ impl Scene {
     /// if the library is new to the Graph, or at the Reduced level.
     pub(crate) fn settle_from(mut self, prev: Option<&Scene>) -> Self {
         let Some(prev) = prev else { return self };
-        if !crate::design::motion::full() || prev.nodes.is_empty() {
+        if !crate::design::motion::playful() || prev.nodes.is_empty() {
             return self;
         }
         let old: HashMap<&NoteKey, [f32; 2]> = prev.nodes.iter().map(|n| (&n.key, n.p)).collect();
