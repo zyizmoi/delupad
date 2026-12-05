@@ -330,6 +330,12 @@ impl TextField {
         self.focus.is_focused(window)
     }
 
+    /// The grey words shown while the field is empty (what the palette asserts: B3-48).
+    #[cfg(test)]
+    pub(crate) fn placeholder(&self) -> &SharedString {
+        &self.placeholder
+    }
+
     fn cursor(&self) -> usize {
         if self.reversed {
             self.sel.start

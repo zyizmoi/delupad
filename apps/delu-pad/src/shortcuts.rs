@@ -752,6 +752,45 @@ pub fn hint(action: &str, default: &'static str) -> &'static str {
     leaked
 }
 
+/// The key caps a palette row shows for `action`: the user's binding there, one cap per key, else
+/// `default` as the row writes it. A binding cleared in Settings shows nothing (the command is off),
+/// never a key it no longer has. The first stroke only: a palette row is one line.
+pub fn caps(action: &str, default: &'static [&'static str]) -> Vec<String> {
+    caps_of(
+        CUSTOM.read().unwrap().get(action).map(String::as_str),
+        default,
+    )
+}
+
+/// [`caps`] for a binding as stored ("cmd-shift-p"), or none.
+pub(crate) fn caps_of(key: Option<&str>, default: &'static [&'static str]) -> Vec<String> {
+    match key {
+        None => default.iter().map(|k| (*k).to_string()).collect(),
+        Some("") => vec![],
+        Some(key) => {
+            let mut caps = strokes(key).into_iter().next().unwrap_or_default();
+            // `strokes` writes the platform's order (⌃ ⌥ ⇧ ⌘); the caps read ⌘ first, as the
+            // design's "⇧⌘G" and the palette's own rows do (DESIGN.md 7)
+            if let Some(key) = caps.pop() {
+                caps.sort_by_key(|cap| cap_rank(cap));
+                caps.push(key);
+            }
+            caps
+        }
+    }
+}
+
+/// A modifier cap's place in the palette's order: ⌘, then ⌃, ⌥ and ⇧; other caps keep their end.
+fn cap_rank(cap: &str) -> usize {
+    match cap {
+        "⌘" | "Ctrl" | "Super" | "Win" => 0,
+        "⌃" | "Control" => 1,
+        "⌥" | "Alt" => 2,
+        "⇧" | "Shift" => 3,
+        _ => 4,
+    }
+}
+
 pub fn rebuild(cx: &mut App) {
     *CUSTOM.write().unwrap() = cx.global::<Shortcuts>().custom.clone();
     let s = cx.global::<Shortcuts>();
