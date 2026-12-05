@@ -6291,3 +6291,297 @@ fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
     draw(cx, &ws, (820., 1100.));
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
 }
+
+// ---- QA 50: the consent sheet and the hold (Web QA 50, 5 Dec 2026)
+
+/// The read-only guide closes from its Close button, its ✕, a press on the scrim and Esc. Every
+/// one of them runs inside this window's own update, so none may enter it again: QA 50 P1-1 froze
+/// at 1440 with a `RefCell` borrow loop after Close.
+#[gpui::test]
+fn the_network_guide_closes_from_every_way_out(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        for way in 0..4 {
+            ws.update_in(cx, |w, window, cx| w.open_network_guide(window, cx));
+            draw(cx, &ws, (w, h));
+            assert!(
+                cx.debug_bounds("network-guide-mask").is_some(),
+                "{w}: the guide is drawn"
+            );
+            match way {
+                0 => {
+                    let b = cx
+                        .debug_bounds("network-guide-close")
+                        .unwrap_or_else(|| panic!("{w}: the Close button"));
+                    cx.simulate_click(b.center(), gpui::Modifiers::none());
+                }
+                1 => {
+                    let b = cx
+                        .debug_bounds("dialog-close")
+                        .unwrap_or_else(|| panic!("{w}: the ✕"));
+                    cx.simulate_click(b.center(), gpui::Modifiers::none());
+                }
+                2 => {
+                    // the scrim: its corner, clear of the centred card
+                    let m = cx
+                        .debug_bounds("network-guide-mask")
+                        .unwrap_or_else(|| panic!("{w}: the scrim"));
+                    cx.simulate_click(
+                        gpui::point(m.origin.x + px(6.), m.origin.y + px(6.)),
+                        gpui::Modifiers::none(),
+                    );
+                }
+                _ => cx.simulate_keystrokes("escape"),
+            }
+            draw(cx, &ws, (w, h));
+            assert!(
+                ws.read_with(cx, |w, _| w.guide.is_none()),
+                "{w}, way {way}: the guide closed"
+            );
+            assert!(
+                cx.debug_bounds("network-guide-mask").is_none(),
+                "{w}, way {way}: it is gone"
+            );
+        }
+    }
+}
+
+/// A held bar keeps "held until you choose" where a plain status line would fold into its counter.
+/// QA 50 P2-1: at 1440 the Connections pill took the room, so the hold vanished from the top bar.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_held_chip_stays_in_the_top_bar_where_a_status_would_fold(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    // 1000 with the library beside it is the narrowest desktop bar; the status line folds here.
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1000., 900.));
+    assert!(
+        cx.debug_bounds("reader-held").is_none(),
+        "a plain status line folds at this width"
+    );
+    ready_remote(&ws, cx);
+    for (w, h) in [(1000., 900.), (1440., 900.), (820., 1100.)] {
+        draw(cx, &ws, (w, h));
+        let b = cx
+            .debug_bounds("reader-held")
+            .unwrap_or_else(|| panic!("{w}: the held chip is drawn"));
+        assert!(
+            b.right() <= px(w) && b.origin.x >= px(0.),
+            "{w}: the held chip is inside the bar: {b:?}"
+        );
+        assert!(
+            f32::from(b.size.width) >= 28.,
+            "{w}: it keeps its words, not a cut glyph: {b:?}"
+        );
+    }
+}
+
+/// A `MockLlm` run's first card id, once the margin has one: the real `check_me` path, so the
+/// card has a stored annotation that Argue back can answer.
+#[cfg(not(target_family = "wasm"))]
+fn a_card(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..50 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.cards.is_empty()) {
+            break;
+        }
+    }
+    ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.id.clone())
+            .expect("the mock reader's card")
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn reply_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    use gpui::Focusable as _;
+    cx.update(|window, cx| {
+        ws.read_with(cx, |w, cx| {
+            w.reader
+                .reply_field
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    })
+}
+
+/// QA 50 P2-2: a pointer on Argue back opened nothing: the card's own click toggled it shut and
+/// took the caret back to the note. It opens the reply field, that field keeps the card open, and
+/// a held reply opens the sheet; Turn on Delu sends it once.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn argue_back_opens_with_a_pointer_and_a_held_reply_opens_the_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    let id = a_card(&ws, cx);
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1440., 900.));
+    let mock = fake_bridge(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(id.clone()), window, cx)
+    });
+    for (w, h) in [(1440., 900.), (820., 1100.)] {
+        // the margin's column settles a frame after a width change; take its bounds once it has
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        let argue = cx
+            .debug_bounds("note-argue")
+            .or_else(|| cx.debug_bounds("argue-back"))
+            .unwrap_or_else(|| panic!("{w}: Argue back is drawn"));
+        cx.simulate_click(argue.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.reader.selected.clone()),
+            Some(id.clone()),
+            "{w}: the card stays open"
+        );
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.reader.replying.clone()),
+            Some(id.clone()),
+            "{w}: the reply field opens"
+        );
+        assert!(reply_focused(&ws, cx), "{w}: the field has the caret");
+
+        ws.update(cx, |w, cx| {
+            w.reader
+                .reply_field
+                .update(cx, |f, cx| f.set_text("My words", cx))
+        });
+        let before = mock.calls();
+        if w < 1000. {
+            // the tablet card's send arrow, which was inert (QA 50 P2-2)
+            let send = cx
+                .debug_bounds("reply-send")
+                .unwrap_or_else(|| panic!("{w}: the send arrow is drawn"));
+            cx.simulate_click(send.center(), gpui::Modifiers::none());
+        } else {
+            cx.simulate_keystrokes("enter");
+        }
+        draw(cx, &ws, (w, h));
+        assert!(consent_open(&ws, cx), "{w}: the held reply opens the sheet");
+        assert_eq!(
+            consent_pending(&ws, cx),
+            Some(crate::delu_consent::Action::Reply {
+                id: id.clone(),
+                body: "My words".to_owned(),
+            })
+        );
+        assert_eq!(mock.calls(), before, "{w}: nothing sent while held");
+        ws.update(cx, |w, cx| w.consent_confirm(cx));
+        cx.run_until_parked();
+        assert_eq!(mock.calls(), before + 1, "{w}: Turn on Delu sends it once");
+        // the next width starts from a closed sheet and a card that offers Argue back again
+        cx.update(|_, app| app.set_global(crate::delu_consent::ConsentUi::default()));
+        ws.update_in(cx, |w, window, cx| {
+            w.reader_select(None, window, cx);
+            w.reader_select(Some(id.clone()), window, cx);
+        });
+    }
+}
+
+/// QA 50 P2-3: on a phone the open margin sheet and the consent sheet were both drawn, the
+/// margin's over Turn on Delu and Not now. Only the consent sheet is drawn, and its buttons work.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_consent_sheet_is_the_only_sheet_on_a_phone_and_its_buttons_work(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    let id = a_card(&ws, cx);
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(id.clone()), window, cx)
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("touch-sheet").is_some(),
+        "the margin sheet is up"
+    );
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (390., 844.));
+    // a deferred layer takes the window's size from the frame before; the second draw is the one
+    // that lays the sheet out for this window (a person sees the settled frame too)
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("consent-sheet").is_some(),
+        "the consent sheet is up"
+    );
+    assert!(
+        cx.debug_bounds("touch-sheet").is_none(),
+        "the margin sheet is not drawn under it"
+    );
+    // the layer is pinned to this frame's viewport, not a box inherited from before a resize
+    let s = cx
+        .debug_bounds("consent-scrim")
+        .expect("the consent scrim is drawn");
+    assert!(
+        s.size.height >= px(844.) && s.size.width >= px(390.),
+        "the scrim covers the window: {s:?}"
+    );
+    let b = cx
+        .debug_bounds("consent-turn-on")
+        .expect("Turn on Delu is drawn");
+    let n = cx
+        .debug_bounds("consent-not-now")
+        .expect("Not now is drawn");
+    assert!(
+        b.origin.y >= px(0.) && b.bottom() <= px(844.),
+        "the button is on screen: {b:?}"
+    );
+    assert!(
+        b.bottom() <= n.origin.y,
+        "Not now sits under Turn on Delu: {b:?} {n:?}"
+    );
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(!consent_open(&ws, cx), "the pointer closed the sheet");
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.consent_held),
+        "the pointer on Turn on Delu confirmed it, not Not now"
+    );
+    assert!(
+        cx.debug_bounds("touch-sheet").is_some(),
+        "the margin sheet is back after the choice"
+    );
+}
+
+/// QA 50 P3-6: at 820 and 390 a tap on a margin glyph did nothing, and only a tap on the
+/// annotation's text line opened its card. The glyph has to be a hit area of its own.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone hates sitting in traffic, and nobody has ever defended a parking lot in a town square. The evidence is all around us.\n",
+    );
+    draw(cx, &ws, (820., 1100.));
+    let id = a_card(&ws, cx);
+    for (w, h) in [(820., 1100.), (390., 844.)] {
+        // a resize settles the editor's column a frame after the window's; the test takes its
+        // bounds from the frame the app then keeps drawing (as a person's second look does)
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        let b = cx
+            .debug_bounds("glyph-hit")
+            .unwrap_or_else(|| panic!("{w}: the glyph is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.reader.selected.clone()),
+            Some(id.clone()),
+            "{w}: the glyph opens its card, at {b:?}"
+        );
+        ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
+    }
+}

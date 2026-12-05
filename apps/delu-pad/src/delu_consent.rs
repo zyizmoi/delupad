@@ -416,32 +416,31 @@ impl Workspace {
         } else {
             520.
         };
+        // The scrim covers this frame's viewport, not the deferred layer's inherited box: a layer
+        // that outlived a window resize laid the phone sheet out for the old height, which put
+        // Turn on Delu and Not now below the screen (QA 50 P2-3).
+        let (vw, vh) = (
+            f32::from(window.viewport_size().width),
+            f32::from(window.viewport_size().height),
+        );
         let scrim = div()
             .id("consent-scrim")
+            .debug_selector(|| "consent-scrim".into())
             .absolute()
-            .inset_0()
+            .top_0()
+            .left_0()
+            .w(px(vw))
+            .h(px(vh))
             .bg(crate::delu_palette::scrim_color())
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|w, _, _, cx| w.consent_dismiss(cx)),
             );
-        let card = self.consent_card(
-            &prefs,
-            cadence,
-            phone,
-            medium,
-            touch,
-            f32::from(window.viewport_size().height),
-            cx,
-        );
+        let card = self.consent_card(&prefs, cadence, phone, medium, touch, vh, cx);
         let card = card
             .debug_selector(|| "consent-sheet".into())
-            .w(px(if phone {
-                f32::from(window.viewport_size().width)
-            } else {
-                width
-            }))
+            .w(px(if phone { vw } else { width }))
             .bg(c(Token::Raised))
             .border_1()
             .border_color(c(Token::Rule2))
@@ -502,7 +501,10 @@ impl Workspace {
                 })
                 .child(keys),
         );
-        vec![deferred(body).with_priority(4).into_any_element()]
+        // The consent sheet is the top modal: above the phone/tablet margin sheet (5), the folder
+        // card (5), the guide (6) and the editor's countdown (10/11), under only the toasts (QA 50
+        // P2-3: a margin sheet opened over it and covered Turn on Delu and Not now).
+        vec![deferred(body).with_priority(12).into_any_element()]
     }
 
     fn consent_card(
@@ -670,6 +672,7 @@ impl Workspace {
             };
             div()
                 .id(id)
+                .debug_selector(move || id.into())
                 .h(px(h))
                 .flex()
                 .when(phone, |d| d.w_full())
