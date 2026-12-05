@@ -778,6 +778,7 @@ impl Workspace {
                     col.child(
                         div()
                             .id(SharedString::from(format!("consent-cadence-{i}")))
+                            .debug_selector(move || cadence_selector(i).to_owned())
                             .h(px(48.))
                             .w_full()
                             .flex()
@@ -823,6 +824,7 @@ impl Workspace {
             seg = seg.child(
                 div()
                     .id(SharedString::from(format!("consent-cadence-{i}")))
+                    .debug_selector(move || cadence_selector(i).to_owned())
                     .h(px(if medium { 44. } else { 28. }))
                     .px(px(if medium { 10. } else { 4. }))
                     .flex_none()
@@ -853,6 +855,15 @@ impl Workspace {
             );
         }
         seg
+    }
+}
+
+/// A static name for a cadence row (the tests find each one by it).
+fn cadence_selector(i: usize) -> &'static str {
+    match i {
+        0 => "consent-cadence-0",
+        1 => "consent-cadence-1",
+        _ => "consent-cadence-2",
     }
 }
 

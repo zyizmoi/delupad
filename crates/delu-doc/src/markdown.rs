@@ -1536,6 +1536,30 @@ pub fn wiki_embeds(blocks: &[Block]) -> Vec<String> {
     out
 }
 
+/// The pages and files a document links with `[[…]]` (a link or an embed), each once, as written
+/// inside the brackets: `page`, `page|alias`, `!page` for an embed.
+pub fn wiki_links(doc: &Document) -> Vec<String> {
+    let mut out: Vec<String> = doc
+        .links()
+        .into_iter()
+        .filter_map(|href| href.strip_prefix("delu-wiki:").map(str::to_owned))
+        .collect();
+    out.extend(wiki_embeds(&doc.blocks));
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Whether a `[[…]]` target names `stem` the way `[[stem]]` or `[[stem|alias]]` writes it: an
+/// embed's leading `!` is ignored, and a heading link (`page#Heading`) names no page.
+pub fn wiki_names_page(raw: &str, stem: &str) -> bool {
+    let raw = raw.strip_prefix('!').unwrap_or(raw);
+    raw == stem
+        || raw
+            .strip_prefix(stem)
+            .is_some_and(|rest| rest.starts_with('|'))
+}
+
 /// `retarget_wiki` for `![[…]]` embeds in words: `to` gives an embed's new
 /// target (before `#heading` or `|size`), which stay. True if any changed.
 pub fn retarget_embeds(blocks: &mut [Block], to: &mut dyn FnMut(&str) -> Option<String>) -> bool {

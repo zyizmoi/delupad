@@ -8,6 +8,10 @@ use crate::ui::{TipExt, TitleBarExt, icon};
 use gpui::{prelude::FluentBuilder, *};
 use std::collections::HashMap;
 
+/// How many notes' saved `[[…]]` links the sidebar keeps for the listing's next parse: a session's
+/// last saves, small next to a library; the oldest falls out first.
+const SAVED_WIKI_NOTES: usize = 64;
+
 /// Window state of the shell.
 #[derive(Default)]
 pub(crate) struct Shell {
@@ -17,6 +21,11 @@ pub(crate) struct Shell {
     home_tries: u8,
     /// Notes that link to the open one (`[[…]]`), found once when the note changes: (id, title).
     pub(crate) linked: Vec<(String, String)>,
+    /// Notes saved since the library last listed, with their `[[…]]` links and the modified time
+    /// they were saved at: a save drops the note from the listing's parse (`Store::parsed`) until
+    /// the next list, so its links would otherwise leave `linked` until then. Bounded, and a note
+    /// whose entry gained a newer modified time (an outside edit) is ignored for the parse's.
+    saved_wiki: std::collections::VecDeque<(String, u64, Vec<String>)>,
     /// Folder order the library asks for (`.delu/folder-order`, one name a line); read once.
     order: Option<Vec<String>>,
     /// The notes `order` names, by id, with the place of their line: a note renamed since keeps its
@@ -111,6 +120,35 @@ impl Shell {
     /// Notes that link to the open one: (id, title).
     pub(crate) fn linked_notes(&self) -> &[(String, String)] {
         &self.linked
+    }
+
+    /// A save wrote `links` (the note's `[[…]]` targets, `wiki_links`) for the note `id`, now
+    /// modified at `modified`: kept until the library lists again, replacing what an earlier save
+    /// of it kept, and the oldest note's links go past `SAVED_WIKI_NOTES`.
+    pub(crate) fn note_saved_wiki(&mut self, id: &str, modified: u64, links: Vec<String>) {
+        self.saved_wiki.retain(|(i, _, _)| i.as_str() != id);
+        if links.is_empty() {
+            return;
+        }
+        self.saved_wiki.push_back((id.to_owned(), modified, links));
+        while self.saved_wiki.len() > SAVED_WIKI_NOTES {
+            self.saved_wiki.pop_front();
+        }
+    }
+
+    /// The notes saved since the last listing whose links name `stem`, each with the modified time
+    /// it was saved at: `shell_backlinks` takes one whose entry still says that time (an outside
+    /// edit moves it, and the listing's parse speaks instead).
+    fn saved_wiki_links(&self, stem: &str) -> std::collections::HashMap<&str, u64> {
+        self.saved_wiki
+            .iter()
+            .filter(|(_, _, links)| {
+                links
+                    .iter()
+                    .any(|raw| delu_doc::markdown::wiki_names_page(raw, stem))
+            })
+            .map(|(id, modified, _)| (id.as_str(), *modified))
+            .collect()
     }
 
     /// How far down the pear button sits right now, px: it goes down 1, hops and lands after a
@@ -480,8 +518,9 @@ impl Workspace {
             .map(|e| e.id.clone())
     }
 
-    /// Notes that link to the open one with `[[its name]]`, newest first. Reads the library's notes, so
-    /// it runs when the open note changes, not on every frame.
+    /// Notes that link to the open one with `[[its name]]`, newest first. From what the library's
+    /// listings parsed (`SharedStore::wiki_backlinks`), so no file is read: it runs when the open
+    /// note changes, and reading every note here cost 75-100 ms an open at 5,000 notes.
     fn shell_backlinks(&self) -> Vec<(String, String)> {
         let Some(cur) = self
             .current
@@ -497,7 +536,8 @@ impl Workspace {
         else {
             return vec![];
         };
-        let (plain, piped) = (format!("[[{stem}]]"), format!("[[{stem}|"));
+        let linking = self.store.wiki_backlinks(&stem);
+        let saved = self.shell.saved_wiki_links(&stem);
         let mut out: Vec<&Entry> = self
             .entries
             .iter()
@@ -508,11 +548,7 @@ impl Workspace {
                     && self.store.top_of(&e.id).is_some()
             })
             .filter(|e| {
-                self.store
-                    .top_of(&e.id)
-                    .and_then(|k| self.store.top_path(&k))
-                    .and_then(|t| delu_doc::vfs::read_to_string(t.join(&e.meta.rel)).ok())
-                    .is_some_and(|t| t.contains(&plain) || t.contains(&piped))
+                linking.contains(&e.id) || saved.get(e.id.as_str()) == Some(&e.meta.modified)
             })
             .collect();
         out.sort_by_key(|e| std::cmp::Reverse(e.meta.modified));
@@ -2818,6 +2854,32 @@ mod tests {
         assert!(shown.iter().any(|r| r.0.id == id), "{names:?}");
         assert_eq!(names, ["Essays/Alpha.md", "Essays/Gamma.md"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A note saved since the library's last listing keeps its `[[…]]` links for "Linked here",
+    /// and a later save replaces them; one with no links keeps none.
+    #[test]
+    fn a_saved_notes_links_hold_until_the_next_listing() {
+        let mut shell = super::Shell::default();
+        shell.note_saved_wiki("b", 7, vec!["Target".into(), "Other|alias".into()]);
+        assert_eq!(shell.saved_wiki_links("Target").get("b"), Some(&7));
+        assert_eq!(shell.saved_wiki_links("Other").get("b"), Some(&7));
+        assert!(shell.saved_wiki_links("Other#Heading").is_empty());
+        assert!(shell.saved_wiki_links("Elsewhere").is_empty());
+        // A later save replaces what the note's links were; one with no links keeps none.
+        shell.note_saved_wiki("b", 9, vec!["Elsewhere".into()]);
+        assert!(shell.saved_wiki_links("Target").is_empty());
+        assert_eq!(shell.saved_wiki_links("Elsewhere").get("b"), Some(&9));
+        shell.note_saved_wiki("b", 10, vec![]);
+        assert!(shell.saved_wiki_links("Elsewhere").is_empty());
+        // Bounded: the oldest note's links fall out first.
+        for i in 0..super::SAVED_WIKI_NOTES + 4 {
+            shell.note_saved_wiki(&format!("n{i}"), 1, vec!["Target".into()]);
+        }
+        let saved = shell.saved_wiki_links("Target");
+        assert!(!saved.contains_key("n0"));
+        let last = format!("n{}", super::SAVED_WIKI_NOTES + 3);
+        assert!(saved.contains_key(last.as_str()));
     }
 
     #[test]
