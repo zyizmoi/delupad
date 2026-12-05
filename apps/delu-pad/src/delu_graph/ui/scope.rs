@@ -50,8 +50,8 @@ pub(crate) struct ScopeUi {
     /// The menu is open, and where its button is.
     pub(crate) open: bool,
     pub(crate) bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The set last made: (scene, scope, open note, today) it was made for, its number, the notes in it.
-    cache: RefCell<Option<(usize, Scope, Option<String>, u32, u64, Rc<HashSet<u32>>)>>,
+    /// The set last made: (scene id, scope, open note, today) it was made for, its number, the notes in it.
+    cache: RefCell<Option<(u64, Scope, Option<String>, u32, u64, Rc<HashSet<u32>>)>>,
     count: Cell<u64>,
 }
 
@@ -74,7 +74,7 @@ impl ScopeUi {
         if self.scope == Scope::All {
             return None;
         }
-        let sid = Rc::as_ptr(scene) as usize;
+        let sid = scene.id;
         let open = open.map(str::to_owned);
         if let Some((s, sc, o, day, n, set)) = &*self.cache.borrow()
             && *s == sid
