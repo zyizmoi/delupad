@@ -313,13 +313,20 @@ pub(crate) fn faded(shadows: Vec<BoxShadow>, a: f32) -> Vec<BoxShadow> {
 
 impl Workspace {
     /// The tree's rows as shown (folded folders' insides left out), each with its depth, for the
-    /// keys (`tree_keys`).
+    /// keys (`tree_keys`): the refused files' group follows the tree, as it does on screen.
     pub(crate) fn tree_rows(&self) -> Vec<(String, usize)> {
-        self.sidebar_model
+        let mut rows: Vec<(String, usize)> = self
+            .sidebar_model
             .rows
             .iter()
             .map(|r| (r.id.clone(), r.depth))
-            .collect()
+            .collect();
+        rows.extend(
+            self.refused
+                .iter()
+                .map(|f| (crate::tree_keys::refused_key(f), 0)),
+        );
+        rows
     }
     /// Whether row `id` opens (a folder, a page with child pages).
     pub(crate) fn tree_opens(&self, id: &str) -> bool {
@@ -338,11 +345,13 @@ impl Workspace {
         self.more_bounds.borrow().get(&format!("doc-{id}")).copied()
     }
     /// Scrolls the list so row `i` shows (Zed's project panel does the same with
-    /// `scroll_to_item`, vendor/zed/crates/project_panel/src/project_panel.rs).
+    /// `scroll_to_item`, vendor/zed/crates/project_panel/src/project_panel.rs). The refused
+    /// group's label takes one slot before its first row.
     pub(crate) fn tree_reveal(&mut self, i: usize) {
+        let label = usize::from(i >= self.sidebar_model.rows.len());
         self.sidebar_model
             .scroll
-            .scroll_to_item(i, gpui::ScrollStrategy::Nearest);
+            .scroll_to_item(i + label, gpui::ScrollStrategy::Nearest);
     }
 
     fn drag_rows(&self) -> Rc<Vec<Row>> {

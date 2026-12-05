@@ -251,6 +251,8 @@ impl Workspace {
             }
         });
         let words_probe = words.and_then(crate::devtools::row_probe);
+        // the row the keys are on, while the keyboard moved last (`tree_keys`, the drawer's too)
+        let ringed = self.tree_lit.as_deref() == Some(id);
         // a mouse or trackpad still lights the row under it (the touch layout is the width's, not the pointer's)
         let hover = super::env(cx).input.hover();
         div()
@@ -284,6 +286,18 @@ impl Workspace {
             })
             .when(hover && !active, |d| {
                 d.hover(|s| s.bg(Theme::sidebar_hover()))
+            })
+            .when(ringed, |d| {
+                d.child(
+                    // inside the row: its clip would cut a ring outside it
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(m.radius))
+                        .border(px(crate::design::focus::RING_W))
+                        .border_color(crate::design::color::focus_ring())
+                        .when(cfg!(test), |d| d.debug_selector(|| "touch-row-ring".into())),
+                )
             })
             .children(probe)
             .children(words_probe)
@@ -526,7 +540,7 @@ impl Workspace {
                 let sub = phone.then(|| delu_doc::not_utf8::NOT_UTF8_LABEL.to_string());
                 notes = notes.child(self.touch_row(
                     "refused",
-                    &format!("{}:{}", f.top, f.id),
+                    &crate::tree_keys::refused_key(f),
                     f.rel.clone(),
                     sub,
                     None,
@@ -590,6 +604,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // the keyboard's cursor is the sidebar's and the drawer's, not this screen's
+        self.tree_lit = None;
         let ink3 = c(Token::Ink3);
         let tops = self.store.shown_tops();
         let active = self.store.active_top();
@@ -770,6 +786,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.sync_sidebar_state(cx);
+        // the row the keys are on, while the keyboard moved last (the drawer's too)
+        self.tree_lit = self.tree_ring(window);
         let ink3 = c(Token::Ink3);
         let tops = self.store.shown_tops();
         let active = self.store.active_top();
