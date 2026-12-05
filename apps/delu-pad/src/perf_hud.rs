@@ -19,11 +19,11 @@ mod process;
 use crate::delu_theme::{self, Token};
 use crate::design::alpha;
 use crate::theme;
-use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, Context, FontWeight, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, SharedString, Styled, Window, actions, canvas, deferred, div,
-    point, px, size,
+    AnyElement, App, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, SharedString,
+    StatefulInteractiveElement as _, Styled, Window, actions, canvas, deferred, div, point, px,
+    size,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -359,7 +359,7 @@ impl Hud {
                 delu_theme::color(Token::Ink3),
             ))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|w, _, _, cx| {
+            .on_click(cx.listener(|_w, _, _, cx| {
                 toggle(cx);
                 cx.notify();
             }));
