@@ -185,7 +185,10 @@ pub(crate) struct BarPlan {
     pub folder: bool,
     /// The Connections pill with its words and the tension tile.
     pub chip: bool,
-    /// The pill as its graph glyph alone: the step between the whole pill and losing it, so the
+    /// The pill as its glyph, the count and the tension tile (a narrow bar, like the phone's):
+    /// the count stays visible when the words cannot (idea-visualisation.md §6.13).
+    pub chip_count: bool,
+    /// The pill as its graph glyph alone: the step between the count and losing it, so the
     /// title is never cut to keep the chip's words (owner, 5 Dec 2026).
     pub chip_glyph: bool,
     pub words: bool,
@@ -300,41 +303,97 @@ pub(crate) fn chip_w(chars: usize) -> f32 {
 /// (design/navigation/desktop-medium.png): the chip first, then the cadence list, the mic (its
 /// icon, then its word), the status words and last the folder; they leave in the reverse order, so
 /// Speak, the mode list and the chip are gone before the title is ever cut.
+/// `chip_count`: the pill's glyph, count and tension tile, the phone's narrow shape.
+#[cfg(test)]
 pub(crate) fn bar_plan(
     room: f32,
     title_slack: f32,
     folder: f32,
     words_extra: f32,
     chip: f32,
+    chip_count: f32,
     extras: Extras,
 ) -> BarPlan {
+    bar_plan_for(
+        room,
+        title_slack,
+        folder,
+        words_extra,
+        chip,
+        chip_count,
+        extras,
+        false,
+    )
+}
+
+/// [`bar_plan`] with the wide desktop's order: there Speak and the cadence list outrank the
+/// Connections pill (design/voice/desktop-entry.png, 1440 with the library open, shows Speak and
+/// no pill). Elsewhere the pill comes first, as the owner asked for narrow bars.
+#[allow(clippy::too_many_arguments)]
+fn bar_plan_for(
+    room: f32,
+    title_slack: f32,
+    folder: f32,
+    words_extra: f32,
+    chip_full_w: f32,
+    chip_count_px: f32,
+    extras: Extras,
+    mic_first: bool,
+) -> BarPlan {
+    fn take(room: &mut f32, w: f32) -> bool {
+        let ok = *room >= w;
+        if ok {
+            *room -= w;
+        }
+        ok
+    }
+    fn take_chip(room: &mut f32, full: f32, count: f32) -> (bool, bool, bool) {
+        if full <= 0. {
+            return (false, false, false);
+        }
+        if take(room, full) {
+            return (true, false, false);
+        }
+        if count > 0. && take(room, count) {
+            return (false, true, false);
+        }
+        (false, false, take(room, chip_w_icon()))
+    }
     // The folder is asked first: it shows whenever it fits, the title giving up its slack
     // (what it holds beyond [`TITLE_FLOOR`]) before the folder goes (QA 45 item 1).
     let keep_folder = folder > 0. && room + title_slack.max(0.) >= folder;
     let mut room = if keep_folder { room - folder } else { room };
-    let mut take = |w: f32| {
-        let ok = room >= w;
-        if ok {
-            room -= w;
-        }
-        ok
-    };
-    let chip_w = chip;
-    let chip = chip > 0. && take(chip);
-    let chip_glyph = !chip && chip_w > 0. && take(chip_w_icon());
-    let cadence = extras.cadence > 0. && take(extras.cadence);
-    let mic = extras.mic_icon > 0. && take(extras.mic_icon);
-    let mic_label = mic && extras.mic_label > 0. && take(extras.mic_label);
-    let words = take(words_extra);
+    let (chip, chip_count, chip_glyph);
+    let (cadence, mic, mic_label);
+    if mic_first {
+        cadence = extras.cadence > 0. && take(&mut room, extras.cadence);
+        mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
+        mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
+        (chip, chip_count, chip_glyph) = take_chip(&mut room, chip_full_w, chip_count_px);
+    } else {
+        (chip, chip_count, chip_glyph) = take_chip(&mut room, chip_full_w, chip_count_px);
+        cadence = extras.cadence > 0. && take(&mut room, extras.cadence);
+        mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
+        mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
+    }
+    let words = take(&mut room, words_extra);
     BarPlan {
         folder: keep_folder,
         chip,
+        chip_count,
         chip_glyph,
         words,
         cadence,
         mic,
         mic_label,
     }
+}
+
+/// The pill as its glyph and count, without the words: the padding, the 16 px glyph, the gap, two
+/// digits and the gap before the tension tile. A test's estimate; the bar measures the number.
+#[cfg(test)]
+pub(crate) fn chip_count_w(digits: usize) -> f32 {
+    39. + 7.4 * digits as f32
 }
 
 /// The pill with its glyph alone: its 8 and 9 px padding and the 16 px graph glyph.
@@ -751,10 +810,9 @@ impl Workspace {
                     }
                 }
                 if folder {
-                    if !w.expanded.remove(&open_id) {
-                        w.expanded.insert(open_id.clone());
-                    }
-                    cx.notify();
+                    // A folder's name opens its page and unfolds it; its chevron (above) is the
+                    // fold (sidebar_drag::sidebar_click, navigation spec §14 Q1).
+                    w.sidebar_click(&open_id, window, cx);
                 } else if !special {
                     w.open(&open_id, window, cx);
                 }
@@ -1335,9 +1393,29 @@ impl Workspace {
                                         .into_any_element();
                                 }
                                 if r.folder {
-                                    let lead =
-                                        glyph(if r.open { "dl-chev-d" } else { "dl-chev-r" }, ink3)
-                                            .into_any_element();
+                                    // The chevron folds and unfolds; the row's name opens the
+                                    // folder page and unfolds it (sidebar_click, navigation spec
+                                    // §14 Q1: a click on a folder in the sidebar is a move).
+                                    let fold_id = r.id.clone();
+                                    let lead = div()
+                                        .id(SharedString::from(format!("fold-{}", r.id)))
+                                        .flex()
+                                        .items_center()
+                                        .cursor_pointer()
+                                        .child(glyph(
+                                            if r.open { "dl-chev-d" } else { "dl-chev-r" },
+                                            ink3,
+                                        ))
+                                        .on_click(cx.listener(move |w, _, window, cx| {
+                                            cx.stop_propagation();
+                                            if !w.expanded.remove(&fold_id) {
+                                                w.expanded.insert(fold_id.clone());
+                                            }
+                                            w.tree_cursor = Some(fold_id.clone());
+                                            window.focus(&w.focus, cx);
+                                            cx.notify();
+                                        }))
+                                        .into_any_element();
                                     w.shell_row(
                                         "doc",
                                         &r.id,
@@ -2231,7 +2309,23 @@ impl Workspace {
                 + 39.
                 + if chip_tensions > 0 { 22. } else { 0. }
         });
-        let mut plan = bar_plan(room, title_slack, crumb_w, words_extra, chip_w, extras);
+        // the phone's shape: the glyph, the count, and the tension tile (idea-visualisation §6.13)
+        let chip_count = gx_chip.map_or(0., |(n, _, t)| {
+            bar_text_w(window, &n.to_string(), 12.5, FontWeight(600.))
+                + 33.
+                + 6.
+                + if t > 0 { 22. } else { 0. }
+        });
+        let mut plan = bar_plan_for(
+            room,
+            title_slack,
+            crumb_w,
+            words_extra,
+            chip_w,
+            chip_count,
+            extras,
+            env.layout == crate::delu_mobile::Layout::Wide,
+        );
         if compact {
             (plan.cadence, plan.mic, plan.mic_label) = (true, true, true);
         }
@@ -2248,37 +2342,58 @@ impl Workspace {
         // The Connections pill (design/mockup.html `.cchip`): 26 high, pill, --paper-3, the graph
         // glyph at its left and the contradiction tile before the tension count (B2-42). Open, it
         // keeps an inset 1.5 px --rule-3 outline so nothing moves; pressed, it sits 1 px lower.
-        // Narrow bars keep the glyph alone before the chip goes (owner, 5 Dec 2026).
+        // Narrow bars keep the count, then the glyph alone, before the chip goes (owner,
+        // 5 Dec 2026; the count is the phone's shape, idea-visualisation §6.13).
         let chip_el = gx_chip
-            .filter(|_| plan.chip || plan.chip_glyph)
+            .filter(|_| plan.chip || plan.chip_count || plan.chip_glyph)
             .map(|(n, t, p)| {
                 let on = self.gx.panel;
                 // a new note says so too: the chip is how the Connections are reached (spec 5)
                 let parts = crate::plural::chip_parts(n, t, p);
                 let label = parts.join(" \u{b7} ");
-                let glyph_only = !plan.chip;
+                let count_only = !plan.chip && plan.chip_count;
+                let glyph_only = !plan.chip && !plan.chip_count;
                 let hue = crate::delu_reader::kinds::style(delu_annot::Kind::Contradiction).hue();
-                let tile = (t > 0).then(|| {
-                    div()
-                        .flex_none()
-                        .size(px(16.))
-                        .rounded(px(4.))
-                        .bg(hue.tint)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon("kind-contradiction", 12., hue.ink))
-                });
-                let text = (!glyph_only).then(|| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(parts[0].clone())
-                        .children(tile)
-                        .children(parts.get(1).cloned())
-                        .children(parts.get(2).cloned())
-                });
+                let tile = || {
+                    (t > 0).then(|| {
+                        div()
+                            .flex_none()
+                            .size(px(16.))
+                            .rounded(px(4.))
+                            .bg(hue.tint)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon("kind-contradiction", 12., hue.ink))
+                    })
+                };
+                let text = if plan.chip {
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(parts[0].clone())
+                            .children(tile())
+                            .children(parts.get(1).cloned())
+                            .children(parts.get(2).cloned()),
+                    )
+                } else if count_only {
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .debug_selector(|| "tb-conn-count".into())
+                                    .child(n.to_string()),
+                            )
+                            .children(tile()),
+                    )
+                } else {
+                    None
+                };
                 div()
                     .id("tb-conn")
                     .debug_selector(|| "tb-conn".into())
@@ -2300,7 +2415,7 @@ impl Workspace {
                     .cursor_pointer()
                     .hover(|s| s.bg(c(Token::Paper3)))
                     .active(|s| s.top(px(1.)))
-                    .when(glyph_only, |d| d.tip(&label, None))
+                    .when(glyph_only || count_only, |d| d.tip(&label, None))
                     .child(glyph("dl-graph", ink3))
                     .children(text)
                     .when(on, |d| {
@@ -2903,6 +3018,7 @@ mod tests {
             folder_w("Essays"),
             status - COUNTER_W,
             0.,
+            0.,
             Extras::default(),
         );
         assert_eq!(
@@ -2910,6 +3026,7 @@ mod tests {
             BarPlan {
                 folder: true,
                 chip: false,
+                chip_count: false,
                 chip_glyph: false,
                 words: true,
                 cadence: false,
@@ -2925,6 +3042,7 @@ mod tests {
             folder_w("Reading notes"),
             w,
             chip_w("6 connections".len()),
+            chip_count_w(2),
             Extras::default(),
         );
         assert_eq!(
@@ -2932,6 +3050,7 @@ mod tests {
             BarPlan {
                 folder: true,
                 chip: true,
+                chip_count: false,
                 chip_glyph: false,
                 words: true,
                 cadence: false,
@@ -2947,15 +3066,17 @@ mod tests {
             folder_w("Reading notes"),
             w,
             chip_w(13),
+            chip_count_w(2),
             Extras::default(),
         );
         assert_eq!(
             p,
             BarPlan {
                 folder: true,
-                // the pill's words do not fit; its glyph does, and the title keeps its whole width
+                // the pill's words do not fit; its count does, and the title keeps its whole width
                 chip: false,
-                chip_glyph: true,
+                chip_count: true,
+                chip_glyph: false,
                 words: false,
                 cadence: false,
                 mic: false,
@@ -2970,14 +3091,48 @@ mod tests {
             false,
         ) - COUNTER_W;
         let chip = chip_w("24 connections · 1 tension · 1 proposed".len());
-        assert!(bar_plan(long + chip + 1., 0., 0., long, chip, Extras::default()).chip);
-        assert!(bar_plan(chip + 1., 0., 0., long, chip, Extras::default()).chip);
-        assert!(bar_plan(long + chip + 1., 0., 0., long, chip, Extras::default()).words);
+        assert!(
+            bar_plan(
+                long + chip + 1.,
+                0.,
+                0.,
+                long,
+                chip,
+                chip_count_w(2),
+                Extras::default()
+            )
+            .chip
+        );
+        assert!(
+            bar_plan(
+                chip + 1.,
+                0.,
+                0.,
+                long,
+                chip,
+                chip_count_w(2),
+                Extras::default()
+            )
+            .chip
+        );
+        assert!(
+            bar_plan(
+                long + chip + 1.,
+                0.,
+                0.,
+                long,
+                chip,
+                chip_count_w(2),
+                Extras::default()
+            )
+            .words
+        );
         let p = bar_plan(
             room(780., 86., desk_right),
             0.,
             folder_w("Essays"),
             status - COUNTER_W,
+            0.,
             0.,
             Extras::default(),
         );
@@ -2986,6 +3141,7 @@ mod tests {
             BarPlan {
                 folder: true,
                 chip: false,
+                chip_count: false,
                 chip_glyph: false,
                 words: false,
                 cadence: false,
@@ -3001,6 +3157,7 @@ mod tests {
             0.,
             words_w("4 notes".len(), true) - COUNTER_W,
             0.,
+            0.,
             Extras::default(),
         );
         assert!(!p.words);
@@ -3015,26 +3172,86 @@ mod tests {
     fn the_folder_is_kept_before_the_title_is_cut() {
         use super::*;
         // no room beyond the title, but the title could be cut by 100: the folder stays
-        assert!(bar_plan(0., 100., 90., 40., 60., Extras::default()).folder);
-        assert!(!bar_plan(0., 80., 90., 40., 60., Extras::default()).folder);
+        assert!(bar_plan(0., 100., 90., 40., 60., chip_count_w(2), Extras::default()).folder);
+        assert!(!bar_plan(0., 80., 90., 40., 60., chip_count_w(2), Extras::default()).folder);
         // and it does not wait for the status words
-        assert!(bar_plan(95., 0., 90., 40., 60., Extras::default()).folder);
+        assert!(bar_plan(95., 0., 90., 40., 60., chip_count_w(2), Extras::default()).folder);
     }
 
-    /// Owner, 5 Dec 2026: the pill first loses its words (the glyph stays), then goes, both before
-    /// the title is cut below its minimum.
+    /// Owner, 5 Dec 2026: the pill loses its words first (the glyph and count stay), then the
+    /// count, then it goes; all before the title is cut below its minimum.
     #[test]
     fn the_chip_loses_its_words_before_it_goes() {
         use super::*;
         let chip = chip_w("6 connections".len());
         assert!(chip > chip_w_icon());
-        assert!(bar_plan(chip + 1., 0., 0., 0., chip, Extras::default()).chip);
-        let p = bar_plan(chip - 1., 0., 0., 0., chip, Extras::default());
-        assert!(p.chip_glyph && !p.chip);
-        let p = bar_plan(chip_w_icon() - 1., 0., 0., 0., chip, Extras::default());
-        assert!(!p.chip && !p.chip_glyph);
+        assert!(
+            bar_plan(
+                chip + 1.,
+                0.,
+                0.,
+                0.,
+                chip,
+                chip_count_w(2),
+                Extras::default()
+            )
+            .chip
+        );
+        // one pixel short of the words: the count, still saying how many
+        let p = bar_plan(
+            chip - 1.,
+            0.,
+            0.,
+            0.,
+            chip,
+            chip_count_w(2),
+            Extras::default(),
+        );
+        assert!(p.chip_count && !p.chip && !p.chip_glyph);
+        let p = bar_plan(
+            chip_count_w(2) - 1.,
+            0.,
+            0.,
+            0.,
+            chip,
+            chip_count_w(2),
+            Extras::default(),
+        );
+        assert!(p.chip_glyph && !p.chip && !p.chip_count);
+        let p = bar_plan(
+            chip_w_icon() - 1.,
+            0.,
+            0.,
+            0.,
+            chip,
+            chip_count_w(2),
+            Extras::default(),
+        );
+        assert!(!p.chip && !p.chip_count && !p.chip_glyph);
         // no connections: no pill, and no room spent on its glyph
-        assert!(!bar_plan(100., 0., 0., 0., 0., Extras::default()).chip_glyph);
+        assert!(!bar_plan(100., 0., 0., 0., 0., 0., Extras::default()).chip_glyph);
+    }
+
+    /// QA 55 D1: at 1440 with the library open the wide bar keeps Speak (with its word) and the
+    /// cadence list, and the Connections pill gives way first (design/voice/desktop-entry.png,
+    /// which shows Speak and no pill at that width).
+    #[test]
+    fn the_wide_bar_keeps_speak_before_the_pill() {
+        use super::*;
+        let extras = Extras {
+            cadence: 181.,
+            mic_icon: 38.,
+            mic_label: 60.,
+        };
+        let chip = chip_w("6 connections".len());
+        // room for the pill and the cadence, and no more
+        let room = chip + 181. + 10.;
+        let wide = bar_plan_for(room, 0., 0., 0., chip, chip_count_w(2), extras, true);
+        assert!(wide.cadence && wide.mic && wide.mic_label);
+        assert!(!wide.chip);
+        // the same room in the medium order spends it on the pill and loses Speak
+        let medium = bar_plan(room, 0., 0., 0., chip, chip_count_w(2), extras);
+        assert!(medium.chip && !medium.mic && !medium.mic_label);
     }
 
     /// QA 24 item 7: at medium widths the title is whole and Speak, the mode list and the chip go
@@ -3054,17 +3271,33 @@ mod tests {
         };
         let chip = chip_w(13);
         // plenty of room: everything
-        let p = bar_plan(900., 0., 80., 90., chip, extras);
+        let p = bar_plan(900., 0., 80., 90., chip, chip_count_w(2), extras);
         assert!(p.chip && p.cadence && p.mic && p.mic_label && p.words && p.folder);
         // short of room: the folder, the words, the mic's word and then the mic go first, the chip last
-        let p = bar_plan(chip + 181. + 38. + 10., 0., 0., 90., chip, extras);
+        let p = bar_plan(
+            chip + 181. + 38. + 10.,
+            0.,
+            0.,
+            90.,
+            chip,
+            chip_count_w(2),
+            extras,
+        );
         assert!(p.chip && p.cadence && p.mic && !p.mic_label && !p.words);
-        let p = bar_plan(chip + 181. + 10., 0., 0., 90., chip, extras);
+        let p = bar_plan(
+            chip + 181. + 10.,
+            0.,
+            0.,
+            90.,
+            chip,
+            chip_count_w(2),
+            extras,
+        );
         assert!(p.chip && p.cadence && !p.mic);
-        let p = bar_plan(chip + 10., 0., 0., 90., chip, extras);
+        let p = bar_plan(chip + 10., 0., 0., 90., chip, chip_count_w(2), extras);
         assert!(p.chip && !p.cadence);
         // no room left after the whole title: only Check me, the counter and More remain
-        let p = bar_plan(0., 0., 80., 90., chip, extras);
+        let p = bar_plan(0., 0., 80., 90., chip, chip_count_w(2), extras);
         assert!(!p.chip && !p.cadence && !p.mic && !p.words && !p.folder);
     }
 }
