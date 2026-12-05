@@ -1,4 +1,5 @@
 ---
+id: 01JFDEM0N0TE00000000000103
 created: 2026-10-13
 tags: [drawing, learning]
 expands_on:

@@ -1,4 +1,5 @@
 ---
+id: 01JFDEM0N0TE00000000000101
 created: 2026-10-20
 tags: [cities, benches]
 expands_on:

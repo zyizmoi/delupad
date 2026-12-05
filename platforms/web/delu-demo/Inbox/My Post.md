@@ -1,4 +1,5 @@
 ---
+id: 01JFDEM0N0TE00000000000110
 title: My Post
 created: 2026-11-30
 tags: [inbox, drafting]
