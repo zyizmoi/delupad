@@ -4583,6 +4583,87 @@ fn the_phone_row_says_the_whole_sentence(cx: &mut TestAppContext) {
     );
 }
 
+/// The refused group takes the sidebar's keyboard cursor on the desktop and in the drawer:
+/// the arrows reach it, Enter opens the explanation, Esc closes it (§2.3).
+#[gpui::test]
+fn the_refused_row_takes_the_sidebar_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        true,
+    );
+    let key = ws.read_with(cx, |w, _| crate::tree_keys::refused_key(&w.refused[0]));
+    let path = ws.read_with(cx, |w, _| w.refused[0].path.clone());
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    // F6's route: the keys on the sidebar, the cursor on the open note's row.
+    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    // End goes to the group after the tree; its row is ringed while the keys are here.
+    cx.simulate_keystrokes("end");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.tree_cursor.as_deref(), Some(key.as_str()));
+        assert_eq!(w.tree_lit.as_deref(), Some(key.as_str()));
+    });
+    assert!(
+        cx.debug_bounds("sidebar-label-focused").is_some(),
+        "the refused row is ringed"
+    );
+    // Enter: the explanation, with the page behind it unchanged.
+    let current = ws.read_with(cx, |w, _| w.current.clone());
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
+        assert_eq!(w.current, current);
+    });
+    // Esc, with the dialog's keys, closes it back to the row.
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| assert!(w.refused_dialog.is_none()));
+    // The drawer has the same rows and the same keys. The layout change itself closes the
+    // drawer, so it settles first; then it opens over the page.
+    draw(cx, &ws, (820., 1100.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (820., 1100.));
+    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
+    draw(cx, &ws, (820., 1100.));
+    cx.simulate_keystrokes("end");
+    draw(cx, &ws, (820., 1100.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.tree_cursor.as_deref(), Some(key.as_str()));
+        assert_eq!(w.tree_lit.as_deref(), Some(key.as_str()));
+    });
+    assert!(
+        cx.debug_bounds("touch-row-ring").is_some(),
+        "the drawer's refused row is ringed"
+    );
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (820., 1100.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()))
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (820., 1100.));
+    ws.read_with(cx, |w, _| assert!(w.refused_dialog.is_none()));
+}
+
 // ---- the consent sheet, the hold and its banner (privacy UX B8)
 
 /// A note open, a remote provider picked, and a key in a throwaway store: the hold is real.
