@@ -558,6 +558,14 @@ pub(crate) fn preselect_dev_proxy(reader: &mut ReaderPrefs) {
     }
 }
 
+/// The service name tests use: never the app's real keychain entry.
+#[cfg(test)]
+pub(crate) fn test_secret_service() -> &'static str {
+    static S: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("delu-pad-test-app-{}", std::process::id()));
+    S.as_str()
+}
+
 /// Where the keys live: the OS keychain on desktop, memory for the session on the web (or on a
 /// desktop whose keychain cannot be opened; the settings page says which).
 #[derive(Clone)]
@@ -573,8 +581,14 @@ impl Secrets {
     /// Opens the store for this platform.
     pub(crate) fn open() -> Self {
         #[cfg(not(target_family = "wasm"))]
-        if let Ok(s) = delu_native::NativeSecretStore::open("pad.delu.reader", None) {
-            return Secrets::Native(std::sync::Arc::new(s));
+        {
+            #[cfg(test)]
+            let service = test_secret_service();
+            #[cfg(not(test))]
+            let service = "pad.delu.reader";
+            if let Ok(s) = delu_native::NativeSecretStore::open(service, None) {
+                return Secrets::Native(std::sync::Arc::new(s));
+            }
         }
         Secrets::Memory(MemorySecretStore::new())
     }
@@ -651,13 +665,7 @@ pub(crate) mod dev {
     /// Tests never read the real `delu-pad-dev` service: they use a throwaway one.
     #[cfg(test)]
     pub(crate) fn test_service() -> &'static str {
-        static S: OnceLock<String> = OnceLock::new();
-        S.get_or_init(|| {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos());
-            format!("delu-pad-test-app-{}-{nanos}", std::process::id())
-        })
+        super::test_secret_service()
     }
 
     fn keys() -> DevKeys {
@@ -2647,6 +2655,15 @@ mod tests {
         // The saved preferences never carry a key.
         let json = serde_json::to_string(&ReaderPrefs::default()).unwrap();
         assert!(!json.contains("sk-"));
+    }
+
+    /// A test never opens the app's real keychain entry, not even when Settings renders.
+    #[test]
+    fn tests_only_open_the_throwaway_keychain_service() {
+        let service = super::test_secret_service();
+        assert!(service.starts_with("delu-pad-test-app-"), "{service}");
+        assert_ne!(service, "pad.delu.reader");
+        assert_ne!(service, "delu-pad-dev");
     }
 
     /// The dev keychain fills in only where the app's own store has nothing, and a debug build

@@ -386,11 +386,12 @@ pub fn delete(id: &str) -> std::io::Result<()> {
 /// Where the verified files are kept.
 pub fn cache_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("DELU_FONT_DIR") {
-        return PathBuf::from(d);
+        let path = PathBuf::from(d);
+        #[cfg(test)]
+        delu_doc::app_dirs::check(&path);
+        return path;
     }
-    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| delu_doc::app_dirs::data_dir().join("fonts"))
-        .clone()
+    delu_doc::app_dirs::data_dir().join("fonts")
 }
 
 fn part_path(path: &Path) -> PathBuf {

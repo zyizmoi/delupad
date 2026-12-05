@@ -561,6 +561,12 @@ pub(crate) fn set_prefs_for_test(p: Preferences) {
     TEST_PREFS.with(|t| *t.borrow_mut() = Some(p));
 }
 
+/// A fresh test thread: nothing a previous test set or saved is in scope.
+#[cfg(test)]
+pub(crate) fn clear_prefs_for_test() {
+    TEST_PREFS.with(|t| *t.borrow_mut() = None);
+}
+
 pub fn prefs() -> Preferences {
     #[cfg(test)]
     if let Some(p) = TEST_PREFS.with(|t| t.borrow().clone()) {
