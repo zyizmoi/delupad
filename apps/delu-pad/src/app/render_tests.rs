@@ -4266,3 +4266,45 @@ fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// A new callout keeps the writer's last colours but not a remembered glyph:
+/// the pear `!` is the default, a picked emoji stays with its callout.
+#[gpui::test]
+fn new_callouts_keep_the_last_colour_but_not_the_last_emoji(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_note(cx);
+    let kind = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note is open")
+                .read(cx)
+                .new_callout_kind()
+        })
+    };
+    crate::editor::emoji::save_callout(None, None, Some("💡"));
+    assert_eq!(
+        kind(&ws, cx),
+        BlockKind::Callout {
+            emoji: "!".into(),
+            bg: None,
+            border: None,
+            text_color: None,
+            md: None,
+        },
+        "plain, with the pear glyph"
+    );
+    crate::editor::emoji::save_callout(Some("light-blue"), Some("blue"), None);
+    assert_eq!(
+        kind(&ws, cx),
+        BlockKind::Callout {
+            emoji: "!".into(),
+            bg: Some(crate::model::ColorName("light-blue".into())),
+            border: Some(crate::model::ColorName("blue".into())),
+            text_color: None,
+            md: None,
+        },
+        "the last colours are kept"
+    );
+    crate::editor::emoji::save_callout(None, None, None);
+}
