@@ -123,6 +123,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_touch_row_menu_at(id, pos, corner, true, window, cx);
+    }
+
+    /// The row's menu at `pos`; `focus` false leaves the keys where they were. The browser's
+    /// `__delu.longPress()` probe passes false: focusing from a script is no user gesture, and the
+    /// mobile browser zooms the page in on a focus it did not get from a tap (QA 46: the probe
+    /// redrew the app at a third of its logical width at DPR 3).
+    pub(crate) fn open_touch_row_menu_at(
+        &mut self,
+        id: &str,
+        pos: gpui::Point<gpui::Pixels>,
+        corner: gpui::Anchor,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.row_has_menu(id) {
             return;
         }
@@ -134,7 +150,9 @@ impl Workspace {
             batch: false,
             from: None,
         });
-        window.focus(&self.focus, cx);
+        if focus {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
     }
 
