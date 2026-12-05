@@ -2242,6 +2242,13 @@ impl Workspace {
 
     /// Debug API: selects `quote` in the editor (the first match). False when it is not there.
     #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "debug-api")),
+        expect(
+            dead_code,
+            reason = "debug-api: only the browser's __delu API selects a quote"
+        )
+    )]
+    #[cfg_attr(
         not(target_family = "wasm"),
         expect(
             dead_code,
@@ -2272,6 +2279,13 @@ impl Workspace {
     }
 
     /// The reader's state as JSON, for the debug API and tests.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "debug-api")),
+        expect(
+            dead_code,
+            reason = "debug-api: only the browser's __delu API reads debug state"
+        )
+    )]
     #[cfg_attr(
         not(target_family = "wasm"),
         expect(
@@ -2313,6 +2327,13 @@ impl Workspace {
 
     /// Opens the note titled `title` (debug API).
     #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "debug-api")),
+        expect(
+            dead_code,
+            reason = "debug-api: only the browser's __delu API opens a note"
+        )
+    )]
+    #[cfg_attr(
         not(target_family = "wasm"),
         expect(
             dead_code,
@@ -2344,6 +2365,13 @@ impl Workspace {
     }
 
     /// Reader notes for the debug API and tests: kind, state, quote.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "the browser's debug API does not read kind labels yet; kept with the reader debug state"
+        )
+    )]
     #[cfg_attr(
         not(target_family = "wasm"),
         expect(
