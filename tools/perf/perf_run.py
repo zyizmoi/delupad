@@ -32,7 +32,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 BUDGETS = os.path.join(ROOT, "cicd", "budgets.json")
 BENCH = re.compile(
     r'bench "(?P<label>[^"]+)" x(?P<n>\d+):(?: frame mean [\d.]+ drops \d+ over 8\.3 \d+:)? step \[p50 (?P<sp50>[\d.]+) p95 (?P<sp95>[\d.]+) max (?P<smax>[\d.]+)\]'
-    r' frame \[p50 (?P<fp50>[\d.]+) p95 (?P<fp95>[\d.]+) max (?P<fmax>[\d.]+)\]')
+    r' frame \[p50 (?P<fp50>[\d.]+) p95 (?P<fp95>[\d.]+)(?: p99 (?P<fp99>[\d.]+))? max (?P<fmax>[\d.]+)\]')
 # The root's own render time and the per-view counts, which only a devtools build (render-counts) prints.
 ROOT_TIME = re.compile(r'root render \[p50 (?P<rp50>[\d.]+) p95 (?P<rp95>[\d.]+) max (?P<rmax>[\d.]+)\]')
 COUNTS = re.compile(r' renders (?P<renders>\{[^}]*\}) reused (?P<reused>\{[^}]*\}) draws (?P<draws>[\d.]+)')
@@ -181,13 +181,15 @@ def bench(a):
             "typing_scroll": run_script(a.binary, os.path.join(ex, "readme-performance.txt"), lib, os.path.join(tmp, "w1")),
             # a realistic long note (headings, lists, code, tables, photos): mouse wheel, fast flick, trackpad swipes
             "note_scroll": run_script(a.binary, os.path.join(ex, "perf-note-scroll.txt"), lib, os.path.join(tmp, "w0")),
+            # the 1,000,000-character note and a typical 5 KB note (B7): same wheel steps in both directions
+            "note_scroll_million": run_script(a.binary, os.path.join(ex, "perf-scroll-million.txt"), lib, os.path.join(tmp, "w6")),
+            "note_scroll_5kb": run_script(a.binary, os.path.join(ex, "perf-scroll-5kb.txt"), lib, os.path.join(tmp, "w7")),
             "open": run_script(a.binary, os.path.join(ex, "perf-open.txt"), vault, os.path.join(tmp, "w2")),
             "search": run_script(a.binary, os.path.join(ex, "perf-search.txt"), vault, os.path.join(tmp, "w3")),
             # the Graph canvas on a 500-note vault: wheel and pinch zoom, drag pan (the canvas is its own view)
             "graph_canvas": need_canvas(run_script(a.binary, os.path.join(ex, "perf-graph.txt"), graph_vault(tmp, gen), os.path.join(tmp, "w4"))),
             # the app shell: hover, sidebar scroll and toggle, folder toggle, palette, blink window, settled window
             "shell": run_script(a.binary, os.path.join(ex, "perf-shell.txt"), vault, os.path.join(tmp, "w5")),
-            "notes": a.notes,
             "note": "frame = synchronous window.draw after the step; open and search are the first frame after Enter or a keystroke, not the time until background work finishes",
         }
         save("bench.json", result)
@@ -247,7 +249,8 @@ def metrics(idle_j, bench_j):
     saves = [r["autosave_main_max_ms"] for r in (bench_j or {}).get("typing_scroll", []) if r["label"] == "autosave main"]
     if saves:
         m["latency.autosave_main_ms"] = max(saves)
-    scroll = [r["fp95"] for r in (bench_j or {}).get("note_scroll", []) if r["label"].startswith("wheel")]
+    scroll = [r["fp95"] for scene in ("note_scroll", "note_scroll_million", "note_scroll_5kb")
+              for r in (bench_j or {}).get(scene, []) if r["label"].startswith("wheel")]
     if scroll:
         m["latency.note_scroll_p95_ms"] = max(scroll)
     for scene, tag in (("shell", "shell"), ("graph_canvas", "graph")):

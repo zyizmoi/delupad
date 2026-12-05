@@ -8,9 +8,12 @@ use crate::editor::math;
 use crate::editor_theme::{self as theme, Theme, craft};
 use crate::model::{Align, BlockId, Marks, RichText};
 use gpui::*;
+use rustc_hash::FxHasher;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 /// One visual (wrapped) row of a block.
@@ -36,7 +39,7 @@ pub struct Row {
 
 pub struct TextLayout {
     pub bounds: Bounds<Pixels>,
-    pub lines: Vec<(usize, WrappedLine)>,
+    pub lines: Rc<Vec<(usize, WrappedLine)>>,
     pub rows: Vec<Row>,
     pub line_height: Pixels,
     /// Laid out as code (monospace).
@@ -308,7 +311,61 @@ pub fn hscroll(text_w: Pixels, caret_x: Pixels, view_w: Pixels, prev: Pixels) ->
     s.max(px(0.)).min(max)
 }
 
-pub type LayoutCache = Rc<RefCell<HashMap<BlockId, TextLayout>>>;
+/// One frame's hit-test layouts plus shaped lines kept for unchanged blocks.
+///
+/// GPUI lists render every visible item twice a frame; shaping a paragraph that has not changed
+/// is wasted work on a scroll. This keeps the shaped lines and their row heights for at most
+/// `MAX_PREPARED` (256) blocks, a few screens on the 1,000,000-character note, so it cannot grow
+/// with the note. The per-frame hit-test map is cleared on every draw as before.
+#[derive(Default)]
+pub struct LayoutCache {
+    text: HashMap<BlockId, TextLayout>,
+    prepared: HashMap<u64, Prepared>,
+    order: VecDeque<u64>,
+}
+
+/// Bound on cached shaped blocks: a few screens, independent of note length.
+const MAX_PREPARED: usize = 256;
+
+impl Deref for LayoutCache {
+    type Target = HashMap<BlockId, TextLayout>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.text
+    }
+}
+
+impl DerefMut for LayoutCache {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.text
+    }
+}
+
+impl LayoutCache {
+    /// The hit-test map is per frame; shaped lines are kept across frames.
+    pub fn clear_text(&mut self) {
+        self.text.clear();
+    }
+
+    fn prepared(&self, key: u64) -> Option<Prepared> {
+        self.prepared.get(&key).cloned()
+    }
+
+    fn remember(&mut self, key: u64, prepared: &Prepared) {
+        if self.prepared.contains_key(&key) {
+            return;
+        }
+        if self.order.len() == MAX_PREPARED
+            && let Some(old) = self.order.pop_front()
+        {
+            self.prepared.remove(&old);
+        }
+        self.prepared.insert(key, prepared.clone());
+        self.order.push_back(key);
+    }
+}
+
+pub type SharedLayoutCache = Rc<RefCell<LayoutCache>>;
 
 #[derive(Clone)]
 pub struct TextSpec {
@@ -401,7 +458,7 @@ pub struct RichTextElement {
     /// at the start of the row below (both are the same text offset).
     pub caret_row_end: bool,
     pub marked: Option<Range<usize>>,
-    pub cache: LayoutCache,
+    pub cache: SharedLayoutCache,
     pub show_caret: bool,
     /// Vim outside Insert: the caret covers the character under it.
     pub block_caret: bool,
@@ -428,8 +485,9 @@ pub struct RichTextElement {
     pub fit_content: bool,
 }
 
+#[derive(Clone)]
 pub struct Prepared {
-    lines: Vec<(usize, WrappedLine)>,
+    lines: Rc<Vec<(usize, WrappedLine)>>,
     wrap_width: Option<Pixels>,
     line_height: Pixels,
     /// (height, base_dy) of every row, in order.
@@ -1444,6 +1502,31 @@ impl Element for RichTextElement {
             style.size.width = relative(1.).into()
         }
         let st = state.clone();
+        // A shaped line and its row heights only depend on the block's text, its look and the
+        // width. Anything with eq/board-specific layout has geometry from closures we cannot
+        // key, so it takes the old path. The theme generation covers font and zoom changes.
+        let cacheable =
+            eq_src.is_empty() && self.spec.breaks.is_none() && self.spec.font_runs.is_none();
+        let mut kh = FxHasher::default();
+        self.id.hash(&mut kh);
+        text.as_ref().hash(&mut kh);
+        self.placeholder.as_deref().hash(&mut kh);
+        self.marked.as_ref().map(|r| (r.start, r.end)).hash(&mut kh);
+        fs.to_bits().hash(&mut kh);
+        self.spec.line_height.to_bits().hash(&mut kh);
+        self.spec.weight.0.to_bits().hash(&mut kh);
+        self.spec.mono.hash(&mut kh);
+        self.spec.wrap.hash(&mut kh);
+        self.spec.letter_spacing.to_bits().hash(&mut kh);
+        self.spec.doc_font.hash(&mut kh);
+        self.spec.font.hash(&mut kh);
+        self.spec.italic.hash(&mut kh);
+        self.spec.caption_math.hash(&mut kh);
+        f32::from(self.spec.shift.x).to_bits().hash(&mut kh);
+        f32::from(self.spec.shift.y).to_bits().hash(&mut kh);
+        crate::themes::generation().hash(&mut kh);
+        let key_seed = kh.finish();
+        let cache = self.cache.clone();
         let layout_id =
             window.request_measured_layout(style, move |known, available, window, _cx| {
                 let wrap_width = if wrap {
@@ -1461,6 +1544,19 @@ impl Element for RichTextElement {
                         known.width.unwrap_or(if fit { p.width } else { px(0.) }),
                         p.height,
                     );
+                }
+                let key = cacheable.then(|| {
+                    let mut h = FxHasher::default();
+                    key_seed.hash(&mut h);
+                    wrap_width.map(|p| f32::from(p).to_bits()).hash(&mut h);
+                    h.finish()
+                });
+                if let Some(key) = key
+                    && let Some(p) = cache.borrow().prepared(key)
+                {
+                    let w = if fit { p.width } else { px(0.) };
+                    *st.borrow_mut() = Some(p.clone());
+                    return size(known.width.unwrap_or(w), p.height);
                 }
                 let custom =
                     spacing != px(0.) || !eq_src.is_empty() || breaks.is_some() || !wiki.is_empty();
@@ -1578,16 +1674,22 @@ impl Element for RichTextElement {
                 if out.is_empty() {
                     h = line_height;
                 }
-                *st.borrow_mut() = Some(Prepared {
-                    lines: out,
+                let width = known.width.unwrap_or(w);
+                let prepared = Prepared {
+                    lines: Rc::new(out),
                     wrap_width,
                     line_height,
                     rows,
                     height: h,
                     width: w,
                     eqs,
-                });
-                size(known.width.unwrap_or(w), h)
+                };
+                // Shaped once per (text, look, width), never once per frame.
+                if let Some(key) = key {
+                    cache.borrow_mut().remember(key, &prepared);
+                }
+                *st.borrow_mut() = Some(prepared);
+                size(width, h)
             });
         (layout_id, state)
     }
@@ -1684,7 +1786,7 @@ impl Element for RichTextElement {
         }
         let mut layout = TextLayout {
             bounds: Bounds::new(text_origin, bounds.size),
-            lines: p.lines,
+            lines: p.lines.clone(),
             rows,
             line_height: lh,
             mono: self.spec.mono,
@@ -2777,7 +2879,7 @@ pub(crate) fn wrap_spaced(
 
 /// Pos helper for callers that hit-test across blocks.
 pub fn hit_test(
-    cache: &LayoutCache,
+    cache: &SharedLayoutCache,
     p: Point<Pixels>,
     candidates: &[BlockId],
 ) -> Option<(Pos, bool)> {

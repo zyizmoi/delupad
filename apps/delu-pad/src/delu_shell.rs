@@ -307,10 +307,9 @@ impl Workspace {
     }
 
     pub(crate) fn shell_pinned(&self) -> Vec<&Entry> {
-        self.entries
-            .iter()
-            .filter(|e| self.shell_is_note(e) && e.meta.pinned)
-            .collect()
+        // 置顶's own order (a new pin on top, a moved one where it was put, an older build's pins by when),
+        // not the order the entries happen to be kept in
+        delu_doc::pins::sorted(self.entries.iter().filter(|e| self.shell_is_note(e)))
     }
 
     /// The most recently edited note: what the window opens on.
@@ -1462,10 +1461,12 @@ impl Workspace {
         )
     }
 
-    /// The window has no home page: with no note picked it opens the most recently edited one.
+    /// The window has no home page: with no note picked it opens the most recently edited one, unless the
+    /// start is set to the Documents folder (Settings, General), which then shows its page.
     pub(crate) fn shell_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // the phone's home is its library screen
         if self.view != View::Default
+            || crate::settings::prefs().start_folder
             || self.entries.is_empty()
             || self.shell.home_tries >= 3
             || crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact

@@ -589,7 +589,7 @@ pub fn start(window: &mut Window, cx: &mut App) {
                     let mut v: Vec<f64> = samples.iter().map(f).collect();
                     v.sort_by(f64::total_cmp);
                     let at = |q: f64| v.get(((v.len() as f64 - 1.) * q).round() as usize).copied().unwrap_or(0.);
-                    format!("p50 {:.2} p95 {:.2} max {:.2}", at(0.5), at(0.95), at(1.))
+                    format!("p50 {:.2} p95 {:.2} p99 {:.2} max {:.2}", at(0.5), at(0.95), at(0.99), at(1.))
                 };
                 let submit_text = if submits.is_empty() {
                     String::new()
