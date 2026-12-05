@@ -29,6 +29,12 @@ thread_local! {
     static SHAPED: RefCell<HashMap<(String, u32, u8), ShapedLine>> = RefCell::new(HashMap::new());
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Line groups cut, for the structural path tests: a moved path must not be cut again.
+    pub(crate) static LINE_PATHS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn family(mono: bool) -> &'static str {
     if mono {
         theme::MONO_FONT
@@ -154,6 +160,8 @@ pub(crate) fn line_path(
     st: &Stroke,
     offset: f32,
 ) -> Option<Path> {
+    #[cfg(test)]
+    LINE_PATHS.with(|n| n.set(n.get() + 1));
     let mut b = PathBuilder::stroke(px(st.width));
     if let Some([on, off]) = st.dash {
         b = b.dash_array(&[px(on), px(off)]);
