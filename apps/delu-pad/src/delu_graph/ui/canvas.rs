@@ -82,7 +82,8 @@ pub(crate) struct Input {
 /// Everything a frame depends on. Equal keys draw the same frame.
 #[derive(Clone, PartialEq)]
 struct Key {
-    scene: usize,
+    /// The scene's own number: an address would be reused by a later scene.
+    scene: u64,
     selected: Option<u32>,
     depth: u8,
     mask: u16,
@@ -145,8 +146,8 @@ pub(crate) struct GraphCanvas {
     epoch: Option<Key>,
     guard: bool,
     last: Option<(Key, Rc<Frame>)>,
-    focus: Option<((usize, u32, u8, u16), Rc<HashSet<u32>>)>,
-    near: Option<((usize, u32, u16), Rc<HashSet<u32>>)>,
+    focus: Option<((u64, u32, u8, u16), Rc<HashSet<u32>>)>,
+    near: Option<((u64, u32, u16), Rc<HashSet<u32>>)>,
     /// Tests: stroke the lines again on every paint, as before the cache.
     #[cfg(test)]
     pub(crate) uncached: bool,
@@ -363,7 +364,7 @@ impl GraphCanvas {
             cam
         });
         self.cells.shown.set(Some(cam.to_rel(scene.bounds)));
-        let sid = Rc::as_ptr(&scene) as usize;
+        let sid = scene.id;
         let level = self.hover.level();
         let hover_node = self.hover.node().filter(|_| inp.selected.is_none());
         let key = Key {
