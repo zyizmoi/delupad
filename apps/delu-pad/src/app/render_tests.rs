@@ -7777,3 +7777,171 @@ fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &m
         "the click at the painted segment reached it (held: Review)"
     );
 }
+
+// ---- GPU UI ideas D1–D3 (docs/plans/gpu-ui-ideas.html)
+
+/// D1: the thinking pad takes one breath of its soft field — present at the start and the middle,
+/// gone by the end — and then holds still with no field and no further frames.
+#[gpui::test]
+fn d1_the_pad_breathes_once_while_it_thinks_then_holds_still(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the logo at rest draws no field"
+    );
+    // freeze before the pose begins, so its age is the test's to step
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |_, cx| {
+        crate::delu_face::play(crate::delu_face::Moment::Ponder, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the breath starts at zero"
+    );
+    // start, middle: the field is drawn while the breath runs
+    crate::design::motion::freeze(Some(Duration::from_millis(90)));
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("delu-breath")
+        .expect("the field is drawn at the breath's start");
+    crate::design::motion::freeze(Some(Duration::from_millis(450)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_some(),
+        "the field is still there at the middle"
+    );
+    // end: the breath is over; the pose holds with no field at all
+    crate::design::motion::freeze(Some(crate::design::motion::BREATH));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the field is gone when the breath ends"
+    );
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "and it does not loop while the model thinks"
+    );
+    assert_eq!(
+        start.size.width,
+        px(33.),
+        "the field's soft silhouette behind the 22 px pad"
+    );
+    ws.update(cx, |_, cx| {
+        crate::delu_face::play(crate::delu_face::Moment::Settle, cx)
+    });
+    crate::design::motion::freeze(None);
+}
+
+/// D2: the pad leans towards a pointer moving in the sidebar, its shadow goes the other way, and
+/// both are exactly gone after the settle: no idle lean.
+#[gpui::test]
+fn d2_the_pad_leans_at_the_sidebar_pointer_then_returns_to_the_logo(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "the logo at rest has no lean shadow"
+    );
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    cx.simulate_mouse_move(
+        gpui::point(px(180.), px(320.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1360., 900.));
+    let lean = cx
+        .debug_bounds("delu-lean-shadow")
+        .expect("the shadow is drawn while the pointer moves");
+    // mid-settle: still leaning, on its way back
+    crate::design::motion::freeze(Some(
+        crate::design::motion::LEAN_HOLD + crate::design::motion::LEAN_RETURN / 2,
+    ));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_some(),
+        "it settles through a middle, not a cut"
+    );
+    // end: exactly the logo, no shadow
+    crate::design::motion::freeze(Some(
+        crate::design::motion::LEAN_HOLD + crate::design::motion::LEAN_RETURN,
+    ));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "the pad is the logo again after the settle"
+    );
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "no idle lean and no frames at rest"
+    );
+    assert_eq!(lean.size.width, px(22.));
+    crate::design::motion::freeze(None);
+}
+
+/// D3: a new reader note starts at its sentence's line, moves through the middle of the arc and
+/// lands exactly in its margin slot; after that it does not move again.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn d3_a_new_note_drifts_from_its_sentence_into_the_margin(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let text = "# Parking\n\n\
+Cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n\
+The flat has a view of the river, and the rent is honest. It is ten minutes to the station.\n\n\
+No off-street parking, though: the permit lottery again, every spring, without fail.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    let _ = a_card(&ws, cx);
+    // let the mock run finish, so every card of the read exists before the first drift frame
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| {
+            w.reader.status == crate::delu_reader::state::Status::Idle
+        }) {
+            break;
+        }
+    }
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the new note is drawn");
+    // a quarter of the way: between the sentence and the slot
+    crate::design::motion::freeze(Some(Duration::from_millis(45)));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is drawn while it drifts");
+    // well past the 240 ms drift: landed
+    crate::design::motion::freeze(Some(Duration::from_millis(400)));
+    draw(cx, &ws, (1360., 900.));
+    let end = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is in its slot");
+    assert!(
+        mid.origin.x > start.origin.x && mid.origin.x < end.origin.x,
+        "the note moves right out of the text column: {start:?} -> {mid:?} -> {end:?}"
+    );
+    let (lo, hi) = if start.origin.y < end.origin.y {
+        (start.origin.y, end.origin.y)
+    } else {
+        (end.origin.y, start.origin.y)
+    };
+    assert!(
+        mid.origin.y > lo && mid.origin.y < hi,
+        "it drifts from the sentence's line to its slot: {start:?} -> {mid:?} -> {end:?}"
+    );
+    draw(cx, &ws, (1360., 900.));
+    let again = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is still drawn");
+    assert_eq!(again.origin, end.origin, "it rests in its slot");
+    crate::design::motion::freeze(None);
+}
