@@ -3373,6 +3373,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        // A tap on the page is an editing gesture: a keyboard dismissed by the system Back, or by
+        // the keyboard toolbar, leaves the editor focused without an IME, and repainting alone
+        // must not reopen it (`gpui::EntityInputHandler`). Android needs the request inside the
+        // gesture; desktop backends make it a no-op.
+        window.request_virtual_keyboard();
         if let Some(h) = self.margin.hit(ev.position) {
             cx.emit(EditorEvent::MarginSelect(Some(h)));
         }
