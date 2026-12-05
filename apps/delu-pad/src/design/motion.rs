@@ -60,10 +60,26 @@ pub fn ease_out(t: f32) -> f32 {
 pub fn ease_in(t: f32) -> f32 {
     bezier(0.7, 0., 0.84, 0., t)
 }
-#[cfg(test)]
+/// `--ease-move`: `cubic-bezier(0.65, 0, 0.35, 1)`, for moving in place: a switch thumb, a segmented pill, a camera.
 pub fn ease_move(t: f32) -> f32 {
     bezier(0.65, 0., 0.35, 1., t)
 }
+
+/// The Graph's camera move at Playful (G5, motion v2 §3.2): a spring with a little overshoot (about 6.8 %), 420 ms,
+/// used for a zoom button, Fit, an area opening or a recentre. Gentle uses [`SHORT`] on [`ease_move`]; Off is instant.
+pub const CAMERA: Duration = Duration::from_millis(420);
+/// `--spring-camera`: damping ratio 0.65, about 6.8 % overshoot. Lands the Graph's camera at Playful.
+pub fn spring_camera(t: f32) -> f32 {
+    spring(0.65, t)
+}
+
+/// The Graph's depth planes at Playful (G5): edges sit behind the note plane and labels in front of it, so a pan or
+/// zoom has a few pixels of depth. At rest every plane is at its true place.
+pub const GRAPH_PLANE_EDGE: f32 = 0.92;
+/// Labels, in front of the note plane (1.0) by this share.
+pub const GRAPH_PLANE_LABEL: f32 = 1.06;
+/// The most a depth plane slides on screen during a move, px (parallax past about 6 px reads as motion sickness).
+pub const GRAPH_PARALLAX: f32 = 4.;
 
 /// `--spring-soft`: damping ratio 0.82, 1 % overshoot. Lands what the user was dragging.
 #[cfg_attr(
