@@ -214,9 +214,9 @@ impl Workspace {
         crate::delu_mobile::metrics::set_tail_room(0.);
         self.reader.reserve.set(0.);
         self.reader.beside.set(false);
-        // phones, tablets: the glyph gutter or the column (design-notes 11.4); the editor lays out for it
-        let shape = crate::delu_mobile::metrics::margin_shape(layout, self.sidebar_open);
-        crate::delu_mobile::metrics::set_shape(shape);
+        // phones, tablets: the glyph gutter or the column (design-notes 11.4); the workspace computed
+        // this frame's shape once, before the editor laid out, and the Connections panel is in it
+        let shape = crate::delu_mobile::metrics::current_shape();
         if shape != crate::delu_mobile::metrics::MarginShape::Gutter {
             crate::delu_mobile::metrics::set_inflow(None);
         }
