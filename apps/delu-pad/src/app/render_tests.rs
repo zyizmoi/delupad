@@ -6975,7 +6975,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     let held = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.reader.consent_held);
     let sends = |_cx: &mut VisualTestContext| (mock.calls(), http.seen().len());
     let stored = || crate::settings::prefs().reader.cadence;
-    let assert_quiet = |cx: &mut VisualTestContext, at: &str| {
+    let assert_still_held = |cx: &mut VisualTestContext, at: &str| {
         assert!(held(cx), "{at}: the hold is still on");
         let status = ws.read_with(cx, |w, _| w.reader.status_text());
         assert!(
@@ -7014,10 +7014,10 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
             cadence_before,
             "{at}: the stored cadence did not move"
         );
-        assert_quiet(cx, at);
+        assert_still_held(cx, at);
         ws.update(cx, |w, cx| w.consent_dismiss(cx));
         draw(cx, &ws, (1360., 900.));
-        assert_quiet(cx, at);
+        assert_still_held(cx, at);
     }
 
     // The sheet's own cadence rows save only with Turn on Delu (a dismiss writes nothing).
@@ -7030,12 +7030,12 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         click(cx, name, at);
         assert_eq!(stored(), cadence_before, "{at}: no write before the choice");
         assert_eq!(consent_pending(&ws, cx), None, "{at}: no request queued");
-        assert_quiet(cx, at);
+        assert_still_held(cx, at);
     }
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
     draw(cx, &ws, (1360., 900.));
     assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
-    assert_quiet(cx, "sheet Not now");
+    assert_still_held(cx, "sheet Not now");
 
     // Limits, kinds, battery, the privacy block's Review and guide: settings, never consent.
     for (name, at) in [
@@ -7044,16 +7044,16 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         ("reader-battery", "battery switch"),
     ] {
         click(cx, name, at);
-        assert_quiet(cx, at);
+        assert_still_held(cx, at);
     }
     // The held hint's Review (the privacy block's own copy is below the left column's fold at this
     // height; both call the same review): it opens the sheet, never confirms.
     click(cx, "cadence-review", "held hint Review");
     assert!(consent_open(&ws, cx), "Review opens the sheet");
-    assert_quiet(cx, "held hint Review");
+    assert_still_held(cx, "held hint Review");
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
     draw(cx, &ws, (1360., 900.));
-    assert_quiet(cx, "held hint Review, dismissed");
+    assert_still_held(cx, "held hint Review, dismissed");
 
     // Every provider row: a keyed remote keeps the hold; a local or keyless one has nothing to
     // send, so the hold does not apply (the QA 54 state); returning to the keyed remote re-holds.
@@ -7127,11 +7127,11 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         draw(cx, &ws, (1360., 900.));
         assert!(ran, "{at}: the command is in the palette");
         if consent_open(&ws, cx) {
-            assert_quiet(cx, &at);
+            assert_still_held(cx, &at);
             ws.update(cx, |w, cx| w.consent_dismiss(cx));
             draw(cx, &ws, (1360., 900.));
         } else {
-            assert_quiet(cx, &at);
+            assert_still_held(cx, &at);
         }
     }
 
@@ -7145,5 +7145,71 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         (mock.calls(), http.seen().len()),
         (0, 0),
         "nothing was sent"
+    );
+}
+
+// ---- QA 55: a control must hit where it is painted after a resize (QA 54, shifted layout)
+
+/// QA 54 F1's shifted layout: after a width change the Settings page painted its controls in one
+/// place and answered clicks about 33 px above them. A click at the painted center of a control
+/// must reach that control.
+#[gpui::test]
+fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (390., 844.));
+    }
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    let b = cx
+        .debug_bounds("reader-cadence-five")
+        .expect("the segment is drawn");
+    eprintln!("QA55 segment bounds: {b:?}");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let cadence = crate::settings::prefs().reader.cadence;
+    eprintln!("QA55 cadence after click: {cadence:?}");
+    assert_eq!(
+        cadence,
+        crate::delu_settings::Cadence::FiveMinutes,
+        "the click at the painted segment reached it"
+    );
+}
+
+/// QA 54 F1: the Delu page's hint grows when the provider starts holding (one line to the held
+/// sentence with Review), moving every control below it down. A click at the painted segment must
+/// still reach the segment.
+#[gpui::test]
+fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    ready_remote(&ws, cx);
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    if consent_open(&ws, cx) {
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1440., 900.));
+    }
+    let b = cx
+        .debug_bounds("reader-cadence-five")
+        .expect("the segment is drawn");
+    eprintln!("QA55b segment bounds: {b:?}");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        consent_open(&ws, cx),
+        "the click at the painted segment reached it (held: Review)"
     );
 }
