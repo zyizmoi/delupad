@@ -140,7 +140,7 @@ pub(crate) fn battery_known() -> bool {
 
 /// Web: listens for focus, blur, visibility and charging changes and reads the Battery API once.
 /// `on_event` runs after each; the page's state is read again then.
-#[cfg(target_family = "wasm")]
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
 pub(crate) fn install_web(on_event: impl Fn() + Clone + 'static) {
     use wasm_bindgen::prelude::Closure;
     let Some(win) = web_sys::window() else { return };

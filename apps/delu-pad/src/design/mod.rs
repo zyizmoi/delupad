@@ -12,21 +12,84 @@
 
 // A token set: the whole of it is kept, ahead of the components that will use each token.
 
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the destructive, chip and closable badges are drawn by desktop screens"
+    )
+)]
 pub mod badge;
 mod base;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the Lg button size and optical label belong to desktop chrome"
+    )
+)]
 pub mod button;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the Card component belongs to the desktop gallery"
+    )
+)]
 pub mod card;
 pub mod chrome;
 #[cfg(test)]
 mod chrome_tests;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: desktop forms draw the Swatch, Slider and disabled control states"
+    )
+)]
 pub mod control;
 pub mod dialog;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: desktop forms use these text-field states; the browser uses its own markup"
+    )
+)]
 pub mod field;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the desktop focus ring picks and disabled states"
+    )
+)]
 pub mod focus;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: browser menu rows do not need the desktop glyph inset"
+    )
+)]
 pub mod menu;
 pub mod motion;
 pub mod scroll;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the desktop toast draws its own close button"
+    )
+)]
 pub mod toast;
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the desktop toolbar sizes and block handle are not drawn in the browser"
+    )
+)]
 pub mod toolbar;
 
 // The library's surface, whether or not every piece has a caller yet.
@@ -110,6 +173,13 @@ pub mod color {
     pub fn popover() -> Hsla {
         delu::color(Token::Raised)
     }
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the browser uses theme tokens directly for card fills"
+        )
+    )]
     pub fn card() -> Hsla {
         popover()
     }
@@ -217,6 +287,13 @@ pub mod color {
 
 /// The option colours of 单选 / 多选 (shadcn has none; ours): Tailwind's 200 fill under its 800
 /// text, its 950 at 60% under the 400 / 500 in the dark.
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "native-only: the chip palette colours desktop gallery rows; the browser reads theme tokens"
+    )
+)]
 pub mod chip {
     use super::{alpha, dark, hex};
     use gpui::Hsla;
@@ -333,7 +410,21 @@ pub struct Geo {
     pub popover_pad: f32,
     pub popover_gap: f32,
     /// Between the lines of a filter / sort panel.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the browser's filter and sort panels do not use this geometry"
+        )
+    )]
     pub panel_gap: f32,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the browser's filter and sort panels do not use this geometry"
+        )
+    )]
     pub label_gap: f32,
     /// Between a settings page's sections (a caption and its card): shadcn's settings forms, `gap-8`.
     pub section_gap: f32,
@@ -504,6 +595,13 @@ pub mod shadow {
         note()
     }
     /// A card on a page and a table in one: the 1 px edge and the note shadow.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "native-only: the browser shell does not draw cards or tables with this shadow"
+        )
+    )]
     pub fn frame() -> Vec<BoxShadow> {
         let mut v = vec![edge()];
         v.extend(note());
