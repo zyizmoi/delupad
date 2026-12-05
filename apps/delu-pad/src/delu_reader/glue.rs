@@ -1051,6 +1051,10 @@ impl Workspace {
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
     /// call waits on a background thread (the first real call also starts the JS engine).
     pub(crate) fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+        // The one path that sends a reader run: none may start while the consent sheet is open.
+        if self.reader.consent_held {
+            return;
+        }
         if run.plan().manual {
             self.reader_start_streaming(run, cx);
             return;
@@ -1422,14 +1426,32 @@ impl Workspace {
             return;
         }
         self.reader_reply(&id, &body, cx);
-        self.reader
-            .reply_field
-            .update(cx, |f, cx| f.set_text("", cx));
+        // Held for the consent sheet: keep the author's words in the field until they choose.
+        if !self.reader.consent_held {
+            self.reader
+                .reply_field
+                .update(cx, |f, cx| f.set_text("", cx));
+        }
     }
 
     /// Argue back: the author's words and the mock reader's answer join the thread.
     pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) {
-        let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
+        let Some(path) = self.reader.path.clone() else {
+            return;
+        };
+        // Nothing is sent while the sheet is unanswered; Turn on Delu runs this reply once.
+        self.reader_sync_client(cx);
+        if crate::delu_consent::request(
+            crate::delu_consent::Action::Reply {
+                id: id.to_owned(),
+                body: body.to_owned(),
+            },
+            cx,
+        ) {
+            cx.notify();
+            return;
+        }
+        let Some(b) = self.reader.bridge.as_mut() else {
             return;
         };
         // Two phases: the author's words are stored at once, the model answers over the network.

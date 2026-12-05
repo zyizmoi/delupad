@@ -4740,3 +4740,47 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
         "the hold remains"
     );
 }
+
+/// The hold covers the sends that are not Check me: a run handed to `reader_start`, and Argue
+/// back. Neither reaches the client, and the reply waits for the sheet.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_hold_stops_a_run_and_argue_back(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.consent_held),
+        "the hold is on"
+    );
+
+    let run = ws.update(cx, |w, _cx| {
+        let path = w.reader.path.clone().expect("a note is open");
+        w.reader
+            .bridge
+            .as_mut()
+            .expect("bridge")
+            .check_me(&path)
+            .expect("a run")
+    });
+    let before = mock.calls();
+    ws.update(cx, |w, cx| w.reader_start(run, cx));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), before, "a run sent while held");
+
+    ws.update(cx, |w, cx| {
+        w.reader_reply("an-annotation", "my own words", cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), before, "Argue back sent while held");
+    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert_eq!(
+        cx.update(|_, app| crate::delu_consent::pending(app)),
+        Some(crate::delu_consent::Action::Reply {
+            id: "an-annotation".to_owned(),
+            body: "my own words".to_owned(),
+        })
+    );
+}
