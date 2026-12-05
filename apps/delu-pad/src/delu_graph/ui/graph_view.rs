@@ -200,12 +200,14 @@ impl Workspace {
             let phone = layout_class.phone();
             let toggle = (!crate::shell::chrome::sidebar_owns_toggle())
                 .then_some(crate::shell::chrome::Toggle::Library);
-            let leading = crate::shell::chrome::leading(self, toggle, !phone, cx);
+            let leading = crate::shell::chrome::leading(self, toggle, !phone, true, cx);
+            // the phone's view switch lives in its filter sheet, so its bar keeps the title
+            // and its empty strip drags the window (owner's chrome rule); a tablet keeps the tabs
             let tabs = div()
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .when(props > 0, |d| {
+                .when(!phone && props > 0, |d| {
                     d.child(tchip(
                         "tb-props",
                         "Proposed",
@@ -216,15 +218,17 @@ impl Workspace {
                         cx,
                     ))
                 })
-                .child(tchip(
-                    "tb-tens",
-                    "Tensions",
-                    tens_text.clone(),
-                    mode == Mode::Tensions,
-                    true,
-                    Mode::Tensions,
-                    cx,
-                ));
+                .when(!phone, |d| {
+                    d.child(tchip(
+                        "tb-tens",
+                        "Tensions",
+                        tens_text.clone(),
+                        mode == Mode::Tensions,
+                        true,
+                        Mode::Tensions,
+                        cx,
+                    ))
+                });
             return div()
                 .id("gx-top")
                 .debug_selector(|| "gx-top".into())
@@ -233,16 +237,14 @@ impl Workspace {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(crate::shell::chrome::gap())
                 .pl(crate::shell::chrome::lead())
                 .pr(crate::shell::chrome::bar_pr())
                 .border_b_1()
                 .border_color(c(Token::Rule))
                 .title_bar()
                 .child(leading)
-                // a phone's bar has no room for the crumb between the drawer and the close: the
-                // selected tab names the page, and the canvas names the Graph
-                .when(!phone, |d| d.child(crumb_touch(mode)))
+                .child(crumb_touch(mode, cx))
                 .child(div().flex_1())
                 // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
                 // in its filter sheet (design/ideas/phone-graph-filters.png)
@@ -427,7 +429,7 @@ impl Workspace {
         };
         let toggle = (!crate::shell::chrome::sidebar_owns_toggle())
             .then_some(crate::shell::chrome::Toggle::Library);
-        let leading = crate::shell::chrome::leading(self, toggle, true, cx);
+        let leading = crate::shell::chrome::leading(self, toggle, true, true, cx);
         div()
             .id("gx-top")
             .debug_selector(|| "gx-top".into())
@@ -853,6 +855,84 @@ impl Workspace {
                         },
                     ))),
             )
+            .child({
+                let (props, tens) = self.gx_counts(cx);
+                let mode = self.gx.mode;
+                let view = |id: &'static str,
+                            label: String,
+                            on: bool,
+                            to: Mode,
+                            cx: &mut Context<Self>| {
+                    div()
+                        .id(id)
+                        .h(px(36.))
+                        .px(px(12.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(if on { c(Token::Rule3) } else { c(Token::Rule2) })
+                        .bg(if on {
+                            c(Token::Paper3)
+                        } else {
+                            c(Token::Raised)
+                        })
+                        .text_size(px(14.))
+                        .font_weight(FontWeight(600.))
+                        .text_color(if on { c(Token::Ink) } else { c(Token::Ink2) })
+                        .cursor_pointer()
+                        .child(label)
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.gx.filters = false;
+                            w.gx_set_mode(to, cx);
+                            cx.notify();
+                        }))
+                };
+                let mut row = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .pb(px(10.))
+                    .child(
+                        div()
+                            .font_family(mono())
+                            .text_size(px(11.))
+                            .text_color(c(Token::Ink3))
+                            .child("View"),
+                    )
+                    .child(view(
+                        "gx-view-graph",
+                        "Links".into(),
+                        mode == Mode::Graph,
+                        Mode::Graph,
+                        cx,
+                    ))
+                    .child(view(
+                        "gx-view-table",
+                        "Table".into(),
+                        mode == Mode::Table,
+                        Mode::Table,
+                        cx,
+                    ))
+                    .child(view(
+                        "gx-view-tens",
+                        format!("Tensions {tens}"),
+                        mode == Mode::Tensions,
+                        Mode::Tensions,
+                        cx,
+                    ));
+                if props > 0 {
+                    row = row.child(view(
+                        "gx-view-props",
+                        format!("Proposed {props}"),
+                        mode == Mode::Proposed,
+                        Mode::Proposed,
+                        cx,
+                    ));
+                }
+                row
+            })
             .child(self.gx_scope_sheet(cx))
             .child(
                 div()
@@ -2305,7 +2385,7 @@ pub(crate) fn fmt_n(n: usize) -> String {
 }
 
 /// The breadcrumb of the touch top bar: "Graph", then the view when it is not the graph itself.
-fn crumb_touch(mode: Mode) -> Div {
+fn crumb_touch(mode: Mode, cx: &mut Context<Workspace>) -> Div {
     let tail = match mode {
         Mode::Tensions => Some("Tensions"),
         Mode::Proposed => Some("Proposed"),
@@ -2315,7 +2395,17 @@ fn crumb_touch(mode: Mode) -> Div {
     match tail {
         None => crumb.child(crate::shell::chrome::crumb_title("Graph")),
         Some(t) => crumb
-            .child(crate::shell::chrome::crumb_word("Graph"))
+            .child(
+                crate::shell::chrome::crumb_word("Graph")
+                    .id("gx-crumb-graph")
+                    .no_drag()
+                    .rounded(px(4.))
+                    .px(px(4.))
+                    .mx(px(-4.))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(c(Token::Ink)))
+                    .on_click(cx.listener(|w, _, _, cx| w.gx_set_mode(Mode::Graph, cx))),
+            )
             .child(crate::shell::chrome::crumb_sep())
             .child(crate::shell::chrome::crumb_title(t)),
     }

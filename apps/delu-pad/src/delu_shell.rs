@@ -2351,6 +2351,7 @@ impl Workspace {
                 let text = if plan.chip {
                     Some(
                         div()
+                            .debug_selector(|| "tb-conn-full".into())
                             .flex()
                             .items_center()
                             .gap(px(6.))
@@ -2417,6 +2418,7 @@ impl Workspace {
             });
         div()
             .id("top-bar")
+            .debug_selector(|| "top-bar".into())
             .h(px(crate::shell::chrome::bar_h()))
             .flex_none()
             .flex()
@@ -2431,6 +2433,7 @@ impl Workspace {
                 self,
                 show_toggle.then_some(crate::shell::chrome::Toggle::Library),
                 arrows_on,
+                true,
                 cx,
             ))
             .child(

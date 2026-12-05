@@ -95,7 +95,7 @@ pub(crate) fn page_header_with(
         .pl(chrome::lead())
         .pr(chrome::bar_pr())
         .title_bar()
-        .child(chrome::leading(ws, toggle, !phone, cx))
+        .child(chrome::leading(ws, toggle, !phone, true, cx))
         .child(title)
         .child(div().flex_1())
 }

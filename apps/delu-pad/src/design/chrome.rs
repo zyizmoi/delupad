@@ -190,13 +190,6 @@ pub fn bar_lead(beside: bool, beside_px: f32) -> Pixels {
     px(Host::current().bar_lead(beside, beside_px))
 }
 
-/// [`Host::bar_clear`] for this window.
-#[must_use]
-#[cfg(test)]
-pub fn bar_clear(beside: bool) -> f32 {
-    Host::current().bar_clear(beside)
-}
-
 /// The empty, draggable title-bar row a pane at the window's top-left starts with: as tall as the
 /// lights need (nothing when none are drawn).
 #[must_use]

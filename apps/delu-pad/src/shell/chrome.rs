@@ -56,7 +56,7 @@ pub(crate) fn lead() -> gpui::Pixels {
 /// The bar's right padding, clear of the Windows and Linux caption buttons.
 pub(crate) fn bar_pr() -> gpui::Pixels {
     px(if crate::delu_mobile::touch_targets() {
-        10.
+        8.
     } else {
         14.
     } + crate::ui::header_right_inset())
@@ -139,7 +139,7 @@ pub(crate) fn sidebar_toggle(
             c(Token::Ink2),
         ))
         .tip(name, Some(hint))
-        .on_click(cx.listener(move |w, _, window, cx| {
+        .on_click(cx.listener(move |w, _, _window, cx| {
             match target_kind {
                 Toggle::SettingsSections
                     if layout == crate::delu_mobile::Layout::Overlay
@@ -150,7 +150,6 @@ pub(crate) fn sidebar_toggle(
                 _ if layout.docked() => w.set_sidebar(!w.sidebar_open, cx),
                 _ => w.toggle_drawer(cx),
             }
-            window.focus(&w.focus, cx);
             cx.notify();
         }))
         .into_any_element()
@@ -192,7 +191,7 @@ pub(crate) fn crumb_title(text: impl Into<SharedString>) -> Div {
         .min_w_0()
         .overflow_hidden()
         .text_ellipsis()
-        .font_weight(FontWeight(650.))
+        .font_weight(FontWeight(600.))
         .text_color(c(Token::Ink))
         .child(text.into())
 }
@@ -218,6 +217,7 @@ pub(crate) fn leading(
     w: &Workspace,
     toggle: Option<Toggle>,
     arrows: bool,
+    title_gap: bool,
     cx: &mut gpui::Context<Workspace>,
 ) -> Div {
     div()
@@ -229,7 +229,7 @@ pub(crate) fn leading(
         .when(arrows, |d| {
             d.child(w.nav_arrows(crate::delu_mobile::touch_targets(), cx))
         })
-        .child(div().flex_none().w(px(TITLE_GAP)))
+        .when(title_gap, |d| d.child(div().flex_none().w(px(TITLE_GAP))))
 }
 
 /// The close at the bar's right end: one size and one component on every screen (DESIGN.md 10b).
