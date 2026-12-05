@@ -703,10 +703,23 @@ fn confine_blocks(blocks: &mut Vec<delu_doc::model::Block>, root: &Path) {
         let Some(file) = local_picture(src) else {
             return true;
         };
-        std::fs::canonicalize(&file)
-            .unwrap_or_else(|_| delu_doc::paths::lexical(&file))
-            .starts_with(root)
+        under(&file, root)
     });
+}
+
+/// Whether `file` (a picture path) is under `root`, both canonical where they resolve.
+/// A file that is not there is judged from its nearest folder that is, so a temp path
+/// whose parent is a symlink (`/var` → `/private/var` on macOS) is not read as outside.
+fn under(file: &Path, root: &Path) -> bool {
+    if let Ok(path) = std::fs::canonicalize(file) {
+        return path.starts_with(root);
+    }
+    match file.parent().and_then(|d| std::fs::canonicalize(d).ok()) {
+        Some(dir) => file
+            .file_name()
+            .is_some_and(|name| dir.join(name).starts_with(root)),
+        None => delu_doc::paths::lexical(file).starts_with(root),
+    }
 }
 
 /// The local file a picture's source names, as `picture_copy` reads it: an
