@@ -1,4 +1,5 @@
 ---
+id: 01JFDEM0N0TE00000000000106
 created: 2026-11-23
 tags: [snailbox, design, letters]
 related:
