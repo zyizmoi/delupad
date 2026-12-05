@@ -1099,12 +1099,14 @@ impl Workspace {
         } else if let (Some(a), Some(s)) = (area, &scene) {
             if let Some(ar) = s.areas.iter().find(|x| x.id == a) {
                 let zoom = (160. / (ar.r * 2.)).max(self.gx.cam.get().map_or(1., |c| c.zoom)) * 1.3;
-                self.gx.cam.set(Some(Camera {
-                    x: ar.c[0],
-                    y: ar.c[1],
-                    zoom,
-                }));
-                cx.notify();
+                self.gx_fly(
+                    Camera {
+                        x: ar.c[0],
+                        y: ar.c[1],
+                        zoom,
+                    },
+                    cx,
+                );
             }
         } else if let Some(e) = edge {
             self.gx.peek = Some(e);
@@ -1116,14 +1118,37 @@ impl Workspace {
         }
     }
 
-    /// The zoom buttons: the canvas draws the new camera with the Workspace's next draw.
+    /// The zoom buttons: the canvas flies to the new camera (G5), so the labels arrive with the notes.
     pub(crate) fn gx_zoom(&mut self, f: f32, at: Option<[f32; 2]>, cx: &mut Context<Self>) {
         let Some(cam) = self.gx.cam.get() else { return };
         let size = self.gx.size.get();
         let at = at.unwrap_or([size[0] / 2., size[1] / 2.]);
         self.gx.touched.set(true);
-        self.gx.cam.set(Some(cam.zoom_at(f, at, size)));
-        cx.notify();
+        let to = cam.zoom_at(f, at, size);
+        self.gx_fly(to, cx);
+    }
+
+    /// Flies the Graph's camera to `to` (G5: a zoom button, Fit, an area opening, a recentre). A later call retargets
+    /// from where the camera is now. Off (the system's reduced motion) sets it at once.
+    pub(crate) fn gx_fly(&mut self, to: Camera, cx: &mut Context<Self>) {
+        match self.gx.canvas.clone() {
+            Some(canvas) => canvas.update(cx, |c, cx| c.move_camera(to, cx)),
+            None => {
+                self.gx.cam.set(Some(to));
+                cx.notify();
+            }
+        }
+    }
+
+    /// The Fit button: back to the whole graph, as a camera move (G5).
+    pub(crate) fn gx_fit(&mut self, cx: &mut Context<Self>) {
+        match self.gx.canvas.clone() {
+            Some(canvas) => canvas.update(cx, |c, cx| c.fit_camera(cx)),
+            None => {
+                self.gx.cam.set(None);
+                cx.notify();
+            }
+        }
     }
 
     /// The overlays on the canvas: zoom buttons, the loose notes pill.
@@ -1150,7 +1175,7 @@ impl Workspace {
                 .on_click(cx.listener(move |w, _, _, cx| match f {
                     Some(f) => w.gx_zoom(f, None, cx),
                     None => {
-                        w.gx.cam.set(None);
+                        w.gx_fit(cx);
                         w.gx.selected = None;
                         cx.notify();
                     }
@@ -1448,8 +1473,7 @@ impl Workspace {
                                     && let Some(ix) = s.by_path.get(&sel)
                                 {
                                     let z = w.gx.cam.get().map_or(1.5, |c| c.zoom.max(1.5));
-                                    w.gx.cam.set(Some(s.centre_on(*ix, z)));
-                                    cx.notify();
+                                    w.gx_fly(s.centre_on(*ix, z), cx);
                                 }
                             })),
                     )
