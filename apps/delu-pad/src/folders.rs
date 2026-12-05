@@ -947,23 +947,25 @@ impl Workspace {
                                     }),
                                 ),
                             )
-                            .when_some(self.store.folder_dir(Some(&m.id)), |d, dir| {
-                                d.child(
-                                    row(
-                                        "fr-reveal",
-                                        "folder",
-                                        crate::local_folders::show_in_files(),
+                            .when(crate::local_folders::PATHS_ON_DISK, |d| {
+                                d.when_some(self.store.folder_dir(Some(&m.id)), |d, dir| {
+                                    d.child(
+                                        row(
+                                            "fr-reveal",
+                                            "folder",
+                                            crate::local_folders::show_in_files(),
+                                        )
+                                        .on_click(
+                                            cx.listener(move |w, _, _, cx| {
+                                                w.row_menu = None;
+                                                cx.reveal_path(&dir);
+                                                cx.notify();
+                                            }),
+                                        ),
                                     )
-                                    .on_click(cx.listener(
-                                        move |w, _, _, cx| {
-                                            w.row_menu = None;
-                                            cx.reveal_path(&dir);
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
+                                })
+                                .children(crate::copy_path::items(&m.id, true, cx))
                             })
-                            .children(crate::copy_path::items(&m.id, true, cx))
                             .child(
                                 row("fr-delete", "bin", tr("删除", "Delete")).on_click(
                                     cx.listener(move |w, _, _, cx| w.ask_delete(&del, cx)),

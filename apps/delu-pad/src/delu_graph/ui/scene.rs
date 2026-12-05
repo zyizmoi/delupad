@@ -202,6 +202,9 @@ impl Camera {
 /// The scene of one build of the graph.
 #[derive(Debug, Default)]
 pub(crate) struct Scene {
+    /// A number no two scenes share: the scope's cache and the canvas's frame keys name a scene
+    /// by it, never by its address (an `Rc` freed and reallocated would pass for the old one).
+    pub(crate) id: u64,
     pub(crate) nodes: Vec<SNode>,
     pub(crate) edges: Vec<SEdge>,
     pub(crate) areas: Vec<SArea>,
@@ -302,6 +305,7 @@ impl Scene {
     ) -> Self {
         let pos: HashMap<&NoteKey, Point> = positions.iter().map(|(k, p)| (k, *p)).collect();
         let mut s = Self::default();
+        s.id = next_scene_id();
         let mut node_ix: HashMap<usize, u32> = HashMap::new();
         for (id, n) in data.note_nodes() {
             let ix = s.nodes.len() as u32;
@@ -645,6 +649,12 @@ const AREA_OPEN_PX: f32 = 160.;
 const MAX_LABELS: usize = 80;
 /// A drawn-line budget (spec 6.7).
 const MAX_EDGES: usize = 3000;
+
+/// A scene's identity for caches: every build gets its own.
+fn next_scene_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 
 fn radius(deg: u16) -> f32 {
     3. + 6. * (f32::from(deg).sqrt() / 4.).min(1.)
@@ -1281,6 +1291,45 @@ mod tests {
         // the notes in it are named, the others are not
         assert!(f.labels.iter().any(|l| l.text == "Note 0"));
         assert!(!f.labels.iter().any(|l| l.text == "Note 4"));
+    }
+
+    /// QA 49 D4: a scope opens the areas that hold its notes, so a count bubble never hides a
+    /// note the scope singles out; an area outside the scope still folds.
+    #[test]
+    fn a_scope_opens_the_areas_that_hold_its_notes() {
+        let mut s = ring(6, 0);
+        for (i, n) in s.nodes.iter_mut().enumerate() {
+            n.area = Some(if i < 3 { 0 } else { 1 });
+        }
+        for (id, c) in [(0, [-40., 0.]), (1, [40., 0.])] {
+            s.areas.push(SArea {
+                id,
+                label: format!("Area {id}"),
+                keywords: Vec::new(),
+                size: 3,
+                c,
+                r: 10.,
+            });
+        }
+        let keep: HashSet<u32> = [0].into_iter().collect();
+        let mut p = params(0.5); // both discs are under 160 px: both would fold
+        p.scope = Some(&keep);
+        let f = s.frame(&p);
+        assert!(
+            f.nodes.iter().any(|n| n.ix == 0),
+            "the scoped note is drawn, not folded into its area"
+        );
+        let counts: Vec<&str> = f
+            .labels
+            .iter()
+            .filter(|l| l.style == LabelStyle::Count)
+            .map(|l| l.text.as_str())
+            .collect();
+        assert_eq!(
+            counts,
+            ["3"],
+            "only the area outside the scope folds: {counts:?}"
+        );
     }
 
     /// QA 45 item 6: in-scope notes are named first, even when an area's label wants the same room.

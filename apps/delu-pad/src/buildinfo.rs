@@ -15,9 +15,41 @@ pub(crate) fn version() -> String {
     compose(CRATE_VERSION, PRERELEASE)
 }
 
+/// The web page's own stamp (`<meta name="delu-version">`, written by the build), read once at
+/// startup: a local web build has no `DELU_BUILD_ID`, and About still says which commit it is
+/// (VERSIONING.md section 3).
+#[cfg(target_family = "wasm")]
+static PAGE_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn note_page_version(stamp: &str) {
+    let _ = PAGE_VERSION.set(stamp.to_owned());
+}
+
+#[cfg(target_family = "wasm")]
+fn page_version() -> Option<&'static str> {
+    PAGE_VERSION.get().map(String::as_str)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn page_version() -> Option<&'static str> {
+    None
+}
+
 /// `version()` plus `+<commit>` when the build knows its commit: what About and bug reports show.
 pub(crate) fn display() -> String {
-    with_build(&version(), BUILD_ID)
+    shown(&version(), BUILD_ID, page_version())
+}
+
+/// The version a build shows: its own commit, else the page's stamp when that names this version.
+fn shown(version: &str, build: Option<&str>, page: Option<&str>) -> String {
+    if build.is_some_and(|b| !b.is_empty()) {
+        return with_build(version, build);
+    }
+    match page.filter(|p| p.split('+').next() == Some(version)) {
+        Some(stamp) => stamp.to_owned(),
+        None => with_build(version, build),
+    }
 }
 
 /// The user agent for AI providers: `delu-pad/<version>`. No build id, OS or device (BRIEF: no telemetry).
@@ -73,6 +105,19 @@ mod tests {
             compose("0.2.0-beta.1", Some("nightly.20261204")),
             "0.2.0-nightly.20261204"
         );
+    }
+
+    #[test]
+    fn about_shows_the_pages_stamp_when_the_build_has_none() {
+        assert_eq!(shown("0.1.0", None, Some("0.1.0+2393b20")), "0.1.0+2393b20");
+        // a stamp of another version is not this build's
+        assert_eq!(shown("0.1.0", None, Some("0.2.0+2393b20")), "0.1.0");
+        // a compile-time build id wins, and is not doubled
+        assert_eq!(
+            shown("0.1.0", Some("abc1234"), Some("0.1.0+2393b20")),
+            "0.1.0+abc1234"
+        );
+        assert_eq!(shown("0.1.0", None, None), "0.1.0");
     }
 
     #[test]

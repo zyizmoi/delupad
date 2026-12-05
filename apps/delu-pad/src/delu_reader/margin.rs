@@ -567,6 +567,9 @@ impl MarginView {
                 .then(a.1.cmp(&b.1))
         });
         let items: Vec<GutterItem> = items.into_iter().map(|i| i.2).collect();
+        // One modal layer at a time: while the consent sheet is up (QA 50 P2-3 opened a card's
+        // sheet over its Turn on Delu and Not now) the phone sheet is not drawn at all.
+        let consent_up = crate::delu_consent::is_open(cx, self.ws.entity_id());
         let ws = self.ws.clone();
         let pick = std::rc::Rc::new(move |id: &str, window: &mut Window, cx: &mut App| {
             let id = id.to_owned();
@@ -591,7 +594,12 @@ impl MarginView {
             .collect();
         // the phone sheet stays alive for its exit (design/motion.md, "Phone bottom sheet")
         let sheet_now = compact && !calm;
-        let pres = crate::design::motion::presence("sheet", 0, open.is_some() && sheet_now, window);
+        let pres = crate::design::motion::presence(
+            "sheet",
+            0,
+            open.is_some() && sheet_now && !consent_up,
+            window,
+        );
         if let (Some(c), true) = (open, sheet_now) {
             let mut last = self.last_sheet.borrow_mut();
             if last.as_ref() != Some(c) {
@@ -602,22 +610,26 @@ impl MarginView {
             .leaving()
             .and_then(|_| self.last_sheet.borrow().clone());
         let leaving = pres.leaving();
-        let layer = open.filter(|_| !calm).or(ghost.as_ref()).map(|c| {
-            self.touch_open(
-                c,
-                &live,
-                bounds,
-                oy,
-                (ml, content, width + gap),
-                replying,
-                field,
-                heights,
-                now,
-                leaving,
-                window,
-                cx,
-            )
-        });
+        let layer = if consent_up && compact {
+            None
+        } else {
+            open.filter(|_| !calm).or(ghost.as_ref()).map(|c| {
+                self.touch_open(
+                    c,
+                    &live,
+                    bounds,
+                    oy,
+                    (ml, content, width + gap),
+                    replying,
+                    field,
+                    heights,
+                    now,
+                    leaving,
+                    window,
+                    cx,
+                )
+            })
+        };
         let inflow = layer.as_ref().and_then(|l| l.inflow);
         if crate::delu_mobile::metrics::inflow() != inflow {
             // the editor leaves the card its room on its next layout
@@ -892,6 +904,8 @@ fn card(
     let (a, d, p, rpl) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
     let act = |action: Action, id: String| {
         cx.listener(move |this, _, _, cx| {
+            // The card's own click would toggle it shut under the button (QA 50 P2-2).
+            cx.stop_propagation();
             let id = id.clone();
             let _ = this.ws.update(cx, |w, cx| w.reader_act(&id, action, cx));
         })
@@ -929,7 +943,10 @@ fn card(
                     .h(px(26.))
                     .label("Argue back")
                     .kbd("R")
+                    .debug_selector(|| "note-argue".into())
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        // Argue back opens the reply field; the card must stay open for it.
+                        cx.stop_propagation();
                         let id = rpl.clone();
                         let _ = this
                             .ws

@@ -131,15 +131,16 @@ pub struct NavHistory {
     /// Read back from the web mirror after a reload: the first visit of the place on screen
     /// restores its position once.
     reloaded: bool,
-    /// The web's one stop on the Settings list: the browser's Back from an inner Settings page
-    /// lands there instead of leaving Settings (QA 48 A12). Cleared when Settings is entered or
-    /// left, so each visit has its one stop.
+    /// A Settings page was pushed on the browser's history: the same place, an entry of its own,
+    /// so the browser's Back lands on the page before it (or the phone's list) without leaving
+    /// Settings (QA 48 A12, QA 49 D1). Cleared on the list and when Settings is left.
     #[cfg(target_family = "wasm")]
-    settings_stop: bool,
-    /// The app asked for the step (`history.go`), so the popstate that follows is not the
-    /// browser's own Back: it takes no list stop (the close and the arrows keep their one step).
+    settings_page_entry: bool,
+    /// The app asked for the step (`history.go`), and in which direction: the popstate that
+    /// follows is not the browser's own Back, so it skips the Settings page entries and keeps
+    /// the one step of the close and the arrows.
     #[cfg(target_family = "wasm")]
-    app_step: bool,
+    app_step: Option<Dir>,
 }
 
 impl NavHistory {
@@ -162,23 +163,32 @@ impl NavHistory {
         self.at.as_ref().map(|e| &e.place)
     }
 
-    /// Whether the browser's Back already stopped on the Settings list this visit; marks it taken.
+    /// Whether the Settings page on screen was pushed from the list (or the page before it), so
+    /// the phone's list button goes back to that entry instead of only drawing the list.
     #[cfg(target_family = "wasm")]
-    pub fn take_settings_stop(&mut self) -> bool {
-        std::mem::replace(&mut self.settings_stop, true)
+    pub fn settings_page_entry(&self) -> bool {
+        self.settings_page_entry
     }
 
-    /// A visit of Settings began or ended: the next Back may stop on the list once.
+    /// A Settings page entry was pushed, or the list was reached: the phone's list button
+    /// follows the browser's history only while one is behind.
     #[cfg(target_family = "wasm")]
-    pub fn clear_settings_stop(&mut self) {
-        self.settings_stop = false;
+    pub fn set_settings_page_entry(&mut self, on: bool) {
+        self.settings_page_entry = on;
     }
 
     /// Whether the step the browser is reporting was the app's own (`cancel_step` before its
-    /// `history.go`); marks it read.
+    /// `history.go`), and which way; marks it read.
     #[cfg(target_family = "wasm")]
-    pub fn take_app_step(&mut self) -> bool {
-        std::mem::replace(&mut self.app_step, false)
+    pub fn take_app_step(&mut self) -> Option<Dir> {
+        self.app_step.take()
+    }
+
+    /// The app's step goes on through a Settings page entry: the next popstate is still the
+    /// app's own, the same way.
+    #[cfg(target_family = "wasm")]
+    pub fn keep_app_step(&mut self, dir: Dir) {
+        self.app_step = Some(dir);
     }
 
     /// The sequence number of the entry on screen.
@@ -326,9 +336,9 @@ impl NavHistory {
 
     /// Forgets a step that was asked for but is left to the browser.
     #[cfg(target_family = "wasm")]
-    pub fn cancel_step(&mut self) {
+    pub fn cancel_step(&mut self, dir: Dir) {
         self.going = None;
-        self.app_step = true;
+        self.app_step = Some(dir);
     }
 
     /// The nearest place in `dir`, if any.
@@ -503,9 +513,9 @@ mod mirror {
                 moved: false,
                 reloaded: true,
                 #[cfg(target_family = "wasm")]
-                settings_stop: false,
+                settings_page_entry: false,
                 #[cfg(target_family = "wasm")]
-                app_step: false,
+                app_step: None,
             })
         }
     }
@@ -940,7 +950,7 @@ impl Workspace {
         #[cfg(target_family = "wasm")]
         if target.is_some() {
             let steps = self.nav.steps(dir, n, |p| self.nav_exists(p)).unwrap_or(1) as i32;
-            self.nav.cancel_step();
+            self.nav.cancel_step(dir);
             crate::web::nav::go(if dir == Dir::Back { -steps } else { steps });
             return;
         }
@@ -1060,6 +1070,37 @@ pub(crate) fn settings_slug(p: crate::settings::Page) -> &'static str {
 /// The Settings state an address names: `Some(Some(page))` for a page, `Some(None)` for the
 /// list (`#/settings`), `None` when it is not a Settings address. The unknown slug is General.
 #[cfg(any(target_family = "wasm", test))]
+/// What a popstate onto an entry of the place on screen (a Settings page or its list) does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SamePlaceStep {
+    /// The address moved within the place: apply its page (or the list).
+    Apply,
+    /// The app's own step goes on: these entries are not places.
+    Continue(Dir),
+    /// The app's own step stops here: Forward reached the page that was left.
+    Stop,
+}
+
+/// The step for a browser entry with the same sequence number as the place on screen (`None`
+/// when the address is not a Settings one). The browser's own Back applies the address, so it
+/// stops on the list or the page before it; the app's step (the close, the arrows, Esc) steps
+/// past the page entries until the place changes, and Forward stops on the page left.
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) fn same_place_step(
+    hash: &str,
+    app_step: Option<Dir>,
+    page: crate::settings::Page,
+) -> Option<SamePlaceStep> {
+    let target = settings_page_from_hash(hash)?;
+    Some(match app_step {
+        Some(Dir::Back) => SamePlaceStep::Continue(Dir::Back),
+        Some(Dir::Forward) if target != Some(page) => SamePlaceStep::Continue(Dir::Forward),
+        Some(Dir::Forward) => SamePlaceStep::Stop,
+        None => SamePlaceStep::Apply,
+    })
+}
+
+#[cfg(any(target_family = "wasm", test))]
 pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Page>> {
     use crate::settings::Page;
     let h = hash.trim_start_matches('#');
@@ -1163,10 +1204,34 @@ impl Workspace {
             }
         }
         let app_step = self.nav.take_app_step();
-        if let Some(place) = seq.and_then(|s| self.nav.target_seq(s)) {
-            if self.web_settings_stop(&place, app_step, cx) {
-                return;
+        // A Settings page (or the phone's list) is an entry of the same place: the address moved
+        // within Settings, not to another place. The browser's Back stops there (QA 48 A12,
+        // QA 49 D1); the app's own step goes on through these entries, so the close and the
+        // arrows keep their one step.
+        if let Some(s) = seq
+            && self.nav.seq() == Some(s)
+            && self.view == crate::app::View::Settings
+            && let Some(step) = same_place_step(hash, app_step, self.settings_page)
+        {
+            match step {
+                SamePlaceStep::Apply => {
+                    self.web_apply_settings_hash(hash, cx);
+                    self.nav
+                        .set_settings_page_entry(settings_page_from_hash(hash).flatten().is_some());
+                }
+                SamePlaceStep::Continue(dir) => {
+                    self.nav.keep_app_step(dir);
+                    crate::web::nav::go(if dir == Dir::Back { -1 } else { 1 });
+                }
+                SamePlaceStep::Stop => {
+                    let _ = self.nav.target_seq(s);
+                    self.open_place(Place::Settings, window, cx);
+                    self.web_apply_settings_hash(hash, cx);
+                }
             }
+            return;
+        }
+        if let Some(place) = seq.and_then(|s| self.nav.target_seq(s)) {
             self.open_place(place, window, cx);
             self.web_apply_settings_hash(hash, cx);
             return;
@@ -1177,57 +1242,42 @@ impl Workspace {
             Route::Open(p) => {
                 // the entry's sequence may be one the app's history no longer holds (a reload
                 // between, a layer closed): the address still names where this lands
-                if self.web_settings_stop(&p, app_step, cx) {
-                    return;
-                }
                 self.web_replace = true;
                 self.open_place(p, window, cx);
                 self.web_apply_settings_hash(hash, cx);
             }
-            Route::Missing => {
-                if self.web_settings_stop(&Place::Default, app_step, cx) {
-                    return;
-                }
-                self.web_missing(false, window, cx);
-            }
+            Route::Missing => self.web_missing(false, window, cx),
             Route::None => {}
         }
     }
 
-    /// QA 48 A12: the browser's Back from an inner Settings page stops once on the phone's list of
-    /// pages, instead of leaving Settings in one step. The app's own Back, the close and Esc go
-    /// through the history (`app_step`) and keep their one step (A11, A7). True when this step was
-    /// taken by the stop.
-    fn web_settings_stop(
-        &mut self,
-        landing: &Place,
-        app_step: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let inner = self.view == crate::app::View::Settings
-            && (crate::delu_mobile::metrics::current() != crate::delu_mobile::Layout::Compact
-                || !crate::delu_settings::phone_list_open(cx));
-        if !inner || *landing == Place::Settings || app_step || self.nav.take_settings_stop() {
-            return false;
-        }
-        self.nav.cancel_step();
-        if let Some(s) = self.nav.seq() {
-            crate::web::nav::push(s, "#/settings");
-        }
-        self.web_apply_settings_hash("#/settings", cx);
-        true
-    }
-
-    /// A page chosen inside Settings keeps the place's one browser entry; its address follows the
-    /// page, so a reload opens it, and the browser's Back takes the list stop (`web_popstate`).
-    pub(crate) fn web_mirror_settings_page(&mut self, cx: &mut Context<Self>) {
+    /// A page chosen inside Settings is an entry of the browser's history (the same place, the
+    /// same seq): Back lands on the page before it, or the phone's list, without leaving
+    /// Settings (QA 48 A12, QA 49 D1). A push, never a replace with a stop on Back: a client
+    /// that treats Back as one index step (a browser, a test driver) sees the step it asked for.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn web_push_settings_page(&mut self, cx: &mut Context<Self>) {
         if self.view != crate::app::View::Settings || !self.web_ready {
             return;
         }
         let Some(seq) = self.nav.seq() else { return };
         let hash = hash_for(&Place::Settings, settings_slug(self.settings_page));
-        crate::web::nav::replace(seq, &hash);
+        crate::web::nav::push(seq, &hash);
+        self.nav.set_settings_page_entry(true);
         cx.notify();
+    }
+
+    /// The phone's list button on a Settings page: one browser step back to the list entry when
+    /// the page was pushed from it; false when the page is the place's first entry (a deep link),
+    /// and the caller only draws the list.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn web_settings_list(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.nav.settings_page_entry() {
+            return false;
+        }
+        crate::web::nav::go(-1);
+        cx.notify();
+        true
     }
 
     /// Each frame: a layer opened on a phone-sized page gets its own browser entry, so the browser's
@@ -1349,8 +1399,8 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::{
-        BackStep, Dir, Entry, MAX, NavHistory, Place, Pos, Route, back_step, hash_for,
-        route_from_hash, web_direction,
+        BackStep, Dir, Entry, MAX, NavHistory, Place, Pos, Route, SamePlaceStep, back_step,
+        hash_for, route_from_hash, same_place_step, web_direction,
     };
 
     #[test]
@@ -1366,6 +1416,44 @@ mod tests {
             .map(|(s, e)| (s, e.place.clone()))
             .collect();
         assert_eq!(rows, vec![(3, n("a"))]);
+    }
+
+    /// QA 49 D1: the browser's Back from an inner Settings page lands on the page before it (or
+    /// the phone's list), one browser step, and leaves Settings only on the next Back. The app's
+    /// own Back, Forward, close and Esc keep their one place step through the page entries.
+    #[test]
+    fn a_settings_page_entry_is_a_browser_step_but_not_a_place_step() {
+        use crate::settings::Page;
+        // the browser's Back: the address on the entry is applied
+        assert_eq!(
+            same_place_step("#/settings", None, Page::Shortcuts),
+            Some(SamePlaceStep::Apply)
+        );
+        assert_eq!(
+            same_place_step("#/settings/general", None, Page::Shortcuts),
+            Some(SamePlaceStep::Apply)
+        );
+        // the app's Back steps past every page entry until the place changes
+        assert_eq!(
+            same_place_step("#/settings/general", Some(Dir::Back), Page::Shortcuts),
+            Some(SamePlaceStep::Continue(Dir::Back))
+        );
+        // the app's Forward reopens the page that was left, and stops there
+        assert_eq!(
+            same_place_step("#/settings/shortcuts", Some(Dir::Forward), Page::Shortcuts),
+            Some(SamePlaceStep::Stop)
+        );
+        // an earlier page, or the list, is stepped over on the way
+        assert_eq!(
+            same_place_step("#/settings/general", Some(Dir::Forward), Page::Shortcuts),
+            Some(SamePlaceStep::Continue(Dir::Forward))
+        );
+        assert_eq!(
+            same_place_step("#/settings", Some(Dir::Forward), Page::Shortcuts),
+            Some(SamePlaceStep::Continue(Dir::Forward))
+        );
+        // another place's address is not a Settings entry
+        assert_eq!(same_place_step("#/n/x", None, Page::Shortcuts), None);
     }
 
     #[test]

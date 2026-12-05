@@ -437,20 +437,16 @@ mod tests {
         let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
-    /// The demo's Graph: the notes, their links, frontmatter relations and tags as the app's
-    /// build reads them. Prints the figures; the bounds catch a seed that lost most of its
-    /// connections (docs/development/demo-seed.md keeps the exact numbers).
-    #[test]
-    fn demo_library_graph_density() {
-        use delu_graph::{GraphEngine as _, NodeData};
-
-        let root = temp("graph");
-        super::initialize(&root).unwrap();
-        let sources: Vec<delu_graph::NoteSource> = docs(&root)
+    /// The seeded library's notes as the Graph reads them, and the graph the app's build makes
+    /// of them (no embedder, so links, relations and tags only).
+    fn demo_graph(
+        root: &std::path::Path,
+    ) -> (delu_graph::PetGraphEngine, Vec<delu_graph::NoteSource>) {
+        let sources: Vec<delu_graph::NoteSource> = docs(root)
             .into_iter()
             .map(|p| {
                 let rel = p
-                    .strip_prefix(&root)
+                    .strip_prefix(root)
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/");
@@ -458,6 +454,7 @@ mod tests {
                 delu_graph::NoteSource::new(delu_graph::NoteKey::new(&rel).unwrap(), text)
             })
             .collect();
+        // The resolver the app's build uses: the same one, handed the same notes.
         let resolver = delu_graph::StemResolver::new(sources.iter().map(|n| &n.key));
         let built = delu_graph::build_graph(
             &delu_graph::BuildInput {
@@ -471,8 +468,21 @@ mod tests {
             },
             &delu_graph::BuildConfig::default(),
         );
-        let stats = built.engine.stats();
-        let data = built.engine.into_parts().data;
+        (built.engine, sources)
+    }
+
+    /// The demo's Graph: the notes, their links, frontmatter relations and tags as the app's
+    /// build reads them. Prints the figures; the bounds catch a seed that lost most of its
+    /// connections (docs/development/demo-seed.md keeps the exact numbers).
+    #[test]
+    fn demo_library_graph_density() {
+        use delu_graph::{GraphEngine as _, NodeData};
+
+        let root = temp("graph");
+        super::initialize(&root).unwrap();
+        let (engine, _sources) = demo_graph(&root);
+        let stats = engine.stats();
+        let data = engine.into_parts().data;
         let nodes = data.nodes();
         let mut pairs = std::collections::HashSet::new();
         let mut cited = std::collections::HashSet::new();
@@ -508,6 +518,66 @@ mod tests {
         assert_eq!(stats.notes, 152);
         assert!(pairs.len() >= 500, "only {} note pairs", pairs.len());
         assert!(tags.len() >= 270, "only {} note-tag pairs", tags.len());
+        let _ = delu_doc::vfs::remove_dir_all(&root);
+    }
+
+    /// The seed's nine Markdown note links are written as file paths (`../Projects/The bench
+    /// survey.md`): the Graph resolves each of them, and each is an edge in the graph, as the
+    /// app's own link index has it.
+    #[test]
+    fn file_relative_markdown_links_are_graph_edges() {
+        use delu_graph::{GraphEngine as _, LinkResolver as _, NodeData};
+
+        let root = temp("links");
+        super::initialize(&root).unwrap();
+        let (engine, sources) = demo_graph(&root);
+        let resolver = delu_graph::StemResolver::new(sources.iter().map(|n| &n.key));
+        let mut markdown = 0;
+        let mut edges = std::collections::HashSet::new();
+        let mut unresolved = vec![];
+        for source in &sources {
+            for link in delu_md::links(&source.text) {
+                if link.kind != delu_md::LinkKind::Markdown {
+                    continue;
+                }
+                markdown += 1;
+                match resolver.resolve_name(&source.key, &link.target) {
+                    Some(to) => {
+                        edges.insert((source.key.as_str().to_owned(), to.as_str().to_owned()));
+                    }
+                    None => unresolved.push((source.key.as_str().to_owned(), link.target)),
+                }
+            }
+        }
+        assert_eq!(markdown, 9, "the seed's Markdown note links");
+        assert!(unresolved.is_empty(), "unresolved: {unresolved:?}");
+
+        let stats = engine.stats();
+        let data = engine.into_parts().data;
+        let nodes = data.nodes();
+        let links_to: std::collections::HashSet<(String, String)> = data
+            .edges()
+            .iter()
+            .filter(|e| e.ty == delu_graph::EdgeType::LinksTo)
+            .filter_map(
+                |e| match (&nodes[e.from.index()].data, &nodes[e.to.index()].data) {
+                    (NodeData::Note(a), NodeData::Note(b)) => {
+                        Some((a.key.as_str().to_owned(), b.key.as_str().to_owned()))
+                    }
+                    _ => None,
+                },
+            )
+            .collect();
+        let missing: Vec<&(String, String)> = edges.difference(&links_to).collect();
+        assert!(missing.is_empty(), "not edges in the graph: {missing:?}");
+        println!(
+            "demo links: {markdown} Markdown note links, {} links-to edges",
+            stats
+                .edges
+                .get(&delu_graph::EdgeType::LinksTo)
+                .copied()
+                .unwrap_or(0)
+        );
         let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 }
