@@ -1035,8 +1035,18 @@ impl Workspace {
         let canvas = AnyView::from(canvas)
             .cached(StyleRefinement::default().absolute().inset_0())
             .into_any_element();
+        // A cached view is painted again when its element's slot is new. A scope change only dims
+        // and relabels the same scene, so the canvas entity is notified (its input is read again)
+        // but its cached paint could be reused: the scope is part of the host's identity, so a new
+        // scope paints the canvas (QA 48 C17: the strip said "scope: Snailbox · 6 notes" while the
+        // canvas kept the whole library's frame).
+        let view = format!(
+            "gx-host-{}-{}",
+            self.gx.scope.scope.label(),
+            self.reader.path.as_deref().unwrap_or_default()
+        );
         div()
-            .id("gx-host")
+            .id(SharedString::from(view))
             .relative()
             .flex_1()
             .min_w_0()

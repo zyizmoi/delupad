@@ -2574,6 +2574,11 @@ impl Workspace {
     /// Switch the main pane to a page (the default one, 回收站, 设置) or back to the document.
     pub fn show_view(&mut self, view: View, cx: &mut Context<Self>) {
         self.cancel_shortcut_recording(cx);
+        #[cfg(target_family = "wasm")]
+        if view != self.view {
+            // a visit of Settings begins or ends: its one list stop is fresh again
+            self.nav.clear_settings_stop();
+        }
         self.close_history(cx);
         // the place being left keeps its position on its history entry (a note's scroll and
         // caret, the Graph's focus and camera)
