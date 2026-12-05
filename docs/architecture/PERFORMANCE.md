@@ -754,3 +754,77 @@ FDL_BIN=target/release/delu-pad python3 tools/harness/run.py \
   tools/harness/examples/perf-scroll-5kb.txt /tmp/delu-perf/library /tmp/delu-perf/five-kb
 grep -a bench /tmp/delu-perf/million/log /tmp/delu-perf/five-kb/log
 ```
+
+## Perf HUD (5 Dec 2026)
+
+An optional overlay for the two personal dev builds (`just dev` and `just dev-release`, both through
+`scripts/mac-dev.sh`). The `perf-hud` feature is off by default and is in no release, CI or web
+graph. In a perf-hud build, Settings › Developer holds the "Developer mode" switch (off by default)
+and names the overlay's key, ⌘⇧P (Ctrl+Shift+P on a PC, rebindable in Settings › Shortcuts).
+Developer mode shows the panel; the key hides and shows it while the mode is on.
+
+| Line | What it reports | Source |
+|---|---|---|
+| `PERF · 60 Hz · n frames` | the display's refresh interval and the samples in the rolling window | `Window::refresh_interval`, GPUI's frame ring |
+| `fps … · frame avg … ms` | frames per second from the interval between presented frames, and the mean draw time | present intervals on each `FrameSample` |
+| `min · max · p95 · p99 ms` | the draw time (root layout through paint) over the last 240 frames | `render_counts::FrameSample` |
+| `over budget x of n (16.7 ms)` | frames whose draw passed one refresh interval (never under 8.33 ms; 16.7 ms when the display is unknown) | the same ring and budget rule as GPUI's profiler |
+| `layout · prepaint · paint ms` | the split of the newest frame | three timers in `Window::draw_roots` |
+| `input→paint … ms · p95 …` | from the start of an input dispatch that caused a frame to that frame's last paint | `Window::dispatch_event` and `frame_painted` |
+| `cpu … · rss … MiB · wake …/s` | process CPU (one core is 100 %), physical footprint and wake-ups | macOS `rusage_info_v4` (`proc_pid_rusage`: package-idle and interrupt wake-ups); Linux and Android `/proc/self/stat` and `/proc/self/status` (context switches are the kernel's wake-ups); the browser reads no process |
+| `atlas … · lines …` | glyph-atlas and shaped-line cache hit rates since the overlay was turned on | atlas lookups in `AtlasState::get_or_insert_with` (glyph tiles only) and line-cache lookups in `layout_line` and `layout_wrapped_line` |
+
+**Cost.** With the feature off, none of the code is compiled. With it on and a build that never
+turns developer mode on, `render_counts::set_frame_recording(false)` leaves each hook as one
+thread-local branch, and the HUD builds no element. While shown, the frame ring is a fixed
+`[FrameSample; 240]` (24 bytes a frame, written in place), the text is rebuilt every 320 ms into a
+reused buffer and a fixed `[u32; 240]` scratch array, and the process counters are read at most once
+a second. Nothing schedules a timer or calls `cx.notify`: a frame that is already happening draws the
+HUD, and an idle window draws none, so its numbers simply stop changing. The HUD's own text shapes at
+3 Hz, and its lines hit the shaped-line cache on the frames in between.
+
+**What GPUI does not expose.** There is no public per-frame timing, draw-phase split, input latency
+or cache-statistics API (the `profiler` feature has histograms, but they are cumulative, behind
+another feature, and not a rolling window the UI can read cheaply). The numbers above come from the
+`render-counts` counters Delu already carries (vendor patch 0099), extended in the same patch. What
+upstream could offer instead: `Window::frame_samples(ring)` returning draw and phase times and the
+present intervals of the last few frames, `Window::input_to_paint` for the last input-driven frame,
+`TextSystem::cache_stats` and `PlatformAtlas::hit_rate` (or a per-window stats object), and a present
+callback an overlay can read without scanning the scene. A public API would make the overlay a
+plain consumer instead of a vendored patch.
+
+**Measurement.** Environment: Apple M5 Pro, 48 GiB, macOS 27.0.1. One `perf-hud` debug binary
+(`cargo build -p delu-pad --bin delu-pad --features perf-hud`), a fresh scratch library of one note
+per run, the window never focused, 30 s measured after 20 s of warm-up and then 20 s after 15 s in
+a second pair. The probe is `tools/perf/idle_probe.py target/debug/delu-pad short`, with
+`--prefs '{"developer_mode": true}'` for the overlay-on run; the probe now accepts extra preference
+keys and reports `wakeups_per_s` from `rusage_info_v2`. Every overlay-on run logged
+`perf-hud: overlay shown`; the overlay-off runs did not.
+
+| | HUD off | HUD on |
+|---|---:|---:|
+| idle CPU, visible (30 s / 20 s) | 0.117 / 0.119 % | 0.119 / 0.119 % |
+| physical footprint (30 s / 20 s) | 52.8 / 53.0 MiB | 52.7 / 52.9 MiB |
+| wake-ups, visible (30 s / 20 s) | 7.13 / 7.26 per s | 7.30 / 7.17 per s |
+| wake-ups, hidden (30 s / 20 s) | 7.43 / 6.97 per s | 7.09 / 7.57 per s |
+
+The differences are inside the spread between two runs of the same build: at most +0.002 points of
+CPU, −0.1 MiB of footprint, and −0.13 to +0.17 wake-ups a second, against 6.97 to 7.57 a second
+across all four measurements. The overlay adds no timer and no draw of its own, so the probe's
+wake-ups and CPU are the app's own; the ring and cache counters cost one switched-off branch per
+hook while the overlay is hidden. (A `perf-hud` debug build also carries GPUI's `render-counts`
+feature with the overlay off, so this compares the overlay against the same counters it uses.)
+
+Re-checked after the GPUI snapshot moved to Zed `0b8d056a5f` (Taffy 0.16): the 20 s run gave HUD off
+0.112 % CPU, 52.3 MiB and 7.16 wake-ups a second against HUD on 0.110 %, 52.2 MiB and 6.96 (hidden:
+0.122 % / 7.28 against 0.112 % / 7.43), so the overhead is unchanged. The phase split was checked
+directly by `app::render_tests::perf_hud_frame::a_drawn_frame_reports_its_phases` (feature
+`perf-hud`): it draws a workspace, reads the frame ring and asserts that request layout, prepaint
+and paint are each non-zero and together no longer than the frame's draw time. Taffy 0.16 still
+lays out during prepaint, so the three readouts keep the meaning they had.
+
+⌘⇧P was checked against every default binding (`shortcuts::tests::perf_hud_key_is_shift_p_alone`
+and a search of the key tables: nothing else uses ⌘⇧P or Ctrl+Shift+P). In Vim mode ⌘ is passed
+through untouched; off the Mac Vim sees Ctrl+Shift+P as an unknown Ctrl chord and ignores it in
+Normal, Visual and Insert (`editor::vim::tests::ctrl_shift_p_is_left_to_the_window`), so the window's
+binding still runs.
