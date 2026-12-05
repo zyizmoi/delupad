@@ -1,10 +1,11 @@
 //! Dev-only page hooks for checking motion (the quick web builds, `dev-seed`; never in a release
-//! build). `?motion_t=<ms>` freezes every animation at that elapsed time; `?motion=gentle` or
-//! `?motion=reduced` picks the level. In the page, `window.deluMotion` has:
+//! build). `?motion_t=<ms>` freezes every animation at that elapsed time; `?motion=off|gentle|playful`
+//! picks the level, and `?motion=reduced` sets the OS reduced-motion flag (which maps to Off). In the
+//! page, `window.deluMotion` has:
 //!
 //! - `freeze(ms)`: freeze every animation at `ms` since it began (negative: real time again);
 //! - `play(name)`: Delu does a moment (peek, hop, nod, sheepish, perk, flick, wiggle, nap, wake, blink, hello, worry);
-//! - `level("full" | "gentle" | "reduced")`.
+//! - `level("off" | "gentle" | "playful" | "reduced")`.
 //!
 //! The commands wait in a queue that the web loop drains, so they run inside the app, not in JS.
 
@@ -40,8 +41,17 @@ fn freeze(ms: f64) {
 }
 
 fn level(name: &str) {
-    motion::set_gentle(name == "gentle");
-    motion::set_os_reduced(name == "reduced");
+    if name == "reduced" {
+        // the OS flag, which wins over any setting
+        motion::set_os_reduced(true);
+    } else {
+        motion::set_os_reduced(false);
+        motion::set_level(match name {
+            "off" => motion::Level::Off,
+            "gentle" => motion::Level::Gentle,
+            _ => motion::Level::Playful,
+        });
+    }
     push(Cmd::Redraw);
 }
 

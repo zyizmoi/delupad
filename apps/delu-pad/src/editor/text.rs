@@ -2205,7 +2205,7 @@ impl Element for RichTextElement {
             let (fade, drawn) = crate::delu_reader::marks::arrival(
                 crate::delu_reader::clock::now_ms() as i64,
                 m.at,
-                crate::design::motion::full(),
+                crate::design::motion::level(),
             );
             if fade < 1. || drawn < 1. {
                 window.request_animation_frame();
