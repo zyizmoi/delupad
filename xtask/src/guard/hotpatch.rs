@@ -5,7 +5,8 @@
 //!
 //! The `personal` feature (a baked provider key for the owner's personal builds,
 //! scripts/linux-personal.sh and scripts/android-build.sh --personal) is in the same list: it must
-//! never be a default feature, so a release or CI graph can never carry the key.
+//! never be a default feature, so a release or CI graph can never carry the key. No CI, release
+//! script or justfile release recipe may pass it either; only the personal build scripts may.
 
 use crate::util::{self, Report, cargo};
 use anyhow::Result;
@@ -22,6 +23,34 @@ const DEV_FEATURES: &[&str] = &[
     "perf-hud",
     "personal",
 ];
+
+/// The only files allowed to pass the `personal` feature to cargo: the personal Linux build (host
+/// and container) and the Android script's `--personal` path. Everything else would bake a live key
+/// into an artifact that CI or a release can publish.
+const PERSONAL_FEATURE_OK: &[&str] = &[
+    "scripts/android-build.sh",
+    "scripts/linux-personal.sh",
+    "scripts/linux-personal-container.sh",
+];
+
+/// True when a line passes `personal` through cargo's `--features`, in any of the forms used in
+/// scripts: `--features personal`, `--features=personal`, `--features perf-hud,personal`, quoted.
+fn passes_personal(line: &str) -> bool {
+    let mut rest = line;
+    while let Some(i) = rest.find("--features") {
+        let after = &rest[i + "--features".len()..];
+        let after = after.trim_start_matches(['=', ' ', '\t']);
+        let list = after.split([' ', '\t']).next().unwrap_or("");
+        if list
+            .split(',')
+            .any(|f| f.trim_matches(['"', '\'']) == "personal")
+        {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
 
 fn tree(extra: &[&str]) -> Result<String> {
     let mut c = cargo();
@@ -97,6 +126,39 @@ pub fn run() -> Result<()> {
         }
     }
 
+    // 2b. Only the personal build scripts may pass `--features personal`; CI, release scripts and
+    // the justfile must never bake a key into an artifact. The personal files are allowlisted above.
+    for f in util::git_files(true, &["cicd", "scripts", "platforms"])? {
+        let ext = f.rsplit('.').next().unwrap_or_default();
+        if !scripted.contains(&ext)
+            || f.starts_with("cicd/.dagu/")
+            || PERSONAL_FEATURE_OK.contains(&f.as_str())
+        {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(root.join(&f)) else {
+            continue;
+        };
+        if let Some((n, _)) = text
+            .lines()
+            .enumerate()
+            .find(|(_, line)| passes_personal(line))
+        {
+            report.bad(format!(
+                "{f}:{} passes the personal feature; only the personal build scripts may",
+                n + 1
+            ));
+        }
+    }
+    for (n, line) in util::read("justfile")?.lines().enumerate() {
+        if passes_personal(line) {
+            report.bad(format!(
+                "justfile:{} passes the personal feature; no justfile recipe may release it",
+                n + 1
+            ));
+        }
+    }
+
     // 3. The default dependency graph has no subsecond; the feature graph does (so the check is not vacuous).
     if tree(&[])?.lines().any(|l| l.starts_with("subsecond ")) {
         report.bad("subsecond is in the app's default dependency graph");
@@ -108,4 +170,39 @@ pub fn run() -> Result<()> {
         report.bad("sanity: --features hotpatch has no subsecond (this check is stale)");
     }
     report.finish("ok")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::passes_personal;
+
+    #[test]
+    fn finds_personal_in_every_feature_list_form() {
+        for line in [
+            "cargo build --features personal",
+            "cargo build --features=personal",
+            "cargo build --features=personal,perf-hud",
+            "cargo build --features personal,perf-hud",
+            "cargo build --features perf-hud,personal",
+            "cargo build --features \"perf-hud,personal\"",
+            "cargo build --features 'personal'",
+            "cargo ndk build --features dev-keys,personal --lib",
+        ] {
+            assert!(passes_personal(line), "missed: {line}");
+        }
+    }
+
+    #[test]
+    fn other_feature_lists_pass() {
+        for line in [
+            "cargo build --features dev-keys,perf-hud",
+            "cargo build --features perf-hud",
+            "cargo build --features dev-proxy,dev-seed,debug-api",
+            "personal builds are the two scripts",
+            "cargo build --features",
+            "# --features is not a pass",
+        ] {
+            assert!(!passes_personal(line), "false positive: {line}");
+        }
+    }
 }

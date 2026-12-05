@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build on Ubuntu 22.04 (glibc 2.35); graphics drivers remain system-provided.
+# Build on Ubuntu 22.04 (glibc 2.35) for the default release baseline; DELU_GLIBC_MAX raises it
+# for a personal build whose image has a newer glibc (scripts/linux-personal.sh). Graphics drivers
+# remain system-provided.
 # DELU_DIST_DIR (default dist/linux) and DELU_PACKAGE_SUFFIX (e.g. -personal, scripts/linux-personal.sh)
 # change where it goes and what it is called; DELU_APP_FEATURES adds delu-pad features (the CLI
 # never takes them).
@@ -50,7 +52,8 @@ LD_LIBRARY_PATH="$stage/squashfs-root/usr/lib" ldd "$payload" > "$OUTPUT.librari
 if grep -q 'not found' "$OUTPUT.libraries.txt"; then cat "$OUTPUT.libraries.txt" >&2; exit 1; fi
 objdump -T "$payload" | sed -n 's/.*(GLIBC_\([0-9.]*\)).*/\1/p' | sort -Vu > "$OUTPUT.glibc.txt"
 max_glibc=$(tail -1 "$OUTPUT.glibc.txt")
-[[ $(printf '%s\n' 2.35 "$max_glibc" | sort -V | tail -1) == 2.35 ]] \
-  || { echo "Requires glibc $max_glibc, above the 2.35 baseline" >&2; exit 1; }
+baseline=${DELU_GLIBC_MAX:-2.35}
+[[ $(printf '%s\n' "$baseline" "$max_glibc" | sort -V | tail -1) == "$baseline" ]] \
+  || { echo "Requires glibc $max_glibc, above the $baseline baseline (DELU_GLIBC_MAX)" >&2; exit 1; }
 (cd "$out" && sha256sum "$(basename "$OUTPUT")" > "$(basename "$OUTPUT").sha256")
 printf 'AppImage: %s (glibc %s)\n' "$OUTPUT" "$max_glibc"

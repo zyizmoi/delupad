@@ -22,11 +22,7 @@ pub fn run(args: &[String]) -> Result<()> {
         r"^vendor/|(^|/)tests?/|(^|/)tests?\.rs$|_tests\.rs$|gradlew|(^|/)(LICENSE|OFL|COPYING)[^/]*$|\.(txt|md|png|jpe?g|tiff?|bmp|ico|icns|ttf|otf|woff2?|zlib|gz|zip|webp|svg|wasm|so|jar|bin|lock)$",
     )?;
     // Packaging and signing scripts that used to live outside the scanned folders (app/scripts).
-    // A container build file is packaging tooling too: its base image and rustup URL are not
-    // hosts the app can reach (scripts/linux-personal.sh builds the personal Linux package).
-    let tooling = Regex::new(
-        r"^platforms/(macos|windows|linux)/[^/]+\.(sh|ps1)$|^platforms/linux/Dockerfile(\..+)?$",
-    )?;
+    let tooling = Regex::new(r"^platforms/(macos|windows|linux)/[^/]+\.(sh|ps1)$")?;
     let url = Regex::new(r#"[A-Za-z][A-Za-z0-9+.-]*://[^/"' )>\\?#]*"#)?;
 
     let mut found: BTreeSet<(String, String)> = BTreeSet::new();
