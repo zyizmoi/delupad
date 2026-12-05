@@ -29,6 +29,7 @@ static HEBREW_READY: AtomicBool = AtomicBool::new(false);
 
 /// Whether `text` holds a character of each script (Arabic, Hebrew), scanning once and stopping
 /// as soon as both are found.
+#[cfg(any(target_family = "wasm", test))]
 pub(crate) fn scripts(text: &str) -> (bool, bool) {
     let (mut arabic, mut hebrew) = (false, false);
     for ch in text.chars() {
@@ -100,6 +101,9 @@ fn load(
         return false;
     }
     ready.store(true, Ordering::Relaxed);
+    // Shaped rows cached before this face existed used the missing-glyph boxes; the generation is
+    // part of the editor's layout key, so bumping it re-shapes them on the frame this asks for.
+    crate::themes::touch();
     true
 }
 
