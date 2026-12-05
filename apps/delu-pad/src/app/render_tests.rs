@@ -47,7 +47,10 @@ fn draw_graph_until_ready(cx: &mut VisualTestContext, ws: &Entity<Workspace>, si
         draw(cx, ws, size);
         let settled = ws.read_with(cx, |w, cx| {
             let g = w.graph.read(cx);
-            g.status().phase == Phase::Ready && !g.layout_holds_scene() && !g.positions().is_empty()
+            let st = g.status();
+            // ready, and no layout running or about to (the build schedules one after install):
+            // a scene from a half-laid graph draws a few labels and no more
+            st.phase == Phase::Ready && !st.layout_hot && !g.positions().is_empty()
         });
         if settled {
             return;
