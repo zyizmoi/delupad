@@ -1,5 +1,6 @@
 //! Small text helpers shared by the modules.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub(crate) fn word_count(s: &str) -> usize {
@@ -174,6 +175,42 @@ pub(crate) fn truncate_words(s: &str, n: usize) -> String {
     s.split_whitespace().take(n).collect::<Vec<_>>().join(" ")
 }
 
+/// Drops the `http://` or `https://` scheme from text the model wrote, so a URL in a margin
+/// note is never link-shaped. The rest of the URL stays readable (`example.com/x`); the match
+/// is ASCII case-insensitive. Quotes are not passed through this: they are the note's own text.
+///
+/// ```
+/// use delu_ai::strip_url_schemes;
+/// assert_eq!(&*strip_url_schemes("see https://example.com/a"), "see example.com/a");
+/// assert_eq!(&*strip_url_schemes("HTTP://x and http://y"), "x and y");
+/// ```
+#[must_use]
+pub fn strip_url_schemes(s: &str) -> Cow<'_, str> {
+    const SCHEMES: [&str; 2] = ["https://", "http://"];
+    if !s
+        .as_bytes()
+        .windows(4)
+        .any(|w| w.eq_ignore_ascii_case(b"http"))
+    {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let found = SCHEMES
+            .iter()
+            .filter_map(|sc| lower.find(sc).map(|at| (at, sc.len())))
+            .min();
+        let Some((at, len)) = found else {
+            out.push_str(rest);
+            return Cow::Owned(out);
+        };
+        out.push_str(&rest[..at]);
+        rest = &rest[at + len..];
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +251,26 @@ mod tests {
     fn fingerprint_is_stable_and_separated() {
         assert_eq!(fingerprint(&["a", "b"]), fingerprint(&["a", "b"]));
         assert_ne!(fingerprint(&["ab", ""]), fingerprint(&["a", "b"]));
+    }
+
+    #[test]
+    fn strips_only_url_schemes() {
+        // Mixed case, both schemes, several in one line.
+        assert_eq!(
+            &*strip_url_schemes("HTTPS://a.example/x http://b.example \u{b7} HtTp://c"),
+            "a.example/x b.example \u{b7} c"
+        );
+        // The word alone, or a scheme with no `//`, is left as it is.
+        assert_eq!(
+            &*strip_url_schemes("httpstatus and http: notes"),
+            "httpstatus and http: notes"
+        );
+        // Nothing to strip keeps the same string (no copy).
+        assert!(matches!(strip_url_schemes("plain words"), Cow::Borrowed(_)));
+        // A multi-byte character before the scheme does not split a byte index.
+        assert_eq!(
+            &*strip_url_schemes("\u{2014}see https://x"),
+            "\u{2014}see x"
+        );
     }
 }
