@@ -253,6 +253,15 @@ fn status(text: &str) {
 
 pub fn main() {
     gpui_platform::web_init();
+    // The page's build stamp (VERSIONING.md section 3): a local wasm build has no
+    // DELU_BUILD_ID, and About still names the commit the page was served from.
+    if let Some(stamp) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector("meta[name=delu-version]").ok().flatten())
+        .and_then(|e| e.get_attribute("content"))
+    {
+        crate::buildinfo::note_page_version(&stamp);
+    }
     status("Loading…");
     wasm_bindgen_futures::spawn_local(async {
         let name = library_name();

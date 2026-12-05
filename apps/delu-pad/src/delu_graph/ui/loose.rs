@@ -121,7 +121,7 @@ pub(crate) fn row_fit(width: f32, total: usize) -> usize {
 impl Workspace {
     /// The loose notes, newest first (asked once per model change and library listing).
     pub(crate) fn gx_loose_rows(&self, scene: &Scene) -> Rc<Vec<LooseRow>> {
-        let key = (scene as *const Scene as usize, self.entries.len());
+        let key = (scene.id, self.entries.len());
         if let Some((k, v)) = &self.gx.memo.borrow().loose
             && *k == key
         {

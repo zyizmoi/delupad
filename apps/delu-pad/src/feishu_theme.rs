@@ -163,10 +163,10 @@ impl Theme {
         crate::delu_theme::color(crate::delu_theme::Token::Sel)
     }
 
-    /// `--ccmtoken-doc-block-bg-hover`: a block whose handle menu is open
-    /// (`.block.hovered`, radius 8), a selected table's cells.
+    /// A block whose handle menu is open (`.block.hovered`): the design's `--paper-3`, the same
+    /// neutral hover wash as the base (QA 49 B2: the Feishu blue leaked through a selection).
     pub fn block_hover() -> Hsla {
-        ta(20, 86, 240, 0.10)
+        crate::theme::Theme::block_hover()
     }
     /// Handle while hovered / its menu is open (fill-hover over white, opaque).
     pub fn handle_active() -> Hsla {

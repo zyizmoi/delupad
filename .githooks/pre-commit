@@ -35,6 +35,25 @@ else
   echo "pre-commit: target/debug/xtask is not built, skipping the secret scan (cargo build -p xtask)" >&2
 fi
 
+# The first-launch demo library (apps/delu-pad/demo/demo.qmdb) is generated from platforms/web/delu-demo: a
+# seed edit that does not regenerate it turns CI's demo-seed step red. Checked only when a file that feeds the
+# bundle is staged; `demo_bundle.py --verify` stages and packs the seed again and compares every file.
+demo=$(git diff --cached --name-only --diff-filter=ACMRD \
+  | grep -E '^(platforms/web/delu-demo/|platforms/web/(demo_bundle|demo_library|bundle)\.py$|apps/delu-pad/demo/demo\.qmdb$)')
+if [ -n "$demo" ] && [ -f platforms/web/demo_bundle.py ]; then
+  if command -v python3 > /dev/null 2>&1; then
+    if ! out=$(python3 platforms/web/demo_bundle.py --verify apps/delu-pad/demo/demo.qmdb 2>&1); then
+      printf '%s\n' "$out" >&2
+      echo "pre-commit: apps/delu-pad/demo/demo.qmdb is not the seed in platforms/web/delu-demo." >&2
+      echo "Run 'python3 platforms/web/demo_bundle.py apps/delu-pad/demo/demo.qmdb', re-stage it, and commit again." >&2
+      echo "(git commit --no-verify skips this check.)" >&2
+      exit 1
+    fi
+  else
+    echo "pre-commit: python3 is not installed, skipping the demo bundle check (CI's demo-seed step runs it)" >&2
+  fi
+fi
+
 command -v rustfmt > /dev/null 2>&1 || { echo "pre-commit: rustfmt not found, skipping the format check" >&2; exit 0; }
 
 staged=$(git diff --cached --name-only --diff-filter=ACMR | grep '\.rs$' | grep -v '\(^\|/\)vendor/')

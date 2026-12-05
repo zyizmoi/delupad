@@ -28,6 +28,7 @@ mod annotations;
 mod error;
 mod format;
 mod index;
+mod links;
 mod search;
 mod workspace;
 
@@ -41,5 +42,6 @@ pub use delu_ports::{Clock, IdGen, Vault, VaultPath};
 pub use error::Error;
 pub use format::{stamp_vault, vault_access};
 pub use index::NoteMeta;
+pub use links::LinkIndex;
 pub use search::SearchHit;
 pub use workspace::{Backlink, Workspace};
