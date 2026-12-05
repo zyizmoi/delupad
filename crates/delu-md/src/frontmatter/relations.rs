@@ -6,7 +6,7 @@
 //! touch only that key and return a [`FrontmatterEdit`]: one contiguous splice that can be applied,
 //! inverted and undone, so every other byte of the note stays exactly as it was.
 
-use super::{KeyLine, detect_eol, find_key, legacy_locate, trim_eol};
+use super::{ByteOffset, KeyLine, NoteLayout, find_key, locate, trim_eol};
 use crate::MdError;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -36,11 +36,6 @@ pub struct FrontmatterEdit {
 }
 
 impl FrontmatterEdit {
-    fn shifted(mut self, by: usize) -> Self {
-        self.range = self.range.start + by..self.range.end + by;
-        self
-    }
-
     fn insertion(at: usize, text: String) -> Self {
         Self {
             range: at..at,
@@ -87,26 +82,22 @@ impl FrontmatterEdit {
         if self.inserted.is_empty() {
             return Err(MdError::EditMismatch);
         }
-        let layout = legacy_locate(after).ok_or(MdError::EditMismatch)?;
-        let fm = after.get(..layout.close_end).ok_or(MdError::EditMismatch)?;
+        let layout = locate(after);
+        let fm = layout.front_matter_text().ok_or(MdError::EditMismatch)?;
+        let base = layout
+            .front_matter
+            .as_ref()
+            .map_or(0, |f| f.range.0.start.0);
         let mut found = fm.match_indices(self.inserted.as_str());
         match (found.next(), found.next()) {
             (Some((at, _)), None) => Self {
-                range: at..at + self.inserted.len(),
+                range: base + at..base + at + self.inserted.len(),
                 removed: self.inserted.clone(),
                 inserted: self.removed.clone(),
             }
             .apply(after),
             _ => Err(MdError::EditMismatch),
         }
-    }
-}
-
-/// Splits a leading byte-order mark off: its length in bytes, and the rest.
-fn strip_bom(src: &str) -> (usize, &str) {
-    match src.strip_prefix('\u{feff}') {
-        Some(rest) => (3, rest),
-        None => (0, src),
     }
 }
 
@@ -196,11 +187,9 @@ fn key_text<'a>(src: &'a str, k: &KeyLine) -> &'a str {
 /// ```
 #[must_use]
 pub fn frontmatter_links(src: &str, key: &str) -> Vec<String> {
-    let src = strip_bom(src).1;
+    let layout = locate(src);
     let mut out = Vec::new();
-    if let Some(layout) = legacy_locate(src)
-        && let Some(k) = find_key(src, &layout, key)
-    {
+    if let Some(k) = find_key(src, &layout, key) {
         scan_links(key_text(src, &k), &mut out);
     }
     let mut seen = Vec::new();
@@ -275,23 +264,31 @@ pub fn frontmatter_link_add(
     key: &str,
     target: &str,
 ) -> Result<Option<FrontmatterEdit>, MdError> {
-    let (bom, rest) = strip_bom(src);
-    add_inner(rest, key, target).map(|e| e.map(|e| e.shifted(bom)))
+    let layout = locate(src);
+    add_inner(src, &layout, key, target)
 }
 
-fn add_inner(src: &str, key: &str, target: &str) -> Result<Option<FrontmatterEdit>, MdError> {
+fn add_inner(
+    src: &str,
+    layout: &NoteLayout<'_>,
+    key: &str,
+    target: &str,
+) -> Result<Option<FrontmatterEdit>, MdError> {
     check_key(key)?;
     check_target(target)?;
     let item = format!("\"[[{target}]]\"");
-    let Some(layout) = legacy_locate(src) else {
-        let eol = detect_eol(src);
-        let text = format!("---{eol}{key}:{eol}  - {item}{eol}---{eol}");
-        return Ok(Some(FrontmatterEdit::insertion(0, text)));
-    };
-    let eol = layout.eol;
-    let Some(k) = find_key(src, &layout, key) else {
-        let text = format!("{key}:{eol}  - {item}{eol}");
-        return Ok(Some(FrontmatterEdit::insertion(layout.close_start, text)));
+    if layout.front_matter.is_none() {
+        let eol = layout.neighbour_eol(ByteOffset(layout.bom_len));
+        let text = format!(
+            "---{eol}{key}:{eol}  - {item}{eol}---{eol}",
+            eol = eol.as_str()
+        );
+        return Ok(Some(FrontmatterEdit::insertion(layout.bom_len, text)));
+    }
+    let Some(k) = find_key(src, layout, key) else {
+        let eol = layout.neighbour_eol(ByteOffset(layout.close_start()));
+        let text = format!("{key}:{eol}  - {item}{eol}", eol = eol.as_str());
+        return Ok(Some(FrontmatterEdit::insertion(layout.close_start(), text)));
     };
     let mut existing = Vec::new();
     scan_links(key_text(src, &k), &mut existing);
@@ -300,15 +297,15 @@ fn add_inner(src: &str, key: &str, target: &str) -> Result<Option<FrontmatterEdi
     }
     let raw = src.get(k.value.clone()).unwrap_or("");
     if raw.is_empty() {
-        block_append(src, &k, key, &item, eol).map(Some)
+        block_append(src, &k, key, &item, layout).map(Some)
     } else if raw.starts_with("[[") {
-        Ok(Some(relist(src, &k, &existing, &item, eol)))
+        Ok(Some(relist(src, &k, &existing, &item, layout)))
     } else if raw.starts_with('[') {
         flow_append(src, &k, key, &item).map(Some)
     } else if raw.starts_with(['|', '>', '{', '&', '*', '!']) {
         Err(unsupported(key))
     } else {
-        Ok(Some(scalar_to_list(src, &k, raw, &item, eol)))
+        Ok(Some(scalar_to_list(src, &k, raw, &item, layout)))
     }
 }
 
@@ -317,7 +314,7 @@ fn block_append(
     k: &KeyLine,
     key: &str,
     item: &str,
-    eol: &str,
+    layout: &NoteLayout<'_>,
 ) -> Result<FrontmatterEdit, MdError> {
     let mut pos = k.next_line;
     let mut last: Option<(usize, String)> = None;
@@ -338,11 +335,12 @@ fn block_append(
         }
     }
     let (at, indent) = last.unwrap_or_else(|| (k.next_line, "  ".to_owned()));
+    let eol = layout.neighbour_eol(ByteOffset(at));
     let mut text = String::new();
     if at > 0 && src.get(at - 1..at) != Some("\n") {
-        text.push_str(eol);
+        text.push_str(eol.as_str());
     }
-    let _ = write!(text, "{indent}- {item}{eol}");
+    let _ = write!(text, "{indent}- {item}{}", eol.as_str());
     Ok(FrontmatterEdit::insertion(at, text))
 }
 
@@ -366,7 +364,14 @@ fn flow_append(src: &str, k: &KeyLine, key: &str, item: &str) -> Result<Frontmat
 }
 
 /// Replaces a value that is not a list by a block list of its links plus the new one.
-fn relist(src: &str, k: &KeyLine, links: &[String], item: &str, eol: &str) -> FrontmatterEdit {
+fn relist(
+    src: &str,
+    k: &KeyLine,
+    links: &[String],
+    item: &str,
+    layout: &NoteLayout<'_>,
+) -> FrontmatterEdit {
+    let eol = layout.neighbour_eol(ByteOffset(k.next_line)).as_str();
     let end = k.cont_end;
     let line_end = src
         .get(k.line_start..k.next_line)
@@ -386,7 +391,14 @@ fn relist(src: &str, k: &KeyLine, links: &[String], item: &str, eol: &str) -> Fr
     }
 }
 
-fn scalar_to_list(src: &str, k: &KeyLine, raw: &str, item: &str, eol: &str) -> FrontmatterEdit {
+fn scalar_to_list(
+    src: &str,
+    k: &KeyLine,
+    raw: &str,
+    item: &str,
+    layout: &NoteLayout<'_>,
+) -> FrontmatterEdit {
+    let eol = layout.neighbour_eol(ByteOffset(k.next_line)).as_str();
     let line_end = src
         .get(k.line_start..k.next_line)
         .map_or(0, |l| trim_eol(l).len())
@@ -424,17 +436,22 @@ pub fn frontmatter_link_remove(
     key: &str,
     target: &str,
 ) -> Result<Option<FrontmatterEdit>, MdError> {
-    let (bom, rest) = strip_bom(src);
-    remove_inner(rest, key, target).map(|e| e.map(|e| e.shifted(bom)))
+    let layout = locate(src);
+    remove_inner(src, &layout, key, target)
 }
 
-fn remove_inner(src: &str, key: &str, target: &str) -> Result<Option<FrontmatterEdit>, MdError> {
+fn remove_inner(
+    src: &str,
+    layout: &NoteLayout<'_>,
+    key: &str,
+    target: &str,
+) -> Result<Option<FrontmatterEdit>, MdError> {
     check_key(key)?;
     check_target(target)?;
-    let Some(layout) = legacy_locate(src) else {
+    if layout.front_matter.is_none() {
         return Ok(None);
-    };
-    let Some(k) = find_key(src, &layout, key) else {
+    }
+    let Some(k) = find_key(src, layout, key) else {
         return Ok(None);
     };
     let mut existing = Vec::new();

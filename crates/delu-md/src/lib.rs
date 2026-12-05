@@ -20,7 +20,7 @@ mod frontmatter;
 mod links;
 mod text;
 
-pub use blocks::{Block, BlockId, BlockKind, Document, ListItem, parse};
+pub use blocks::{Block, BlockId, BlockKind, Document, ListItem, parse, parse_with_layout};
 pub use error::MdError;
 pub use frontmatter::{
     BodyStart, ByteOffset, Eol, FrontMatter, FrontMatterEnd, FrontMatterRange, Frontmatter,

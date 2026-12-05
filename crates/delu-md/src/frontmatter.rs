@@ -218,6 +218,10 @@ impl<'a> NoteLayout<'a> {
     }
 }
 
+fn trim_eol(s: &str) -> &str {
+    s.trim_end_matches(['\n', '\r'])
+}
+
 /// The single parser. Total: a note always has a BOM decision and a body.
 ///
 /// ```
@@ -280,49 +284,6 @@ fn parse_front_matter(bytes: &str, start: usize) -> Option<FrontMatter> {
         pos += line.len();
     }
     None
-}
-
-/// Byte layout of the frontmatter block. Every offset is into the original `src`, BOM included.
-pub(crate) struct Layout {
-    /// Start of the first line after the opening fence.
-    pub open_end: usize,
-    /// Start of the closing fence line.
-    pub close_start: usize,
-    /// End of the closing fence line, line ending excluded.
-    pub close_end: usize,
-    pub eol: &'static str,
-}
-
-/// The dominant line ending of `src`, judged by its first line break.
-pub(crate) fn detect_eol(src: &str) -> &'static str {
-    match src.find('\n') {
-        Some(i) if i > 0 && src.as_bytes()[i - 1] == b'\r' => "\r\n",
-        _ => "\n",
-    }
-}
-
-fn trim_eol(s: &str) -> &str {
-    s.trim_end_matches(['\n', '\r'])
-}
-
-/// Finds a leading frontmatter block (`---` ... `---` or `...`), if the note has one. A UTF-8 BOM
-/// before the opening fence is not part of the block, but must not hide it from the body scan.
-///
-/// Legacy during the migration: [`locate`] is the single public parser.
-pub(crate) fn legacy_locate(src: &str) -> Option<Layout> {
-    let layout = locate(src);
-    let f = layout.front_matter.as_ref()?;
-    Some(Layout {
-        open_end: layout.open_end(),
-        close_start: layout.close_start(),
-        close_end: f.range.0.end.0,
-        eol: f.open_eol.as_str(),
-    })
-}
-
-/// Byte offset where the Markdown body begins (after the frontmatter, or 0).
-pub(crate) fn body_start(src: &str) -> usize {
-    legacy_locate(src).map_or(0, |l| l.close_end)
 }
 
 /// A top-level `key: value` line inside the frontmatter.
@@ -410,9 +371,10 @@ fn i_trim_end(s: &str, end: usize) -> usize {
     s[..end].trim_end_matches([' ', '\t', '\r']).len()
 }
 
-fn find_key(src: &str, layout: &Layout, key: &str) -> Option<KeyLine> {
-    let mut pos = layout.open_end;
-    let mut lines = src[layout.open_end..layout.close_start]
+fn find_key(src: &str, layout: &NoteLayout<'_>, key: &str) -> Option<KeyLine> {
+    let mut pos = layout.open_end();
+    let mut lines = src
+        .get(layout.open_end()..layout.close_start())?
         .split_inclusive('\n')
         .peekable();
     while let Some(line) = lines.next() {
@@ -500,7 +462,7 @@ fn unquote(raw: &str) -> String {
 /// frontmatter, the key is missing, or its value is empty, a block scalar or a block list.
 #[must_use]
 pub fn frontmatter_get(src: &str, key: &str) -> Option<String> {
-    let layout = legacy_locate(src)?;
+    let layout = locate(src);
     let k = find_key(src, &layout, key)?;
     let raw = &src[k.value];
     if raw.is_empty() || raw.starts_with(['|', '>']) {
@@ -555,21 +517,22 @@ fn format_scalar(v: &str) -> String {
 #[must_use]
 pub fn frontmatter_set(src: &str, key: &str, value: &str) -> String {
     let v = format_scalar(value);
-    let Some(layout) = legacy_locate(src) else {
-        let eol = detect_eol(src);
-        let bom = if src.starts_with('\u{feff}') {
-            &src[..3]
-        } else {
-            ""
-        };
-        let body = &src[bom.len()..];
-        return format!("{bom}---{eol}{key}: {v}{eol}---{eol}{body}");
+    let layout = locate(src);
+    let Some(_fm) = layout.front_matter.as_ref() else {
+        let eol = layout.neighbour_eol(ByteOffset(layout.bom_len));
+        let bom = layout.bom();
+        let body = layout.body();
+        return format!(
+            "{bom}---{eol}{key}: {v}{eol}---{eol}{body}",
+            eol = eol.as_str()
+        );
     };
     let Some(k) = find_key(src, &layout, key) else {
+        let eol = layout.neighbour_eol(ByteOffset(layout.close_start()));
         let mut out = String::with_capacity(src.len() + key.len() + v.len() + 4);
-        out.push_str(&src[..layout.close_start]);
-        let _ = write!(out, "{key}: {v}{}", layout.eol);
-        out.push_str(&src[layout.close_start..]);
+        out.push_str(&src[..layout.close_start()]);
+        let _ = write!(out, "{key}: {v}{}", eol.as_str());
+        out.push_str(&src[layout.close_start()..]);
         return out;
     };
     let old = &src[k.value.clone()];
@@ -622,9 +585,10 @@ pub enum KeyValue {
 /// ```
 #[must_use]
 pub fn frontmatter_key(src: &str, key: &str) -> KeyValue {
-    let Some(layout) = legacy_locate(src) else {
+    let layout = locate(src);
+    if layout.front_matter.is_none() {
         return KeyValue::Absent;
-    };
+    }
     let Some(k) = find_key(src, &layout, key) else {
         return KeyValue::Absent;
     };
@@ -644,16 +608,9 @@ pub fn frontmatter_key(src: &str, key: &str) -> KeyValue {
 /// ```
 #[must_use]
 pub fn frontmatter_end(src: &str) -> Option<usize> {
-    let l = legacy_locate(src)?;
-    let rest = &src[l.close_end..];
-    Some(
-        l.close_end
-            + if rest.starts_with("\r\n") {
-                2
-            } else {
-                usize::from(rest.starts_with('\n'))
-            },
-    )
+    let layout = locate(src);
+    layout.front_matter.as_ref()?;
+    Some(layout.front_matter_end().0.0)
 }
 
 /// Removes a key and its continuation lines, touching nothing else; `src` as it was when the
@@ -665,26 +622,45 @@ pub fn frontmatter_end(src: &str) -> Option<usize> {
 /// ```
 #[must_use]
 pub fn frontmatter_remove(src: &str, key: &str) -> String {
-    let Some(layout) = legacy_locate(src) else {
+    let layout = locate(src);
+    if layout.front_matter.is_none() {
         return src.to_string();
-    };
+    }
     let Some(k) = find_key(src, &layout, key) else {
         return src.to_string();
     };
     let mut out = String::with_capacity(src.len());
     out.push_str(&src[..k.line_start]);
     out.push_str(&src[k.cont_end..]);
-    out
+    // Removing the last property must not leave a bare `---`/`---` block: with nothing but
+    // blank lines between the fences, the whole block goes and the body starts at byte 0
+    // (after a BOM). A block that still holds anything (a key, a comment) stays verbatim.
+    let after = locate(&out);
+    let (Some(f), true) = (after.front_matter.as_ref(), true) else {
+        return out;
+    };
+    let raw = out.get(after.open_end()..after.close_start()).unwrap_or("");
+    if !raw.trim().is_empty() {
+        return out;
+    }
+    let mut trimmed = String::with_capacity(out.len());
+    trimmed.push_str(after.bom());
+    trimmed.push_str(
+        out.get(f.range.0.end.0 + f.close_eol.map_or(0, Eol::len)..)
+            .unwrap_or(""),
+    );
+    trimmed
 }
 
 /// Tags declared in the frontmatter `tags:` (or `tag:`) key: flow list, block list or scalar.
-pub(crate) fn tags(src: &str) -> Vec<Tag> {
-    let Some(layout) = legacy_locate(src) else {
-        return Vec::new();
-    };
+/// Tags from the front matter of `layout`.
+pub(crate) fn tags_in(src: &str, layout: &NoteLayout<'_>) -> Vec<Tag> {
     let mut out = Vec::new();
+    if layout.front_matter.is_none() {
+        return out;
+    }
     for key in ["tags", "tag"] {
-        let Some(k) = find_key(src, &layout, key) else {
+        let Some(k) = find_key(src, layout, key) else {
             continue;
         };
         let raw = &src[k.value.clone()];
@@ -760,11 +736,12 @@ mod tests {
 
     #[test]
     fn locate_handles_crlf_and_dots() {
-        let l = legacy_locate("---\r\na: 1\r\n...\r\nx").unwrap();
-        assert_eq!(l.eol, "\r\n");
-        assert_eq!(l.close_end, 14);
-        assert!(legacy_locate("---").is_none());
-        assert!(legacy_locate("--\n---\n").is_none());
+        let l = locate("---\r\na: 1\r\n...\r\nx");
+        let f = l.front_matter.clone().unwrap();
+        assert_eq!(f.open_eol, Eol::Crlf);
+        assert_eq!(f.range.0.end.0, 14);
+        assert!(locate("---").front_matter.is_none());
+        assert!(locate("--\n---\n").front_matter.is_none());
     }
 
     #[test]
