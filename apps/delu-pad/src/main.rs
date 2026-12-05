@@ -123,7 +123,6 @@ mod selftest {
 mod android;
 mod autosave;
 mod bundle;
-mod bundle_stamp;
 mod delu;
 mod delu_consent;
 mod delu_face;
@@ -156,6 +155,7 @@ mod loading;
 mod local_files;
 mod local_folders;
 mod pin_drag;
+mod seed;
 mod settings;
 mod shortcuts;
 mod sidebar;
