@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu Pad · Privacy and consent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&amp;family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&amp;family=Geist+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+:root,[data-theme="light"]{
+  --board:oklch(93.2% 0.012 85);
+  --paper:oklch(97.5% 0.008 85);
+  --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85);
+  --well:oklch(95% 0.010 85);
+  --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85);
+  --rule-2:oklch(80% 0.014 85);
+  --rule-3:oklch(62.5% 0.014 82);
+  --ink:oklch(21% 0.012 70);
+  --ink-2:oklch(37% 0.012 70);
+  --ink-3:oklch(49.5% 0.012 75);
+  --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108);
+  --hl-edge:oklch(80% 0.17 108);
+  --hl-mark:oklch(92.5% 0.14 106);
+  --hl-ink:oklch(27% 0.05 108);
+  --caret:oklch(21% 0.012 70);
+  --focus:oklch(21% 0.012 70);
+  --scrim:oklch(21% 0.012 70 / 0.28);
+  --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34);
+  --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
+  --bezel:oklch(24% 0.012 70);
+  --k-contra:oklch(54% 0.18 330);
+  --k-contra-tint:oklch(94.5% 0.03 330);
+  --k-contra-ink:oklch(39% 0.14 330);
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --r-sm:6px; --r-md:10px; --r-lg:14px;
+}
+[data-theme="dark"]{
+  --board:oklch(12% 0.008 80);
+  --paper:oklch(18.5% 0.008 80);
+  --paper-2:oklch(15.5% 0.008 80);
+  --paper-3:oklch(24% 0.010 80);
+  --well:oklch(22.5% 0.010 80);
+  --raised:oklch(22.5% 0.010 80);
+  --rule:oklch(26.5% 0.010 80);
+  --rule-2:oklch(36% 0.012 80);
+  --rule-3:oklch(52% 0.012 80);
+  --ink:oklch(93% 0.008 85);
+  --ink-2:oklch(80% 0.008 85);
+  --ink-3:oklch(66% 0.010 85);
+  --ink-4:oklch(48% 0.010 85);
+  --hl:oklch(88% 0.16 108);
+  --hl-edge:oklch(88% 0.16 108);
+  --hl-mark:oklch(44% 0.095 108);
+  --hl-ink:oklch(24% 0.05 108);
+  --caret:oklch(88% 0.16 108);
+  --focus:oklch(88% 0.16 108);
+  --scrim:oklch(8% 0.008 80 / 0.5);
+  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7);
+  --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
+  --bezel:oklch(30% 0.010 80);
+  --k-contra:oklch(73% 0.15 330);
+  --k-contra-tint:oklch(27% 0.055 330);
+  --k-contra-ink:oklch(86% 0.08 330);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--board);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+p,h1,h2,h3,h4,figure,ul,dl,dd{margin:0}
+ul{list-style:none;padding:0}
+button{font:inherit;color:inherit;cursor:pointer}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+/* board */
+.board{max-width:1560px;margin:0 auto;padding:48px 32px 72px}
+.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:48px;align-items:end;padding-bottom:32px;border-bottom:1px solid var(--rule-2)}
+.wordmark{font-weight:800;font-size:64px;line-height:1;letter-spacing:-0.045em;overflow-wrap:anywhere;min-width:0}
+.wordmark mark{background:var(--hl);color:var(--hl-ink);padding:0 .12em;border-radius:var(--r-sm)}
+.lede{font-family:var(--font-prose);font-size:21px;line-height:1.45;color:var(--ink-2);max-width:46ch;margin-top:16px}
+.voices{display:grid;gap:8px;font-size:14px;color:var(--ink-2)}
+.voices li{display:grid;grid-template-columns:132px minmax(0,1fr);gap:12px;align-items:baseline;padding:6px 0;border-top:1px solid var(--rule)}
+.voices li:first-child{border-top:0}
+.voices .v-sans{font-weight:650;color:var(--ink)}
+.voices .v-mono{font-family:var(--font-mono);font-size:12.5px;color:var(--ink)}
+.shot{margin-top:64px}
+.shot figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:32px;align-items:baseline;margin-bottom:24px}
+.shot h2{font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
+.shot figcaption p{color:var(--ink-2);font-size:15px}
+.stage{overflow-x:auto;padding-bottom:8px}
+.pair{display:flex;gap:32px;width:max-content;padding:4px}
+.trio{display:flex;gap:24px;flex-wrap:wrap;padding:4px}
+.legend{display:flex;flex-wrap:wrap;gap:24px 32px;margin-top:32px;font-family:var(--font-prose);font-size:19px}
+.legend small{display:block;font-family:var(--font-ui);font-size:12px;color:var(--ink-3);margin-top:2px}
+
+/* window and phone */
+.win{position:relative;background:var(--paper);border:1px solid var(--rule-2);border-radius:10px;overflow:hidden;box-shadow:var(--shadow-note);flex:none}
+.win .topbar{height:44px;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--rule);background:var(--paper);font-size:12.5px}
+.win .topbar .crumb{color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.win .topbar .crumb b{color:var(--ink);font-weight:650}
+.win .topbar .right{margin-left:auto;display:flex;align-items:center;gap:10px;white-space:nowrap}
+.win .body{display:flex;min-height:0}
+.win .sidebar{width:200px;flex:none;background:var(--paper-2);border-right:1px solid var(--rule);padding:12px 10px;font-size:12.5px;color:var(--ink-2)}
+.win .sidebar .sk{height:10px;border-radius:4px;background:var(--paper-3);margin:10px 0}
+.win .sidebar .sk.short{width:64%}
+.win .editor{flex:1;min-width:0;padding:22px 36px;position:relative}
+.win .editor .prose{max-width:520px;font-family:var(--font-prose);font-size:18px;line-height:1.55;color:var(--ink)}
+.win .editor .prose p{margin-bottom:14px}
+.win .editor .prose .an{border-bottom:1.5px solid var(--k-contra);padding-bottom:1px}
+.win .editor .prose .hl{background:var(--hl-mark);border-radius:3px;padding:0 2px}
+.win .editor .margin{position:absolute;right:18px;top:96px;width:190px;padding:8px 10px;border-left:2px solid var(--k-contra);font-size:11.5px;line-height:1.4;color:var(--ink-2)}
+.win .editor .margin .kind{font-family:var(--font-mono);font-size:10px;color:var(--k-contra-ink);text-transform:lowercase;margin-bottom:4px}
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:5}
+
+/* dialog */
+.dlg{position:absolute;left:50%;top:72px;transform:translateX(-50%);width:520px;background:var(--raised);border:1px solid var(--rule-2);border-radius:14px;box-shadow:var(--shadow-pop);padding:24px;z-index:10}
+.dlg.static{position:static;left:auto;top:auto;transform:none;flex:none}
+.dlg .ic{width:40px;height:40px;border-radius:10px;background:var(--paper-3);display:grid;place-items:center;color:var(--ink-2);margin-bottom:14px}
+.dlg .ic svg{width:20px;height:20px}
+.dlg h3{font-size:19px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:var(--ink);margin-bottom:8px}
+.dlg .lead{font-size:13.5px;line-height:1.5;color:var(--ink-2);margin-bottom:14px}
+.flow{font-family:var(--font-mono);font-size:11.5px;line-height:1.4;color:var(--ink-3);background:var(--paper-2);border:1px solid var(--rule);border-radius:6px;padding:6px 10px;margin-bottom:14px;overflow-wrap:anywhere}
+.facts{border-top:1px solid var(--rule)}
+.fact{display:grid;grid-template-columns:96px minmax(0,1fr);gap:16px;padding:10px 0;border-bottom:1px solid var(--rule)}
+.fact dt{font-size:12px;font-weight:650;color:var(--ink-3);line-height:1.35}
+.fact dd{font-size:13px;line-height:1.45;color:var(--ink-2);min-width:0}
+.fact dd b{font-weight:650;color:var(--ink)}
+.fact .host{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-2)}
+.fact .sub{display:block;margin-top:2px;font-size:12px;color:var(--ink-3)}
+.when{margin-top:10px}
+.seg{display:flex;gap:2px;padding:2px;background:var(--paper-2);border:1px solid var(--rule-2);border-radius:6px}
+.seg span{flex:1;height:26px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:550;color:var(--ink-2);border-radius:4px;white-space:nowrap}
+.seg .is-on{background:var(--raised);box-shadow:var(--shadow-note);font-weight:650;color:var(--ink)}
+.acts{display:flex;gap:8px;align-items:center;margin-top:16px}
+.btn{height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--rule-2);background:var(--raised);color:var(--ink);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.btn--primary{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.btn.small{height:24px;font-size:12px}
+.cap{font-family:var(--font-mono);font-size:11px;line-height:1.4;color:var(--ink-3);margin-top:10px}
+
+/* hold banner */
+.banner{min-height:36px;display:flex;align-items:center;gap:12px;padding:5px 16px;background:var(--paper-2);border-bottom:1px solid var(--rule);font-size:12.5px;line-height:1.4;color:var(--ink-2)}
+.banner .txt{flex:1;min-width:0}
+.banner .close{width:24px;height:24px;border:0;background:transparent;color:var(--ink-3);display:grid;place-items:center;border-radius:4px;flex:none}
+.lock{color:var(--ink-3);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.banner .lock{font-family:var(--font-mono);font-size:11px}
+.banner .lock svg{width:12px;height:12px}
+
+/* settings */
+.settings{background:var(--paper);padding:26px 36px;font-size:13px;flex:none}
+.set-head h2{font-size:28px;line-height:1.1;font-weight:750;letter-spacing:-0.02em;margin-bottom:6px}
+.set-head p{font-size:14.5px;line-height:1.4;color:var(--ink-2);max-width:64ch}
+.set-cols{display:flex;gap:48px;margin-top:22px}
+.set-left{width:300px;flex:none;min-width:0}
+.set-right{flex:1;min-width:0;display:flex;flex-direction:column;gap:20px}
+.label{font-size:12.5px;font-weight:650;color:var(--ink-3);margin-bottom:8px}
+.provider{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:6px;min-height:40px}
+.provider.is-sel{background:var(--paper-3)}
+.tile{width:28px;height:28px;border-radius:6px;background:var(--paper-2);display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--ink-2);flex:none}
+.provider.is-sel .tile{background:var(--ink);color:var(--paper)}
+.provider .txt{display:flex;flex-direction:column;flex:1;min-width:0}
+.provider .name{font-size:13.5px;font-weight:650;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.provider .sub{font-size:12px;color:var(--ink-3);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.state{margin-left:auto;display:flex;align-items:center;gap:5px;font-size:12px;color:var(--ink-3);white-space:nowrap;flex:none}
+.state.ok{color:var(--ink)}
+.state.alert{color:var(--ink)}
+.state.ok svg{width:13px;height:13px}
+.chip{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:4px;background:var(--paper-2);border:1px solid var(--rule);font-family:var(--font-mono);font-size:10px;color:var(--ink-3)}
+.privacy{margin-top:18px;padding-top:14px;border-top:1px solid var(--rule);font-size:12.5px;line-height:1.5;color:var(--ink-2)}
+.privacy .label{margin-bottom:6px}
+.privacy p{margin-bottom:8px}
+.privacy p:last-of-type{margin-bottom:10px}
+.textbtn{font-size:12.5px;font-weight:600;color:var(--ink);background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:2px}
+.field{height:34px;border:1px solid var(--rule-3);border-radius:6px;background:var(--raised);display:flex;align-items:center;padding:0 10px;font-family:var(--font-mono);font-size:12.5px;color:var(--ink-2)}
+.field .dim{color:var(--ink-3)}
+.hint{font-size:12px;line-height:1.4;color:var(--ink-3);margin-top:6px}
+.hint b{font-weight:650;color:var(--ink-2)}
+.rowline{display:flex;align-items:center;gap:10px;min-height:30px;font-size:13px}
+.rowline .grow{flex:1;min-width:0}
+.rowline .sub{display:block;font-size:12px;color:var(--ink-3);margin-top:2px;line-height:1.4}
+.rowline .ctl{margin-left:auto;flex:none}
+.kindrow{display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-top:1px solid var(--rule);font-size:13px}
+.kindrow .glyph{width:20px;height:20px;border-radius:6px;background:var(--k-contra-tint);display:grid;place-items:center;color:var(--k-contra-ink);flex:none;font-size:11px;font-weight:700}
+.kindrow .txt{flex:1;min-width:0}
+.kindrow .sub{display:block;font-size:12px;line-height:1.4;color:var(--ink-3);margin-top:2px}
+.kindrow .ctl{margin-left:auto;flex:none;padding-top:2px}
+.switch{width:30px;height:18px;border-radius:99px;background:var(--rule-3);position:relative;flex:none;display:inline-block}
+.switch::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--raised)}
+.switch.on{background:var(--ink)}
+.switch.on::after{left:14px;background:var(--paper)}
+
+/* simple settings pages */
+.page{background:var(--paper);padding:28px 32px;width:620px;flex:none}
+.page h2{font-size:28px;font-weight:750;letter-spacing:-0.02em;margin-bottom:18px}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;padding:10px 0;border-top:1px solid var(--rule);align-items:start}
+.srow .t{font-size:13px;line-height:1.3}
+.srow .h{font-size:12px;line-height:1.45;color:var(--ink-3);margin-top:3px}
+.srow .ctl{padding-top:1px}
+.srow .wide{grid-column:1/-1}
+
+/* phone */
+.phone{width:390px;height:844px;background:var(--paper);border:1px solid var(--rule-2);border-radius:28px;overflow:hidden;position:relative;flex:none;box-shadow:var(--shadow-note)}
+.phone .sbar{height:28px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-family:var(--font-mono);font-size:10px;color:var(--ink-3)}
+.phone .mbar{height:48px;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--rule);font-size:14px}
+.phone .mbar .ttl{font-weight:650}
+.phone .mbar .end{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-3)}
+.phone .doc{padding:18px 20px;font-family:var(--font-prose);font-size:17.5px;line-height:1.52;color:var(--ink)}
+.phone .doc p{margin-bottom:12px}
+.phone .doc .an{border-bottom:1.5px solid var(--k-contra);padding-bottom:1px}
+.phone .scrim{position:absolute;inset:0;background:var(--scrim);z-index:5}
+.phone .sheet{position:absolute;left:0;right:0;bottom:0;z-index:10;background:var(--raised);border-top:1px solid var(--rule-2);border-radius:22px 22px 0 0;box-shadow:var(--shadow-pop);padding:8px 18px 14px;max-height:760px;overflow:auto}
+.sheet .grab{width:36px;height:5px;border-radius:3px;background:var(--rule-2);margin:0 auto 14px}
+.sheet .ic{display:none}
+.sheet h3{font-size:17px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;margin-bottom:7px}
+.sheet .lead{font-size:15px;line-height:1.48;color:var(--ink-2);margin-bottom:12px}
+.sheet .flow{font-size:11.5px;margin-bottom:10px}
+.sheet .fact{display:block;padding:6px 0;border-bottom:1px solid var(--rule)}
+.sheet .fact dt{font-size:12px;margin-bottom:2px}
+.sheet .fact dd{font-size:15px;line-height:1.45}
+.sheet .radio{display:flex;align-items:center;gap:10px;height:48px;border-top:1px solid var(--rule);font-size:15px}
+.sheet .radio .dot{width:16px;height:16px;border:1.5px solid var(--rule-3);border-radius:50%;position:relative;flex:none}
+.sheet .radio .dot.on{border-color:var(--ink)}
+.sheet .radio .dot.on::after{content:"";position:absolute;left:3px;top:3px;width:8px;height:8px;border-radius:50%;background:var(--ink)}
+.sheet .btn{width:100%;height:48px;border-radius:10px;font-size:15px;margin-top:8px}
+.sheet .cap{font-size:11.5px;text-align:center;margin-top:8px}
+
+/* voice cards */
+.voice-card{width:440px;background:var(--raised);border:1px solid var(--rule-2);border-radius:14px;box-shadow:var(--shadow-pop);padding:24px;flex:none}
+.voice-card .ic{width:40px;height:40px;border-radius:10px;background:var(--paper-3);display:grid;place-items:center;color:var(--ink-2);margin-bottom:14px}
+.voice-card h3{font-size:19px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;margin-bottom:8px}
+.voice-card .lead{font-size:13.5px;line-height:1.5;color:var(--ink-2);margin-bottom:14px}
+.voice-card .acts{margin-top:14px}
+.voice-card .cap{text-align:left}
+
+/* states board */
+.states{background:var(--paper);padding:22px 24px;width:620px;flex:none}
+.states .provider{padding:8px 0;border-top:1px solid var(--rule);border-radius:0}
+.states .provider:first-of-type{border-top:0}
+.states .note{font-size:12px;line-height:1.45;color:var(--ink-3);margin-top:12px}
+
+@media (max-width:900px){
+  .board{padding:24px 16px 48px}
+  .board-head,.shot figcaption{grid-template-columns:minmax(0,1fr);gap:16px}
+  .wordmark{font-size:44px}
+}
+</style>
+</head>
+<body>
+<div class="board">
+  <header class="board-head">
+    <div>
+      <div class="wordmark">Privacy <mark>UX</mark></div>
+      <p class="lede">The consent sheet, the hold, and the sentences that say where text goes. Design for audit batches B8 and B11.</p>
+    </div>
+    <ul class="voices">
+      <li><span class="v-sans">Fill is yours</span><span>Pear stays the writer’s highlighter. Consent is a fact, not a brand moment.</span></li>
+      <li><span class="v-sans">Sans is the app</span><span>Every privacy sentence is Bricolage. The prose face never appears on a consent surface.</span></li>
+      <li><span class="v-mono">Mono is the file</span><span>Hosts, paths and key stores are Geist Mono, lower case, exact.</span></li>
+      <li><span class="v-sans">No new colour</span><span>Ink on paper, rules, one flat scrim. No green “safe”, no red “danger”.</span></li>
+    </ul>
+  </header>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>Desktop: before Delu reads</h2>
+      <p>The one sheet that stands between a saved key and the first read. Four facts, the cadence chosen in place, two actions of equal weight. The dialog is 520 wide, radius 14, the one pop shadow, over the flat scrim. The editor stays visible behind it; nothing is sent until the choice.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="win" id="desktop-consent" style="width:1000px;height:690px">
+        <div class="topbar">
+          <span class="crumb">Essays <span aria-hidden="true">›</span> <b>Stop making cities build parking</b></span>
+          <span class="right"><span class="lock"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg> Delu · held until you choose</span><span class="chip">⌘↵</span></span>
+        </div>
+        <div class="body">
+          <aside class="sidebar">
+            <div style="font-weight:650;color:var(--ink)">Field Notes</div>
+            <div class="sk" style="width:78%"></div>
+            <div class="sk"></div>
+            <div class="sk short"></div>
+            <div class="sk" style="width:88%"></div>
+            <div class="sk short"></div>
+            <div class="sk" style="width:70%"></div>
+            <div class="sk short"></div>
+          </aside>
+          <main class="editor">
+            <div class="prose">
+              <p>Almost every new building in an American city arrives with a legal quota of parking spaces attached. A café owes so many per hundred square metres, an apartment so many per bedroom.</p>
+              <p>The numbers look like engineering. <span class="an">They are closer to folklore, copied from one city’s code into the next for seventy years.</span></p>
+              <p>And the bill is real even though nobody is handed it: the cost of each space is folded into rents and menu prices, so <span class="hl">everyone pays for parking whether or not they drive</span>.</p>
+            </div>
+            <div class="margin">
+              <div class="kind">contradicts an earlier note</div>
+              “No off-street parking is a dealbreaker. Not doing the permit lottery again.” — Flat hunt · 14 Mar
+            </div>
+          </main>
+        </div>
+        <div class="scrim"></div>
+        <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+          <div class="ic"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg></div>
+          <h3 id="dlg-title">Before Delu reads</h3>
+          <p class="lead">Delu sends part of your draft to Anthropic when it reads. Nothing is sent until you choose.</p>
+          <div class="flow">your draft → api.anthropic.com → notes in the margin</div>
+          <dl class="facts">
+            <div class="fact"><dt>Goes to</dt><dd><b>Anthropic</b> <span class="host">· api.anthropic.com</span></dd></div>
+            <div class="fact"><dt>What is sent</dt><dd>The paragraphs Delu reads. When it looks for contradictions, up to five short passages (800 characters each) from earlier notes.</dd></div>
+            <div class="fact"><dt>Your key</dt><dd>Lives in the macOS Keychain. It goes only to <span class="host">api.anthropic.com</span>.</dd></div>
+            <div class="fact"><dt>When it reads</dt><dd>
+              <div class="seg" role="group" aria-label="When it reads"><span class="is-on">After each paragraph</span><span>Every 5 minutes</span><span>Only when I ask</span></div>
+            </dd></div>
+          </dl>
+          <div class="acts">
+            <button class="btn btn--primary">Turn on Delu</button>
+            <button class="btn">Not now</button>
+          </div>
+          <p class="cap">Nothing is sent until you choose. Delu never writes in your text.</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>The aggregators: name the second company</h2>
+      <p>OpenRouter and the Vercel gateway forward to a model vendor. The sheet says so, resolves the vendor from the model id when it can, and never pretends the host is the last stop. ChatGPT gets the sign-in line instead.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="pair">
+        <div class="dlg static" role="dialog" aria-modal="true" aria-labelledby="or-title">
+          <div class="ic"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg></div>
+          <h3 id="or-title">Before Delu reads</h3>
+          <p class="lead">Delu sends part of your draft to OpenRouter when it reads. Nothing is sent until you choose.</p>
+          <div class="flow">your draft → openrouter.ai → anthropic → notes in the margin</div>
+          <dl class="facts">
+            <div class="fact"><dt>Goes to</dt><dd><b>OpenRouter</b> <span class="host">· openrouter.ai</span><span class="sub">OpenRouter passes the request to Anthropic.</span></dd></div>
+            <div class="fact"><dt>What is sent</dt><dd>The paragraphs Delu reads. When it looks for contradictions, up to five short passages (800 characters each) from earlier notes.</dd></div>
+            <div class="fact"><dt>Your key</dt><dd>Lives in the macOS Keychain. It goes only to <span class="host">openrouter.ai</span>.</dd></div>
+            <div class="fact"><dt>When it reads</dt><dd><div class="seg"><span class="is-on">After each paragraph</span><span>Every 5 minutes</span><span>Only when I ask</span></div></dd></div>
+          </dl>
+          <div class="acts"><button class="btn btn--primary">Turn on Delu</button><button class="btn">Not now</button></div>
+          <p class="cap">Nothing is sent until you choose. Delu never writes in your text.</p>
+        </div>
+
+        <div class="dlg static" role="dialog" aria-modal="true" aria-labelledby="gpt-title">
+          <div class="ic"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg></div>
+          <h3 id="gpt-title">Before Delu reads</h3>
+          <p class="lead">Delu sends part of your draft to OpenAI (ChatGPT) when it reads. Nothing is sent until you choose.</p>
+          <div class="flow">your draft → api.openai.com → notes in the margin</div>
+          <dl class="facts">
+            <div class="fact"><dt>Goes to</dt><dd><b>OpenAI (ChatGPT)</b> <span class="host">· api.openai.com</span><span class="sub">Signing in uses auth.openai.com.</span></dd></div>
+            <div class="fact"><dt>What is sent</dt><dd>The paragraphs Delu reads. When it looks for contradictions, up to five short passages (800 characters each) from earlier notes.</dd></div>
+            <div class="fact"><dt>Your key</dt><dd>Signing in keeps the account token in the macOS Keychain. The access token goes only to <span class="host">api.openai.com</span>.</dd></div>
+            <div class="fact"><dt>When it reads</dt><dd><div class="seg"><span class="is-on">After each paragraph</span><span>Every 5 minutes</span><span>Only when I ask</span></div></dd></div>
+          </dl>
+          <div class="acts"><button class="btn btn--primary">Turn on Delu</button><button class="btn">Not now</button></div>
+          <p class="cap">Nothing is sent until you choose. Delu never writes in your text.</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>Phone: the same facts, stacked</h2>
+      <p>A bottom sheet, 22 top radius, safe area. The facts stack label over value; the cadence becomes three 48-high rows; the two actions are full width. The sheet scrolls, the actions stay above the safe area. Nothing is hidden behind “more”.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="phone" id="phone-consent">
+        <div class="sbar"><span>9:41</span><span>Delu Pad</span></div>
+        <div class="mbar"><span aria-hidden="true">‹</span><span class="ttl">Stop making cities…</span><span class="end"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg> held</span></div>
+        <div class="doc">
+          <p>Almost every new building in an American city arrives with a legal quota of parking spaces attached.</p>
+          <p>The numbers look like engineering. <span class="an">They are closer to folklore, copied from one city’s code into the next for seventy years.</span></p>
+          <p>And the bill is real even though nobody is handed it.</p>
+        </div>
+        <div class="scrim"></div>
+        <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="phone-title">
+          <div class="grab"></div>
+          <div class="ic"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg></div>
+          <h3 id="phone-title">Before Delu reads</h3>
+          <p class="lead">Delu sends part of your draft to Anthropic when it reads. Nothing is sent until you choose.</p>
+          <div class="flow">your draft → api.anthropic.com → notes in the margin</div>
+          <dl class="facts">
+            <div class="fact"><dt>Goes to</dt><dd><b>Anthropic</b><br><span class="host">api.anthropic.com</span></dd></div>
+            <div class="fact"><dt>What is sent</dt><dd>The paragraphs Delu reads. For contradictions, up to five short passages (800 characters each) from earlier notes.</dd></div>
+            <div class="fact"><dt>Your key</dt><dd>Lives in the iPhone Keychain. It goes only to <span class="host">api.anthropic.com</span>.</dd></div>
+            <div class="fact" style="border-bottom:0"><dt>When it reads</dt><dd style="padding-top:4px">
+              <div class="radio"><span class="dot on"></span>After each paragraph</div>
+              <div class="radio"><span class="dot"></span>Every 5 minutes</div>
+              <div class="radio"><span class="dot"></span>Only when I ask</div>
+            </dd></div>
+          </dl>
+          <button class="btn btn--primary">Turn on Delu</button>
+          <button class="btn">Not now</button>
+          <p class="cap">Nothing is sent until you choose. Delu never writes in your text.</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>Tablet: a dialog, not a sheet</h2>
+      <p>At 600 and up there is room for the desktop anatomy. The dialog is 560 wide, the fact labels get 104, the buttons are 44 high. Portrait and landscape share it; a tablet never gets the phone’s bottom sheet for a decision.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="win" id="tablet-consent" style="width:820px;height:720px">
+        <div class="topbar"><span class="crumb">Essays <span aria-hidden="true">›</span> <b>Stop making cities build parking</b></span><span class="right"><span class="lock"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg> held</span></span></div>
+        <div class="body" style="height:676px">
+          <main class="editor" style="padding:22px 40px">
+            <div class="prose" style="max-width:620px">
+              <p>Almost every new building in an American city arrives with a legal quota of parking spaces attached. A café owes so many per hundred square metres, an apartment so many per bedroom.</p>
+              <p>The numbers look like engineering. <span class="an">They are closer to folklore, copied from one city’s code into the next for seventy years.</span></p>
+              <p>And the bill is real even though nobody is handed it.</p>
+            </div>
+          </main>
+        </div>
+        <div class="scrim"></div>
+        <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="tab-title" style="top:48px;width:560px">
+          <div class="ic"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg></div>
+          <h3 id="tab-title">Before Delu reads</h3>
+          <p class="lead">Delu sends part of your draft to Anthropic when it reads. Nothing is sent until you choose.</p>
+          <div class="flow">your draft → api.anthropic.com → notes in the margin</div>
+          <dl class="facts">
+            <div class="fact" style="grid-template-columns:104px minmax(0,1fr)"><dt>Goes to</dt><dd><b>Anthropic</b> <span class="host">· api.anthropic.com</span></dd></div>
+            <div class="fact" style="grid-template-columns:104px minmax(0,1fr)"><dt>What is sent</dt><dd>The paragraphs Delu reads. When it looks for contradictions, up to five short passages (800 characters each) from earlier notes.</dd></div>
+            <div class="fact" style="grid-template-columns:104px minmax(0,1fr)"><dt>Your key</dt><dd>Lives in the macOS Keychain. It goes only to <span class="host">api.anthropic.com</span>.</dd></div>
+            <div class="fact" style="grid-template-columns:104px minmax(0,1fr)"><dt>When it reads</dt><dd><div class="seg" style="height:44px"><span class="is-on" style="height:38px">After each paragraph</span><span style="height:38px">Every 5 minutes</span><span style="height:38px">Only when I ask</span></div></dd></div>
+          </dl>
+          <div class="acts" style="margin-top:18px"><button class="btn btn--primary" style="height:44px">Turn on Delu</button><button class="btn" style="height:44px">Not now</button></div>
+          <p class="cap">Nothing is sent until you choose. Delu never writes in your text.</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>The hold: a banner, a chip, a fact</h2>
+      <p>No modal at launch. The editor says automatic reads are held in one strip, the top bar says <span style="font-family:var(--font-mono);font-size:12px">held</span>, and Settings repeats the choice. The close hides the strip for this session; it returns next launch while the hold remains.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="win" id="desktop-hold" style="width:1000px;height:390px">
+        <div class="topbar">
+          <span class="crumb">Essays <span aria-hidden="true">›</span> <b>Stop making cities build parking</b></span>
+          <span class="right"><span class="lock"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg> Delu · held until you choose</span><span class="chip">⌘↵</span></span>
+        </div>
+        <div class="banner">
+          <span class="txt">Automatic reads are held. No draft leaves this device until you choose where it goes.</span>
+          <button class="btn small">Review</button>
+          <button class="close" aria-label="Hide for this session"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+        </div>
+        <div class="body">
+          <aside class="sidebar"><div style="font-weight:650;color:var(--ink)">Field Notes</div><div class="sk" style="width:74%"></div><div class="sk"></div><div class="sk short"></div><div class="sk" style="width:86%"></div></aside>
+          <main class="editor">
+            <div class="prose">
+              <p>Almost every new building in an American city arrives with a legal quota of parking spaces attached.</p>
+              <p>The numbers look like engineering. <span class="an">They are closer to folklore, copied from one city’s code into the next for seventy years.</span></p>
+              <p>And the bill is real even though nobody is handed it.</p>
+            </div>
+          </main>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>Settings › Delu: what leaves this device</h2>
+      <p>The provider list keeps the key and the status. The block under it replaces the old single sentence: what is sent, where it goes, where the key lives, what stays. Status is a fact, never a colour. <b>Saved, not tested</b> is the state after a paste; <b>Connected</b> needs a live answer.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="win" id="settings-delu" style="width:1000px;height:760px">
+        <div class="topbar"><span class="crumb">Settings</span><span class="right"><span class="chip">esc</span></span></div>
+        <div class="settings" style="height:716px;overflow:hidden">
+          <div class="set-head">
+            <h2>Delu</h2>
+            <p>Delu reads your draft with a model you choose and writes only in the margin. Delu never writes in your text. Bring your own key; switch provider whenever you like.</p>
+          </div>
+          <div class="set-cols">
+            <div class="set-left">
+              <div class="label">Provider</div>
+              <div class="provider is-sel"><span class="tile">A</span><span class="txt"><span class="name">Anthropic</span><span class="sub">claude-haiku-5-5</span></span><span class="state">Saved, not tested</span></div>
+              <div class="provider"><span class="tile">O</span><span class="txt"><span class="name">OpenAI</span><span class="sub">gpt-6.1-terra</span></span><span class="state ok"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Connected</span></div>
+              <div class="provider"><span class="tile">G</span><span class="txt"><span class="name">Google</span><span class="sub">One key, many models</span></span><span class="state">No key yet</span></div>
+              <div class="provider"><span class="tile">R</span><span class="txt"><span class="name">OpenRouter</span><span class="sub">One key, many models</span></span><span class="state">No key yet</span></div>
+              <div class="provider"><span class="tile">L</span><span class="txt"><span class="name">Ollama</span><span class="sub">Local · localhost:11434</span></span><span class="state">Not tested</span></div>
+              <div class="provider"><span class="tile">M</span><span class="txt"><span class="name">Mock</span><span class="sub">Canned notes, no network</span></span><span class="state">Default</span></div>
+
+              <div class="privacy">
+                <div class="label">What leaves this device</div>
+                <p>Nothing yet. Delu is held until you confirm where your draft goes.</p>
+                <p><button class="textbtn">Review</button></p>
+                <p>Your key lives in the macOS Keychain and goes only to <span class="host">api.anthropic.com</span>.</p>
+                <p>Delu never sends margin notes, highlights, the search index or the graph.</p>
+                <button class="textbtn">Network and privacy</button>
+              </div>
+            </div>
+            <div class="set-right">
+              <div>
+                <div class="label">Key</div>
+                <div class="field">sk-ant-••••••••••••••••••••<span class="dim" style="margin-left:auto">3f9a</span></div>
+                <div class="hint">Saved, not tested. A check without a network call cannot tell whether a key works. <button class="textbtn">Remove</button></div>
+              </div>
+              <div>
+                <div class="label">Model</div>
+                <div class="field">claude-haiku-5-5 <span class="dim" style="margin-left:auto">⌄</span></div>
+              </div>
+              <div>
+                <div class="label">When it reads</div>
+                <div class="seg"><span>After each paragraph</span><span>Every 5 minutes</span><span class="is-on">Only when I ask</span></div>
+                <div class="hint">Automatic reads are held. Nothing is sent until you confirm where your draft goes. <button class="textbtn">Review</button></div>
+              </div>
+              <div>
+                <div class="label">What it looks for</div>
+                <div class="kindrow"><span class="glyph">≠</span><span class="txt">Contradictions with earlier notes<span class="sub">Up to 5 short passages (800 characters each) from earlier notes go to api.anthropic.com with the draft.</span></span><span class="ctl"><span class="switch on"></span></span></div>
+                <div class="kindrow"><span class="glyph" style="background:var(--paper-3);color:var(--ink-2)">A</span><span class="txt">Unstated assumptions</span><span class="ctl"><span class="switch on"></span></span></div>
+                <div class="kindrow"><span class="glyph" style="background:var(--paper-3);color:var(--ink-2)">F</span><span class="txt">Logical fallacies</span><span class="ctl"><span class="switch on"></span></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>Settings › Network and privacy</h2>
+      <p>The image switch stops image downloads, not every network path. The rows say so, and the guide row is a control rather than a line of prose. The telemetry row is a fact, not a setting. The browser-storage row appears only on the web.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="pair">
+        <div class="page" id="settings-network">
+          <h2>Network and privacy</h2>
+          <div class="srow"><div><div class="t">Download web images</div><div class="h">Off: no image is downloaded. A note shows a placeholder; click it to load that one picture. On: pictures shown in a note are fetched from the address in the note.</div></div><div class="ctl"><span class="switch"></span></div></div>
+          <div class="srow"><div><div class="t">Every network path</div><div class="h">Every path that can reach a network, and the switch that turns it on.</div></div><div class="ctl"><button class="btn small">Read the guide</button></div></div>
+          <div class="srow"><div><div class="t">Telemetry and remote assets</div><div class="h">None. No analytics, crash reports, update check, remote fonts or third-party assets.</div></div><div class="ctl"></div></div>
+          <div class="srow"><div><div class="t">Browser storage <span class="chip">web</span></div><div class="h">Notes are stored in this browser, not encrypted. Clearing site data erases them. Keep real work in a folder.</div></div><div class="ctl"></div></div>
+        </div>
+
+        <div class="page" id="settings-sync" style="width:620px">
+          <h2>Sync</h2>
+          <div class="srow"><div><div class="t">Sync with a remote</div><div class="h">Off: sync sends nothing. On: after two idle minutes and when you quit, this folder is sent to the git host you name.</div></div><div class="ctl"><span class="switch on"></span></div></div>
+          <div class="srow"><div><div class="t">Remote address</div><div class="h">github.com · the host receives this folder, including <span style="font-family:var(--font-mono)">.delu/</span>, when sync runs.</div></div><div class="ctl"></div><div class="wide"><div class="field">https://github.com/me/notes.git</div></div></div>
+          <div class="srow"><div><div class="t">Access token</div><div class="h">Sent to github.com over HTTPS. Lives in the macOS Keychain, never in your notes.</div></div><div class="ctl"><button class="btn small">Add</button></div></div>
+          <div class="srow"><div><div class="t">This device's name</div><div class="h">Names the copy kept when two devices change the same words. Sent with each sync.</div></div><div class="ctl"></div><div class="wide"><div class="field">office-mac</div></div></div>
+          <div class="srow"><div><div class="t">Sync now</div><div class="h">Last synced 2 min ago to github.com.</div></div><div class="ctl"><button class="btn small">Sync now</button></div></div>
+          <div class="hint" style="margin-top:14px">Sync copies <span style="font-family:var(--font-mono)">.delu/</span> too: margin notes, the relation log and any kept voice transcripts.</div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>Voice: name the recipient</h2>
+      <p>The browser’s speech service is the browser’s network call, not Delu’s. The sheet names the maker from the user agent: Google for Chrome, Apple for Safari, Microsoft for Edge. The phone’s own service stays “this phone’s speech service” because the maker is the phone’s, not ours to guess. Both answers are buttons of equal weight.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="trio">
+        <div class="voice-card" role="dialog" aria-modal="true" aria-labelledby="chrome-title">
+          <div class="ic"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg></div>
+          <h3 id="chrome-title">Use Chrome’s speech?</h3>
+          <p class="lead">Chrome sends your voice to Google to turn it into text. Google’s terms apply. Delu keeps no recording.</p>
+          <div class="flow">your voice → google → text, in this browser</div>
+          <div class="acts"><button class="btn btn--primary">Use Chrome’s speech</button><button class="btn">Not now</button></div>
+          <p class="cap">Remembered for this browser · change it in Settings, Voice</p>
+        </div>
+
+        <div class="voice-card" role="dialog" aria-modal="true" aria-labelledby="safari-title">
+          <div class="ic"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg></div>
+          <h3 id="safari-title">Use Safari’s speech?</h3>
+          <p class="lead">Safari sends your voice to Apple to turn it into text. Apple’s terms apply. Delu keeps no recording.</p>
+          <div class="flow">your voice → apple → text, in this browser</div>
+          <div class="acts"><button class="btn btn--primary">Use Safari’s speech</button><button class="btn">Not now</button></div>
+          <p class="cap">Remembered for this browser · change it in Settings, Voice</p>
+        </div>
+
+        <div class="voice-card" role="dialog" aria-modal="true" aria-labelledby="android-title">
+          <div class="ic"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg></div>
+          <h3 id="android-title">Use this phone’s speech service?</h3>
+          <p class="lead">This phone’s speech service may send your voice to its maker to turn it into text. Their terms apply. Delu keeps no recording.</p>
+          <div class="flow">your voice → the phone maker → text, on this phone</div>
+          <div class="acts"><button class="btn btn--primary">Use the phone’s speech</button><button class="btn">Not now</button></div>
+          <p class="cap">Remembered on this phone · change it in Settings, Voice</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>Status vocabulary: facts, not moods</h2>
+      <p><b>Connected</b> is a check and ink after a live answer. <b>Saved, not tested</b> is the truth after a paste. A refusal is ink, not red, and it keeps the key. <b>3 models</b> is a live local answer; <b>Not running</b> is the local server’s absence.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="states" id="provider-states">
+        <div class="provider"><span class="tile">A</span><span class="txt"><span class="name">Anthropic</span><span class="sub">claude-haiku-5-5</span></span><span class="state">Saved, not tested</span></div>
+        <div class="provider"><span class="tile">O</span><span class="txt"><span class="name">OpenAI</span><span class="sub">gpt-6.1-terra</span></span><span class="state ok"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Connected</span></div>
+        <div class="provider"><span class="tile">G</span><span class="txt"><span class="name">Google</span><span class="sub">gemini-3.8-flash</span></span><span class="state alert">Not accepted</span></div>
+        <div class="provider"><span class="tile">L</span><span class="txt"><span class="name">Ollama</span><span class="sub">Local · localhost:11434</span></span><span class="state ok"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>3 models</span></div>
+        <div class="provider"><span class="tile">S</span><span class="txt"><span class="name">LM Studio</span><span class="sub">Local · localhost:1234</span></span><span class="state">Not running</span></div>
+        <div class="provider"><span class="tile">M</span><span class="txt"><span class="name">Mock</span><span class="sub">Canned notes, no network</span></span><span class="state">Default</span></div>
+        <div class="provider"><span class="tile">F</span><span class="txt"><span class="name">Local fake server (dev)</span><span class="sub">Fake server on 127.0.0.1:8819</span></span><span class="state"><span class="chip">Dev</span></span></div>
+        <p class="note">Connected requires a successful live request in this run of the app. A mock check, a key-shape check or a saved key never earns it.</p>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot">
+    <figcaption>
+      <h2>Dark: the same paper, one step up</h2>
+      <p>No new values. The dialog is `--raised` on the same warm dark paper; the scrim is flatter; the ink and rules lift with the theme. The primary stays ink, not pear, and the status vocabulary does not change.</p>
+    </figcaption>
+    <div class="stage">
+      <div class="frame" data-theme="dark" style="width:620px;height:620px;background:var(--paper);border:1px solid var(--rule-2);border-radius:10px;position:relative;overflow:hidden">
+        <div class="dlg static" role="dialog" aria-modal="true" aria-labelledby="dark-title" style="margin:48px auto;position:static;transform:none">
+          <div class="ic"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg></div>
+          <h3 id="dark-title">Before Delu reads</h3>
+          <p class="lead">Delu sends part of your draft to Anthropic when it reads. Nothing is sent until you choose.</p>
+          <div class="flow">your draft → api.anthropic.com → notes in the margin</div>
+          <dl class="facts">
+            <div class="fact"><dt>Goes to</dt><dd><b>Anthropic</b> <span class="host">· api.anthropic.com</span></dd></div>
+            <div class="fact"><dt>What is sent</dt><dd>The paragraphs Delu reads. When it looks for contradictions, up to five short passages (800 characters each) from earlier notes.</dd></div>
+            <div class="fact"><dt>Your key</dt><dd>Lives in the macOS Keychain. It goes only to <span class="host">api.anthropic.com</span>.</dd></div>
+            <div class="fact"><dt>When it reads</dt><dd><div class="seg"><span class="is-on">After each paragraph</span><span>Every 5 minutes</span><span>Only when I ask</span></div></dd></div>
+          </dl>
+          <div class="acts"><button class="btn btn--primary">Turn on Delu</button><button class="btn">Not now</button></div>
+          <p class="cap">Nothing is sent until you choose. Delu never writes in your text.</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <div class="legend">
+    <span>Sheet <small>520 / 560 / full width · radius 14 / 22</small></span>
+    <span>Hold <small>one banner, one chip, one fact</small></span>
+    <span>Status <small>ink and words, no green</small></span>
+    <span>Voice <small>Google · Apple · Microsoft · this phone</small></span>
+    <span>Guide <small>the same list, in the library</small></span>
+  </div>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 11.2 3.5 3.5 0 0 0 7 18Z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 13 4 4L19 7"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  </defs>
+</svg>
+</body>
+</html>

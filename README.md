@@ -8,6 +8,19 @@ Delu Pad is a writing app for people who think by writing. As you draft, an AI r
 
 **Status: pre-alpha (0.1.0, internal).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu mocked by default. Live AI works only through the dev keychain. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
 
+## Privacy and network
+
+Delu Pad has no account, no telemetry, no crash reporting, no update check and no analytics. Your notes are plain Markdown in a folder you own; keys live in the OS keychain (memory only on the web). Nothing leaves the device unless you turn it on:
+
+- **Delu** sends the paragraphs it reads, and up to five short passages from earlier notes when it looks for contradictions, to the provider you pick. A one-time sheet names the host before the first read.
+- **Sync** sends this folder, including `.delu/`, to the git remote you name.
+- **Earlier-note search** downloads a 30 MB model once from huggingface.co, then runs on the device; matched passages can travel with a Delu read.
+- **Web images** are off by default; a click loads one.
+- **Voice** runs on the device where the browser can; cloud speech sends audio to Google or Apple only after a sheet names the maker. Groq is planned, not in this build.
+- **Links and web search** open in your browser and send the address or the selected text to the site you chose.
+
+The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/network.md](docs/architecture/network.md) list every host and switch. Delu never writes your text.
+
 ## Platforms
 
 - macOS, Windows and Linux desktop apps
@@ -55,7 +68,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 |---|---|---|
 | `just mac` | Debug run of the mac app on a scratch library: `LIB` (default `target/dev-library`), seeded from the demo library with its filler counts. Never your own notes | `scripts/mac-dev.sh` |
 | `just dev` | The same, with watch: rebuilds and relaunches when `apps/delu-pad/src`, `apps/delu-pad/assets`, `vendor`, `crates/` or a Cargo file changes. Output in `target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
-| `just dev-demo` | Debug run of the mac app on the show-off library (`platforms/web/delu-demo`: 59 linked notes with margin notes, tensions, proposals and pins), copied into `target/demo-home`. `RESET=1` copies it again, `WATCH=1` rebuilds on change | `scripts/mac-demo.sh` |
+| `just dev-demo` | Debug run of the mac app on the show-off library (`platforms/web/delu-demo`: 152 linked notes with margin notes, tensions, proposals and pins), copied into `target/demo-home`. `RESET=1` copies it again, `WATCH=1` rebuilds on change | `scripts/mac-demo.sh` |
 | `just app` | Release build bundled as `target/delu-mac/Delu Pad.app` (ad-hoc signed), then opened. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
 | `just web` | Web dev build on `http://127.0.0.1:8791` (`PORT` changes it), rebuilt on changes. The open page reloads when a build lands | `scripts/web-dev.sh` with `WATCH=1` |
 | `just web-demo` | The show-off library as the default library of the quick web build, on `http://127.0.0.1:8792` (`PORT` changes it). Shares `target/web-dev` with `just web` and skips its own build while that one watches; `SKIP_BUILD=1` only serves. The browser keeps its copy of the library: `/reset` starts it again | `scripts/web-demo.sh` |
@@ -69,7 +82,7 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `just ci` | The CI: the DAG in `cicd/ci.yaml`, run with Dagu | `scripts/ci-local.sh` |
 | `just hot` | Opt-in hot patching of the native macOS app on a scratch library (launches the GUI; see [docs/research/research-hot-reload.md](docs/research/research-hot-reload.md)) | `scripts/mac-hot.sh` |
 | `just ci-ui` | Dagu's web UI for the DAGs, on `http://127.0.0.1:8099` | `dagu server` ([cicd/README.md](cicd/README.md)) |
-| `?debug` | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers | web page |
+| `?debug` (dev builds only) | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers. Release builds ignore it. | web page |
 | `?input=touch` | Web URL flag: forces touch input (`?input=pointer` forces the mouse), for testing | web page |
 | `?ai=proxy` | Web URL flag, dev build with `?debug`: preselects "OpenCode Go via dev proxy" (`just web-ai` prints the address) | web page |
 | `?lib=<name>` | Web URL flag: opens the library bundled as `libraries/<name>.qmdb` (default `delu`; the quick builds also carry `delu-graph` and `delu-demo`) | web page |

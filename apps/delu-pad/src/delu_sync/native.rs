@@ -491,6 +491,13 @@ impl Workspace {
                 self.sync.notices = notices_from(&report);
                 self.sync.banner_hidden = false;
                 self.sync.native.debounce = CommitDebounce::default();
+                // A fast-forward's files are listed before the count, the rows and the
+                // Settings line read them (§5), including one the library cannot read.
+                if report.pulled != delu_git::Pulled::Nothing {
+                    self.entries.set(self.store.list());
+                    self.sort();
+                    self.refresh_refusals(cx);
+                }
                 self.sync_rescan(cx);
                 self.sync_refresh_open(cx);
             }
@@ -755,6 +762,8 @@ pub(crate) fn load_view(root: &std::path::Path, item: Item, pos: usize, total: u
                 Some(e),
             ),
         },
+        // The file is not text: there is nothing to show side by side, the card explains.
+        ItemKind::NotUtf8 { .. } => (("", String::new()), ("", String::new()), None),
         ItemKind::Kept => (("Kept", String::new()), ("", String::new()), None),
     };
     MergeView {
@@ -802,6 +811,8 @@ fn apply_choice(root: &std::path::Path, item: &Item, choice: Choice) -> Result<A
                 }
             }
         }
+        // Every choice only dismisses: the original is not text, and the copy stays on disk.
+        ItemKind::NotUtf8 { .. } => Ok(Applied::Ignored),
         ItemKind::Kept => Ok(Applied::Ignored),
     }
 }
@@ -900,6 +911,33 @@ mod tests {
         ));
         assert_eq!(std::fs::read_to_string(d.join("N.md")).unwrap(), "theirs");
         assert!(!d.join("N (conflict 2026-12-04 laptop).md").exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn choices_on_a_copy_beside_a_non_utf8_original_write_nothing() {
+        let d = temp();
+        let bytes = [0xff, 0xfe, b'O', 0, b'u', 0, b'r', 0, b's', 0];
+        std::fs::create_dir_all(d.join("Essays")).unwrap();
+        std::fs::write(d.join("Essays/N.md"), bytes).unwrap();
+        std::fs::write(d.join("Essays/N (conflict 2026-12-04 laptop).md"), "theirs").unwrap();
+        let item = Item {
+            path: "Essays/N.md".into(),
+            kind: ItemKind::NotUtf8 {
+                copy: "Essays/N (conflict 2026-12-04 laptop).md".into(),
+            },
+        };
+        let v = load_view(&d, item.clone(), 1, 1);
+        assert_eq!((v.left.1.as_str(), v.right.1.as_str()), ("", ""));
+        assert_eq!(v.error, None);
+        for choice in [Choice::This, Choice::Other, Choice::Both] {
+            assert!(
+                matches!(apply_choice(&d, &item, choice), Ok(Applied::Ignored)),
+                "{choice:?}"
+            );
+            assert_eq!(std::fs::read(d.join("Essays/N.md")).unwrap(), bytes);
+            assert!(d.join("Essays/N (conflict 2026-12-04 laptop).md").exists());
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 

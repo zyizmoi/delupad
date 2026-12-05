@@ -714,7 +714,7 @@ Run, on the implementation branch:
 
 ```sh
 cargo test -p delu-doc --test not_utf8
-cargo test -p delu-pad --bin delu-pad app::render_tests
+cargo test -p delu-pad --bin delu-pad --features devtools app::render_tests
 cargo test -p delu-pad --bin delu-pad delu_sync::
 cargo clippy -p delu-doc --all-targets -- -D warnings
 cargo clippy -p delu-pad --all-targets -- -D warnings
@@ -744,23 +744,32 @@ thousands is a broken library, not a normal one.
 
 ---
 
-## 10. Open questions for the owner
+## 10. Owner decisions
 
-1. **The exact sentence on a 28 px row.** The desktop row carries the compact `Not UTF-8`
-   under a group label that says the full sentence; the phone repeats the full sentence
-   on the row. The alternative is a taller desktop row (breaking the 29 px uniform list)
-   to repeat it per row. The design keeps the uniform row and puts the sentence once per
-   group. Confirm that reading.
-2. **`.xml` (DocxXML) refusals.** The read boundary is the same, so the plan reports a
-   non-UTF-8 `.xml` too. If the owner wants the warning for `.md` only, filter the
-   accessor by extension and keep the rows for Markdown.
-3. **The group on a folder page.** The group lives in the library list (sidebar, drawer,
-   phone library), not on `View::Folder`'s cards, which show a folder's notes. A folder
-   page with a refused file in it leans on the sidebar group and the startup toast. Add
-   the group, filtered by folder, if the owner wants it there too.
-4. **The dialog's `Copy path`.** It is one convenience button; if the owner prefers the
-   dialog to have only `Close`, remove it and the clipboard path from §4.1.
-5. **The read-only open-note case.** This plan keeps the old text on screen, parks the
-   unsaved buffer in version history and turns editing off. The alternative is closing
-   the note; that risks losing the reader's place and is worse. Confirm the read-only
-   behaviour.
+All five were decided by the owner on 5 Dec 2026. They are binding for the
+implementation; the notes below keep the reasoning of each.
+
+1. **The exact sentence on a 28 px row: Decided — the compact badge.** The desktop and
+   drawer row carry `Not UTF-8` in the slot a count uses; the full sentence
+   `Not UTF-8 — left untouched` is the row's tooltip, the group label, the toast title
+   and the dialog title. The 29 px uniform list is not broken for a per-row sentence.
+2. **Refusals in every listed format: Decided — the same warning.** The read boundary is
+   the same, so a non-UTF-8 `.xml` (DocxXML) and any other file the library lists get the
+   row, the toast, the dialog and the sync line. No extension filter.
+3. **The group on a folder page: Decided — yes.** A folder's page shows the group for the
+   refused files that live directly in it (the top-level folder's page, those at its top
+   level), above its list or grid, so a folder with nothing else still says why it is
+   empty. The library tree keeps its own group as designed.
+4. **The dialog's `Copy path`: Decided — keep it.** The dialog has `Copy path` (outline)
+   and `Close` (primary); it copies the absolute path on desktop, the relative one on the
+   web, with the existing `Path copied` toast. Nothing else that could write.
+5. **The read-only open-note case: Decided — read-only, with the warning.** The note
+   keeps the text on screen, is never saved or overwritten while the file is not UTF-8,
+   its unsaved buffer goes to version history, and the status bar says `read only`. The
+   warning is the §4.3 status toast plus that line; §4.3's "no new banner" stands
+   (DESIGN.md §7 forbids stacking banners), and the toast is raised again, with the
+   reason, if editing is attempted while locked.
+
+The implementation follows this document, with these answers applied; where the plan's
+file names or signatures changed to fit the code (`app/non_utf8.rs`, a shared
+`DialogFocus`, the editor's `locked` flag), the behaviour is the one described here.

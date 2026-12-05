@@ -45,36 +45,39 @@ if [ -z "$delu_repo" ]; then
   delu_repo=$(git rev-parse --show-toplevel 2> /dev/null || true)
 fi
 if [ -n "$delu_repo" ] && [ -x "$delu_repo/scripts/queue-bin/cargo" ]; then
+  # A parent shell may have remembered the real cargo or a shim from another checkout; a remembered
+  # shim would exec itself here (or a deleted path after that worktree went away), so discard it.
   case ${DELU_REAL_CARGO:-} in
-    "$delu_repo/scripts/queue-bin/cargo") DELU_REAL_CARGO= ;;
+    */scripts/queue-bin/cargo) DELU_REAL_CARGO= ;;
   esac
+  if [ -n "${DELU_REAL_CARGO:-}" ] && [ ! -x "$DELU_REAL_CARGO" ]; then
+    DELU_REAL_CARGO=
+  fi
+  # Rebuild PATH without any checkout's shim directory: ours goes first and once, and a stale or other
+  # checkout's shim can neither shadow it nor be run through a command name the shell hashed earlier.
+  delu_rest=$(printf '%s\n' "$PATH" | awk '
+    BEGIN { FS = ":"; OFS = ":" }
+    {
+      out = ""
+      for (i = 1; i <= NF; i++)
+        if ($i != "" && $i !~ /\/scripts\/queue-bin$/) out = out (out == "" ? "" : OFS) $i
+      print out
+    }')
   if [ -z "${DELU_REAL_CARGO:-}" ]; then
-    # Resolve from the PATH without the shim directory (it may already be on PATH from a parent shell).
-    delu_path=$(printf '%s\n' "$PATH" | awk -v shim="$delu_repo/scripts/queue-bin" '
-      BEGIN { FS = ":"; OFS = ":" }
-      {
-        out = ""
-        for (i = 1; i <= NF; i++)
-          if ($i != "" && $i != shim) out = out (out == "" ? "" : OFS) $i
-        print out
-      }')
-    DELU_REAL_CARGO=$(PATH=$delu_path command -v cargo 2> /dev/null || true)
+    DELU_REAL_CARGO=$(PATH=$delu_rest command -v cargo 2> /dev/null || true)
     # This shell may not have ~/.cargo/bin on PATH (the worker shells do not); rustup's default still is.
     if [ -z "$DELU_REAL_CARGO" ] && [ -x "$HOME/.cargo/bin/cargo" ]; then
       DELU_REAL_CARGO=$HOME/.cargo/bin/cargo
     fi
-    unset delu_path
   fi
   if [ -n "${DELU_REAL_CARGO:-}" ]; then
     export DELU_REAL_CARGO
-    case ":$PATH:" in
-      *":$delu_repo/scripts/queue-bin:"*) ;;
-      *)
-        PATH=$delu_repo/scripts/queue-bin:$PATH
-        export PATH
-        ;;
-    esac
+    PATH=$delu_repo/scripts/queue-bin:$delu_rest
+    export PATH
+    # Forget a cargo path hashed before the PATH change, so the shim resolves again.
+    hash -r 2> /dev/null || true
   fi
+  unset delu_rest
 fi
 unset delu_repo
 
