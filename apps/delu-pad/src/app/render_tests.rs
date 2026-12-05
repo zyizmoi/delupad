@@ -4448,7 +4448,7 @@ fn new_callouts_keep_the_last_colour_but_not_the_last_emoji(cx: &mut TestAppCont
             bg: None,
             border: None,
             text_color: None,
-            md: None,
+            md: Some("note".into()),
         },
         "plain, with the pear glyph"
     );
@@ -4460,7 +4460,7 @@ fn new_callouts_keep_the_last_colour_but_not_the_last_emoji(cx: &mut TestAppCont
             bg: Some(crate::model::ColorName("light-blue".into())),
             border: Some(crate::model::ColorName("blue".into())),
             text_color: None,
-            md: None,
+            md: Some("note".into()),
         },
         "the last colours are kept"
     );
