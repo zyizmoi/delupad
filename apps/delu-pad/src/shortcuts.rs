@@ -231,6 +231,32 @@ fn load(keys: &str, like: &KeyBinding) -> Option<KeyBinding> {
 mod tests {
     use super::{migrate_quick_switch, pc_binding, store, stored, unparse};
     use std::collections::BTreeMap;
+    /// The Perf HUD's ⌘⇧P is free on both keymaps: ⌘⇧P on the Mac and Ctrl+Shift+P on a PC (no
+    /// default uses either; the editor's Ctrl+P, Vim's up, is a different key).
+    #[cfg(feature = "perf-hud")]
+    #[test]
+    fn perf_hud_key_is_shift_p_alone() {
+        let binding = gpui::KeyBinding::new("cmd-shift-p", crate::perf_hud::TogglePerfHud, None);
+        let keys: Vec<String> = if cfg!(target_os = "macos") {
+            binding.keystrokes().iter().map(unparse).collect()
+        } else {
+            pc_binding(binding)
+                .unwrap()
+                .keystrokes()
+                .iter()
+                .map(unparse)
+                .collect()
+        };
+        assert_eq!(
+            keys,
+            [if cfg!(target_os = "macos") {
+                "cmd-shift-p"
+            } else {
+                "ctrl-shift-p"
+            }]
+        );
+    }
+
     #[test]
     fn a_cleared_key_is_off_until_reset() {
         let mut custom = BTreeMap::new();
@@ -832,6 +858,8 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "Minimize" => (0, "最小化窗口", "Minimize window"),
         "ToggleFullScreen" => (0, "进入 / 退出全屏", "Enter / exit full screen"),
         "OpenSettings" => (0, "打开设置", "Open Settings"),
+        #[cfg(feature = "perf-hud")]
+        "TogglePerfHud" => (0, "开发者模式 · 性能浮层", "Developer: performance overlay"),
         "ToggleSidebar" => (0, "展开 / 收起侧栏", "Toggle sidebar"),
         "RevealInSidebar" => (0, "在侧栏中显示", "Reveal in sidebar"),
         "CopyPath" => (1, "复制路径", "Copy path"),

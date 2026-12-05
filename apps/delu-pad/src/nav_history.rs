@@ -1048,6 +1048,8 @@ pub(crate) fn settings_slug(p: crate::settings::Page) -> &'static str {
         Page::Graph => "graph",
         Page::Voice => "voice",
         Page::Shortcuts => "shortcuts",
+        #[cfg(feature = "perf-hud")]
+        Page::Developer => "developer",
         Page::Library => "library",
         Page::About => "about",
     }
@@ -1103,6 +1105,8 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
         Some("graph") => Page::Graph,
         Some("voice") => Page::Voice,
         Some("shortcuts") => Page::Shortcuts,
+        #[cfg(feature = "perf-hud")]
+        Some("developer") => Page::Developer,
         Some("library") => Page::Library,
         Some(_) => Page::General,
     };

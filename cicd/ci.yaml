@@ -77,6 +77,10 @@ steps:
     description: every relative link in a tracked Markdown file resolves (cargo xtask links)
     run: 'scripts/xtask.sh links'
 
+  - name: demo-seed
+    description: the first-launch demo bundle (apps/delu-pad/demo/demo.qmdb) is the seed in platforms/web/delu-demo today (platforms/web/demo_bundle.py --verify)
+    run: 'python3 platforms/web/demo_bundle.py --verify apps/delu-pad/demo/demo.qmdb'
+
   - name: check-shell
     description: shellcheck over the sh and bash scripts, warnings and errors (scripts/check-shell.sh)
     run: 'scripts/check-shell.sh'
@@ -88,7 +92,7 @@ steps:
   # The first compile-heavy step waits for every cheap gate above, so a failing guard costs seconds, not a build.
   - name: clippy
     description: every crate but the GPUI app, clippy with each crate's lint tier and -D warnings
-    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, big-files, secrets, check-screenshots, check-links, check-shell, deny]
+    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, big-files, secrets, check-screenshots, check-links, demo-seed, check-shell, deny]
     run: 'cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings'
 
   # Everything below depends only on the gates. max_active_steps caps how many run at once; the file order is the order
@@ -164,6 +168,16 @@ steps:
     depends: app-build
     timeout_sec: 5400
     run: 'cargo build -p delu-pad --locked --features dev-keys'
+
+  # The app compiled for Android with the APK build's target, profile and features: a cfg break on
+  # that target alone (nav_history.rs once) is invisible to app-build and the wasm steps. The script
+  # prints a notice and passes where the NDK, cargo-ndk or the target is missing, so this step never
+  # makes CI unusable on a machine without an Android toolchain.
+  - name: app-check-android
+    description: the app compiles for aarch64-linux-android as the APK build targets it (zsh scripts/android-check.sh; passes with a notice without an NDK)
+    depends: clippy
+    timeout_sec: 5400
+    run: 'zsh scripts/android-check.sh'
 
   # The app's clippy gates: the native lint over every app target, and the wasm32 build of delu-pad (web).
   - name: app-clippy
