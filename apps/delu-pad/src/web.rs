@@ -129,6 +129,86 @@ fn unpack(bytes: &[u8], root: &std::path::Path) -> Result<usize, String> {
     Ok(n)
 }
 
+/// The seed notes and `.web/` metadata of a served bundle, without touching the library.
+fn seed_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let inflated;
+    let bytes = match bytes.strip_prefix(b"QMZ1") {
+        Some(z) => {
+            inflated = miniz_oxide::inflate::decompress_to_vec_zlib(z)
+                .map_err(|e| format!("bundle: {e:?}"))?;
+            &inflated[..]
+        }
+        None => bytes,
+    };
+    let (mut at, mut out) = (0usize, Vec::new());
+    let take = |len: usize, at: &mut usize| -> Result<std::ops::Range<usize>, String> {
+        let r = *at..*at + len;
+        if r.end > bytes.len() {
+            return Err("truncated bundle".into());
+        }
+        *at = r.end;
+        Ok(r)
+    };
+    while at < bytes.len() {
+        let len =
+            |r: std::ops::Range<usize>| u32::from_le_bytes(bytes[r].try_into().unwrap()) as usize;
+        let l = len(take(4, &mut at)?);
+        let path = std::str::from_utf8(&bytes[take(l, &mut at)?])
+            .map_err(|_| "bad path")?
+            .to_string();
+        let l = len(take(4, &mut at)?);
+        let data = bytes[take(l, &mut at)?].to_vec();
+        if path.split('/').any(|c| c == "..") {
+            continue;
+        }
+        out.push((path, data));
+    }
+    Ok(out)
+}
+
+/// Apply a served build's seed to the saved library: notes the writer never touched take the
+/// new bytes, new seed notes arrive, dropped ones go; every edited note stays as it is. The
+/// bundle's `.web/` metadata (the lazy list, the home note, relative times) always follows the
+/// build; it is not the writer's.
+fn seed_refresh(
+    root: &std::path::Path,
+    bytes: &[u8],
+    old: Option<&crate::seed::Manifest>,
+    new: &crate::seed::Manifest,
+) -> Result<usize, String> {
+    let entries = seed_entries(bytes)?;
+    let by_path: std::collections::HashMap<&str, &Vec<u8>> =
+        entries.iter().map(|(p, d)| (p.as_str(), d)).collect();
+    let current = |p: &str| {
+        delu_doc::vfs::read(root.join(p))
+            .ok()
+            .map(|b| crate::seed::hash(&b))
+    };
+    let ops = crate::seed::seed_plan(old, new, &current);
+    let mut n = 0;
+    for op in ops {
+        match op {
+            crate::seed::SeedOp::Delete(p) => {
+                if delu_doc::vfs::remove_file(root.join(&p)).is_ok() {
+                    n += 1;
+                }
+            }
+            crate::seed::SeedOp::Add(p) | crate::seed::SeedOp::Replace(p) => {
+                if let Some(data) = by_path.get(p.as_str()) {
+                    delu_doc::vfs::seed(&root.join(&p), (*data).clone());
+                    n += 1;
+                }
+            }
+        }
+    }
+    for (path, data) in entries {
+        if path.starts_with(".web/") && path != ".web/seed.json" && path != ".web/bundle" {
+            delu_doc::vfs::seed(&root.join(path), data);
+        }
+    }
+    Ok(n)
+}
+
 /// A demo sidecar writes times as `@NOW-<ms>@` ("2 minutes ago"); they become that long before now.
 fn relative_times(data: Vec<u8>) -> Vec<u8> {
     let Ok(text) = String::from_utf8(data) else {
@@ -213,40 +293,64 @@ pub fn main() {
         let url = library_url();
         let restored = storage::restore(&name, &root).await;
         let fresh = restored == storage::Restored::Fresh;
-        // The served bundle: unpacked on a first visit, and again when a new build's bundle differs
-        // from the copy this browser holds (the samples are part of the build). A saved copy whose
-        // fetch fails still opens: the site keeps working offline.
-        match fetch(&url).await {
-            Ok(bytes) => {
-                let stamp = crate::bundle_stamp::of(&bytes);
-                let new_bundle = fresh
-                    || crate::bundle_stamp::needs_refresh(
-                        crate::bundle_stamp::saved(&root).as_deref(),
-                        &stamp,
-                    );
-                if new_bundle {
-                    match unpack(&bytes, &root) {
-                        Ok(n) => log::info!("{n} files from {url}"),
-                        Err(e) => {
-                            status(&e);
-                            log::error!("{e}");
-                            if fresh {
-                                return;
-                            }
+        // The seed manifest of the served build (a few hundred bytes): its version says whether
+        // this browser already took the build's sample notes. The bundle itself is fetched only
+        // for a first visit or when the version differs; a failed fetch keeps the saved library
+        // (the site keeps working offline).
+        let seed_url = format!("libraries/{name}.seed.json");
+        let served_seed: Option<crate::seed::Manifest> = if fresh {
+            None
+        } else {
+            fetch(&seed_url)
+                .await
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+        };
+        if fresh {
+            match fetch(&url).await {
+                Ok(bytes) => match unpack(&bytes, &root) {
+                    Ok(n) => {
+                        log::info!("{n} files from {url}");
+                        // Remember which seed this is, so a later build can merge into the saved copy.
+                        if let Ok(b) = delu_doc::vfs::read(root.join(".web/seed.json"))
+                            && let Ok(m) = serde_json::from_slice::<crate::seed::Manifest>(&b)
+                        {
+                            storage::save_seed_manifest(&name, &m);
                         }
+                        storage::save_all().await;
                     }
-                    if let Err(e) = crate::bundle_stamp::record(&root, &stamp) {
-                        log::warn!("could not record the sample's stamp: {e}");
+                    Err(e) => {
+                        status(&e);
+                        log::error!("{e}");
+                        return;
                     }
-                    storage::save_all().await;
+                },
+                Err(e) => {
+                    status(&e);
+                    log::error!("{e}");
+                    return;
                 }
             }
-            Err(e) if fresh => {
-                status(&e);
-                log::error!("{e}");
-                return;
+        } else if let Some(served) = served_seed {
+            let old = storage::seed_manifest(&name);
+            if old.as_ref().map(|m| m.version.as_str()) != Some(served.version.as_str()) {
+                match fetch(&url).await {
+                    Ok(bytes) => {
+                        let applied = seed_refresh(&root, &bytes, old.as_ref(), &served);
+                        match applied {
+                            Ok(n) => {
+                                log::info!("{n} seed files from {seed_url}'s build");
+                                storage::save_seed_manifest(&name, &served);
+                                storage::save_all().await;
+                            }
+                            Err(e) => log::warn!("{e}; the saved copy opens"),
+                        }
+                    }
+                    Err(e) => log::warn!("{e}; the saved copy opens"),
+                }
             }
-            Err(e) => log::warn!("{e}; the saved copy opens"),
+        } else {
+            log::info!("no seed manifest at {seed_url}; the saved copy opens");
         }
         register_lazy(&root, url.trim_end_matches(".qmdb"));
         status("");
