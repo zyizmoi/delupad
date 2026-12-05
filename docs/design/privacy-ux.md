@@ -129,7 +129,7 @@ Do not add "We value your privacy", "Your data is safe", a shield illustration, 
 
 `<upstream>` is resolved from the selected model id when it carries a vendor prefix (`anthropic/…`, `openai/…`, `google/…`, `meta-llama/…`), and falls back to `the maker of the model you pick`. Do not invent a vendor name when the id does not carry one.
 
-Mock, the local fake server and the dev-proxy providers are excluded from the sheet. A dev-proxy row shows the `Dev` chip and is absent from release builds (§9).
+Mock and the local fake server are excluded from the sheet. A dev-proxy row shows the `Dev` chip and is absent from release builds (§9); in a dev build it borrows its real provider's sheet (the proxy adds the key), so the flow can be exercised without a key. No release surface has one.
 
 ### 2.4 Layout
 
@@ -498,7 +498,7 @@ site data erases them. Keep real work in a folder.
 Copy rules:
 
 - The image switch says `Download web images`, not "Auto-download" and not "offline". Off is the default; one click loads one image. On fetches the images a note shows from the host in the note.
-- `Every network path` is a row, not a link in prose; its control is a text button that opens the guide. If the guide note is missing, the button imports the current welcome notes first and then opens `Learn/Network and privacy.md`.
+- `Every network path` is a row, not a link in prose; its control is a text button that opens the guide. If the guide note is missing, the button opens the built-in guide in a read-only viewer; it never imports notes into the library (owner decision, 5 Dec 2026).
 - `Telemetry and remote assets` has no control. It is a fact row, allowed in Settings because it answers the question the group's name asks. It does not say "we respect your privacy".
 - `Browser storage` appears only in the web build. It is the F24 sentence the audit assigns to B8: browser storage is not encrypted, and clearing site data erases it. It is not a settings control; there is no "encrypt" switch in v1.
 - Do not add a "Privacy mode" switch. The switches are per path; a master switch would hide which path is on.
@@ -560,8 +560,7 @@ keeps no recording and never rewrites a word.
 |---|---|---|---|
 | Chrome, Chromium | `Chrome's speech (Google)` | `Only when this browser cannot turn speech into text on the device. Your voice goes to Google while you speak; Google's terms apply. Delu keeps no recording.` | `Not used` / `Forget my choice` |
 | Safari (macOS, iOS) | `Safari's speech (Apple)` | `Only when this browser cannot turn speech into text on the device. Your voice goes to Apple while you speak; Apple's terms apply. Delu keeps no recording.` | same |
-| Edge | `Edge's speech (Microsoft)` | `Only when this browser cannot turn speech into text on the device. Your voice goes to Microsoft while you speak; Microsoft's terms apply. Delu keeps no recording.` | same |
-| Other / unknown | `This browser's speech service` | `Only when this browser cannot turn speech into text on the device. Your voice goes to its speech service while you speak; its terms apply. Delu keeps no recording.` | same |
+| Other / unknown, including Edge | `This browser's speech service` | `Only when this browser cannot turn speech into text on the device. Your voice goes to its speech service while you speak; its terms apply. Delu keeps no recording.` | same |
 | Android native | `This phone's speech service` | `Only when this phone cannot turn speech into text on the device. Your voice may go to the phone maker's service while you speak; its terms apply. Delu keeps no recording.` | same |
 
 Under the group, one line 12 `--ink-3`: `Voice audio goes to the engine above, only while you speak. It never goes to Delu.`
@@ -576,7 +575,6 @@ The sheet appears only when the engine is cloud, no consent is stored for this b
 |---|---|---|
 | Chrome | `Use Chrome's speech?` | `Chrome sends your voice to Google to turn it into text. Google's terms apply. Delu keeps no recording.` |
 | Safari | `Use Safari's speech?` | `Safari sends your voice to Apple to turn it into text. Apple's terms apply. Delu keeps no recording.` |
-| Edge | `Use Edge's speech?` | `Edge sends your voice to Microsoft to turn it into text. Microsoft's terms apply. Delu keeps no recording.` |
 | Other | `Use this browser's speech?` | `This browser sends your voice to its speech service to turn it into text. Its terms apply. Delu keeps no recording.` |
 | Android | `Use this phone's speech service?` | `This phone's speech service may send your voice to its maker to turn it into text. Their terms apply. Delu keeps no recording.` |
 
@@ -584,11 +582,10 @@ The path line, mono 11.5, lower case:
 
 - Chrome: `your voice → google → text, in this browser`
 - Safari: `your voice → apple → text, in this browser`
-- Edge: `your voice → microsoft → text, in this browser`
 - Other: `your voice → this browser's speech service → text`
 - Android: `your voice → the phone maker → text, on this phone`
 
-Buttons: primary `Use Chrome's speech` / `Use Safari's speech` / `Use Edge's speech` / `Use this browser's speech` / `Use the phone's speech`; secondary `Not now`. Both are the same height and width on touch; the primary is ink-filled, the secondary outlined. Caption under the buttons: `Remembered for this browser · change it in Settings, Voice` (Android: `Remembered on this phone · change it in Settings, Voice`).
+Buttons: primary `Use Chrome's speech` / `Use Safari's speech` / `Use this browser's speech` / `Use the phone's speech`; secondary `Not now`. Both are the same height and width on touch; the primary is ink-filled, the secondary outlined. Caption under the buttons: `Remembered for this browser · change it in Settings, Voice` (Android: `Remembered on this phone · change it in Settings, Voice`).
 
 The body does not say "or use your own key": the Groq path is not offered in this build (§7.4). It does not say "you can use on-device speech instead" when the engine is the only one available; the sheet only appears when the browser cannot do it locally. If the browser has local speech, no cloud sheet appears; the first-time explainer says `On this device · no network` and the Speak button works.
 
@@ -690,7 +687,7 @@ Sync is off by default. When you turn it on and name a remote, this folder is se
 
 Voice is turned into text on the device where the browser or phone can do it. On the web, Delu keeps no recording. On the desktop and phone, "Keep the recording" is off by default; when it is off, the audio is deleted when the text is ready.
 
-If the browser cannot do speech on the device, it offers its cloud speech service. The sheet names the recipient: Chrome sends audio to Google, Safari to Apple, Edge to Microsoft. The audio goes there only while you speak, and only after you press Use. Groq is planned and is not offered in this build; when it is, it will use your own key and api.groq.com.
+If the browser cannot do speech on the device, it offers its cloud speech service. The sheet names the recipient: Chrome sends audio to Google, Safari to Apple; every other browser is "this browser's speech service". The audio goes there only while you speak, and only after you press Use. Groq is planned and is not offered in this build; when it is, it will use your own key and api.groq.com.
 
 ## Web images
 
@@ -740,7 +737,7 @@ Delu Pad has no account, no telemetry, no crash reporting, no update check and n
 - **Sync** sends this folder, including `.delu/`, to the git remote you name.
 - **Earlier-note search** downloads a 30 MB model once from huggingface.co, then runs on the device; matched passages can travel with a Delu read.
 - **Web images** are off by default; a click loads one.
-- **Voice** runs on the device where the browser can; cloud speech sends audio to Google, Apple or Microsoft only after a sheet names the maker. Groq is planned, not in this build.
+- **Voice** runs on the device where the browser can; cloud speech sends audio to Google (Chrome) or Apple (Safari), and to the browser's own service otherwise, only after a sheet names the maker. Groq is planned, not in this build.
 - **Links and web search** open in your browser and send the address or the selected text to the site you chose.
 
 The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/network.md](docs/architecture/network.md) list every host and switch. Delu never writes your text.
@@ -756,7 +753,7 @@ Keep the existing table and add or change these rows:
 |---|---|---|---|---|
 | Embedding model download (own row) | `huggingface.co`, then `us.aws.cdn.hf.co` | a GET of `model.safetensors` and `vocab.txt`, pinned by commit and SHA-256; no identifier, no note text | once, when Search by meaning is turned on | Yes |
 | Web search | `google.com`, `bing.com`, `baidu.com`, `duckduckgo.com` (one, per the setting) | the selected text, in a browser search URL | when the user picks Web search | Yes: a click |
-| Browser cloud speech (not an app call) | Google (Chrome), Apple (Safari), Microsoft (Edge); the exact endpoint is the browser's | the audio of one voice note, while the user speaks | after the consent sheet, only while speaking | Yes: the sheet |
+| Browser cloud speech (not an app call) | Google (Chrome), Apple (Safari); every other browser's speech service, named only as "this browser's speech service"; the exact endpoint is the browser's | the audio of one voice note, while the user speaks | after the consent sheet, only while speaking | Yes: the sheet |
 | Groq voice | `api.groq.com` | audio, language, model, key | **planned; not in this build** | — |
 
 Also add a sentence under the table: `Browser speech is the browser's own network call, not the app's: it goes through the browser's speech stack. The app's only part is the sheet that names the recipient and stores the answer.` Update the audited date to 5 Dec 2026 and keep the "Last checked" line current.
@@ -767,6 +764,7 @@ Also add a sentence under the table: `Browser speech is the browser's own networ
 
 - In dev builds, the dev rows keep the `Dev` chip and the label `Local fake server (dev)` / `<Provider> via dev proxy`.
 - In release, `Provider::listed(false)` already hides `LocalFake`; the `?debug` flag must not turn it back on. The gate is compiled, not runtime: `dev-seed` / `dev-proxy` features, per D6.
+- In dev builds the dev-proxy rows borrow their real provider's sheet, since the proxy adds the key; that is how QA exercises the flow without a key. Release builds have neither the rows nor that path.
 - No privacy copy is needed for a surface that does not ship. The only visible change is the absence of the rows.
 - If a release user opens a shared `?debug` link, nothing happens: the URL param is ignored, and the provider list is the normal one.
 
@@ -779,7 +777,7 @@ Also add a sentence under the table: `Browser speech is the browser's own networ
 | **F14** `?debug` in release | §9 | A release web build has no dev rows and ignores `?debug`; README says dev builds only |
 | **F27** mock "Connected"/"Key works" | §4.1, §4.2 | No surface says Connected or Key works without a successful live call; saved keys read Saved, not tested |
 | **F36** no privacy page, `network.md` drift | §8 guide, README, `network.md` rows | The guide exists and is linked from Settings and Welcome; README has the section; `network.md` has the CDN, search and browser-speech rows and Groq is planned |
-| **F35** voice sheet generic; Groq reads live; reserved names | §7.1–§7.5 | Chrome says Google, Safari says Apple, Edge says Microsoft; the Groq row is gone/planned; `CON`/`NUL` are refused with one sentence |
+| **F35** voice sheet generic; Groq reads live; reserved names | §7.1–§7.5 | Chrome says Google, Safari says Apple, every other browser keeps the generic sentence; the Groq row is gone/planned; `CON`/`NUL` are refused with one sentence |
 | **F24** web storage is not encrypted (guide sentence assigned to B8) | §5 Browser storage row; §8.1 guide "The web build"; §8.2 `Your files.md` | The web build says storage is not encrypted and clearing site data erases it |
 | **D2** disclosure design | §0, §2, §3 | One sheet per remote provider per device; automatic reads, relation checks and voice routing held until confirmed; the sheet includes the cadence choice |
 
@@ -789,7 +787,8 @@ B8 (F6, F7, F14, F27, F36):
 
 | File | Change |
 |---|---|
-| `apps/delu-pad/src/delu_settings.rs` | `Provider::host` / upstream metadata; consent sheet trigger and copy; provider status vocabulary; key test result copy; key removal and its confirmation; "What leaves this device" block; cadence hints; contradictions sub-line; `?debug` gating |
+| `apps/delu-pad/src/delu_settings.rs` | `Provider::host` / upstream metadata; consent sheet trigger; provider status vocabulary; key test result copy; key removal and its confirmation; "What leaves this device" block; cadence hints; contradictions sub-line; `?debug` gating; the read-only guide viewer |
+| `apps/delu-pad/src/delu_consent.rs` | The sheet, its focus and keys, the hold's hand-off to a held request, the banner, and the read-only guide note's trigger |
 | `apps/delu-pad/src/settings.rs` | Network and privacy rows (image copy, guide row, telemetry fact, browser storage on web); guide open/import button |
 | `apps/delu-pad/src/delu_sync/ui.rs` | Sync copy: switch, host line, token host, device-name line, `.delu/` foot line; earlier-note search row copy |
 | `apps/delu-pad/src/delu_sync/stub.rs` | Web sync stub: "No folder is sent from this tab"; earlier-note search web copy |
@@ -808,7 +807,7 @@ B11 (F35):
 | File | Change |
 |---|---|
 | `apps/delu-pad/src/voice/ui.rs` | Consent sheet heading, body, path, buttons and caption; maker detection call |
-| `apps/delu-pad/src/voice/web_engine.rs` | User-agent maker detection (`Chrome` → Google, `Safari` → Apple, `Edge` → Microsoft, fallback) |
+| `apps/delu-pad/src/voice/maker.rs` | User-agent maker detection (`Chrome` → Google, `Safari` → Apple, every other browser generic) |
 | `apps/delu-pad/src/voice/page.rs` | Settings › Voice row label and description, dynamic maker; "it never goes to Delu" line |
 | `crates/delu-voice/src/title.rs` | Refuse Windows reserved device names; the one-sentence error |
 | `docs/architecture/network.md` | Shared with B8: Groq planned, browser speech row |
@@ -822,12 +821,12 @@ The mockup is a static board, not a built page and not part of the web build. It
 
 This design batch needs no build. The dev batch's checks are the existing render tests (`apps/delu-pad/src/app/render_tests.rs`, `delu_settings.rs` tests, `delu_sync` tests), plus targeted tests for "no send before confirm" and the status vocabulary. The guide's Markdown is checked by `crates/delu-doc/src/welcome.rs` (links resolve, no dead targets, under 32 KB).
 
-## 12. Open questions for the owner
+## 12. Decided (owner, 5 Dec 2026)
 
-1. **The sheet's cadence default.** This design pre-selects the saved cadence (Paragraph on a new install) inside the sheet, so confirming `Turn on Delu` enables automatic reads. The alternative is to pre-select `Only when I ask` and make the user opt in to automatic. The hold already satisfies D2 either way; the first is less friction, the second is more conservative. Recommendation: pre-select the saved cadence, as written.
-2. **Aggregator upstream naming.** OpenRouter, the Vercel gateway and OpenCode Go do not always name the final vendor. This design resolves it from the model id prefix and falls back to "the maker of the model you pick". If the owner wants an exact vendor list, it needs a bundled table, not a user-agent guess.
-3. **Groq now or later.** This design leaves Groq out of Settings and marks it planned in `network.md`, because the client is not wired. If the owner wants a visible disabled row, it needs the copy in §7.4 and a decision that a non-working row is acceptable.
-4. **Consent scope.** The hold covers the reader, relation checks and voice routing. Confirm that relation checks and voice routing are in scope; if not, they need their own sheet, which would be a second interruption.
-5. **Upgrade behavior.** Existing users with a key get the hold and the banner on the first launch after the update; the sheet opens on the next send, not at launch. Confirm that this is the intended migration (no modal at launch, no text sent until they choose).
-6. **Guide link when the note is missing.** The design imports the current welcome notes and opens the new page. Confirm that this is acceptable for a library that deleted its welcome notes; the alternative is to show the guide in a read-only viewer.
-7. **Edge / other browsers.** Edge is assumed to use Microsoft's speech service; other Chromium browsers fall back to "this browser's speech service". Confirm the Edge copy or restrict the named makers to Chrome and Safari only.
+1. **The sheet's cadence default: decided as written.** The sheet pre-selects the saved cadence (Paragraph on a new install), so confirming `Turn on Delu` is a choice about cadence as well as destination.
+2. **Aggregator upstream naming: decided.** Resolve the upstream vendor from the model id prefix, and fall back to "the maker of the model you pick". No bundled vendor table for now.
+3. **Groq: decided.** Leave it out of Settings and mark it planned in `network.md`.
+4. **Consent scope: decided.** One sheet and one hold cover the reader, the relation checks and the voice routing.
+5. **Upgrade: decided.** Implement the migration as designed. There is no modal at launch, and no text is sent until the user chooses.
+6. **A missing guide note: decided.** Show the guide in a read-only viewer. Never import notes into the user's library to show the guide.
+7. **Speech services: decided.** Name the maker only for Chrome (Google) and Safari (Apple). Every other browser gets "this browser's speech service".

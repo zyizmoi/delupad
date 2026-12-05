@@ -29,6 +29,7 @@ pub mod merge;
 pub mod merge_file;
 pub mod model;
 pub mod natural;
+pub mod not_utf8;
 pub mod palette;
 pub mod paste;
 pub mod paths;

@@ -6,6 +6,7 @@ A fun place to write. Delu Pad is a writing app with an AI that questions your d
 - Open [[Markdown basics]] to see what you can write.
 - Open [[Delu in the margin]] to meet the reader.
 - Open [[Your files]] to see where everything lives.
+- Open [[Network and privacy]] to see every way something can leave your device, and the switch for each one.
 - Open [[Shortcuts and tips]] when you want to go faster.
 
 > [!NOTE]

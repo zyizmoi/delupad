@@ -771,6 +771,59 @@ fn pictures_from_outside_are_copied_in_at_commit() {
 }
 
 #[test]
+fn imported_markdown_copies_only_pictures_inside_its_folder() {
+    let lib = library(&[]);
+    let src = lib.with_extension("confine");
+    let note = src.join("note");
+    std::fs::create_dir_all(note.join("sub")).unwrap();
+    std::fs::write(src.join("outside.png"), b"\x89PNG\r\n\x1a\noutside").unwrap();
+    std::fs::write(note.join("beside.png"), b"\x89PNG\r\n\x1a\nbeside").unwrap();
+    // A lone file: `../` above its folder is outside it; the picture beside it is copied.
+    std::fs::write(
+        note.join("page.md"),
+        "# Page\n\n![](beside.png)\n\n![](../outside.png)\n",
+    )
+    .unwrap();
+    ok(&lib, &["import", note.join("page.md").to_str().unwrap()]);
+    let assets = Store::assets_in(&lib);
+    let files = || -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&assets)
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+    assert_eq!(files().len(), 1, "{:?}", files());
+    assert!(files()[0].contains("beside"), "{:?}", files());
+    let md = std::fs::read_to_string(lib.join("page.md")).unwrap();
+    assert!(!md.contains("outside"), "{md}");
+    // A folder import: a picture above the picked folder is outside it too; one inside is copied.
+    let tree = src.join("tree");
+    std::fs::create_dir_all(tree.join("sub")).unwrap();
+    std::fs::write(tree.join("inside.png"), b"\x89PNG\r\n\x1a\ninside").unwrap();
+    std::fs::write(
+        tree.join("sub/other.md"),
+        "# Other\n\n![](../inside.png)\n\n![](../../outside.png)\n",
+    )
+    .unwrap();
+    ok(&lib, &["import", tree.to_str().unwrap()]);
+    assert_eq!(files().len(), 2, "{:?}", files());
+    assert!(
+        files().iter().any(|f| f.contains("inside")),
+        "{:?}",
+        files()
+    );
+    let other = json(&lib, &["path", "other"]);
+    let other = std::fs::read_to_string(other["file"].as_str().unwrap()).unwrap();
+    assert!(other.contains("inside"), "{other}");
+    assert!(!other.contains("outside"), "{other}");
+}
+
+#[test]
 fn refs_tell_mentions_apart_and_take_a_second_argument() {
     let lib = library(&[("Plan", PLAN), ("A", "a"), ("B", "b")]);
     let ins = json(&lib, &["insert", "Plan", "--md", "- [[A]]\n- [[B]]"]);

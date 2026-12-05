@@ -861,6 +861,29 @@ impl SharedStore {
     pub fn scroll_top(&self, id: &str) -> Option<(usize, f32)> {
         self.on(id, |s| s.scroll_top(id)).flatten()
     }
+    /// Every top-level folder's files refused as non-UTF-8, tagged with `top`, sorted by
+    /// path. Read after a list or an open, never per frame.
+    pub fn not_utf8(&self) -> Vec<delu_doc::not_utf8::NotUtf8File> {
+        let sh = self.0.borrow();
+        let mut out = vec![];
+        for r in sh.tops.folders.iter() {
+            let key = r.key.clone();
+            let Some(s) = r.store.as_ref() else { continue };
+            for f in s.not_utf8() {
+                let mut f = f.clone();
+                f.top = key.clone();
+                out.push(f);
+            }
+        }
+        drop(sh);
+        out.sort_by(|a, b| {
+            a.rel
+                .cmp(&b.rel)
+                .then_with(|| a.top.cmp(&b.top))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        out
+    }
     pub fn remember_scroll(&self, id: &str, top: Option<(usize, f32)>) {
         self.on(id, |s| s.remember_scroll(id, top));
     }

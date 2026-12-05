@@ -2840,10 +2840,55 @@ impl Workspace {
                         |w, i, cx| w.set_pref(|p| p.search_engine = ["", "baidu", "bing", "duckduckgo"][i].into(), cx), cx)
                 }).into_any_element(),
             ]).collect()))
-            .child(group("group-privacy", Some(tr("网络与隐私", "Network and privacy")), vec![
-                row(tr("自动下载网络图片", "Download web images"), desc(tr("关闭后不联网，网络图片显示为占位，点击单独加载。", "When off the app stays offline; web images show a placeholder you can click to load.")),
-                    switch("pref-remote", p.remote_images).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.remote_images = !p.remote_images, cx)))).into_any_element(),
-            ]))
+            .child(group("group-privacy", Some(tr("网络与隐私", "Network and privacy")), {
+                let mut rows = vec![
+                    row(
+                        tr("下载网络图片", "Download web images"),
+                        desc(tr(
+                            "关闭：不下载图片。笔记里的网络图片显示为占位，点击才加载那一张。打开：笔记显示的图片从笔记里的地址获取。",
+                            "Off: no image is downloaded. A note shows a placeholder; click it to load that one picture. On: pictures shown in a note are fetched from the address in the note.",
+                        )),
+                        switch("pref-remote", p.remote_images).on_click(cx.listener(
+                            |w, _, _, cx| w.set_pref(|p| p.remote_images = !p.remote_images, cx),
+                        )),
+                    )
+                    .into_any_element(),
+                    row(
+                        tr("每一条网络路径", "Every network path"),
+                        desc(tr(
+                            "每一条能连上网的路径，以及打开它的开关。",
+                            "Every path that can reach a network, and the switch that turns it on.",
+                        )),
+                        button("privacy-guide", tr("阅读指南", "Read the guide")).on_click(
+                            cx.listener(|w, _, window, cx| w.open_network_guide(window, cx)),
+                        ),
+                    )
+                    .into_any_element(),
+                    row(
+                        tr("遥测与远程资源", "Telemetry and remote assets"),
+                        desc(tr(
+                            "没有。没有统计、崩溃报告、更新检查、远程字体或第三方资源。",
+                            "None. No analytics, crash reports, update check, remote fonts or third-party assets.",
+                        )),
+                        div().into_any_element(),
+                    )
+                    .into_any_element(),
+                ];
+                if cfg!(target_family = "wasm") {
+                    rows.push(
+                        row(
+                            tr("浏览器存储", "Browser storage"),
+                            desc(tr(
+                                "笔记保存在这个浏览器里，没有加密。清除网站数据会删掉它们。重要的工作请放在文件夹里。",
+                                "Notes are stored in this browser, not encrypted. Clearing site data erases them. Keep real work in a folder.",
+                            )),
+                            div().into_any_element(),
+                        )
+                        .into_any_element(),
+                    );
+                }
+                rows
+            }))
             .into_any_element()
     }
 

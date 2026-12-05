@@ -82,7 +82,12 @@ fn read_request(s: &mut TcpStream) -> (String, String) {
 }
 
 /// The proxy, with every route pointed at upstream `up`.
-fn rig(up: u16, _hits: Arc<AtomicUsize>) -> Rig {
+fn rig(up: u16, hits: Arc<AtomicUsize>) -> Rig {
+    rig_allowing(up, hits, None)
+}
+
+/// `rig`, with the guard limited to pages on `allow` when given.
+fn rig_allowing(up: u16, _hits: Arc<AtomicUsize>, allow: Option<Vec<u16>>) -> Rig {
     let listener = delu_dev_proxy::bind(0).unwrap();
     let port = listener.local_addr().unwrap().port();
     let mut routes = default_routes();
@@ -99,7 +104,7 @@ fn rig(up: u16, _hits: Arc<AtomicUsize>) -> Rig {
     let proxy = Arc::new(Proxy::new(
         routes,
         Arc::new(keys),
-        Guard::new(port, None),
+        Guard::new(port, allow),
         move |l| sink.lock().unwrap().push(l.to_owned()),
     ));
     std::thread::spawn(move || serve(&listener, &proxy));
@@ -417,6 +422,29 @@ fn strangers_are_refused_before_anything_is_forwarded() {
 }
 
 #[test]
+fn only_the_allowed_page_origin_may_call_the_proxy() {
+    let (up, hits) = echo();
+    let r = rig_allowing(up, Arc::clone(&hits), Some(vec![8791]));
+    let page = |origin: &str| {
+        fetch(
+            r.port,
+            "POST",
+            "/anthropic/v1/messages",
+            &[("Origin", origin)],
+            "{}",
+        )
+    };
+    assert_eq!(page("http://localhost:9999").status, 403);
+    assert_eq!(page("http://127.0.0.1:3000").status, 403);
+    assert_eq!(page("http://localhost:8791").status, 200);
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "only the allowed page arrived"
+    );
+}
+
+#[test]
 fn bad_requests_get_clear_errors_the_page_can_read() {
     let (up, hits) = echo();
     let r = rig(up, Arc::clone(&hits));
@@ -446,6 +474,17 @@ fn bad_requests_get_clear_errors_the_page_can_read() {
     ] {
         assert_eq!(fetch(r.port, "POST", bad, &o, "{}").status, 400, "{bad}");
     }
+    // A provider path the app never calls stays out of reach, with a readable error.
+    let foreign = fetch(r.port, "POST", "/anthropic/v1/complete", &o, "{}");
+    assert_eq!(foreign.status, 404);
+    assert_eq!(foreign.header("access-control-allow-origin"), Some(ORIGIN));
+    assert!(
+        foreign
+            .body
+            .contains("the dev proxy forwards only the app's endpoints"),
+        "{}",
+        foreign.body
+    );
     assert_eq!(
         fetch(r.port, "PUT", "/anthropic/v1/x", &o, "{}").status,
         405

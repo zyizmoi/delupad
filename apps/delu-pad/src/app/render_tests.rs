@@ -4501,3 +4501,787 @@ fn a_dated_margin_source_is_drawn_with_its_date(cx: &mut TestAppContext) {
         "the card's earlier note is drawn with its date"
     );
 }
+
+/// UTF-16LE with its BOM: `FF FE` is invalid UTF-8, so the library refuses the file
+/// (`docs/design/non-utf8-warning.md` §1).
+fn utf16(text: &str) -> Vec<u8> {
+    let mut out = vec![0xff, 0xfe];
+    for u in text.encode_utf16() {
+        out.extend_from_slice(&u.to_le_bytes());
+    }
+    out
+}
+
+/// [`open_files_with`] over bytes: a non-UTF-8 note is not a `String`.
+fn open_bytes_with<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(&str, &[u8])],
+    open_first: bool,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    crate::test_state::fresh(cx);
+    let dir =
+        std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).expect("temp library");
+    for (name, bytes) in files {
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("folder");
+        }
+        std::fs::write(path, bytes).expect("note");
+    }
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::editor::keymap::bind_keys(cx);
+        super::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>().add_folder(&dir).expect("added");
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    if open_first {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                let id = w
+                    .entries
+                    .iter()
+                    .next()
+                    .map(|e| e.id.clone())
+                    .expect("the note is listed");
+                w.open(&id, window, cx);
+            })
+        });
+        cx.run_until_parked();
+    }
+    (ws, cx)
+}
+
+/// A refused file is in the snapshot the rows read, the sidebar and the phone library draw
+/// with it, its row opens the explanation rather than a document, and its bytes never move.
+#[gpui::test]
+fn a_refused_file_is_badged_and_opens_the_explanation(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            (
+                "Parking.md",
+                b"# Parking\n\nCities copy the same parking quota.\n",
+            ),
+            ("Essays/Draft.md", &utf16("# Draft\n")),
+        ],
+        true,
+    );
+    let (path, before) = ws.read_with(cx, |w, _| {
+        assert_eq!(w.refused.len(), 1, "{:?}", w.refused);
+        assert_eq!(w.refused[0].rel, "Essays/Draft.md");
+        let p = w.refused[0].path.clone();
+        let bytes = std::fs::read(&p).expect("the refused file");
+        (p, bytes)
+    });
+    assert_eq!(before, utf16("# Draft\n"));
+    // The desktop tree draws with the group in it (§2), and its click opens the dialog.
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("refused-row").is_some(),
+        "the refused row is drawn"
+    );
+    ws.update_in(cx, |w, _window, cx| {
+        let current = w.current.clone();
+        w.open_refused(&path, cx);
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
+        // §4.2: the page behind it does not change.
+        assert_eq!(w.current, current);
+    });
+    // The dialog draws over the page without a GPUI debug assert, then closes back to it.
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.close_refused(cx);
+        assert!(w.refused_dialog.is_none());
+    });
+    // The phone's library draws too, with the group at the end of its list. The layout must be
+    // Compact before the view changes: at a wider one `shell_home` reopens a note on the next
+    // frame, and the phone library is never drawn.
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.view = View::Default;
+        w.mobile.drawer = false;
+        // A sidebar open in a narrow window widens it (`render_root`): the phone's library has none.
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("refused-row").is_some(),
+        "the phone row is drawn"
+    );
+    assert!(
+        cx.debug_bounds("refused-sentence").is_some(),
+        "the phone's sentence is drawn"
+    );
+    assert_eq!(std::fs::read(&path).expect("still there"), before);
+    assert_eq!(
+        delu_doc::not_utf8::NOT_UTF8_LABEL,
+        "Not UTF-8 — left untouched"
+    );
+    // Owner decision 3: the folder's own page shows the group too.
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == "Essays")
+            .map(|e| e.id.clone())
+            .expect("the folder is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&folder, window, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("folder-refusals").is_some(),
+        "the folder page shows the group"
+    );
+    assert_eq!(std::fs::read(&path).expect("still there"), before);
+}
+
+/// The notice is one toast per file per window session, and one toast for a batch (§3).
+#[gpui::test]
+fn the_notice_is_shown_once_per_file(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        true,
+    );
+    let count = |cx: &mut TestAppContext| {
+        let shown = cx.update(crate::design::toast::titles);
+        shown
+            .iter()
+            .filter(|t| *t == delu_doc::not_utf8::NOT_UTF8_LABEL)
+            .count()
+    };
+    assert_eq!(count(cx), 1, "the first list announces it");
+    // A second list with the same file says nothing new.
+    ws.update(cx, |w, cx| {
+        w.entries.set(w.store.list());
+        w.sort();
+        w.refresh_refusals(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(count(cx), 1);
+    // A second refused file is a second announcement.
+    let dir = ws.read_with(cx, |w, _| w.refused[0].path.parent().unwrap().to_path_buf());
+    std::fs::create_dir_all(dir.join("Letters")).expect("folder");
+    std::fs::write(dir.join("Letters/Old.md"), utf16("Old")).expect("second refusal");
+    ws.update(cx, |w, cx| {
+        w.entries.set(w.store.list());
+        w.sort();
+        w.refresh_refusals(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |w, _| w.refused.len()), 2);
+    assert_eq!(count(cx), 2);
+}
+
+/// Opening a refused id (a stale wikilink, a kept row) lands on the explanation, not the
+/// editor; the open note stays.
+#[gpui::test]
+fn try_open_on_a_refused_note_does_not_open_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        false,
+    );
+    let (id, path, before, current) = ws.read_with(cx, |w, _| {
+        let f = &w.refused[0];
+        (
+            f.id.clone(),
+            f.path.clone(),
+            std::fs::read(&f.path).unwrap(),
+            w.current.clone(),
+        )
+    });
+    let opened = ws.update_in(cx, |w, window, cx| w.try_open(&id, window, cx));
+    assert!(!opened);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.current, current, "nothing was opened instead");
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
+    });
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+/// A note open while its file turns non-UTF-8: read-only, the unsaved text in 版本历史, and
+/// no save — ⌘S or otherwise — writes over the other program's bytes.
+#[gpui::test]
+fn an_open_note_that_turns_utf16_goes_read_only(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[(
+            "Parking.md",
+            b"# Parking\n\nCities copy the same parking quota.\n",
+        )],
+        true,
+    );
+    cx.simulate_keystrokes("x");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| assert!(w.unsaved, "a change is pending"));
+    let path = ws.read_with(cx, |w, _| {
+        w.current
+            .as_deref()
+            .and_then(|id| w.store.file_path(id))
+            .expect("the open note's file")
+    });
+    let bytes = utf16("Parking");
+    std::fs::write(&path, &bytes).expect("another program wrote it");
+    // Even a save asked for now (`flush`) refuses: nothing is written.
+    assert!(ws.update(cx, |w, cx| w.flush(cx)));
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert!(ed.read_only && ed.locked, "the editor is read only");
+        assert!(!w.unsaved, "the buffer is parked, not pending");
+        let id = w.current.clone().unwrap();
+        let versions = w.store.with(Some(&id), |s| Ok(s.versions(&id))).unwrap();
+        assert!(!versions.is_empty(), "the unsaved text is in 版本历史");
+        assert!(w.refused.iter().any(|f| f.id == id));
+    });
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        bytes,
+        "the file is untouched"
+    );
+    // The 2 s look lands on the same place, and says so once.
+    let settled = ws.update(cx, |w, cx| w.refresh_external(None, cx));
+    assert!(!settled);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let shown = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        shown
+            .iter()
+            .any(|t| t == delu_doc::not_utf8::NOT_UTF8_LABEL),
+        "{shown:?}"
+    );
+}
+
+/// The phone's row says the whole sentence under the path; the tablet's (the drawer) shows the
+/// compact badge (§2.2).
+#[gpui::test]
+fn the_phone_row_says_the_whole_sentence(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        true,
+    );
+    // Compact first (at a wider layout `shell_home` reopens a note when the view changes), then
+    // the library screen, which is the phone's home.
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.view = View::Default;
+        w.mobile.drawer = false;
+        // A sidebar open in a narrow window widens it (`render_root`): the phone's library has none.
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("refused-sentence").is_some(),
+        "the phone's second line is the sentence"
+    );
+    // The layout change itself closes the drawer, so it settles first; then the drawer opens over
+    // the page, which is where the tablet's rows are.
+    draw(cx, &ws, (820., 1100.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (820., 1100.));
+    assert!(
+        cx.debug_bounds("refused-badge").is_some(),
+        "the tablet row's badge is compact"
+    );
+}
+
+/// The refused group takes the sidebar's keyboard cursor on the desktop and in the drawer:
+/// the arrows reach it, Enter opens the explanation, Esc closes it (§2.3).
+#[gpui::test]
+fn the_refused_row_takes_the_sidebar_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        true,
+    );
+    let key = ws.read_with(cx, |w, _| crate::tree_keys::refused_key(&w.refused[0]));
+    let path = ws.read_with(cx, |w, _| w.refused[0].path.clone());
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    // F6's route: the keys on the sidebar, the cursor on the open note's row.
+    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    // End goes to the group after the tree; its row is ringed while the keys are here.
+    cx.simulate_keystrokes("end");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.tree_cursor.as_deref(), Some(key.as_str()));
+        assert_eq!(w.tree_lit.as_deref(), Some(key.as_str()));
+    });
+    assert!(
+        cx.debug_bounds("sidebar-label-focused").is_some(),
+        "the refused row is ringed"
+    );
+    // Enter: the explanation, with the page behind it unchanged.
+    let current = ws.read_with(cx, |w, _| w.current.clone());
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
+        assert_eq!(w.current, current);
+    });
+    // Esc, with the dialog's keys, closes it back to the row.
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| assert!(w.refused_dialog.is_none()));
+    // The drawer has the same rows and the same keys. The layout change itself closes the
+    // drawer, so it settles first; then it opens over the page.
+    draw(cx, &ws, (820., 1100.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (820., 1100.));
+    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
+    draw(cx, &ws, (820., 1100.));
+    cx.simulate_keystrokes("end");
+    draw(cx, &ws, (820., 1100.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.tree_cursor.as_deref(), Some(key.as_str()));
+        assert_eq!(w.tree_lit.as_deref(), Some(key.as_str()));
+    });
+    assert!(
+        cx.debug_bounds("touch-row-ring").is_some(),
+        "the drawer's refused row is ringed"
+    );
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (820., 1100.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()))
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (820., 1100.));
+    ws.read_with(cx, |w, _| assert!(w.refused_dialog.is_none()));
+}
+
+// ---- the consent sheet, the hold and its banner (privacy UX B8)
+
+/// A note open, a remote provider picked, and a key in a throwaway store: the hold is real.
+#[cfg(not(target_family = "wasm"))]
+fn ready_remote(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.update(|_, app| {
+        crate::delu_settings::use_test_secrets(app);
+        crate::delu_settings::save_test_key(
+            app,
+            crate::delu_settings::Provider::Anthropic,
+            "sk-test-000000000000",
+        );
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = crate::delu_settings::Provider::Anthropic;
+                p.reader.model.clear();
+                p.reader.confirmed.clear();
+            },
+            cx,
+        );
+    });
+}
+
+#[gpui::test]
+fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.consent_held),
+        "a saved remote key holds the reader until it is confirmed"
+    );
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    for s in SIZES {
+        draw(cx, &ws, s);
+        assert!(
+            cx.debug_bounds("consent-sheet").is_some(),
+            "{s:?}: the sheet is drawn"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_held_banner_draws_until_it_is_closed_for_the_session(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    assert!(cx.debug_bounds("consent-banner").is_some());
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_consent::ConsentUi>()
+            .banner_hidden = true;
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(cx.debug_bounds("consent-banner").is_none());
+    // a new launch (a fresh UI) brings it back while the hold remains
+    cx.update(|_, app| app.set_global(crate::delu_consent::ConsentUi::default()));
+    draw(cx, &ws, (1360., 900.));
+    assert!(cx.debug_bounds("consent-banner").is_some());
+}
+
+#[gpui::test]
+fn the_settings_cadence_reads_held_and_offers_review(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for s in SIZES {
+        draw(cx, &ws, s);
+        assert!(
+            cx.debug_bounds("cadence-held").is_some(),
+            "{s:?}: the held hint is drawn"
+        );
+    }
+}
+
+/// A counting `MockLlm` as the bridge's client (the fake transport): a run would show in `calls`.
+#[cfg(not(target_family = "wasm"))]
+fn fake_bridge(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> std::sync::Arc<delu_ai::MockLlm> {
+    use std::sync::Arc;
+
+    let mock = Arc::new(delu_ai::MockLlm::new());
+    let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+    let built = crate::delu_reader::provider::Built {
+        client: delu_reader::SharedLlm::new(crate::delu_reader::provider::Llm(shared)),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "claude-haiku-5-5".into(),
+        },
+        mock: false,
+        refusal: None,
+    };
+    ws.update(cx, |w, _| {
+        let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
+        bridge.set_client(&built);
+        w.reader.mock = false;
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        assert!(w.reader.consent_held);
+    });
+    mock
+}
+
+/// No provider request is made while the hold is on: the bridge's MockLlm (the fake transport) is
+/// not called by Check me, and confirming the sheet runs it once.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_hold_sends_nothing_and_confirming_releases_the_request(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    assert_eq!(mock.calls(), 0, "the hold sent nothing");
+    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert_eq!(
+        cx.update(|_, app| crate::delu_consent::pending(app)),
+        Some(crate::delu_consent::Action::CheckMe)
+    );
+
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    cx.run_until_parked();
+    assert!(!cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(mock.calls() > 0, "Turn on Delu releases the held Check me");
+}
+
+/// `Not now` is no consent: the held Check me is dropped, nothing is sent, and automatic work never
+/// reopens the sheet on its own.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(cx.update(|_, app| crate::delu_consent::is_open(app)));
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), 0, "Not now sends nothing");
+    assert!(!cx.update(|_, app| crate::delu_consent::is_open(app)));
+    assert!(cx.update(|_, app| !crate::delu_consent::auto_allowed(app)));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.consent_held),
+        "the hold remains"
+    );
+}
+
+/// A new callout keeps the writer's last colours but not a remembered glyph:
+/// the pear `!` is the default, a picked emoji stays with its callout.
+#[gpui::test]
+fn new_callouts_keep_the_last_colour_but_not_the_last_emoji(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    let (ws, cx) = open_with_note(cx);
+    let kind = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note is open")
+                .read(cx)
+                .new_callout_kind()
+        })
+    };
+    crate::editor::emoji::save_callout(None, None, Some("💡"));
+    assert_eq!(
+        kind(&ws, cx),
+        BlockKind::Callout {
+            emoji: "!".into(),
+            bg: None,
+            border: None,
+            text_color: None,
+            md: Some("note".into()),
+        },
+        "plain, with the pear glyph"
+    );
+    crate::editor::emoji::save_callout(Some("light-blue"), Some("blue"), None);
+    assert_eq!(
+        kind(&ws, cx),
+        BlockKind::Callout {
+            emoji: "!".into(),
+            bg: Some(crate::model::ColorName("light-blue".into())),
+            border: Some(crate::model::ColorName("blue".into())),
+            text_color: None,
+            md: Some("note".into()),
+        },
+        "the last colours are kept"
+    );
+    crate::editor::emoji::save_callout(None, None, None);
+}
+
+/// Typing `[[` opens the link picker, Enter makes a wiki chip, and Esc leaves
+/// the raw text; the phone toolbar's `[[` key takes the same path.
+#[gpui::test]
+fn typing_double_bracket_opens_the_link_picker(cx: &mut TestAppContext) {
+    use crate::editor::links::MentionKind;
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_library(cx, &["Ideas", "Parking"]);
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed")
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&parking, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let caret = |ed: &Entity<crate::editor::view::Editor>, cx: &mut VisualTestContext| {
+        ed.update(cx, |e, cx| {
+            let b = e.core.units()[1].id;
+            let end = e.core.len_of(b);
+            e.core.sel = Selection::caret(Pos::new(b, end));
+            cx.notify();
+        });
+        cx.update(|window, cx| window.focus(&ed.read(cx).focus.clone(), cx));
+    };
+    caret(&ed, cx);
+    cx.simulate_input("[[");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.mention
+                .as_ref()
+                .is_some_and(|m| m.kind == MentionKind::Wiki),
+            "the picker is open"
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    let (text, link) = ed.read_with(cx, |e, _| {
+        let t = e.core.text_of(e.core.units()[1].id).expect("text");
+        (
+            t.text.clone(),
+            t.spans()
+                .find_map(|(_, m)| m.link.clone())
+                .expect("the link mark"),
+        )
+    });
+    assert!(text.ends_with("Ideas"), "{text}");
+    assert_eq!(link, "delu-wiki:Ideas", "the writer's mark");
+
+    // Esc leaves the raw query, and the next parse can chipify it.
+    caret(&ed, cx);
+    cx.simulate_input("[[Park");
+    cx.simulate_keystrokes("escape");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.mention.is_none(), "Esc closed the picker");
+        let t = e.core.text_of(e.core.units()[1].id).expect("text");
+        assert!(t.text.ends_with("[[Park"), "{}", t.text);
+    });
+
+    // The phone toolbar's `[[` key opens the same picker.
+    cx.update(|window, cx| {
+        let ed = ed.clone();
+        ed.update(cx, |e, cx| e.touch_insert("[[", window, cx));
+    });
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.mention
+                .as_ref()
+                .is_some_and(|m| m.kind == MentionKind::Wiki),
+            "the touch key opens the picker"
+        );
+    });
+}
+
+/// The selection bar puts Highlight and Note first (DESIGN.md §7), fits at
+/// 1000, and a click on the top bar puts it away while the selection stays.
+#[gpui::test]
+fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (1440., 900.));
+    let hl = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight on the bar");
+    let note = cx.debug_bounds("tb-note").expect("Note on the bar");
+    assert!(
+        hl.origin.x < note.origin.x,
+        "Highlight, then Note: {hl:?} {note:?}"
+    );
+    draw(cx, &ws, (1000., 900.));
+    let hl = cx
+        .debug_bounds("tb-highlight")
+        .expect("Highlight fits at 1000");
+    assert!(
+        hl.right() <= px(1000.),
+        "the bar stays inside the pane: {hl:?}"
+    );
+    // A press on the top bar hides the bar; the words stay selected.
+    let before = ws.read_with(cx, note_place);
+    cx.simulate_click(point(px(500.), px(6.)), Modifiers::none());
+    draw(cx, &ws, (1000., 900.));
+    assert!(
+        cx.debug_bounds("tb-highlight").is_none(),
+        "the bar went with the click"
+    );
+    assert_eq!(ws.read_with(cx, note_place), before);
+}
+
+/// A new note starts with the caret in its title (audit #53): the title is
+/// where a writer names the note, and its 38 px line is not a block heading.
+#[gpui::test]
+fn a_new_note_starts_in_the_title(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.new_doc(window, cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the new note is open");
+        let e = ed.read(cx);
+        assert_eq!(
+            e.core.sel.head.block,
+            delu_doc::editor::core::TITLE,
+            "the caret is in the title"
+        );
+    });
+}
+
+/// ⌘\ works the phone drawer, as the top-left control does (S2): it opens over
+/// the note, closes on the second press with the caret back, and does nothing
+/// on the library screen. A tablet keeps it too.
+#[gpui::test]
+fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the key opens the drawer"
+    );
+    // its rows are drawn (the slide is motion, not content)
+    let cur = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note");
+    assert!(
+        cx.debug_bounds(Box::leak(format!("tr-doc-{cur}").into_boxed_str()))
+            .is_some(),
+        "the drawer is drawn"
+    );
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "a second press shuts it"
+    );
+    assert!(editor_focused(&ws, cx), "the caret is back");
+
+    // The library screen is the phone's home, not an overlay.
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer));
+    assert_eq!(ws.read_with(cx, |w, _| w.sidebar_open), sidebar);
+
+    // A tablet's drawer still answers the key.
+    ws.update(cx, |w, cx| w.show_view(View::Doc, cx));
+    draw(cx, &ws, (820., 1100.));
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (820., 1100.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+}

@@ -8,6 +8,19 @@ Delu Pad is a writing app for people who think by writing. As you draft, an AI r
 
 **Status: pre-alpha (0.1.0, internal).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu mocked by default. Live AI works only through the dev keychain. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
 
+## Privacy and network
+
+Delu Pad has no account, no telemetry, no crash reporting, no update check and no analytics. Your notes are plain Markdown in a folder you own; keys live in the OS keychain (memory only on the web). Nothing leaves the device unless you turn it on:
+
+- **Delu** sends the paragraphs it reads, and up to five short passages from earlier notes when it looks for contradictions, to the provider you pick. A one-time sheet names the host before the first read.
+- **Sync** sends this folder, including `.delu/`, to the git remote you name.
+- **Earlier-note search** downloads a 30 MB model once from huggingface.co, then runs on the device; matched passages can travel with a Delu read.
+- **Web images** are off by default; a click loads one.
+- **Voice** runs on the device where the browser can; cloud speech sends audio to Google or Apple only after a sheet names the maker. Groq is planned, not in this build.
+- **Links and web search** open in your browser and send the address or the selected text to the site you chose.
+
+The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/network.md](docs/architecture/network.md) list every host and switch. Delu never writes your text.
+
 ## Platforms
 
 - macOS, Windows and Linux desktop apps
@@ -62,14 +75,14 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `just web-release` | Release web build in `target/web-release` | `scripts/web-build.sh` |
 | `just android` | Debug APK on an emulator: builds, boots `AVD` (default `delu_phone`) if no device is attached, installs, launches `app.delu.pad` and follows its logcat. `ATTACH_ORCA=1` also runs `orca emulator attach` | `scripts/android-dev.sh` |
 | `just apk` | Debug APK only, into `target/android/delu-pad-debug.apk` | `scripts/android-build.sh` |
-| `just proxy` | Dev proxy for live AI in the web build, on `http://127.0.0.1:8830`; reads the `delu-pad-dev` keychain key. Flags pass through: `just proxy --allow-port 8791` | `scripts/dev-proxy` |
+| `just proxy` | Dev proxy for live AI in the web build, on `http://127.0.0.1:8830`; reads the `delu-pad-dev` keychain key. Serves only the app's endpoints, and only pages on the web dev page's port (8791 unless `PAGE_PORT` says otherwise); `--allow-port` overrides. Flags pass through: `just proxy --allow-port 8840` | `scripts/dev-proxy` |
 | `just web-ai` | Dev proxy plus the web dev build together; prints `http://127.0.0.1:8791/?debug&ai=proxy`, which preselects "OpenCode Go via dev proxy". Reuses a proxy already running, stops its own on exit. `PORT`, `PROXY_PORT`, `WATCH=0` | `scripts/web-ai.sh` |
 | `just fake-llm` | Fake LLM server on `http://127.0.0.1:8819` (`just fake-llm --port 8820` to change it) | `scripts/fake-llm-server.py` |
 | `just keys` | Dev API keys in the Keychain: `just keys set anthropic`, `list`, `rm` (see [API keys](#api-keys-for-development)) | `scripts/keys.sh` |
 | `just ci` | The CI: the DAG in `cicd/ci.yaml`, run with Dagu | `scripts/ci-local.sh` |
 | `just hot` | Opt-in hot patching of the native macOS app on a scratch library (launches the GUI; see [docs/research/research-hot-reload.md](docs/research/research-hot-reload.md)) | `scripts/mac-hot.sh` |
 | `just ci-ui` | Dagu's web UI for the DAGs, on `http://127.0.0.1:8099` | `dagu server` ([cicd/README.md](cicd/README.md)) |
-| `?debug` | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers | web page |
+| `?debug` (dev builds only) | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers. Release builds ignore it. | web page |
 | `?input=touch` | Web URL flag: forces touch input (`?input=pointer` forces the mouse), for testing | web page |
 | `?ai=proxy` | Web URL flag, dev build with `?debug`: preselects "OpenCode Go via dev proxy" (`just web-ai` prints the address) | web page |
 | `?lib=<name>` | Web URL flag: opens the library bundled as `libraries/<name>.qmdb` (default `delu`; the quick builds also carry `delu-graph` and `delu-demo`) | web page |
@@ -94,11 +107,11 @@ cargo run -p delu-evals -- --client live --provider anthropic --model claude-hai
     --replay evals/cassettes/haiku                         # offline and free, no key needed
 
 just proxy / just web-ai           # the same through just; web-ai also serves the page
-scripts/dev-proxy                  # web build: http://127.0.0.1:8830, adds the key to /anthropic, /openai, ...
+scripts/dev-proxy                  # web build: http://127.0.0.1:8830, the app's endpoints for the page on 8791
 ```
 
 - **Native debug app:** when Settings has no key of its own for a provider, the key comes from the dev keychain. The key row reads "From dev keychain" and cannot be revealed. A pasted key takes precedence.
-- **Web debug build:** a browser cannot read the Keychain, and the key must not reach the page. Start `scripts/dev-proxy`, open a quick web build (`scripts/web-dev.sh`, which builds with the `dev-proxy` cargo feature) with `?debug` and pick "<Provider> via dev proxy". The release web build (`scripts/web-build.sh`) is built without that feature and has none of this code or text. The proxy listens on 127.0.0.1 only, accepts pages on localhost only, drops the page's own credentials, and logs a method, a path and a status (never headers or bodies).
+- **Web debug build:** a browser cannot read the Keychain, and the key must not reach the page. Start `scripts/dev-proxy`, open a quick web build (`scripts/web-dev.sh`, which builds with the `dev-proxy` cargo feature) with `?debug` and pick "<Provider> via dev proxy". The release web build (`scripts/web-build.sh`) is built without that feature and has none of this code or text. The proxy listens on 127.0.0.1 only, accepts pages on the web dev page's port only (8791 unless `PAGE_PORT` names another), forwards only the endpoints the app calls, drops the page's own credentials, and logs a method, a path and a status (never headers or bodies).
 - **Release builds** never read dev keys: the reader is compiled in only with the `dev-keys` feature and `debug_assertions`. `cargo xtask guard no-dev-keys` proves a release build carries no trace.
 - Cassettes hold replies and token counts only, never keys or headers; a test scans them.
 - Check the setup without real keys: `scripts/test-dev-keys.sh` (throwaway keychain service and the fake LLM server).

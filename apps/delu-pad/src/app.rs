@@ -790,6 +790,16 @@ pub struct Workspace {
     pub(crate) graph_sub: Option<gpui::Subscription>,
     pub(crate) gx: crate::delu_graph::ui::GraphUi,
     pub(crate) shell: crate::delu_shell::Shell,
+    /// The files the last list (or an open) refused as non-UTF-8, shared by every surface:
+    /// the sidebar group, the footer count, the toast and the dialog (`refused_dialog`).
+    pub(crate) refused: Vec<delu_doc::not_utf8::NotUtf8File>,
+    /// The files already announced in a toast, once per window session (by path).
+    announced_not_utf8: std::collections::HashSet<std::path::PathBuf>,
+    /// The refused file the explanation dialog is about, by path.
+    refused_dialog: Option<std::path::PathBuf>,
+    /// The open note made read-only because its file is not UTF-8 any more (by id), so
+    /// the editor can be editable again once it is text.
+    refused_ro: Option<String>,
     /// The sidebar's flattened lists (`sidebar_model.rs`).
     pub(crate) sidebar_model: crate::sidebar_model::SidebarModel,
     /// Voice capture (src/voice/): nothing is held at rest.
@@ -804,6 +814,9 @@ pub struct Workspace {
     start_later: bool,
     /// The loading layer covered the note area when the listing came back: it fades out there.
     load_cover: bool,
+    /// The built-in "Network and privacy" guide, read-only, when the library has no such note (the
+    /// viewer never imports one; owner decision, 5 Dec 2026).
+    pub(crate) guide: Option<std::rc::Rc<Vec<crate::model::Block>>>,
     _subs: Vec<Subscription>,
 }
 
@@ -1376,14 +1389,22 @@ impl Workspace {
             graph_sub: None,
             shell: Default::default(),
             sidebar_model: Default::default(),
+            refused: vec![],
+            announced_not_utf8: Default::default(),
+            refused_dialog: None,
+            refused_ro: None,
             voice: Default::default(),
             mobile: Default::default(),
             sync: Default::default(),
             start_later: start_later && document.is_none() && !quick,
             load_cover: false,
+            guide: None,
             _subs: subs,
         };
         ws.sort();
+        // The library may have been listed here, not in the background (`loading`): the
+        // refusals and their once-a-file toast ride the same call the background path uses.
+        ws.refresh_refusals(cx);
         ws.load_page_view();
         // With no folder open the window shows the empty state; only a quick note
         // window starts a document of its own. The main window returns to the
@@ -1496,6 +1517,7 @@ impl Workspace {
     ) {
         self.entries.set(entries);
         self.sort();
+        self.refresh_refusals(cx);
         self.load_page_view();
         self.load_cover = matches!(self.view, View::Default | View::Folder);
         if std::mem::take(&mut self.start_later)
@@ -1599,6 +1621,7 @@ impl Workspace {
                 }
                 w.entries.set(entries);
                 w.sort();
+                w.refresh_refusals(cx);
                 cx.notify();
             });
         })
@@ -1627,6 +1650,8 @@ impl Workspace {
     pub(crate) fn sort(&mut self) {
         let _s = crate::devtools::span("sort");
         self.reapply_pending_tree_writes();
+        // Every path that changes the rows ends here: the refusals move with them.
+        self.sync_refusals();
         // The places sorted, then the entries moved once: sorting 15,000 entries in place moved
         // each (a few hundred bytes) a dozen times, 2-3 ms; a list already in order is left as is.
         let list = &self.entries;
@@ -1686,10 +1711,18 @@ impl Workspace {
             self.set_sidebar(true, cx);
             return;
         }
-        // a tablet has the library as a drawer (no sidebar beside the page): the key opens it
+        // A phone or a tablet has the library as a drawer (no sidebar beside the
+        // page): there the key works the drawer, as the top-left control does.
+        // The phone's library screen is the home screen, not an overlay, so the
+        // key does nothing there.
+        if self.layout_seen == crate::delu_mobile::Layout::Compact {
+            if self.view != View::Default {
+                self.toggle_drawer(cx);
+            }
+            return;
+        }
         if self.layout_seen == crate::delu_mobile::Layout::Medium && self.view != View::Settings {
-            self.mobile.drawer = !self.mobile.drawer;
-            cx.notify();
+            self.toggle_drawer(cx);
             return;
         }
         let open = !self.sidebar_open;
@@ -1862,6 +1895,17 @@ impl Workspace {
         {
             return self.open_folder(id, window, cx);
         }
+        // A file the library refused (its bytes are not UTF-8): the explanation, not an open,
+        // and the page behind it stays exactly as it is (§4.1).
+        let refused = self
+            .refused
+            .iter()
+            .find(|f| f.id == id && Some(&f.top) == self.store.top_of(id).as_ref())
+            .map(|f| f.path.clone());
+        if let Some(path) = refused {
+            self.open_refused(&path, cx);
+            return false;
+        }
         if self.view != View::Doc {
             self.nav_capture(cx);
             self.view = View::Doc;
@@ -1926,6 +1970,13 @@ impl Workspace {
         let doc = match loaded {
             Ok(d) => d,
             Err(e) => {
+                if e.downcast_ref::<delu_doc::not_utf8::NotUtf8>().is_some() {
+                    // Not UTF-8 on disk since the list: record it without reading and explain
+                    // (§8.5). The id is in the index: it had a path to read.
+                    self.refused_open_failed(id, cx);
+                    cx.notify();
+                    return false;
+                }
                 self.show_toast_with(
                     crate::design::Toast::new(
                         ToastKind::Error,
@@ -2930,6 +2981,17 @@ impl Workspace {
             self.follow_moved_links(cx);
         }
         if self.unsaved {
+            // The file may have become non-UTF-8 under unsaved text: a save would write UTF-8
+            // over it, so the encoding is checked before the save (§4.3).
+            if let Some(f) = self
+                .store
+                .with(Some(&id), |s| Ok(s.probe_not_utf8(&id)))
+                .ok()
+                .flatten()
+            {
+                self.open_note_refused(&f.id, cx);
+                return false;
+            }
             // The 2 s poll comes while the user types: the save goes off this thread when it can.
             self.autosave(cx);
             return true;
@@ -2963,7 +3025,19 @@ impl Workspace {
                 self.adopt_external(&id, doc, cx);
                 true
             }
-            Ok(None) => true,
+            Ok(None) => {
+                // The file is text again and already what the editor holds: its refusal goes.
+                if self.refused_ro.as_deref() == Some(id.as_str()) {
+                    self.forget_refused(&id);
+                    self.unlock_refused(&id, cx);
+                }
+                true
+            }
+            // Another program wrote bytes that are not text: read-only, never saved over.
+            Err(e) if e.downcast_ref::<delu_doc::not_utf8::NotUtf8>().is_some() => {
+                self.open_note_refused(&id, cx);
+                false
+            }
             Err(_) => false,
         }
     }
@@ -3009,6 +3083,9 @@ impl Workspace {
             } else if let Some(ed) = &w.editor {
                 ed.update(cx, |e, cx| e.receive_markdown(&core, cx));
             }
+            // Its file is text again: the refusal's read-only goes (§4.4).
+            w.forget_refused(id);
+            w.unlock_refused(id, cx);
             w.save_task = None;
             w.unsaved = false;
             w.dirty_since = None;
@@ -3126,6 +3203,39 @@ impl Workspace {
         self.save_task = None;
         // A save on its way off this thread lands first: this one then follows it.
         self.settle_autosave(cx);
+        // Read once, here: the file may have become non-UTF-8 since the last look (⌘S, quit,
+        // opening another note), and a save would write UTF-8 over it (§4.3).
+        if self.unsaved
+            && let Some(id) = self.current.clone()
+            && let Some(f) = self
+                .store
+                .with(Some(&id), |s| Ok(s.probe_not_utf8(&id)))
+                .ok()
+                .flatten()
+        {
+            self.open_note_refused(&f.id, cx);
+            return true;
+        }
+        // The file is not text any more: it is never written over, and what was typed since
+        // goes to 版本历史 as a failed save's does (§4.3).
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|id| self.refused.iter().any(|f| &f.id == id))
+        {
+            if self.unsaved
+                && let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone())
+            {
+                let doc = ed.read(cx).core.doc.clone();
+                let _ = self.store.with(Some(&id), |s| {
+                    s.keep_unsaved(&id, &doc);
+                    Ok(())
+                });
+                self.unsaved = false;
+                self.dirty_since = None;
+            }
+            return true;
+        }
         // 版本历史 preview: the editor holds an older snapshot, so writing it
         // would overwrite the live document with history.
         if self.preview.is_some() {
@@ -3431,6 +3541,9 @@ pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 #[cfg(test)]
 mod render_tests;
 
+#[path = "app/non_utf8.rs"]
+mod non_utf8;
+
 impl Render for Workspace {
     /// The window root. Goes through `hot::call` so a hot patch reaches the whole frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3449,6 +3562,11 @@ impl Workspace {
                 || self.layout_seen == crate::delu_mobile::Layout::Compact;
             self.layout_seen = layout;
             self.mobile.drawer = false;
+            if phone {
+                // The Graph's cached page holds the top bar, and the phone's has no
+                // scope button: a size class crossing the phone threshold rebuilds it.
+                self.gx.page = Default::default();
+            }
             if phone && self.reader.selected.is_some() {
                 self.reader_select(None, window, cx);
             }
@@ -3477,6 +3595,7 @@ impl Workspace {
             || self.mobile.drawer
             || self.search_open
             || self.confirm.is_some()
+            || self.refused_dialog.is_some()
             || self.doc_info.is_some()
             || self.doc_props.is_some()
             || self.export_md.is_some()
@@ -3709,7 +3828,9 @@ impl Workspace {
             self.export_md.is_some()
                 || self.doc_info.is_some()
                 || self.doc_props.is_some()
-                || self.import_apps.is_some(),
+                || self.import_apps.is_some()
+                || self.refused_dialog.is_some()
+                || self.guide.is_some(),
             window,
             cx,
         );
@@ -3719,6 +3840,7 @@ impl Workspace {
         page_menus.extend(self.shell_menus(cx));
         page_menus.extend(self.gx_scope_menu(cx));
         page_menus.extend(self.voice_layer(window, cx));
+        page_menus.extend(self.consent_layer(window, cx));
         let theme_menu = self.render_theme_menu(cx);
         let pref_menu = self.render_pref_menu(cx);
         let font_menu = self.render_font_menu(cx);
@@ -3793,6 +3915,7 @@ impl Workspace {
                 })
                 .children(self.render_history_banner(cx))
                 .children(self.sync_banner(cx))
+                .children(self.consent_banner(cx))
                 .child(
                     div()
                         .flex_1()
@@ -3857,8 +3980,10 @@ impl Workspace {
         };
         let move_dlg = self.render_move_dialog(cx);
         let sync_dlg = self.sync_merge_dialog(cx);
+        let refused_dlg = self.render_refused_dialog(cx);
         let export_md = self.render_export_md(cx);
         let import_apps = self.render_import_apps(cx);
+        let network_guide = self.render_network_guide(cx);
         // Only the note stands out: a white plane flush with the window's top,
         // right and bottom edges. The sidebar sits sunken on the window
         // surface beside it; a faint shade along the plane's left edge parts
@@ -3970,7 +4095,14 @@ impl Workspace {
             // root takes focus; anything inside that takes focus did so first.
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|w, _, window, cx| {
+                cx.listener(|w, ev: &MouseDownEvent, window, cx| {
+                    if w.view == View::Doc
+                        && let Some(ed) = w.editor.clone()
+                    {
+                        ed.update(cx, |e, cx| {
+                            e.dismiss_floating_toolbar(ev.position, window, cx)
+                        });
+                    }
                     if w.view == View::Doc
                         && w.editor
                             .as_ref()
@@ -4321,6 +4453,12 @@ impl Workspace {
             .capture_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
+                    && w.consent_key(k.key.as_str(), cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.voice_key(k.key.as_str(), window, cx)
                 {
                     cx.stop_propagation();
@@ -4453,8 +4591,10 @@ impl Workspace {
             .children(confirm)
             .children(move_dlg)
             .children(sync_dlg)
+            .children(refused_dlg)
             .children(export_md)
             .children(import_apps)
+            .children(network_guide)
             .children(search)
             .children(resize_overlay)
             .children(folder_drag_overlay)
