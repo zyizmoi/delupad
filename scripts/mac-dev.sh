@@ -12,8 +12,8 @@
 # (target/<name>.pid, target/<name>.log), so two watched runs on two libraries do not stop each other (scripts/mac-demo.sh).
 set -e
 root=${0:A:h:h}
-. "$root/scripts/cargo-cache.sh"
 export PATH="$HOME/.cargo/bin:$PATH"
+. "$root/scripts/cargo-cache.sh"
 app=$root/apps/delu-pad
 if [ "${RELEASE:-0}" = 1 ]; then
   profile_args=(--release)

@@ -23,6 +23,11 @@ setup:
 warm-worktree *args:
     scripts/warm-worktree.sh "$@"
 
+# Run a command through the pueue build queue (scripts/queue.sh, docs/development/build-queue.md). Heavy
+# cargo in this checkout is queued automatically; this is for anything else.
+queue *args:
+    scripts/queue.sh "$@"
+
 # Dev run of the mac app on a scratch library, rebuilt and relaunched on change (scripts/mac-dev.sh).
 dev *args:
     scripts/install-hooks.sh
