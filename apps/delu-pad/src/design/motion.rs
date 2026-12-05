@@ -1,11 +1,11 @@
 //! Motion (design/motion.md): the named durations, curves, springs and distances, the motion level
-//! (Full or Reduced), and [`Arrive`], the one element that fades and shifts a surface into place.
+//! (Off, Gentle or Playful), and [`Arrive`], the one element that fades and shifts a surface into place.
 //!
 //! Rules this module keeps (CONSTITUTION Article 2 and 4): every animation is one shot with a fixed
 //! length, so a window asks for frames only while one runs and for none at rest; state changes
 //! first and motion plays on top, so nothing here delays input.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 use gpui::{
@@ -203,32 +203,61 @@ pub fn frozen() -> bool {
 /// How much motion plays (design/motion.md, "Levels").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
-    /// Everything.
-    Full,
-    /// Fades only: no travel, no spring, no stagger, no Delu moment. Finger-following stays.
-    Reduced,
+    /// The static end state: no fade, no travel, no spring, no stagger, no Delu moment, and no
+    /// frame asked for. The OS reduced-motion setting maps here, over any setting.
+    Off,
+    /// Short ease-outs: a fade and at most an 8 px nudge, no overshoot, no stagger, no Delu moment,
+    /// and the graph drawn settled.
+    Gentle,
+    /// Everything: springs with a little overshoot, staggered entrances, Delu's moments, the
+    /// graph settle.
+    Playful,
 }
 
+const OFF_CODE: u8 = 0;
+const GENTLE_CODE: u8 = 1;
+const PLAYFUL_CODE: u8 = 2;
+
+impl Level {
+    fn code(self) -> u8 {
+        match self {
+            Self::Off => OFF_CODE,
+            Self::Gentle => GENTLE_CODE,
+            Self::Playful => PLAYFUL_CODE,
+        }
+    }
+    fn from_code(code: u8) -> Self {
+        match code {
+            OFF_CODE => Self::Off,
+            GENTLE_CODE => Self::Gentle,
+            _ => Self::Playful,
+        }
+    }
+}
+
+/// Settings › Motion (design/motion.md, "Levels"); Playful is the default.
+static PREF: AtomicU8 = AtomicU8::new(PLAYFUL_CODE);
 /// The system asks for reduced motion (`prefers-reduced-motion` on the web).
 static OS_REDUCED: AtomicBool = AtomicBool::new(false);
-/// Settings > Motion is "Gentle".
-static PREF_GENTLE: AtomicBool = AtomicBool::new(false);
 
 /// Records what the system asks for; read where the platform can say (`web.rs`, `main.rs`).
 pub fn set_os_reduced(on: bool) {
     OS_REDUCED.store(on, Ordering::Relaxed);
 }
 /// Records the Motion setting (`settings::apply`).
-pub fn set_gentle(on: bool) {
-    PREF_GENTLE.store(on, Ordering::Relaxed);
+pub fn set_level(level: Level) {
+    PREF.store(level.code(), Ordering::Relaxed);
 }
-/// The level now: Reduced when the setting or the system asks for it.
+/// What a setting and the system's own preference come to: the system wins, and Off is Off.
+fn level_of(os_reduced: bool, pref: Level) -> Level {
+    if os_reduced { Level::Off } else { pref }
+}
+/// The level now: Off when the system asks for reduced motion (the hard override), else the setting.
 pub fn level() -> Level {
-    if OS_REDUCED.load(Ordering::Relaxed) || PREF_GENTLE.load(Ordering::Relaxed) {
-        Level::Reduced
-    } else {
-        Level::Full
-    }
+    level_of(
+        OS_REDUCED.load(Ordering::Relaxed),
+        Level::from_code(PREF.load(Ordering::Relaxed)),
+    )
 }
 /// What the system asks for, where the platform can say; false elsewhere.
 pub fn os_reduced() -> bool {
@@ -262,9 +291,13 @@ pub fn os_reduced() -> bool {
         false
     }
 }
-/// Whether travel, springs and Delu's moments play.
-pub fn full() -> bool {
-    level() == Level::Full
+/// Whether anything plays at all: Gentle or Playful. Off draws every surface at its end state.
+pub fn animating() -> bool {
+    level() != Level::Off
+}
+/// Whether the expressive layer plays: springs, stagger, Delu's moments, the graph settle. Playful only.
+pub fn playful() -> bool {
+    level() == Level::Playful
 }
 
 /// How far the travel of an [`Arrive`] starts from where it ends.
@@ -280,13 +313,26 @@ pub enum Travel {
     OwnWidthLeft,
 }
 
-/// Which curve the travel follows. The fade is always `ease_out`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Which curve the travel follows (the spec's table in `docs/plans/motion-v2.md` §3.2). The fade is
+/// always `ease_out`.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Curve {
-    /// `ease_out`: panels, pages, cards.
+    /// `ease_out`: panels, pages, cards, and every Gentle move.
     Out,
-    /// `spring_pop`: small marks.
-    Pop,
+    /// A spring with this damping ratio over the spec's duration: 0.6 is `spring_pop`, 0.62 a sheet
+    /// (8.4 % overshoot), 0.70 a card, 0.72 a menu, 0.65 the graph camera, 0.42 Delu's hop. Gentle
+    /// ignores it and eases out.
+    Spring(f32),
+}
+
+impl Curve {
+    /// How far through its travel the curve is at `t` (0 to 1); a spring passes 1 on the way.
+    fn at(self, t: f32) -> f32 {
+        match self {
+            Curve::Out => ease_out(t),
+            Curve::Spring(zeta) => spring(zeta, t),
+        }
+    }
 }
 
 /// What an [`Arrive`] does: for how long, after what delay, from where, on which curve.
@@ -298,6 +344,60 @@ pub struct Spec {
     curve: Curve,
     /// The opacity it starts from (0 unless something of it was already on screen).
     seen: f32,
+}
+
+/// The longest a Gentle move runs: at most 200 ms, however long its Playful spec is.
+const GENTLE_MAX: Duration = Duration::from_millis(200);
+/// The most a Gentle move travels, px: enough to say where the thing came from, never a slide.
+const GENTLE_SHIFT: f32 = 8.;
+
+/// What one level makes of a spec: how long, after what delay, from where, on which curve.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    dur: Duration,
+    delay: Duration,
+    travel: Travel,
+    curve: Curve,
+}
+
+impl Spec {
+    /// The spec as `level` plays it: Off is the end state, Gentle shortens, drops the delay and the
+    /// spring, and nudges at most [`GENTLE_SHIFT`] px, Playful plays the spec as written.
+    fn run(self, level: Level) -> Run {
+        match level {
+            Level::Off => Run {
+                dur: Duration::ZERO,
+                delay: Duration::ZERO,
+                travel: Travel::None,
+                curve: Curve::Out,
+            },
+            Level::Gentle => Run {
+                dur: self.dur.min(GENTLE_MAX),
+                delay: Duration::ZERO,
+                travel: small(self.travel),
+                curve: Curve::Out,
+            },
+            Level::Playful => Run {
+                dur: self.dur,
+                delay: self.delay,
+                travel: self.travel,
+                curve: self.curve,
+            },
+        }
+    }
+}
+
+/// The Gentle version of `travel`: the same way, at most [`GENTLE_SHIFT`] px.
+fn small(travel: Travel) -> Travel {
+    fn at_most(v: f32) -> f32 {
+        v.signum() * v.abs().min(GENTLE_SHIFT)
+    }
+    match travel {
+        Travel::None => Travel::None,
+        Travel::By(dx, dy) => Travel::By(at_most(dx), at_most(dy)),
+        Travel::OwnHeight => Travel::By(0., GENTLE_SHIFT),
+        Travel::OwnWidthLeft => Travel::By(-GENTLE_SHIFT, 0.),
+    }
 }
 
 /// One frame of an arrival: the opacity, how much of the travel is left (1 at the start, 0 at
@@ -312,63 +412,71 @@ pub struct Frame {
     pub moving: bool,
 }
 
+impl Frame {
+    /// The end state: fully there, in place, asking for no frame.
+    const REST: Frame = Frame {
+        opacity: 1.,
+        left: 0.,
+        moving: false,
+    };
+}
+
 /// The frame of `spec` at `elapsed` since it first drew, at the given level. Pure, so the rule
 /// "every arrival ends" is a test.
 pub fn frame(spec: Spec, elapsed: Duration, level: Level) -> Frame {
-    // Reduced: no stagger, everything fades together
-    let delay = if level == Level::Full {
-        spec.delay
-    } else {
-        Duration::ZERO
-    };
+    if level == Level::Off {
+        return Frame::REST;
+    }
+    let Run {
+        dur,
+        delay,
+        travel,
+        curve,
+    } = spec.run(level);
     let Some(run) = elapsed.checked_sub(delay) else {
         return Frame {
             opacity: spec.seen,
-            left: if level == Level::Full { 1. } else { 0. },
+            left: if travel == Travel::None { 0. } else { 1. },
             moving: true,
         };
     };
-    let fade = spec.dur.min(SHORT);
-    // Reduced: the fade alone, with no travel
-    let total = if level == Level::Full && spec.travel != Travel::None {
-        spec.dur
-    } else {
-        fade
-    };
-    if run >= total {
-        return Frame {
-            opacity: 1.,
-            left: 0.,
-            moving: false,
-        };
+    if dur.is_zero() || run >= dur {
+        return Frame::REST;
     }
-    let opacity =
-        spec.seen + (1. - spec.seen) * ease_out((run.as_secs_f32() / fade.as_secs_f32()).min(1.));
-    let left = if level == Level::Full && spec.travel != Travel::None {
-        let t = run.as_secs_f32() / spec.dur.as_secs_f32();
-        1. - match spec.curve {
-            Curve::Out => ease_out(t),
-            Curve::Pop => spring_pop(t),
-        }
-    } else {
-        0.
-    };
+    let t = run.as_secs_f32() / dur.as_secs_f32();
     Frame {
-        opacity,
-        left,
+        opacity: spec.seen + (1. - spec.seen) * ease_out(t),
+        left: if travel == Travel::None {
+            0.
+        } else {
+            1. - curve.at(t)
+        },
         moving: true,
     }
 }
 
+/// Whether a frame at `now` still needs another: an arrival in flight, or a dev clock that can turn
+/// under a settled one. Off never asks.
+fn needs_frame(now: Frame, level: Level) -> bool {
+    level != Level::Off && (now.moving || frozen())
+}
+
 /// The frame of a surface leaving, `progress` of the way: the arrival backwards, on `ease_in`.
 fn leave_frame(spec: Spec, progress: f32, level: Level) -> Frame {
+    if level == Level::Off {
+        return Frame {
+            opacity: 0.,
+            left: 0.,
+            moving: false,
+        };
+    }
     let e = ease_in(progress);
     Frame {
         opacity: 1. - e,
-        left: if level == Level::Full && spec.travel != Travel::None {
-            e
-        } else {
+        left: if spec.run(level).travel == Travel::None {
             0.
+        } else {
+            e
         },
         moving: progress < 1.,
     }
@@ -410,12 +518,18 @@ enum Slot {
 fn step(
     slot: &mut Option<Slot>,
     open: bool,
+    level: Level,
     age: impl FnOnce(Instant) -> Duration,
     now: Instant,
 ) -> Presence {
     if open {
         *slot = Some(Slot::Open);
         return Presence::Open;
+    }
+    // Off has no exit to show: the surface is gone on the frame its state says so.
+    if level == Level::Off {
+        *slot = None;
+        return Presence::Closed;
     }
     match *slot {
         None => Presence::Closed,
@@ -449,13 +563,14 @@ const MAX_SLOTS: usize = 64;
 /// still and pass `p` to [`Arrive::leave`]), then `Closed`. The window asks for frames while it leaves.
 /// Nothing is stored for a surface that is closed.
 pub fn presence(kind: &'static str, n: u64, open: bool, window: &Window) -> Presence {
+    let level = level();
     let p = SLOTS.with_borrow_mut(|m| {
         if m.len() >= MAX_SLOTS {
             m.clear();
         }
         let mut slot = m.get(&(kind, n)).copied();
         let now = Instant::now();
-        let p = step(&mut slot, open, since, now);
+        let p = step(&mut slot, open, level, since, now);
         match slot {
             Some(s) => m.insert((kind, n), s),
             None => m.remove(&(kind, n)),
@@ -463,7 +578,7 @@ pub fn presence(kind: &'static str, n: u64, open: bool, window: &Window) -> Pres
         p
     });
     if matches!(p, Presence::Leaving(_))
-        || frozen() && SLOTS.with_borrow(|m| m.contains_key(&(kind, n)))
+        || (level != Level::Off && frozen() && SLOTS.with_borrow(|m| m.contains_key(&(kind, n))))
     {
         window.request_animation_frame();
     }
@@ -471,8 +586,9 @@ pub fn presence(kind: &'static str, n: u64, open: bool, window: &Window) -> Pres
 }
 
 /// The release spring: how far from rest a thing let go at `from` px is, `elapsed` after the finger
-/// lifted ([`spring_soft`] over [`MEDIUM`]). None once it is at rest. At the Reduced level it is at
-/// rest at once: the thing still follows a finger, but it does not spring.
+/// lifted. Playful lands it on `spring_soft` over [`MEDIUM`]; Gentle eases it back over [`SHORT`];
+/// Off lets it go at once. None once it is at rest. At every level the thing still follows a finger;
+/// only the settle differs.
 #[cfg_attr(
     not(any(test, target_family = "wasm")),
     expect(
@@ -481,10 +597,21 @@ pub fn presence(kind: &'static str, n: u64, open: bool, window: &Window) -> Pres
     )
 )]
 pub fn release(from: f32, elapsed: Duration) -> Option<f32> {
-    if elapsed >= MEDIUM || from == 0. || !full() {
+    release_at(level(), from, elapsed)
+}
+
+/// [`release`] at an explicit level, so the three settles are a test.
+fn release_at(level: Level, from: f32, elapsed: Duration) -> Option<f32> {
+    if from == 0. {
         return None;
     }
-    Some(from * (1. - spring_soft(elapsed.as_secs_f32() / MEDIUM.as_secs_f32())))
+    match level {
+        Level::Off => None,
+        Level::Gentle => (elapsed < SHORT)
+            .then(|| from * (1. - ease_out(elapsed.as_secs_f32() / SHORT.as_secs_f32()))),
+        Level::Playful => (elapsed < MEDIUM)
+            .then(|| from * (1. - spring_soft(elapsed.as_secs_f32() / MEDIUM.as_secs_f32()))),
+    }
 }
 
 /// Wraps a surface so that it arrives: it fades in and, at the Full level, travels into place.
@@ -497,8 +624,13 @@ pub struct Arrive {
     child: Option<AnyElement>,
     spec: Spec,
     now: Frame,
+    /// Where the level moves it from: [`Travel`] as this level plays it (Gentle's nudge is smaller).
+    moved: Travel,
     /// Set by [`Arrive::leave`]: the surface is on its way out, this far along (0 to 1).
     leaving: Option<f32>,
+    /// Tests: play at this level without touching the process-wide setting.
+    #[cfg(test)]
+    forced: Option<Level>,
 }
 
 /// `child` arriving with a fade over [`MEDIUM`]; add travel with [`Arrive::from`].
@@ -518,11 +650,28 @@ pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
             left: 0.,
             moving: false,
         },
+        moved: Travel::None,
         leaving: None,
+        #[cfg(test)]
+        forced: None,
     }
 }
 
 impl Arrive {
+    /// The level this arrival plays at: the test override, else the process's.
+    fn level_here(&self) -> Level {
+        #[cfg(test)]
+        if let Some(level) = self.forced {
+            return level;
+        }
+        level()
+    }
+    /// Tests: play at `level` without touching the process-wide setting.
+    #[cfg(test)]
+    pub(crate) fn forced_level(mut self, level: Level) -> Self {
+        self.forced = Some(level);
+        self
+    }
     /// [`Arrive::leave`] when `progress` is Some (the value from [`Presence::leaving`]).
     pub fn leave_if(self, progress: Option<f32>) -> Self {
         match progress {
@@ -567,9 +716,9 @@ impl Arrive {
         self.spec.seen = opacity.clamp(0., 1.);
         self
     }
-    /// Travels on `spring_pop` over [`POP`]: for small marks.
+    /// Travels on a spring over [`POP`]: for small marks. `spring_pop` (damping ratio 0.6, 9 %).
     pub fn pop(mut self) -> Self {
-        self.spec.curve = Curve::Pop;
+        self.spec.curve = Curve::Spring(0.6);
         self.spec.dur = POP;
         self
     }
@@ -595,15 +744,17 @@ impl Element for Arrive {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let spec = self.spec;
+        let level = self.level_here();
         if let Some(p) = self.leaving {
-            self.now = leave_frame(spec, p, level());
+            self.now = leave_frame(spec, p, level);
         } else if let Some(gid) = global_id {
             self.now = window.with_element_state(gid, |start: Option<Instant>, _| {
                 let start = start.unwrap_or_else(Instant::now);
-                (frame(spec, since(start), level()), start)
+                (frame(spec, since(start), level), start)
             });
         }
-        if self.now.moving || frozen() {
+        self.moved = spec.run(level).travel;
+        if needs_frame(self.now, level) {
             window.request_animation_frame();
         }
         match self.child.take() {
@@ -623,7 +774,7 @@ impl Element for Arrive {
     ) {
         let Some(child) = child else { return };
         let left = self.now.left;
-        let offset: Point<Pixels> = match self.spec.travel {
+        let offset: Point<Pixels> = match self.moved {
             Travel::None => point(px(0.), px(0.)),
             Travel::By(dx, dy) => point(px(dx * left), px(dy * left)),
             Travel::OwnHeight => point(px(0.), bounds.size.height * left),
@@ -660,25 +811,34 @@ thread_local! {
 /// How opaque the theme blink's veil starts.
 const VEIL_FROM: f32 = 0.7;
 
-/// The theme changed on this frame: a flat veil in the old paper colour fades out over [`MEDIUM`]
-/// (design/motion.md, "Theme switch"). Nothing at the Reduced level.
+/// The theme changed on this frame: a flat veil in the old paper colour fades out (design/motion.md,
+/// "Theme switch"). [`GENTLE_MAX`] at Gentle, [`MEDIUM`] at Playful, nothing at Off.
 pub fn theme_blink(old_paper: gpui::Hsla) {
-    if full() {
+    if animating() {
         VEIL.set(Some((old_paper, Instant::now())));
     }
 }
 
+/// How long the veil takes at `level`; None at Off.
+fn veil_dur(level: Level) -> Option<Duration> {
+    match level {
+        Level::Off => None,
+        Level::Gentle => Some(GENTLE_MAX),
+        Level::Playful => Some(MEDIUM),
+    }
+}
+
 /// The veil's opacity `elapsed` after a theme change; None once it is over.
-fn veil_opacity(elapsed: Duration) -> Option<f32> {
-    (elapsed < MEDIUM)
-        .then(|| VEIL_FROM * (1. - ease_out(elapsed.as_secs_f32() / MEDIUM.as_secs_f32())))
+fn veil_opacity(elapsed: Duration, level: Level) -> Option<f32> {
+    let dur = veil_dur(level)?;
+    (elapsed < dur).then(|| VEIL_FROM * (1. - ease_out(elapsed.as_secs_f32() / dur.as_secs_f32())))
 }
 
 /// The theme blink's veil over the whole window while it fades; None at rest. It takes no clicks.
 pub fn veil(window: &mut Window) -> Option<gpui::Div> {
     use gpui::Styled;
     let (color, at) = VEIL.get()?;
-    let Some(opacity) = veil_opacity(since(at)) else {
+    let Some(opacity) = veil_opacity(since(at), level()) else {
         VEIL.set(None);
         return None;
     };
@@ -696,12 +856,19 @@ pub fn veil(window: &mut Window) -> Option<gpui::Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::Styled;
 
     #[test]
-    fn the_theme_veil_fades_and_ends() {
-        assert!((veil_opacity(Duration::ZERO).unwrap_or(0.) - VEIL_FROM).abs() < 1e-3);
-        assert!(veil_opacity(Duration::from_millis(120)).is_some_and(|o| o < 0.2));
-        assert_eq!(veil_opacity(MEDIUM), None);
+    fn the_theme_veil_fades_and_ends_at_each_level() {
+        assert!(
+            (veil_opacity(Duration::ZERO, Level::Playful).unwrap_or(0.) - VEIL_FROM).abs() < 1e-3
+        );
+        assert!(veil_opacity(Duration::from_millis(120), Level::Playful).is_some_and(|o| o < 0.2));
+        assert_eq!(veil_opacity(MEDIUM, Level::Playful), None);
+        // Gentle is shorter, and Off has no veil at all
+        assert!(veil_opacity(Duration::from_millis(100), Level::Gentle).is_some());
+        assert_eq!(veil_opacity(GENTLE_MAX, Level::Gentle), None);
+        assert_eq!(veil_opacity(Duration::ZERO, Level::Off), None);
     }
 
     const CURVES: [fn(f32) -> f32; 6] = [
@@ -741,7 +908,7 @@ mod tests {
         }
     }
 
-    fn peak(f: fn(f32) -> f32) -> f32 {
+    fn peak(f: impl Fn(f32) -> f32) -> f32 {
         (0..=1000).map(|i| f(i as f32 / 1000.)).fold(0., f32::max)
     }
 
@@ -762,6 +929,20 @@ mod tests {
             "{}",
             peak(spring_hop)
         );
+    }
+
+    #[test]
+    fn the_tables_springs_overshoot_by_their_named_share() {
+        // motion-v2.md §3.2: a sheet 8.4 %, a card 4.6 %, a menu 3.8 %, the camera 6.8 %
+        for (zeta, low, high) in [
+            (0.62, 1.07, 1.10),
+            (0.70, 1.03, 1.06),
+            (0.72, 1.03, 1.05),
+            (0.65, 1.05, 1.08),
+        ] {
+            let p = peak(|t| spring(zeta, t));
+            assert!((low..high).contains(&p), "zeta {zeta}: {p}");
+        }
     }
 
     #[test]
@@ -801,12 +982,12 @@ mod tests {
     #[test]
     fn an_arrival_starts_unseen_and_away_and_ends_at_rest() {
         let s = spec(Travel::By(0., 8.), Curve::Out, MEDIUM, Duration::ZERO);
-        let first = frame(s, Duration::ZERO, Level::Full);
+        let first = frame(s, Duration::ZERO, Level::Playful);
         assert_eq!((first.opacity, first.left, first.moving), (0., 1., true));
-        let mid = frame(s, Duration::from_millis(100), Level::Full);
+        let mid = frame(s, Duration::from_millis(100), Level::Playful);
         assert!(mid.opacity > 0.5 && mid.left < 0.5 && mid.left > 0. && mid.moving);
         assert_eq!(
-            frame(s, MEDIUM, Level::Full),
+            frame(s, MEDIUM, Level::Playful),
             Frame {
                 opacity: 1.,
                 left: 0.,
@@ -814,85 +995,170 @@ mod tests {
             }
         );
         // every arrival ends: long after, no frame is asked for
-        assert!(!frame(s, Duration::from_secs(3600), Level::Full).moving);
+        assert!(!frame(s, Duration::from_secs(3600), Level::Playful).moving);
     }
 
     #[test]
-    fn reduced_keeps_the_fade_and_drops_the_travel() {
-        let s = spec(Travel::OwnHeight, Curve::Pop, POP, Duration::ZERO);
-        for ms in [0, 40, 80, 120, 159] {
-            let f = frame(s, Duration::from_millis(ms), Level::Reduced);
-            assert_eq!(f.left, 0., "{ms}");
-            assert!(f.moving);
+    fn off_is_the_end_state_at_every_elapsed_value_and_asks_for_no_frame() {
+        let s = spec(Travel::OwnHeight, Curve::Spring(0.62), MEDIUM, STAGGER * 2);
+        for ms in [0, 1, 40, 120, 240, 400, 3600] {
+            let f = frame(s, Duration::from_millis(ms), Level::Off);
+            assert_eq!(f, Frame::REST, "{ms}");
+            assert!(!needs_frame(f, Level::Off), "{ms}");
         }
-        assert!(frame(s, Duration::from_millis(80), Level::Reduced).opacity > 0.5);
-        // and it is over sooner: the fade's length, not the travel's
-        assert!(!frame(s, SHORT, Level::Reduced).moving);
+        // an exit is over before it starts, and no surface is kept for it
+        assert_eq!(leave_frame(s, 0., Level::Off).opacity, 0.);
+        // the OS reduced-motion setting maps to Off over any setting
+        assert_eq!(level_of(true, Level::Playful), Level::Off);
+        assert_eq!(level_of(true, Level::Gentle), Level::Off);
+        assert_eq!(level_of(true, Level::Off), Level::Off);
+        assert_eq!(level_of(false, Level::Gentle), Level::Gentle);
+        assert_eq!(level_of(false, Level::Playful), Level::Playful);
+    }
+
+    #[test]
+    fn gentle_fades_with_a_small_nudge_and_lands_without_overshoot() {
+        let s = spec(Travel::By(0., 16.), Curve::Spring(0.6), LONG, STAGGER * 2);
+        let first = frame(s, Duration::ZERO, Level::Gentle);
+        assert_eq!((first.opacity, first.left, first.moving), (0., 1., true));
+        // a stagger is a Playful thing: Gentle starts at once
+        let early = frame(s, STAGGER, Level::Gentle);
+        assert!(early.opacity > 0., "the delay is ignored at Gentle");
+        let mid = frame(s, GENTLE_MAX / 2, Level::Gentle);
+        assert!(mid.opacity > 0.5 && mid.moving);
+        assert_eq!(frame(s, GENTLE_MAX, Level::Gentle), Frame::REST);
+        // the whole run is an ease-out: never a spring's underside or overshoot
+        let lefts: Vec<f32> = (0..=200)
+            .map(|ms| frame(s, Duration::from_millis(ms), Level::Gentle).left)
+            .collect();
+        assert!(lefts.iter().all(|l| (0. ..=1.).contains(l)), "{lefts:?}");
+        assert!(lefts.windows(2).all(|w| w[0] >= w[1] - 1e-6), "{lefts:?}");
+        // and the travel it draws from is clamped to 8 px, in the same direction
+        assert_eq!(small(Travel::By(0., 16.)), Travel::By(0., 8.));
+        assert_eq!(small(Travel::By(-16., 0.)), Travel::By(-8., 0.));
+        assert_eq!(small(Travel::OwnHeight), Travel::By(0., 8.));
+        assert_eq!(small(Travel::OwnWidthLeft), Travel::By(-8., 0.));
+        assert_eq!(small(Travel::None), Travel::None);
     }
 
     #[test]
     fn a_pop_overshoots_its_place_and_comes_back() {
-        let s = spec(Travel::By(0., 8.), Curve::Pop, POP, Duration::ZERO);
+        let s = spec(Travel::By(0., 8.), Curve::Spring(0.6), POP, Duration::ZERO);
         let lows = (0..320)
-            .map(|ms| frame(s, Duration::from_millis(ms), Level::Full).left)
+            .map(|ms| frame(s, Duration::from_millis(ms), Level::Playful).left)
             .fold(1., f32::min);
         assert!(lows < -0.05 && lows > -0.12, "{lows}");
-        assert_eq!(frame(s, POP, Level::Full).left, 0.);
+        assert_eq!(frame(s, POP, Level::Playful).left, 0.);
+        // Gentle plays the same mark as an ease-out, with no underside
+        let gentle_lows = (0..=200)
+            .map(|ms| frame(s, Duration::from_millis(ms), Level::Gentle).left)
+            .fold(1., f32::min);
+        assert_eq!(gentle_lows, 0.);
     }
 
     #[test]
-    fn a_staggered_row_waits_unseen_then_arrives() {
+    fn playful_honours_the_whole_duration_of_a_pure_fade() {
+        let page = spec(Travel::None, Curve::Out, LONG, Duration::ZERO);
+        let late = frame(page, SHORT, Level::Playful);
+        assert!(late.moving && late.opacity < 1.);
+        assert_eq!(frame(page, LONG, Level::Playful), Frame::REST);
+        // Gentle shortens it to its own ceiling
+        assert_eq!(frame(page, GENTLE_MAX, Level::Gentle), Frame::REST);
+        // a zero-length arrival is at rest on the first frame
+        let instant = spec(
+            Travel::By(0., 8.),
+            Curve::Out,
+            Duration::ZERO,
+            Duration::ZERO,
+        );
+        assert_eq!(frame(instant, Duration::ZERO, Level::Playful), Frame::REST);
+    }
+
+    #[test]
+    fn a_staggered_row_waits_unseen_then_arrives_only_at_playful() {
         let s = spec(Travel::By(0., 4.), Curve::Out, SHORT, STAGGER * 3);
-        let waiting = frame(s, Duration::from_millis(60), Level::Full);
+        let waiting = frame(s, Duration::from_millis(60), Level::Playful);
         assert_eq!((waiting.opacity, waiting.moving), (0., true));
-        assert!(!frame(s, STAGGER * 3 + SHORT, Level::Full).moving);
+        // Gentle has no stagger: the row is on its way on the first frame
+        assert!(frame(s, Duration::from_millis(60), Level::Gentle).opacity > 0.);
+        assert!(!frame(s, STAGGER * 3 + SHORT, Level::Playful).moving);
     }
 
     #[test]
     fn a_surface_stays_alive_for_its_exit_then_is_gone() {
         let t0 = Instant::now();
-        let go = |slot: &mut Option<Slot>, open, now: Instant| {
-            step(slot, open, |at| now.saturating_duration_since(at), now)
+        let go = |slot: &mut Option<Slot>, open, level, now: Instant| {
+            step(
+                slot,
+                open,
+                level,
+                |at| now.saturating_duration_since(at),
+                now,
+            )
         };
         let mut slot = None;
-        assert_eq!(go(&mut slot, false, t0), Presence::Closed);
-        assert_eq!(go(&mut slot, true, t0), Presence::Open);
+        assert_eq!(go(&mut slot, false, Level::Playful, t0), Presence::Closed);
+        assert_eq!(go(&mut slot, true, Level::Playful, t0), Presence::Open);
         // the state flips: it starts leaving on this frame
-        assert_eq!(go(&mut slot, false, t0), Presence::Leaving(0.));
+        assert_eq!(
+            go(&mut slot, false, Level::Playful, t0),
+            Presence::Leaving(0.)
+        );
         assert!(matches!(
-            go(&mut slot, false, t0 + EXIT / 2),
+            go(&mut slot, false, Level::Playful, t0 + EXIT / 2),
             Presence::Leaving(p) if (p - 0.5).abs() < 1e-3
         ));
-        assert_eq!(go(&mut slot, false, t0 + EXIT), Presence::Closed);
+        assert_eq!(
+            go(&mut slot, false, Level::Playful, t0 + EXIT),
+            Presence::Closed
+        );
         // and nothing is kept for it
         assert!(slot.is_none());
         // opened again while leaving: it is simply open
-        assert_eq!(go(&mut slot, true, t0), Presence::Open);
-        go(&mut slot, false, t0);
-        assert_eq!(go(&mut slot, true, t0 + EXIT / 4), Presence::Open);
+        assert_eq!(go(&mut slot, true, Level::Playful, t0), Presence::Open);
+        go(&mut slot, false, Level::Playful, t0);
+        assert_eq!(
+            go(&mut slot, true, Level::Playful, t0 + EXIT / 4),
+            Presence::Open
+        );
+        // Gentle still shows the exit; Off drops the surface on the frame its state says gone
+        assert_eq!(
+            go(&mut slot, false, Level::Gentle, t0),
+            Presence::Leaving(0.)
+        );
+        assert_eq!(
+            go(&mut slot, false, Level::Off, t0 + Duration::from_millis(1)),
+            Presence::Closed
+        );
+        assert!(slot.is_none());
     }
 
     #[test]
     fn leaving_fades_out_travels_back_and_ends() {
         let s = spec(Travel::OwnHeight, Curve::Out, MEDIUM, Duration::ZERO);
-        let start = leave_frame(s, 0., Level::Full);
+        let start = leave_frame(s, 0., Level::Playful);
         assert_eq!((start.opacity, start.left), (1., 0.));
-        let end = leave_frame(s, 1., Level::Full);
+        let end = leave_frame(s, 1., Level::Playful);
         assert_eq!((end.opacity, end.left, end.moving), (0., 1., false));
-        // reduced: the fade alone
-        assert_eq!(leave_frame(s, 0.7, Level::Reduced).left, 0.);
+        // Gentle keeps a small nudge backwards; Off is gone at once
+        assert_eq!(leave_frame(s, 0.7, Level::Gentle).left, ease_in(0.7));
+        let gone = leave_frame(s, 0.7, Level::Off);
+        assert_eq!((gone.opacity, gone.moving), (0., false));
         // slow first, like every exit
-        assert!(leave_frame(s, 0.2, Level::Full).opacity > 0.9);
+        assert!(leave_frame(s, 0.2, Level::Playful).opacity > 0.9);
     }
 
     #[test]
-    fn a_release_springs_back_from_where_the_finger_left_and_rests() {
-        // (the level is Full in tests)
-        assert_eq!(release(80., Duration::ZERO), Some(80.));
-        let mid = release(80., Duration::from_millis(60)).unwrap_or(0.);
+    fn a_release_springs_at_playful_eases_at_gentle_and_rests_at_off() {
+        assert_eq!(release_at(Level::Playful, 80., Duration::ZERO), Some(80.));
+        let mid = release_at(Level::Playful, 80., Duration::from_millis(60)).unwrap_or(0.);
         assert!(mid < 40. && mid > -10., "{mid}");
-        assert_eq!(release(80., MEDIUM), None);
-        assert_eq!(release(0., Duration::ZERO), None);
+        assert_eq!(release_at(Level::Playful, 80., MEDIUM), None);
+        assert_eq!(release_at(Level::Off, 80., Duration::ZERO), None);
+        let gentle = release_at(Level::Gentle, 80., Duration::from_millis(80)).unwrap_or(0.);
+        assert!(gentle > 0. && gentle < 80., "{gentle}");
+        assert_eq!(release_at(Level::Gentle, 80., SHORT), None);
+        assert_eq!(release_at(Level::Playful, 0., Duration::ZERO), None);
     }
 
     /// The mockup's own curves (design/mockup-motion.html: `cubic-bezier` and `spring(z)`), sampled at
@@ -930,16 +1196,64 @@ mod tests {
         assert_eq!(since(start), Duration::from_millis(120));
         // an animation frozen mid-way is at its mid-way frame
         let s = spec(Travel::By(0., 8.), Curve::Out, MEDIUM, Duration::ZERO);
-        let f = frame(s, since(start), Level::Full);
+        let f = frame(s, since(start), Level::Playful);
         assert!(f.moving && f.opacity > 0. && f.opacity < 1.);
         freeze(None);
         assert!(!frozen());
         assert!(since(start) < Duration::from_millis(80));
     }
 
-    #[test]
-    fn a_plain_fade_is_never_longer_than_short() {
-        let s = spec(Travel::None, Curve::Out, LONG, Duration::ZERO);
-        assert!(!frame(s, SHORT, Level::Full).moving);
+    /// A bare view whose only content is one arrival, to watch the frames it asks for. Zed's
+    /// `AnimationElement` test drives `simulate_next_frame` the same way
+    /// (`vendor/zed/crates/gpui/src/elements/animation.rs`, `test_paused_spring_resumes_with_its_velocity`).
+    struct Probe {
+        over: Duration,
+        level: Level,
+    }
+
+    impl gpui::Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            arrive("frame-probe", gpui::div().size(px(8.)))
+                .from(0., SHIFT_M)
+                .over(self.over)
+                .forced_level(self.level)
+        }
+    }
+
+    #[gpui::test]
+    fn an_arrival_at_rest_asks_for_no_frames(cx: &mut gpui::TestAppContext) {
+        let next = |cx: &mut gpui::TestAppContext, window: &gpui::WindowHandle<Probe>| {
+            window
+                .update(cx, |_, window, cx| window.simulate_next_frame(cx))
+                .unwrap()
+        };
+        // a surface already at its end state (a zero-length arrival) asks for none: idle draws stay at 0
+        let idle = cx.open_window(gpui::size(px(40.), px(40.)), |_, _| Probe {
+            over: Duration::ZERO,
+            level: Level::Playful,
+        });
+        cx.run_until_parked();
+        assert_eq!(next(cx, &idle), 0);
+        // one in flight asks for the next frame, once per frame, while it moves (the clock is pinned
+        // at its start so a slow machine cannot outlast the 400 ms fade)
+        freeze(Some(Duration::ZERO));
+        let moving = cx.open_window(gpui::size(px(40.), px(40.)), |_, _| Probe {
+            over: LONG,
+            level: Level::Playful,
+        });
+        cx.run_until_parked();
+        assert!(next(cx, &moving) > 0);
+        // Off is the end state on the first frame, even for an arrival that would still be moving:
+        // nothing is asked for, at any frozen age
+        for froze_at in [0, 120, 400] {
+            freeze(Some(Duration::from_millis(froze_at)));
+            let off = cx.open_window(gpui::size(px(40.), px(40.)), |_, _| Probe {
+                over: LONG,
+                level: Level::Off,
+            });
+            cx.run_until_parked();
+            assert_eq!(next(cx, &off), 0, "Off at {froze_at} ms");
+        }
+        freeze(None);
     }
 }
