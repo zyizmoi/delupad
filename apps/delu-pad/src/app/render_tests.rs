@@ -4151,7 +4151,15 @@ fn a_root_notes_trash_row_names_the_library(cx: &mut TestAppContext) {
         "the library has a name of its own: {library:?}"
     );
     ws.update_in(cx, |w, window, cx| w.delete_docs(&[id], window, cx));
-    cx.run_until_parked();
+    // the Trash list is the store's, filled off the main thread under load: wait for it, never
+    // one parked pass (QA 49: it failed once in the parallel suite and passes alone)
+    for _ in 0..100 {
+        cx.run_until_parked();
+        if ws.read_with(cx, |w, _| !w.trash.is_empty()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
     let (row, at) = ws.read_with(cx, |w, _| {
         let t = w.trash.first().expect("the note is in the Trash");
         (w.trash_location(t), t.parent.clone())
