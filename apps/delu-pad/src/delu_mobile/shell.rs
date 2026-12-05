@@ -1239,6 +1239,7 @@ impl Workspace {
         let record_more = self.more_btn_bounds.clone();
         div()
             .id("top-bar")
+            .debug_selector(|| "top-bar".into())
             .h(px(crate::shell::chrome::bar_h()))
             .flex_none()
             .flex()
@@ -1256,6 +1257,7 @@ impl Workspace {
                     self,
                     Some(crate::shell::chrome::Toggle::Library),
                     false,
+                    true,
                     cx,
                 ),
             )

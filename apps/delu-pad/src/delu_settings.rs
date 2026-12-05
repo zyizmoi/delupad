@@ -1693,7 +1693,7 @@ impl Workspace {
                 .child(div().flex_none().w(px(chrome::TITLE_GAP)))
                 .into_any_element()
         } else {
-            chrome::leading(self, toggle, !phone, cx).into_any_element()
+            chrome::leading(self, toggle, !phone, true, cx).into_any_element()
         };
         let title = if phone && !list {
             div().flex_1()

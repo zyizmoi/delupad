@@ -116,12 +116,28 @@ impl Env {
     }
 }
 
-static TOUCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    /// Per UI thread: all windows on one thread share the pointer, and render tests on their own
+    /// threads cannot see each other's finger.
+    static TOUCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// True while the primary pointer is coarse (touch), at every width: the density rule of
 /// design-notes 11.12. It never follows the width class.
 pub(crate) fn touch_density() -> bool {
-    TOUCH.load(std::sync::atomic::Ordering::Relaxed)
+    TOUCH.with(std::cell::Cell::get)
+}
+
+/// A render test stands in for a tablet: the test window's pointer is a mouse, so set the input
+/// the way a coarse device would report it.
+#[cfg(test)]
+pub(crate) fn set_touch_for_test(cx: &mut App, touch: bool) {
+    if !cx.has_global::<Env>() {
+        cx.set_global(Env::default());
+    }
+    let mut env = *cx.global::<Env>();
+    env.input = InputState::new(touch);
+    cx.set_global(env);
 }
 
 /// True when the chrome uses touch targets and touch type: a coarse pointer, or the phone shell,
@@ -205,10 +221,7 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
         env.input.pointer(k);
     }
     env.input.set_soft_keyboard(env.keyboard >= KEYBOARD_MIN);
-    TOUCH.store(
-        env.input.mode() == InputMode::Touch,
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    TOUCH.with(|t| t.set(env.input.mode() == InputMode::Touch));
     cx.set_global(env);
     env
 }
