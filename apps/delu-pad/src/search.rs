@@ -4,12 +4,10 @@
 //! times. The design's `Dialog` shell, calm row fills, monochrome page glyphs.
 
 use crate::app::Workspace;
-use crate::design::{Button, ButtonSize};
-use crate::settings::display_title;
 use crate::store::Entry;
-use crate::theme::{self, Theme};
-use crate::ui::{ROW_RADIUS, TipExt, TipSide, format_visit, icon, ui_runs, ui_text};
-use gpui::{prelude::FluentBuilder, *};
+use crate::theme::Theme;
+use crate::ui::icon;
+use gpui::*;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -20,13 +18,6 @@ const RECENT: usize = 20;
 const SUMMARY_CHARS: usize = 160;
 /// The summary joins its blocks with three no-break spaces.
 const SUMMARY_SEP: &str = "\u{a0}\u{a0}\u{a0}";
-/// Text column of a row: 540 − list padding 6 / 6 (the right one holds the
-/// scrollbar) − row padding 12 / 8 − icon 24 + 10.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-const INFO_W: f32 = 474.;
-/// A hit row without a summary: padding 8 / 8, title 20, extra line 2 + 20.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-const ROW_H: f32 = 58.;
 
 /// Case-insensitive match position in `hay`, in `hay`'s own byte offsets.
 pub(crate) fn find_ci(hay: &str, needle_lower: &str) -> Option<Range<usize>> {
@@ -192,73 +183,6 @@ fn snippet_text(body: &str, lower: &str, q: &str, o: SearchOptions) -> Option<St
     Some(text)
 }
 
-/// The summary as two lines at most, ending in "…" when cut. GPUI's own
-/// `line_clamp` truncates at twice the width, ignoring wrap leftovers.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-pub(crate) fn summary_text(
-    text: String,
-    mut hits: Vec<Range<usize>>,
-    width: f32,
-    window: &Window,
-) -> StyledText {
-    let style = summary_style(window);
-    let lines = |s: &str| summary_lines(s, &style, &[], width, window);
-    let text = if lines(&text) <= 2 {
-        text
-    } else {
-        let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-        let (mut lo, mut hi) = (0, ends.len());
-        while lo + 1 < hi {
-            let mid = (lo + hi) / 2;
-            if lines(&format!("{}…", &text[..ends[mid]])) <= 2 {
-                lo = mid
-            } else {
-                hi = mid
-            }
-        }
-        let cut = ends[lo];
-        hits.retain(|r| r.end <= cut);
-        format!("{}…", &text[..cut])
-    };
-    let runs = ui_runs(&text, &style, &hits, crate::design::color::foreground());
-    StyledText::new(text).with_runs(runs)
-}
-
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn summary_style(window: &Window) -> TextStyle {
-    let mut style = window.text_style();
-    style.font_family = theme::ui_family().into();
-    style.font_size = px(12.).into();
-    style.color = Theme::text_caption();
-    style
-}
-
-/// How many lines `s`, with `hits` in the link colour, wraps to in a summary `width` wide.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn summary_lines(
-    s: &str,
-    style: &TextStyle,
-    hits: &[Range<usize>],
-    width: f32,
-    window: &Window,
-) -> usize {
-    window
-        .text_system()
-        .shape_text(
-            s.to_string().into(),
-            px(12.),
-            &ui_runs(s, style, hits, crate::design::color::foreground()),
-            Some(px(width)),
-            None,
-        )
-        .map(|ls| {
-            ls.iter()
-                .map(|l| l.wrap_boundaries().len() + 1)
-                .sum::<usize>()
-        })
-        .unwrap_or(1)
-}
-
 /// A library document's title and body, lowercased once (`None` when that
 /// changes nothing): lowercasing all of them on every keystroke, several
 /// times a frame, made typing in 搜索 lag on big libraries (#332).
@@ -307,10 +231,6 @@ pub(crate) struct SearchCache {
     hits: Option<Hits>,
     /// The toggles in effect.
     pub(crate) options: SearchOptions,
-    /// Advances of printable ASCII in the summary font (界面字体), for [`min_width`].
-    #[allow(dead_code)]
-    // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    ascii: Option<(&'static str, [f32; 128])>,
 }
 
 struct Hits {
@@ -321,9 +241,7 @@ struct Hits {
     rows: Vec<usize>,
     /// The entries left out as twins of others (`SharedStore::twins`).
     twins: Vec<bool>,
-    /// Each row's height in the 界面字体 it was measured in on first render.
-    #[allow(dead_code)]
-    // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
+    #[cfg(test)]
     heights: Option<(&'static str, Vec<f32>)>,
 }
 
@@ -389,46 +307,12 @@ impl SearchCache {
                 options: o,
                 rows,
                 twins,
+                #[cfg(test)]
                 heights: None,
             });
         }
         self.hits.as_mut().unwrap()
     }
-}
-
-/// A lower bound for the summary width of `s`: ASCII at 90% of its advance
-/// (cached in `ascii`), CJK ideographs, kana and Hangul at 80% of the em,
-/// the rest 0.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn min_width(
-    ascii: &mut Option<(&'static str, [f32; 128])>,
-    s: &str,
-    style: &TextStyle,
-    window: &Window,
-) -> f32 {
-    let family = theme::ui_family();
-    if ascii.as_ref().is_none_or(|(f, _)| *f != family) {
-        let ts = window.text_system();
-        let font = ts.resolve_font(&style.font());
-        *ascii = Some((
-            family,
-            std::array::from_fn(|c| match c as u8 {
-                b' '..=b'~' => ts
-                    .advance(font, px(12.), c as u8 as char)
-                    .map(|s| f32::from(s.width))
-                    .unwrap_or(0.),
-                _ => 0.,
-            }),
-        ));
-    }
-    let adv = &ascii.as_ref().unwrap().1;
-    s.chars()
-        .map(|c| match c as u32 {
-            c @ 0..128 => adv[c as usize] * 0.9,
-            0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7a3 => 12. * 0.8,
-            _ => 0.,
-        })
-        .sum()
 }
 
 /// `e` is a result for `q` through its body, not its title (see `SearchCache::rows`).
@@ -457,24 +341,6 @@ pub(crate) fn file_glyph(m: &crate::store::Meta) -> &'static str {
     }
 }
 
-/// A result's icon: the page's emoji, or the page glyph.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-pub(crate) fn entry_icon(e: &Entry) -> Div {
-    match &e.icon {
-        _ if e.meta.named_by_file() => doc_icon_named(file_glyph(&e.meta)),
-        Some(em) => div()
-            .flex_none()
-            .size(px(24.))
-            .mr(px(10.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(20.))
-            .child(em.clone()),
-        None => doc_icon(),
-    }
-}
-
 /// A page without an emoji: the monochrome page glyph (the sidebar's), in
 /// a 24 slot.
 pub(crate) fn doc_icon() -> Div {
@@ -491,134 +357,6 @@ pub(crate) fn doc_icon_named(name: &str) -> Div {
         .items_center()
         .justify_center()
         .child(icon(name, 18., Theme::icon()))
-}
-
-/// A text-glyph toggle of the input row, as 文档内查找's `.*`: a small ghost
-/// button, selected while on.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn option_toggle(
-    id: &'static str,
-    glyph: &'static str,
-    underline: bool,
-    on: bool,
-    tip: &'static str,
-) -> Button {
-    Button::ghost(id)
-        .sized(ButtonSize::Xs)
-        .selected(on)
-        .w(px(24.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .when(underline, |d| d.underline())
-        .label(glyph)
-        .tip_label(tip.into(), TipSide::Below)
-}
-
-/// One `·`-separated part of a row's extra line.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-fn extra_segment(glyph: Option<&'static str>, text: String) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .children(glyph.map(|g| icon(g, 12., Theme::icon_muted()).mr(px(4.))))
-        .child(ui_text(text))
-}
-
-/// A result's extra line: 所有者 and the opened / modified times.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-pub(crate) fn extra_line(e: &Entry) -> Div {
-    let mut extra = vec![extra_segment(
-        None,
-        crate::settings::tr("所有者：我", "Owner: me").into(),
-    )];
-    if e.meta.opened > 0 {
-        extra.push(extra_segment(
-            Some("eye"),
-            crate::localized_format!("你在 {}打开过", "Opened {}", format_visit(e.meta.opened)),
-        ));
-    }
-    // a row with no modified time (a folder never written) says nothing rather than 1970
-    if e.meta.modified > 0 {
-        extra.push(extra_segment(
-            Some("pen-line"),
-            crate::localized_format!(
-                "我在 {}修改过",
-                "Modified {}",
-                format_visit(e.meta.modified)
-            ),
-        ));
-    }
-    let last = extra.len() - 1;
-    let extra = extra.into_iter().enumerate().flat_map(|(i, seg)| {
-        let seg = if i == last {
-            seg.flex_shrink_1().min_w_0().overflow_hidden()
-        } else {
-            seg
-        };
-        [(i > 0).then(|| div().flex_none().child(" · ")), Some(seg)]
-            .into_iter()
-            .flatten()
-    });
-    div()
-        .mt(px(2.))
-        .h(px(20.))
-        .flex()
-        .items_center()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis()
-        .text_size(px(12.))
-        .line_height(px(20.))
-        .text_color(Theme::text_caption())
-        .children(extra)
-}
-
-/// A result's title (13pt semibold, hits in the link colour), summary and extra line.
-#[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-pub(crate) fn result_info(
-    e: &Entry,
-    q: &str,
-    o: SearchOptions,
-    summary: Option<(String, Vec<Range<usize>>)>,
-    width: f32,
-    window: &Window,
-) -> Div {
-    let title = display_title(&e.title);
-    let title_hit = find_opt(
-        &title,
-        &if o.case {
-            String::new()
-        } else {
-            title.to_lowercase()
-        },
-        q,
-        o,
-        0,
-    );
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .child(
-            div()
-                .text_size(px(13.))
-                .line_height(px(20.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(Theme::text())
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(ui_text(title).hit(title_hit, crate::design::color::foreground())),
-        )
-        .children(summary.map(|(text, hits)| {
-            div()
-                .text_size(px(12.))
-                .line_height(px(20.))
-                .child(summary_text(text, hits, width, window))
-        }))
-        .child(extra_line(e))
 }
 
 impl Workspace {
@@ -743,21 +481,6 @@ impl Workspace {
         self.search_cache.borrow().options
     }
 
-    /// Flip one toggle; the list starts over at its first hit.
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    fn toggle_search_option(
-        &mut self,
-        flip: fn(&mut SearchOptions),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        flip(&mut self.search_cache.borrow_mut().options);
-        self.search_sel = self.default_search_sel(cx);
-        self.search_scroll.set_offset(point(px(0.), px(0.)));
-        window.focus(&self.search.focus_handle(cx), cx);
-        cx.notify();
-    }
-
     /// [`Self::search_results`] as indices into `entries`.
     pub(crate) fn search_rows(&self, q: &str) -> Vec<usize> {
         // A file in two nested top-level folders is one row: the active one's (workspaces.md 2.6).
@@ -789,90 +512,6 @@ impl Workspace {
             .rows(&self.entries, q, twins)
             .rows
             .clone()
-    }
-
-    /// Each hit row's height for `q` (not empty): the summary's line count
-    /// decides it, so only rows near the view need building.
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    fn search_heights(&self, q: &str, window: &Window) -> Vec<f32> {
-        let twins = self
-            .store
-            .twins(&self.entries, &self.store.active_top().unwrap_or_default());
-        let mut cache = self.search_cache.borrow_mut();
-        let cache = &mut *cache;
-        if let Some((font, h)) = &cache.rows(&self.entries, q, twins).heights
-            && *font == theme::ui_family()
-        {
-            return h.clone();
-        }
-        let SearchCache {
-            docs,
-            hits,
-            ascii,
-            options,
-            ..
-        } = cache;
-        let o = *options;
-        let hits = hits.as_mut().unwrap();
-        let style = summary_style(window);
-        let mut heights = Vec::with_capacity(hits.rows.len());
-        for &i in &hits.rows {
-            let d = &docs[i];
-            heights.push(match snippet_text(&d.body, d.body_l(), q, o) {
-                None => ROW_H,
-                // Clearly wider than a line: two lines, cut by `summary_text` if longer.
-                Some(text) if min_width(ascii, &text, &style, window) > INFO_W + 12. => ROW_H + 40.,
-                // Else shaped as `summary_text` and the row will.
-                Some(text) if summary_lines(&text, &style, &[], INFO_W, window) > 2 => ROW_H + 40.,
-                Some(text) => {
-                    let hits = find_all(&text, q, o);
-                    ROW_H + 20. * summary_lines(&text, &style, &hits, INFO_W, window) as f32
-                }
-            });
-        }
-        hits.heights = Some((theme::ui_family(), heights.clone()));
-        heights
-    }
-
-    /// Result `ix`, the entry at `i`.
-    #[allow(dead_code)] // Delu Pad UI that Delu Pad no longer reaches; kept to keep upstream merges small
-    fn search_row(
-        &self,
-        i: usize,
-        ix: usize,
-        q: &str,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let e = &self.entries[i];
-        let o = self.search_options();
-        let summary = match self.search_cache.borrow().docs.get(i) {
-            Some(d) if d.holds(e) && !o.title_only => snippet_folded(&d.body, d.body_l(), q, o),
-            _ => snippet(&e.body, q, o),
-        };
-        // Result indices match keyboard selection.
-        let row = ix;
-        div()
-            .id(("search-hit", ix))
-            .flex_none()
-            .pt(px(8.))
-            .pr(px(8.))
-            .pb(px(8.))
-            .pl(px(12.))
-            .flex()
-            .items_center()
-            .rounded(px(ROW_RADIUS))
-            .cursor_default()
-            .when(self.search_sel == Some(row), |d| d.bg(Theme::fill_hover()))
-            .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
-                if *hovered && w.search_sel != Some(row) {
-                    w.search_sel = Some(row);
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(move |w, _, window, cx| w.pick_search(row, window, cx)))
-            .child(entry_icon(e))
-            .child(result_info(e, q, o, summary, INFO_W, window))
     }
 }
 

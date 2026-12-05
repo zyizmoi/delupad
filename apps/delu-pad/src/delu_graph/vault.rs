@@ -28,11 +28,6 @@ impl VfsVault {
         Self { root: root.into() }
     }
 
-    /// The folder.
-    pub(crate) fn root(&self) -> &Path {
-        &self.root
-    }
-
     fn disk(&self, path: &VaultPath) -> PathBuf {
         self.root.join(path.as_str())
     }

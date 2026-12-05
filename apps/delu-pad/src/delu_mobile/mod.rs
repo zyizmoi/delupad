@@ -8,9 +8,14 @@
 //! - [`selection`], [`toolbar`]: the touch selection bar and handles, the keyboard toolbar.
 //! - [`sheet`], [`gutter`], [`swipe`], [`bottom_bar`]: reusable components; [`demo`] shows them.
 
-#![allow(dead_code)]
-
 pub(crate) mod bottom_bar;
+#[cfg_attr(
+    not(target_family = "wasm"),
+    expect(
+        dead_code,
+        reason = "web-only: the phone demo screen is part of the browser shell"
+    )
+)]
 pub(crate) mod demo;
 pub(crate) mod gutter;
 pub(crate) mod input;
@@ -19,9 +24,23 @@ pub(crate) mod metrics;
 #[cfg(test)]
 mod responsive_tests;
 pub(crate) mod selection;
+#[cfg_attr(
+    not(target_family = "wasm"),
+    expect(
+        dead_code,
+        reason = "web-only: the bottom sheet is the phone UI, native uses desktop panels"
+    )
+)]
 pub(crate) mod sheet;
 pub(crate) mod shell;
 pub(crate) mod size_class;
+#[cfg_attr(
+    not(target_family = "wasm"),
+    expect(
+        dead_code,
+        reason = "web-only: swipe cards and their undo strip are phone UI"
+    )
+)]
 pub(crate) mod swipe;
 pub(crate) mod toolbar;
 
@@ -118,6 +137,10 @@ pub(crate) fn touch_selection() -> bool {
 }
 
 /// `--sel`: light `oklch(86% 0.022 85)`, dark `oklch(35% 0.018 80)` (design-notes 11.7).
+#[expect(
+    dead_code,
+    reason = "design-notes 11.7: the --sel fill for touch selection, kept for the selection renderer"
+)]
 pub(crate) fn selection_fill() -> gpui::Hsla {
     crate::delu_theme::color(crate::delu_theme::Token::Sel)
 }
@@ -316,13 +339,6 @@ mod web {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const LAYOUTS: [Layout; 4] = [
-        Layout::Compact,
-        Layout::Medium,
-        Layout::Expanded,
-        Layout::Wide,
-    ];
 
     #[test]
     fn compact_and_medium_never_count_a_sidebar_beside_the_page() {

@@ -62,13 +62,10 @@ pub struct Info {
 }
 
 impl Info {
-    /// Covers simplified Chinese (≥ 99% of the first-level characters).
+    /// Covers simplified Chinese (≥ 99% of the first-level characters). The tests read it.
+    #[cfg(test)]
     pub fn simplified(&self) -> bool {
         self.han >= 0.99
-    }
-    /// Some Chinese, not enough for simplified text.
-    pub fn partial_han(&self) -> bool {
-        self.han >= 0.2 && !self.simplified()
     }
 }
 

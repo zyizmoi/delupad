@@ -594,6 +594,10 @@ pub(crate) struct Params<'a> {
     pub(crate) scope: Option<&'a HashSet<u32>>,
     pub(crate) path: Option<&'a PathMark>,
     pub(crate) show_all: bool,
+    #[expect(
+        dead_code,
+        reason = "canvas input state: kept for the touch paint rules"
+    )]
     pub(crate) touch: bool,
     /// A note the pointer is on: its neighbours stay at full ink, the rest fade by this share (0 to 1).
     pub(crate) hover: Option<(&'a HashSet<u32>, f32)>,

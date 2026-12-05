@@ -766,9 +766,15 @@ pub struct Theme {
     pub name: String,
     pub name_en: Option<String>,
     // Keep stylesheet metadata even though the picker only shows theme names.
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "stylesheet metadata the picker does not show yet; kept with the parsed theme"
+    )]
     pub author: Option<String>,
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "stylesheet metadata the picker does not show yet; kept with the parsed theme"
+    )]
     pub description: Option<String>,
     /// The file it was read from (`None`: the bundled copy).
     pub path: Option<PathBuf>,

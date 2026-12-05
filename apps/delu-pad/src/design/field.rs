@@ -194,6 +194,13 @@ impl Textarea {
         self.disabled = on;
         self
     }
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(
+            dead_code,
+            reason = "web-only: the browser's settings forms mark invalid fields"
+        )
+    )]
     pub fn invalid(mut self, on: bool) -> Self {
         self.invalid = on;
         self
@@ -239,6 +246,13 @@ impl Label {
         self.muted = true;
         self
     }
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(
+            dead_code,
+            reason = "web-only: the browser's settings forms dim disabled labels"
+        )
+    )]
     pub fn disabled(mut self, on: bool) -> Self {
         self.disabled = on;
         self

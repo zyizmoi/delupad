@@ -350,7 +350,10 @@ pub fn mix(a: u32, b: u32, t: f32) -> Hsla {
 /// `craft::N300` still means "border", `N600` "secondary text" and so on.
 /// Neutrals are measured greys; `B*` is built around the accent
 /// (#3A85F7); `R*` / `O*` are Tailwind v4 ramps.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "the documented craft colour ramp: older screens and upstream merges still name craft::N*/B*/R*/O* tokens"
+)]
 pub mod craft {
     pub const N00: u32 = 0xfdfcf8;
     /// Code block fill.
@@ -629,10 +632,6 @@ impl Theme {
     pub fn sidebar_text() -> Hsla {
         delu::color(Token::Ink)
     }
-    /// A selected or receiving sidebar row's label: the text; dark: `sidebar-foreground` as every row.
-    pub fn sidebar_text_on() -> Hsla {
-        delu::color(Token::Ink)
-    }
     pub fn sidebar_hover() -> Hsla {
         delu::alpha(Token::Paper3, 0.6)
     }
@@ -647,21 +646,6 @@ impl Theme {
     }
     pub fn sidebar_drop_slot() -> Hsla {
         ca(craft::N1000, 0.08)
-    }
-    /// Renaming in the sidebar: the field's thin edge and the soft focus glow around it.
-    pub fn sidebar_field_edge() -> Hsla {
-        delu::color(Token::Rule3)
-    }
-    pub fn sidebar_field_ring() -> Hsla {
-        delu::alpha(Token::Ink, 0.08)
-    }
-    pub fn sidebar_landed() -> Hsla {
-        ca(craft::N1000, 0.07)
-    }
-    /// The fold chevron beside a top-level folder's heading: a caption in the light; dark:
-    /// `sidebar-foreground`, as a 12pt stroke in `muted-foreground` antialiases to about 3:1 on the glass.
-    pub fn sidebar_chevron() -> Hsla {
-        delu::color(Token::Ink3)
     }
     /// Section headers on the sidebar; dark: `sidebar-foreground`.
     pub fn sidebar_section() -> Hsla {
@@ -707,7 +691,6 @@ impl Theme {
         delu::color(Token::Ink4)
     }
     /// Captions under media and code (weight 300).
-    #[allow(dead_code)]
     pub fn caption() -> Hsla {
         delu::color(Token::Ink3)
     }

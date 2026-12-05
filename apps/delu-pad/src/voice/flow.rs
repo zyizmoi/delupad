@@ -32,6 +32,10 @@ pub(super) fn new_id() -> String {
 }
 
 /// What no platform engine is available: starting says why.
+#[cfg_attr(
+    target_family = "wasm",
+    expect(dead_code, reason = "native-only: the browser build never reaches it")
+)]
 struct NoEngine;
 
 impl SpeechEngine for NoEngine {

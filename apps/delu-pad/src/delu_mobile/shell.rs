@@ -20,11 +20,6 @@ fn c(t: Token) -> gpui::Hsla {
     delu::color(t)
 }
 
-/// Where the phone is: the library screen or a note.
-pub(crate) fn on_library(view: View) -> bool {
-    !matches!(view, View::Doc | View::Settings | View::Trash)
-}
-
 /// "2 min ago", "yesterday" or "28 Nov" for a library row.
 fn when(entry: &Entry) -> String {
     let now = delu_doc::time::now();

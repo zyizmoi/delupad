@@ -111,7 +111,7 @@ impl UsageLedger {
         self.records.iter()
     }
 
-    /// Cache hit rate over the real (not mock) checks: read / (read + write + uncached).
+    #[cfg(test)]
     pub(crate) fn hit_rate(&self) -> Option<f64> {
         let (mut read, mut all) = (0_u64, 0_u64);
         for r in self.records.iter().filter(|r| !r.mock) {
@@ -121,7 +121,7 @@ impl UsageLedger {
         (all > 0).then(|| read as f64 / all as f64)
     }
 
-    /// Two checks in a row with the cache written and never read: the prefix is unstable (A3.12).
+    #[cfg(test)]
     pub(crate) fn cache_layout_suspect(&self) -> bool {
         let real: Vec<&UsageRecord> = self
             .records
@@ -131,11 +131,6 @@ impl UsageLedger {
             .take(3)
             .collect();
         real.len() == 3 && real.iter().all(|r| r.cache_write > 0 && r.cache_read == 0)
-    }
-
-    /// Total spent, millionths of a dollar.
-    pub(crate) fn spent_micro(&self) -> u64 {
-        self.records.iter().map(|r| r.cost_micro).sum()
     }
 }
 

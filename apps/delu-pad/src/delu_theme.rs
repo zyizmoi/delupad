@@ -10,7 +10,6 @@
 //! to its exact dark counterpart, so `theme::adapt` keeps the palette exact.
 
 // The whole token table is kept, ahead of the components that will use each token (as design/mod.rs does).
-#![allow(dead_code)]
 
 use gpui::{Hsla, Rgba};
 use std::sync::LazyLock;
@@ -47,6 +46,13 @@ impl Oklch {
     }
 
     /// The same colour as 8-bit sRGB (for comparing with the hex values in the notes).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only: the colour tests compare Oklch against hex values"
+        )
+    )]
     pub fn to_rgb8(self) -> [u8; 3] {
         let Rgba { r, g, b, .. } = Rgba::from(self.to_hsla());
         [r, g, b].map(|v| (v * 255.).round() as u8)
@@ -99,6 +105,13 @@ pub enum Token {
 
 impl Token {
     /// Every token, in table order.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "test-only: the token test walks every design token"
+        )
+    )]
     pub const ALL: [Token; 19] = [
         Token::Paper,
         Token::Paper2,

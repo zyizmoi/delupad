@@ -160,13 +160,6 @@ impl Workspace {
         cx.notify();
         true
     }
-
-    /// The row the focus ring goes on this frame, if any.
-    pub(crate) fn tree_ring(&self, window: &Window) -> Option<String> {
-        (crate::design::focus::visible() && self.focus.is_focused(window))
-            .then(|| self.tree_cursor.clone())
-            .flatten()
-    }
 }
 
 #[cfg(test)]

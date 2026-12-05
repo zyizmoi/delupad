@@ -32,6 +32,13 @@ pub(crate) fn ago_secs(now: u64, then: u64) -> String {
 
 impl Status {
     /// The status bar's words, after "Sync".
+    #[cfg_attr(
+        not(any(test, target_family = "wasm")),
+        expect(
+            dead_code,
+            reason = "web-only: the browser's sync top bar renders this line"
+        )
+    )]
     pub(crate) fn line(&self, now: u64, last_sync: u64, needs_look: usize) -> String {
         let base = match self {
             Self::Off => return String::new(),
@@ -94,25 +101,6 @@ pub(crate) struct Item {
     pub(crate) path: String,
     /// What is wrong with it.
     pub(crate) kind: ItemKind,
-}
-
-impl Item {
-    /// A sentence for the list.
-    pub(crate) fn describe(&self) -> String {
-        match &self.kind {
-            ItemKind::Callouts => format!(
-                "{} was edited on two devices. Both versions are in the note.",
-                self.path
-            ),
-            ItemKind::Copy { copy } => {
-                format!("{} has another version, kept as {copy}.", self.path)
-            }
-            ItemKind::Kept => format!(
-                "{} was deleted on one device and edited on another. The edit was kept.",
-                self.path
-            ),
-        }
-    }
 }
 
 /// The report's conflicts that have no file of their own to find again (the rest come from

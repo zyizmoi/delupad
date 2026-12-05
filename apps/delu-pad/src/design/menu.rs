@@ -238,12 +238,6 @@ impl Popover {
         self.handle = Some(handle.clone());
         self
     }
-    /// How far in from the right edge a `fit` popover's content keeps of itself, for the room it
-    /// makes the scrollbar (`scroll::ScrollBar::room`): a padded one's padding, else a row's `PAD`.
-    pub fn inset(mut self, inset: f32) -> Self {
-        self.inset = Some(inset);
-        self
-    }
     /// The open submenu of a row (`DropdownMenuSubContent`): where it is is the far end of the
     /// pointer's grace area (`submenu_area`).
     pub fn submenu(mut self) -> Self {
