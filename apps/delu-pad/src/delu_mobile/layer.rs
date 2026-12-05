@@ -60,6 +60,10 @@ pub(crate) struct MobileUi {
     pub(crate) active_y: Option<f32>,
     /// A swipe left on the open drawer.
     pub(crate) drawer_swipe: std::rc::Rc<std::cell::RefCell<super::swipe::SwipeTracker>>,
+    /// Each library row of the drawer as last painted: (row id, its box). The drawer's one long-press
+    /// listener asks which row the finger is on, and the `__delu.longPress()` probe asks the same.
+    pub(crate) press_rows:
+        std::rc::Rc<std::cell::RefCell<Vec<(String, gpui::Bounds<gpui::Pixels>)>>>,
 }
 
 impl TouchLayer {
@@ -565,7 +569,9 @@ impl Workspace {
                 .into_any_element()
         })
     }
-    /// A long press at `p` (the browser's `__delu.longPress()` debug API).
+    /// A long press at `p` (the browser's `__delu.longPress()` debug API): over an open drawer, the
+    /// row there, as a finger's long press does (its menu); otherwise the word under it, as the
+    /// editor's own touch layer does.
     #[cfg(all(target_family = "wasm", feature = "debug-api"))]
     pub(crate) fn mobile_long_press(
         &mut self,
@@ -573,6 +579,19 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.mobile.drawer {
+            let id = self
+                .mobile
+                .press_rows
+                .borrow()
+                .iter()
+                .find(|(_, r)| r.contains(&p))
+                .map(|(id, _)| id.clone());
+            if let Some(id) = id {
+                self.open_touch_row_menu(&id, p, gpui::Anchor::TopLeft, window, cx);
+                return true;
+            }
+        }
         self.mobile
             .layer
             .clone()

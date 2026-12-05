@@ -841,6 +841,7 @@ impl Workspace {
                     self.sidebar_w(window),
                 ),
                 self.shell.check_hop(window),
+                window,
                 cx,
             ))
             .into_any_element()
@@ -2362,8 +2363,12 @@ impl Workspace {
         self.row_menu = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let _task_guard = task_guard;
             let (done, lists) = task.await;
+            // The delete's file task is done: let the page it opens be read. Held through the
+            // update below, the guard made the open of the neighbour fail silently
+            // (`save_before` refuses while a file task runs), and the window kept the deleted
+            // note's crumbs and an empty page (QA 47 item 7).
+            drop(task_guard);
             let _ = this.update_in(cx, |w, window, cx| {
                 let mut listed = ListedDocs {
                     root: String::new(),
