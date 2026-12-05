@@ -28,20 +28,20 @@ warm-worktree *args:
 queue *args:
     scripts/queue.sh "$@"
 
-# Dev run of the mac app on a scratch library, rebuilt and relaunched on change (scripts/mac-dev.sh).
+# Dev run of the mac app, rebuilt and relaunched on change (scripts/mac-dev.sh). It opens the show-off demo library by default; LIB=target/dev-library opens the old scratch library.
 dev *args:
     scripts/install-hooks.sh
     env WATCH=1 "$@" scripts/mac-dev.sh
 
-# Dev run of the mac app on a scratch library, once (scripts/mac-dev.sh).
+# Dev run of the mac app, once (scripts/mac-dev.sh). Same demo library by default; LIB=target/dev-library opens the old scratch library.
 mac *args:
     env "$@" scripts/mac-dev.sh
 
-# The mac app on a scratch library from a release build with dev-keys, once (RELEASE=1 scripts/mac-dev.sh): true release smoothness. 'just dev-release WATCH=1' rebuilds on change.
+# The mac app on the demo library from a release build with dev-keys, once (RELEASE=1 scripts/mac-dev.sh): true release smoothness. 'just dev-release WATCH=1' rebuilds on change.
 dev-release *args:
     env RELEASE=1 "$@" scripts/mac-dev.sh
 
-# Debug run of the mac app on the show-off library, copied into target/demo-home (scripts/mac-demo.sh; RESET=1 copies it again, WATCH=1 rebuilds on change).
+# Alias for the default of scripts/mac-dev.sh: the show-off library in target/demo-home (RESET=1 copies it again, WATCH=1 rebuilds on change).
 dev-demo *args:
     env "$@" scripts/mac-demo.sh
 
