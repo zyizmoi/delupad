@@ -892,6 +892,55 @@ python3 tools/perf/perf_run.py bench --binary target/release/delu-pad
 # read the open rows: step p50 + frame p50, median of the five
 ```
 
+## The sidebar's move (motion v2 step 3, 6 Dec 2026)
+
+The sidebar's room no longer changes on the frame of the toggle. `motion::Progress` runs a
+reversible 0→1 move (Playful: a 0.70 spring over 300 ms; Gentle: 200 ms in, 140 ms out; Off:
+instant); the page keeps the width it had and glides by a prepaint x offset (`motion::slide_x` over
+`Window::with_element_offset`, the call `Arrive` already used); the room is laid out once, on the
+frame the move lands, and a second toggle turns the move around from its current progress. T3's
+bent edge is one 15 px canvas strip (`paint_bend`) drawn only while a Playful move is in flight.
+
+**No relayout per frame.** The pane width, the margin shape and the editor's layout all read
+`Progress::shown()`, which does not change until the move lands; the only per-frame value is `p`,
+and it reaches the screen through a paint translate, not a layout. Two render tests pin the dev
+clock and assert it: `app::render_tests::the_sidebar_glides_the_page_without_relaying_it_out` (at
+75 ms of a Playful toggle the text column's box is still 620 wide and its painted x is exactly
+the closed x plus `metrics::slide()`) and
+`a_second_sidebar_toggle_turns_the_room_around` (the slide keeps its value on the turn's first
+frame, then falls back to 0, with one relayout when the room lands).
+
+**Frame cost, web build.** The quick web build (`scripts/web-dev.sh`; release profile without
+wasm-opt) in the Orca browser at 1440×900, Playful, the move stepped with the dev clock (freeze 0,
+one ⌘\\, then 0→300 ms in 30 ms steps). `requestAnimationFrame` was wrapped to time each callback,
+which is the app's draw for that frame:
+
+| | value |
+|---|---|
+| Frames sampled during the move | 12 |
+| Draw, median (ms) | 3.7 |
+| Draw, max (ms) | 5.7 |
+| Frames over 8.3 ms / 16.7 ms | 0 / 0 |
+| Frames over 16.7 ms in the palette's 240 ms arrival, same probe (step 2) | 0 |
+
+A transition frame costs the same as a quiet frame in this build (the whole window's draw is 2 to
+6 ms): the extra work of a frame is one translate and, at Playful, one 8-point path. No Taffy
+pass, no `shape_text` and no glyph rasterisation is added by the move. The native 120 Hz gate is
+not measured here; the native app runs only through the owner's perf probes (`cicd/perf.yaml`),
+and its idle gate is unchanged.
+
+**What the web probe cannot show.** The tab is a background tab, so the browser throttles its
+animation frames to about 1/s: the cadence of the move in a foreground tab is not readable there,
+and neither is the idle cadence (the throttle keeps one tick a second whatever the page does). The
+"no frames at rest" rule is kept in the code (`Progress::moving()` asks for a frame only in
+flight; the frame that lands settles it, and the next frame asks for nothing) and covered by the
+render tests and the existing native idle gate.
+
+**Screenshots.** `docs/screenshots/motion/sidebar-mid-1440.png` is the move frozen at 50 ms (the
+page glided right, the sidebar half in, its edge bowed), and
+`sidebar-drawer-mid-820.png` is the tablet drawer at 60 ms of its own spring, the behaviour at
+that width.
+
 ## Web startup (6 Dec 2026)
 
 The web build loads in phases, and each is marked in the page: the wasm fetch, the streaming compile

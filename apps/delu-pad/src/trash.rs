@@ -261,11 +261,15 @@ impl Workspace {
             .flex_col()
             .child(header)
             .children(tools);
+        let slide = crate::delu_mobile::metrics::slide();
         if self.trash.is_empty() {
             return page
-                .child(empty_state(
-                    "illus/empty-trash.svg",
-                    crate::settings::text("回收站暂无内容"),
+                .child(crate::design::motion::slide_x(
+                    slide,
+                    empty_state(
+                        "illus/empty-trash.svg",
+                        crate::settings::text("回收站暂无内容"),
+                    ),
                 ))
                 .into_any_element();
         }
@@ -476,13 +480,18 @@ impl Workspace {
         }
         // the shared scrollbar, down to the window's corner (the rows keep 24 from the side: room enough)
         page = page
-            .when(!phone, |p| p.child(table_header))
-            .child(list.child(crate::design::scroll::bar_corners(
-                "trash-list",
-                &scroll,
-                0.,
-                crate::design::scroll::WINDOW_R,
-            )));
+            .when(!phone, |p| {
+                p.child(crate::design::motion::slide_x(slide, table_header))
+            })
+            .child(crate::design::motion::slide_x(
+                slide,
+                list.child(crate::design::scroll::bar_corners(
+                    "trash-list",
+                    &scroll,
+                    0.,
+                    crate::design::scroll::WINDOW_R,
+                )),
+            ));
         page.into_any_element()
     }
 

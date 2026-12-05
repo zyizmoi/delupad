@@ -741,7 +741,10 @@ impl Workspace {
             .child(header)
             .children(self.folder_refusals(&id, cx))
             .when(!grid, |d| d.child(div().h(px(8.)).flex_none()))
-            .child(body)
+            .child(crate::design::motion::slide_x(
+                crate::delu_mobile::metrics::slide(),
+                body,
+            ))
             .into_any_element()
     }
 

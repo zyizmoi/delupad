@@ -1753,6 +1753,7 @@ impl Workspace {
                 )
                 .into_any_element()
         };
+        let slide = crate::delu_mobile::metrics::slide();
         div()
             .flex_1()
             .min_w_0()
@@ -1760,9 +1761,9 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(header)
-            .child(heading)
-            .child(cols)
-            .child(list)
+            .child(crate::design::motion::slide_x(slide, heading))
+            .child(crate::design::motion::slide_x(slide, cols))
+            .child(crate::design::motion::slide_x(slide, list))
             .into_any_element()
     }
 

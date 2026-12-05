@@ -44,6 +44,15 @@ pub const CARD: Duration = Duration::from_millis(280);
 pub const CAMERA: Duration = Duration::from_millis(420);
 /// The graph's node settle (0.60, 9.5 %), under the [`SETTLE`] cap.
 pub const NODE_SETTLE: Duration = Duration::from_millis(520);
+/// The sidebar's room arriving at Gentle: 200 ms, `ease_out` (motion-v2 §3.2).
+pub const SIDEBAR_IN: Duration = Duration::from_millis(200);
+/// The sidebar leaving at Gentle: 140 ms, `ease_in`.
+pub const SIDEBAR_OUT: Duration = Duration::from_millis(140);
+/// The sidebar at Playful: damping ratio 0.70, 4.6 % overshoot, over 300 ms.
+pub const SIDEBAR_SPRING: Duration = Duration::from_millis(300);
+/// The sidebar edge's bow at its peak, as the cubic's control offset (T3's page turned down): the
+/// curve itself reaches about three quarters of it, so the visible edge bows about 10.5 px.
+pub const BEND: f32 = 14.;
 /// Rows of one list arrive this far apart (`--stagger`), for at most [`STAGGER_STEPS`] rows.
 pub const STAGGER: Duration = Duration::from_millis(45);
 /// Rows after this one arrive with it.
@@ -375,8 +384,10 @@ pub enum Travel {
 /// always `ease_out`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Curve {
-    /// `ease_out`: panels, pages, cards, and every Gentle move.
+    /// `ease_out`: panels, pages, cards, and every Gentle arrival.
     Out,
+    /// `ease_in`: a Gentle move that leaves.
+    In,
     /// A spring with this damping ratio over the spec's duration: 0.6 is `spring_pop`, 0.62 a sheet
     /// (8.4 % overshoot), 0.70 a card, 0.72 a menu, 0.65 the graph camera, 0.42 Delu's hop. Gentle
     /// ignores it and eases out.
@@ -388,6 +399,7 @@ impl Curve {
     fn at(self, t: f32) -> f32 {
         match self {
             Curve::Out => ease_out(t),
+            Curve::In => ease_in(t),
             Curve::Spring(zeta) => spring(zeta, t),
         }
     }
@@ -786,6 +798,213 @@ impl Arrive {
     pub fn spring(mut self, zeta: f32) -> Self {
         self.spec.curve = Curve::Spring(zeta.clamp(0.05, 0.99));
         self
+    }
+}
+
+/// A reversible 0→1 move for a layout transition that can be retargeted mid-flight (motion-v2 step
+/// 3, design/motion.md "Shell"). `shown` is the settled layout; `p` is how far it has travelled
+/// toward the other state, in either direction, so the page's offset and the sidebar's slide read
+/// one number. A second target turns the move around from the current `p` (Zed's `with_animation`
+/// keeps position and velocity across a retarget, `vendor/zed/crates/gpui/src/elements/animation.rs`);
+/// Off lands at once, and the move asks for no frame once it has landed.
+#[derive(Debug, Clone, Copy)]
+pub struct Progress {
+    shown: bool,
+    p: f32,
+    run: Option<Move>,
+    /// Tests: play at this level without touching the process-wide setting.
+    #[cfg(test)]
+    forced: Option<Level>,
+}
+
+/// One leg of a [`Progress`]: from `from` to `to` (0 or 1) on `curve`, over `dur`.
+#[derive(Debug, Clone, Copy)]
+struct Move {
+    from: f32,
+    to: f32,
+    at: Instant,
+    dur: Duration,
+    curve: Curve,
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
+impl Progress {
+    /// A progress settled at `shown`, with nothing in flight.
+    pub fn new(shown: bool) -> Self {
+        Self {
+            shown,
+            p: 0.,
+            run: None,
+            #[cfg(test)]
+            forced: None,
+        }
+    }
+    /// The layout the move settles from: the sidebar's room is in it, or it is not.
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+    /// How far from `shown`, 0 to 1. A Playful spring goes a little past 1 and comes back.
+    pub fn p(&self) -> f32 {
+        self.p
+    }
+    /// A leg is in flight: the window must ask for the next frame.
+    pub fn moving(&self) -> bool {
+        self.run.is_some()
+    }
+    /// Lands at `shown` with no move (a layout reason, startup, or Off).
+    pub fn snap(&mut self, shown: bool) {
+        self.shown = shown;
+        self.p = 0.;
+        self.run = None;
+    }
+    /// The level this move plays at: the test override, else the process's.
+    fn level_here(self) -> Level {
+        #[cfg(test)]
+        if let Some(level) = self.forced {
+            return level;
+        }
+        level()
+    }
+    /// Tests: play at `level` without touching the process-wide setting.
+    #[cfg(test)]
+    pub(crate) fn forced_level(mut self, level: Level) -> Self {
+        self.forced = Some(level);
+        self
+    }
+    /// Starts toward `target` (or turns an earlier move around from where it is). Off snaps.
+    pub fn step(&mut self, target: bool) {
+        let level = self.level_here();
+        if level == Level::Off {
+            self.snap(target);
+            return;
+        }
+        let to = if target != self.shown { 1. } else { 0. };
+        if self.run.as_ref().is_some_and(|r| r.to == to) {
+            return self.advance();
+        }
+        if to == self.p {
+            self.run = None;
+            return;
+        }
+        let (dur, curve) = match level {
+            Level::Gentle if target => (SIDEBAR_IN, Curve::Out),
+            Level::Gentle => (SIDEBAR_OUT, Curve::In),
+            _ => (SIDEBAR_SPRING, Curve::Spring(0.70)),
+        };
+        // a retarget covers less ground than a full toggle: keep roughly the same speed
+        let span = (to - self.p).abs().clamp(0.35, 1.);
+        self.run = Some(Move {
+            from: self.p,
+            to,
+            at: Instant::now(),
+            dur: dur.mul_f32(span),
+            curve,
+        });
+        self.advance();
+    }
+    /// Advances an in-flight move by the animation clock. Lands at the target, flipping `shown`
+    /// when it reaches the far side, so the settle and the next layout happen on this frame.
+    pub fn advance(&mut self) {
+        let Some(run) = self.run else { return };
+        let t = since(run.at).as_secs_f32() / run.dur.as_secs_f32();
+        if t < 1. {
+            self.p = run.from + (run.to - run.from) * run.curve.at(t);
+            return;
+        }
+        self.p = run.to;
+        self.run = None;
+        if self.p >= 1. {
+            self.shown = !self.shown;
+            self.p = 0.;
+        }
+    }
+}
+
+/// How far the sidebar's edge bows at progress `p` (T3, a page turned down): straight at rest, out to
+/// [`BEND`] around a third of the way through, and straight again by 70 %, in either direction.
+pub fn bend(p: f32) -> f32 {
+    let c = (p / 0.7).clamp(0., 1.);
+    (c * std::f32::consts::PI).sin() * BEND
+}
+
+/// Offsets `child` horizontally at prepaint: its layout, width and wrap stay as they are and only
+/// the painted box moves. The same `window.with_element_offset` [`Arrive`] uses; transparent to
+/// layout, so the child keeps its flex role (`vendor/zed/crates/gpui/src/window.rs`).
+pub fn slide_x(dx: f32, child: impl IntoElement) -> SlideX {
+    SlideX {
+        child: Some(child.into_any_element()),
+        dx,
+    }
+}
+
+/// A [`slide_x`] offset, decided once per frame by the caller.
+pub struct SlideX {
+    child: Option<AnyElement>,
+    dx: f32,
+}
+
+impl Element for SlideX {
+    type RequestLayoutState = Option<AnyElement>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        match self.child.take() {
+            Some(mut child) => (child.request_layout(window, cx), Some(child)),
+            None => (window.request_layout(gpui::Style::default(), [], cx), None),
+        }
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(child) = child else { return };
+        if self.dx.abs() < 0.01 {
+            child.prepaint(window, cx);
+        } else {
+            window.with_element_offset(point(px(self.dx), px(0.)), |window| {
+                child.prepaint(window, cx)
+            });
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        (): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = child {
+            child.paint(window, cx);
+        }
     }
 }
 
@@ -1335,5 +1554,84 @@ mod tests {
             assert_eq!(next(cx, &off), 0, "Off at {froze_at} ms");
         }
         freeze(None);
+    }
+
+    #[test]
+    fn the_sidebar_move_lands_or_slides_by_level() {
+        // Off: the room is simply there, on the frame of the toggle
+        let mut off = Progress::new(false).forced_level(Level::Off);
+        off.step(true);
+        assert_eq!((off.shown(), off.p(), off.moving()), (true, 0., false));
+        off.step(false);
+        assert_eq!((off.shown(), off.p(), off.moving()), (false, 0., false));
+
+        // Gentle: 200 ms arriving on ease-out, 140 ms leaving on ease-in
+        freeze(Some(Duration::ZERO));
+        let mut gentle = Progress::new(false).forced_level(Level::Gentle);
+        gentle.step(true);
+        assert!((gentle.p(), gentle.moving()) == (0., true));
+        freeze(Some(Duration::from_millis(100)));
+        gentle.advance();
+        assert!(gentle.p() > 0.5 && gentle.p() < 1., "{}", gentle.p());
+        freeze(Some(Duration::from_millis(200)));
+        gentle.advance();
+        assert_eq!(
+            (gentle.shown(), gentle.p(), gentle.moving()),
+            (true, 0., false)
+        );
+        freeze(None);
+    }
+
+    #[test]
+    fn the_playful_sidebar_springs_past_its_place_and_lands() {
+        freeze(Some(Duration::ZERO));
+        let mut p = Progress::new(false).forced_level(Level::Playful);
+        p.step(true);
+        assert_eq!((p.p(), p.moving()), (0., true));
+        freeze(Some(Duration::from_millis(75)));
+        p.advance();
+        assert!(p.p() > 0.5 && p.p() < 1., "{}", p.p());
+        freeze(Some(Duration::from_millis(150)));
+        p.advance();
+        assert!(p.p() > 1., "the spring passes its place: {}", p.p());
+        freeze(Some(Duration::from_millis(300)));
+        p.advance();
+        assert_eq!((p.shown(), p.p(), p.moving()), (true, 0., false));
+        freeze(None);
+    }
+
+    #[test]
+    fn a_second_toggle_turns_the_sidebar_around_from_where_it_is() {
+        freeze(Some(Duration::ZERO));
+        let mut p = Progress::new(false).forced_level(Level::Playful);
+        p.step(true);
+        freeze(Some(Duration::from_millis(120)));
+        p.advance();
+        let before = p.p();
+        assert!(before > 0.5, "{before}");
+        // ⌘\\ again mid-move: it turns around from the current progress, it does not restart
+        freeze(Some(Duration::ZERO));
+        p.step(false);
+        assert_eq!(p.p(), before, "the turn keeps where it was");
+        assert!(p.moving() && !p.shown());
+        freeze(Some(Duration::from_millis(60)));
+        p.advance();
+        assert!(p.p() < before && p.p() > 0., "{}", p.p());
+        freeze(Some(Duration::from_millis(400)));
+        p.advance();
+        assert_eq!((p.shown(), p.p(), p.moving()), (false, 0., false));
+        freeze(None);
+    }
+
+    #[test]
+    fn the_bend_is_a_single_arc_and_straight_at_rest() {
+        assert_eq!(bend(0.), 0.);
+        assert!((bend(0.35) - BEND).abs() < 0.01, "{}", bend(0.35));
+        assert!(bend(0.7).abs() < 1e-3);
+        assert!(bend(1.).abs() < 1e-3);
+        // one arc: the bow goes out once, peaks at BEND and comes back, no second ripple
+        let peak = (0..=100).map(|i| bend(i as f32 / 100.)).fold(0., f32::max);
+        assert!((peak - BEND).abs() < 0.1, "{peak}");
+        assert!(bend(0.2) < peak && bend(0.5) < peak && bend(0.6) > 0.);
     }
 }

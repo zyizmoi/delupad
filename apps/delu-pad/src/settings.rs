@@ -829,6 +829,9 @@ pub(crate) const NAV: &[Option<Page>] = &[
 // ---- controls (switch on the accent, 30pt buttons, grouped rows)
 
 const COLUMN_W: f32 = 620.;
+/// The settings section column's width: the sidebar's room in Settings, for the page's glide
+/// (motion-v2 step 3).
+pub(crate) const NAV_W: f32 = 216.;
 
 /// Between two groups (DESIGN.md, Settings rows).
 pub(crate) const SECTION_GAP: f32 = 26.;
@@ -2843,7 +2846,15 @@ impl Workspace {
             .text_color(Theme::text())
             .font_family(theme::ui_family())
             .child(self.settings_bar(cx))
-            .child(div().flex_1().min_h_0().child(content))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(crate::design::motion::slide_x(
+                        crate::delu_mobile::metrics::slide(),
+                        content,
+                    )),
+            )
             .into_any_element()
     }
 
