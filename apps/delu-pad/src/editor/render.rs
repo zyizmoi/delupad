@@ -352,6 +352,16 @@ impl R<'_> {
                 .filter(|(b, _)| *b == id && !self.ghost)
                 .map(|(_, r)| r.clone()),
             cache: self.cache.clone(),
+            reflow: if self.ghost {
+                None
+            } else {
+                self.ed.text_reflow_paint(id)
+            },
+            hidden: if self.ghost {
+                None
+            } else {
+                self.ed.text_reflow_hidden(id)
+            },
             // W2: the gliding caret (the overlay) is the only one drawn while it travels.
             show_caret: caret_here
                 && self.focused
@@ -1987,7 +1997,9 @@ impl Editor {
                 r.flat = flattens(b).then_some(b.id);
                 let ends = |d: usize| !matches!(self.items.get(ix + 1), Some(Item::Block { path: next, .. }) if next.starts_with(&path[..=d]));
                 let last = sel_depth.is_some_and(ends);
-                let shift = self.drawn_shift(Flow::Rows, ix, glide.unwrap_or(b.id));
+                let shift = self
+                    .drawn_shift(Flow::Rows, ix, glide.unwrap_or(b.id))
+                    .or_else(|| self.text_reflow_shift(glide.unwrap_or(b.id)));
                 let row = div()
                     .relative()
                     .pt(px(gap))
@@ -2476,6 +2488,9 @@ impl Editor {
         self.table_autoscroll(window);
         self.block_autoscroll(window);
         self.tick_drag_fx(window);
+        if self.tick_text_reflow() {
+            window.request_animation_frame();
+        }
         self.text_autoscroll(window, cx);
         self.tick_drop_flash(window);
         if let Some((_, t0)) = self.fold_anim {
@@ -2625,7 +2640,6 @@ impl Editor {
         let block_dragging = self.block_drag.is_some();
         let block_overlay = self.block_drag_overlay(cx);
         let text_dragging = self.text_drag_active();
-        let text_overlay = self.text_drag_overlay(cx);
         let image_dragging = self.resizing_image() || self.crop_dragging();
         let image_layer = self.image_drag_layer();
         let file_line = self.file_drop_line();
@@ -2894,6 +2908,7 @@ impl Editor {
                 "Editor"
             })
             .on_key_down(cx.listener(|ed, ev: &KeyDownEvent, window, cx| {
+                ed.settle_armed_text_drag(cx);
                 if ed.read_only {
                     if ed.focus.is_focused(window) {
                         ed.read_only_key(ev, cx);
@@ -2922,6 +2937,16 @@ impl Editor {
                     ed.button_release(ev.position, cx);
                     ed.gap_release(ev.position, window, cx);
                     ed.end_drag(Some(ev.position), cx)
+                }),
+            )
+            // A release outside the page but inside the window still ends
+            // the drag. The window-level listener covers the rest.
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|ed, ev: &MouseUpEvent, window, cx| {
+                    if ed.text_drag.is_some() {
+                        ed.drop_text_drag(Some(ev.position), window, cx);
+                    }
                 }),
             );
         self.register_actions(root, cx)
@@ -2962,7 +2987,6 @@ impl Editor {
             .children(col_overlay)
             .children(table_overlay)
             .children(block_overlay)
-            .children(text_overlay)
             .children(image_layer)
             .children(flash)
             .children(if zoom_badge.is_some() {

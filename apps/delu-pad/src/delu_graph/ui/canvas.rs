@@ -250,6 +250,12 @@ impl GraphCanvas {
         &self.paths
     }
 
+    /// The camera on screen, for the debug API's graph probe (dev builds): what zoom a probe is looking at.
+    #[cfg(all(target_family = "wasm", feature = "debug-api"))]
+    pub(crate) fn camera(&self) -> Option<Camera> {
+        self.cells.cam.get()
+    }
+
     /// The view moved: draw lighter frames until [SETTLE] passes without a step, then once more in full. (Devtools
     /// `FDL_BASELINE` keeps the full detail always, to measure against.)
     fn moved(&mut self, cx: &mut Context<Self>) {
