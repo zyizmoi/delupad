@@ -358,14 +358,15 @@ pub fn bind_keys(cx: &mut App) {
     // Ctrl+Shift+D there (written cmd-shift-d, mapped by `pc_binding`): Ctrl+Alt reads as AltGr on Windows (#290).
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([KeyBinding::new("cmd-shift-d", ToggleDarkMode, None)]);
-    // The Perf HUD (feature `perf-hud`): ⌘⇧P, Ctrl+Shift+P on PCs. It only acts while developer
-    // mode is on, and the HUD never asks for a frame of its own.
+    // The Perf HUD (feature `perf-hud`): ⌘⇧P, Ctrl+Shift+P on PCs, and ⌘⌥⇧P (Ctrl+Alt+Shift+P)
+    // because a browser can take the first for itself (Firefox's private window, Safari's page
+    // setup). The HUD never asks for a frame of its own; the first press in a dev build turns
+    // developer mode on instead of doing nothing.
     #[cfg(feature = "perf-hud")]
-    cx.bind_keys([KeyBinding::new(
-        "cmd-shift-p",
-        crate::perf_hud::TogglePerfHud,
-        None,
-    )]);
+    cx.bind_keys([
+        KeyBinding::new("cmd-shift-p", crate::perf_hud::TogglePerfHud, None),
+        KeyBinding::new("cmd-alt-shift-p", crate::perf_hud::TogglePerfHud, None),
+    ]);
     #[cfg(feature = "perf-hud")]
     cx.on_action(|_: &crate::perf_hud::TogglePerfHud, cx| crate::perf_hud::toggle(cx));
     cx.on_action(|_: &HideApp, cx| cx.hide());
@@ -3838,6 +3839,8 @@ pub(crate) const HEADER_ACTIONS_H: f32 = 32.;
 /// (添加文件夹, the toggle). 2, the folder header's spacing since #421.
 pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 
+#[cfg(all(test, target_os = "macos"))]
+mod offscreen_capture;
 #[cfg(test)]
 mod render_tests;
 
@@ -4377,7 +4380,7 @@ impl Workspace {
                                         let e = AnyView::from(e)
                                             .cached(StyleRefinement::default().size_full());
                                         // the page lays its columns out from this frame's width, not
-                                        // the list's last viewport (design::measure)
+                                        // the page's last viewport (design::measure)
                                         crate::design::measure::measured(
                                             crate::design::motion::arrive(("note-arrive", id), e)
                                                 .over(crate::design::motion::SHORT)

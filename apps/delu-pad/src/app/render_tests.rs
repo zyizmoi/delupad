@@ -214,7 +214,7 @@ fn set_note_place(ws: &Entity<Workspace>, cx: &mut VisualTestContext, words: &st
     ws.update(cx, |w, cx| {
         let ed = w.editor.clone().expect("the note is open");
         ed.update(cx, |e, cx| {
-            e.list.scroll_to(gpui::ListOffset {
+            e.page.scroll_to(gpui::ListOffset {
                 item_ix: item,
                 offset_in_item: px(0.),
             });
@@ -3864,6 +3864,42 @@ mod region_counts {
                 assert_eq!(count(&d.renders, other), 0, "{other}, step {i}: {d:?}");
             }
         }
+    }
+
+    /// A wheel step over the note renders the editor and nothing else: the page is one element
+    /// inside the editor, not a list of views (`docs/plans/note-page-element.md`, phase 1).
+    #[gpui::test]
+    fn a_page_scroll_renders_the_editor_only(cx: &mut TestAppContext) {
+        let text: String = (0..40)
+            .map(|i| {
+                format!(
+                    "Paragraph {i}: cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n"
+                )
+            })
+            .collect();
+        let (ws, cx) = open_with_text(cx, &text);
+        ws.update(cx, |w, _| w.sidebar_open = true);
+        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 900.));
+        let before = gpui::render_counts::snapshot();
+        cx.simulate_event(gpui::ScrollEvent {
+            position: point(px(600.), px(500.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-60.))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        cx.run_until_parked();
+        let d = gpui::render_counts::snapshot().since(&before);
+        assert!(count(&d.renders, "Editor") >= 1, "{d:?}");
+        for region in ["Sidebar", "TopBar", "StatusBar"] {
+            assert_eq!(count(&d.renders, region), 0, "{region}: {d:?}");
+        }
+        // The page stood where the wheel put it, near the top of the note.
+        let top = ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).scroll_top()
+        });
+        assert!(top.is_some_and(|(ix, y)| ix > 0 || y > 0.), "{top:?}");
     }
 }
 
@@ -10404,14 +10440,14 @@ fn text_drag_autoscrolls_near_the_edge(cx: &mut TestAppContext) {
             .as_ref()
             .expect("the note")
             .read(cx)
-            .list
+            .page
             .scroll_px_offset_for_scrollbar()
             .y
     });
     let press = caret_point(&ws, cx, block, 1) + point(px(2.), px(6.));
     let bottom = ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the note").read(cx);
-        e.list.viewport_bounds().bottom() - px(10.)
+        e.page.viewport_bounds().bottom() - px(10.)
     });
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
     cx.simulate_mouse_move(
@@ -10427,7 +10463,7 @@ fn text_drag_autoscrolls_near_the_edge(cx: &mut TestAppContext) {
             .as_ref()
             .expect("the note")
             .read(cx)
-            .list
+            .page
             .scroll_px_offset_for_scrollbar()
             .y
     });
@@ -10609,6 +10645,74 @@ fn text_drag_touch_long_press_on_unselected_text_still_selects_a_word(cx: &mut T
             .selected_text()
     });
     assert_eq!(selected, "two");
+}
+
+/// The page scrollbar: at rest its thumb is not drawn; dragged half way down the track, the page
+/// stands half way through it. Phase 1's check that the page element still feeds the same thumb
+/// and lands a drag where it did (`docs/plans/note-page-element.md`).
+#[gpui::test]
+fn dragging_the_page_thumb_lands_the_page_where_the_thumb_goes(cx: &mut TestAppContext) {
+    use crate::design::scroll::{PAD, THUMB, WINDOW_R, ends_for};
+    let text: String = (0..40)
+        .map(|i| {
+            format!(
+                "Paragraph {i}: cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n"
+            )
+        })
+        .collect();
+    let (ws, cx) = open_with_text(cx, &text);
+    draw(cx, &ws, (1000., 700.));
+    draw(cx, &ws, (1000., 700.));
+    let (view, content) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let (_, content, _) = e.page.estimated_scroll_metrics();
+        (e.page.viewport_bounds(), content)
+    });
+    assert!(content > view.size.height, "the note scrolls: {content:?}");
+    // At rest the bar draws nothing: the thumb fades in on hover.
+    let quads = cx.update(|window, _| window.painted_quads());
+    let right = f32::from(view.right());
+    let lane = (right - PAD - THUMB - 1., right - PAD + 1.);
+    assert!(
+        !quads.iter().any(|q| {
+            let (x, w) = (q.bounds.origin.x.as_f32(), q.bounds.size.width.as_f32());
+            let h = q.bounds.size.height.as_f32();
+            x >= lane.0 && x + w <= lane.1 && w <= THUMB + 1. && h >= 32.
+        }),
+        "a thumb drawn at rest in {lane:?}"
+    );
+    // Press the thumb at its top (f = 0), then drag to half the track's travel.
+    let x = view.right() - px(PAD + THUMB / 2.);
+    let top = view.top() + px(PAD);
+    let track = view.size.height - px(2. * ends_for(WINDOW_R));
+    let thumb = (view.size.height * (view.size.height / content))
+        .max(px(32.))
+        .min(track);
+    let press = point(x, top + px(1.));
+    cx.simulate_mouse_move(press, None, gpui::Modifiers::none());
+    draw(cx, &ws, (1000., 700.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let travel = (track - thumb).max(px(1.));
+    let to = point(x, press.y + travel * 0.5);
+    cx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1000., 700.));
+    cx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for _ in 0..10 {
+        draw(cx, &ws, (1000., 700.));
+    }
+    let (offset, content, view_h) = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .page
+            .estimated_scroll_metrics()
+    });
+    let f = f32::from(offset) / f32::from(content - view_h);
+    assert!(
+        (f - 0.5).abs() < 0.12,
+        "the drag stopped at {f} ({offset:?} of {content:?} less {view_h:?})"
+    );
 }
 
 /// A wheel or trackpad step over the phone's chrome: GPUI's delta for a wheel down is negative

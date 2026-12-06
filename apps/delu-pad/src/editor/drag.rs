@@ -1039,7 +1039,7 @@ impl Editor {
     }
 
     fn find_drop(&self, p: Point<Pixels>, ids: &[BlockId]) -> Option<BlockDrop> {
-        if !self.list.viewport_bounds().contains(&p) {
+        if !self.page.viewport_bounds().contains(&p) {
             return None;
         }
         // Reserve the middle of each side for horizontal drops; top/bottom still reorder.
@@ -1171,7 +1171,7 @@ impl Editor {
             return;
         }
         self.update_block_drop();
-        let v = self.list.viewport_bounds();
+        let v = self.page.viewport_bounds();
         let Some(d) = &mut self.block_drag else {
             return;
         };
@@ -1191,7 +1191,7 @@ impl Editor {
         let now = Instant::now();
         let dt = d.scrolled.map_or(0., |t| (now - t).as_secs_f32().min(0.05));
         d.scrolled = Some(now);
-        self.list.scroll_by(px(dir * 600. * dt));
+        self.page.scroll_by(px(dir * 600. * dt));
         window.request_animation_frame();
     }
 

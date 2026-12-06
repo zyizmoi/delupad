@@ -820,7 +820,7 @@ impl Editor {
             self.abandon_text_drag(cx);
             return;
         }
-        let v = self.list.viewport_bounds();
+        let v = self.page.viewport_bounds();
         let dir = if at.y < v.top() + px(EDGE) {
             -1.
         } else if at.y > v.bottom() - px(EDGE) {
@@ -834,7 +834,7 @@ impl Editor {
             .drag_scrolled
             .map_or(0., |t| (now - t).as_secs_f32().min(0.05));
         self.drag_scrolled = Some(now);
-        self.list.scroll_by(px(dir * SPEED * dt));
+        self.page.scroll_by(px(dir * SPEED * dt));
         self.update_text_drag_target(at, cx);
         window.request_animation_frame();
     }

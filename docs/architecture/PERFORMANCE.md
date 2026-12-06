@@ -91,7 +91,7 @@ The same replay, aiming at 8.3 ms (one 120 Hz frame). A sampling profile of the 
 
 1. Each font is made once per size (vendor patch 0080 reuse-coretext-fonts). The ASCII and HVAR setup left the profile.
 2. The face CoreText fell back to for a CJK character is kept and set on that character in later lines (same patch), so CoreText no longer falls back, and makes new faces, line after line. Shaping went from about 415 to 105 samples in the same 10 s of dragging. It is the face CoreText chose itself: one picked with `CTFontCreateForString` instead lost a bold heading's weight.
-3. While the thumb is held the page lays out no rows beyond the window (`ListState::set_overdraw`, vendor patch 0081; 600 pt above and below otherwise), and goes back to 600 pt once the thumb is let go and the page has settled.
+3. While the thumb is held the page lays out no rows beyond the window (`PageState::set_overdraw`, the same rule as vendor patch 0081; 600 pt above and below otherwise), and goes back to 600 pt once the thumb is let go and the page has settled.
 
 Measured 2026-11-25 on the same Mac mini, but with another build of the app busy in the background (30-40% CPU) the whole time: main (c6498c2) ran 1.3-1.5× slower than in the table above, and single runs varied by up to 2×. Each build was therefore run three times, alternating with the other. Per quarter of the drag, over the three runs: frame mean, mean P95, and frames over 8.3 ms and over 16.7 ms (of 270):
 
@@ -686,8 +686,9 @@ patterns used here: `prewarm_fonts` in
 [text_system.rs](../../vendor/zed/crates/gpui/src/text_system.rs) prepares system font caches
 off the hot path, [line_layout.rs](../../vendor/zed/crates/gpui/src/text_system/line_layout.rs)
 keeps shaped lines across frames, and `ListState::layout_items` in
-[list.rs](../../vendor/zed/crates/gpui/src/elements/list.rs) re-renders visible items twice a
-frame. GPUI's atlas belongs to a window and `Window::paint_glyph` in
+[list.rs](../../vendor/zed/crates/gpui/src/elements/list.rs) re-renders a list's visible items
+twice a frame (the note page's own element does it once; the lists that remain are the phone
+library and the folder pages). GPUI's atlas belongs to a window and `Window::paint_glyph` in
 [window.rs](../../vendor/zed/crates/gpui/src/window.rs) was its only insertion point, so patch
 0101 adds a bounded `Window::warm_glyphs` that fills tiles without drawing them. On a scroll
 the editor shapes at most 512 distinct characters from the next 40 items on the frame after
@@ -1442,14 +1443,14 @@ snapshot. Each row says whether the pattern is adopted, missing, or not applicab
 | Optimisation | State | Where, or why not |
 |---|---|---|
 | Cached regions (`AnyView::cached`) for chrome | Adopted | Sidebar, touch sidebar, top bar, status bar, folder page, palette, reader margin, Graph page and every graph panel (`apps/delu-pad/src/shell/mod.rs:40-160`, `apps/delu-pad/src/delu_graph/ui/page.rs:134-234`, `apps/delu-pad/src/delu_reader/glue.rs:222`), the editor (`apps/delu-pad/src/app.rs:4291`) and the phone's home library (`apps/delu-pad/src/shell/region.rs:76-80`). The phone's top bar and dock stay inline: a cached bar answered at the position it had before the window changed and the page bar slid (render-test regression), because the hitboxes a cached view replays are not invalidated by the slide and layout state it sits in; they are rebuilt with the Workspace render as before. Zed's pane and dock caching is `zed:crates/workspace/src/pane_group.rs:534`, `dock.rs:1352`. Settings and Trash stay inline: they are only on screen when no note is, nothing else notifies during their interactions except the Workspace that owns the values they show, and their own hovers go through `Context<Workspace>` listeners, so a cached copy would replay only on a background notify. Not measurable; left as they are. |
-| Editor lays out only the visible lines | Partial | The page is a GPUI `list` of blocks, so only the blocks in the viewport (+600 pt overdraw) are built, measured and prepainted (`apps/delu-pad/src/editor/render.rs:2918`; `vendor/zed/crates/gpui/src/elements/list.rs:1120-1210` measures and prepaints only that range). Inside one tall block, all its wrapped rows are still shaped and walked. Zed instead keeps a display map and builds `line_layouts` for `visible_display_row_range` only (`zed:crates/editor/src/element.rs:1170`, `:10665`). A row display map is the structural next step; prof-mac-web's probe measured the cost it would remove. |
+| Editor lays out only the visible lines | Partial | The page is one custom element, `NotePageElement` (`apps/delu-pad/src/editor/page.rs`): it builds, measures, prepaints and positions only the rows around the viewport (+600 pt overdraw), so no `List` lays the page's items out twice a frame. Inside one tall block, all its wrapped rows are still shaped and walked. Zed instead keeps a display map and builds `line_layouts` for `visible_display_row_range` only (`zed:crates/editor/src/element.rs:1170`, `:10665`). The display-row slice is phase 2 of `docs/plans/note-page-element.md`; prof-mac-web's probe measured the cost it would remove. |
 | `LineLayoutCache` reuse, `shape_line` vs `shape_text`, wrapped lines, font fallback | Adopted, plus block rows | GPUI swaps previous/current frame caches in `line_layout.rs:669-790`; the app's `Prepared` cache (256 blocks) skips shaping an unchanged block entirely (`apps/delu-pad/src/editor/text.rs:327-386`), and the new `CachedRows` cache reuses a block's visual rows and per-line row tops (same file, `rows_for`/`remember_rows`) instead of walking every line per frame. Font fallback is cached by the platform text system (vendor patches 0003, 0080, 0105). |
 | Glyph atlas: texture size, eviction, subpixel variants, scale | Adopted (parity) | `SUBPIXEL_VARIANTS_X = 4`, Y = 1 (`vendor/zed/crates/gpui/src/text_system.rs:53-56`), and `paint_glyph` snaps each origin to those variants before the atlas key (`window.rs:5723-5733`), exactly as Zed. The Metal atlas starts at 1024² and grows to 16384², with dedicated textures above 512 px and in-flight-frame tile removal (`vendor/zed/crates/gpui_apple/src/metal_atlas.rs:15-80`); wgpu the same. No app-specific limit is needed. |
 | `uniform_list` for fixed-height lists | Adopted where the list is long | Desktop sidebar tree (`apps/delu-pad/src/delu_shell.rs:1345`), folder rows and grid, catalogue, loose notes, font list and quick pages. The palette is capped at ~70 rows (commands + 5 recent or 8 matches + 4 folders + 12 tags, `delu_palette.rs`), the Graph table at 200 (`delu_graph/ui/lists.rs:821`), menus are short, so those stay ordinary lists. The phone library is now a virtual `List` of the sidebar model's rows (below). The tablet/drawer touch sidebar stays a cached region that builds its rows from the same model when it renders; its own scroll still builds every row, and it is the same model and row builder if it needs the list next. |
-| Element ids and keyed state (Zed #67222) | Adopted where state exists | Editor items keep their place through `ListState::splice` keyed by block (`editor/render.rs:1774`); a `RichTextElement` has no element state of its own (its data lives in `LayoutCache`), so it needs no id. The web probe measured stable row ids and saw no change (`prof-mac-web`, "Cross-platform frame cost"), so none was added. |
+| Element ids and keyed state (Zed #67222) | Adopted where state exists | Editor rows keep their place through `PageState::splice` keyed by block (`editor/render.rs:1774`); a `RichTextElement` has no element state of its own (its data lives in `LayoutCache`), so it needs no id. The web probe measured stable row ids and saw no change (`prof-mac-web`, "Cross-platform frame cost"), so none was added. |
 | Paint culling: content mask, off-screen children | Adopted | Each glyph is skipped before its atlas lookup when its font box misses the content mask (`vendor/zed/crates/gpui/src/text_system/line.rs:824-846`), and the scene drops any primitive whose clipped bounds are empty (`vendor/zed/crates/gpui/src/scene.rs:225-229`). Lists paint only their visible items. Background runs are not culled per glyph, but the scene drops their quads and they are bounded by the visible block. Shadows stay the design's one plane shadow and popovers; no blur is used (CONSTITUTION Article 2). |
 | Notify discipline | Adopted | `cx.notify()` only when something visible changed, observed and event edges for cached regions, `window.refresh()` removed from menu/scroll components (PERFORMANCE.md batches 2-5), the idle-after-typing watcher loop fixed, and a phone library scroll now notifies the library view, which builds only the rows in view (the root renders as its ancestor; the other regions replay). The remaining per-frame sites are user-driven or timed at the exact due time (`ReaderSession::next_wake`). |
-| Text measurement: avoid max-content then wrap | Owned elsewhere / measured no-op | `request_measured_layout` is unkeyed today and the list's definite width avoids the max-content pass in the app; the keyed variant and the list double pass were built and measured by prof-mac-web's web probe: line-cache lookups halve, frame time unchanged (1.8 → 1.9 ms), so neither is in this tree. |
+| Text measurement: avoid max-content then wrap | Adopted for the page | `NotePageElement::request_layout` asks only for the page's own box; the rows are laid out once, at their definite width, in `prepaint` (`apps/delu-pad/src/editor/page.rs`), so the page no longer takes the List's max-content pass. The keyed measured-layout variant on its own stays unadopted: prof-mac-web's probe measured no frame change (1.8 → 1.9 ms) from it. |
 | Images: decode off the thread, upload at the displayed size | Adopted | `DocImages` decodes on the background executor at the size shown and caches by display size (`apps/delu-pad/src/editor/image.rs:298-340`, `:526`), `img(..).load_visible_only()` defers a card's decode until it is painted in view (`vendor/zed/crates/gpui/src/elements/img.rs:209`), and the atlas drops tiles no window drew for 30 s or past 64 MiB. |
 
 ### The phone library is a virtual list
@@ -1681,15 +1682,15 @@ time, and none is in this tree:
 - **Measuring a definite-width list's items at their laid-out width** in `request_layout`, so the
   list's two passes agree. Measured: line-cache lookups fall from 1,141 to 595 per 90 frames (the
   unwrapped max-content variant is gone) and nothing else changes; 6 lookups a frame are not a
-  frame cost.
+  frame cost. `NotePageElement` removes the second pass outright (it is not a List).
 
-What remains for the shared code is structural, not a micro-fix: the note page is a GPUI `list` with
-one element tree per block, and the list builds and lays out its visible items every frame. Zed's
-own editor does not use `list` for this: `EditorElement` is one custom element that shapes and lays
-out only the visible display rows in `prepaint` and paints them from that
-(`crates/editor/src/element.rs`, `layout_lines` / `prepaint_lines`), with `LineLayoutCache`'s
-previous/current frame swap behind `shape_line`. A note page drawn by one element that lays out only
-the visible blocks would remove the per-row element trees and the workspace re-render, and would help
+What remains for the shared code is structural, not a micro-fix: the note page is one element
+(`NotePageElement`, `docs/plans/note-page-element.md` phase 1), but it still builds and lays out a
+child element tree per visible row every frame. Zed's own editor does not use `list` for this:
+`EditorElement` is one custom element that shapes and lays out only the visible display rows in
+`prepaint` and paints them from that (`crates/editor/src/element.rs`, `layout_lines` /
+`prepaint_lines`), with `LineLayoutCache`'s previous/current frame swap behind `shape_line`. Slicing
+a tall block's rows (phase 2 of the plan) would remove the per-row element trees, and would help
 Android where the same layout runs on the phone's core. The present path is the other lever, and it
 is the android-perf line's (`0113-instance-bind-groups`); this scene asks WebGPU for only 6.7 draws
 and 107 KB of writes a frame, so the phone's present cost is the platform's, as its section above

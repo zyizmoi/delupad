@@ -28,6 +28,7 @@ fi
 [ -f "$out/libraries/$lib.qmdb" ] || { echo "web-demo: $out has no libraries/$lib.qmdb (a quick build makes it: run this without SKIP_BUILD)" >&2; exit 1; }
 
 echo "serving $out on http://127.0.0.1:$port/ with $lib as the default library (http://127.0.0.1:$port/reset starts it again)"
+echo "performance overlay: ⌘⇧P, or ⌘⌥⇧P where the browser keeps it (first press turns developer mode on)"
 exec python3 - "$out" "$port" "$lib" <<'PY'
 import functools, http.server, sys
 

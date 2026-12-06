@@ -2075,7 +2075,7 @@ impl Editor {
             return None;
         }
         let rect = self.probed(Probe::Image(id))?;
-        let viewport = self.list.viewport_bounds();
+        let viewport = self.page.viewport_bounds();
         if !rect.intersects(&viewport) {
             return None;
         }

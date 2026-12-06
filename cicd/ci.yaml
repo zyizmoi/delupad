@@ -151,6 +151,11 @@ steps:
     depends: clippy
     run: 'scripts/xtask.sh guard no-dev-keys'
 
+  - name: no-perf-hud
+    description: no release or CI build carries the Perf HUD (cargo xtask guard no-perf-hud)
+    depends: clippy
+    run: 'scripts/xtask.sh guard no-perf-hud'
+
   - name: token-report
     description: tokens, cache hit rate and cost per run against evals/results/token-baseline.json (scripts/token-report.py)
     depends: evals

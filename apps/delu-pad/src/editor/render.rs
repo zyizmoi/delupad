@@ -1782,10 +1782,10 @@ impl Editor {
             let count = keys.len() - suf - pre;
             // Keep the page still while the item under the top edge changes
             // (the list would otherwise snap to its first line).
-            let top = self.list.logical_scroll_top();
-            self.list.splice(range.clone(), count);
+            let top = self.page.logical_scroll_top();
+            self.page.splice(range.clone(), count);
             if range.contains(&top.item_ix) {
-                self.list.scroll_to(match count {
+                self.page.scroll_to(match count {
                     0 => ListOffset {
                         item_ix: pre,
                         offset_in_item: px(0.),
@@ -1803,7 +1803,7 @@ impl Editor {
         if let Some((ix, y)) = self.restore_top.take()
             && ix < keys.len()
         {
-            self.list.scroll_to(ListOffset {
+            self.page.scroll_to(ListOffset {
                 item_ix: ix,
                 offset_in_item: px(y),
             });
@@ -2095,7 +2095,7 @@ impl Editor {
     /// where it is. A caret on the page keeps its height (in 打字机模式 the
     /// middle); otherwise the row at the top keeps its share scrolled past.
     pub fn hold_position(&mut self, ratio: f32) {
-        let view = self.list.viewport_bounds();
+        let view = self.page.viewport_bounds();
         let h = self.core.sel.head;
         let at = self
             .cache
@@ -2117,8 +2117,8 @@ impl Editor {
                 self.tw_snap = tw;
             }
             _ => {
-                let top = self.list.logical_scroll_top();
-                self.list.scroll_to(ListOffset {
+                let top = self.page.logical_scroll_top();
+                self.page.scroll_to(ListOffset {
                     item_ix: top.item_ix,
                     offset_in_item: top.offset_in_item * ratio,
                 });
@@ -2159,7 +2159,7 @@ impl Editor {
     #[cfg(feature = "devtools")]
     pub fn caret_probe(&self) -> Option<(f32, f32, f32)> {
         let h = self.core.sel.head;
-        let view = self.list.viewport_bounds();
+        let view = self.page.viewport_bounds();
         let y = self
             .cache
             .borrow()
@@ -2263,10 +2263,10 @@ impl Editor {
     }
 
     /// The space below the last block: 200px, or with 打字机模式 half the page,
-    /// so the last line can come up to the middle too. Read before the list
-    /// draws (its state is borrowed while it does) and kept in `below_h`.
+    /// so the last line can come up to the middle too. Read before the page
+    /// lays its rows out and kept in `below_h`.
     fn below_height(&self) -> f32 {
-        let half = f32::from(self.list.viewport_bounds().size.height) * TYPEWRITER_LINE;
+        let half = f32::from(self.page.viewport_bounds().size.height) * TYPEWRITER_LINE;
         let base = if crate::settings::typewriter() && !self.read_only {
             200f32.max((half / 8.).ceil() * 8.)
         } else {
@@ -2282,7 +2282,7 @@ impl Editor {
         let Some((req, tries)) = self.reveal.take() else {
             return;
         };
-        let view = self.list.viewport_bounds();
+        let view = self.page.viewport_bounds();
         let caret_rect = |p: Pos| {
             self.cache.borrow().get(&p.block).map(|l| {
                 let at = if self.caret_row_end == Some((p.block, p.offset)) {
@@ -2312,7 +2312,7 @@ impl Editor {
             if tries < 3
                 && let Some(ix) = self.item_of(block)
             {
-                self.list.scroll_to(ListOffset {
+                self.page.scroll_to(ListOffset {
                     item_ix: ix,
                     offset_in_item: px(0.),
                 });
@@ -2356,7 +2356,7 @@ impl Editor {
             Reveal::Find(_) => t.top() - (view.top() + view.size.height / 2.),
             Reveal::Block(_) => t.top() - view.top() - px(24.),
         };
-        let at = self.list.scroll_px_offset_for_scrollbar().y;
+        let at = self.page.scroll_px_offset_for_scrollbar().y;
         // The page's start or end held the last glide steps: the line goes no
         // further. (Some frames draw before a step lands: one still frame is no stop.)
         let still = self.glide.map_or(0, |(_, before, n)| {
@@ -2393,7 +2393,7 @@ impl Editor {
                 }
                 false => d,
             };
-            self.list.scroll_by(step);
+            self.page.scroll_by(step);
             self.glide = (step != d).then(|| (web_time::Instant::now(), at, still));
             if self.glide.is_some() {
                 self.reveal = Some((req, 0));
@@ -2469,7 +2469,7 @@ impl Editor {
         }
         // The handle floats above everything (deferred), so the page viewport
         // doesn't clip it: hide it once its block's top scrolls out of view.
-        let viewport = self.list.viewport_bounds();
+        let viewport = self.page.viewport_bounds();
         self.hover_clipped = self
             .hover
             .and_then(|id| self.block_bounds.borrow().get(&id).copied())
@@ -2539,7 +2539,7 @@ impl Editor {
         // for system font caches; atlas tiles belong to this window, so the editor chooses the
         // glyphs from the items just ahead of the scroll. One bounded pass per moved range, on
         // the frame after the scroll: nothing is scheduled while the page is still.
-        let top = self.list.logical_scroll_top().item_ix;
+        let top = self.page.logical_scroll_top().item_ix;
         let now = web_time::Instant::now();
         let due = (top.saturating_add(6) >= self.warm.to || top < self.warm.from.saturating_add(6))
             && self
@@ -2962,7 +2962,10 @@ impl Editor {
                     .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_click))
                     .on_drag_move(cx.listener(Self::file_drag_move))
                     .on_drop(cx.listener(Self::drop_files))
-                    .child(list(self.list.clone(), cx.processor(Self::render_item)).size_full())
+                    .child(
+                        super::page::note_page(self.page.clone(), cx.processor(Self::render_item))
+                            .size_full(),
+                    )
                     .children(caret_glide)
                     .children(hint),
             )
