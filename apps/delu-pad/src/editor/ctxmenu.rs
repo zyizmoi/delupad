@@ -238,14 +238,14 @@ impl Editor {
                         cx,
                         "ctx-move-up",
                         "arrow-up",
-                        crate::settings::text("上移一段"),
+                        crate::settings::text("上移"),
                         k::MoveSelectionUp,
                     ))
                     .push(fire_row(
                         cx,
                         "ctx-move-down",
                         "arrow-down",
-                        crate::settings::text("下移一段"),
+                        crate::settings::text("下移"),
                         k::MoveSelectionDown,
                     ))
                     .rule()

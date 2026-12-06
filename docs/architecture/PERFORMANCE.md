@@ -2054,3 +2054,147 @@ On a ROM that leaves an app's threads at 0, the two threads the frame depends on
 The lever that is left is the work itself: the 2.6–3.8 s stretch where our draw doubles to 8.2 ms
 (§4 of the trace above). Lowering that one number is what turns the 6 % of late frames into 120 fps,
 and the sections and callstacks in `docs/development/phone-trace.md` are how to find it.
+
+## G1 GPU graph settle (spike, 6 Dec 2026)
+
+**The idea.** [gpu-ui-ideas.html](../plans/gpu-ui-ideas.html) card G1: two thousand notes, springs solved on the
+GPU, one instanced sprite per note and one quad per edge, about 0.2-0.5 ms a frame during a capped settle and
+~128 KB transient; appendix §6 names the hook (a `CustomQuad` primitive with a small uniform block, behind a
+`custom-shaders` feature). The rule for this spike was the owner's: measure the current CPU settle first, prototype
+the smallest honest GPU path, compare like for like, and only then decide.
+
+**What the settle is today.**
+
+- `GraphModel::request_layout` (`apps/delu-pad/src/delu_graph/model.rs:794`) runs the force layout on the
+  background executor natively (`layout.run(cap)`); on wasm it slices `layout.step(WEB_TICKS = 12)` with
+  `WEB_PAUSE = 8 ms` between slices, up to `MAX_TICKS = 1000` (`:66`, `:69`). `finish_layout` lands the positions.
+- `Scene::settle_from` (`apps/delu-pad/src/delu_graph/ui/scene.rs:304`) remembers each note's old place (2,000 ×
+  8 B = 16 KB) and `Scene::pos` (`:287`) evaluates a closed-form spring (ζ 0.60) over `NODE_SETTLE` = 520 ms
+  (`apps/delu-pad/src/design/motion.rs:46`), under the `SETTLE` = 1,500 ms cap. Only at Playful: Gentle and Off
+  return early and draw the layout settled.
+- Every settle frame the canvas's `Key` carries the settle's progress (`canvas.rs:112`), so the `Frame` is rebuilt;
+  `Key::epoch` (`:120`) keeps the settle, so the line `PathCache` is cleared (`:649`) and every line is stroked and
+  re-binned each frame (`paint.rs:317`). That restroke, and the path instance data the renderer walks, are the
+  per-frame work a custom shader path could remove.
+- Nothing runs at rest: `an_idle_canvas_draws_no_frames` and `the_rest_picture_returns_when_a_move_settles`.
+
+**Measured.** Two new ignored benches in `apps/delu-pad/src/delu_graph/ui/perf_tests.rs`
+(`settle_cost_for_2000_notes`, `settle_cost_at_fit_below_the_hairball_guard`): a 2,000-note grid moved as a layout
+landing, painted through the real `GraphCanvas` in a test window. The bundled `?lib=delu-graph` demo is 419 notes
+(§"Cross-platform frame cost" above), so the 2,000-note case is the same synthetic grid as
+`frame_cost_for_2000_notes`, whose counts are what the graph budget quotes. One 16 ms step per frame over the 33
+frames of `NODE_SETTLE` (520 ms at 60 Hz; 63 at 120 Hz), then the rest frame. Three views: fit with the grid above the
+hairball guard, fit with 2,770 visible lines (just under the guard, every line drawn), and zoom 1.0. Dev profile,
+where the app crate is opt-level 0 by design (`Cargo.toml:109`) and dependencies are opt 3, so these are upper
+bounds; the same canvas's pan frame measured about 1.45× faster in release in batch 5 (drag 3.2 vs 2.2 ms), and a
+settle frame holds more app-side code, so its factor is larger. One run of the three views is below; the same
+views in other runs moved by up to 10 % on p50 (zoom 1.0 reached 4.8 ms) and their totals by up to 40 % when the
+shared machine's load landed in a frame (tails of 22-52 ms).
+
+| | fit, above the guard | fit, 2,770 lines | zoom 1.0 |
+|---|---:|---:|---:|
+| drawn | 2,000 quads, 0 lines, 0 labels | 2,000 quads, 2,770 lines | 311 quads, 788 lines, 62 labels |
+| canvas paint per frame, p50 | 3.42 ms | 7.98 ms | 3.80 ms |
+| `scene.frame` preparation | 2.26 ms | 1.76 ms | 2.30 ms |
+| line stroke + tile binning | 0 | 1.40 ms | 0.72 ms |
+| path instances appended per frame | 0 | 879 KB in 24 us | 839 KB in 15 us |
+| instance records a custom primitive builds | 19 us / 32 KB | 450 us / 98 KB | 247 us / 56 KB |
+| total canvas paint over the settle | 112 ms | 268 ms | 125 ms |
+| rest frame after it | 3.2 ms | 8.0 ms | 2.8 ms |
+
+**What the fit view draws.** At 2,000 notes the hairball guard (`MAX_EDGES = 3000`,
+`apps/delu-pad/src/delu_graph/ui/scene.rs:687`, budget at `:1017`) drops individual links above 3,000 visible ones
+and keeps area links only; below it every link is drawn. Both are realistic 2,000-note libraries (about 1.4 links a
+note), so both are measured: the guard-on view is a dot cloud moving, and the 2,770-line view is the heaviest
+picture the design lets fit draw. The semantic-zoom stage below `HUB_ZOOM` also leaves the labels out at fit.
+
+**What a GPU path would remove, and what it cannot.** The measured pieces a custom primitive could take are the
+line stroke and bin, and the per-quad scene insertion the notes cost. The line stroke is 1.40 ms in the 2,770-line
+view and 0.72 ms at zoom 1.0; a line primitive must still build its records (0.45 and 0.25 ms), so the line part
+nets 0.97 and 0.49 ms. The notes are one instanced quad batch already, but at the guarded fit the whole frame beyond
+preparation is those 2,000 quads: 1.16 ms of 3.42, which one instanced node sprite would mostly take. Together that
+is at most about 2.1 ms of a 7.98 ms frame in the heavy view (26 %), about 1.1 ms of 3.42 at the guarded fit
+(32 %), and about 0.7 ms of 3.80 at zoom 1.0 (18 %). It would also cut
+the per-frame path bytes from ~0.88 MB to ~0.098 MB, a 9× reduction in what the backend walks and uploads, which is
+real and does not show as paint time. It cannot touch `scene.frame` preparation (1.4-2.3 ms, 40-66 % of these
+frames), the labels (text is glyph sprites), the hit-test frame, or the part of the heavy frame the probes do not
+explain. Over the whole settle the saving is about 50 ms of 268 ms in dev at the heaviest view, roughly 35 ms in
+release.
+
+Two structural findings for the appendix's plan:
+
+- **`CustomQuad` is not enough for G1.** A quad with bounds and 16 uniform floats cannot carry 2,000 positions; G1
+  needs a stateful instance-buffer primitive whose vertex shader reads per-instance data, plus a WebGL2 variant on
+  the instance texture (`shaders_webgl.wgsl` already reads every primitive's instances that way). That is a second
+  primitive shape, not the minimal fragment hook.
+- **Parity would have to be swapped, not matched.** GPUI's paths are tile-binned with winding computed per pixel
+  (`path_winding.rs`, `PathTile`); a line primitive with its own antialiasing would either differ at rest or be used
+  only while moving, like today's `Detail`, and the settle→rest swap would then have to hide the difference.
+
+**Like for like.**
+
+| | today | custom instanced primitive |
+|---|---|---|
+| frame requests | 33 at 60 Hz, 63 at 120 Hz (time-based motion) | same |
+| main-thread CPU, whole settle (dev) | 112-268 ms across the three views | 1.1-2.1 ms less per frame depending on the view (about 50 ms of the heaviest settle) |
+| memory | 16 KB settle origin + ~0.2 MB transient frame | a wash: +56-98 KB instances, −49-121 KB path tiles |
+| per-frame upload | 0.84-0.88 MB of path instances | 0.056-0.098 MB of instances |
+| visual at rest | tile-binned AA | the same primitive, or a swap |
+| size | - | shader sources and pipeline code, tens of KB at most, shipped in every build by the owner's rule (no off-by-default feature) |
+| energy at rest | 0 frames | 0 frames |
+
+**Native release (7 Dec 2026).** The same benches under `cargo test --release -p delu-pad --bin delu-pad
+settle_cost -- --ignored --nocapture`, which needs no GUI: canvas paint p50/p95 0.53/0.85 ms at the guarded fit,
+1.24/1.71 ms at zoom 1.0, 3.26/4.26 ms at the unguarded fit (2,770 lines), with `scene.frame` preparation at
+141-149 us and the line bin 839-854 us where lines draw. The `dist` profile (fat LTO) would be a little faster again.
+
+**The web, the deciding number (7 Dec 2026).** The owner's estimate was that the web runs about 10x native, which
+would make a 3.4-8 ms native settle a 30-80 ms web one. Measured instead with the build users get (profile `web`:
+opt-level z, fat LTO, `wasm-opt -Oz`) plus only the dev instrumentation (`dev-seed` and `debug-api`; nothing else
+differs), in the Orca browser at 1950 x 1339, on a generated 2,000-note vault (2,000 notes, 7,967 connections)
+bundled as `perf2k`:
+
+- Playful, pinned with `deluMotion.freeze`, so the settle never ends; one `__delu.draw()` at each 16 ms step of the
+  520 ms settle (33 frames), each painting the frame the app would paint at that age.
+- Each number is the whole-window draw + present in ms (`__delu.draw()` includes the present); 3 sweeps per view.
+  The machine was also running other workers' builds (the shared queue), so these are upper bounds.
+- The scene counts are the last frame of a sweep, as `__delu.perf()` reports them.
+
+| view | what it draws | p50 | p95 | max |
+|---|---|---:|---:|---:|
+| fit (0.475), guard on, the shipped default | 2,000 notes, area links only | 3.7-3.8 | 3.9-4.2 | 4.3-15.4 |
+| zoom 1.0, guard on (one sample) | 2,000 notes, area links only | 3.8 | 4.5 | 13.8 |
+| fit, Show all | 7,959 lines, 10.4k quads | 3.3-3.4 | 3.7-3.8 | 10.1-15.1 |
+| zoom 1.0, Show all, the heaviest | 7,959 lines, 5,909 quads, 2,074 glyphs | 9.3-13.0 | 10.0-14.7 | 10.2-17.7 |
+
+The default view never draws the individual links at 2,000 notes: the hairball guard's budget is four lines per note
+in view and this library has about four connections a note, so the guard held at fit, at 1.0 and at 1.6 in these runs
+and the shipped settle is the first row. The heaviest picture the canvas can be made to draw, every line with every
+note label, is the last row: p50 9.9 ms (the median of the three runs), p95 11.4, one run's p95 14.7 and one frame
+17.7 while other work built. Every view is inside the 16.7 ms frame; the p50s are 20-60 % of it.
+
+So the web does not run the settle at 10x native: it is 1.1-1.2x the native dev numbers at the same views, and about
+3x the native release numbers for the heavy view (9.9 against 3.26 ms), because the settle's cost is scene
+construction and text at a few thousand primitives, and `opt-level z` keeps that fast enough. The 30-80 ms estimate
+does not hold.
+
+**Decision: close G1; no GPU primitive.** The web, the only platform that could have earned it, draws the settle at
+3.7-3.8 ms p50 in the shipped default view and 9.9 ms p50 in the heaviest view the UI can be made to draw, under
+the 16.7 ms frame and far under the 30-80 ms the estimate suggested. A renderer primitive that could take 20-26 % of
+a frame would not turn a late frame into an on-time one anywhere measured; against that it costs a new primitive
+kind (per-instance positions, not the appendix's 16 uniforms), two backend pipelines, a WebGL2 texture variant and a
+registry, shipped on every build by the owner's rule. The benches, the native release numbers and the web method stay
+here for a future re-check: the Graph is the surface to revisit if it becomes a daily one, or if an upstream
+instanced-line primitive lands (the unguarded fit case is exactly its shape).
+
+**Reproduce (native):** `cargo test -p delu-pad --bin delu-pad settle_cost -- --ignored --nocapture` (the two
+settle benches; `2000_notes` also runs the pan baseline, `frame_cost_for_2000_notes`), and the same with `--release`
+for the release numbers.
+
+**Reproduce (web):** build the shipped profile with the dev hooks (`cargo build --profile web --target
+wasm32-unknown-unknown -p delu-pad --bin delu-pad --features dev-seed,debug-api`, then wasm-bindgen and `wasm-opt
+-Oz` as `platforms/web/build.sh` does), bundle a 2,000-note vault with `platforms/web/bundle.py`, serve it with
+`scripts/web-serve.py`, open `?lib=<name>` in the Orca browser, run `deluMotion.level('playful')` and
+`deluMotion.freeze(0)`, open the Graph (cmd-shift-G), then sweep `deluMotion.freeze(t); __delu.draw()` for t = 0 to
+512 ms in 16 ms steps. Toggle the hairball guard's Show all for the heavy view. The bench's own print says "dev
+profile" whichever profile it runs; read the command line, not the label.

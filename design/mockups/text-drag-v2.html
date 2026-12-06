@@ -616,6 +616,20 @@ body.show-hud .hud{display:flex}
     const x = px - nr.left;
     const y = py - nr.top;
     if (x < -60 || x > nr.width + 60 || y < -90 || y > nr.height + 110) return null;
+    // Sticky over the gap and over the carried words: their paint can move
+    // under the pointer, and re-reading that would walk the slot backwards.
+    if (currentTarget && gapEl && gapEl.parentElement) {
+      const gr = gapEl.getBoundingClientRect();
+      const lh = currentTarget.line.h;
+      if (px >= gr.left - 3 && px <= gr.right + 3 &&
+          py >= gr.top - lh && py <= gr.top + lh) return currentTarget;
+    }
+    if (carry.active && carryEl.getBoundingClientRect) {
+      const cr = carryEl.getBoundingClientRect();
+      if (px >= cr.left - 3 && px <= cr.right + 3 && py >= cr.top - 3 && py <= cr.bottom + 3) {
+        return currentTarget;
+      }
+    }
     let line = null;
     let best = Infinity;
     for (const l of baseLines) {
@@ -1005,7 +1019,7 @@ body.show-hud .hud{display:flex}
   }
 
   function drop() {
-    if (!carry.active) return;
+    if (!carry.active || carry.landing) return;
     const t = currentTarget;
     if (!t || isSourceTarget(t)) {
       cancel();
@@ -1016,7 +1030,7 @@ body.show-hud .hud{display:flex}
 
   /* ---------- cancel ---------- */
   function cancel() {
-    if (!carry.active) return;
+    if (!carry.active || carry.landing) return;
     if (state.reduced) {
       removeGap();
       if (ghostEl) {
@@ -1081,7 +1095,11 @@ body.show-hud .hud{display:flex}
 
   /* ---------- pointer ---------- */
   function onDown(e) {
-    if (carry.active) return;
+    if (carry.active) {
+      // A second press is a release for a drag whose pointerup was lost.
+      drop();
+      return;
+    }
     if (e.button !== undefined && e.button !== 0) return;
     const el = e.target.closest && e.target.closest('.word.sel');
     if (!el) return;
@@ -1150,6 +1168,17 @@ body.show-hud .hud{display:flex}
       press = null;
     }
     if (carry.active) cancel();
+  }
+
+  /// A release that never reached the page (the pointer left the window, the
+  /// tab was backgrounded, a transformed word swallowed it) still ends the
+  /// drag: no button held is the ground truth.
+  function onLostRelease(e) {
+    if (press) {
+      if (press.timer) window.clearTimeout(press.timer);
+      press = null;
+    }
+    if (carry.active) drop();
   }
 
   /* ---------- reset + controls ---------- */
@@ -1318,9 +1347,26 @@ body.show-hud .hud{display:flex}
     });
     note.addEventListener('contextmenu', (e) => e.preventDefault());
     note.addEventListener('pointerdown', onDown);
-    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointermove', (e) => {
+      if (carry.active && e.buttons === 0) {
+        onLostRelease(e);
+        return;
+      }
+      onMove(e);
+    }, { passive: false });
     window.addEventListener('pointerup', onUp);
+    document.addEventListener('pointerup', onUp, true);
+    window.addEventListener('mouseup', (e) => {
+      if (carry.active && e.button === 0) onLostRelease(e);
+    });
     window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('blur', () => {
+      if (carry.active) cancel();
+      press = null;
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && carry.active) cancel();
+    });
   }
 
   /* ---------- boot ---------- */
@@ -1371,6 +1417,24 @@ body.show-hud .hud{display:flex}
       const nr = note.getBoundingClientRect();
       updateFromPointer(nr.left + line.x1 + (line.x2 - line.x1) * fraction, nr.top + line.y + line.h / 2);
       return true;
+    },
+    hit(x, y) {
+      const t = findTarget(x, y);
+      return {
+        key: t ? t.key : null,
+        index: t ? insertionIndexForTarget(t) : null,
+        source: t ? isSourceTarget(t) : false,
+      };
+    },
+    sweep(index = 5, step = 4) {
+      const line = baseLines[index];
+      if (!line) return [];
+      const nr = note.getBoundingClientRect();
+      const out = [];
+      for (let x = -24; x <= line.x2 + 96; x += step) {
+        out.push({ x, ...window.demo.hit(nr.left + x, nr.top + line.y + line.h / 2) });
+      }
+      return out;
     },
     lines() {
       return baseLines.map((l, i) => ({ i, x1: l.x1, x2: l.x2, y: l.y, h: l.h }));
