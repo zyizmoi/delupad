@@ -1969,10 +1969,12 @@ symbolised `.so`, 94 MB anonymous, 24 MB shared, 46 MB swapped), GPU memory 171 
 - Mali's `mali-event-hand` (285 wake-ups/s) and kbase housekeeping, and the software-rendered
   emulator's limits, are outside our code.
 
-**What the next trace needs.** App-side slices for the draw (a TrackEvent around collect, layout,
-prepaint, paint and scene build under the `app` atrace category, or the Perf HUD's phases recorded
-with the trace) and a CPU profile of `app.delu.pad` in the same window. That is what would name the
-3–5 ms that §4 shows and §2 cannot attribute.
+**What the next trace needs.** App-side slices for the draw and a CPU profile of `app.delu.pad` in
+the same window. Patch 0123 adds the first (`gpui.frame`, `gpui.roots`, `gpui.prepaint`,
+`gpui.paint`, `gpui.present`, and inside the renderer `wgpu.acquire`, `wgpu.scene`, `wgpu.upload`,
+`wgpu.encode`, `wgpu.submit`, `wgpu.present`) and `docs/development/phone-trace.md` has the steps for
+both, including the callstack sampling whose first attempt named none of our code. That is what
+would name the 3–5 ms that §4 shows and §2 cannot attribute.
 
 ## Android: the frame clock wakes once per frame; ADPF names both threads (6 Dec 2026)
 
