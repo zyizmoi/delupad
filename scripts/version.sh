@@ -14,7 +14,7 @@
 #                                       the file name of a build output, without its directory:
 #                                       apk --abi arm64|x86_64 --variant debug|release [--personal] [--unsigned]
 #                                       aab --abi ...
-#                                       linux --format tar|appimage [--personal]
+#                                       linux --format tar|appimage [--arch arm64|x86_64] [--personal]
 #                                       macos --arch arm64|x86_64 --format zip|dmg|dsym [--unsigned]
 #                                       alias --format apk|aab --variant debug|release [--personal] [--unsigned]
 #   scripts/version.sh validate V       refuse a version a release cannot take
@@ -177,9 +177,15 @@ artifact() {
       (( personal || unsigned )) && die "aab: a release bundle is never personal or unsigned"
       printf 'delu-pad-%s-%s-release.aab\n' "$stamp" "$abi" ;;
     linux)
+      # The target architecture: x86_64 unless named (scripts/linux-build.sh builds both).
+      case $arch in
+        '' | x86_64) arch=x86_64 ;;
+        arm64 | aarch64) arch=aarch64 ;;
+        *) die "linux: --arch arm64 (or aarch64) or x86_64, got '$arch'" ;;
+      esac
       case $format in
-        tar) printf 'delu-pad-%s-%sx86_64.tar.gz\n' "$stamp" "$marker" ;;
-        appimage) printf 'delu-pad-%s-%sx86_64.AppImage\n' "$stamp" "$marker" ;;
+        tar) printf 'delu-pad-%s-%s%s.tar.gz\n' "$stamp" "$marker" "$arch" ;;
+        appimage) printf 'delu-pad-%s-%s%s.AppImage\n' "$stamp" "$marker" "$arch" ;;
         *) die "linux: --format tar or appimage, got '${format:-}'" ;;
       esac ;;
     macos)
