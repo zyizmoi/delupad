@@ -287,3 +287,15 @@ if [ "$variant" = release ] && [ "$allow_unsigned" != 1 ]; then
   printf '%s\n' "$certs" | grep -iE 'SHA-256 digest|SHA256:' | head -1
 fi
 ls -la "$out" "$root/target/android/$alias_name"
+
+# Keep only the newest personal APK and the newest symbols APK: each stamped debug build is about 64 MB and
+# nothing reads an old one (the -latest links name the newest). Runs after every check above, so a failed
+# build never prunes a good APK.
+newest() { [ "$#" -gt 0 ] || return 0; ls -t "$@" 2> /dev/null | head -1; }
+keep_personal=$(newest "$root"/target/android/*-personal-arm64-debug.apk(N))
+keep_symbols=$(newest "$root"/target/android/*-personal-arm64-debug-symbols.apk(N))
+for f in "$root"/target/android/*-personal-arm64-*.apk(N); do
+  [ -f "$f" ] && [ ! -L "$f" ] || continue
+  case "$f" in "$keep_personal" | "$keep_symbols") continue ;; esac
+  rm -f -- "$f" && echo "android-build.sh: pruned old APK $f"
+done
