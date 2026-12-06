@@ -2640,7 +2640,6 @@ impl Editor {
         let block_dragging = self.block_drag.is_some();
         let block_overlay = self.block_drag_overlay(cx);
         let text_dragging = self.text_drag_active();
-        let text_overlay = self.text_drag_overlay(cx);
         let image_dragging = self.resizing_image() || self.crop_dragging();
         let image_layer = self.image_drag_layer();
         let file_line = self.file_drop_line();
@@ -2939,6 +2938,16 @@ impl Editor {
                     ed.gap_release(ev.position, window, cx);
                     ed.end_drag(Some(ev.position), cx)
                 }),
+            )
+            // A release outside the page but inside the window still ends
+            // the drag. The window-level listener covers the rest.
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|ed, ev: &MouseUpEvent, window, cx| {
+                    if ed.text_drag.is_some() {
+                        ed.drop_text_drag(Some(ev.position), window, cx);
+                    }
+                }),
             );
         self.register_actions(root, cx)
             .child(
@@ -2975,7 +2984,6 @@ impl Editor {
             .children(col_overlay)
             .children(table_overlay)
             .children(block_overlay)
-            .children(text_overlay)
             .children(image_layer)
             .children(flash)
             .children(if zoom_badge.is_some() {
