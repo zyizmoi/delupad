@@ -220,7 +220,7 @@ mod tests {
         let text = "one  two three";
         assert_eq!(
             ranges(text, 6..9),
-            vec![0..3, 3..5, 5..6, 6..8, 8..9, 9..15]
+            vec![0..3, 3..5, 5..6, 6..8, 8..9, 9..14]
         );
         assert_eq!(ranges("中文 字", 0..0), vec![0..6, 6..7, 7..10]);
     }
