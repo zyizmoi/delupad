@@ -1640,7 +1640,9 @@ impl Workspace {
             window.request_animation_frame();
         }
         let p = self.mobile.drawer_flow.p();
-        if p <= 0. {
+        // at rest shut it is gone; on its first opening frame it is already on stage, off the left
+        // edge (its rows are drawn where they will arrive)
+        if p <= 0. && !open {
             return None;
         }
         // 320 on a tablet; on a phone it leaves the scrim a strip to tap
