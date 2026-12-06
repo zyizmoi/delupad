@@ -8,6 +8,8 @@ package app.delu.pad;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Display;
 import android.view.WindowManager;
 
@@ -21,6 +23,16 @@ public class MainActivity extends GameActivity {
     static {
         System.loadLibrary("delu_pad");
     }
+
+    /** Pushes the active display rate once a second; the Perf HUD shows it (delu 0114). */
+    private final Handler refreshRateHandler = new Handler(Looper.getMainLooper());
+    private final Runnable refreshRateTick = new Runnable() {
+        @Override
+        public void run() {
+            reportPanelRefreshRate();
+            refreshRateHandler.postDelayed(this, 1000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,6 +48,96 @@ public class MainActivity extends GameActivity {
         super.onCreate(savedInstanceState);
         // A display handed over during onCreate (fold, rotation) reports again.
         reportDisplayRefreshRate();
+        // The active rate, once a second: the top rate above is what the panel *can* do.
+        refreshRateHandler.post(refreshRateTick);
+    }
+
+    @Override
+    protected void onDestroy() {
+        refreshRateHandler.removeCallbacks(refreshRateTick);
+        super.onDestroy();
+    }
+
+    /**
+     * Asks the window manager for the display mode with the panel's top refresh rate at the
+     * current resolution, or gives the preference back to the system (`false`).
+     *
+     * The native frame-rate vote (`ANativeWindow_setFrameRateWithChangeStrategy`) is the standard
+     * request, but several OEM layers, ColorOS among them, only switch modes for the window
+     * attribute. The native side calls this while frames are being produced and clears it at
+     * rest, so an LTPO panel can still idle down.
+     */
+    public void setPreferredRefresh(boolean fast) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        try {
+            WindowManager.LayoutParams params = getWindow().getAttributes();
+            int mode = fast ? topRefreshModeId() : 0;
+            if (params.preferredDisplayModeId != mode) {
+                params.preferredDisplayModeId = mode;
+                if (fast) {
+                    params.preferredRefreshRate = topRefreshRate();
+                } else {
+                    params.preferredRefreshRate = 0f;
+                }
+                getWindow().setAttributes(params);
+            }
+        } catch (RuntimeException ignored) {
+            // A ROM that cannot switch modes: the surface vote is still in place.
+        }
+    }
+
+    /** The mode with the highest refresh rate at the current resolution, or 0 for none. */
+    private int topRefreshModeId() {
+        Display display = currentDisplay();
+        if (display == null) {
+            return 0;
+        }
+        Display.Mode current = display.getMode();
+        Display.Mode best = null;
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (current != null
+                    && (mode.getPhysicalWidth() != current.getPhysicalWidth()
+                        || mode.getPhysicalHeight() != current.getPhysicalHeight())) {
+                continue;
+            }
+            if (best == null || mode.getRefreshRate() > best.getRefreshRate()) {
+                best = mode;
+            }
+        }
+        return best == null ? 0 : best.getModeId();
+    }
+
+    private float topRefreshRate() {
+        Display display = currentDisplay();
+        if (display == null) {
+            return 0f;
+        }
+        float best = 0f;
+        for (Display.Mode mode : display.getSupportedModes()) {
+            best = Math.max(best, mode.getRefreshRate());
+        }
+        return best;
+    }
+
+    private Display currentDisplay() {
+        Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? getDisplay()
+                : null;
+        return display != null ? display : getWindowManager().getDefaultDisplay();
+    }
+
+    /** The rate the display is running at now, for the Perf HUD's "panel N Hz". */
+    private void reportPanelRefreshRate() {
+        try {
+            Display display = currentDisplay();
+            if (display != null) {
+                NativeBridge.setPanelRefreshRate(display.getRefreshRate());
+            }
+        } catch (RuntimeException ignored) {
+            // No display (tearing down): the last reported rate stands.
+        }
     }
 
     // The panel's top refresh rate, for the native frame loop: GPUI paces at that rate while it
