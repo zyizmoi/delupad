@@ -125,7 +125,7 @@ impl Workspace {
                 self.view = View::Default;
                 self.mobile.drawer = false;
                 // the group is the last thing before the footer
-                self.list_scroll.scroll_to_bottom();
+                self.phone_library_scroll_to_end();
             }
             crate::delu_mobile::Layout::Overlay => {
                 if self.focus_mode.on() {
