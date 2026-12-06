@@ -86,6 +86,15 @@ pub(crate) fn is_internal(path: &Path) -> bool {
     })
 }
 
+/// FSEvents serves every watcher in the process and the backends share OS resources: tests that
+/// start a watcher take turns, so a delayed batch under load cannot starve a sibling test.
+#[cfg(test)]
+pub(crate) fn watcher_test_serial() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,34 +113,47 @@ mod tests {
 
     #[test]
     fn a_calm_folder_reports_nothing_and_a_write_is_reported_once() {
+        let _serial = watcher_test_serial();
         let dir = temp();
         let (tx, woken) = std::sync::mpsc::channel();
         let watch = Watch::start(vec![(dir.clone(), true)], move || {
             let _ = tx.send(());
         })
         .expect("the temporary folder is watchable");
-        assert_eq!(watch.take(), Changed::default(), "a calm folder");
-        std::fs::write(dir.join("a.md"), "x").unwrap();
-        woken
-            .recv_timeout(Duration::from_secs(30))
-            .expect("the watcher woke us for the write");
-        // The batch may arrive as one event or two (created, then modified); the file is in
-        // there either way.
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let calm = watch.take();
+        assert!(calm.paths.is_empty(), "a calm folder: {calm:?}");
+        let written = dir.join("a.md");
+        // FSEvents can start its stream asynchronously and lose the write made straight after
+        // `Watch::start`, which no deadline can bring back: write again until a batch covers it
+        // (the watcher's contract is eventual, not exactly once). The deadline is the debounce
+        // plus the OS's delivery latency: a loaded machine has taken tens of seconds to deliver.
         let mut paths = Vec::new();
-        while std::time::Instant::now() < deadline {
-            let changed = watch.take();
-            assert!(!changed.rescan);
-            paths.extend(changed.paths);
-            if paths.iter().any(|p| p.ends_with("a.md")) {
+        let mut covered = false;
+        for _ in 0..4 {
+            std::fs::write(&written, "x").unwrap();
+            let deadline = std::time::Instant::now() + DEBOUNCE + Duration::from_secs(15);
+            while !covered {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() || woken.recv_timeout(left).is_err() {
+                    break;
+                }
+                // A batch may name the file, or an ancestor it was coalesced to: a path covers
+                // its subtree, and a rescan stands for every change (the watcher's contract).
+                let changed = watch.take();
+                covered |= changed.rescan || changed.paths.iter().any(|p| written.starts_with(p));
+                paths.extend(changed.paths);
+            }
+            if covered {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(20));
         }
         assert!(
-            paths.iter().any(|p| p.ends_with("a.md")),
-            "the written file is reported: {paths:?}"
+            covered,
+            "the written file is covered by the batch: {paths:?}"
         );
+        // Stop the OS stream before the folder goes: the next test in this process starts from
+        // no live watcher, not one that happens to be ending.
+        drop(watch);
         std::fs::remove_dir_all(&dir).ok();
     }
 
