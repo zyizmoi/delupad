@@ -248,48 +248,135 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(m) = self.row_menu.clone() else {
+        // It stays drawn for its exit (design/motion.md, "Slash menu and menus"): the live menu
+        // while it is open, the copy kept from its last open frame while it fades, and nothing
+        // once the fade is over.
+        let (data, exit) = crate::design::menu::show_while_leaving(
+            &self.row_menu_last,
+            self.row_menu.as_ref(),
+            "row-menu",
+            window,
+        );
+        let Some(m) = data else {
             return vec![];
         };
-        if let Some(key) = crate::shared_store::top_of_row(&m.id).map(str::to_string) {
-            return self.top_row_menu(&key, m, cx);
+        // the library it hangs over is replaced by Settings' column; no ghost over that page
+        if self.view == crate::app::View::Settings {
+            return vec![];
         }
-        if !m.batch
-            && self
+        crate::design::menu::while_leaving(exit, || {
+            if let Some(key) = crate::shared_store::top_of_row(&m.id).map(str::to_string) {
+                return self.top_row_menu(&key, m, cx);
+            }
+            if !m.batch
+                && self
+                    .entries
+                    .iter()
+                    .any(|e| e.id == m.id && e.meta.folder.is_some() && e.note.is_none())
+            {
+                return self.folder_row_menu(m, cx);
+            }
+            // A document with children (a folder with a 正文, #357): the document's menu, its
+            // file for what concerns the page, the folder for 移动到, 重命名 and 删除.
+            let doc = self.note_or(&m.id);
+            let child = !m.batch && self.takes_children(&m.id);
+            let Some((pinned, kind, markdown)) = self
                 .entries
                 .iter()
-                .any(|e| e.id == m.id && e.meta.folder.is_some() && e.note.is_none())
-        {
-            return self.folder_row_menu(m, cx);
-        }
-        // A document with children (a folder with a 正文, #357): the document's menu, its
-        // file for what concerns the page, the folder for 移动到, 重命名 and 删除.
-        let doc = self.note_or(&m.id);
-        let child = !m.batch && self.takes_children(&m.id);
-        let Some((pinned, kind, markdown)) = self
-            .entries
-            .iter()
-            .find(|e| e.id == doc)
-            .map(|e| (e.meta.pinned, e.meta.kind, e.meta.markdown))
-        else {
-            return vec![];
-        };
-        // 转换为 Markdown / 转换为 Delu Pad 文档: documents only, not a 画板, a 数据表 or a folder's 正文.
-        let convertible = !m.batch && kind.is_doc() && doc == m.id;
-        let item = |id: &'static str, ic: &'static str, label: &'static str| {
-            MenuItem::new(id)
-                .icon(ic)
-                .label(crate::settings::label(label))
-        };
-        let divider = MenuSeparator::new;
-        if m.batch {
-            // Right-click in 批量操作: the batch menu minus 添加快捷方式到, 转移所有权.
-            let n = self.batch.as_ref().map_or(0, |b| b.len());
-            let menu = Popover::new("batch-menu")
+                .find(|e| e.id == doc)
+                .map(|e| (e.meta.pinned, e.meta.kind, e.meta.markdown))
+            else {
+                return vec![];
+            };
+            // 转换为 Markdown / 转换为 Delu Pad 文档: documents only, not a 画板, a 数据表 or a folder's 正文.
+            let convertible = !m.batch && kind.is_doc() && doc == m.id;
+            let item = |id: &'static str, ic: &'static str, label: &'static str| {
+                MenuItem::new(id)
+                    .icon(ic)
+                    .label(crate::settings::label(label))
+            };
+            let divider = MenuSeparator::new;
+            if m.batch {
+                // Right-click in 批量操作: the batch menu minus 添加快捷方式到, 转移所有权.
+                let n = self.batch.as_ref().map_or(0, |b| b.len());
+                let menu = Popover::new("batch-menu")
+                    .menu()
+                    .w(px(ROW_MENU_W))
+                    .dismiss(
+                        &[m.from.as_deref().and_then(|k| self.trigger_bounds(k))],
+                        crate::docmenu::on_ws(cx, |w, cx| {
+                            w.row_menu = None;
+                            cx.notify();
+                        }),
+                    )
+                    .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
+                        w.row_menu = None;
+                        cx.notify();
+                    }))
+                    .child(MenuLabel::new(crate::localized_format!(
+                        "已选 {n} 项",
+                        "Selected: {n}"
+                    )))
+                    .child(
+                        item("bm-copy", "copy", crate::settings::text("创建副本"))
+                            .on_click(cx.listener(|w, _, window, cx| w.batch_copy(window, cx))),
+                    )
+                    .child(
+                        item("bm-move", "folder-input", crate::settings::text("移动到"))
+                            .on_click(cx.listener(|w, _, window, cx| w.batch_move(window, cx))),
+                    )
+                    .child(
+                        item("bm-delete", "bin", crate::settings::text("删除"))
+                            .on_click(cx.listener(|w, _, _, cx| w.ask_batch_delete(cx))),
+                    );
+                return vec![
+                    deferred(
+                        anchored()
+                            .anchor(m.corner)
+                            .position(m.pos)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(menu.fit(crate::design::room(m.pos, m.corner))),
+                    )
+                    .with_priority(2)
+                    .into_any_element(),
+                ];
+            }
+            // Hovering 下载 opens its submenu; hovering any other item closes it.
+            let set_sub = |open: bool| {
+                crate::design::sub_hover(cx.listener(
+                    move |w: &mut Workspace, hovered: &bool, _, cx| {
+                        if let Some(m) = w.row_menu.as_mut().filter(|m| *hovered && m.sub != open) {
+                            m.sub = open;
+                            cx.notify();
+                        }
+                    },
+                ))
+            };
+            let (dup, mv, path, pin, dl, ren, del) = (
+                doc.clone(),
+                m.id.clone(),
+                doc.clone(),
+                doc.clone(),
+                doc.clone(),
+                m.id.clone(),
+                m.id.clone(),
+            );
+            let pdf = doc.clone();
+            let new_window = doc.clone();
+            let sub_doc = m.id.clone();
+            let conv = doc.clone();
+            let sub_bounds = self.row_sub_bounds.clone();
+            // The row menu leaves out the cloud entries 在新标签页打开, 分享,
+            // 复制链接, 添加快捷方式到, 转移所有权, 设置密级.
+            let menu = Popover::new("row-menu")
+                .debug_selector("row-menu")
                 .menu()
                 .w(px(ROW_MENU_W))
                 .dismiss(
-                    &[m.from.as_deref().and_then(|k| self.trigger_bounds(k))],
+                    &[
+                        sub_bounds.get(),
+                        m.from.as_deref().and_then(|k| self.trigger_bounds(k)),
+                    ],
                     crate::docmenu::on_ws(cx, |w, cx| {
                         w.row_menu = None;
                         cx.notify();
@@ -299,276 +386,205 @@ impl Workspace {
                     w.row_menu = None;
                     cx.notify();
                 }))
-                .child(MenuLabel::new(crate::localized_format!(
-                    "已选 {n} 项",
-                    "Selected: {n}"
-                )))
-                .child(
-                    item("bm-copy", "copy", crate::settings::text("创建副本"))
-                        .on_click(cx.listener(|w, _, window, cx| w.batch_copy(window, cx))),
-                )
-                .child(
-                    item("bm-move", "folder-input", crate::settings::text("移动到"))
-                        .on_click(cx.listener(|w, _, window, cx| w.batch_move(window, cx))),
-                )
-                .child(
-                    item("bm-delete", "bin", crate::settings::text("删除"))
-                        .on_click(cx.listener(|w, _, _, cx| w.ask_batch_delete(cx))),
-                );
-            return vec![
-                deferred(
-                    anchored()
-                        .anchor(m.corner)
-                        .position(m.pos)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(menu.fit(crate::design::room(m.pos, m.corner))),
-                )
-                .with_priority(2)
-                .into_any_element(),
-            ];
-        }
-        // Hovering 下载 opens its submenu; hovering any other item closes it.
-        let set_sub = |open: bool| {
-            crate::design::sub_hover(cx.listener(
-                move |w: &mut Workspace, hovered: &bool, _, cx| {
-                    if let Some(m) = w.row_menu.as_mut().filter(|m| *hovered && m.sub != open) {
-                        m.sub = open;
-                        cx.notify();
-                    }
-                },
-            ))
-        };
-        let (dup, mv, path, pin, dl, ren, del) = (
-            doc.clone(),
-            m.id.clone(),
-            doc.clone(),
-            doc.clone(),
-            doc.clone(),
-            m.id.clone(),
-            m.id.clone(),
-        );
-        let pdf = doc.clone();
-        let new_window = doc.clone();
-        let sub_doc = m.id.clone();
-        let conv = doc.clone();
-        let sub_bounds = self.row_sub_bounds.clone();
-        // The row menu leaves out the cloud entries 在新标签页打开, 分享,
-        // 复制链接, 添加快捷方式到, 转移所有权, 设置密级.
-        let menu = Popover::new("row-menu")
-            .menu()
-            .w(px(ROW_MENU_W))
-            .dismiss(
-                &[
-                    sub_bounds.get(),
-                    m.from.as_deref().and_then(|k| self.trigger_bounds(k)),
-                ],
-                crate::docmenu::on_ws(cx, |w, cx| {
-                    w.row_menu = None;
-                    cx.notify();
-                }),
-            )
-            .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
-                w.row_menu = None;
-                cx.notify();
-            }))
-            .when(child, |d| {
-                d.child(
-                    item(
-                        "rm-child",
-                        "plus",
-                        crate::settings::tr("新建子文档", "New child page"),
-                    )
-                    .on_hover(set_sub(false))
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.row_menu = None;
-                        w.new_child(&sub_doc, window, cx);
-                    })),
-                )
-            })
-            .when(crate::quick_note::NEW_WINDOWS, |d| {
-                d.child(
-                    item("rm-window", "copy", crate::settings::text("在新窗口中打开"))
+                .when(child, |d| {
+                    d.child(
+                        item(
+                            "rm-child",
+                            "plus",
+                            crate::settings::tr("新建子文档", "New child page"),
+                        )
                         .on_hover(set_sub(false))
                         .on_click(cx.listener(move |w, _, window, cx| {
-                            w.open_in_new_window(new_window.clone(), window, cx)
+                            w.row_menu = None;
+                            w.new_child(&sub_doc, window, cx);
+                        })),
+                    )
+                })
+                .when(crate::quick_note::NEW_WINDOWS, |d| {
+                    d.child(
+                        item("rm-window", "copy", crate::settings::text("在新窗口中打开"))
+                            .on_hover(set_sub(false))
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.open_in_new_window(new_window.clone(), window, cx)
+                            })),
+                    )
+                })
+                .child(
+                    item("rm-copy", "copy", crate::settings::text("创建副本"))
+                        .on_hover(set_sub(false))
+                        .on_click(
+                            cx.listener(move |w, _, window, cx| w.duplicate_doc(&dup, window, cx)),
+                        ),
+                )
+                .child(
+                    item("rm-move", "folder-input", crate::settings::text("移动到"))
+                        .on_hover(set_sub(false))
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.open_move(vec![mv.clone()], window, cx)
                         })),
                 )
-            })
-            .child(
-                item("rm-copy", "copy", crate::settings::text("创建副本"))
+                // the file (or folder) picked out in Finder, and its path: the system's files, so
+                // not on the web (QA 48 D1)
+                .when(crate::local_folders::PATHS_ON_DISK, |d| {
+                    d.child(
+                        item("rm-reveal", "folder", crate::local_folders::show_in_files())
+                            .on_hover(set_sub(false))
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.row_menu = None;
+                                if let Some(path) = w.store.file_path(&path) {
+                                    cx.reveal_path(&path);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    // 复制路径, 复制相对路径 (#549): the file an AI tool opens
+                    .children(
+                        crate::copy_path::items(&m.id, true, cx)
+                            .into_iter()
+                            .map(|i| i.on_hover(set_sub(false))),
+                    )
+                })
+                .child(
+                    item(
+                        "rm-pin",
+                        if pinned { "pin-off" } else { "pin" },
+                        if pinned {
+                            crate::settings::text("从“置顶”移除")
+                        } else {
+                            crate::settings::text("添加到“置顶”")
+                        },
+                    )
                     .on_hover(set_sub(false))
-                    .on_click(
-                        cx.listener(move |w, _, window, cx| w.duplicate_doc(&dup, window, cx)),
-                    ),
-            )
-            .child(
-                item("rm-move", "folder-input", crate::settings::text("移动到"))
-                    .on_hover(set_sub(false))
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.open_move(vec![mv.clone()], window, cx)
-                    })),
-            )
-            // the file (or folder) picked out in Finder, and its path: the system's files, so
-            // not on the web (QA 48 D1)
-            .when(crate::local_folders::PATHS_ON_DISK, |d| {
-                d.child(
-                    item("rm-reveal", "folder", crate::local_folders::show_in_files())
-                        .on_hover(set_sub(false))
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            w.row_menu = None;
-                            if let Some(path) = w.store.file_path(&path) {
-                                cx.reveal_path(&path);
+                    .on_click(cx.listener(move |w, _, _, cx| w.toggle_pin(&pin, cx))),
+                )
+                .child(divider())
+                .child(
+                    item("rm-download", "export", crate::settings::text("下载"))
+                        .submenu(true)
+                        .open(m.sub)
+                        .on_hover(set_sub(true))
+                        .opens(crate::docmenu::on_ws(cx, |w, cx| {
+                            if let Some(m) = w.row_menu.as_mut() {
+                                m.sub = true;
                             }
                             cx.notify();
                         })),
                 )
-                // 复制路径, 复制相对路径 (#549): the file an AI tool opens
-                .children(
-                    crate::copy_path::items(&m.id, true, cx)
-                        .into_iter()
-                        .map(|i| i.on_hover(set_sub(false))),
-                )
-            })
-            .child(
-                item(
-                    "rm-pin",
-                    if pinned { "pin-off" } else { "pin" },
-                    if pinned {
-                        crate::settings::text("从“置顶”移除")
-                    } else {
-                        crate::settings::text("添加到“置顶”")
-                    },
-                )
-                .on_hover(set_sub(false))
-                .on_click(cx.listener(move |w, _, _, cx| w.toggle_pin(&pin, cx))),
-            )
-            .child(divider())
-            .child(
-                item("rm-download", "export", crate::settings::text("下载"))
-                    .submenu(true)
-                    .open(m.sub)
-                    .on_hover(set_sub(true))
-                    .opens(crate::docmenu::on_ws(cx, |w, cx| {
-                        if let Some(m) = w.row_menu.as_mut() {
-                            m.sub = true;
-                        }
-                        cx.notify();
-                    })),
-            )
-            .when(convertible, |d| {
-                d.child(
-                    item(
-                        "rm-convert",
-                        if markdown { "doc" } else { "doc-md" },
-                        if markdown {
-                            crate::settings::tr(
-                                "转换为 Delu Pad 文档",
-                                "Convert to Delu Pad Document",
-                            )
-                        } else {
-                            crate::settings::tr("转换为 Markdown", "Convert to Markdown")
-                        },
+                .when(convertible, |d| {
+                    d.child(
+                        item(
+                            "rm-convert",
+                            if markdown { "doc" } else { "doc-md" },
+                            if markdown {
+                                crate::settings::tr(
+                                    "转换为 Delu Pad 文档",
+                                    "Convert to Delu Pad Document",
+                                )
+                            } else {
+                                crate::settings::tr("转换为 Markdown", "Convert to Markdown")
+                            },
+                        )
+                        .on_hover(set_sub(false))
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.ask_convert(&conv, !markdown, window, cx)
+                        })),
                     )
-                    .on_hover(set_sub(false))
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.ask_convert(&conv, !markdown, window, cx)
-                    })),
+                })
+                .child(
+                    item("rm-rename", "pen-line", crate::settings::text("重命名"))
+                        .on_hover(set_sub(false))
+                        .on_click(
+                            cx.listener(move |w, _, window, cx| w.start_rename(&ren, window, cx)),
+                        ),
                 )
-            })
-            .child(
-                item("rm-rename", "pen-line", crate::settings::text("重命名"))
-                    .on_hover(set_sub(false))
-                    .on_click(
-                        cx.listener(move |w, _, window, cx| w.start_rename(&ren, window, cx)),
-                    ),
-            )
-            .child(divider())
-            .child(
-                item("rm-del", "bin", crate::settings::text("删除"))
-                    .destructive(true)
-                    .on_hover(set_sub(false))
-                    .on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del, cx))),
-            );
-        let extra = usize::from(child) + usize::from(convertible);
-        let menu_h = row_menu_height(ROW_ITEMS + extra, ROW_DIVIDERS);
-        // From the "…" button: where `design::hang` put it (under the button, or above when there's no
-        // room below). From a right-click: at the pointer.
-        let (origin, corner) = (m.pos, m.corner);
-        // capped to the room there (`room`), scrolled under the shared scrollbar: the submenu levels
-        // with 下载 where it is now
-        let room = crate::design::room(origin, corner);
-        let scrolled = window
-            .use_keyed_state("row-menu-scroll", cx, |_, _| ScrollHandle::new())
-            .read(cx)
-            .clone();
-        let menu_top = match corner {
-            Anchor::BottomLeft | Anchor::BottomRight => f32::from(origin.y) - menu_h.min(room),
-            _ => f32::from(origin.y),
-        } + f32::from(scrolled.offset().y);
-        let mut out = vec![
-            deferred(
-                anchored()
-                    .anchor(corner)
-                    .position(origin)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(menu.fit(room).scroll(&scrolled)),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        ];
-        if m.sub {
-            let record = self.row_sub_bounds.clone();
-            record.set(None);
-            // Level the submenu's first item with 下载: only 新建子文档 comes before it
-            // (转换为 Markdown is after it).
-            let top = row_sub_top(menu_top + usize::from(child) as f32 * ROW_ITEM);
-            let menu_w = ROW_MENU_W;
-            let left = match corner {
-                Anchor::TopRight | Anchor::BottomRight => origin.x - px(menu_w),
-                _ => origin.x,
-            };
-            out.push(
+                .child(divider())
+                .child(
+                    item("rm-del", "bin", crate::settings::text("删除"))
+                        .destructive(true)
+                        .on_hover(set_sub(false))
+                        .on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del, cx))),
+                );
+            let extra = usize::from(child) + usize::from(convertible);
+            let menu_h = row_menu_height(ROW_ITEMS + extra, ROW_DIVIDERS);
+            // From the "…" button: where `design::hang` put it (under the button, or above when there's no
+            // room below). From a right-click: at the pointer.
+            let (origin, corner) = (m.pos, m.corner);
+            // capped to the room there (`room`), scrolled under the shared scrollbar: the submenu levels
+            // with 下载 where it is now
+            let room = crate::design::room(origin, corner);
+            let scrolled = window
+                .use_keyed_state("row-menu-scroll", cx, |_, _| ScrollHandle::new())
+                .read(cx)
+                .clone();
+            let menu_top = match corner {
+                Anchor::BottomLeft | Anchor::BottomRight => f32::from(origin.y) - menu_h.min(room),
+                _ => f32::from(origin.y),
+            } + f32::from(scrolled.offset().y);
+            let mut out = vec![
                 deferred(
-                    // on the right, 4 off the menu; on its left when the right has no room
-                    crate::design::beside(
-                        Bounds::new(point(left, px(top)), size(px(menu_w), px(0.))),
-                        4.,
-                        false,
-                    )
-                    .child(
-                        Popover::new("rm-download-menu")
-                            .menu()
-                            .submenu()
-                            .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
-                                if let Some(m) = w.row_menu.as_mut() {
-                                    m.sub = false;
-                                }
-                                cx.notify();
-                            }))
-                            .w(px(crate::design::menu_w::SM))
-                            .child(
-                                canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
-                                    .absolute()
-                                    .inset_0(),
-                            )
-                            .when(crate::printing::SUPPORTED, |d| {
-                                d.child(crate::docmenu::sub_item("rm-pdf", "PDF").on_click(
-                                    cx.listener(move |w, _, window, cx| {
-                                        w.export_pdf(&pdf, window, cx)
-                                    }),
-                                ))
-                            })
-                            .child(crate::docmenu::sub_item("rm-md", "Markdown").on_click(
-                                cx.listener(move |w, _, _, cx| w.open_export_md(&dl, cx)),
-                            )),
-                    ),
+                    anchored()
+                        .anchor(corner)
+                        .position(origin)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(menu.fit(room).scroll(&scrolled)),
                 )
                 .with_priority(2)
                 .into_any_element(),
-            );
-        } else {
-            self.row_sub_bounds.set(None);
-        }
-        out
+            ];
+            if m.sub {
+                let record = self.row_sub_bounds.clone();
+                record.set(None);
+                // Level the submenu's first item with 下载: only 新建子文档 comes before it
+                // (转换为 Markdown is after it).
+                let top = row_sub_top(menu_top + usize::from(child) as f32 * ROW_ITEM);
+                let menu_w = ROW_MENU_W;
+                let left = match corner {
+                    Anchor::TopRight | Anchor::BottomRight => origin.x - px(menu_w),
+                    _ => origin.x,
+                };
+                out.push(
+                    deferred(
+                        // on the right, 4 off the menu; on its left when the right has no room
+                        crate::design::beside(
+                            Bounds::new(point(left, px(top)), size(px(menu_w), px(0.))),
+                            4.,
+                            false,
+                        )
+                        .child(
+                            Popover::new("rm-download-menu")
+                                .menu()
+                                .submenu()
+                                .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
+                                    if let Some(m) = w.row_menu.as_mut() {
+                                        m.sub = false;
+                                    }
+                                    cx.notify();
+                                }))
+                                .w(px(crate::design::menu_w::SM))
+                                .child(
+                                    canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
+                                        .absolute()
+                                        .inset_0(),
+                                )
+                                .when(crate::printing::SUPPORTED, |d| {
+                                    d.child(crate::docmenu::sub_item("rm-pdf", "PDF").on_click(
+                                        cx.listener(move |w, _, window, cx| {
+                                            w.export_pdf(&pdf, window, cx)
+                                        }),
+                                    ))
+                                })
+                                .child(crate::docmenu::sub_item("rm-md", "Markdown").on_click(
+                                    cx.listener(move |w, _, _, cx| w.open_export_md(&dl, cx)),
+                                )),
+                        ),
+                    )
+                    .with_priority(2)
+                    .into_any_element(),
+                );
+            } else {
+                self.row_sub_bounds.set(None);
+            }
+            out
+        })
     }
 }

@@ -27,6 +27,14 @@ struct PurgedTrash {
 /// 自动删除's choices; 自定义 steps through the days between them.
 const DAY_CHOICES: [u64; 5] = [1, 3, 7, 14, 30];
 
+/// Which 回收站 menu a fading one was: a row's menu (its id, where it hung, its corner) or the
+/// 自动删除 list. Kept so the menu can be drawn once more for its exit.
+#[derive(Clone)]
+pub(crate) enum TrashGhost {
+    Row(String, Point<Pixels>, Anchor),
+    Days,
+}
+
 /// A row's icon, the sidebar's for what it was: a folder's glyph, a file's
 /// (Markdown, 画板, 数据表), else the page's emoji or the page glyph.
 #[derive(Debug, PartialEq)]
@@ -495,71 +503,98 @@ impl Workspace {
         page.into_any_element()
     }
 
-    pub(crate) fn render_trash_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.trash_days_menu {
-            return self.render_trash_days_menu(cx);
-        }
-        let (id, pos, corner) = self.trash_menu.clone()?;
-        let item = |key: &'static str, ic: &'static str, label: &'static str, danger: bool| {
-            crate::design::MenuItem::new(key)
-                .icon(ic)
-                .label(crate::settings::label(label))
-                .destructive(danger)
+    pub(crate) fn render_trash_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // stays drawn for its exit (design/motion.md, "Slash menu and menus"): the live menu, the
+        // copy from its last open frame, nothing once the fade is over
+        let live = if self.trash_days_menu {
+            Some(TrashGhost::Days)
+        } else {
+            self.trash_menu
+                .clone()
+                .map(|(id, pos, corner)| TrashGhost::Row(id, pos, corner))
         };
-        let (a, b) = (id.clone(), id);
-        let menu = crate::design::Popover::new("trash-menu")
-            .menu()
-            // At least TRASH_MENU_W, wider when a label needs it (English
-            // "Delete permanently" ran into the edge).
-            .w(px(TRASH_MENU_W))
-            .dismiss(
-                &[self
-                    .more_bounds
-                    .borrow()
-                    .get(&format!("trash-more-{a}"))
-                    .copied()],
-                crate::docmenu::on_ws(cx, |w, cx| {
-                    w.trash_menu = None;
-                    cx.notify();
-                }),
-            )
-            .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
-                w.trash_menu = None;
-                cx.notify();
-            }))
-            .child(
-                item(
-                    "tm-restore",
-                    "restore",
-                    crate::settings::text("恢复"),
-                    false,
-                )
-                .on_click(cx.listener(move |w, _, _, cx| {
-                    w.trash_menu = None;
-                    w.confirm = Some(Confirm::Restore(a.clone()));
-                    cx.notify();
-                })),
-            )
-            .child(
-                item("tm-purge", "bin", crate::settings::text("彻底删除"), true).on_click(
-                    cx.listener(move |w, _, _, cx| {
+        let (data, exit) = crate::design::menu::show_while_leaving(
+            &self.trash_menu_last,
+            live.as_ref(),
+            "trash-menu",
+            window,
+        );
+        let m = data?;
+        // the Trash page is what the menu belongs to; leaving it takes no ghost along
+        if self.view != crate::app::View::Trash {
+            return None;
+        }
+        crate::design::menu::while_leaving(exit, || {
+            let (id, pos, corner) = match m {
+                TrashGhost::Days => return self.render_trash_days_menu(cx),
+                TrashGhost::Row(id, pos, corner) => (id, pos, corner),
+            };
+            let item = |key: &'static str, ic: &'static str, label: &'static str, danger: bool| {
+                crate::design::MenuItem::new(key)
+                    .icon(ic)
+                    .label(crate::settings::label(label))
+                    .destructive(danger)
+            };
+            let (a, b) = (id.clone(), id);
+            let menu = crate::design::Popover::new("trash-menu")
+                .debug_selector("trash-menu")
+                .menu()
+                // At least TRASH_MENU_W, wider when a label needs it (English
+                // "Delete permanently" ran into the edge).
+                .w(px(TRASH_MENU_W))
+                .dismiss(
+                    &[self
+                        .more_bounds
+                        .borrow()
+                        .get(&format!("trash-more-{a}"))
+                        .copied()],
+                    crate::docmenu::on_ws(cx, |w, cx| {
                         w.trash_menu = None;
-                        w.confirm = Some(Confirm::Purge(b.clone()));
                         cx.notify();
                     }),
-                ),
-            );
-        Some(
-            deferred(
-                anchored()
-                    .anchor(corner)
-                    .position(pos)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(menu.fit(crate::design::room(pos, corner))),
+                )
+                .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
+                    w.trash_menu = None;
+                    cx.notify();
+                }))
+                .child(
+                    item(
+                        "tm-restore",
+                        "restore",
+                        crate::settings::text("恢复"),
+                        false,
+                    )
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.trash_menu = None;
+                        w.confirm = Some(Confirm::Restore(a.clone()));
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    item("tm-purge", "bin", crate::settings::text("彻底删除"), true).on_click(
+                        cx.listener(move |w, _, _, cx| {
+                            w.trash_menu = None;
+                            w.confirm = Some(Confirm::Purge(b.clone()));
+                            cx.notify();
+                        }),
+                    ),
+                );
+            Some(
+                deferred(
+                    anchored()
+                        .anchor(corner)
+                        .position(pos)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(menu.fit(crate::design::room(pos, corner))),
+                )
+                .with_priority(2)
+                .into_any_element(),
             )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        })
     }
 
     /// 自动删除's menu: the usual days, then 自定义 a day at a time (1–30).
@@ -591,6 +626,7 @@ impl Workspace {
             )
         };
         let mut menu = Popover::new("trash-days-menu")
+            .debug_selector("trash-days-menu")
             .menu()
             .w(px(crate::design::menu_w::SM))
             .dismiss(
