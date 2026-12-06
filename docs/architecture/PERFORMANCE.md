@@ -1399,3 +1399,33 @@ SF's latch deadline ~2 ms before it). The phone's 3.3 ms draw plus whatever its 
 driver's submit on the phone are what decide the next cut. At 120 Hz there is no room to redraw a
 frame twice, so input is still coalesced to one frame per vsync: `input→paint` around 12 ms is one
 period plus the draw, and the way to cut it is a shorter frame, not a second frame.
+
+## Android: what the scene asks for, and what acquire waits on (6 Dec 2026)
+
+Three questions from the round that split the present step, answered with a temporary probe (since
+removed) that logged the scene's primitive counts and timed `get_current_texture` once a second.
+
+**The sprite count is not a culling bug, but the HUD is a third of it.** A screen of the scroll note
+at 2.6× is ~766 subpixel glyph sprites plus 30–35 quads, one sprite per glyph and one quad per
+rule, cursor and panel — the editor paints the rows it lays out and `Scene::try_insert_primitive`
+drops anything outside the clip, so nothing off-screen is drawn. The same screen **with the Perf
+HUD shown** is **1,114 sprites and 60 quads**: the overlay's nine lines of monospace text are ~348
+glyphs rebuilt as sprites on every frame of a scroll, because the HUD is drawn as part of the
+Workspace's element tree rather than as a child view GPUI can cache. The owner's phone runs a
+personal build, so a third of what its frames upload is the overlay measuring them. Making the HUD
+a cached view (re-rendered 3×/s, as its `REFRESH` intends) is the next cut there; it changes no
+shipped build, only the measurement one.
+
+**write_instances cannot upload only what changed.** During a scroll every batch changes: the glyph
+sprites move by the scroll delta, so all ~1,100 instances are new each frame. There is no partially
+cached layer to keep, and the staging copy is wgpu's own (`Queue::write_buffer`, one per batch,
+seven a frame); merging those seven into one contiguous upload is a possible next step, worth the
+per-call overhead only.
+
+**Acquire is waiting on the compositor, and a deeper swapchain does not help.** At
+`desired_maximum_frame_latency = 2` (three images, Mailbox) `get_current_texture` averages 1.8–2.0 ms
+per frame at 60 Hz, with spikes to 5–10 ms: the compositor still holds the images it is about to
+latch. Running the same scroll at 3 (four images) moved it to 1.5–4.8 ms with spikes to 11–33 ms and
+no fps gain — the wait follows the compositor's pace, not the app's depth, and the extra image only
+adds latency. The lever for that wait is the frame timeline (`ASurfaceTransaction_setFrameTimeline`,
+which wgpu does not expose) rather than more images.
