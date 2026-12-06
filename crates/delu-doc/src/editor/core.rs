@@ -1354,9 +1354,7 @@ impl Core {
         {
             return None;
         }
-        if self.text_of(to.block).is_none() {
-            return None;
-        }
+        self.text_of(to.block)?;
         let s = Pos::new(s.block, s.offset.min(self.len_of(s.block)));
         let e = Pos::new(e.block, e.offset.min(self.len_of(e.block)));
         let to = Pos::new(to.block, to.offset.min(self.len_of(to.block)));
