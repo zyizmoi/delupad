@@ -54,6 +54,10 @@ pub(crate) struct MobileUi {
     layer: Option<(EntityId, Entity<TouchLayer>)>,
     /// The Medium layout's library drawer is open.
     pub(crate) drawer: bool,
+    /// Test recorder: soft-keyboard hide requests the shell made (the drawer taking the keys).
+    /// The platform's own counter lives behind GPUI's window in the test platform, not in the app.
+    #[cfg(test)]
+    pub(crate) keyboard_hides: u32,
     /// The drawer was open at the last frame: it opens onto the current note's row once.
     pub(crate) drawer_shown: bool,
     /// The drawer is in its first frame of opening.
