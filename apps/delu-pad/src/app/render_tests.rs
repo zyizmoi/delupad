@@ -9983,6 +9983,93 @@ fn text_drag_reduced_motion_has_a_gap_and_settles_at_once(cx: &mut TestAppContex
     crate::design::motion::set_level(level);
 }
 
+fn text_drag_visits_blocks(cx: &mut TestAppContext, level: crate::design::motion::Level) {
+    crate::design::motion::set_os_reduced(false);
+    crate::design::motion::set_level(level);
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n\neleven twelve thirteen fourteen\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, a_len) = blocks[0];
+    let (b, b_len) = blocks[1];
+    let (c, c_len) = blocks[2];
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for (block, len) in [(b, b_len), (c, c_len), (a, a_len), (c, c_len)] {
+        let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+        cx.simulate_mouse_move(
+            target,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1200., 800.));
+        let gap = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_gap_debug()
+        });
+        assert_eq!(
+            gap.as_ref().map(|(id, _)| *id),
+            Some(block),
+            "the one gap is in the block under the pointer"
+        );
+        for _ in 0..8 {
+            draw(cx, &ws, (1200., 800.));
+        }
+    }
+    let target = caret_point(&ws, cx, c, c_len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    for _ in 0..60 {
+        draw(cx, &ws, (1200., 800.));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        !ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_moving_debug()
+        }),
+        "the reflow settles on the final block"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let c_text = body_text(&ws, cx, c);
+    assert!(
+        c_text.contains("two three"),
+        "the drop follows the gap: {c_text:?}"
+    );
+    crate::design::motion::set_level(crate::design::motion::Level::Playful);
+}
+
+#[gpui::test]
+fn text_drag_visits_blocks_on_playful(cx: &mut TestAppContext) {
+    text_drag_visits_blocks(cx, crate::design::motion::Level::Playful);
+}
+
+#[gpui::test]
+fn text_drag_visits_blocks_on_gentle(cx: &mut TestAppContext) {
+    text_drag_visits_blocks(cx, crate::design::motion::Level::Gentle);
+}
+
+#[gpui::test]
+fn text_drag_visits_blocks_off(cx: &mut TestAppContext) {
+    text_drag_visits_blocks(cx, crate::design::motion::Level::Off);
+}
+
 #[gpui::test]
 fn text_drag_springs_settle_while_the_pointer_rests(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
