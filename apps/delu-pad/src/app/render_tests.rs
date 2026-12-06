@@ -4279,6 +4279,10 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
     struct Snapshot {
         text: gpui::Bounds<gpui::Pixels>,
         title: gpui::Bounds<gpui::Pixels>,
+        /// The folder word, when the fold plan shows it.
+        crumb: Option<gpui::Bounds<gpui::Pixels>>,
+        /// The reader status group (the words the crumb must never print over).
+        status: gpui::Bounds<gpui::Pixels>,
         path: gpui::Bounds<gpui::Pixels>,
         cards: Vec<gpui::Bounds<gpui::Pixels>>,
     }
@@ -4322,16 +4326,22 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 900.));
     let closed_rest = {
-        let (t, title, path) = cx.update(|window, _| {
+        let (t, title, crumb, status, path) = cx.update(|window, _| {
             (
                 window.debug_bounds("page-text").expect("the text column"),
                 window.debug_bounds("top-bar-title").expect("the title"),
+                window.debug_bounds("top-bar-crumb"),
+                window
+                    .debug_bounds("reader-status")
+                    .expect("the reader status"),
                 window.debug_bounds("status-path").expect("the status path"),
             )
         });
         Snapshot {
             text: t,
             title,
+            crumb,
+            status,
             path,
             cards: Vec::new(),
         }
@@ -4350,12 +4360,28 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
             Snapshot {
                 text: get("page-text"),
                 title: get("top-bar-title"),
+                crumb: window.debug_bounds("top-bar-crumb"),
+                status: get("reader-status"),
                 path: get("status-path"),
                 cards: cards.iter().map(|id| get(id)).collect(),
             }
         })
     };
     let in_step = |s: &Snapshot, what: &str| {
+        // Web QA 63: the moving leading cluster must never print over the reader status.
+        assert!(
+            s.title.right() <= s.status.left(),
+            "{what}: the title is over the status: title {:?}, status {:?}",
+            s.title,
+            s.status
+        );
+        if let Some(crumb) = s.crumb {
+            assert!(
+                crumb.right() <= s.status.left(),
+                "{what}: the folder is over the status: {crumb:?}, status {:?}",
+                s.status
+            );
+        }
         for (i, card) in s.cards.iter().enumerate() {
             assert!(
                 card.left() >= s.text.right() - px(0.5),
@@ -4484,6 +4510,127 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
         closed_again.text,
         closed_rest.text
     );
+}
+
+/// Web QA 63: during the desktop sidebar's opening the breadcrumb moved right of its place and
+/// printed over the reader status ("Delu · read to ¶N · N notes"). The bar's leading cluster takes
+/// its travel back as a right margin, so the crumb ends where the status starts. Frame by frame at
+/// one width, both directions: the crumb row (folder, chevron and title), its words and the status
+/// never share a pixel.
+fn crumb_frames_keep_clear_of_the_status(cx: &mut TestAppContext, width: f32) {
+    let text = include_str!(
+        "../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+    );
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            "Essays/Stop making cities build parking".to_owned(),
+            text.to_owned(),
+        )],
+    );
+    // the first entry of a library with a folder can be the folder's own page; open the note
+    ws.update_in(cx, |w, window, cx| {
+        let id = w
+            .entries
+            .iter()
+            .find(|e| e.meta.rel.ends_with("/Stop making cities build parking.md"))
+            .map(|e| e.id.clone())
+            .expect("the note is listed");
+        w.open(&id, window, cx);
+    });
+    cx.run_until_parked();
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    let at = (width, 900.);
+    draw(cx, &ws, at);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+    }
+    cx.run_until_parked();
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = true;
+    });
+    draw(cx, &ws, at);
+    struct BarFrame {
+        bar: Option<gpui::Bounds<gpui::Pixels>>,
+        row: Option<gpui::Bounds<gpui::Pixels>>,
+        folder: Option<gpui::Bounds<gpui::Pixels>>,
+        title: Option<gpui::Bounds<gpui::Pixels>>,
+        status: Option<gpui::Bounds<gpui::Pixels>>,
+    }
+    let one = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|window, _| {
+            let get = |name: &str| window.debug_bounds(name);
+            BarFrame {
+                bar: get("top-bar"),
+                row: get("top-bar-crumb-row"),
+                folder: get("top-bar-crumb"),
+                title: get("top-bar-title"),
+                status: get("reader-status"),
+            }
+        })
+    };
+    let check = |f: &BarFrame, what: &str| {
+        let (Some(row), Some(title), Some(status)) = (f.row, f.title, f.status) else {
+            panic!(
+                "{width} {what}: the bar's boxes are not all drawn: bar {:?}, crumb row {:?}, \
+                 folder {:?}, title {:?}, status {:?}",
+                f.bar, f.row, f.folder, f.title, f.status
+            );
+        };
+        assert!(
+            row.right() <= status.left(),
+            "{width} {what}: the crumb is over the status: {row:?} vs {status:?}"
+        );
+        assert!(
+            title.right() <= status.left(),
+            "{width} {what}: the title is over the status: {title:?} vs {status:?}"
+        );
+        if let Some(folder) = f.folder {
+            assert!(
+                folder.right() <= status.left(),
+                "{width} {what}: the folder is over the status: {folder:?} vs {status:?}"
+            );
+        }
+    };
+    check(&one(cx), "closed rest");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    for ms in (0..=304).step_by(16) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        check(&one(cx), &format!("open {ms}"));
+    }
+    crate::design::motion::freeze(None);
+    draw(cx, &ws, at);
+    check(&one(cx), "open rest");
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    for ms in (0..=304).step_by(16) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        check(&one(cx), &format!("close {ms}"));
+    }
+    crate::design::motion::freeze(None);
+    draw(cx, &ws, at);
+    check(&one(cx), "closed again");
+}
+
+/// Web QA 63 at both desktop widths QA used (1440 and 1000): the breadcrumb and the reader status
+/// keep their own pixels on every frame of the sidebar's opening and closing.
+#[gpui::test]
+fn the_crumb_never_prints_over_the_status_on_any_frame(cx: &mut TestAppContext) {
+    for width in [1440., 1000.] {
+        crumb_frames_keep_clear_of_the_status(cx, width);
+    }
 }
 
 /// The bar's leading controls glide by the pane's own edge (the whole room, not the half a
