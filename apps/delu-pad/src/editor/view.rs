@@ -3448,6 +3448,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        // A second press is the release for a drag whose pointerup was lost.
+        if self.text_drag.is_some() {
+            return self.drop_text_drag(Some(ev.position), window, cx);
+        }
         // A tap on the page is an editing gesture: a keyboard dismissed by the system Back, or by
         // the keyboard toolbar, leaves the editor focused without an IME, and repainting alone
         // must not reopen it (`gpui::EntityInputHandler`). Android needs the request inside the
