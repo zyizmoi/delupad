@@ -55,6 +55,8 @@ pub(super) struct TextDrag {
     pub phase: Phase,
     /// The last valid insertion point under the pointer.
     pub target: Option<Pos>,
+    /// Pointer minus the run's top-left at the lift (window coordinates).
+    pub grab: Point<Pixels>,
     /// The live reflow of the run's paragraph while it is Moving or returning.
     reflow: Option<Reflow>,
     /// The gap opened in the block under the pointer when the run is not
@@ -76,6 +78,7 @@ impl TextDrag {
             at: press,
             phase: Phase::Armed,
             target: None,
+            grab: Point::default(),
             reflow: None,
             gap_reflow: None,
             closing_gap: None,
@@ -830,31 +833,13 @@ impl Editor {
             d.closing_gap = None;
         }
         if let Some(block) = d.gap_reflow.as_ref().map(|g| g.block) {
-            let shift = d
-                .reflow
-                .as_ref()
-                .filter(|r| r.after.contains(&block))
-                .map_or(0., |r| r.shift);
-            let origin = self
-                .cache
-                .borrow()
-                .get(&block)
-                .map(|l| l.bounds.origin + point(px(0.), px(shift)));
+            let origin = self.cache.borrow().get(&block).map(|l| l.bounds.origin);
             if let (Some(origin), Some(g)) = (origin, d.gap_reflow.as_mut()) {
                 g.origin = origin;
             }
         }
         if let Some(block) = d.closing_gap.as_ref().map(|g| g.block) {
-            let shift = d
-                .reflow
-                .as_ref()
-                .filter(|r| r.after.contains(&block))
-                .map_or(0., |r| r.shift);
-            let origin = self
-                .cache
-                .borrow()
-                .get(&block)
-                .map(|l| l.bounds.origin + point(px(0.), px(shift)));
+            let origin = self.cache.borrow().get(&block).map(|l| l.bounds.origin);
             if let (Some(origin), Some(g)) = (origin, d.closing_gap.as_mut()) {
                 g.origin = origin;
             }
@@ -923,6 +908,35 @@ impl Editor {
             .is_some_and(|c| c.ranges.iter().any(|(b, _)| *b == id))
     }
 
+    /// The source run's painted window bounds before the lift.
+    fn selection_bounds(&self) -> Option<Bounds<Pixels>> {
+        let us = self.core.units();
+        let (a, b) = self.core.ordered_in(&us);
+        let ia = us.iter().position(|u| u.id == a.block)?;
+        let ib = us.iter().position(|u| u.id == b.block)?;
+        let mut out: Option<Bounds<Pixels>> = None;
+        for u in &us[ia.min(ib)..=ia.max(ib)] {
+            if !u.text {
+                continue;
+            }
+            let Some(r) = self.core.range_in(u.id, &us) else {
+                continue;
+            };
+            if let Some(l) = self.cache.borrow().get(&u.id) {
+                for rect in l.rects_for(r) {
+                    out = Some(match out {
+                        Some(o) => Bounds::from_corners(
+                            point(o.left().min(rect.left()), o.top().min(rect.top())),
+                            point(o.right().max(rect.right()), o.bottom().max(rect.bottom())),
+                        ),
+                        None => rect,
+                    });
+                }
+            }
+        }
+        out
+    }
+
     /// The run as plain text, its source ranges and the widest row it covers.
     /// Used when the run leaves its paragraph or spans several blocks.
     fn selection_carried(&self) -> Option<Carried> {
@@ -981,9 +995,13 @@ impl Editor {
                 .flatten()
         });
         let carried = self.selection_carried();
+        let grab = self
+            .selection_bounds()
+            .map_or(Point::default(), |b| at - b.origin);
         let inline = reflow.is_some();
         if let Some(d) = self.text_drag.as_mut() {
             d.at = at;
+            d.grab = grab;
             d.phase = Phase::Moving;
             d.reflow = reflow;
             d.carried = carried;
@@ -1074,15 +1092,6 @@ impl Editor {
         })
     }
 
-    /// The source close's row shift for a block after it.
-    fn source_shift_for(&self, id: BlockId) -> f32 {
-        self.text_drag
-            .as_ref()
-            .and_then(|d| d.reflow.as_ref())
-            .filter(|r| r.after.contains(&id))
-            .map_or(0., |r| r.shift)
-    }
-
     /// Update the target, the gap and the carried run. The hit test reads the
     /// source-closed base, never the moved words; a pointer inside the open
     /// gap keeps its slot, and past a row's end maps to that row's end.
@@ -1104,11 +1113,10 @@ impl Editor {
             blocks
                 .into_iter()
                 .filter_map(|block| {
-                    let shift = self.source_shift_for(block);
                     self.cache
                         .borrow()
                         .get(&block)
-                        .map(|l| (block, l.bounds.origin + point(px(0.), px(shift))))
+                        .map(|l| (block, l.bounds.origin))
                 })
                 .collect()
         };
@@ -1261,16 +1269,24 @@ impl Editor {
                 let local = at - r.origin;
                 if r.in_block(local) {
                     let slot = r.slot_at(local).unwrap_or(r.source_insert);
-                    if slot == r.source_insert {
-                        r.retarget(None, Some(at));
-                    } else if r.insert != slot || r.gap.is_empty() {
+                    if r.insert != slot || r.gap.is_empty() {
                         r.retarget(Some(slot), Some(at));
                     }
                 } else {
                     r.retarget(None, Some(at));
                 }
             } else {
-                r.retarget(None, Some(at));
+                // The source itself is a valid preview target even when the
+                // edit would be a no-op: open the gap under the pointer so
+                // the run never paints over its own words.
+                let local = at - r.origin;
+                if r.in_block(local)
+                    && let Some(slot) = r.slot_at(local)
+                {
+                    r.retarget(Some(slot), Some(at));
+                } else {
+                    r.retarget(None, Some(at));
+                }
             }
         }
         cx.notify();
@@ -1363,33 +1379,50 @@ impl Editor {
         cx.notify();
     }
 
-    /// The carried run when it is not painted by its own paragraph glyphs.
-    /// Body face, body size and selection fill; no border, shadow or card.
-    pub(super) fn text_drag_overlay(&self) -> Option<AnyElement> {
+    /// The carried run's painted window bounds: the open gap's window rect
+    /// (stable block origin + local gap row), else pointer minus grab. Clamped
+    /// to the text column and the window.
+    fn carried_window_bounds(&self, win: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         let d = self.text_drag.as_ref()?;
         if d.phase != Phase::Moving || d.inline {
             return None;
         }
         let c = d.carried.as_ref()?;
-        let origin = self.content_origin.get();
-        let (left, top) = d
+        let line = px(crate::editor_theme::body_line());
+        let h = line * c.rows.len().max(1) as f32;
+        let gap = d
             .gap_reflow
             .as_ref()
-            .and_then(|g| g.gap.first())
-            .map_or_else(
-                || {
-                    (
-                        d.at.x + px(8.),
-                        d.at.y - px(crate::editor_theme::body_line() / 2.),
-                    )
-                },
-                |b| (origin.x + b.left(), origin.y + b.top()),
-            );
+            .and_then(|g| g.gap.first().map(|b| (g, b)));
+        let mut w = c.width;
+        let (mut x, mut y) = if let Some((g, b)) = gap {
+            w = w.min(g.width);
+            (g.origin.x + b.left(), g.origin.y + b.top())
+        } else {
+            (d.at.x - d.grab.x, d.at.y - d.grab.y)
+        };
+        let col = self.page.viewport_bounds();
+        w = w.min(col.size.width);
+        let min_x = col.left().max(win.left());
+        let max_x = (col.right() - w).max(min_x);
+        let min_y = win.top().max(col.top());
+        let max_y = (win.bottom() - h).max(min_y);
+        x = x.max(min_x).min(max_x);
+        y = y.max(min_y).min(max_y);
+        Some(Bounds::new(point(x, y), size(w, h)))
+    }
+
+    /// The carried run when it is not painted by its own paragraph glyphs.
+    /// Body face, body size and selection fill; no border, shadow or card.
+    pub(super) fn text_drag_overlay(&self, window: &Window) -> Option<AnyElement> {
+        let c = self.text_drag.as_ref()?.carried.as_ref()?;
+        let b = self.carried_window_bounds(window.bounds())?;
+        let origin = self.content_origin.get();
         let text = div()
             .absolute()
-            .left(left - origin.x)
-            .top(top - origin.y)
-            .w(c.width)
+            .left(b.left() - origin.x)
+            .top(b.top() - origin.y)
+            .w(b.size.width)
             .font_family(crate::editor_theme::body_font())
             .text_size(px(crate::editor_theme::body_size()))
             .line_height(px(crate::editor_theme::body_line()))
@@ -1488,6 +1521,107 @@ impl Editor {
         self.page.scroll_by(px(dir * SPEED * dt));
         self.update_text_drag_target(at, cx);
         window.request_animation_frame();
+    }
+}
+
+#[cfg(test)]
+pub(crate) type DragFrame = (
+    Point<Pixels>,
+    Point<Pixels>,
+    BlockId,
+    usize,
+    bool,
+    Vec<Bounds<Pixels>>,
+    Option<Bounds<Pixels>>,
+);
+
+#[cfg(test)]
+impl Editor {
+    pub(crate) fn text_drag_overlay_debug(&self, window: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+        self.carried_window_bounds(window)
+    }
+
+    pub(crate) fn text_drag_frame_debug(&self, window: Bounds<Pixels>) -> Option<DragFrame> {
+        let d = self.text_drag.as_ref()?;
+        if d.phase != Phase::Moving {
+            return None;
+        }
+        let (block, slot, gap_rects) = if d.inline {
+            let r = d.reflow.as_ref()?;
+            (
+                r.block,
+                r.insert,
+                r.gap
+                    .iter()
+                    .map(|b| Bounds::new(b.origin + r.origin, b.size))
+                    .collect(),
+            )
+        } else {
+            let g = d.gap_reflow.as_ref()?;
+            (
+                g.block,
+                g.insert,
+                g.gap
+                    .iter()
+                    .map(|b| Bounds::new(b.origin + g.origin, b.size))
+                    .collect(),
+            )
+        };
+        Some((
+            d.at,
+            d.grab,
+            block,
+            slot,
+            d.inline,
+            gap_rects,
+            self.carried_window_bounds(window),
+        ))
+    }
+
+    pub(crate) fn text_drag_glyphs_debug(&self, block: BlockId) -> Vec<Bounds<Pixels>> {
+        let cache = self.cache.borrow();
+        let Some(l) = cache.get(&block) else {
+            return vec![];
+        };
+        let Some(text) = self.core.text_of(block) else {
+            return vec![];
+        };
+        let Some((_, line)) = l.lines.first() else {
+            return vec![];
+        };
+        let hidden = self.text_reflow_hidden(block);
+        let paint = self.text_reflow_paint(block);
+        let units = text_reflow::units(&text.text, &line.unwrapped_layout, 0..0);
+        let mut out = vec![];
+        for u in units {
+            if hidden
+                .as_ref()
+                .is_some_and(|h| u.range.start < h.end && u.range.end > h.start)
+            {
+                continue;
+            }
+            let by = paint
+                .as_ref()
+                .and_then(|p| {
+                    let units = p.units.borrow();
+                    units.iter().find(|s| s.range == u.range).map(|s| s.by)
+                })
+                .unwrap_or_default();
+            for r in l.rects_for(u.range) {
+                out.push(Bounds::new(r.origin + by, r.size));
+            }
+        }
+        out
+    }
+
+    pub(crate) fn text_drag_scroll_debug(&self) -> Pixels {
+        self.page.scroll_top_px()
+    }
+
+    pub(crate) fn text_drag_closing_debug(&self) -> bool {
+        self.text_drag
+            .as_ref()
+            .is_some_and(|d| d.closing_gap.is_some())
     }
 }
 

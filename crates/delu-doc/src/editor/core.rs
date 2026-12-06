@@ -1391,81 +1391,28 @@ impl Core {
     /// Returns the moved run's selection, or `None` when the move was refused.
     pub fn move_range(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
         let (s, e, mapped) = self.plan_move(source, to)?;
-        // Word joins: a word run that kept no spaces is separated again at the
-        // destination. A selection inside a word is not split by a new space.
-        let same_block = s.block == e.block;
-        let (mid_lead, mid_trail) = if same_block {
-            let t = self
-                .text_of(s.block)
-                .map(|t| t.text.clone())
-                .unwrap_or_default();
-            let a = s.offset.min(t.len());
-            let b = e.offset.min(t.len()).max(a);
-            let first = t[a..b].chars().next();
-            let last = t[a..b].chars().next_back();
-            let prev = t[..a].chars().next_back();
-            let next = t[b..].chars().next();
-            (
-                prev.is_some_and(|p| first.is_some_and(|f| word_char(p) && word_char(f))),
-                next.is_some_and(|n| last.is_some_and(|l| word_char(l) && word_char(n))),
-            )
-        } else {
-            (false, false)
-        };
         // Extract from the selection (selected_blocks_content reads `sel`).
         self.sel = Selection { anchor: s, head: e };
         let blocks = self.selected_blocks_content();
         if blocks.is_empty() {
             return None;
         }
-        let plain_head = blocks
-            .first()
-            .is_some_and(|b| matches!(b.kind, BlockKind::Text) && b.children.is_empty());
-        let run_first = blocks.first().and_then(first_text_char);
-        let run_last = blocks.last().and_then(last_text_char);
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
         self.delete_selection_inner();
         let mut mapped = mapped;
-        // The source join: one space between whole words now side by side, no
-        // doubled space when the run's own spaces stayed, and no space when
-        // the selection cut through a word.
-        if let Some(t) = self.text_of(s.block).map(|t| t.text.clone()) {
-            let at = s.offset.min(t.len());
-            let before = t[..at].chars().next_back();
-            let here = t[at..].chars().next();
-            let shift = match (before, here) {
-                (Some(' '), Some(' ')) => {
-                    self.text_mut(s.block)
-                        .unwrap()
-                        .replace(at..at + 1, &RichText::default());
-                    -1
-                }
-                (None, Some(' ')) if at == 0 => {
-                    self.text_mut(s.block)
-                        .unwrap()
-                        .replace(0..1, &RichText::default());
-                    -1
-                }
-                (Some(' '), None) => {
-                    self.text_mut(s.block)
-                        .unwrap()
-                        .replace(at - 1..at, &RichText::default());
-                    -1
-                }
-                (Some(b), Some(h)) if !mid_lead && !mid_trail && word_char(b) && word_char(h) => {
-                    let marks = self.text_of(s.block).map(|t| t.marks_at(at));
-                    self.text_mut(s.block).unwrap().insert_plain(
-                        at,
-                        " ",
-                        marks.unwrap_or_default(),
-                    );
-                    1
-                }
-                _ => 0,
-            };
-            if shift != 0 && mapped.block == s.block {
-                mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
+        // The source join is normalized from the characters actually left
+        // beside each other, not from how the selection cut a word.
+        let shift = self.join_seam(s.block, s.offset);
+        if shift != 0 && mapped.block == s.block && mapped.offset >= s.offset {
+            mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
+        }
+        if mapped.block == s.block
+            && let Some(t) = self.text_of(s.block)
+        {
+            mapped.offset = mapped.offset.min(t.text.len());
+            while mapped.offset > 0 && !t.text.is_char_boundary(mapped.offset) {
+                mapped.offset -= 1;
             }
         }
         if self.block(mapped.block).is_none() {
@@ -1476,39 +1423,18 @@ impl Core {
             self.sel = Selection::caret(mapped);
         }
         let (mut start, mut end) = self.paste_blocks_now(blocks)?;
-        // The destination joins. The leading space goes before the selection;
-        // the trailing one after it, outside the moved run.
-        if plain_head && !mid_lead && run_first.is_some_and(word_char) {
-            let t = self
-                .text_of(start.block)
-                .map(|t| t.text.clone())
-                .unwrap_or_default();
-            let at = start.offset.min(t.len());
-            if t[..at].chars().next_back().is_some_and(word_char) {
-                let marks = self.text_of(start.block).map(|t| t.marks_at(at));
-                self.text_mut(start.block).unwrap().insert_plain(
-                    at,
-                    " ",
-                    marks.unwrap_or_default(),
-                );
-                start.offset += 1;
-                if end.block == start.block && end.offset >= at {
-                    end.offset += 1;
-                }
+        // The destination joins are decided by the characters actually
+        // adjacent to the run after the paste.
+        let shift = self.join_seam(start.block, start.offset);
+        if shift > 0 {
+            start.offset += 1;
+            if end.block == start.block && end.offset >= start.offset {
+                end.offset += 1;
             }
         }
-        if !mid_trail && run_last.is_some_and(word_char) {
-            let t = self
-                .text_of(end.block)
-                .map(|t| t.text.clone())
-                .unwrap_or_default();
-            let at = end.offset.min(t.len());
-            if t[at..].chars().next().is_some_and(word_char) {
-                let marks = self.text_of(end.block).map(|t| t.marks_at(at));
-                self.text_mut(end.block)
-                    .unwrap()
-                    .insert_plain(at, " ", marks.unwrap_or_default());
-            }
+        let trail = self.join_seam(end.block, end.offset);
+        if trail < 0 && end.offset > 0 {
+            end.offset -= 1;
         }
         self.sel = Selection {
             anchor: start,
@@ -1518,6 +1444,46 @@ impl Core {
         // put the selection on the nearest text unit before returning it.
         self.fix_selection();
         Some((self.sel.anchor, self.sel.head))
+    }
+
+    /// Normalize the seam at `at` in `id`: collapse a double space, remove a
+    /// block-edge space, or add the one space the adjacent characters need.
+    /// Returns the byte shift.
+    fn join_seam(&mut self, id: BlockId, at: usize) -> isize {
+        let Some(t) = self.text_of(id).map(|t| t.text.clone()) else {
+            return 0;
+        };
+        let at = at.min(t.len());
+        let before = t[..at].chars().next_back();
+        let after = t[at..].chars().next();
+        match (before, after) {
+            (Some(' '), Some(' ')) => {
+                self.text_mut(id)
+                    .unwrap()
+                    .replace(at..at + 1, &RichText::default());
+                -1
+            }
+            (None, Some(' ')) if at == 0 => {
+                self.text_mut(id)
+                    .unwrap()
+                    .replace(0..1, &RichText::default());
+                -1
+            }
+            (Some(' '), None) => {
+                self.text_mut(id)
+                    .unwrap()
+                    .replace(at - 1..at, &RichText::default());
+                -1
+            }
+            (Some(b), Some(a)) if seam_space(b, a) => {
+                let marks = self.text_of(id).map(|t| t.marks_at(at));
+                self.text_mut(id)
+                    .unwrap()
+                    .insert_plain(at, " ", marks.unwrap_or_default());
+                1
+            }
+            _ => 0,
+        }
     }
 
     /// Move a selection that spans blocks into the target block inline: the
@@ -1570,45 +1536,9 @@ impl Core {
         self.checkpoint(EditKind::Other);
         self.sel = Selection { anchor: s, head: e };
         self.delete_selection_inner();
-        // The source join: a word run keeps no spaces when it leaves, and two
-        // whole words side by side get one. The mapped destination follows
-        // the inserted/removed byte.
-        let mut shift = 0isize;
-        if let Some(t) = self.text_of(s.block).map(|t| t.text.clone()) {
-            let at = s.offset.min(t.len());
-            let before = t[..at].chars().next_back();
-            let here = t[at..].chars().next();
-            match (before, here) {
-                (Some(' '), Some(' ')) => {
-                    self.text_mut(s.block)
-                        .unwrap()
-                        .replace(at..at + 1, &RichText::default());
-                    shift = -1;
-                }
-                (None, Some(' ')) if at == 0 => {
-                    self.text_mut(s.block)
-                        .unwrap()
-                        .replace(0..1, &RichText::default());
-                    shift = -1;
-                }
-                (Some(' '), None) => {
-                    self.text_mut(s.block)
-                        .unwrap()
-                        .replace(at - 1..at, &RichText::default());
-                    shift = -1;
-                }
-                (Some(b), Some(h)) if word_char(b) && word_char(h) => {
-                    let marks = self.text_of(s.block).map(|t| t.marks_at(at));
-                    self.text_mut(s.block).unwrap().insert_plain(
-                        at,
-                        " ",
-                        marks.unwrap_or_default(),
-                    );
-                    shift = 1;
-                }
-                _ => {}
-            }
-        }
+        // The source join is normalized from the characters actually left
+        // beside each other, not from how the selection cut a word.
+        let shift = self.join_seam(s.block, s.offset);
         if mapped.block == s.block && mapped.offset >= s.offset {
             mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
         }
@@ -4918,43 +4848,42 @@ fn opens_quote(c: Option<char>) -> bool {
 }
 
 /// A character that a space belongs between when a moved word has to be
-/// separated again. CJK scripts do not use spaces between words, so Han, kana
-/// and Hangul are not word characters here even though Unicode calls them
-/// alphanumeric.
+/// CJK scripts do not use spaces between words, so Han, kana and Hangul
+/// take no space at a move seam even though Unicode calls them alphanumeric.
+fn is_cjk(c: char) -> bool {
+    crate::spacing::is_han(c)
+        || matches!(c as u32, 0x3040..=0x30FF | 0xAC00..=0xD7AF | 0xFF66..=0xFF9F)
+}
+
+/// Whether a seam between two non-space characters takes one space. This is
+/// decided by the characters actually adjacent after the move, not by how the
+/// source selection cut a word. Closing punctuation sticks to the text before
+/// it; opening punctuation sticks to the text after it; CJK takes no space.
+fn seam_space(before: char, after: char) -> bool {
+    if before.is_whitespace() || after.is_whitespace() || is_cjk(before) || is_cjk(after) {
+        return false;
+    }
+    if matches!(after, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}') {
+        return false;
+    }
+    if matches!(before, '(' | '[' | '{' | '<' | '“' | '‘') {
+        return false;
+    }
+    true
+}
+
 fn append_word_text(dst: &mut RichText, src: &RichText) {
     if src.is_empty() {
         return;
     }
-    if dst.plain_text().chars().next_back().is_some_and(word_char)
-        && src.plain_text().chars().next().is_some_and(word_char)
+    if let (Some(b), Some(a)) = (
+        dst.plain_text().chars().next_back(),
+        src.plain_text().chars().next(),
+    ) && seam_space(b, a)
     {
         dst.push(" ", Marks::default());
     }
     dst.append(src);
-}
-
-fn word_char(c: char) -> bool {
-    c.is_alphanumeric()
-        && !crate::spacing::is_han(c)
-        && !matches!(c as u32, 0x3040..=0x30FF | 0xAC00..=0xD7AF | 0xFF66..=0xFF9F)
-}
-
-/// The first character a moved block shows, descending into containers.
-fn first_text_char(b: &Block) -> Option<char> {
-    b.text
-        .text
-        .chars()
-        .next()
-        .or_else(|| b.children.iter().find_map(first_text_char))
-}
-
-/// The last character a moved block shows, descending into containers.
-fn last_text_char(b: &Block) -> Option<char> {
-    b.children
-        .iter()
-        .rev()
-        .find_map(last_text_char)
-        .or_else(|| b.text.text.chars().next_back())
 }
 
 /// Whether `src` reads as a formula rather than a sentence: a command (`\alpha`), a script or
@@ -7290,6 +7219,42 @@ mod tests {
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_spaces_at_the_destination() {
+        // A run ending in punctuation still gets one space before the next word.
+        let mut c = doc("<title>T</title><p>walk to the ferry.</p><p>new st</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection {
+            anchor: Pos::new(a, 12),
+            head: Pos::new(a, 18),
+        };
+        assert!(
+            c.move_range((Pos::new(a, 12), Pos::new(a, 18)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "walk to the");
+        assert_eq!(text(&c, b), "ferry. new st");
+
+        // Punctuation before the run gets one space too.
+        let mut c = doc("<title>T</title><p>end.</p><p>new</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(b, 0), Pos::new(b, 3)), Pos::new(a, 4))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "end. new");
+        assert_eq!(text(&c, b), "");
+
+        // CJK stays unspaced.
+        let mut c = doc("<title>T</title><p>中文 字</p><p>词</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(b, 0), Pos::new(b, 3)), Pos::new(a, 10))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "中文 字词");
     }
 
     #[test]
