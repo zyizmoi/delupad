@@ -1344,14 +1344,33 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Once a frame, whatever the layout: notes the drawer opening or closing. Opening keeps the
-    /// editor's caret and focus and unfolds the current note's folders; closing, by any path, puts
-    /// the caret and focus back exactly (a drawer is an overlay: the note under it is untouched).
+    /// Once a frame, whatever the layout: notes the drawer opening or closing. Opening unfolds
+    /// the current note's folders and takes the keys from the note: the editor blurs and the
+    /// platform hides the soft keyboard, while the caret and selection stay in the document.
+    /// Closing, by any path, puts the caret and selection back exactly (a drawer is an overlay:
+    /// the note under it is untouched) and leaves the keyboard down; only a tap in the text asks
+    /// for it again.
     pub(crate) fn sync_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.mobile.drawer;
         let was = std::mem::replace(&mut self.mobile.drawer_shown, open);
         self.mobile.opening = open && !was;
         if self.mobile.opening {
+            // The drawer takes the keys as it arrives, in this frame: the note cannot be typed
+            // into under it, and the keyboard is gone before the slide starts. `blur` drops the
+            // focused text handler on every platform (on Android `reconcile_keyboard` in
+            // vendor/zed/crates/gpui_android/src/android/window.rs hides the IME for a window
+            // with none). `dismiss_virtual_keyboard` is the platform's own hide request, the
+            // path the keyboard toolbar's Done takes (`TouchLayer::hide_keyboard`); the web's
+            // mirror textarea (`gpui_web/src/window.rs`, `hide_soft_keyboard`) and iOS's
+            // `hide_keyboard` (`gpui_ios/src/ios/window.rs`) answer it too.
+            if window.focused(cx).is_some() {
+                window.blur(cx);
+            }
+            window.dismiss_virtual_keyboard();
+            #[cfg(test)]
+            {
+                self.mobile.keyboard_hides = self.mobile.keyboard_hides.wrapping_add(1);
+            }
             if self.view == View::Doc
                 && let Some(id) = self.current.clone()
             {
@@ -1376,9 +1395,9 @@ impl Workspace {
                 e.core.sel = sel;
                 cx.notify();
             });
-            // The drawer was over a note: the caret comes back with the focus, and on Android the
-            // IME with it, as after every other surface close.
-            self.focus_editor(window, cx);
+            // The caret and selection are back in the document, but the keyboard is not: it
+            // returns only with a tap in the text (`Editor::on_mouse_down` focuses the editor
+            // and requests it), so closing the drawer leaves the page still.
         }
     }
 
@@ -1446,6 +1465,7 @@ impl Workspace {
                             .top_0()
                             .bottom_0()
                             .occlude()
+                            .debug_selector(|| "mobile-drawer".into())
                             .shadow(crate::design::shadow::popover())
                             .child(self.drawer_long_press(cx))
                             // a swipe left shuts it (touch pans arrive as scroll events)
