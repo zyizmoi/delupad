@@ -10,9 +10,15 @@
 //! overlay; the reflow state will hang off [`TextDrag`].
 
 use super::core::{Pos, Selection, TITLE};
+use super::text::{ReflowPaint, UnitShift};
+use super::text_reflow;
 use super::view::Editor;
+use crate::design::motion;
 use crate::model::*;
 use gpui::*;
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
 use web_time::Instant;
 
 /// How far the pointer moves before a press inside a selection becomes a drag.
@@ -50,6 +56,37 @@ pub(super) struct TextDrag {
     pub covered: Vec<BlockId>,
     /// The card's plain text, taken once at the lift.
     pub card_text: String,
+    /// The live reflow of the run's paragraph while it is Moving.
+    reflow: Option<Reflow>,
+}
+
+/// The speculative layout of one paragraph during a drag: its units, the
+/// source-closed base, the current target (the base plus the gap), and the
+/// per-unit offsets between the old layout and the target. Layout only; the
+/// document is not edited.
+struct Reflow {
+    block: BlockId,
+    units: Vec<text_reflow::Unit>,
+    base: Vec<text_reflow::Unit>,
+    run: Range<usize>,
+    hidden: Range<usize>,
+    from: Vec<Point<Pixels>>,
+    to: Vec<Point<Pixels>>,
+    paint: Rc<ReflowPaint>,
+    clock: Instant,
+    duration: f32,
+    ease: f32,
+    moving: bool,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    width: Pixels,
+    old_rows: u16,
+    base_rows: u16,
+    target_rows: u16,
+    /// Blocks after the paragraph, drawn moved by the rows it opens or closes.
+    after: Vec<BlockId>,
+    /// The gap's slots per row, window coordinates.
+    gap: Vec<Bounds<Pixels>>,
 }
 
 impl TextDrag {
@@ -63,11 +100,239 @@ impl TextDrag {
             caret: None,
             covered: vec![],
             card_text: String::new(),
+            reflow: None,
         }
     }
 }
 
+impl Reflow {
+    /// Build the speculative layout from the block's last shaped line. None
+    /// for a paragraph with a hard break, an inline object, another block's
+    /// run, or a unit set that cannot be laid out (the plain lift remains).
+    fn start(ed: &Editor, block: BlockId, source: Selection) -> Option<Self> {
+        let (text, line, bounds, lh) = {
+            let cache = ed.cache.borrow();
+            let l = cache.get(&block)?;
+            if l.lines.len() != 1 {
+                return None;
+            }
+            (
+                ed.core.text_of(block)?.text.clone(),
+                l.lines[0].1.clone(),
+                l.bounds,
+                l.line_height,
+            )
+        };
+        if text.contains('\n') || text.contains('\u{fffc}') {
+            return None;
+        }
+        let (a, b) = if source.anchor.offset <= source.head.offset {
+            (source.anchor.offset, source.head.offset)
+        } else {
+            (source.head.offset, source.anchor.offset)
+        };
+        let width = bounds.size.width;
+        let mut units = text_reflow::units(&text, &line.unwrapped_layout, a..b);
+        if units.is_empty() {
+            return None;
+        }
+        let old_rows = text_reflow::place(&mut units, width, lh) as u16;
+        let run = text_reflow::run(&units, a..b);
+        if run.is_empty() {
+            return None;
+        }
+        let hidden = text_reflow::hidden(&units, run.clone());
+        let mut base = units.clone();
+        base.drain(run.clone());
+        let base_rows = text_reflow::place(&mut base, width, lh) as u16;
+        let from = vec![Point::default(); units.len()];
+        let mut to = vec![Point::default(); units.len()];
+        for (i, u) in units.iter().enumerate() {
+            if run.contains(&i) {
+                continue;
+            }
+            if let Some(t) = base.iter().find(|t| t.range == u.range) {
+                to[i] = t.at - u.at;
+            }
+        }
+        let paint = Rc::new(ReflowPaint {
+            block,
+            units: Rc::new(RefCell::new(
+                units
+                    .iter()
+                    .map(|u| UnitShift {
+                        range: u.range.clone(),
+                        by: Point::default(),
+                    })
+                    .collect(),
+            )),
+        });
+        let us = ed.core.units();
+        let at = us.iter().position(|u| u.id == block)?;
+        let after = us[at + 1..].iter().map(|u| u.id).collect();
+        Some(Reflow {
+            block,
+            units,
+            base,
+            run,
+            hidden,
+            from,
+            to,
+            paint,
+            clock: Instant::now(),
+            duration: motion::MEDIUM.as_secs_f32(),
+            ease: 0.,
+            moving: true,
+            origin: bounds.origin,
+            line_height: lh,
+            width,
+            old_rows,
+            base_rows,
+            target_rows: base_rows,
+            after,
+            gap: vec![],
+        })
+    }
+
+    /// The ease at the current frame (Gentle eases out, Playful moves in place,
+    /// Off is the end state).
+    fn at(&self, t: f32) -> f32 {
+        match motion::level() {
+            motion::Level::Off => 1.,
+            motion::Level::Gentle => motion::ease_out(t),
+            motion::Level::Playful => motion::ease_move(t),
+        }
+    }
+
+    /// Redirect every unit from where it is now to its place in `pos`'s
+    /// speculative layout, or to the source-closed base when there is no
+    /// valid target. One clock; nothing queues.
+    fn retarget(&mut self, pos: Option<Pos>) {
+        let e = self.ease;
+        for i in 0..self.from.len() {
+            self.from[i] = self.from[i] + (self.to[i] - self.from[i]) * e;
+        }
+        let (target, gap) = if let Some(p) = pos {
+            let insert = text_reflow::insertion(&self.base, p.offset);
+            let mut t = text_reflow::target(&self.units, self.run.clone(), insert);
+            self.target_rows = text_reflow::place(&mut t, self.width, self.line_height) as u16;
+            let gap = self.gap_rects(&t);
+            (t, gap)
+        } else {
+            self.target_rows = self.base_rows;
+            (self.base.clone(), vec![])
+        };
+        for (i, u) in self.units.iter().enumerate() {
+            if self.run.contains(&i) {
+                self.to[i] = Point::default();
+            } else {
+                self.to[i] = target
+                    .iter()
+                    .find(|t| t.range == u.range)
+                    .map_or(Point::default(), |t| t.at - u.at);
+            }
+        }
+        self.gap = gap;
+        self.clock = Instant::now();
+        self.ease = 0.;
+        self.moving = true;
+    }
+
+    /// The gap slots of the run in `target`: one per row it covers.
+    fn gap_rects(&self, target: &[text_reflow::Unit]) -> Vec<Bounds<Pixels>> {
+        let mut rows: Vec<(u16, f32, f32)> = Vec::new();
+        for u in target {
+            let in_run = self.units[self.run.clone()]
+                .iter()
+                .any(|r| r.range == u.range);
+            if !in_run {
+                continue;
+            }
+            let x = f32::from(u.at.x);
+            let w = f32::from(u.width);
+            match rows.iter_mut().find(|(r, _, _)| *r == u.row) {
+                Some((_, lo, hi)) => {
+                    *lo = lo.min(x);
+                    *hi = hi.max(x + w);
+                }
+                None => rows.push((u.row, x, x + w)),
+            }
+        }
+        rows.into_iter()
+            .map(|(row, lo, hi)| {
+                Bounds::new(
+                    point(
+                        self.origin.x + px(lo),
+                        self.origin.y + px(row as f32 * f32::from(self.line_height) + 2.),
+                    ),
+                    size(px(hi - lo), self.line_height - px(4.)),
+                )
+            })
+            .collect()
+    }
+
+    /// Step the shared clock and put the eased offsets into the paint table.
+    fn frame(&mut self) -> bool {
+        let t = ((Instant::now() - self.clock).as_secs_f32() / self.duration).clamp(0., 1.);
+        self.ease = self.at(t);
+        for (i, u) in self.units.iter().enumerate() {
+            let by = self.from[i] + (self.to[i] - self.from[i]) * self.ease;
+            if let Some(s) = self.paint.units.borrow_mut().get_mut(i) {
+                s.by = by;
+            }
+            let _ = u;
+        }
+        self.moving = t < 1. && motion::level() != motion::Level::Off;
+        self.moving
+    }
+}
+
 impl Editor {
+    fn reflow_of(&self, id: BlockId) -> Option<&Reflow> {
+        self.text_drag
+            .as_ref()?
+            .reflow
+            .as_ref()
+            .filter(|r| r.block == id)
+    }
+
+    /// The live reflow of `id` for this frame, when the drag moves its words.
+    pub(super) fn text_reflow_paint(&self, id: BlockId) -> Option<Rc<ReflowPaint>> {
+        self.reflow_of(id).map(|r| r.paint.clone())
+    }
+
+    /// The block range the lifted run hides while it is on the card.
+    pub(super) fn text_reflow_hidden(&self, id: BlockId) -> Option<Range<usize>> {
+        self.reflow_of(id)
+            .filter(|r| !r.hidden.is_empty())
+            .map(|r| r.hidden.clone())
+    }
+
+    /// How far a block after the paragraph is drawn moved by the rows the
+    /// reflow opens or closes, on the same eased clock as the words.
+    pub(super) fn text_reflow_shift(&self, id: BlockId) -> Option<((f32, f32), f32)> {
+        let r = self
+            .text_drag
+            .as_ref()?
+            .reflow
+            .as_ref()
+            .filter(|r| r.after.contains(&id))?;
+        let delta =
+            (f32::from(r.target_rows) - f32::from(r.old_rows)) * f32::from(r.line_height) * r.ease;
+        (delta.abs() > 0.5).then_some(((0., delta), 0.))
+    }
+
+    /// Step the reflow once a frame. True while another frame is due.
+    pub(super) fn tick_text_reflow(&mut self) -> bool {
+        let Some(r) = self.text_drag.as_mut().and_then(|d| d.reflow.as_mut()) else {
+            return false;
+        };
+        if !r.moving {
+            return false;
+        }
+        r.frame()
+    }
+
     /// Whether a press at `pos` can take the run under it: a non-empty text
     /// selection, plain pointer, and a block that can move text. The title,
     /// code, tables, atomic blocks and an open composition keep their old
@@ -143,10 +408,20 @@ impl Editor {
             }
             let text = self.core.selected_text().replace('\n', " ");
             let covered = self.selected_text_blocks();
+            let source = self.text_drag.as_ref().map(|d| d.source);
+            let reflow = (motion::level() != motion::Level::Off)
+                .then(|| source)
+                .flatten()
+                .and_then(|s| {
+                    (s.anchor.block == s.head.block)
+                        .then(|| Reflow::start(self, s.anchor.block, s))
+                        .flatten()
+                });
             if let Some(d) = self.text_drag.as_mut() {
                 d.phase = Phase::Moving;
                 d.card_text = text;
                 d.covered = covered;
+                d.reflow = reflow;
             }
             self.menu = None;
             self.slash = None;
@@ -175,6 +450,9 @@ impl Editor {
         if let Some(d) = &mut self.text_drag {
             d.target = target;
             d.caret = caret;
+            if let Some(r) = d.reflow.as_mut() {
+                r.retarget(target);
+            }
         }
         cx.notify();
     }
@@ -315,6 +593,22 @@ impl Editor {
             .inset_0()
             .occlude()
             .cursor(CursorStyle::ClosedHand);
+        // The gap the run will fill: one slot per target row.
+        if let Some(r) = d.reflow.as_ref() {
+            for b in &r.gap {
+                layer = layer.child(
+                    div()
+                        .debug_selector(|| "text-drag-gap".into())
+                        .absolute()
+                        .left(b.left() - origin.x)
+                        .top(b.top() - origin.y)
+                        .w(b.size.width)
+                        .h(b.size.height)
+                        .rounded(px(4.))
+                        .bg(crate::feishu_theme::Theme::text().opacity(0.07 * r.ease)),
+                );
+            }
+        }
         // The insertion caret at the target, above the page and below the card.
         if let Some((p, h)) = d.caret {
             let x = p.x - origin.x - px(1.);
