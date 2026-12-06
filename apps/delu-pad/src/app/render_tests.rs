@@ -10292,6 +10292,20 @@ fn block_bounds(
     })
 }
 
+fn painted_glyphs(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
+    gpui::start_glyph_probe();
+    draw(cx, ws, (1200., 800.));
+    gpui::take_glyph_probe()
+        .into_iter()
+        .filter(|(tag, _, _, _)| *tag == block.0)
+        .map(|(_, index, origin, size)| (index, gpui::Bounds::new(origin, size)))
+        .collect()
+}
+
 fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::design::motion::Level) {
     crate::design::motion::set_test_level(Some(level));
     let (ws, cx) = open_with_text(
@@ -10499,6 +10513,34 @@ fn text_drag_release_left_of_the_column_targets_the_block_start(cx: &mut TestApp
     cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert!(body_text(&ws, cx, target_block).starts_with("one "));
+}
+
+#[gpui::test]
+fn text_drag_hidden_source_run_is_not_painted(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nSomebody else on this and the before-and-after portraits are the best argument.\n\nNobody is born seeing better than anybody else.\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, _) = blocks[1];
+    select_text(&ws, cx, a, 0, 5);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 2) + point(px(1.), px(1.));
+    let target = caret_point(&ws, cx, b, 4);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let painted = painted_glyphs(&ws, cx, a);
+    assert!(
+        painted.iter().all(|(index, _)| !(0..5).contains(index)),
+        "the hidden source run was painted: {painted:?}"
+    );
 }
 
 #[gpui::test]
