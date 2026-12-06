@@ -10374,7 +10374,7 @@ fn text_drag_overlay_tracks_pointer_off(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn text_drag_back_in_source_is_inline_and_disjoint(cx: &mut TestAppContext) {
+fn text_drag_back_in_source_opens_a_gap_and_is_disjoint(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(
         cx,
