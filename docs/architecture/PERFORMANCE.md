@@ -1429,3 +1429,69 @@ latch. Running the same scroll at 3 (four images) moved it to 1.5–4.8 ms with 
 no fps gain — the wait follows the compositor's pace, not the app's depth, and the extra image only
 adds latency. The lever for that wait is the frame timeline (`ASurfaceTransaction_setFrameTimeline`,
 which wgpu does not expose) rather than more images.
+
+## Android: asking the panel for 120 Hz (6 Dec 2026)
+
+The phone's own HUD settled the earlier question and opened a new one. With 0109 and 0111 on it, a
+scrolling frame costs 2.5 ms and **present 1.5 ms**: the GPU is not the problem, and frame plus
+present is about 4 ms. Yet the app sat at **59.0 fps** on one reading and **90.4 fps** on another,
+minutes apart, on the same build, with the system's *Screen refresh rate* on **Auto**. A 240-frame
+ring averaging 59–90 fps with a 4 ms frame is not our pacing: the compositor was calling us back at
+60 or 90 Hz, so the panel was running at 60 or 90. `display 120 Hz` in the HUD is the highest mode
+the app can *read*; it says nothing about the mode in use.
+
+**Both halves of the request now go out, and both are released at rest.** (Vendor patch 0114 and the
+activity; the Java side is outside the patch, as for 0107.)
+
+- **The surface vote.** On every surface, `ANativeWindow_setFrameRateWithChangeStrategy(hz,
+  ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_AT_LEAST, ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS)` while
+  frames are being produced, and rate `0` — which the header documents as clearing the request —
+  a second after the last of them, so an LTPO panel can idle down. `AT_LEAST` is the NDK's value for
+  "UIs, animations, scrolling"; `FIXED_SOURCE` is documented for video, whose content cannot be
+  pulled down to another rate. `ALWAYS` accepts a non-seamless switch, because sitting at 60 Hz on a
+  120 Hz panel is the bigger visible loss. API 31+ takes the strategy variant; API 30 falls back to
+  `ANativeWindow_setFrameRate`. The status code is logged once per change (`frame-rate vote Max:
+  status 0`), so a device that refuses the request says so in logcat.
+- **The window attribute.** Several OEM layers, ColorOS among them, only switch modes for
+  `WindowManager.LayoutParams.preferredDisplayModeId`, so the activity also sets it (with
+  `preferredRefreshRate`) to the highest-refresh mode at the current resolution, and clears it at
+  rest. The native side calls `setPreferredRefresh(boolean)` through the activity on each
+  transition, not per frame.
+- **The active rate in the HUD.** The activity pushes `Display.getRefreshRate()` once a second
+  (`NativeBridge.setPanelRefreshRate`), the platform publishes it through
+  `gpui::display_rate`, and the header reads `PERF · display 120 Hz · panel 90 Hz · 240 frames`.
+  That line is the difference between what the panel can do and what it is doing, and it is what
+  makes the next screenshot decisive: a 120 Hz panel and `panel 60 Hz` means the request is not
+  landing, `panel 120 Hz` with a low fps means we are.
+
+**The active rate is pulled, not pushed (vendor 0115).** 0114 had the activity push
+`Display.getRefreshRate()` from a one-second `Handler` loop, which put a timer in every build,
+release included, and one wake-up a second into an app that is otherwise asleep at rest (`wake
+0.99/s` in the emulator HUD). The rate is only ever read by the HUD, so the platform now *pulls* it
+from the run loop, at most once a second, and only while `gpui::display_rate::tracking` is on —
+which the app turns on exactly while the HUD is shown. A build without the HUD never calls into
+Java for it, and a resting app never wakes for it; the emulator reads `wake 0.00/s` at rest where
+0114 read 0.99.
+
+## Android: one instance upload per frame (6 Dec 2026)
+
+Vendor patch 0116. A frame writes seven instance batches — quads, shadows, path tiles, underlines,
+monochrome, subpixel and polychrome sprites — into one buffer, and each batch used to be its own
+`Queue::write_buffer`: seven staging copies and seven copy commands a frame for a scene of 60
+quads and ~1,100 glyph sprites. The batches are contiguous in that buffer, so the frame now stages
+them into one span and uploads it once.
+
+| | Before | After |
+|---|---:|---:|
+| `write_instances` per frame (emulator, 58–60 fps) | 1,056–1,514 µs | 275–434 µs |
+| `Queue::write_buffer` calls per frame | 7 | 1 |
+
+The span is reused between frames, so a steady scene does not allocate; a grow flushes the staged
+bytes first, because they belong to the buffer being replaced. The texture transport (GL, where
+storage buffers are unavailable) keeps its per-batch writes: it pads each record to a texel row, so
+there is no contiguous span to merge.
+
+The emulator's numbers overstate the win — llvmpipe stages every `write_buffer` in software — but
+the shape is the same on a phone, where each call is a staging copy plus a copy command the driver
+has to walk. The same commit's probe also confirmed the frame's shape: 60 quads, ~1,100 subpixel
+glyph sprites, 9 monochrome, no paths, shadows or underlines.

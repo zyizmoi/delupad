@@ -22,6 +22,8 @@ public class MainActivity extends GameActivity {
         System.loadLibrary("delu_pad");
     }
 
+
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // Before super: GameActivity starts the native thread in onCreate, and the frame loop
@@ -36,6 +38,92 @@ public class MainActivity extends GameActivity {
         super.onCreate(savedInstanceState);
         // A display handed over during onCreate (fold, rotation) reports again.
         reportDisplayRefreshRate();
+    }
+
+    /**
+     * Asks the window manager for the display mode with the panel's top refresh rate at the
+     * current resolution, or gives the preference back to the system (`false`).
+     *
+     * The native frame-rate vote (`ANativeWindow_setFrameRateWithChangeStrategy`) is the standard
+     * request, but several OEM layers, ColorOS among them, only switch modes for the window
+     * attribute. The native side calls this while frames are being produced and clears it at
+     * rest, so an LTPO panel can still idle down.
+     */
+    public void setPreferredRefresh(boolean fast) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        try {
+            WindowManager.LayoutParams params = getWindow().getAttributes();
+            int mode = fast ? topRefreshModeId() : 0;
+            if (params.preferredDisplayModeId != mode) {
+                params.preferredDisplayModeId = mode;
+                if (fast) {
+                    params.preferredRefreshRate = topRefreshRate();
+                } else {
+                    params.preferredRefreshRate = 0f;
+                }
+                getWindow().setAttributes(params);
+            }
+        } catch (RuntimeException ignored) {
+            // A ROM that cannot switch modes: the surface vote is still in place.
+        }
+    }
+
+    /** The mode with the highest refresh rate at the current resolution, or 0 for none. */
+    private int topRefreshModeId() {
+        Display display = currentDisplay();
+        if (display == null) {
+            return 0;
+        }
+        Display.Mode current = display.getMode();
+        Display.Mode best = null;
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (current != null
+                    && (mode.getPhysicalWidth() != current.getPhysicalWidth()
+                        || mode.getPhysicalHeight() != current.getPhysicalHeight())) {
+                continue;
+            }
+            if (best == null || mode.getRefreshRate() > best.getRefreshRate()) {
+                best = mode;
+            }
+        }
+        return best == null ? 0 : best.getModeId();
+    }
+
+    private float topRefreshRate() {
+        Display display = currentDisplay();
+        if (display == null) {
+            return 0f;
+        }
+        float best = 0f;
+        for (Display.Mode mode : display.getSupportedModes()) {
+            best = Math.max(best, mode.getRefreshRate());
+        }
+        return best;
+    }
+
+    private Display currentDisplay() {
+        Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? getDisplay()
+                : null;
+        return display != null ? display : getWindowManager().getDefaultDisplay();
+    }
+
+    /**
+     * The rate the display is running at now, for the Perf HUD's "panel N Hz".
+     *
+     * Pulled by the native side at most once a second, and only while the Perf HUD reads it: a
+     * pushed timer would keep the UI thread waking in every build, including the ones that never
+     * show the number (delu 0115).
+     */
+    public float panelRefreshRate() {
+        try {
+            Display display = currentDisplay();
+            return display == null ? 0f : display.getRefreshRate();
+        } catch (RuntimeException ignored) {
+            return 0f;
+        }
     }
 
     // The panel's top refresh rate, for the native frame loop: GPUI paces at that rate while it
