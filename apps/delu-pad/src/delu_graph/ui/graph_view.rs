@@ -1958,10 +1958,19 @@ impl Workspace {
         }
         let guard = frame.as_ref().is_some_and(|f| f.guard);
         let phone = self.gx_touch_phone();
+        // A phone or tablet draws edge to edge: the footer's line sits above the home indicator,
+        // as the note's status bar and the library's footer do (design-notes 11.10). The bar
+        // itself keeps its 28 px and adds the inset below the line.
+        let safe_bottom = if self.gx_touch() {
+            crate::delu_mobile::env(cx).safe.bottom
+        } else {
+            0.
+        };
         let mut row = div()
             .w_full()
             .debug_selector(|| "gx-strip".into())
-            .h(px(super::page::STRIP_H))
+            .h(px(super::page::STRIP_H + safe_bottom))
+            .pb(px(safe_bottom))
             .id("gx-strip")
             .flex_none()
             .flex()
