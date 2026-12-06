@@ -144,7 +144,7 @@ build_number() {
 
 # The file name of a build output, from the stamp (docs/development/versioning.md). No directory.
 artifact() {
-  local kind=${1:-} abi='' variant='' format='' arch='' personal=0 unsigned=0
+  local kind=${1:-} abi='' variant='' format='' arch='' personal=0 unsigned=0 symbols=0
   [ -n "$kind" ] || die "usage: version.sh artifact KIND [options]"
   shift
   while (( $# )); do
@@ -155,20 +155,23 @@ artifact() {
       --arch) arch=${2:?--arch needs a value}; shift ;;
       --personal) personal=1 ;;
       --unsigned) unsigned=1 ;;
+      --symbols) symbols=1 ;;
       *) die "artifact: unknown option $1" ;;
     esac
     shift
   done
   # The APK's ABI is Gradle's (arm64-v8a); file names use the short form.
   case $abi in arm64-v8a) abi=arm64 ;; esac
-  local stamp marker='' dead=''; stamp=$(build_stamp)
+  local stamp marker='' dead='' debug=''; stamp=$(build_stamp)
   (( personal )) && marker=personal-
   (( unsigned )) && dead=-unsigned
+  # A profiling build keeps the symbol table (scripts/android-build.sh --symbols).
+  (( symbols )) && debug=-symbols
   case $kind in
     apk)
       [[ $abi == arm64 || $abi == x86_64 ]] || die "apk: --abi arm64 (or arm64-v8a) or x86_64, got '${abi:-}'"
       [[ $variant == debug || $variant == release ]] || die "apk: --variant debug or release, got '${variant:-}'"
-      printf 'delu-pad-%s-%s%s-%s%s.apk\n' "$stamp" "$marker" "$abi" "$variant" "$dead" ;;
+      printf 'delu-pad-%s-%s%s-%s%s%s.apk\n' "$stamp" "$marker" "$abi" "$variant" "$debug" "$dead" ;;
     aab)
       [[ $abi == arm64 || $abi == x86_64 ]] || die "aab: --abi arm64 or x86_64, got '${abi:-}'"
       (( personal || unsigned )) && die "aab: a release bundle is never personal or unsigned"
@@ -193,7 +196,11 @@ artifact() {
         apk)
           if [[ $personal == 1 ]]; then
             [[ $variant == debug ]] || die "alias: a personal build is debug only"
-            printf 'delu-pad-personal-latest.apk\n'
+            if [[ $symbols == 1 ]]; then printf 'delu-pad-personal-symbols-latest.apk\n'
+            else printf 'delu-pad-personal-latest.apk\n'; fi
+          elif [[ $symbols == 1 ]]; then
+            [[ $variant == debug ]] || die "alias: a symbolized build is debug only"
+            printf 'delu-pad-symbols-latest.apk\n'
           elif [[ $variant == release ]]; then printf 'delu-pad-release%s-latest.apk\n' "$dead"
           else printf 'delu-pad-latest.apk\n'; fi ;;
         aab) printf 'delu-pad-release-latest.aab\n' ;;
