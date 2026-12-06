@@ -10035,6 +10035,337 @@ fn a_saved_hud_corner_is_re_clamped_on_a_phone(cx: &mut TestAppContext) {
 
 // ---- text drag
 
+fn window_bounds(cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    let mut b = gpui::Bounds::default();
+    cx.update(|window, _| b = window.bounds());
+    b
+}
+
+fn drag_frame(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<(
+    gpui::Point<gpui::Pixels>,
+    gpui::Point<gpui::Pixels>,
+    delu_doc::model::BlockId,
+    usize,
+    bool,
+    Vec<gpui::Bounds<gpui::Pixels>>,
+    Option<gpui::Bounds<gpui::Pixels>>,
+)> {
+    let wb = window_bounds(cx);
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_frame_debug(wb)
+    })
+}
+
+fn overlay_bounds(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    let wb = window_bounds(cx);
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_overlay_debug(wb)
+    })
+}
+
+fn glyph_rects(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_glyphs_debug(block)
+    })
+}
+
+fn scroll_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> gpui::Pixels {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_scroll_debug()
+    })
+}
+
+fn overlap(a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>) -> bool {
+    let w = (a.right().min(b.right()) - a.left().max(b.left())).max(gpui::px(0.));
+    let h = (a.bottom().min(b.bottom()) - a.top().max(b.top())).max(gpui::px(0.));
+    w > gpui::px(0.5) && h > gpui::px(0.5)
+}
+
+fn assert_disjoint(rects: &[gpui::Bounds<gpui::Pixels>], what: &str) {
+    for (i, a) in rects.iter().enumerate() {
+        for b in &rects[i + 1..] {
+            assert!(!overlap(a, b), "{what}: {a:?} overlaps {b:?}");
+        }
+    }
+}
+
+fn block_bounds(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> gpui::Bounds<gpui::Pixels> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.cache.borrow().get(&block).expect("laid out").bounds
+    })
+}
+
+fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::design::motion::Level) {
+    crate::design::motion::set_test_level(Some(level));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\n## A heading here\n\nfirst paragraph one two three four five\n\nsecond paragraph six seven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, b_len) = blocks[1];
+    let heading = heading_block(&ws, cx).expect("heading");
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for (block, len) in [(b, b_len), (heading, 12), (a, 20), (b, b_len)] {
+        let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+        cx.simulate_mouse_move(
+            target,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1200., 800.));
+        let (pointer, _grab, frame_block, _slot, inline, gaps, carried) =
+            drag_frame(&ws, cx).expect("a frame");
+        assert_eq!(frame_block, block);
+        let b = block_bounds(&ws, cx, block);
+        if inline {
+            assert!(!gaps.is_empty(), "the source gap is open");
+            assert!(
+                gaps.iter()
+                    .any(|g| g.contains(&pointer)
+                        || (pointer.y >= g.top() && pointer.y <= g.bottom())),
+                "the source gap is at the pointer: {gaps:?} {pointer:?}"
+            );
+        } else {
+            let c = carried.expect("the carried overlay");
+            assert_eq!(
+                overlay_bounds(&ws, cx),
+                Some(c),
+                "the debug matches the overlay"
+            );
+            assert!(
+                c.contains(&pointer),
+                "the overlay holds the pointer: {c:?} {pointer:?}"
+            );
+            let win = window_bounds(cx);
+            assert!(c.left() >= win.left() && c.right() <= win.right());
+            assert!(c.top() >= win.top() && c.bottom() <= win.bottom());
+            assert!(c.left() >= b.left() - px(1.) && c.right() <= b.right() + px(1.));
+            let title = ws.read_with(cx, |w, cx| {
+                let e = w.editor.as_ref().expect("the note").read(cx);
+                e.cache
+                    .borrow()
+                    .get(&crate::editor::core::TITLE)
+                    .map(|l| l.bounds)
+            });
+            if let Some(title) = title {
+                assert!(
+                    c.bottom() <= title.top() || c.top() >= title.bottom(),
+                    "the run never sits over the title strip: {c:?} {title:?}"
+                );
+            }
+        }
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn text_drag_overlay_tracks_pointer_playful(cx: &mut TestAppContext) {
+    text_drag_overlay_tracks_pointer(cx, crate::design::motion::Level::Playful);
+}
+#[gpui::test]
+fn text_drag_overlay_tracks_pointer_gentle(cx: &mut TestAppContext) {
+    text_drag_overlay_tracks_pointer(cx, crate::design::motion::Level::Gentle);
+}
+#[gpui::test]
+fn text_drag_overlay_tracks_pointer_off(cx: &mut TestAppContext) {
+    text_drag_overlay_tracks_pointer(cx, crate::design::motion::Level::Off);
+}
+
+#[gpui::test]
+fn text_drag_back_in_source_is_inline_and_disjoint(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nfirst paragraph one two three four five\n\nsecond paragraph six seven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, b_len) = blocks[1];
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    let away = caret_point(&ws, cx, b, b_len.saturating_sub(3)) + point(px(2.), px(6.));
+    let back = caret_point(&ws, cx, a, 8) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(away, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_move(back, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let (_, _, block, _, inline, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    assert_eq!(block, a);
+    assert!(inline);
+    let _ = gaps;
+    assert_disjoint(&glyph_rects(&ws, cx, a), "source glyphs");
+}
+
+#[gpui::test]
+fn text_drag_settles_without_overlaps(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nfirst paragraph one two three four five\n\nsecond paragraph six seven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, b_len) = blocks[1];
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, b, b_len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    for _ in 0..60 {
+        draw(cx, &ws, (1200., 800.));
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
+    draw(cx, &ws, (1200., 800.));
+    let moving = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.text_drag_moving_debug(), e.text_drag_closing_debug())
+    });
+    assert_eq!(moving, (false, false), "the drag settled");
+    assert_disjoint(&glyph_rects(&ws, cx, a), "source glyphs");
+    assert_disjoint(&glyph_rects(&ws, cx, b), "target glyphs");
+}
+
+#[gpui::test]
+fn text_drag_run_ending_in_punctuation_gets_one_space(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(cx, "# N\n\nwalk to the ferry.\n\nnew st\n");
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, _) = blocks[1];
+    select_text(&ws, cx, a, 12, 18);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 14) + point(px(1.), px(1.));
+    let target = caret_point(&ws, cx, b, 0);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_move(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "walk to the");
+    assert_eq!(body_text(&ws, cx, b), "ferry. new st");
+}
+
+#[gpui::test]
+fn text_drag_horizontal_move_does_not_scroll(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nfirst paragraph one two three four five\n\nsecond paragraph six seven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, _) = blocks[1];
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    let row = caret_point(&ws, cx, b, 0);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let before = scroll_top(&ws, cx);
+    for i in 0..16 {
+        let x = row.x + px(i as f32 * 12.);
+        let target = point(x, row.y + px(6.));
+        cx.simulate_mouse_move(
+            target,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1200., 800.));
+        assert_eq!(
+            scroll_top(&ws, cx),
+            before,
+            "a horizontal move never scrolls"
+        );
+    }
+}
+
+#[gpui::test]
+fn text_drag_phone_glyphs_stay_in_the_column(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nfirst paragraph one two three four five six seven eight nine ten\n\nsecond paragraph eleven twelve thirteen fourteen fifteen sixteen\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, b_len) = blocks[1];
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (390., 844.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, b, b_len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    let (_, _, block, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    assert_eq!(block, b);
+    let b = block_bounds(&ws, cx, block);
+    for g in &gaps {
+        assert!(
+            g.left() >= b.left() - px(1.) && g.right() <= b.right() + px(1.),
+            "a gap row fits the phone column: {g:?} in {b:?}"
+        );
+    }
+    for r in glyph_rects(&ws, cx, block) {
+        assert!(
+            r.left() >= b.left() - px(1.) && r.right() <= b.right() + px(1.),
+            "a phone glyph stays in the column: {r:?} in {b:?}"
+        );
+    }
+}
+
 fn text_block(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,

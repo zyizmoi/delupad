@@ -2640,7 +2640,7 @@ impl Editor {
         let block_dragging = self.block_drag.is_some();
         let block_overlay = self.block_drag_overlay(cx);
         let text_dragging = self.text_drag_active();
-        let text_overlay = self.text_drag_overlay();
+        let text_overlay = self.text_drag_overlay(window);
         let image_dragging = self.resizing_image() || self.crop_dragging();
         let image_layer = self.image_drag_layer();
         let file_line = self.file_drop_line();
