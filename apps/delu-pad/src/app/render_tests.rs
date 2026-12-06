@@ -817,6 +817,143 @@ fn the_graph_zoom_buttons_move_the_camera_and_the_readout(cx: &mut TestAppContex
     crate::delu_graph::ui::canvas::force_camera_off(false);
 }
 
+/// Where a finger lands on the phone's Graph: the centre of its painted canvas (a pan), or the
+/// first painted note in its last frame (a tap; the frame's points are canvas-local). Also the
+/// canvas's window origin and width, so a test can check the point is inside it.
+fn phone_graph_point(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    node: bool,
+) -> (gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>, f32) {
+    ws.read_with(cx, |w, _| {
+        let origin = w.gx.origin.get();
+        let size = w.gx.size.get();
+        assert!(
+            size[0] > 100. && size[1] > 100.,
+            "the canvas was painted: {size:?}"
+        );
+        let at = if node {
+            let f = w.gx.frame.borrow();
+            let n = f
+                .as_ref()
+                .and_then(|f| f.nodes.iter().find(|n| !n.style.is_fold()))
+                .expect("a painted note");
+            gpui::point(px(origin[0] + n.p[0]), px(origin[1] + n.p[1]))
+        } else {
+            gpui::point(px(origin[0] + size[0] / 2.), px(origin[1] + size[1] / 2.))
+        };
+        (at, gpui::point(px(origin[0]), px(origin[1])), size[0])
+    })
+}
+
+/// The owner's phone bug (APK 0.1.0+cf9daf7): one finger dragged across the Graph did nothing. Android sends the
+/// drag as raw touches, GPUI's recognizer turns them into scroll steps (`ScrollSource::Touch`), and the canvas used
+/// every scroll step as a zoom, so a horizontal drag was a zoom by 1. This is the phone route end to end: 390 wide,
+/// touch chrome, the finger pans the camera (idea-visualisation §7.2) and the zoom stays put.
+#[gpui::test]
+fn a_one_finger_drag_pans_the_phone_graph(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (at, origin, width) = phone_graph_point(cx, &ws, false);
+    assert!(
+        at.x > origin.x && at.x < origin.x + px(width),
+        "the drag starts inside the canvas: {at:?}"
+    );
+    crate::delu_graph::ui::canvas::force_camera_off(true);
+    let before = ws.read_with(cx, |w, _| w.gx.cam.get().expect("fitted"));
+    let touch = |phase, x: f32, y: f32| gpui::TouchEvent {
+        id: gpui::TouchId(1),
+        phase,
+        position: gpui::point(px(x), px(y)),
+        predicted_position: None,
+        force: None,
+    };
+    let (x, y) = (f32::from(at.x), f32::from(at.y));
+    cx.simulate_event(touch(gpui::TouchPhase::Started, x, y));
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, x + 60., y));
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, x + 120., y));
+    draw(cx, &ws, (390., 844.));
+    let after = ws.read_with(cx, |w, _| w.gx.cam.get().expect("panned"));
+    assert!(
+        (after.x - (before.x - 120. / before.zoom)).abs() < 0.01,
+        "120 px of finger pan the camera: {before:?} -> {after:?}"
+    );
+    assert_eq!(after.zoom, before.zoom, "a one-finger drag is not a zoom");
+    cx.simulate_event(touch(gpui::TouchPhase::Ended, x + 120., y));
+    draw(cx, &ws, (390., 844.));
+    crate::delu_graph::ui::canvas::force_camera_off(false);
+}
+
+/// A tap on a note in the phone's Graph still selects it and raises the peek sheet: the touch recognizer
+/// synthesizes the press and the release, and the canvas's click route is the same as a mouse's
+/// (idea-visualisation §7.2, "Tap | node | Select, raise the peek sheet").
+#[gpui::test]
+fn a_touch_tap_on_a_phone_graph_note_selects_it(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (at, _, _) = phone_graph_point(cx, &ws, true);
+    let key = ws.read_with(cx, |w, _| {
+        let f = w.gx.frame.borrow();
+        let ix = f
+            .as_ref()
+            .and_then(|f| f.nodes.iter().find(|n| !n.style.is_fold()))
+            .map(|n| n.ix)
+            .expect("a painted note");
+        w.gx.scene
+            .as_ref()
+            .map(|s| s.nodes[ix as usize].key.as_str().to_owned())
+            .expect("the scene")
+    });
+    for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(2),
+            phase,
+            position: at,
+            predicted_position: None,
+            force: None,
+        });
+    }
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.gx.selected.as_deref(),
+            Some(key.as_str()),
+            "the tap selected the note"
+        );
+        assert!(w.gx.picked, "the tap raised the note's sheet");
+    });
+}
+
 /// QA 57: the Graph's first-open card wraps its title inside the card, and the filter chips stay in
 /// their row at every width the QA frames use (owner's screenshot, native, 6 Dec 2026).
 #[gpui::test]
