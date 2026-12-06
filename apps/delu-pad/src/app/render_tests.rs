@@ -6580,7 +6580,7 @@ fn an_open_note_that_turns_utf16_goes_read_only(cx: &mut TestAppContext) {
         bytes,
         "the file is untouched"
     );
-    // The 2 s look lands on the same place, and says so once.
+    // The watcher's look lands on the same place, and says so once.
     let settled = ws.update(cx, |w, cx| w.refresh_external(None, cx));
     assert!(!settled);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);

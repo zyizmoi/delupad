@@ -285,6 +285,7 @@ impl Workspace {
     }
 
     /// The rows again after top-level folders came or went outside this window.
+    #[cfg(not(target_family = "wasm"))]
     fn folders_relisted(&mut self, entries: Vec<crate::store::Entry>, cx: &mut Context<Self>) {
         self.entries.set(entries);
         self.trash = self.store.list_trash();
@@ -690,88 +691,77 @@ impl Workspace {
 }
 
 /// The sidebar follows `folders.json`: a top-level folder another program (`delu folders
-/// add` / `remove`) put on the list or took off it comes into every window or leaves it
-/// within a couple of seconds, as if added or removed here. The list is read off the main
-/// thread; a test run's fixed list (`DELU_HOME`) follows nothing.
+/// add` / `remove`) put on the list or took off it comes into every window or leaves it, as if
+/// added or removed here. The watcher of each window's top folders also follows the file's
+/// folder, so this is one look for the change that happened while the app was not running; a
+/// test run's fixed list (`DELU_HOME`) follows nothing.
 pub(crate) fn follow_folder_list(cx: &mut App) {
-    if cfg!(target_family = "wasm") {
+    #[cfg(not(target_family = "wasm"))]
+    follow_folder_list_now(cx);
+    #[cfg(target_family = "wasm")]
+    let _ = cx;
+}
+
+/// One look at `folders.json`, on the main thread: a top-level folder added or removed elsewhere
+/// joins or leaves the shared store, and every window follows.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn follow_folder_list_now(cx: &mut App) {
+    let Some(now) = delu_doc::top_folders::TopFolders::listed_now() else {
+        return;
+    };
+    let _s = crate::devtools::span("folders-json");
+    let mut store = cx.global::<crate::shared_store::SharedStore>().clone();
+    if store.file_task_busy() || store.loading() {
         return;
     }
-    cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(2))
-                .await;
-            let Some(now) = cx
-                .background_executor()
-                .spawn(async { delu_doc::top_folders::TopFolders::listed_now() })
-                .await
-            else {
-                continue;
-            };
-            cx.update(|cx| {
-                let _s = crate::devtools::span("folders-json");
-                let mut store = cx.global::<crate::shared_store::SharedStore>().clone();
-                if store.file_task_busy() || store.loading() {
-                    return;
-                }
-                let (added, removed) = store.changed_elsewhere(&now);
-                if added.is_empty() && removed.is_empty() {
-                    return;
-                }
-                let windows: Vec<WindowHandle<Workspace>> = cx
-                    .windows()
-                    .into_iter()
-                    .filter_map(|w| w.downcast::<Workspace>())
-                    .collect();
-                crate::logging::write(&format!(
-                    "folders.json changed elsewhere: {} added, {} removed",
-                    added.len(),
-                    removed.len()
-                ));
-                // Added first: taking one off writes the list, which must still hold them.
-                let added = store.adopt_folders(added);
-                let mut gone = false;
-                for k in &removed {
-                    // Every window lets go of what it shows from there (saved first; the next look retries meanwhile).
-                    let left: Vec<bool> = windows
-                        .iter()
-                        .map(|h| {
-                            h.update(cx, |w, _, cx| w.leave_folder(k, cx, |_, _, _| {}))
-                                .unwrap_or(true)
-                        })
-                        .collect();
-                    if !left.iter().all(|l| *l) {
-                        crate::logging::write(&format!(
-                            "folders.json: {k} waits for a window ({left:?})"
-                        ));
-                        continue;
-                    }
-                    if let Err(e) = store.remove_folder(k) {
-                        crate::logging::write(&format!(
-                            "folders.json: could not remove {k}: {e:#}"
-                        ));
-                    }
-                    gone = true;
-                }
-                if gone {
-                    let entries = store.list();
-                    for h in &windows {
-                        let _ = h.update(cx, |w, _, cx| w.folders_relisted(entries.clone(), cx));
-                    }
-                }
-                // Listed as a folder added here is: at once when quick, else every window takes it when done.
-                for k in added {
-                    if let Some(entries) = crate::loading::begin_added(&mut store, &k, cx) {
-                        for h in &windows {
-                            let _ =
-                                h.update(cx, |w, _, cx| w.folders_relisted(entries.clone(), cx));
-                        }
-                    }
-                }
-                crate::settings::top_switched(cx);
-            });
+    let (added, removed) = store.changed_elsewhere(&now);
+    if added.is_empty() && removed.is_empty() {
+        return;
+    }
+    let windows: Vec<WindowHandle<Workspace>> = cx
+        .windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<Workspace>())
+        .collect();
+    crate::logging::write(&format!(
+        "folders.json changed elsewhere: {} added, {} removed",
+        added.len(),
+        removed.len()
+    ));
+    // Added first: taking one off writes the list, which must still hold them.
+    let added = store.adopt_folders(added);
+    let mut gone = false;
+    for k in &removed {
+        // Every window lets go of what it shows from there (saved first; the next look retries meanwhile).
+        let left: Vec<bool> = windows
+            .iter()
+            .map(|h| {
+                h.update(cx, |w, _, cx| w.leave_folder(k, cx, |_, _, _| {}))
+                    .unwrap_or(true)
+            })
+            .collect();
+        if !left.iter().all(|l| *l) {
+            crate::logging::write(&format!("folders.json: {k} waits for a window ({left:?})"));
+            continue;
         }
-    })
-    .detach();
+        if let Err(e) = store.remove_folder(k) {
+            crate::logging::write(&format!("folders.json: could not remove {k}: {e:#}"));
+        }
+        gone = true;
+    }
+    if gone {
+        let entries = store.list();
+        for h in &windows {
+            let _ = h.update(cx, |w, _, cx| w.folders_relisted(entries.clone(), cx));
+        }
+    }
+    // Listed as a folder added here is: at once when quick, else every window takes it when done.
+    for k in added {
+        if let Some(entries) = crate::loading::begin_added(&mut store, &k, cx) {
+            for h in &windows {
+                let _ = h.update(cx, |w, _, cx| w.folders_relisted(entries.clone(), cx));
+            }
+        }
+    }
+    crate::settings::top_switched(cx);
 }

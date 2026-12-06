@@ -19,6 +19,7 @@ use crate::model::*;
 use crate::store::Store;
 use crate::store::image_path;
 use delu_doc::vfs::PathExt as _;
+use futures::StreamExt as _;
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -287,18 +288,47 @@ async fn run_next() {
     };
     if d.is_some() {
         DECODED.store(true, Ordering::Relaxed);
+        poke_sweep();
     }
     let _ = job.out.set(d).await;
 }
 /// A decode finished since the last sweep (its buffers are freed by now).
 static DECODED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Wakes the sweep when a decode finishes. The decoder runs on a background thread, so this is
+/// shared rather than thread-local. Without pictures the sweep sleeps on it and wakes for nothing.
+static DECODE_POKE: std::sync::Mutex<Option<futures::channel::mpsc::UnboundedSender<()>>> =
+    std::sync::Mutex::new(None);
+
+/// Tells the sweep that a picture arrived (a no-op before `init_pictures`).
+fn poke_sweep() {
+    if let Ok(slot) = DECODE_POKE.lock()
+        && let Some(tx) = slot.as_ref()
+    {
+        let _ = tx.unbounded_send(());
+    }
+}
+
 const UNUSED: Duration = Duration::from_secs(30);
 
 pub fn init_pictures(cx: &mut App) {
     let e = cx.new(|cx: &mut Context<DocImages>| {
-        cx.spawn(async |this, cx| {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        if let Ok(mut slot) = DECODE_POKE.lock() {
+            *slot = Some(tx);
+        }
+        cx.spawn(async move |this, cx| {
             loop {
+                // With no picture decoded there is nothing to free: sleep until one arrives.
+                let busy = this
+                    .update(cx, |c, _| !c.0.borrow().is_empty())
+                    .unwrap_or(false);
+                if !busy {
+                    if rx.next().await.is_none() {
+                        break;
+                    }
+                    continue;
+                }
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 if this
                     .update(cx, |c, cx| {

@@ -93,6 +93,8 @@ mod docmenu;
 mod editor;
 mod focus;
 mod folder_page;
+#[cfg(not(target_family = "wasm"))]
+mod fs_watch;
 mod highlight;
 mod history;
 mod html;

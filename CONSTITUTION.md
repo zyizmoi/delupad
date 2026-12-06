@@ -1,6 +1,6 @@
 # Delu Pad constitution
 
-The non-negotiable engineering principles of Delu Pad. Last amended 5 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
+The non-negotiable engineering principles of Delu Pad. Last amended 6 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
 
 ## Preamble
 
@@ -87,7 +87,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Idle CPU after 30 s, note open | 0 % (no redraw loop); the gate allows 0.3 % at 2,000 notes | stated, measured | BRIEF §3.1 and §7. The fork measured 0.1 to 0.3 % on short and 2,001-note libraries (`fork-history.md`): close, not zero. Gate: `idle` and `report` steps of `cicd/perf.yaml` (`idle.cpu_pct.2k`) |
 | Idle CPU, 15k-note library, one window | < 0.5 % over 60 s | proposed | Fork measured elevated multi-window CPU (up to 20 % in some runs, unexplained): investigate before shipping. Gate: `cicd/perf.yaml` (`idle.cpu_pct.15k`) |
 | Idle CPU, window hidden or minimised | < 0.1 % | proposed | Fork measured 0.1 to 0.2 % (0.20 % on 2,001 notes hidden, so this is over today). Gate: `cicd/perf.yaml` (`idle.cpu_pct.hidden`) |
-| Timers and wake-ups while idle | 0 recurring | proposed | The reader no longer polls: one wake-up is scheduled at `ReaderSession::next_wake` (`delu_reader/glue.rs`). Still recurring today, from the code: the library watcher timer, 500 ms (`delu_sync/native.rs` `TICK`; the sync agent is moving it to file events, see `docs/architecture/APP.md` "Watcher"); the app loop in `app.rs`, every 2 s (top-folder check, open-file stat, folder shape poll); the reader's 60 s recheck while a gate holds it (`HELD_RECHECK`); the caret blink, 500 ms, only while the editor is focused. Upstream 2 s timers remain in `table/mod.rs`, `local_folders.rs` and `editor/image.rs`. Target: the OS file-event watcher (`delu-native` `VaultWatcher`, debounced) and no loop |
+| Timers and wake-ups while idle | 0 recurring | proposed | The reader schedules one wake-up at `ReaderSession::next_wake` (`delu_reader/glue.rs`). The library, `folders.json` and the theme files are OS file events (`delu_native::PathWatcher`, `notify`, debounced; one watcher per window, `apps/delu-pad/src/fs_watch.rs`), one wake per batch; the picture sweep sleeps while no decoded picture is in memory; the reminder panel's 30 s tick runs only while the panel is open. Still recurring from the code: the reader's 60 s recheck while a gate holds it (`HELD_RECHECK`); the caret blink, 500 ms, while the editor is focused (ten blinks after a key, then it settles). On macOS one `notify` watcher costs about 2 wake-ups a second while calm (`RUNLOOP_STOP_RECHECK_SECONDS` = 0.5 s in notify's FSEvents backend); inotify and the Windows backends block. Measured 6 Dec 2026: Android 0.1 wake-ups/s and 0.0 % CPU at idle (from 15.7/s and 0.33 %), macOS 2.3/s and 0.033 % (from 7.3/s and 0.133 %). Method: `docs/architecture/PERFORMANCE.md` |
 | Battery drain, 30 min idle with a note open | recorded, then proposed: no worse than a minimised GPUI window plus 1 % | stated / proposed | BRIEF §3.1 marks it "Recorded". No number exists |
 | AI calls while idle | 0 | stated | BRIEF §7 |
 | Automatic AI runs on battery or in low-power mode | off by default | stated | BRIEF §5.2 gates |

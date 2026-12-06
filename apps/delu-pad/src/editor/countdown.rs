@@ -16,7 +16,12 @@ use crate::editor_ui::{TipExt, ToastKind, icon};
 use crate::input::{TextField, TextFieldEvent};
 use crate::model::{Block, BlockId, BlockKind, COUNTDOWN_COLORS, Countdown};
 use gpui::{prelude::FluentBuilder, *};
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    time::Duration,
+};
 use web_time::Instant;
 
 const COLOR_NAMES: [&str; 7] = ["红色", "橙色", "黄色", "绿色", "蓝色", "紫色", "灰色"];
@@ -140,7 +145,9 @@ pub(super) struct CdUi {
     bounds: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
     /// The duration list, then the time panel's hour and minute columns.
     lists: [ScrollHandle; 3],
-    _tick: Task<()>,
+    /// A one-shot second tick is running: armed from render while a countdown is on screen, and
+    /// stopped as soon as none is left. No timer runs for an editor without one.
+    tick_armed: Rc<Cell<bool>>,
 }
 
 impl CdUi {
@@ -187,16 +194,6 @@ impl CdUi {
                 )
             })
             .collect();
-        let tick = cx.spawn(async |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(250))
-                    .await;
-                if this.update(cx, |e, cx| e.tick_countdowns(cx)).is_err() {
-                    break;
-                }
-            }
-        });
         let ui = CdUi {
             hover: None,
             palette: None,
@@ -209,10 +206,24 @@ impl CdUi {
             last: HashMap::new(),
             bounds: Rc::default(),
             lists: std::array::from_fn(|_| ScrollHandle::new()),
-            _tick: tick,
+            tick_armed: Rc::new(Cell::new(false)),
         };
         (ui, subs)
     }
+}
+
+/// Milliseconds from `now_ms` to this countdown's next digit change (`None`: never started, so
+/// there is nothing to tick). The model counts whole seconds with `ceil(elapsed)`, so the digits
+/// first change 1 ms after the start and then every 1000 ms from it.
+fn next_change_ms(now_ms: u64, start: u64) -> Option<u64> {
+    if start == 0 {
+        return None;
+    }
+    if now_ms < start {
+        return Some(start - now_ms + 1);
+    }
+    let seconds = (now_ms - start).div_ceil(1000);
+    Some(start + seconds * 1000 + 1 - now_ms)
 }
 
 /// Scrolls a dropdown column so value `v` (of `n`) is its first row.
@@ -249,6 +260,7 @@ impl R<'_> {
         let now = crate::time::now_ms();
         if !self.ghost {
             ed.cd.drawn.borrow_mut().insert(id, Instant::now());
+            ed.countdown_arm(cx);
         }
         let left = c.remaining(now);
         let parts = [left / 86_400, left / 3600 % 24, left / 60 % 60, left % 60];
@@ -523,8 +535,9 @@ impl Editor {
     }
 
     /// Redraws on-screen countdowns when a digit changes, and shows
-    /// 倒计时已结束 when one reaches zero.
-    fn tick_countdowns(&mut self, cx: &mut Context<Self>) {
+    /// 倒计时已结束 when one reaches zero. Returns when the next visible digit changes (ms from
+    /// now), or `None` when no visible countdown is still running: the tick stops there.
+    fn tick_countdowns(&mut self, cx: &mut Context<Self>) -> Option<u64> {
         let now = crate::time::now_ms();
         let recent: Vec<BlockId> = {
             let mut drawn = self.cd.drawn.borrow_mut();
@@ -536,11 +549,17 @@ impl Editor {
                 .collect()
         };
         let (mut dirty, mut ended) = (false, false);
+        let mut next: Option<u64> = None;
         for id in recent {
             let Some(BlockKind::Countdown(c)) = self.core.block(id).map(|b| &b.kind) else {
                 continue;
             };
             let left = c.remaining(now);
+            if left > 0
+                && let Some(wait) = next_change_ms(now, c.start)
+            {
+                next = Some(next.map_or(wait, |n| n.min(wait)));
+            }
             let prev = self.cd.last.insert(id, left);
             if prev != Some(left) {
                 dirty = true;
@@ -557,6 +576,59 @@ impl Editor {
         if dirty {
             cx.notify();
         }
+        next
+    }
+
+    /// Arms one wake-up at the next digit change while a countdown is drawn on screen, aligned to
+    /// that countdown's own start rather than the wall clock. The render path calls it every
+    /// frame; it starts nothing when a tick is already running, and the tick stops itself when no
+    /// visible countdown has time left.
+    fn countdown_arm(&self, cx: &mut Context<Self>) {
+        if self.cd.tick_armed.replace(true) {
+            return;
+        }
+        let Some(mut wait) = self.countdown_next_wait() else {
+            self.cd.tick_armed.set(false);
+            return;
+        };
+        let armed = self.cd.tick_armed.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait))
+                    .await;
+                let Some(next) = this
+                    .update(cx, |e, cx| e.tick_countdowns(cx))
+                    .unwrap_or(None)
+                else {
+                    break;
+                };
+                wait = next;
+            }
+            let _ = this.update(cx, |e, _| {
+                if Rc::ptr_eq(&armed, &e.cd.tick_armed) {
+                    e.cd.tick_armed.set(false);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The soonest a drawn countdown changes, in milliseconds; `None` when none is running.
+    fn countdown_next_wait(&self) -> Option<u64> {
+        let now = crate::time::now_ms();
+        self.cd
+            .drawn
+            .borrow()
+            .iter()
+            .filter(|(_, drawn)| drawn.elapsed() < Duration::from_secs(5))
+            .filter_map(|(id, _)| match self.core.block(*id).map(|b| &b.kind) {
+                Some(BlockKind::Countdown(c)) if c.remaining(now) > 0 => {
+                    next_change_ms(now, c.start)
+                }
+                _ => None,
+            })
+            .min()
     }
 
     // ---- 倒计时设置
@@ -1261,4 +1333,19 @@ impl Editor {
 /// The dropdown shell (`ud__select-dropdown`): a popover.
 pub(super) fn list_box(id: impl Into<ElementId>) -> Popover {
     Popover::new(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_change_ms;
+
+    #[test]
+    fn the_tick_lands_on_the_countdowns_own_seconds() {
+        assert_eq!(next_change_ms(1_000, 1_000), Some(1), "the first ms");
+        assert_eq!(next_change_ms(1_001, 1_000), Some(1_000));
+        assert_eq!(next_change_ms(2_000, 1_000), Some(1));
+        assert_eq!(next_change_ms(2_001, 1_000), Some(1_000));
+        assert_eq!(next_change_ms(500, 1_000), Some(501), "starts in 500 ms");
+        assert_eq!(next_change_ms(1_000, 0), None, "never set");
+    }
 }
