@@ -453,7 +453,9 @@ impl Hud {
             .rounded(px(8.))
             .border_1()
             .border_color(alpha(delu_theme::color(Token::Rule2), 0.9))
-            .bg(alpha(delu_theme::color(Token::Raised), 0.86))
+            // Opaque, as the design's surfaces are: a translucent panel lets the note's text show
+            // through and the numbers stop being readable over dense text.
+            .bg(delu_theme::color(Token::Raised))
             .font_family(theme::MONO_FONT)
             .text_size(px(10.5))
             .line_height(px(14.))
