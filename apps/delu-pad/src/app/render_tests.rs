@@ -8894,8 +8894,7 @@ fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppCont
 /// Playful path. Another test running beside this one may leave the process-wide
 /// level elsewhere, so each sets it here.
 fn effect_test_playful() {
-    crate::design::motion::set_os_reduced(false);
-    crate::design::motion::set_level(crate::design::motion::Level::Playful);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
 }
 
 /// W2 "A caret that lands": a jump over a line glides on the frozen clock, from
@@ -9268,6 +9267,47 @@ mod perf_hud_frame {
         assert!(last.scene.quads > 0, "{last:?}");
         assert!(last.scene.paint_operations >= last.scene.quads, "{last:?}");
         gpui::render_counts::set_frame_recording(false);
+    }
+
+    #[gpui::test]
+    fn a_cross_block_text_drag_draw_stays_under_the_frame_budget(cx: &mut TestAppContext) {
+        use super::{body_text, caret_point, draw, open_with_text, select_text, text_blocks};
+        let _hud = crate::perf_hud::test_lock();
+        let (ws, cx) = open_with_text(
+            cx,
+            "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+        );
+        draw(cx, &ws, (1200., 800.));
+        let blocks = text_blocks(&ws, cx);
+        let (a, _) = blocks[0];
+        let (b, b_len) = blocks[1];
+        select_text(&ws, cx, a, 4, 13);
+        draw(cx, &ws, (1200., 800.));
+        let press = caret_point(&ws, cx, a, 6) + gpui::point(gpui::px(2.), gpui::px(6.));
+        let target = caret_point(&ws, cx, b, b_len.saturating_sub(3))
+            + gpui::point(gpui::px(2.), gpui::px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            target,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        gpui::render_counts::set_frame_recording(true);
+        draw(cx, &ws, (1200., 800.));
+        cx.update(|window, _| window.present_if_needed());
+        let mut samples = [FrameSample::default(); FRAME_SAMPLES];
+        let n = gpui::render_counts::copy_frames(&mut samples);
+        let last = samples[..n].last().expect("a drawn drag frame");
+        eprintln!(
+            "text drag draw_ns={} paint_ns={}",
+            last.draw_ns, last.paint_ns
+        );
+        assert!(
+            last.draw_ns < 50_000_000,
+            "a cross-block drag frame stays under 50 ms: {last:?}"
+        );
+        gpui::render_counts::set_frame_recording(false);
+        assert!(body_text(&ws, cx, a).contains("one"));
     }
 }
 
@@ -10052,6 +10092,67 @@ fn select_text(
     });
 }
 
+fn text_blocks(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<(delu_doc::model::BlockId, usize)> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .filter(|u| {
+                u.text
+                    && u.id != crate::editor::core::TITLE
+                    && !matches!(
+                        e.core.kind_of(u.id),
+                        Some(crate::model::BlockKind::Heading { .. })
+                    )
+            })
+            .map(|u| (u.id, e.core.text_of(u.id).map_or(0, |t| t.len())))
+            .collect()
+    })
+}
+
+fn heading_block(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<delu_doc::model::BlockId> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| {
+                u.text
+                    && matches!(
+                        e.core.kind_of(u.id),
+                        Some(crate::model::BlockKind::Heading { .. })
+                    )
+            })
+            .map(|u| u.id)
+    })
+}
+
+fn select_across(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    a: (delu_doc::model::BlockId, usize),
+    b: (delu_doc::model::BlockId, usize),
+) {
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.core.sel = crate::editor::core::Selection {
+                    anchor: crate::editor::core::Pos::new(a.0, a.1),
+                    head: crate::editor::core::Pos::new(b.0, b.1),
+                };
+                cx.notify();
+            });
+        }
+    });
+}
+
 fn body_text(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -10192,6 +10293,354 @@ fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
         "Escape starts the return: {phase:?}"
     );
     assert_eq!(body_text(&ws, cx, block), "one two three four five");
+}
+
+#[gpui::test]
+fn text_drag_two_line_mid_word_run_moves_exactly_and_undoes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Talent is a rumour\n\nA first paragraph with a few words.\n\nSomebody else on this and the before-and-after portraits in her book are the best argument I know.\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (p1, p1_len) = blocks[0];
+    let (p2, _) = blocks[1];
+    let before = (body_text(&ws, cx, p1), body_text(&ws, cx, p2));
+    let text = before.1.clone();
+    let a = text.find("se on this").expect("the run starts mid-word");
+    let b = text.find("argument I kn").expect("the run ends mid-word") + "argument I kn".len();
+    let run = text[a..b].to_owned();
+    select_text(&ws, cx, p2, a, b);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, p2, a + 2) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, p1, p1_len) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx));
+    assert!(
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_carried_rows_debug()
+                >= 2
+        }),
+        "the run spans two lines"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert_eq!(selected, run, "the dropped run is exactly the lifted text");
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, _| assert!(e.core.undo()));
+        }
+    });
+    assert_eq!(
+        (body_text(&ws, cx, p1), body_text(&ws, cx, p2)),
+        before,
+        "one undo restores both paragraphs exactly"
+    );
+}
+
+#[gpui::test]
+fn text_drag_drops_into_a_heading_at_a_word_edge(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\n## A heading here\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (p1, _) = text_blocks(&ws, cx)[0];
+    let heading = heading_block(&ws, cx).expect("the heading");
+    select_text(&ws, cx, p1, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, heading, 3) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    let gap = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_gap_debug()
+    });
+    assert_eq!(
+        gap.map(|(b, _)| b),
+        Some(heading),
+        "the heading opens the gap"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let text = body_text(&ws, cx, heading);
+    assert!(
+        text.contains(" two three") || text.starts_with("two three"),
+        "the run lands on a word edge in the heading: {text:?}"
+    );
+}
+
+#[gpui::test]
+fn text_drag_reduced_motion_has_a_gap_and_settles_at_once(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (p1, _) = blocks[0];
+    let (p2, p2_len) = blocks[1];
+    select_text(&ws, cx, p1, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx));
+    assert!(
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_gap_debug()
+                .is_some()
+        }),
+        "reduced motion still shows the gap"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert!(!text_drag_active(&ws, cx));
+    crate::design::motion::set_test_level(None);
+}
+
+fn text_drag_visits_blocks(cx: &mut TestAppContext, level: crate::design::motion::Level) {
+    crate::design::motion::set_test_level(Some(level));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n\neleven twelve thirteen fourteen\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, a_len) = blocks[0];
+    let (b, b_len) = blocks[1];
+    let (c, c_len) = blocks[2];
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for (block, len) in [(b, b_len), (c, c_len), (a, a_len), (c, c_len)] {
+        let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+        cx.simulate_mouse_move(
+            target,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1200., 800.));
+        let gap = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_gap_debug()
+        });
+        assert_eq!(
+            gap.as_ref().map(|(id, _)| *id),
+            Some(block),
+            "the one gap is in the block under the pointer"
+        );
+        for _ in 0..8 {
+            draw(cx, &ws, (1200., 800.));
+        }
+    }
+    let target = caret_point(&ws, cx, c, c_len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    for _ in 0..60 {
+        draw(cx, &ws, (1200., 800.));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        !ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_moving_debug()
+        }),
+        "the reflow settles on the final block"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let c_text = body_text(&ws, cx, c);
+    assert!(
+        c_text.contains("two three"),
+        "the drop follows the gap: {c_text:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn text_drag_visits_blocks_on_playful(cx: &mut TestAppContext) {
+    text_drag_visits_blocks(cx, crate::design::motion::Level::Playful);
+}
+
+#[gpui::test]
+fn text_drag_visits_blocks_on_gentle(cx: &mut TestAppContext) {
+    text_drag_visits_blocks(cx, crate::design::motion::Level::Gentle);
+}
+
+#[gpui::test]
+fn text_drag_visits_blocks_off(cx: &mut TestAppContext) {
+    text_drag_visits_blocks(cx, crate::design::motion::Level::Off);
+}
+
+#[gpui::test]
+fn text_drag_springs_settle_while_the_pointer_rests(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (p1, _) = blocks[0];
+    let (p2, p2_len) = blocks[1];
+    select_text(&ws, cx, p1, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    for _ in 0..60 {
+        draw(cx, &ws, (1200., 800.));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        !ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_moving_debug()
+        }),
+        "the springs settle while the pointer rests"
+    );
+}
+
+#[gpui::test]
+fn text_drag_outside_the_column_shows_the_row_end_gap_and_drops_there(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (p1, _) = blocks[0];
+    let (p2, p2_len) = blocks[1];
+    select_text(&ws, cx, p1, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
+    let row = caret_point(&ws, cx, p2, 0);
+    let target = point(
+        caret_point(&ws, cx, p2, p2_len).x + px(120.),
+        row.y + px(6.),
+    );
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx));
+    let gap = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_gap_debug()
+    });
+    let (gap_block, gap_rects) = gap.expect("the row-end gap is shown");
+    assert_eq!(gap_block, p2, "the gap is in the block under the pointer");
+    assert!(
+        gap_rects
+            .iter()
+            .any(|b| target.y >= b.top() && target.y <= b.bottom()),
+        "the gap is on the pointer's row: {gap_rects:?} at {target:?}"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let p2_text = body_text(&ws, cx, p2);
+    assert!(
+        p2_text.ends_with("two three"),
+        "the run lands at the row end the gap showed: {p2_text:?}"
+    );
+}
+
+#[gpui::test]
+fn text_drag_escape_after_crossing_a_block_restores_exactly(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (p1, _) = blocks[0];
+    let (p2, p2_len) = blocks[1];
+    let before = (body_text(&ws, cx, p1), body_text(&ws, cx, p2));
+    select_text(&ws, cx, p1, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx));
+    cx.simulate_keystrokes("escape");
+    for _ in 0..20 {
+        draw(cx, &ws, (1200., 800.));
+    }
+    assert!(!text_drag_active(&ws, cx), "Escape ends the drag");
+    assert_eq!(
+        (body_text(&ws, cx, p1), body_text(&ws, cx, p2)),
+        before,
+        "Escape restores both paragraphs exactly"
+    );
 }
 
 #[gpui::test]
@@ -10401,19 +10850,19 @@ fn text_drag_slot_sweep_is_monotonic_and_past_the_end_is_not_the_start(cx: &mut 
         let x = start + (end - start) * (i as f32 / 47.);
         let at = point(x, y);
         cx.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-        let (_, target) = ws.read_with(cx, |w, cx| {
+        let slot = ws.read_with(cx, |w, cx| {
             w.editor
                 .as_ref()
                 .expect("the note")
                 .read(cx)
-                .text_drag_debug(at)
+                .text_drag_slot_debug(at)
         });
-        if let Some((_, offset)) = target {
+        if let Some((_, slot)) = slot {
             assert!(
-                offset >= last,
-                "the slot went backwards at x={x:?}: {last} -> {offset}"
+                slot >= last,
+                "the slot went backwards at x={x:?}: {last} -> {slot}"
             );
-            last = offset;
+            last = slot;
             seen += 1;
         }
     }
@@ -10421,6 +10870,120 @@ fn text_drag_slot_sweep_is_monotonic_and_past_the_end_is_not_the_start(cx: &mut 
     assert!(
         last > 0,
         "past the end of the line maps to its end, never its start"
+    );
+}
+
+#[gpui::test]
+fn text_drag_opens_a_gap_in_another_paragraph(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (p1, _) = blocks[0];
+    let (p2, p2_len) = blocks[1];
+    select_text(&ws, cx, p1, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx));
+    assert!(
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_carried_debug()
+        }),
+        "a cross-paragraph run uses the carried text"
+    );
+    let (_, debug_target) = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_debug(target)
+    });
+    assert_eq!(
+        debug_target.map(|(b, _)| b),
+        Some(p2),
+        "the gap targets the paragraph under the pointer"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let p2_text = body_text(&ws, cx, p2);
+    assert!(
+        p2_text.contains("two three"),
+        "the run landed in the other paragraph: {p2_text:?}"
+    );
+    assert!(
+        !p2_text.contains("  "),
+        "the drop keeps prose spacing: {p2_text:?}"
+    );
+}
+
+#[gpui::test]
+fn text_drag_moves_a_multi_block_run_as_carried_text(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four\n\nfive six seven eight\n\nnine ten eleven twelve\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (p1, _) = blocks[0];
+    let (p2, _) = blocks[1];
+    let (p3, p3_len) = blocks[2];
+    select_across(&ws, cx, (p1, 4), (p2, blocks[1].1));
+    draw(cx, &ws, (1200., 800.));
+    let selected_before = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert_eq!(
+        selected_before, "two three four\nfive six seven eight",
+        "the test selected both blocks"
+    );
+    let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, p3, p3_len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_carried_debug()
+        }),
+        "a multi-block run is carried as text"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let after: Vec<String> = text_blocks(&ws, cx)
+        .into_iter()
+        .map(|(b, _)| body_text(&ws, cx, b))
+        .collect();
+    let joined = after.join("\n");
+    assert!(
+        joined.contains("two three four") && joined.contains("five six seven eight"),
+        "the multi-block run is preserved: {joined:?}"
     );
 }
 

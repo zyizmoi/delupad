@@ -5,6 +5,8 @@
 //! length, so a window asks for frames only while one runs and for none at rest; state changes
 //! first and motion plays on top, so nothing here delays input.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
@@ -330,8 +332,25 @@ pub fn level_of_setting(setting: &str) -> Level {
 fn level_of(os_reduced: bool, pref: Level) -> Level {
     if os_reduced { Level::Off } else { pref }
 }
+#[cfg(test)]
+thread_local! {
+    /// A test's own level, so tests that exercise Off/Gentle/Playful do not
+    /// race each other through the process-wide setting.
+    static TEST_LEVEL: Cell<Option<Level>> = const { Cell::new(None) };
+}
+
+/// Test-only: set this thread's level (`None` follows the real setting).
+#[cfg(test)]
+pub fn set_test_level(level: Option<Level>) {
+    TEST_LEVEL.with(|c| c.set(level));
+}
+
 /// The level now: Off when the system asks for reduced motion (the hard override), else the setting.
 pub fn level() -> Level {
+    #[cfg(test)]
+    if let Some(level) = TEST_LEVEL.with(Cell::get) {
+        return level;
+    }
     level_of(
         OS_REDUCED.load(Ordering::Relaxed),
         Level::from_code(PREF.load(Ordering::Relaxed)),

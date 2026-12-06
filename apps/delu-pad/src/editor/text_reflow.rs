@@ -23,6 +23,8 @@ pub(super) struct Unit {
     pub row: u16,
     /// Top-left of the unit in the paragraph, before the element origin.
     pub at: Point<Pixels>,
+    /// A synthetic row break before this unit (gap rows).
+    pub break_before: bool,
 }
 
 /// Split `text` into units at spaces and at the selection edges. Widths come
@@ -36,6 +38,7 @@ pub(super) fn units(text: &str, line: &LineLayout, selection: Range<usize>) -> V
             range,
             row: 0,
             at: Point::default(),
+            break_before: false,
         })
         .collect()
 }
@@ -96,6 +99,10 @@ pub(super) fn place(units: &mut [Unit], width: Pixels, line_height: Pixels) -> u
     let mut row = 0usize;
     let mut x = px(0.);
     for u in units {
+        if u.break_before && x > px(0.) {
+            row += 1;
+            x = px(0.);
+        }
         if x > px(0.) && x + u.width > width {
             row += 1;
             x = px(0.);
@@ -135,6 +142,26 @@ pub(super) fn hidden(units: &[Unit], run: Range<usize>) -> Range<usize> {
         (Some(a), Some(b)) if run.start < run.end => a.range.start..b.range.end,
         _ => 0..0,
     }
+}
+
+/// Insert a run's rows as gap units at `at`; every row after the first starts
+/// a new line. `widths` are the carried run's own row widths, so a wrapped run
+/// opens a gap of its real extent rather than one wide hole.
+pub(super) fn with_gap_rows(units: &[Unit], at: usize, widths: &[Pixels]) -> Vec<Unit> {
+    let mut out = units.to_vec();
+    let at = at.min(out.len());
+    let mut gaps = Vec::with_capacity(widths.len());
+    for (i, width) in widths.iter().enumerate() {
+        gaps.push(Unit {
+            range: usize::MAX..usize::MAX,
+            width: *width,
+            row: 0,
+            at: Point::default(),
+            break_before: i > 0,
+        });
+    }
+    out.splice(at..at, gaps);
+    out
 }
 
 /// The insertion slot under a pointer, read from the stable source-closed
@@ -212,6 +239,7 @@ mod tests {
             width: px(width),
             row: 0,
             at: Point::default(),
+            break_before: false,
         }
     }
 

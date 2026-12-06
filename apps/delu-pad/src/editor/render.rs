@@ -2640,6 +2640,7 @@ impl Editor {
         let block_dragging = self.block_drag.is_some();
         let block_overlay = self.block_drag_overlay(cx);
         let text_dragging = self.text_drag_active();
+        let text_overlay = self.text_drag_overlay();
         let image_dragging = self.resizing_image() || self.crop_dragging();
         let image_layer = self.image_drag_layer();
         let file_line = self.file_drop_line();
@@ -2987,6 +2988,7 @@ impl Editor {
             .children(col_overlay)
             .children(table_overlay)
             .children(block_overlay)
+            .children(text_overlay)
             .children(image_layer)
             .children(flash)
             .children(if zoom_badge.is_some() {
