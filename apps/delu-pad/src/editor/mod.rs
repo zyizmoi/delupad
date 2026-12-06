@@ -33,6 +33,7 @@ pub mod table;
 pub mod vim;
 pub use delu_doc::editor::table_ops;
 pub mod text;
+mod text_drag;
 pub(crate) mod touch;
 pub mod view;
 
