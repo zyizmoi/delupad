@@ -1,0 +1,1434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delu Pad — text drag, take two</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Delu Pad · text drag study v2
+ * The selected words themselves travel; the paragraph opens a gap at the pointer.
+ * Tokens: design/design-notes.md and design/mockup.html.
+ */
+:root{
+  --paper:oklch(97.5% 0.008 85);
+  --paper-2:oklch(95% 0.010 85);
+  --paper-3:oklch(91.6% 0.013 85);
+  --raised:oklch(99% 0.005 85);
+  --rule:oklch(89% 0.012 85);
+  --rule-2:oklch(80% 0.014 85);
+  --ink:oklch(21% 0.012 70);
+  --ink-2:oklch(37% 0.012 70);
+  --ink-3:oklch(49.5% 0.012 75);
+  --ink-4:oklch(68% 0.012 80);
+  --hl:oklch(91% 0.17 108);
+  --hl-ink:oklch(27% 0.05 108);
+  --sel:oklch(86% 0.022 85);
+  --sel-soft:oklch(86% 0.022 85 / 0.38);
+  --caret:oklch(21% 0.012 70);
+  --shadow-carry:0 14px 34px -18px oklch(21% 0.02 70 / 0.48), 0 2px 8px -4px oklch(21% 0.02 70 / 0.22);
+  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
+  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
+  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --t-micro:11px; --t-ui:13px; --t-note:13.5px; --t-prose:20px;
+  --lh-prose:1.55;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px;
+  --r-xs:4px; --r-sm:6px; --r-md:10px; --r-lg:14px;
+  --ease-out:cubic-bezier(0.16,1,0.3,1);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--paper-2);color:var(--ink);
+  font-family:var(--font-ui);font-size:var(--t-ui);line-height:1.5;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+button,input{font:inherit;color:inherit}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 344px;min-height:100vh}
+.stage{display:flex;justify-content:center;padding:64px 36px 120px;background:var(--paper)}
+.page{width:620px;max-width:100%;position:relative}
+.page-head{padding-bottom:28px;border-bottom:1px solid var(--rule);margin-bottom:34px}
+.eyebrow{font:500 var(--t-micro)/1 var(--font-mono);letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);margin:0 0 14px}
+h1{font:650 38px/1.08 var(--font-ui);letter-spacing:-.03em;margin:0 0 12px;color:var(--ink)}
+.meta{font:400 var(--t-ui)/1.4 var(--font-ui);color:var(--ink-3);margin:0}
+.note{position:relative;user-select:none;-webkit-user-select:none;touch-action:pan-y}
+.para{
+  margin:0 0 1.2em;position:relative;
+  font:400 var(--t-prose)/var(--lh-prose) var(--font-prose);
+  letter-spacing:-.004em;color:var(--ink);text-wrap:pretty;
+}
+.word{
+  display:inline-block;white-space:pre;position:relative;vertical-align:baseline;
+  border-radius:2px;
+}
+.word.sel{background:var(--sel)}
+.word.lifted{display:none !important}
+.word.landing{visibility:hidden}
+.ghost{
+  display:inline-block;width:0;height:1.1em;vertical-align:baseline;
+  background:var(--sel-soft);border-radius:3px;pointer-events:none;
+}
+.gap{display:inline-block;width:0;height:0;vertical-align:baseline;pointer-events:none}
+body.dragging .note{touch-action:none;cursor:grabbing}
+body.dragging{cursor:grabbing}
+.carry{
+  position:fixed;left:0;top:0;z-index:80;display:none;pointer-events:none;
+  font:400 var(--t-prose)/var(--lh-prose) var(--font-prose);
+  color:var(--ink);white-space:pre;will-change:transform;
+}
+.carry .cw{display:inline-block;white-space:pre;background:var(--sel);border-radius:3px}
+.carry.floating{background:var(--paper);border-radius:4px;box-shadow:0 12px 24px -12px oklch(21% 0.02 70 / 0.38),0 1px 0 var(--rule)}
+.page-foot{display:flex;gap:10px;align-items:baseline;margin-top:38px;padding-top:18px;border-top:1px solid var(--rule);color:var(--ink-3)}
+.page-foot p{margin:0;font-size:12.5px;line-height:1.45}
+.hint-mark{width:7px;height:7px;border-radius:50%;background:var(--sel);border:1px solid var(--ink-4);flex:none;transform:translateY(-1px)}
+/* controls */
+.panel{
+  background:var(--paper-2);border-left:1px solid var(--rule);
+  padding:28px 26px 40px;align-self:start;position:sticky;top:0;max-height:100vh;overflow:auto;
+}
+.panel-head{padding-bottom:20px;border-bottom:1px solid var(--rule);margin-bottom:22px}
+.panel h2{font:650 21px/1.15 var(--font-ui);letter-spacing:-.02em;margin:0 0 8px}
+.panel .sub{font:400 13px/1.45 var(--font-prose);color:var(--ink-2);margin:0;max-width:30ch}
+.panel section{margin:0 0 22px}
+.panel h3{font:600 10.5px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);margin:0 0 9px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;background:var(--paper-3);border-radius:8px}
+.seg label{position:relative;display:flex;align-items:center;justify-content:center;min-height:32px;padding:0 6px;border-radius:6px;font:500 12px/1.2 var(--font-ui);color:var(--ink-2);cursor:pointer;text-align:center}
+.seg label:has(input:checked){background:var(--paper);color:var(--ink);box-shadow:0 1px 2px oklch(21% 0.02 70 / .08)}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg small{display:block;font:400 10px/1.2 var(--font-mono);color:var(--ink-3);margin-top:2px;letter-spacing:.01em}
+.seg label:has(input:checked) small{color:var(--ink-2)}
+.slider{margin:0 0 13px}
+.slider .lab{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:5px;font:500 11.5px/1.2 var(--font-ui);color:var(--ink-2)}
+.slider output{font:500 10.5px/1 var(--font-mono);color:var(--ink-3);font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:18px;background:transparent;margin:0;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:3px;background:var(--rule-2);border-radius:99px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;margin-top:-5px;border-radius:50%;background:var(--ink);border:2px solid var(--paper)}
+input[type=range]::-moz-range-track{height:3px;background:var(--rule-2);border-radius:99px}
+input[type=range]::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:var(--ink);border:2px solid var(--paper)}
+.spring-only{transition:opacity .16s var(--ease-out)}
+body.ease .spring-only{opacity:.34;pointer-events:none}
+.check{display:flex;align-items:center;gap:8px;font:500 12.5px/1.3 var(--font-ui);color:var(--ink-2);cursor:pointer;padding:7px 0}
+.check input{width:14px;height:14px;accent-color:var(--ink)}
+.panel-actions{display:flex;gap:8px;margin-top:18px}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 11px;border:1px solid var(--rule-2);border-radius:6px;background:var(--paper);color:var(--ink);font:600 12px/1 var(--font-ui);cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--paper-3)}
+.btn--primary{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.btn--primary:hover{background:var(--ink-2)}
+.panel-note{font:400 12px/1.5 var(--font-prose);color:var(--ink-3);margin:20px 0 0;padding-top:16px;border-top:1px solid var(--rule)}
+.panel-note kbd{font:500 10px/1 var(--font-mono);padding:2px 4px;border:1px solid var(--rule-2);border-radius:3px;background:var(--paper);color:var(--ink-2)}
+/* capture */
+body.clean .panel{display:none}
+body.clean .app{grid-template-columns:1fr}
+body.clean .stage{padding:64px 24px 80px}
+/* hud */
+.hud{position:fixed;left:14px;bottom:12px;z-index:90;display:none;gap:8px;align-items:center;font:500 10px/1 var(--font-mono);color:var(--ink-3);background:oklch(97.5% 0.008 85 / .86);border:1px solid var(--rule);border-radius:5px;padding:5px 7px;pointer-events:none}
+body.show-hud .hud{display:flex}
+.hud b{font-weight:500;color:var(--ink-2)}
+@media (max-width:960px){
+  .app{grid-template-columns:1fr}
+  .panel{position:static;max-height:none;border-left:0;border-top:1px solid var(--rule);order:-1}
+  .stage{padding:36px 20px 64px}
+  h1{font-size:32px}
+}
+@media (max-width:560px){
+  .stage{padding:24px 16px 48px}
+  h1{font-size:29px}
+  .para{font-size:18px}
+  .seg{grid-template-columns:1fr 1fr}
+}
+@media (prefers-reduced-motion:reduce){ *{scroll-behavior:auto} }
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="stage">
+    <article class="page" aria-label="A working note">
+      <header class="page-head">
+        <p class="eyebrow">Reading notes · 6 Dec</p>
+        <h1>On keeping the reader awake</h1>
+        <p class="meta">Working note · 2 min read</p>
+      </header>
+      <div id="note" class="note"></div>
+      <footer class="page-foot">
+        <span class="hint-mark" aria-hidden="true"></span>
+        <p>Drag the highlighted phrase. Escape puts it back.</p>
+      </footer>
+    </article>
+  </main>
+
+  <aside class="panel" aria-label="Text drag controls">
+    <div class="panel-head">
+      <p class="eyebrow">Delu Pad · interaction study</p>
+      <h2>Take the words with you</h2>
+      <p class="sub">The selection itself travels. The line opens a gap exactly its width, at the pointer.</p>
+    </div>
+
+    <section>
+      <h3>Source while it is away</h3>
+      <div class="seg">
+        <label><input type="radio" name="source" value="close" checked><span>Closes up<small>the line seals</small></span></label>
+        <label><input type="radio" name="source" value="gap"><span>Stays faint<small>a soft gap</small></span></label>
+      </div>
+    </section>
+
+    <section>
+      <h3>The carried text</h3>
+      <div class="seg">
+        <label><input type="radio" name="carry" value="baseline" checked><span>On the line<small>same baseline</small></span></label>
+        <label><input type="radio" name="carry" value="float"><span>Floats above<small>soft shadow</small></span></label>
+      </div>
+    </section>
+
+    <section>
+      <h3>Motion</h3>
+      <div class="seg">
+        <label><input type="radio" name="motion" value="spring" checked><span>Spring<small>bounce</small></span></label>
+        <label><input type="radio" name="motion" value="ease"><span>Ease<small>no bounce</small></span></label>
+      </div>
+      <div class="spring-only">
+        <div class="slider" style="margin-top:14px">
+          <div class="lab"><label for="stiffness">Stiffness</label><output id="stiffnessOut">260</output></div>
+          <input id="stiffness" type="range" min="100" max="520" step="5" value="260">
+        </div>
+        <div class="slider">
+          <div class="lab"><label for="damping">Damping</label><output id="dampingOut">0.70</output></div>
+          <input id="damping" type="range" min="0.4" max="1" step="0.01" value="0.7">
+        </div>
+        <div class="slider">
+          <div class="lab"><label for="overshoot">Overshoot</label><output id="overshootOut">4.6%</output></div>
+          <input id="overshoot" type="range" min="0" max="25" step="0.5" value="4.5">
+        </div>
+        <div class="slider" style="margin-bottom:4px">
+          <div class="lab"><label for="ripple">Ripple</label><output id="rippleOut">4 ms / word</output></div>
+          <input id="ripple" type="range" min="0" max="16" step="1" value="4">
+        </div>
+      </div>
+    </section>
+
+    <label class="check"><input id="reduced" type="checkbox"> Reduced motion <span style="color:var(--ink-3);font-weight:400">· instant</span></label>
+
+    <div class="panel-actions">
+      <button class="btn btn--primary" id="cancelBtn">Cancel</button>
+      <button class="btn" id="resetBtn">Reset</button>
+    </div>
+    <p class="panel-note">Long press the selection on touch, then drag. <kbd>Esc</kbd> cancels. <kbd>C</kbd> hides the panel for a clean view.</p>
+  </aside>
+</div>
+
+<div id="carry" class="carry" aria-hidden="true"></div>
+<div id="hud" class="hud" aria-hidden="true"><span id="hudLayout">layout —</span><span>·</span><span><b id="hudFps">—</b> fps</span><span>·</span><span id="hudWords">— words</span></div>
+<div id="live" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ---------- text ---------- */
+  const RAW = [
+    'A good note is not a summary. It is a small act of attention: you read until something catches, then you turn it over in your own words and put it back down where you can find it again. [[the shape of an argument]] matters less than the question it leaves you with, and the question is usually quieter than the answer.',
+    'So I keep a margin open beside the page, not to explain the text but to argue with it. When a sentence is doing two jobs at once, I pull it apart; when a claim arrives without its receipt, I ask for one. The note that survives the week is the one I could not stop thinking about.',
+    'Moving a thought around is part of thinking. Drag a phrase to the end of a line, or into the next paragraph, and watch the sentence make room for it.',
+  ];
+
+  let nextId = 1;
+  const paras = [];
+  let selectedIds = new Set();
+
+  function parse() {
+    paras.length = 0;
+    selectedIds = new Set();
+    for (const raw of RAW) {
+      const open = raw.indexOf('[[');
+      const close = raw.indexOf(']]');
+      const clean = raw.replace('[[', '').replace(']]', '');
+      const selStart = open >= 0 ? open : Infinity;
+      const selEnd = close >= 0 ? close - 2 : -1;
+      const words = [];
+      const re = /\S+\s*/g;
+      let m;
+      while ((m = re.exec(clean))) {
+        const word = { id: nextId++, text: m[0] };
+        if (m.index >= selStart && m.index < selEnd) selectedIds.add(word.id);
+        words.push(word);
+      }
+      paras.push({ words });
+    }
+  }
+
+  /* ---------- dom ---------- */
+  const note = document.getElementById('note');
+  const carryEl = document.getElementById('carry');
+  const live = document.getElementById('live');
+  const body = document.body;
+
+  let wordStates = new Map();
+  let baseLayout = new Map();
+  let baseLines = [];
+  let gapEl = null;
+  let ghostEl = null;
+  let currentTarget = null;
+  let currentKey = '';
+  let pointer = { x: 0, y: 0 };
+  let carryW = 0, carryH = 0, grabX = 0;
+  let sourceRect = null;
+  let overSource = false;
+  let press = null;
+  let raf = 0;
+  let lastT = 0;
+  let landingKind = null;
+  let lastLayoutMs = 0;
+  let lastTickMs = 0;
+  let maxTickMs = 0;
+  let frames = 0;
+  let fpsT = 0;
+  let fps = 0;
+
+  const carry = {
+    active: false, landing: false,
+    x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0,
+  };
+
+  const source = { para: null, first: null, last: null, next: null };
+
+  const state = {
+    source: 'close',
+    carry: 'baseline',
+    motion: 'spring',
+    reduced: false,
+    stiffness: 260,
+    damping: 0.7,
+    overshoot: 4.5,
+    ripple: 4,
+    slow: 1,
+  };
+
+  const easeDuration = 0.26;
+  const GAP_HEIGHT = 0;
+
+  function announce(text) {
+    live.textContent = '';
+    // eslint-disable-next-line no-unused-expressions
+    void live.offsetWidth;
+    live.textContent = text;
+  }
+
+  function renderNote() {
+    note.textContent = '';
+    for (const para of paras) {
+      const p = document.createElement('p');
+      p.className = 'para';
+      p.dataset.para = String(paras.indexOf(para));
+      for (const w of para.words) {
+        const el = document.createElement('span');
+        el.className = 'word' + (selectedIds.has(w.id) ? ' sel' : '');
+        el.dataset.id = String(w.id);
+        el.textContent = w.text;
+        p.appendChild(el);
+      }
+      note.appendChild(p);
+    }
+  }
+
+  /* ---------- layout ---------- */
+  function layoutAll() {
+    const t0 = performance.now();
+    const map = new Map();
+    for (const p of note.children) {
+      if (!p.classList.contains('para')) continue;
+      const px = p.offsetLeft;
+      const py = p.offsetTop;
+      for (const el of p.children) {
+        if (!el.classList.contains('word') || el.classList.contains('lifted')) continue;
+        const id = Number(el.dataset.id);
+        map.set(id, {
+          el, para: p,
+          x: px + el.offsetLeft,
+          y: py + el.offsetTop,
+          w: el.offsetWidth,
+          h: el.offsetHeight,
+        });
+      }
+    }
+    lastLayoutMs = performance.now() - t0;
+    updateHud();
+    return map;
+  }
+
+  function groupLines(layout) {
+    const items = [...layout.values()].sort((a, b) => a.y - b.y || a.x - b.x);
+    const lines = [];
+    for (const m of items) {
+      let line = lines[lines.length - 1];
+      if (!line || Math.abs(m.y - line.y) > 4) {
+        line = { y: m.y, h: m.h, para: m.para, words: [] };
+        lines.push(line);
+      }
+      line.words.push(m);
+      line.para = m.para;
+    }
+    for (const line of lines) {
+      line.words.sort((a, b) => a.x - b.x);
+      line.x1 = line.words[0].x;
+      const last = line.words[line.words.length - 1];
+      line.x2 = last.x + last.w;
+    }
+    return lines;
+  }
+
+  function initStates(layout, old) {
+    wordStates = new Map();
+    for (const [id, m] of layout) {
+      const o = old && old.get(id);
+      wordStates.set(id, {
+        id, el: m.el, para: m.para,
+        lx: m.x, ly: m.y, h: m.h,
+        x: o ? o.x : m.x,
+        y: o ? o.y : m.y,
+        vx: 0, vy: 0,
+        tx: m.x, ty: m.y,
+        delay: 0, active: false, mode: 'spring', wrap: false,
+        fromX: 0, fromY: 0, startAt: 0,
+      });
+    }
+  }
+
+  function snapState(s) {
+    s.x = s.lx;
+    s.y = s.ly;
+    s.vx = 0;
+    s.vy = 0;
+    s.active = false;
+    if (s.el) {
+      s.el.style.transform = '';
+      s.el.style.opacity = '';
+      s.wrap = false;
+    }
+  }
+
+  function applyLayout(layout, insertion) {
+    const order = [...layout.keys()];
+    let any = false;
+    for (let i = 0; i < order.length; i++) {
+      const id = order[i];
+      const m = layout.get(id);
+      let s = wordStates.get(id);
+      if (!s) {
+        s = {
+          id, el: m.el, para: m.para,
+          lx: m.x, ly: m.y, h: m.h, x: m.x, y: m.y,
+          vx: 0, vy: 0, tx: m.x, ty: m.y,
+          delay: 0, active: false, mode: 'spring', wrap: false,
+          fromX: 0, fromY: 0, startAt: 0,
+        };
+        wordStates.set(id, s);
+      }
+      s.el = m.el;
+      s.para = m.para;
+      const oldLy = s.ly;
+      s.lx = m.x;
+      s.ly = m.y;
+      s.h = m.h;
+      s.tx = m.x;
+      s.ty = m.y;
+      s.wrap = Math.abs(oldLy - m.y) > 12;
+
+      if (selectedIds.has(id)) {
+        s.x = m.x;
+        s.y = m.y;
+        s.active = false;
+        s.el.style.transform = '';
+        continue;
+      }
+      const dist = insertion == null ? 0 : Math.abs(i - insertion);
+      const delay = Math.min(Math.max(0, state.ripple * dist), 60) / 1000;
+      s.delay = delay;
+      s.mode = state.motion;
+
+      if (state.reduced) {
+        snapState(s);
+        continue;
+      }
+      if (Math.abs(s.x - s.tx) < 0.05 && Math.abs(s.y - s.ty) < 0.05 && !s.active) {
+        s.x = s.tx;
+        s.y = s.ty;
+        s.el.style.transform = '';
+        s.el.style.opacity = '';
+        s.wrap = false;
+          continue;
+      }
+      s.active = true;
+      any = true;
+      if (s.mode === 'ease') {
+        s.fromX = s.x;
+        s.fromY = s.y;
+        s.startAt = performance.now() + delay * 1000;
+      }
+      setTransform(s);
+    }
+    for (const [id, s] of wordStates) {
+      if (!layout.has(id)) {
+        s.active = false;
+        s.el = null;
+      }
+    }
+    if (any) requestTick();
+    else if (state.reduced) {
+      // nothing to animate
+    }
+  }
+
+  function setTransform(s) {
+    if (!s.el) return;
+    if (Math.abs(s.x - s.lx) < 0.01 && Math.abs(s.y - s.ly) < 0.01) {
+      s.el.style.transform = '';
+    } else {
+      s.el.style.transform = `translate3d(${s.x - s.lx}px, ${s.y - s.ly}px, 0)`;
+    }
+    if (s.wrap) {
+      const lh = s.h || 31;
+      const d = Math.abs(s.y - s.ty);
+      s.el.style.opacity = Math.max(0.05, Math.min(1, 1 - d / (lh * 1.2))).toFixed(2);
+    } else if (s.el.style.opacity) {
+      s.el.style.opacity = '';
+    }
+  }
+
+  function requestTick() {
+    if (raf) return;
+    lastT = performance.now();
+    raf = requestAnimationFrame(tick);
+  }
+
+  function tick(now) {
+    const tickStart = performance.now();
+    const realDt = Math.min(0.04, Math.max(0.001, (now - lastT) / 1000));
+    lastT = now;
+    const dt = realDt * state.slow;
+    fpsT += realDt;
+    frames++;
+    if (fpsT >= 0.25) {
+      fps = Math.round(frames / fpsT);
+      frames = 0;
+      fpsT = 0;
+      updateHud();
+    }
+
+    let busy = false;
+    for (const s of wordStates.values()) {
+      if (!s.active) continue;
+      busy = true;
+      if (s.mode === 'ease') {
+        const p = Math.min(1, Math.max(0, (now - s.startAt) / (easeDuration * 1000 / state.slow)));
+        const e = 1 - Math.pow(1 - p, 3);
+        s.x = s.fromX + (s.tx - s.fromX) * e;
+        s.y = s.fromY + (s.ty - s.fromY) * e;
+        if (p >= 1) {
+          s.x = s.tx;
+          s.y = s.ty;
+          s.active = false;
+          s.el.style.transform = '';
+          s.el.style.opacity = '';
+          s.wrap = false;
+            } else {
+          setTransform(s);
+        }
+      } else {
+        if (s.delay > 0) {
+          s.delay -= dt;
+          setTransform(s);
+          continue;
+        }
+        const k = state.stiffness;
+        const z = state.damping;
+        const c = 2 * z * Math.sqrt(k);
+        s.vx += (-k * (s.x - s.tx) - c * s.vx) * dt;
+        s.vy += (-k * (s.y - s.ty) - c * s.vy) * dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        if (Math.abs(s.x - s.tx) < 0.06 && Math.abs(s.y - s.ty) < 0.06 &&
+            Math.abs(s.vx) < 0.08 && Math.abs(s.vy) < 0.08) {
+          s.x = s.tx;
+          s.y = s.ty;
+          s.vx = 0;
+          s.vy = 0;
+          s.active = false;
+          s.el.style.transform = '';
+          s.el.style.opacity = '';
+          s.wrap = false;
+            } else {
+          setTransform(s);
+        }
+      }
+    }
+
+    if (carry.active && carry.landing) {
+      busy = true;
+      if (state.reduced) {
+        carry.x = carry.tx;
+        carry.y = carry.ty;
+        positionCarry();
+        finishLanding();
+      } else {
+        const k = state.stiffness;
+        const z = state.damping;
+        const c = 2 * z * Math.sqrt(k);
+        carry.vx += (-k * (carry.x - carry.tx) - c * carry.vx) * dt;
+        carry.vy += (-k * (carry.y - carry.ty) - c * carry.vy) * dt;
+        carry.x += carry.vx * dt;
+        carry.y += carry.vy * dt;
+        if (Math.abs(carry.x - carry.tx) < 0.1 && Math.abs(carry.y - carry.ty) < 0.1 &&
+            Math.abs(carry.vx) < 0.1 && Math.abs(carry.vy) < 0.1) {
+          carry.x = carry.tx;
+          carry.y = carry.ty;
+          positionCarry();
+          finishLanding();
+          busy = false;
+        } else {
+          positionCarry();
+        }
+      }
+    }
+
+    lastTickMs = performance.now() - tickStart;
+    if (lastTickMs > maxTickMs) maxTickMs = lastTickMs;
+    if (busy) {
+      raf = requestAnimationFrame(tick);
+    } else {
+      raf = 0;
+    }
+  }
+
+  function updateHud() {
+    const l = document.getElementById('hudLayout');
+    const f = document.getElementById('hudFps');
+    const w = document.getElementById('hudWords');
+    if (l) l.textContent = `layout ${lastLayoutMs.toFixed(2)} ms · frame ${lastTickMs.toFixed(2)} ms`;
+    if (f) f.textContent = fps ? String(fps) : '—';
+    if (w) w.textContent = `${wordStates.size} words`;
+  }
+
+  /* ---------- target ---------- */
+  function findTarget(px, py) {
+    if (!baseLines.length) return null;
+    const nr = note.getBoundingClientRect();
+    const x = px - nr.left;
+    const y = py - nr.top;
+    if (x < -60 || x > nr.width + 60 || y < -90 || y > nr.height + 110) return null;
+    let line = null;
+    let best = Infinity;
+    for (const l of baseLines) {
+      const d = Math.abs(y - (l.y + l.h / 2));
+      if (d < best) {
+        best = d;
+        line = l;
+      }
+    }
+    if (!line) return null;
+
+    let before = null;
+    for (const w of line.words) {
+      if (x < w.x + w.w * 0.52) {
+        before = w.el;
+        break;
+      }
+    }
+    let para = line.para;
+    if (!before) {
+      const last = line.words[line.words.length - 1];
+      before = nextVisibleWord(last.el);
+      para = last.el.parentElement;
+    } else {
+      para = before.parentElement;
+    }
+    return {
+      para,
+      before,
+      line,
+      key: `${para.dataset.para}:${before ? before.dataset.id : 'end'}`,
+    };
+  }
+
+  function nextVisibleWord(el) {
+    let n = el.nextElementSibling;
+    while (n) {
+      if (n.classList && n.classList.contains('word') && !n.classList.contains('lifted') && !n.classList.contains('landing')) return n;
+      n = n.nextElementSibling;
+    }
+    return null;
+  }
+
+  function isSourceTarget(t) {
+    if (!t || !source.para) return false;
+    if (t.para !== source.para) return false;
+    if (source.next) return t.before === source.next;
+    return t.before === null;
+  }
+
+  function visibleIndexBefore(el) {
+    let i = 0;
+    for (const w of note.querySelectorAll('.word')) {
+      if (w.classList.contains('lifted') || w.classList.contains('landing')) continue;
+      if (w === el) return i;
+      i++;
+    }
+    return i;
+  }
+
+  function sourceInsertionIndex() {
+    if (source.next) return visibleIndexBefore(source.next);
+    let n = 0;
+    for (const w of note.querySelectorAll('.word')) {
+      if (w.classList.contains('lifted') || w.classList.contains('landing')) continue;
+      if (w.parentElement === source.para) n++;
+    }
+    return n;
+  }
+
+  function insertionIndexForTarget(t) {
+    if (!t) return 0;
+    if (t.before) return visibleIndexBefore(t.before);
+    let n = 0;
+    for (const w of note.querySelectorAll('.word')) {
+      if (w.classList.contains('lifted') || w.classList.contains('landing')) continue;
+      if (w.parentElement === t.para) n++;
+    }
+    return n;
+  }
+
+  /* ---------- gap + carry ---------- */
+  function ensureGap() {
+    if (!gapEl) {
+      gapEl = document.createElement('span');
+      gapEl.className = 'gap';
+      gapEl.style.height = GAP_HEIGHT + 'px';
+    }
+    return gapEl;
+  }
+
+  function removeGap() {
+    if (gapEl && gapEl.parentElement) gapEl.remove();
+  }
+
+  function setTarget(t) {
+    if (!carry.active) return;
+    if (!t || isSourceTarget(t)) {
+      const key = t ? 'source' : 'none';
+      if (currentKey === key) return;
+      currentKey = key;
+      currentTarget = null;
+      removeGap();
+      const layout = layoutAll();
+      applyLayout(layout, sourceInsertionIndex());
+      return;
+    }
+    if (currentKey === t.key && gapEl && gapEl.parentElement) {
+      currentTarget = t;
+      return;
+    }
+    currentKey = t.key;
+    currentTarget = t;
+    const g = ensureGap();
+    g.style.width = carryW + 'px';
+    if (g.parentElement) g.remove();
+    t.para.insertBefore(g, t.before);
+    const layout = layoutAll();
+    applyLayout(layout, insertionIndexForTarget(t));
+  }
+
+  function updateCarryPos(t) {
+    if (!carry.active) return;
+    const nr = note.getBoundingClientRect();
+    let left;
+    let top;
+    if (overSource && sourceRect) {
+      left = sourceRect.left;
+      top = sourceRect.top - (state.carry === 'float' ? 22 : 0);
+      carry.x = left;
+      carry.y = top;
+      carryEl.classList.toggle('floating', state.carry === 'float');
+      positionCarry();
+      return;
+    }
+    const g = gapEl && gapEl.parentElement ? gapEl.getBoundingClientRect() : null;
+    if (g && t) {
+      // Sit exactly in the slot the paragraph opened, not at the raw pointer:
+      // the gap boundary is the closest word edge to the cursor.
+      left = g.left;
+      top = nr.top + t.line.y - (state.carry === 'float' ? 22 : 0);
+    } else if (state.carry === 'float') {
+      left = pointer.x - grabX + 10;
+      top = pointer.y - carryH - 12;
+    } else {
+      left = pointer.x - grabX;
+      top = t ? nr.top + t.line.y : pointer.y - carryH / 2;
+    }
+    left = Math.max(8, Math.min(window.innerWidth - carryW - 8, left));
+    top = Math.max(8, Math.min(window.innerHeight - carryH - 8, top));
+    carry.x = left;
+    carry.y = top;
+    carryEl.classList.toggle('floating', state.carry === 'float');
+    positionCarry();
+  }
+
+  function positionCarry() {
+    carryEl.style.transform = `translate3d(${carry.x}px, ${carry.y}px, 0)`;
+  }
+
+  function updateFromPointer(x, y) {
+    pointer.x = x;
+    pointer.y = y;
+    if (!carry.active) return;
+    overSource = !!(sourceRect &&
+      x >= sourceRect.left - 4 && x <= sourceRect.right + 4 &&
+      y >= sourceRect.top - 4 && y <= sourceRect.bottom + 4);
+    const t = overSource ? null : findTarget(x, y);
+    setTarget(t);
+    updateCarryPos(t);
+  }
+
+  /* ---------- lift ---------- */
+  function selectedEls() {
+    return [...note.querySelectorAll('.word.sel')];
+  }
+
+  function unionRect(rects) {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const r of rects) {
+      left = Math.min(left, r.left);
+      top = Math.min(top, r.top);
+      right = Math.max(right, r.right);
+      bottom = Math.max(bottom, r.bottom);
+    }
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+
+  function beginLift(px, py) {
+    if (carry.active) return false;
+    const sels = selectedEls();
+    if (!sels.length) return false;
+    const rects = sels.map((el) => el.getBoundingClientRect());
+    const union = unionRect(rects);
+    pointer = { x: px, y: py };
+    grabX = Math.max(0, Math.min(union.width, px - union.left));
+    carryW = union.width;
+    carryH = union.height;
+    sourceRect = union;
+
+    carryEl.textContent = '';
+    for (const el of sels) {
+      const c = document.createElement('span');
+      c.className = 'cw';
+      c.textContent = el.textContent;
+      carryEl.appendChild(c);
+    }
+    // The clone is the authority on the slot width: one word may end in a
+    // space, and the source rects include the line box.
+    carryEl.style.display = 'block';
+    carryEl.style.transform = 'translate3d(0, 0, 0)';
+    const cloneW = carryEl.getBoundingClientRect().width;
+    if (cloneW > 0) carryW = cloneW;
+    carryEl.style.display = 'none';
+
+    source.first = sels[0];
+    source.last = sels[sels.length - 1];
+    source.para = source.first.parentElement;
+    source.next = nextVisibleWord(source.last);
+
+    removeGap();
+    if (ghostEl) {
+      ghostEl.remove();
+      ghostEl = null;
+    }
+    if (state.source === 'gap') {
+      ghostEl = document.createElement('span');
+      ghostEl.className = 'ghost';
+      ghostEl.style.width = carryW + 'px';
+      source.first.parentElement.insertBefore(ghostEl, source.first);
+    }
+    for (const el of sels) el.classList.add('lifted');
+
+    carry.active = true;
+    carry.landing = false;
+    carry.x = union.left;
+    carry.y = union.top;
+    carry.vx = 0;
+    carry.vy = 0;
+    carryEl.style.display = 'block';
+    carryEl.classList.toggle('floating', state.carry === 'float');
+    positionCarry();
+    body.classList.add('dragging');
+
+    baseLayout = layoutAll();
+    baseLines = groupLines(baseLayout);
+    currentKey = '';
+    currentTarget = null;
+    applyLayout(baseLayout, sourceInsertionIndex());
+    updateFromPointer(px, py);
+    announce('Selection lifted. Drag to move it; Escape to cancel.');
+    return true;
+  }
+
+  function firstSelectedRect() {
+    const sels = selectedEls();
+    if (!sels.length) return null;
+    return unionRect(sels.map((el) => el.getBoundingClientRect()));
+  }
+
+  /* ---------- drop ---------- */
+  function finalizeDrop() {
+    if (!carry.landing) return;
+    for (const el of note.querySelectorAll('.word.landing')) el.classList.remove('landing');
+    carryEl.style.display = 'none';
+    carry.active = false;
+    carry.landing = false;
+    body.classList.remove('dragging');
+    currentTarget = null;
+    currentKey = '';
+    ghostEl = null;
+    gapEl = null;
+    source.para = null;
+    source.first = null;
+    source.last = null;
+    source.next = null;
+    sourceRect = null;
+    overSource = false;
+    for (const s of wordStates.values()) {
+      s.active = false;
+      s.x = s.lx;
+      s.y = s.ly;
+      s.vx = 0;
+      s.vy = 0;
+      if (s.el) {
+        s.el.style.transform = '';
+        s.el.style.opacity = '';
+        s.wrap = false;
+        }
+    }
+    raf = 0;
+    announce(landingKind === 'return' ? 'Selection returned.' : 'Selection moved.');
+  }
+
+  function finishLanding() {
+    finalizeDrop();
+  }
+
+  function commitDrop(t, instant) {
+    const targetParaIndex = Number(t.para.dataset.para);
+    const beforeId = t.before ? Number(t.before.dataset.id) : null;
+    const old = new Map();
+    for (const [id, s] of wordStates) old.set(id, { x: s.x, y: s.y });
+
+    const moved = [];
+    for (const para of paras) {
+      para.words = para.words.filter((w) => {
+        if (selectedIds.has(w.id)) {
+          moved.push(w);
+          return false;
+        }
+        return true;
+      });
+    }
+    const targetPara = paras[targetParaIndex];
+    let at = targetPara.words.length;
+    if (beforeId != null) {
+      const i = targetPara.words.findIndex((w) => w.id === beforeId);
+      if (i >= 0) at = i;
+    }
+    targetPara.words.splice(at, 0, ...moved);
+    // The words carry their own trailing spaces. After a splice, make the
+    // seams read like prose again: one space between words, none at the end.
+    for (const para of paras) {
+      para.words.forEach((w, i) => {
+        w.text = w.text.replace(/\s+$/, '');
+        if (i < para.words.length - 1) w.text += ' ';
+      });
+    }
+
+    removeGap();
+    if (ghostEl) {
+      ghostEl.remove();
+      ghostEl = null;
+    }
+
+    // The old carry position is the visual start for the dropped words.
+    const carryStart = { x: carry.x, y: carry.y };
+    renderNote();
+    const layout = layoutAll();
+    for (const el of selectedEls()) el.classList.add('landing');
+    initStates(layout, old);
+    // Selected words are represented by the carry until it lands.
+    for (const id of selectedIds) {
+      const s = wordStates.get(id);
+      if (s) {
+        s.x = s.lx;
+        s.y = s.ly;
+        s.active = false;
+      }
+    }
+    const sels = selectedEls();
+    const union = sels.length ? unionRect(sels.map((el) => el.getBoundingClientRect())) : null;
+    const insertion = beforeId != null
+      ? visibleIndexBefore(note.querySelector(`.word[data-id="${beforeId}"]`))
+      : layout.size;
+
+    if (instant) {
+      carry.x = union ? union.left : carryStart.x;
+      carry.y = union ? union.top : carryStart.y;
+      carry.active = true;
+      carry.landing = true;
+      landingKind = 'drop';
+      positionCarry();
+      finalizeDrop();
+      return;
+    }
+
+    carry.active = true;
+    carry.landing = true;
+    landingKind = 'drop';
+    if (union) {
+      carry.tx = union.left;
+      carry.ty = union.top;
+    } else {
+      carry.tx = carryStart.x;
+      carry.ty = carryStart.y;
+    }
+    carry.x = carryStart.x;
+    carry.y = carryStart.y;
+    carry.vx = 0;
+    carry.vy = 0;
+    body.classList.add('dragging');
+    applyLayout(layout, insertion);
+    requestTick();
+    announce('Selection dropped.');
+  }
+
+  function drop() {
+    if (!carry.active) return;
+    const t = currentTarget;
+    if (!t || isSourceTarget(t)) {
+      cancel();
+      return;
+    }
+    commitDrop(t, state.reduced);
+  }
+
+  /* ---------- cancel ---------- */
+  function cancel() {
+    if (!carry.active) return;
+    if (state.reduced) {
+      removeGap();
+      if (ghostEl) {
+        ghostEl.remove();
+        ghostEl = null;
+      }
+      for (const el of note.querySelectorAll('.word.lifted')) el.classList.remove('lifted');
+      carryEl.style.display = 'none';
+      carry.active = false;
+      carry.landing = false;
+      body.classList.remove('dragging');
+      const layout = layoutAll();
+      initStates(layout, null);
+      currentTarget = null;
+      currentKey = '';
+      source.para = null;
+      source.first = null;
+      source.last = null;
+      source.next = null;
+      sourceRect = null;
+      overSource = false;
+      announce('Selection returned.');
+      return;
+    }
+
+    const old = new Map();
+    for (const [id, s] of wordStates) old.set(id, { x: s.x, y: s.y });
+    const carryStart = { x: carry.x, y: carry.y };
+    removeGap();
+    if (ghostEl) {
+      ghostEl.remove();
+      ghostEl = null;
+    }
+    for (const el of note.querySelectorAll('.word.lifted')) el.classList.remove('lifted');
+    const layout = layoutAll();
+    for (const el of selectedEls()) el.classList.add('landing');
+    initStates(layout, old);
+    for (const id of selectedIds) {
+      const s = wordStates.get(id);
+      if (s) {
+        s.x = s.lx;
+        s.y = s.ly;
+        s.active = false;
+      }
+    }
+    const sels = selectedEls();
+    const union = unionRect(sels.map((el) => el.getBoundingClientRect()));
+    carry.active = true;
+    carry.landing = true;
+    landingKind = 'return';
+    carry.tx = union.left;
+    carry.ty = union.top;
+    carry.x = carryStart.x;
+    carry.y = carryStart.y;
+    carry.vx = 0;
+    carry.vy = 0;
+    body.classList.add('dragging');
+    applyLayout(layout, sourceInsertionIndex());
+    requestTick();
+    announce('Returning the selection.');
+  }
+
+  /* ---------- pointer ---------- */
+  function onDown(e) {
+    if (carry.active) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    const el = e.target.closest && e.target.closest('.word.sel');
+    if (!el) return;
+    press = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      type: e.pointerType || 'mouse',
+      timer: 0,
+      started: false,
+    };
+    try { note.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    if (press.type === 'touch') {
+      press.timer = window.setTimeout(() => {
+        if (!press || press.started) return;
+        const p = press;
+        press = null;
+        startLiftFromPress(p);
+      }, 480);
+    }
+  }
+
+  function startLiftFromPress(p) {
+    if (!beginLift(p.x, p.y)) return;
+    try { note.setPointerCapture(p.id); } catch (_) { /* ignore */ }
+    press = null;
+  }
+
+  function onMove(e) {
+    if (carry.active) {
+      if (e.cancelable) e.preventDefault();
+      updateFromPointer(e.clientX, e.clientY);
+      return;
+    }
+    if (!press) return;
+    const dx = e.clientX - press.x;
+    const dy = e.clientY - press.y;
+    const dist = Math.hypot(dx, dy);
+    if (press.type === 'touch') {
+      if (dist > 8) {
+        if (press.timer) window.clearTimeout(press.timer);
+        press = null;
+      }
+      return;
+    }
+    if (dist > 4) {
+      const p = press;
+      press = null;
+      if (beginLift(e.clientX, e.clientY)) {
+        try { note.setPointerCapture(p.id); } catch (_) { /* ignore */ }
+      }
+    }
+  }
+
+  function onUp(e) {
+    if (press) {
+      if (press.timer) window.clearTimeout(press.timer);
+      press = null;
+    }
+    if (carry.active) drop();
+  }
+
+  function onPointerCancel(e) {
+    if (press) {
+      if (press.timer) window.clearTimeout(press.timer);
+      press = null;
+    }
+    if (carry.active) cancel();
+  }
+
+  /* ---------- reset + controls ---------- */
+  function resetDemo() {
+    if (carry.active) {
+      carryEl.style.display = 'none';
+      carry.active = false;
+      carry.landing = false;
+      body.classList.remove('dragging');
+    }
+    press = null;
+    removeGap();
+    if (ghostEl) {
+      ghostEl.remove();
+      ghostEl = null;
+    }
+    nextId = 1;
+    parse();
+    renderNote();
+    const layout = layoutAll();
+    initStates(layout, null);
+    baseLayout = layout;
+    baseLines = groupLines(layout);
+    currentTarget = null;
+    currentKey = '';
+    source.para = null;
+    source.first = null;
+    source.last = null;
+    source.next = null;
+    sourceRect = null;
+    overSource = false;
+    announce('Selection reset.');
+  }
+
+  function setMotionMode(mode) {
+    state.motion = mode;
+    body.classList.toggle('ease', mode === 'ease');
+  }
+
+  function setReduced(on) {
+    state.reduced = on;
+    body.classList.toggle('reduced', on);
+    if (on) {
+      for (const s of wordStates.values()) snapState(s);
+      if (carry.active) {
+        if (carry.landing) {
+          carry.x = carry.tx;
+          carry.y = carry.ty;
+          positionCarry();
+          finishLanding();
+        } else if (currentTarget) {
+          const layout = layoutAll();
+          applyLayout(layout, insertionIndexForTarget(currentTarget));
+        }
+      }
+    }
+  }
+
+  function syncDampingFromOvershoot() {
+    const o = Math.max(0, state.overshoot) / 100;
+    if (o <= 0.0001) {
+      state.damping = 1;
+    } else {
+      const ln = Math.log(o);
+      state.damping = Math.max(0.08, Math.min(1, -ln / Math.sqrt(Math.PI * Math.PI + ln * ln)));
+    }
+  }
+
+  function syncOvershootFromDamping() {
+    const z = state.damping;
+    state.overshoot = z >= 0.999 ? 0 : Math.exp(-Math.PI * z / Math.sqrt(1 - z * z)) * 100;
+  }
+
+  function updateOutputs() {
+    document.getElementById('stiffnessOut').textContent = String(state.stiffness);
+    document.getElementById('dampingOut').textContent = state.damping.toFixed(2);
+    document.getElementById('overshootOut').textContent = `${state.overshoot.toFixed(1)}%`;
+    document.getElementById('rippleOut').textContent = `${state.ripple} ms / word`;
+    document.getElementById('stiffness').value = String(state.stiffness);
+    document.getElementById('damping').value = String(state.damping);
+    document.getElementById('overshoot').value = String(state.overshoot);
+    document.getElementById('ripple').value = String(state.ripple);
+  }
+
+  function bindControls() {
+    for (const name of ['source']) {
+      document.querySelectorAll(`input[name="${name}"]`).forEach((input) => {
+        input.addEventListener('change', () => {
+          state.source = input.value;
+          if (carry.active) {
+            const t = currentTarget;
+            const old = new Map();
+            for (const [id, s] of wordStates) old.set(id, { x: s.x, y: s.y });
+            removeGap();
+            if (ghostEl) {
+              ghostEl.remove();
+              ghostEl = null;
+            }
+            if (state.source === 'gap') {
+              ghostEl = document.createElement('span');
+              ghostEl.className = 'ghost';
+              ghostEl.style.width = carryW + 'px';
+              source.first.parentElement.insertBefore(ghostEl, source.first);
+            }
+            baseLayout = layoutAll();
+            baseLines = groupLines(baseLayout);
+            initStates(baseLayout, old);
+            for (const id of selectedIds) {
+              const s = wordStates.get(id);
+              if (s) { s.x = s.lx; s.y = s.ly; s.active = false; }
+            }
+            currentKey = '';
+            if (t) {
+              const t2 = findTarget(pointer.x, pointer.y);
+              setTarget(t2);
+            } else {
+              applyLayout(baseLayout, sourceInsertionIndex());
+            }
+          }
+        });
+      });
+    }
+
+    document.querySelectorAll('input[name="carry"]').forEach((input) => {
+      input.addEventListener('change', () => {
+        state.carry = input.value;
+        if (carry.active) updateCarryPos(currentTarget);
+      });
+    });
+
+    document.querySelectorAll('input[name="motion"]').forEach((input) => {
+      input.addEventListener('change', () => setMotionMode(input.value));
+    });
+
+    document.getElementById('stiffness').addEventListener('input', (e) => {
+      state.stiffness = Number(e.target.value);
+      updateOutputs();
+    });
+    document.getElementById('damping').addEventListener('input', (e) => {
+      state.damping = Number(e.target.value);
+      syncOvershootFromDamping();
+      updateOutputs();
+    });
+    document.getElementById('overshoot').addEventListener('input', (e) => {
+      state.overshoot = Number(e.target.value);
+      syncDampingFromOvershoot();
+      updateOutputs();
+    });
+    document.getElementById('ripple').addEventListener('input', (e) => {
+      state.ripple = Number(e.target.value);
+      updateOutputs();
+    });
+    document.getElementById('reduced').addEventListener('change', (e) => setReduced(e.target.checked));
+    document.getElementById('cancelBtn').addEventListener('click', () => cancel());
+    document.getElementById('resetBtn').addEventListener('click', () => resetDemo());
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (carry.active) {
+          e.preventDefault();
+          cancel();
+        }
+      } else if (e.key === 'c' || e.key === 'C') {
+        body.classList.toggle('clean');
+      }
+    });
+    note.addEventListener('contextmenu', (e) => e.preventDefault());
+    note.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+  }
+
+  /* ---------- boot ---------- */
+  function boot() {
+    parse();
+    const params = new URLSearchParams(location.search);
+    if (params.get('reduced') === '1') {
+      document.getElementById('reduced').checked = true;
+      state.reduced = true;
+    } else if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.getElementById('reduced').checked = true;
+      state.reduced = true;
+    }
+    if (params.get('clean') === '1') body.classList.add('clean');
+    if (params.get('hud') === '1') body.classList.add('show-hud');
+    renderNote();
+    const layout = layoutAll();
+    initStates(layout, null);
+    baseLayout = layout;
+    baseLines = groupLines(layout);
+    syncOvershootFromDamping();
+    updateOutputs();
+    bindControls();
+    setMotionMode(state.motion);
+    if (state.reduced) body.classList.add('reduced');
+    window.addEventListener('resize', () => {
+      if (!carry.active) {
+        baseLayout = layoutAll();
+        baseLines = groupLines(baseLayout);
+      }
+    });
+    updateHud();
+  }
+
+  boot();
+
+  /* A small, documented hook for the design captures. Not part of the UI. */
+  window.demo = {
+    lift() {
+      const r = firstSelectedRect();
+      if (!r) return false;
+      return beginLift(r.left + r.width / 2, r.top + r.height / 2);
+    },
+    move(x, y) { updateFromPointer(x, y); },
+    moveToLine(index, fraction = 0.5) {
+      const line = baseLines[index];
+      if (!line) return false;
+      const nr = note.getBoundingClientRect();
+      updateFromPointer(nr.left + line.x1 + (line.x2 - line.x1) * fraction, nr.top + line.y + line.h / 2);
+      return true;
+    },
+    lines() {
+      return baseLines.map((l, i) => ({ i, x1: l.x1, x2: l.x2, y: l.y, h: l.h }));
+    },
+    drop,
+    cancel,
+    reset: resetDemo,
+    clean(on) { body.classList.toggle('clean', on !== false); },
+    slow(v) { state.slow = Number(v) || 1; },
+    snap() {
+      for (const s of wordStates.values()) {
+        s.x = s.tx;
+        s.y = s.ty;
+        s.vx = 0;
+        s.vy = 0;
+        s.active = false;
+        if (s.el) {
+          s.el.style.transform = '';
+          s.el.style.opacity = '';
+          s.wrap = false;
+            }
+      }
+      if (carry.landing) {
+        carry.x = carry.tx;
+        carry.y = carry.ty;
+        positionCarry();
+        finishLanding();
+      } else if (carry.active) {
+        updateCarryPos(currentTarget);
+      }
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      updateHud();
+    },
+    reduced(on) {
+      document.getElementById('reduced').checked = !!on;
+      setReduced(!!on);
+    },
+    wait(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); },
+    state() {
+      return {
+        carrying: carry.active,
+        landing: carry.landing,
+        target: currentKey,
+        raf: !!raf,
+        active: [...wordStates.values()].filter((s) => s.active).length,
+        slow: state.slow,
+        layoutMs: lastLayoutMs,
+        frameMs: lastTickMs,
+        maxFrameMs: maxTickMs,
+        words: wordStates.size,
+        fps,
+      };
+    },
+  };
+})();
+</script>
+</body>
+</html>
