@@ -61,8 +61,8 @@ artifact <kind>` prints the exact file name (no directory), and every build scri
 | Android release APK | `delu-pad-0.1.0+befd573-arm64-release.apk` (or `…-release-unsigned.apk`) |
 | Android release bundle | `delu-pad-0.1.0+befd573-arm64-release.aab` |
 | Android personal APK | `delu-pad-0.1.0+befd573-personal-arm64-debug.apk` |
-| Linux tarball | `delu-pad-0.1.0+befd573-x86_64.tar.gz` (personal: `…-personal-x86_64.tar.gz`) |
-| Linux AppImage | `delu-pad-0.1.0+befd573-x86_64.AppImage` (personal: `…-personal-x86_64.AppImage`) |
+| Linux tarball | `delu-pad-0.1.0+befd573-x86_64.tar.gz` (aarch64: `…-aarch64.tar.gz`; personal: `…-personal-x86_64.tar.gz`) |
+| Linux AppImage | `delu-pad-0.1.0+befd573-x86_64.AppImage` (aarch64: `…-aarch64.AppImage`; personal: `…-personal-x86_64.AppImage`) |
 | macOS zip / dmg | `delu-pad-0.1.0+befd573-macos-arm64.zip` (`.dmg`, `-unsigned` for the CI package) |
 | macOS debug symbols | `dSYM-delu-pad-0.1.0+befd573-macos-arm64.zip` |
 

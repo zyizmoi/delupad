@@ -2,12 +2,27 @@
 # Build on Ubuntu 22.04 (glibc 2.35) for the default release baseline; DELU_GLIBC_MAX raises it
 # for a personal build whose image has a newer glibc (scripts/linux-personal.sh). Graphics drivers
 # remain system-provided.
+# Builds x86_64 and aarch64: the linuxdeploy release is picked by the host architecture.
 # DELU_DIST_DIR (default dist/linux) changes where it goes, DELU_PERSONAL=1 (scripts/linux-personal.sh)
 # marks it personal, and DELU_APP_FEATURES adds delu-pad features (the CLI never takes them). Every
 # name and metadata value comes from scripts/version.sh (the build stamp).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Build on Linux x86_64.' >&2; exit 1; }
+[[ $(uname -s) == Linux ]] || { echo 'Build on Linux.' >&2; exit 1; }
+case $(uname -m) in
+  x86_64)
+    linuxdeploy_arch=x86_64
+    # 1-alpha-20251107-1
+    linuxdeploy_sha=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+    ;;
+  aarch64)
+    linuxdeploy_arch=aarch64
+    # 1-alpha-20251107-1
+    linuxdeploy_sha=620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff
+    ;;
+  *) echo "No linuxdeploy recipe for $(uname -m)." >&2; exit 1 ;;
+esac
+arch_args=(--arch "$(uname -m)")
 features=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then features=(--features "$DELU_APP_FEATURES"); fi
 # The stamp for the names below, and the commit About shows (scripts/linux-personal.sh passes it in).
@@ -16,7 +31,7 @@ stamp=$(scripts/version.sh stamp)
 personal=()
 if [ "${DELU_PERSONAL:-0}" = 1 ]; then personal=(--personal); fi
 out=${DELU_DIST_DIR:-$PWD/dist/linux}
-output_name=$(scripts/version.sh artifact linux --format appimage "${personal[@]+"${personal[@]}"}")
+output_name=$(scripts/version.sh artifact linux "${arch_args[@]+"${arch_args[@]}"}" --format appimage "${personal[@]+"${personal[@]}"}")
 cargo build --profile dist --locked -p delu-cli
 cargo build --profile dist --locked -p delu-pad ${features[@]+"${features[@]}"}
 mkdir -p "$out"
@@ -24,8 +39,8 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 tool="$stage/linuxdeploy.AppImage"
 curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
-  https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage -o "$tool"
-echo "c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d  $tool" | sha256sum -c -
+  "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-$linuxdeploy_arch.AppImage" -o "$tool"
+echo "$linuxdeploy_sha  $tool" | sha256sum -c -
 chmod +x "$tool"
 appdir="$stage/Delu Pad.AppDir"
 mkdir -p "$appdir/usr/share/doc/delu-pad"

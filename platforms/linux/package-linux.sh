@@ -17,7 +17,7 @@ DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
 stamp=$(scripts/version.sh stamp)
 personal=()
 if [ "${DELU_PERSONAL:-0}" = 1 ]; then personal=(--personal); fi
-name=$(scripts/version.sh artifact linux --format tar "${personal[@]+"${personal[@]}"}")
+name=$(scripts/version.sh artifact linux --arch "$(uname -m)" --format tar "${personal[@]+"${personal[@]}"}")
 name=${name%.tar.gz}
 out=${DELU_DIST_DIR:-dist/linux}
 cargo build --profile dist --locked -p delu-cli
