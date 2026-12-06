@@ -363,7 +363,7 @@ impl Editor {
                 continue;
             }
             let (mut a, mut b) = (usize::MAX, 0);
-            for r in &l.rows {
+            for r in l.rows.iter() {
                 let top = l.bounds.top() + r.y + r.base_dy;
                 if top + l.line_height >= viewport.top() && top <= viewport.bottom() {
                     a = a.min(r.range.start);
