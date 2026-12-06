@@ -924,6 +924,7 @@ impl Editor {
             };
             if let Some(l) = self.cache.borrow().get(&u.id) {
                 for rect in l.rects_for(r) {
+                    let rect = Bounds::new(rect.origin + l.bounds.origin, rect.size);
                     out = Some(match out {
                         Some(o) => Bounds::from_corners(
                             point(o.left().min(rect.left()), o.top().min(rect.top())),
@@ -1332,8 +1333,8 @@ impl Editor {
         if phase == Some(Phase::Cancelling) {
             return;
         }
-        let target = match (phase, at) {
-            (Some(Phase::Moving), Some(at)) => self.text_drag_target_at(at),
+        let target = match phase {
+            Some(Phase::Moving) => self.text_drag.as_ref().and_then(|d| d.target),
             _ => None,
         };
         let Some(d) = self.text_drag.take() else {
@@ -1395,12 +1396,10 @@ impl Editor {
             .as_ref()
             .and_then(|g| g.gap.first().map(|b| (g, b)));
         let mut w = c.width;
-        let (mut x, mut y) = if let Some((g, b)) = gap {
+        if let Some((g, _)) = gap {
             w = w.min(g.width);
-            (g.origin.x + b.left(), g.origin.y + b.top())
-        } else {
-            (d.at.x - d.grab.x, d.at.y - d.grab.y)
-        };
+        }
+        let (mut x, mut y) = (d.at.x - d.grab.x, d.at.y - d.grab.y);
         let col = self.page.viewport_bounds();
         w = w.min(col.size.width);
         let min_x = col.left().max(win.left());

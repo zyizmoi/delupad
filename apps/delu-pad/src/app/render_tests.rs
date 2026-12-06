@@ -10315,9 +10315,10 @@ fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::desig
             gpui::Modifiers::none(),
         );
         draw(cx, &ws, (1200., 800.));
-        let (pointer, _grab, frame_block, _slot, inline, gaps, carried) =
+        let (pointer, grab, frame_block, _slot, inline, gaps, carried) =
             drag_frame(&ws, cx).expect("a frame");
         assert_eq!(frame_block, block);
+        let want = pointer - grab;
         let b = block_bounds(&ws, cx, block);
         if inline {
             assert!(!gaps.is_empty(), "the source gap is open");
@@ -10335,8 +10336,8 @@ fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::desig
                 "the debug matches the overlay"
             );
             assert!(
-                c.contains(&pointer),
-                "the overlay holds the pointer: {c:?} {pointer:?}"
+                c.contains(&want),
+                "the overlay holds pointer-grab: {c:?} {want:?}"
             );
             let win = window_bounds(cx);
             assert!(c.left() >= win.left() && c.right() <= win.right());
@@ -10470,6 +10471,38 @@ fn text_drag_run_ending_in_punctuation_gets_one_space(cx: &mut TestAppContext) {
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, a), "walk to the");
     assert_eq!(body_text(&ws, cx, b), "ferry. new st");
+}
+
+#[gpui::test]
+fn text_drag_release_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none\n\ntwo\n\nthree\n\nfour\n\nfive starts here\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (target_block, _) = *blocks.last().expect("the fifth paragraph");
+    select_text(&ws, cx, a, 0, 3);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 1) + point(px(1.), px(1.));
+    let b = block_bounds(&ws, cx, target_block);
+    let target = point(b.left() - px(20.), b.top() + px(8.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    let (_, _, block, slot, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    assert_eq!(block, target_block, "the left-of-column row answers");
+    assert_eq!(slot, 0, "the block start");
+    assert!(!gaps.is_empty(), "the gap shows at the block start");
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert!(body_text(&ws, cx, target_block).starts_with("one "));
 }
 
 #[gpui::test]
