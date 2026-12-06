@@ -37,6 +37,15 @@ Captured through Orca's built-in browser (Chromium) at 1950 × 1339, clean view.
 The stills use the debug `demo` hook (`lift`, `moveToLine`, `snap`, `drop`) so each frame is
 deterministic; the interaction itself is pointer/touch events, not the hook.
 
+## Release and hit-test safety
+
+A release is accepted from a window-level `pointerup` (and `document` capture), a
+`pointermove` with no button held, a `mouseup` fallback, a window blur and a hidden tab; a
+second release while the run is landing is ignored. The target is read from the stable
+source-closed base, never from the transformed word boxes: the open gap and the carried
+run are sticky, and a point past a row's last word maps to that row's end rather than its
+start. `demo.sweep(line)` returns the slots across a row for checking monotonicity.
+
 ## Measurements
 
 On this machine, in Orca's browser, with the 150-word note (620 px measure, 106 words moving
