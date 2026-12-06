@@ -6,10 +6,11 @@
 #
 # The personal key arrives on stdin and is written to a tmpfs file, then build.rs reads that file
 # (DELU_PERSONAL_KEY_FILE). It is never an argument or an environment value, so it stays out of
-# process listings and the container's metadata; the file and the container's writable layer are
-# gone when this exits. The cargo target volume and the produced artifacts do carry the compiled
-# key by design; `scripts/linux-personal.sh --clean` drops the volume and docs/development/
-# personal-builds.md says what to do with the artifacts.
+# process listings and the container's metadata; the file is removed on exit and its tmpfs dies
+# with the container. build.rs writes only a masked byte array into OUT_DIR, so neither target dir
+# (the volume, or the bind mount into the repo) holds the key as text. Compiled binaries and the
+# produced artifacts do carry the key by design; `scripts/linux-personal.sh --clean` drops both
+# target dirs and docs/development/personal-builds.md says what to do with the artifacts.
 set -euo pipefail
 set +x
 

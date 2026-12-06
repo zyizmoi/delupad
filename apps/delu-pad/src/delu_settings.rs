@@ -901,10 +901,10 @@ pub(crate) fn secrets(cx: &mut App) -> Secrets {
 /// with `dev-keys`, or the key a personal build (`personal`) baked in at compiler time. It is used
 /// only where the app's own store has none, and Settings never shows, edits or removes it.
 ///
-/// The personal key is the constant `build.rs` wrote into `personal_key.rs` from
-/// `DELU_PERSONAL_KEY_FILE`; it matches delu-llm's credential id, so any API-key provider can be
-/// baked. The keychain reader below is compiled only with `dev-keys` and debug assertions, so a
-/// release build has none of its code or its text.
+/// The personal key is the masked byte array `build.rs` wrote into `personal_key.rs` from
+/// `DELU_PERSONAL_KEY_FILE`, decoded on first use; it matches delu-llm's credential id, so any
+/// API-key provider can be baked. The keychain reader below is compiled only with `dev-keys` and
+/// debug assertions, so a release build has none of its code or its text.
 #[cfg(any(all(feature = "dev-keys", debug_assertions), feature = "personal"))]
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod builtin {
@@ -948,7 +948,7 @@ pub(crate) mod builtin {
     pub(crate) fn key(p: Provider) -> Option<delu_ports::SecretValue> {
         #[cfg(feature = "personal")]
         if personal(p) {
-            return Some(delu_ports::SecretValue::new(personal_key::KEY));
+            return Some(delu_ports::SecretValue::new(personal_key::key()));
         }
         #[cfg(all(feature = "dev-keys", debug_assertions))]
         return chain::key(p);
