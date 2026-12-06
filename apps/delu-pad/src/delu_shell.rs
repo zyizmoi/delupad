@@ -2514,6 +2514,12 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_w_0()
+                    // Opening, the cluster paints right of its laid-out box while the reader
+                    // status stays on the pane's right edge: the right margin gives the travel
+                    // back, so the crumb ends where the status starts on every frame instead of
+                    // printing over the words (Web QA 63). The close moves left and keeps the
+                    // room. The title ellipsizes as the room is taken.
+                    .mr(px(group_dx.max(0.)))
                     .flex()
                     .items_center()
                     .gap(crate::shell::chrome::gap())
@@ -2525,6 +2531,7 @@ impl Workspace {
                     // ellipsis; it takes what the right side leaves
                     .child(
                         crate::shell::chrome::crumb()
+                            .debug_selector(|| "top-bar-crumb-row".into())
                             .flex_1()
                             .children(show_folder.then(|| {
                                 crate::shell::chrome::crumb_word(folder.clone())
@@ -2554,6 +2561,7 @@ impl Workspace {
                 d.child(
                     div()
                         .id("reader-status")
+                        .debug_selector(|| "reader-status".into())
                         .flex_none()
                         .flex()
                         .items_center()
