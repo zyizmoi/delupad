@@ -1391,6 +1391,8 @@ impl Core {
     /// Returns the moved run's selection, or `None` when the move was refused.
     pub fn move_range(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
         let (s, e, mapped) = self.plan_move(source, to)?;
+        let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
+        let dest_mid = self.mid_word_at(to.block, to.offset);
         // Extract from the selection (selected_blocks_content reads `sel`).
         self.sel = Selection { anchor: s, head: e };
         let blocks = self.selected_blocks_content();
@@ -1403,7 +1405,7 @@ impl Core {
         let mut mapped = mapped;
         // The source join is normalized from the characters actually left
         // beside each other, not from how the selection cut a word.
-        let shift = self.join_seam(s.block, s.offset);
+        let shift = self.join_seam(s.block, s.offset, !source_mid);
         if shift != 0 && mapped.block == s.block && mapped.offset >= s.offset {
             mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
         }
@@ -1425,14 +1427,14 @@ impl Core {
         let (mut start, mut end) = self.paste_blocks_now(blocks)?;
         // The destination joins are decided by the characters actually
         // adjacent to the run after the paste.
-        let shift = self.join_seam(start.block, start.offset);
+        let shift = self.join_seam(start.block, start.offset, !dest_mid);
         if shift > 0 {
             start.offset += 1;
             if end.block == start.block && end.offset >= start.offset {
                 end.offset += 1;
             }
         }
-        let trail = self.join_seam(end.block, end.offset);
+        let trail = self.join_seam(end.block, end.offset, !dest_mid);
         if trail < 0 && end.offset > 0 {
             end.offset -= 1;
         }
@@ -1446,10 +1448,21 @@ impl Core {
         Some((self.sel.anchor, self.sel.head))
     }
 
+    /// Whether `at` sits inside a word: both neighbours are alphanumeric.
+    fn mid_word_at(&self, id: BlockId, at: usize) -> bool {
+        let Some(t) = self.text_of(id) else {
+            return false;
+        };
+        let at = at.min(t.text.len());
+        let before = t.text[..at].chars().next_back();
+        let after = t.text[at..].chars().next();
+        before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric)
+    }
+
     /// Normalize the seam at `at` in `id`: collapse a double space, remove a
     /// block-edge space, or add the one space the adjacent characters need.
     /// Returns the byte shift.
-    fn join_seam(&mut self, id: BlockId, at: usize) -> isize {
+    fn join_seam(&mut self, id: BlockId, at: usize, insert: bool) -> isize {
         let Some(t) = self.text_of(id).map(|t| t.text.clone()) else {
             return 0;
         };
@@ -1475,7 +1488,7 @@ impl Core {
                     .replace(at - 1..at, &RichText::default());
                 -1
             }
-            (Some(b), Some(a)) if seam_space(b, a) => {
+            (Some(b), Some(a)) if insert && seam_space(b, a) => {
                 let marks = self.text_of(id).map(|t| t.marks_at(at));
                 self.text_mut(id)
                     .unwrap()
@@ -1533,12 +1546,14 @@ impl Core {
             return None;
         }
 
+        let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
+        let dest_mid = self.mid_word_at(mapped.block, mapped.offset);
         self.checkpoint(EditKind::Other);
         self.sel = Selection { anchor: s, head: e };
         self.delete_selection_inner();
         // The source join is normalized from the characters actually left
         // beside each other, not from how the selection cut a word.
-        let shift = self.join_seam(s.block, s.offset);
+        let shift = self.join_seam(s.block, s.offset, !source_mid);
         if mapped.block == s.block && mapped.offset >= s.offset {
             mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
         }
@@ -1554,7 +1569,7 @@ impl Core {
         let middle: Vec<Block> = carried[1..carried.len() - 1].to_vec();
 
         let mut new_target = head.clone();
-        append_word_text(&mut new_target, &first);
+        append_word_text(&mut new_target, &first, !dest_mid);
         self.text_mut(mapped.block)
             .unwrap()
             .replace(0..t.len(), &new_target);
@@ -1565,7 +1580,7 @@ impl Core {
         let mut tail_block = None;
         if !last.is_empty() || !tail.is_empty() {
             let mut merged = last.clone();
-            append_word_text(&mut merged, &tail);
+            append_word_text(&mut merged, &tail, !dest_mid);
             let b = Block::new(kind, merged);
             tail_block = Some((b.id, last.len()));
             after.push(b);
@@ -4872,14 +4887,15 @@ fn seam_space(before: char, after: char) -> bool {
     true
 }
 
-fn append_word_text(dst: &mut RichText, src: &RichText) {
+fn append_word_text(dst: &mut RichText, src: &RichText, insert: bool) {
     if src.is_empty() {
         return;
     }
     if let (Some(b), Some(a)) = (
         dst.plain_text().chars().next_back(),
         src.plain_text().chars().next(),
-    ) && seam_space(b, a)
+    ) && insert
+        && seam_space(b, a)
     {
         dst.push(" ", Marks::default());
     }
@@ -7164,7 +7180,7 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one tw ur five six", "seven o three", "fo eight nine"]
+            ["one twur five six", "seven o three", "fo eight nine"]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -7219,6 +7235,39 @@ mod tests {
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_does_not_split_a_mid_word_source() {
+        let mut c = doc("<title>T</title><p>door</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 1), Pos::new(a, 3)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "dr");
+        assert_eq!(text(&c, b), "oo target");
+
+        let mut c = doc("<title>T</title><p>good</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 1), Pos::new(a, 4)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "g");
+        assert_eq!(text(&c, b), "ood target");
+    }
+
+    #[test]
+    fn move_range_does_not_space_a_mid_word_destination() {
+        let mut c = doc("<title>T</title><p>measuring one</p><p>thread</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 1), Pos::new(a, 11)), Pos::new(b, 3))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "mne");
+        assert_eq!(text(&c, b), "threasuring oead");
     }
 
     #[test]
