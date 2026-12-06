@@ -3,10 +3,11 @@
 # break the host and wasm builds never see (main once dropped BackStep from nav_history.rs for
 # Android alone: the APK build caught it, CI stayed green).
 # usage: scripts/android-check.sh
-# Same target, profile and features as the APK build (scripts/android-build.sh's
-# `cargo ndk -t arm64-v8a … build --profile android -p delu-pad --lib`, which passes no --features,
-# so the default graph), plus the binary target, with `check` instead of `build`: the same compile
-# the APK does, without the link.
+# Same target and profile as the APK build (scripts/android-build.sh's
+# `cargo ndk -t arm64-v8a … build --profile android -p delu-pad --lib`, which carries the Perf HUD
+# in the debug variant), plus the binary target, with `check` instead of `build`: the same compile
+# the APK does, without the link. PERF_HUD=1 adds the feature here, as the debug APK has it; CI
+# leaves it off, so CI's graph has no dev-only code.
 # Needs cargo-ndk, the Android NDK and the aarch64-linux-android target (rust-toolchain.toml installs
 # it). With any of them missing it prints a notice and exits 0, so CI stays usable on a machine that
 # has no Android toolchain.
@@ -42,5 +43,9 @@ if [ -z "$libdir" ] || ! ls "$libdir"/libcore-*.rlib > /dev/null 2>&1; then
   notice "the aarch64-linux-android target is not installed (rustup target add aarch64-linux-android)"
 fi
 
-echo "android-check: cargo ndk -t arm64-v8a check -p delu-pad --profile android (the APK's target)"
-cargo ndk -t arm64-v8a check -p delu-pad --profile android --locked
+features=()
+if [ -n "${PERF_HUD:-}" ]; then features=(--features perf-hud); fi
+note=
+[ ${#features} -eq 0 ] || note=" with the Perf HUD (the debug APK's features)"
+echo "android-check: cargo ndk -t arm64-v8a check -p delu-pad --profile android$note (the APK's target)"
+cargo ndk -t arm64-v8a check -p delu-pad --profile android --locked ${features[@]+"${features[@]}"}

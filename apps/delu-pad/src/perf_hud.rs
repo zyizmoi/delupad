@@ -38,8 +38,9 @@ const REFRESH: Duration = Duration::from_millis(320);
 const UNKNOWN_BUDGET_NS: u128 = 16_666_667;
 const BUDGET_FLOOR_NS: u128 = 8_333_333;
 
-/// How many lines the overlay can show.
-const LINES: usize = 9;
+/// How many lines the overlay can show. The browser has no process to report, so it is one
+/// line shorter there (the frame ring, phases, present and render counts are all available).
+const LINES: usize = if process::SAMPLES { 9 } else { 8 };
 /// The HUD's natural width and height in logical px. The window moves the HUD; it never sets its
 /// size, so a clamp or a saved position can never shrink it.
 const HUD_W: f32 = 344.;
@@ -110,9 +111,17 @@ pub(crate) fn developer_mode_changed(on: bool, cx: &mut App) {
     apply_recording(cx);
 }
 
-/// ⌘⇧P (Ctrl+Shift+P on a PC): hide or show the HUD, only while developer mode is on.
+/// ⌘⇧P (Ctrl+Shift+P on a PC), or ⌘⌥⇧P where a browser takes the first: hide or show the HUD.
+/// Every build with this module is a dev build, so the key also turns developer mode on instead
+/// of doing nothing; the Settings switch still turns it off.
 pub(crate) fn toggle(cx: &mut App) {
     if !crate::settings::prefs().developer_mode {
+        let mut prefs = crate::settings::prefs();
+        prefs.developer_mode = true;
+        let _ = crate::settings::save(&prefs);
+        DEVELOPER.store(true, Ordering::Relaxed);
+        HIDDEN.store(false, Ordering::Relaxed);
+        apply_recording(cx);
         return;
     }
     HIDDEN.store(!HIDDEN.load(Ordering::Relaxed), Ordering::Relaxed);
@@ -567,7 +576,6 @@ impl Hud {
         });
         let budget_ns = u32::try_from(budget_ns).unwrap_or(u32::MAX);
         let figures = Figures::of(&self.frames[..frames], &mut self.scratch, budget_ns);
-        let usage = self.process.sample();
         let caches = gpui::render_counts::cache_counts();
 
         let mut lines = std::mem::take(&mut self.lines);
@@ -634,16 +642,7 @@ impl Hud {
                 _ => "input→paint —".into(),
             });
         }
-        let cpu = usage
-            .cpu_pct
-            .map_or_else(|| "—".into(), |pct| format!("{pct:.1}%"));
-        let rss = usage
-            .rss_mib
-            .map_or_else(|| "—".into(), |mib| format!("{mib:.0} MiB"));
-        let wake = usage
-            .wakeups_per_s
-            .map_or_else(|| "—".into(), |rate| format!("{rate:.2}/s"));
-        lines.push(format!("cpu {cpu} · rss {rss} · wake {wake}").into());
+        lines.extend(self.process_line());
         lines.push(
             format!(
                 "atlas {} · lines {}",
@@ -653,6 +652,25 @@ impl Hud {
             .into(),
         );
         self.lines = lines;
+    }
+
+    /// CPU, resident memory and wake-ups, or none on a platform with no process to read (the
+    /// browser): the HUD then leaves the line out instead of showing three dashes.
+    fn process_line(&mut self) -> Option<SharedString> {
+        if !process::SAMPLES {
+            return None;
+        }
+        let usage = self.process.sample();
+        let cpu = usage
+            .cpu_pct
+            .map_or_else(|| "—".into(), |pct| format!("{pct:.1}%"));
+        let rss = usage
+            .rss_mib
+            .map_or_else(|| "—".into(), |mib| format!("{mib:.0} MiB"));
+        let wake = usage
+            .wakeups_per_s
+            .map_or_else(|| "—".into(), |rate| format!("{rate:.2}/s"));
+        Some(format!("cpu {cpu} · rss {rss} · wake {wake}").into())
     }
 }
 
