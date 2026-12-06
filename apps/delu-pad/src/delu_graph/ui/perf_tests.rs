@@ -397,6 +397,77 @@ fn two_fingers_spreading_zoom_the_canvas(cx: &mut TestAppContext) {
     assert!(rig.seen.borrow().is_empty(), "a pinch is not a click");
 }
 
+/// One finger dragged across the canvas pans it (idea-visualisation §7.2). Android delivers the drag as a
+/// `TouchEvent` stream, and GPUI's recognizer turns it into scroll events (`TouchPhase` + `ScrollSource::Touch`,
+/// vendor/zed/crates/gpui/src/gestures.rs): the canvas must follow the finger, not zoom like a wheel.
+#[gpui::test]
+fn one_finger_drag_pans_the_canvas(cx: &mut TestAppContext) {
+    use gpui::{TouchEvent, TouchId, TouchPhase};
+    let (rig, vcx) = rig(cx, 100);
+    let start = rig.cells.cam.get().expect("fitted");
+    let touch = |phase, x: f32, y: f32| TouchEvent {
+        id: TouchId(1),
+        phase,
+        position: point(px(x), px(y)),
+        predicted_position: None,
+        force: None,
+    };
+    vcx.simulate_event(touch(TouchPhase::Started, 500., 400.));
+    vcx.simulate_event(touch(TouchPhase::Moved, 540., 400.));
+    vcx.simulate_event(touch(TouchPhase::Moved, 600., 400.));
+    vcx.run_until_parked();
+    let moved = rig.cells.cam.get().expect("the camera");
+    assert!(
+        (moved.x - (start.x - 100. / start.zoom)).abs() < 0.01,
+        "the finger went 100 px right: {start:?} -> {moved:?}"
+    );
+    assert_eq!(moved.zoom, start.zoom, "a one-finger drag is a pan");
+    vcx.simulate_event(touch(TouchPhase::Ended, 600., 400.));
+    assert!(rig.seen.borrow().is_empty(), "a pan is not a click");
+    // and the other way: a drag whose dominant axis is vertical pans down the canvas
+    let from = rig.cells.cam.get().unwrap();
+    vcx.simulate_event(touch(TouchPhase::Started, 600., 380.));
+    vcx.simulate_event(touch(TouchPhase::Moved, 600., 440.));
+    vcx.run_until_parked();
+    let down = rig.cells.cam.get().unwrap();
+    assert!(
+        (down.y - (from.y - 60. / from.zoom)).abs() < 0.01,
+        "the finger went 60 px down: {from:?} -> {down:?}"
+    );
+    vcx.simulate_event(touch(TouchPhase::Ended, 600., 440.));
+    assert!(rig.seen.borrow().is_empty(), "a pan is not a click");
+}
+
+/// Momentum is the platform's (design/motion.md, Graph, "Pan and pinch: follow the fingers, momentum is the
+/// platform's"): GPUI's recognizer sends the fling as further touch-sourced scroll steps after the finger lifts, and
+/// every step, whatever its phase, pans. GPUI's own tests pin the fling curve
+/// (vendor/zed/crates/gpui/src/gestures.rs, `fast_release_starts_momentum_that_decays_to_a_stop`); this pins the
+/// canvas's side of it, with no wall clock.
+#[gpui::test]
+fn every_touch_scroll_step_pans_the_canvas(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
+    let (rig, vcx) = rig(cx, 100);
+    let start = rig.cells.cam.get().expect("fitted");
+    let step = |dx: f32, phase| ScrollEvent {
+        position: point(px(500.), px(400.)),
+        delta: ScrollDelta::Pixels(point(px(dx), px(0.))),
+        modifiers: Modifiers::none(),
+        touch_phase: phase,
+        source: ScrollSource::Touch,
+    };
+    vcx.simulate_event(step(40., TouchPhase::Started));
+    vcx.simulate_event(step(40., TouchPhase::Moved));
+    vcx.simulate_event(step(20., TouchPhase::Ended));
+    vcx.run_until_parked();
+    let panned = rig.cells.cam.get().expect("the camera");
+    assert!(
+        (panned.x - (start.x - 100. / start.zoom)).abs() < 0.01,
+        "every step of the gesture pans: {start:?} -> {panned:?}"
+    );
+    assert_eq!(panned.zoom, start.zoom, "a touch scroll never zooms");
+    assert!(rig.seen.borrow().is_empty(), "a pan is not a click");
+}
+
 thread_local! {
     static SIDE: Cell<u32> = const { Cell::new(0) };
 }
