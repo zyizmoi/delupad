@@ -115,10 +115,10 @@ impl PageState {
         } else {
             state
                 .heights
-                .splice(range.clone(), std::iter::repeat(px(0.)).take(count));
+                .splice(range.clone(), std::iter::repeat_n(px(0.), count));
             state
                 .known
-                .splice(range.clone(), std::iter::repeat(false).take(count));
+                .splice(range.clone(), std::iter::repeat_n(false, count));
             state.rebuild();
         }
         let Some(top) = state.top else { return };
@@ -267,7 +267,7 @@ impl PageInner {
         while i > 0 {
             sum += self.sums[i].0;
             known += self.sums[i].1;
-            i -= lowbit(i);
+            i -= i.isolate_lowest_one();
         }
         (sum, known)
     }
@@ -281,7 +281,7 @@ impl PageInner {
         while i < self.sums.len() {
             self.sums[i].0 += height;
             self.sums[i].1 = (self.sums[i].1 as i32 + known) as u32;
-            i += lowbit(i);
+            i += i.isolate_lowest_one();
         }
     }
 
@@ -322,7 +322,7 @@ impl PageInner {
         }
         for i in 1..=n {
             let node = self.sums[i];
-            let j = i + lowbit(i);
+            let j = i + i.isolate_lowest_one();
             if j <= n {
                 self.sums[j].0 += node.0;
                 self.sums[j].1 += node.1;
@@ -394,10 +394,6 @@ impl PageInner {
         self.pending = None;
         true
     }
-}
-
-fn lowbit(i: usize) -> usize {
-    i & i.wrapping_neg()
 }
 
 /// The page element: the visible rows of the note, positioned here.
@@ -576,13 +572,11 @@ impl Element for NotePageElement {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let mask = ContentMask { bounds };
         let mut at = origin;
-        let mut first = top.item_ix;
-        for el in &mut items {
+        for (el, ix) in items.iter_mut().zip(top.item_ix..) {
             window.with_content_mask(Some(mask), |window| {
                 el.prepaint_at(at, window, cx);
             });
-            at.y += state.0.borrow().heights[first];
-            first += 1;
+            at.y += state.0.borrow().heights[ix];
         }
         PagePrepaint {
             hitbox,
