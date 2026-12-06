@@ -172,6 +172,13 @@ impl Workspace {
 
     pub(crate) fn gx_cached_strip(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let ws = cx.entity();
+        // The slot is as tall as the row it holds, the bottom inset included (graph_view.rs
+        // `gx_status`), or the row would be clipped under the gesture bar.
+        let safe_bottom = if crate::delu_mobile::touch_targets() {
+            crate::delu_mobile::env(cx).safe.bottom
+        } else {
+            0.
+        };
         let v = self
             .gx
             .page
@@ -193,7 +200,7 @@ impl Workspace {
             .cached(
                 StyleRefinement::default()
                     .w_full()
-                    .h(px(STRIP_H))
+                    .h(px(STRIP_H + safe_bottom))
                     .flex_none(),
             )
             .into_any_element()
