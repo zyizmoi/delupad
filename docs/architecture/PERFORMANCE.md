@@ -1805,3 +1805,23 @@ Measured on emulator-5554 (API 36, the `android.os.IHintManager` service present
 What the phone will show is the point: if the hint service honours the session, `android_main` should
 move off the little cores during a scroll, and the trace's core histogram is the measurement. The
 target follows the display's top rate, so a 120 Hz panel gets 8.33 ms and a 60 Hz one 16.67 ms.
+## Android: a symbolized build for profiling (6 Dec 2026)
+
+The phone's stack samples could not name our code: 1,510 of the 1,514 frames in `libdelu_pad.so`
+were unnamed, because the shipped `.so` is stripped. A trace of the next build is only as good as
+its symbols, so `scripts/android-build.sh` gained `--symbols`:
+
+```sh
+scripts/android-build.sh --personal --symbols
+# target/android/delu-pad-<stamp>-personal-arm64-debug-symbols.apk
+# target/android/delu-pad-personal-symbols-latest.apk
+```
+
+It exports `CARGO_PROFILE_ANDROID_STRIP=none` for the build, so the symbol table stays in the `.so`
+and `simpleperf`/Perfetto/`addr2line` resolve our function names again, and it tags the artefact
+`-symbols` so a profiling APK never passes for a normal one. It is debug-only: a release build with
+symbols defeats the size budget and is refused. The cost is APK size alone — 66.9 MB becomes about
+111.6 MB for the same code — and nothing in memory, since the symbol table and any debug sections
+live outside every load segment (the measured RSS was 208 MiB either way, in the section above on
+`debug = true`). Everything else about the build is unchanged: same profile, same optimisation,
+same Gradle packaging.
