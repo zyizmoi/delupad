@@ -214,6 +214,121 @@ impl VaultWatcher {
     }
 }
 
+/// A batch from [`PathWatcher`]: raw paths, with no vault mapping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PathBatch {
+    /// The paths the OS reported, sorted and deduplicated. A directory event is as interesting
+    /// as a file's: a new empty folder is a change too.
+    Changed(Vec<PathBuf>),
+    /// The operating system dropped events (or too many arrived): re-read everything.
+    Rescan,
+}
+
+/// Watches arbitrary files and folders and wakes a task when they change.
+///
+/// This is the app's general watcher (the folders list, the theme files, each top-level folder).
+/// [`VaultWatcher`] is for the library itself: it maps to vault paths and filters directories,
+/// `.git` and its own temporary files. Here nothing is mapped or filtered, and each path carries
+/// its own recursion flag. The `wake` callback runs on the watcher's thread, so keep it short
+/// (send on a channel); between batches nothing runs.
+///
+/// **Idle cost.** On macOS `notify`'s FSEvents backend re-checks its run loop every 0.5 s
+/// (`RUNLOOP_STOP_RECHECK_SECONDS`), so one watcher wakes about twice a second even while the
+/// folders are calm; inotify and the Windows backends block. Keep one watcher per app area
+/// rather than one per path, and measure before adding another.
+///
+/// ```
+/// use std::time::Duration;
+/// use delu_native::PathWatcher;
+/// let dir = tempfile::tempdir()?;
+/// let watcher = PathWatcher::start(&[(dir.path().to_path_buf(), false)], Duration::from_millis(50), || {})?;
+/// assert!(watcher.try_next().is_none()); // nothing has changed yet
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct PathWatcher {
+    // Held so the watcher thread lives as long as this value.
+    _debouncer: Debouncer<RecommendedWatcher>,
+    events: Receiver<Result<PathBatch, notify::Error>>,
+}
+
+impl std::fmt::Debug for PathWatcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PathWatcher").finish_non_exhaustive()
+    }
+}
+
+impl PathWatcher {
+    /// Watches `paths`, each with its recursion flag, and calls `wake` after every batch worth
+    /// reading is queued. Every path must exist: a watch on a missing path is an error.
+    ///
+    /// # Errors
+    /// [`Error::Watch`] if the operating system cannot watch one of the paths.
+    pub fn start(
+        paths: &[(std::path::PathBuf, bool)],
+        debounce: Duration,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, Error> {
+        let (tx, events) = mpsc::channel();
+        let mut debouncer = new_debouncer(
+            debounce,
+            move |res: Result<DebouncedEventBatch, notify::Error>| {
+                let batch = res.map(|batch| match batch {
+                    DebouncedEventBatch::Events(events) => {
+                        let mut paths: Vec<std::path::PathBuf> =
+                            events.into_iter().map(|e| e.path).collect();
+                        paths.sort();
+                        paths.dedup();
+                        PathBatch::Changed(paths)
+                    }
+                    _ => PathBatch::Rescan,
+                });
+                let worth = !matches!(&batch, Ok(PathBatch::Changed(paths)) if paths.is_empty());
+                // The receiver is gone when the watcher is being dropped.
+                if tx.send(batch).is_ok() && worth {
+                    wake();
+                }
+            },
+        )
+        .map_err(Error::Watch)?;
+        // One watch per path: a folder that is both a top-level folder (recursive) and another
+        // one's parent (not) is watched once, recursively.
+        let mut merged: std::collections::BTreeMap<&Path, bool> = std::collections::BTreeMap::new();
+        for (path, recursive) in paths {
+            *merged.entry(path.as_path()).or_insert(false) |= *recursive;
+        }
+        for (path, recursive) in merged {
+            let mode = if recursive {
+                RecursiveMode::Recursive
+            } else {
+                RecursiveMode::NonRecursive
+            };
+            debouncer
+                .watcher()
+                .watch(path, mode)
+                .map_err(Error::Watch)?;
+        }
+        Ok(Self {
+            _debouncer: debouncer,
+            events,
+        })
+    }
+
+    /// The next batch if one is ready, without waiting. A backend error is reported as
+    /// [`PathBatch::Rescan`], since events may have been lost.
+    #[must_use]
+    pub fn try_next(&self) -> Option<PathBatch> {
+        loop {
+            match self.events.try_recv() {
+                Ok(Ok(PathBatch::Changed(paths))) if paths.is_empty() => {}
+                Ok(Ok(batch)) => return Some(batch),
+                Ok(Err(_)) => return Some(PathBatch::Rescan),
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
 /// Tells the workspace about files other programs changed, so its index and its annotations'
 /// anchors follow the new text.
 ///
@@ -326,6 +441,34 @@ mod tests {
         );
         assert_eq!(to_change(dir.path(), Path::new("/somewhere/else.md")), None);
         assert_eq!(to_change(dir.path(), dir.path()), None);
+    }
+
+    #[test]
+    fn a_path_watcher_wakes_for_a_change_and_says_nothing_when_calm() {
+        use std::sync::mpsc;
+        let dir = root();
+        let (tx, woken) = mpsc::channel();
+        let w = PathWatcher::start(
+            &[(dir.path().to_path_buf(), true)],
+            Duration::from_millis(50),
+            move || {
+                let _ = tx.send(());
+            },
+        )
+        .unwrap();
+        assert!(w.try_next().is_none(), "a calm folder reports nothing");
+        fs::create_dir(dir.path().join("New")).unwrap();
+        woken
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the watcher woke us");
+        let batch = w.try_next().expect("the batch the wake announced");
+        let PathBatch::Changed(paths) = batch else {
+            panic!("a watched folder changed, not a rescan");
+        };
+        assert!(
+            paths.iter().any(|p| p.ends_with("New")),
+            "the new folder is in the batch: {paths:?}"
+        );
     }
 
     #[test]

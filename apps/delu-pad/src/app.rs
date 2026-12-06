@@ -11,6 +11,8 @@ use crate::shared_store::SharedStore;
 use crate::store::Entry;
 use crate::theme::{self, Theme};
 use crate::ui::ToastKind;
+#[cfg(not(target_family = "wasm"))]
+use futures::StreamExt as _;
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -614,6 +616,15 @@ pub struct Workspace {
     /// The Perf HUD's frame ring, text and process sampler (feature `perf-hud`).
     #[cfg(feature = "perf-hud")]
     pub(crate) perf_hud: crate::perf_hud::Hud,
+    /// Wakes this window's library watcher (vendor 0108's idle work, extended): `folders.json`
+    /// changed elsewhere, or the open note moved to another library. The watcher itself sleeps
+    /// on OS events; this is only a nudge.
+    #[cfg(not(target_family = "wasm"))]
+    library_wake: Option<futures::channel::mpsc::Sender<()>>,
+    /// The open note the library watcher last saw: a change may bring another top-level
+    /// folder's theme files into play, so the watcher re-points.
+    #[cfg(not(target_family = "wasm"))]
+    watch_seen_note: Option<String>,
     /// 版本历史: snapshots kept per document (1–30), cached for the settings page.
     pub history_limit: u32,
     /// 外观's theme dropdown while open: the theme its preview shows.
@@ -1114,7 +1125,7 @@ impl Workspace {
                         cx.defer(crate::settings::top_switched);
                     }
                     // A write of the tree on its way holds the library's lock, and lists it when it lands.
-                    // Listed off the main thread, as the 2 s look lists (`relist`): listing here took 40 ms
+                    // Listed off the main thread, as the watcher's look lists (`relist`): listing here took 40 ms
                     // in a library of 15,000 notes, the first frames after coming forward dropped.
                     if !this.store.file_task_busy()
                         && !this.store.loading()
@@ -1216,104 +1227,14 @@ impl Workspace {
             .unwrap_or(true)
         });
         if !quick {
-            crate::settings::watch_themes(cx);
             Self::sync_start(cx);
         }
-        // A file written into the library from outside (a model writing a
-        // note, say) joins it without going away and back: each top-level folder's
-        // shape is compared every couple of seconds, and those that changed are
-        // listed again off the main thread (`relist`). So is the open document or
-        // 画板: a clean editor takes in what another program (the `delu` CLI, an
-        // agent drawing) wrote to it; a file caught half written is read again next time.
-        cx.spawn(async move |this, cx| {
-            let bg = cx.background_executor().clone();
-            let shape = |mut previous: HashMap<std::path::PathBuf, crate::store::FolderShape>,
-                         dirs: Vec<(String, std::path::PathBuf)>| {
-                bg.spawn(async move {
-                    let mut next = HashMap::new();
-                    let mut shapes = Vec::with_capacity(dirs.len());
-                    for (key, dir) in dirs {
-                        let mut folder = previous.remove(&dir).unwrap_or_default();
-                        shapes.push((key, folder.poll(&dir)));
-                        next.insert(dir, folder);
-                    }
-                    (next, shapes)
-                })
-            };
-            let dirs = |cx: &mut AsyncApp| {
-                this.update(cx, |w, _| w.store.top_keys_dirs())
-                    .unwrap_or_default()
-            };
-            let (mut folders, mut last) = shape(HashMap::new(), dirs(cx)).await;
-            let mut last_file = None;
-            loop {
-                bg.timer(Duration::from_secs(2)).await;
-                // A top-level folder gone from the disk leaves the sidebar (and nothing is written
-                // there any more); one that is back returns.
-                if this
-                    .update(cx, |w, cx| {
-                        let _s = crate::devtools::span("check-folders");
-                        w.check_folders(cx)
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                let (next, now) = shape(folders, dirs(cx)).await;
-                folders = next;
-                let Ok(path) = this.update(cx, |w, _| {
-                    w.current
-                        .as_ref()
-                        .filter(|_| !w.store.file_task_busy() && !w.tree_writes_pending())
-                        .and_then(|id| w.store.file_path(id))
-                }) else {
-                    break;
-                };
-                let file = bg
-                    .spawn(async move {
-                        let path = path?;
-                        let meta = delu_doc::vfs::metadata(&path).ok()?;
-                        Some((path, meta.modified().ok()?, meta.len()))
-                    })
-                    .await;
-                if file != last_file {
-                    let Ok(settled) = this.update(cx, |w, cx| {
-                        let _s = crate::devtools::span("refresh-external");
-                        w.refresh_external(None, cx)
-                    }) else {
-                        break;
-                    };
-                    last_file = if settled { file } else { None };
-                }
-                if now == last {
-                    continue;
-                }
-                // Only what changed; a top-level folder just added is listed as it is added.
-                let changed: Vec<String> = now
-                    .iter()
-                    .filter(|(k, s)| last.iter().any(|(l, t)| l == k && t != s))
-                    .map(|(k, _)| k.clone())
-                    .collect();
-                let reloaded = this.update(cx, |w, cx| {
-                    // Not mid-rename: the row under the field would be rebuilt.
-                    if w.rename.is_some()
-                        || w.move_dlg.is_some()
-                        || w.store.file_task_busy()
-                        || w.store.loading()
-                        || w.tree_writes_pending()
-                    {
-                        return false;
-                    }
-                    w.relist(changed, cx)
-                });
-                match reloaded {
-                    Ok(true) => last = now,
-                    Ok(false) => {}
-                    Err(_) => break,
-                }
-            }
-        })
-        .detach();
+        // The library used to be looked at every 2 s and the theme files every 800 ms. The OS
+        // reports both now (a note written by another program, a top-level folder gone or back,
+        // the open note changed, a theme file saved), so a calm window sleeps instead of polling;
+        // a missing top-level folder (an unplugged disk) keeps the old 2 s cadence until it is
+        // back. See `fs_watch` and `library_watch_start`.
+        Self::library_watch_start(cx);
         // 日期提醒: one wake-up at the next due time (`sync_reminders`), not a look every 15 s.
         let settings = store.settings();
         let (sidebar_open, sidebar_width) = if quick {
@@ -1338,6 +1259,10 @@ impl Workspace {
             settings_page: Default::default(),
             #[cfg(feature = "perf-hud")]
             perf_hud: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            library_wake: None,
+            #[cfg(not(target_family = "wasm"))]
+            watch_seen_note: None,
             history_limit,
             theme_menu: None,
             theme_anchor: Default::default(),
@@ -1622,6 +1547,7 @@ impl Workspace {
     /// Each top-level folder against the disk (`SharedStore::check_presence`): what was open in a
     /// folder that is gone closes unsaved-but-nothing-lost (it can't be written where it was), and
     /// the window shows the folders still there; a folder that came back is listed again.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn check_folders(&mut self, cx: &mut Context<Self>) {
         if self.store.file_task_busy() || self.store.loading() || self.tree_writes_pending() {
             return;
@@ -1675,7 +1601,239 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Top-level folders `keys` listed again off the main thread (the 2 s look): each
+    /// Starts this window's library watcher: OS events for each top-level folder and the theme
+    /// folder, plus the 2 s fallback while a top-level folder is missing. Replaces the old 2 s
+    /// shape/folder/open-file poll and the 800 ms theme poll.
+    fn library_watch_start(cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        {
+            // The browser has no other programs writing the library or theme folders; the
+            // in-app paths reload as they change.
+            let _ = cx;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let (tx, mut rx) = futures::channel::mpsc::channel::<()>(1);
+            // The open note can move to another top-level folder (or back): re-point the watcher
+            // at that library's theme folder. The comparison is one string, as `sync_start`'s.
+            // A GPUI test keeps the old 2 s cadence and nothing else (no watcher runs there).
+            if !cfg!(test) {
+                cx.observe(&cx.entity(), |w, _, _| {
+                    if w.current != w.watch_seen_note {
+                        w.watch_seen_note = w.current.clone();
+                        w.poke_library();
+                    }
+                })
+                .detach();
+            }
+            cx.spawn(async move |this, cx| {
+                let bg = cx.background_executor().clone();
+                let shape =
+                    |mut previous: HashMap<std::path::PathBuf, crate::store::FolderShape>,
+                     dirs: Vec<(String, std::path::PathBuf)>| {
+                        bg.spawn(async move {
+                            let mut next = HashMap::new();
+                            let mut shapes = Vec::with_capacity(dirs.len());
+                            for (key, dir) in dirs {
+                                let mut folder = previous.remove(&dir).unwrap_or_default();
+                                shapes.push((key, folder.poll(&dir)));
+                                next.insert(dir, folder);
+                            }
+                            (next, shapes)
+                        })
+                    };
+                let dirs = |cx: &mut AsyncApp| {
+                    this.update(cx, |w, _| w.store.top_keys_dirs())
+                        .unwrap_or_default()
+                };
+                // The list may have changed while the app had no window: adopt it before the
+                // first shape.
+                let _ = this.update(cx, |_, cx| crate::local_folders::follow_folder_list_now(cx));
+                let (mut folders, mut last) = shape(HashMap::new(), dirs(cx)).await;
+                let mut last_file = None;
+                let mut watch: Option<crate::fs_watch::Watch> = None;
+                // Tests run on GPUI's TestScheduler, which panics when a real watcher thread
+                // wakes a task it spawned (Zed's tests use a fake FS the same way). They keep the
+                // old 2 s cadence on the test clock, without the OS watcher.
+                let mut fallback = cfg!(test);
+                if this
+                    .update(cx, |w, _| w.library_wake = Some(tx.clone()))
+                    .is_err()
+                {
+                    return;
+                }
+                loop {
+                    // A top-level folder added or removed, or the active library's theme folder
+                    // moved: watch the new set.
+                    let paths = this.update(cx, |w, _| w.watch_paths()).unwrap_or_default();
+                    if watch.as_ref().is_none_or(|w| w.paths() != paths.as_slice()) && !cfg!(test) {
+                        let nothing_to_watch = paths.is_empty();
+                        let tx = tx.clone();
+                        watch = crate::fs_watch::Watch::start(paths, move || {
+                            let _ = tx.clone().try_send(());
+                        });
+                        // Nothing to watch (no top-level folder yet) is not a failure: adding
+                        // one goes through `folders.json`, whose watcher pokes this window. A
+                        // watcher that could not start keeps the old 2 s cadence.
+                        fallback = watch.is_none() && !nothing_to_watch;
+                    }
+                    // Sleep until the OS reports a change. A missing top-level folder (an
+                    // unplugged disk) has no watch to report its return, so look at the old
+                    // cadence until it is back; a watcher that could not start does the same.
+                    let missing = this
+                        .update(cx, |w, _| w.any_top_folder_missing())
+                        .unwrap_or(false);
+                    if fallback || missing {
+                        let timer = bg.timer(Duration::from_secs(2));
+                        futures::pin_mut!(timer);
+                        let _ = futures::future::select(rx.next(), timer).await;
+                    } else if rx.next().await.is_none() {
+                        break;
+                    }
+                    let changed = watch
+                        .as_ref()
+                        .map_or_else(crate::fs_watch::Changed::default, |w| w.take());
+                    // A rescan (or a theme path) may be a theme file; reload those. The theme
+                    // list is small and this is a debounced, real event.
+                    if (changed.rescan
+                        || changed.paths.iter().any(|p| crate::fs_watch::is_theme(p)))
+                        && this.update(cx, |w, cx| w.reload_themes(cx)).is_err()
+                    {
+                        break;
+                    }
+                    if !changed.rescan
+                        && !changed.paths.is_empty()
+                        && changed
+                            .paths
+                            .iter()
+                            .all(|p| crate::fs_watch::is_internal(p))
+                    {
+                        // Only the app's own `.delu`/`.git` writes: the note list cannot change.
+                        continue;
+                    }
+                    // The same watcher follows `folders.json`: a folder added or removed by
+                    // another program joins or leaves every window before the checks below.
+                    if this
+                        .update(cx, |_, cx| crate::local_folders::follow_folder_list_now(cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    // A top-level folder gone from the disk leaves the sidebar (and nothing is
+                    // written there any more); one that is back returns.
+                    if this
+                        .update(cx, |w, cx| {
+                            let _s = crate::devtools::span("check-folders");
+                            w.check_folders(cx)
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                    let (next, now) = shape(folders, dirs(cx)).await;
+                    folders = next;
+                    let Ok(path) = this.update(cx, |w, _| {
+                        w.current
+                            .as_ref()
+                            .filter(|_| !w.store.file_task_busy() && !w.tree_writes_pending())
+                            .and_then(|id| w.store.file_path(id))
+                    }) else {
+                        break;
+                    };
+                    let file = bg
+                        .spawn(async move {
+                            let path = path?;
+                            let meta = delu_doc::vfs::metadata(&path).ok()?;
+                            Some((path, meta.modified().ok()?, meta.len()))
+                        })
+                        .await;
+                    if file != last_file {
+                        let Ok(settled) = this.update(cx, |w, cx| {
+                            let _s = crate::devtools::span("refresh-external");
+                            w.refresh_external(None, cx)
+                        }) else {
+                            break;
+                        };
+                        last_file = if settled { file } else { None };
+                    }
+                    if now == last {
+                        continue;
+                    }
+                    // Only what changed; a top-level folder just added is listed as it is added.
+                    let changed: Vec<String> = now
+                        .iter()
+                        .filter(|(k, s)| last.iter().any(|(l, t)| l == k && t != s))
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    let reloaded = this.update(cx, |w, cx| {
+                        // Not mid-rename: the row under the field would be rebuilt.
+                        if w.rename.is_some()
+                            || w.move_dlg.is_some()
+                            || w.store.file_task_busy()
+                            || w.store.loading()
+                            || w.tree_writes_pending()
+                        {
+                            return false;
+                        }
+                        w.relist(changed, cx)
+                    });
+                    match reloaded {
+                        Ok(true) => last = now,
+                        Ok(false) => {}
+                        Err(_) => break,
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+
+    /// The directories the library watcher follows: each top-level folder's tree, its parent
+    /// (the folder appearing, going or being renamed), and the theme folder.
+    #[cfg(not(target_family = "wasm"))]
+    fn watch_paths(&self) -> Vec<(std::path::PathBuf, bool)> {
+        let mut paths = Vec::new();
+        for (_, dir) in self.store.top_keys_dirs() {
+            if dir.is_dir() {
+                paths.push((dir.clone(), true));
+            }
+            if let Some(parent) = dir.parent() {
+                paths.push((parent.to_path_buf(), false));
+            }
+        }
+        // `folders.json` (another program's `delu folders add` / `remove`), so the sidebar
+        // follows it without its own watcher and its 2 s look.
+        if let Some(dir) = delu_doc::top_folders::TopFolders::list_file().parent() {
+            paths.push((dir.to_path_buf(), false));
+        }
+        // Theme files: the active library's folder, else this computer's. A folder that does not
+        // exist yet is not watched; creating it is the app's own write, which reloads themes.
+        let themes = crate::themes::dir();
+        if themes.is_dir() {
+            paths.push((themes, false));
+        }
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    /// A top-level folder that is not on disk (an unplugged disk, a folder being renamed): the
+    /// watcher cannot report its return, so the old 2 s look stays until it is back.
+    #[cfg(not(target_family = "wasm"))]
+    fn any_top_folder_missing(&self) -> bool {
+        self.store.top_keys_dirs().iter().any(|(_, d)| !d.is_dir())
+    }
+
+    /// Wakes this window's library watcher (a `folders.json` change or a library switch).
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn poke_library(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(tx) = self.library_wake.as_mut() {
+            let _ = tx.try_send(());
+        }
+    }
+
+    /// Top-level folders `keys` listed again off the main thread (the folder watcher's look): each
     /// library takes over its writer when it wrote nothing meanwhile, else is listed
     /// here. False when another listing is still running (try again later).
     pub(crate) fn relist(&mut self, keys: Vec<String>, cx: &mut Context<Self>) -> bool {
@@ -3058,7 +3216,7 @@ impl Workspace {
 
     /// `on_stack`: the window being updated, if any (it can't be read now; it is this one).
     /// False when the file wasn't settled (unreadable or half written, a 画板
-    /// mid-gesture): the 2 s poll looks again even if the file stays as it is.
+    /// mid-gesture): the next folder event looks again even if the file stays as it is.
     /// Edits here go first, as a save: one that finds the file changed refuses
     /// to write over it (保存失败: 重试, 另存副本, 重新载入), a document and a 画板 alike.
     pub(crate) fn refresh_external(
@@ -3091,7 +3249,7 @@ impl Workspace {
                 self.open_note_refused(&f.id, cx);
                 return false;
             }
-            // The 2 s poll comes while the user types: the save goes off this thread when it can.
+            // A folder event can come while the user types: the save goes off this thread when it can.
             self.autosave(cx);
             return true;
         }
