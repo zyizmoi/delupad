@@ -3648,6 +3648,8 @@ pub(crate) fn localize(text: &str) -> &str {
         "对齐" => "Align",
         "上移块" => "Move block up",
         "下移块" => "Move block down",
+        "上移一段" => "Move paragraph up",
+        "下移一段" => "Move paragraph down",
         "复制文件地址" => "Copy file path",
         "已复制文件地址" => "File path copied",
         "已复制图片" => "Image copied",

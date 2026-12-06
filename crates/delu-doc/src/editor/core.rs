@@ -1318,6 +1318,257 @@ impl Core {
         }
     }
 
+    // ---- move a run
+
+    /// Whether [`Self::move_range`] would accept `source` to `to`.
+    /// Layout and paint use it to show an insertion caret only over a real
+    /// target, without touching the document.
+    pub fn can_move_range(&self, source: (Pos, Pos), to: Pos) -> bool {
+        self.plan_move(source, to).is_some()
+    }
+
+    /// The validated plan of a move: the ordered source and the destination
+    /// mapped through the deletion (the end block's tail joins the start
+    /// block). Refusals are the ones [`Self::move_range`] documents.
+    fn plan_move(&self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos, Pos)> {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return None;
+        }
+        let us = self.units();
+        let (s, e) = self.ordered_points(source.0, source.1, &us);
+        if s == e || s.block == TITLE || e.block == TITLE {
+            return None;
+        }
+        let si = self.unit_index(&us, s.block)?;
+        let ei = self.unit_index(&us, e.block)?;
+        let ti = self.unit_index(&us, to.block)?;
+        // Both ends text, and no atomic or table unit anywhere in the run.
+        if !us[si].text
+            || !us[ei].text
+            || us[si].scope.is_some()
+            || us[si].scope != us[ei].scope
+            || us[si..=ei].iter().any(|u| !u.text || self.is_code(u.id))
+            || [s.block, e.block, to.block]
+                .iter()
+                .any(|id| self.is_code(*id) || self.is_in_table(*id) || *id == TITLE)
+        {
+            return None;
+        }
+        self.text_of(to.block)?;
+        let s = Pos::new(s.block, s.offset.min(self.len_of(s.block)));
+        let e = Pos::new(e.block, e.offset.min(self.len_of(e.block)));
+        let to = Pos::new(to.block, to.offset.min(self.len_of(to.block)));
+        // The destination must lie before the start or after the end. Exactly
+        // at an edge is the run's own place, a no-op rather than an edit.
+        let before = ti < si || (ti == si && to.offset < s.offset);
+        let after = ti > ei || (ti == ei && to.offset > e.offset);
+        if !before && !after {
+            return None;
+        }
+        let mapped = if ti == ei && to.offset > e.offset {
+            Pos::new(s.block, s.offset + (to.offset - e.offset))
+        } else {
+            to
+        };
+        Some((s, e, mapped))
+    }
+
+    /// Move the text in `source` to `to`, as one undo step.
+    ///
+    /// The run may stay in one text block or span several. Inside one block it
+    /// is inserted inline and its character marks travel with it; across
+    /// blocks the selected blocks travel and are inserted at `to` with the
+    /// destination's block kind for the head and tail. The document is not
+    /// touched before this call. Smart punctuation and Markdown triggers are
+    /// not re-run: the run is already the writer's text.
+    ///
+    /// Refused, with no edit and no undo step: an empty source, a title, code,
+    /// a table, an atomic block at either end or in the run, whole-block or
+    /// cell selections, a destination inside the source (or exactly at its
+    /// edges, a no-op), and a destination in a title, code block, table or
+    /// atomic block.
+    ///
+    /// Returns the moved run's selection, or `None` when the move was refused.
+    pub fn move_range(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
+        let (s, e, mapped) = self.plan_move(source, to)?;
+        // Word joins: a word run that kept no spaces is separated again at the
+        // destination. A selection inside a word is not split by a new space.
+        let same_block = s.block == e.block;
+        let (mid_lead, mid_trail) = if same_block {
+            let t = self
+                .text_of(s.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
+            let a = s.offset.min(t.len());
+            let b = e.offset.min(t.len()).max(a);
+            let first = t[a..b].chars().next();
+            let last = t[a..b].chars().next_back();
+            let prev = t[..a].chars().next_back();
+            let next = t[b..].chars().next();
+            (
+                prev.is_some_and(|p| first.is_some_and(|f| word_char(p) && word_char(f))),
+                next.is_some_and(|n| last.is_some_and(|l| word_char(l) && word_char(n))),
+            )
+        } else {
+            (false, false)
+        };
+        // Extract from the selection (selected_blocks_content reads `sel`).
+        self.sel = Selection { anchor: s, head: e };
+        let blocks = self.selected_blocks_content();
+        if blocks.is_empty() {
+            return None;
+        }
+        let plain_head = blocks
+            .first()
+            .is_some_and(|b| matches!(b.kind, BlockKind::Text) && b.children.is_empty());
+        let run_first = blocks.first().and_then(first_text_char);
+        let run_last = blocks.last().and_then(last_text_char);
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        self.delete_selection_inner();
+        let mut mapped = mapped;
+        // The source join: one space between whole words now side by side, no
+        // doubled space when the run's own spaces stayed, and no space when
+        // the selection cut through a word.
+        if let Some(t) = self.text_of(s.block).map(|t| t.text.clone()) {
+            let at = s.offset.min(t.len());
+            let before = t[..at].chars().next_back();
+            let here = t[at..].chars().next();
+            let shift = match (before, here) {
+                (Some(' '), Some(' ')) => {
+                    self.text_mut(s.block)
+                        .unwrap()
+                        .replace(at..at + 1, &RichText::default());
+                    -1
+                }
+                (None, Some(' ')) if at == 0 => {
+                    self.text_mut(s.block)
+                        .unwrap()
+                        .replace(0..1, &RichText::default());
+                    -1
+                }
+                (Some(' '), None) => {
+                    self.text_mut(s.block)
+                        .unwrap()
+                        .replace(at - 1..at, &RichText::default());
+                    -1
+                }
+                (Some(b), Some(h)) if !mid_lead && !mid_trail && word_char(b) && word_char(h) => {
+                    let marks = self.text_of(s.block).map(|t| t.marks_at(at));
+                    self.text_mut(s.block).unwrap().insert_plain(
+                        at,
+                        " ",
+                        marks.unwrap_or_default(),
+                    );
+                    1
+                }
+                _ => 0,
+            };
+            if shift != 0 && mapped.block == s.block {
+                mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
+            }
+        }
+        if self.block(mapped.block).is_none() {
+            // The destination block was removed with the run (a child of a
+            // removed middle block); put it at the merged head instead.
+            self.sel = Selection::caret(Pos::new(s.block, s.offset));
+        } else {
+            self.sel = Selection::caret(mapped);
+        }
+        let (mut start, mut end) = self.paste_blocks_now(blocks)?;
+        // The destination joins. The leading space goes before the selection;
+        // the trailing one after it, outside the moved run.
+        if plain_head && !mid_lead && run_first.is_some_and(word_char) {
+            let t = self
+                .text_of(start.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
+            let at = start.offset.min(t.len());
+            if t[..at].chars().next_back().is_some_and(word_char) {
+                let marks = self.text_of(start.block).map(|t| t.marks_at(at));
+                self.text_mut(start.block).unwrap().insert_plain(
+                    at,
+                    " ",
+                    marks.unwrap_or_default(),
+                );
+                start.offset += 1;
+                if end.block == start.block && end.offset >= at {
+                    end.offset += 1;
+                }
+            }
+        }
+        if !mid_trail && run_last.is_some_and(word_char) {
+            let t = self
+                .text_of(end.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
+            let at = end.offset.min(t.len());
+            if t[at..].chars().next().is_some_and(word_char) {
+                let marks = self.text_of(end.block).map(|t| t.marks_at(at));
+                self.text_mut(end.block)
+                    .unwrap()
+                    .insert_plain(at, " ", marks.unwrap_or_default());
+            }
+        }
+        self.sel = Selection {
+            anchor: start,
+            head: end,
+        };
+        // A pasted container or a folded block at an edge is not a caret unit;
+        // put the selection on the nearest text unit before returning it.
+        self.fix_selection();
+        Some((self.sel.anchor, self.sel.head))
+    }
+
+    /// The keyboard alternative to a drag: move the selected text into the
+    /// previous or next text paragraph, keeping it selected. No-op at the
+    /// document's ends or when the neighbour is not a text block.
+    pub fn move_selection_paragraph(&mut self, down: bool) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let us = self.units();
+        let (s, e) = self.ordered_in(&us);
+        if s == e {
+            return false;
+        }
+        let Some(si) = self.unit_index(&us, s.block) else {
+            return false;
+        };
+        let Some(ei) = self.unit_index(&us, e.block) else {
+            return false;
+        };
+        let target = if down {
+            us[ei + 1..]
+                .iter()
+                .find(|u| u.text && u.id != TITLE)
+                .map(|u| Pos::new(u.id, self.len_of(u.id)))
+        } else {
+            us[..si]
+                .iter()
+                .rev()
+                .find(|u| u.text && u.id != TITLE)
+                .map(|u| Pos::new(u.id, 0))
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        self.move_range((s, e), target).is_some()
+    }
+
+    /// `ordered_points` with the units already at hand: earlier and later end
+    /// in document order.
+    fn ordered_points(&self, a: Pos, b: Pos, us: &[Unit]) -> (Pos, Pos) {
+        if a.block == b.block {
+            return if a.offset <= b.offset { (a, b) } else { (b, a) };
+        }
+        let (ia, ib) = (
+            self.unit_index(us, a.block).unwrap_or(0),
+            self.unit_index(us, b.block).unwrap_or(0),
+        );
+        if ia <= ib { (a, b) } else { (b, a) }
+    }
+
     /// Insert text at the selection. `\n` in a text block is a soft break.
     pub fn insert_text(&mut self, s: &str) {
         // An IME committing the composition the document already holds is not an edit: typing
@@ -4215,6 +4466,17 @@ impl Core {
         }
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
+        let _ = self.paste_blocks_now(blocks);
+    }
+
+    /// [`Self::paste_blocks`] after its caller took the undo snapshot: inserts
+    /// at the caret and returns the inserted range's first and last positions.
+    /// The first is the caret itself for text that joins the block's head, or
+    /// the first inserted block when the run starts with a block.
+    fn paste_blocks_now(&mut self, blocks: Vec<Block>) -> Option<(Pos, Pos)> {
+        if blocks.is_empty() {
+            return None;
+        }
         let p = self.delete_selection_inner();
         let mut blocks: Vec<Block> = blocks.iter().map(|b| b.fresh_ids()).collect();
         let is_plain = |b: &Block| matches!(b.kind, BlockKind::Text) && b.children.is_empty();
@@ -4237,7 +4499,7 @@ impl Core {
                 self.normalize();
                 self.caret_to_end_of(prev);
             }
-            return;
+            return Some((p, self.sel.head));
         }
         if self.is_code(p.block) {
             // Flattened to plain lines, two spaces per nesting level.
@@ -4263,7 +4525,7 @@ impl Core {
             let t = self.text_mut(p.block).unwrap();
             t.insert_plain(p.offset, &text, Marks::default());
             self.sel = Selection::caret(Pos::new(p.block, p.offset + text.len()));
-            return;
+            return Some((p, self.sel.head));
         }
         if self.is_in_table(p.block) {
             let n = blocks.len();
@@ -4272,11 +4534,12 @@ impl Core {
                 self.notice = Some("当前位置不支持粘贴表格");
             }
             if blocks.is_empty() {
-                return;
+                return None;
             }
         }
         let Some(cur) = self.block(p.block).cloned().filter(|b| b.kind.has_text()) else {
             // Caret on an atomic block: insert after it.
+            let first = blocks.first().map(|b| b.id)?;
             let mut prev = p.block;
             let last = blocks.last().unwrap().id;
             for b in blocks {
@@ -4286,17 +4549,21 @@ impl Core {
             }
             self.normalize();
             self.caret_to_end_of(last);
-            return;
+            let (start, end) = self.inserted_selection(Pos::new(first, 0), self.sel.head);
+            return Some((start, end));
         };
         let tail = self.text_mut(p.block).unwrap().split_off(p.offset);
         // First block merges into the head.
+        let plain_head = is_plain(&blocks[0]);
+        let block_start = (!plain_head).then(|| Pos::new(blocks[0].id, 0));
         let mut caret = Pos::new(p.block, p.offset);
-        if is_plain(&blocks[0]) {
+        if plain_head {
             let first = blocks.remove(0);
             let t = self.text_mut(p.block).unwrap();
             t.append(&first.text);
             caret = Pos::new(p.block, t.len());
         }
+        let start = block_start.unwrap_or(p);
         let mut prev = p.block;
         let mut last_inserted = None;
         let head_empty = self.len_of(p.block) == 0;
@@ -4328,13 +4595,16 @@ impl Core {
                 }
                 self.normalize();
                 self.caret_to_end_of(last);
-                return;
+                let (start, end) = self.inserted_selection(start, self.sel.head);
+                return Some((start, end));
             }
         } else {
             self.text_mut(p.block).unwrap().append(&tail);
         }
         self.normalize();
         self.sel = Selection::caret(caret);
+        let (start, end) = self.inserted_selection(start, self.sel.head);
+        Some((start, end))
     }
 
     /// Put the caret at the end of the last text unit inside block `id`
@@ -4358,6 +4628,49 @@ impl Core {
         let target = self.block(id).and_then(last).unwrap_or(id);
         let len = self.len_of(target);
         self.sel = Selection::caret(Pos::new(target, len));
+    }
+
+    /// The first or last visible caret unit inside `id` (itself included),
+    /// by its subtree: containers, folded children and atomic blocks are
+    /// skipped exactly as [`Self::units`] skips them.
+    fn unit_inside(&self, id: BlockId, first: bool) -> Option<BlockId> {
+        let path = self.path(id)?;
+        let us = self.units();
+        let mut found = None;
+        for u in us {
+            if let Some(p) = self.path(u.id)
+                && p.starts_with(&path)
+            {
+                if first {
+                    return Some(u.id);
+                }
+                found = Some(u.id);
+            }
+        }
+        found
+    }
+
+    /// A selection over inserted content may name a container at either end;
+    /// move it to the first/last paragraph inside so the selection is a valid
+    /// caret range and the fuzz/model invariant holds.
+    fn inserted_selection(&self, start: Pos, end: Pos) -> (Pos, Pos) {
+        let us = self.units();
+        let has = |id| us.iter().any(|u| u.id == id);
+        let start = if has(start.block) {
+            start
+        } else {
+            self.unit_inside(start.block, true)
+                .map(|id| Pos::new(id, 0))
+                .unwrap_or(start)
+        };
+        let end = if has(end.block) {
+            end
+        } else {
+            self.unit_inside(end.block, false)
+                .map(|id| Pos::new(id, self.len_of(id)))
+                .unwrap_or(end)
+        };
+        (start, end)
     }
 
     /// Paste plain text: newlines create paragraphs (or stay literal in code).
@@ -4467,6 +4780,34 @@ fn md_boundary(c: Option<char>) -> bool {
 /// closes it.
 fn opens_quote(c: Option<char>) -> bool {
     c.is_none_or(|c| c.is_whitespace() || "([{<\u{2018}\u{201c}\u{2014}\u{2013}".contains(c))
+}
+
+/// A character that a space belongs between when a moved word has to be
+/// separated again. CJK scripts do not use spaces between words, so Han, kana
+/// and Hangul are not word characters here even though Unicode calls them
+/// alphanumeric.
+fn word_char(c: char) -> bool {
+    c.is_alphanumeric()
+        && !crate::spacing::is_han(c)
+        && !matches!(c as u32, 0x3040..=0x30FF | 0xAC00..=0xD7AF | 0xFF66..=0xFF9F)
+}
+
+/// The first character a moved block shows, descending into containers.
+fn first_text_char(b: &Block) -> Option<char> {
+    b.text
+        .text
+        .chars()
+        .next()
+        .or_else(|| b.children.iter().find_map(first_text_char))
+}
+
+/// The last character a moved block shows, descending into containers.
+fn last_text_char(b: &Block) -> Option<char> {
+    b.children
+        .iter()
+        .rev()
+        .find_map(last_text_char)
+        .or_else(|| b.text.text.chars().next_back())
 }
 
 /// Whether `src` reads as a formula rather than a sentence: a command (`\alpha`), a script or
@@ -6632,5 +6973,172 @@ mod tests {
         // editor.
         assert_eq!(next_word("中文标题", 0), 3);
         assert_eq!(prev_word("中文标题", 12), 9);
+    }
+
+    fn text(c: &Core, id: BlockId) -> String {
+        c.text_of(id).unwrap().text.clone()
+    }
+
+    /// ⌥⌘↑/↓ and a drag share this: the moved text is an ordinary edit, the
+    /// run stays selected, and one undo brings everything back.
+    #[test]
+    fn move_range_keeps_marks_and_undoes_as_one_step() {
+        let mut c = doc("<title>t</title><p>alpha <b>beta</b> gamma</p>");
+        let a = id(&c, 1);
+        let (start, end) = c
+            .move_range((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(a, 16))
+            .unwrap();
+        assert_eq!(text(&c, a), "alpha gamma beta");
+        assert_eq!(&text(&c, a)[start.offset..end.offset], "beta");
+        let moved = c.text_of(a).unwrap().slice(start.offset..end.offset);
+        assert!(moved.runs.iter().all(|r| r.marks.bold));
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "alpha beta gamma");
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 6),
+                head: Pos::new(a, 10)
+            }
+        );
+    }
+
+    #[test]
+    fn can_move_range_is_the_same_rule_without_editing() {
+        let c = doc("<title>t</title><p>alpha beta</p><p>gamma</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        let source = (Pos::new(a, 6), Pos::new(a, 10));
+        assert!(c.can_move_range(source, Pos::new(a, 0)));
+        assert!(!c.can_move_range(source, Pos::new(a, 8)));
+        assert!(!c.can_move_range(source, Pos::new(a, 6)));
+        assert!(c.can_move_range(source, Pos::new(b, 0)));
+        assert!(!c.can_move_range(source, Pos::new(TITLE, 0)));
+    }
+
+    #[test]
+    fn move_range_before_the_source_and_across_blocks() {
+        let mut c = doc("<title>t</title><p>alpha beta gamma</p><p>three four</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        // Backwards inside one paragraph: beta goes to the front.
+        let (start, end) = c
+            .move_range((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(a, 0))
+            .unwrap();
+        assert_eq!(text(&c, a), "beta alpha gamma");
+        assert_eq!(&text(&c, a)[start.offset..end.offset], "beta");
+        // Across blocks: gamma joins the next paragraph at its start.
+        let (start, end) = c
+            .move_range((Pos::new(a, 11), Pos::new(a, 16)), Pos::new(b, 0))
+            .unwrap();
+        assert_eq!(text(&c, a), "beta alpha");
+        assert_eq!(text(&c, b), "gamma three four");
+        assert_eq!(&text(&c, b)[start.offset..end.offset], "gamma");
+        // One undo restores both blocks at once.
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "beta alpha gamma");
+        assert_eq!(text(&c, b), "three four");
+    }
+
+    #[test]
+    fn move_range_keeps_one_space_at_the_joins() {
+        let mut c = doc("<title>t</title><p>engine garden, meadow paper</p>");
+        let a = id(&c, 1);
+        // The selected word has no spaces of its own: both joins must keep one.
+        let (start, end) = c
+            .move_range((Pos::new(a, 7), Pos::new(a, 14)), Pos::new(a, 27))
+            .unwrap();
+        assert_eq!(text(&c, a), "engine meadow paper garden,");
+        assert_eq!(&text(&c, a)[start.offset..end.offset], "garden,");
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "engine garden, meadow paper");
+    }
+
+    #[test]
+    fn move_range_leaves_the_selection_on_text_units() {
+        let mut c = doc("<title>t</title><blockquote><p>abc</p></blockquote><p>def</p><p>ghi</p>");
+        let us: Vec<BlockId> = c.units().iter().map(|u| u.id).collect();
+        // The run starts inside a quote: the moved blocks begin with the quote
+        // container, which is not a caret unit.
+        let (s, e, to) = (us[1], us[2], us[3]);
+        let (start, end) = c
+            .move_range((Pos::new(s, 0), Pos::new(e, 2)), Pos::new(to, 3))
+            .unwrap();
+        let now: Vec<BlockId> = c.units().iter().map(|u| u.id).collect();
+        assert!(now.contains(&start.block), "{start:?} is on a unit");
+        assert!(now.contains(&end.block), "{end:?} is on a unit");
+    }
+
+    #[test]
+    fn move_range_into_a_list_keeps_the_list_item() {
+        let mut c = doc("<title>t</title><p>alpha beta</p><ul><li>gamma</li></ul>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        let (start, end) = c
+            .move_range((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(b, 5))
+            .unwrap();
+        assert_eq!(text(&c, a), "alpha");
+        assert_eq!(text(&c, b), "gamma beta");
+        assert_eq!(c.kind_of(b), Some(&BlockKind::Bullet));
+        assert_eq!(&text(&c, b)[start.offset..end.offset], "beta");
+    }
+
+    #[test]
+    fn move_range_refuses_the_edges_inside_and_unsuitable_blocks() {
+        let mut c =
+            doc("<title>t</title><p>alpha beta</p><pre lang=\"rust\"><code>cd</code></pre><hr/>");
+        let (a, code, hr) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let before = xml(&c);
+        for to in [Pos::new(a, 6), Pos::new(a, 8), Pos::new(a, 10)] {
+            assert_eq!(c.move_range((Pos::new(a, 6), Pos::new(a, 10)), to), None);
+        }
+        // Title, code and atomic destinations or sources are refused.
+        assert_eq!(
+            c.move_range((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(TITLE, 1)),
+            None
+        );
+        assert_eq!(
+            c.move_range((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(code, 1)),
+            None
+        );
+        assert_eq!(
+            c.move_range((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(hr, 0)),
+            None
+        );
+        assert_eq!(
+            c.move_range((Pos::new(code, 0), Pos::new(code, 2)), Pos::new(a, 0)),
+            None
+        );
+        assert_eq!(xml(&c), before);
+        assert!(!c.undo());
+    }
+
+    #[test]
+    fn move_range_refuses_a_table_cell() {
+        let mut c = doc("<title>t</title><table><tr><td><p>ab</p></td></tr></table><p>cd</p>");
+        let cell = id(&c, 1);
+        let out = id(&c, 2);
+        assert_eq!(
+            c.move_range((Pos::new(cell, 0), Pos::new(cell, 2)), Pos::new(out, 0)),
+            None
+        );
+    }
+
+    #[test]
+    fn moving_a_selection_by_a_paragraph() {
+        let mut c = doc("<title>t</title><p>one two</p><p>three four</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection {
+            anchor: Pos::new(b, 0),
+            head: Pos::new(b, 5),
+        };
+        assert!(c.move_selection_paragraph(false));
+        assert_eq!(text(&c, a), "three one two");
+        assert_eq!(text(&c, b), "four");
+        assert!(c.undo());
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(a, 3),
+        };
+        assert!(c.move_selection_paragraph(true));
+        assert_eq!(text(&c, a), "two");
+        assert_eq!(text(&c, b), "three four one");
     }
 }

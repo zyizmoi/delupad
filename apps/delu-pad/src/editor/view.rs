@@ -256,16 +256,18 @@ pub struct Editor {
     pub probes: RefCell<Vec<(super::overlays::Probe, Option<Bounds<Pixels>>)>>,
     pub marked: Option<(BlockId, Range<usize>)>,
     pub dragging: bool,
+    /// A run lifted by a pointer press inside the selection (`text_drag`).
+    pub(super) text_drag: Option<super::text_drag::TextDrag>,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
     pub(super) marquee: Option<Marquee>,
     /// A touch long press selected a word and its drag extends the selection (iOS).
     pub(super) long_press: bool,
     /// Text drag: the pointer's last position and when the page last scrolled
     /// under it (`text_autoscroll`).
-    drag_at: Option<Point<Pixels>>,
-    drag_scrolled: Option<web_time::Instant>,
+    pub(super) drag_at: Option<Point<Pixels>>,
+    pub(super) drag_scrolled: Option<web_time::Instant>,
     /// The window was active when the page first scrolled under the drag.
-    drag_active: Option<bool>,
+    pub(super) drag_active: Option<bool>,
     /// A press in the gap between blocks, for `gap_release`.
     pub gap_press: Option<Point<Pixels>>,
     pub hover: Option<BlockId>,
@@ -641,6 +643,7 @@ impl Editor {
             probes: RefCell::new(vec![]),
             marked: None,
             dragging: false,
+            text_drag: None,
             marquee: None,
             long_press: false,
             drag_at: None,
@@ -2608,6 +2611,9 @@ impl Editor {
         if !self.guard(window, cx) {
             return;
         }
+        if self.text_drag.is_some() {
+            return self.cancel_text_drag(window, cx);
+        }
         // 版本历史: the key binding reaches the editor before the window's
         // capture handler, so the drawer gets its own way out here.
         if self.preview || self.history_drawer {
@@ -3221,6 +3227,31 @@ impl Editor {
         }
     }
 
+    /// ⌘⌥↑ / ⌘⌥↓: the keyboard path to moving a text selection, for a screen
+    /// reader and for anyone who cannot drag. Whole-block selections keep
+    /// Alt+↑/↓ (they are blocks, not a run of text).
+    fn on_move_selection_up(
+        &mut self,
+        _: &k::MoveSelectionUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.move_selection_paragraph(false) {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_move_selection_down(
+        &mut self,
+        _: &k::MoveSelectionDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.move_selection_paragraph(true) {
+            self.changed(window, cx);
+        }
+    }
+
     /// Attach every editor action to the root element.
     pub fn register_actions(&self, d: Div, cx: &mut Context<Self>) -> Div {
         d.on_action(guard(cx, Self::on_move_left))
@@ -3310,6 +3341,8 @@ impl Editor {
             .on_action(guard(cx, Self::on_align_right))
             .on_action(guard(cx, Self::on_move_block_up))
             .on_action(guard(cx, Self::on_move_block_down))
+            .on_action(guard(cx, Self::on_move_selection_up))
+            .on_action(guard(cx, Self::on_move_selection_down))
     }
 
     // ---- mouse
@@ -3464,6 +3497,12 @@ impl Editor {
         // A plain click opens a link (the caret still lands).
         if ev.click_count == 1 && !ev.modifiers.shift && self.link_under(ev.position).is_some() {
             self.link_press(pos);
+        }
+        // A press inside the selection arms a move: the selection stays, and
+        // moving past 3 px lifts it. A click without a move collapses on release.
+        if ev.click_count == 1 && !ev.modifiers.shift && self.can_arm_text_drag(pos) {
+            self.arm_text_drag(pos, ev.position, window, cx);
+            return cx.notify();
         }
         self.core.clear_block_sel();
         self.goal_x = None;
@@ -3725,6 +3764,9 @@ impl Editor {
     /// the page like a block drag does, 600px/s, and the selection follows
     /// (#132). Runs every frame; the pointer may not move meanwhile.
     pub(super) fn text_autoscroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.text_drag.is_some() {
+            return self.text_drag_autoscroll(window, cx);
+        }
         let Some(at) = self.drag_at.filter(|_| self.dragging) else {
             return;
         };
@@ -3817,6 +3859,14 @@ impl Editor {
                 _ => self.end_col_drag(window, cx),
             }
             return;
+        }
+        if self.text_drag.is_some() {
+            return self.text_drag_move(
+                ev.position,
+                ev.pressed_button == Some(MouseButton::Left),
+                window,
+                cx,
+            );
         }
         if self.dragging {
             match ev.pressed_button {
