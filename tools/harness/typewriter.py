@@ -32,7 +32,10 @@ def fixture(name, typewriter=True, motion="high", paragraphs=80, long=False, foc
     source = work / (name + "-source")
     (source / "docs").mkdir(parents=True)
     (source / "index.json").write_text(json.dumps({doc_id: {"created": 1, "modified": 1, "opened": 1}}))
+    # prefs_schema 1: this fixture's typewriter/focus values are choices, not schema-0 defaults the
+    # app would migrate to on.
     (source / "preferences.json").write_text(json.dumps({
+        "prefs_schema": 1,
         "theme": "craft", "appearance": appearance, "paragraph_focus": focus, "english": True, "seen_version": "9.9.9",
         "auto_update": False, "quick_hotkey": False, "typewriter": typewriter, "motion": motion,
     }))
