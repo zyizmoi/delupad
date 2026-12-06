@@ -315,6 +315,15 @@ pub fn set_os_reduced(on: bool) {
 pub fn set_level(level: Level) {
     PREF.store(level.code(), Ordering::Relaxed);
 }
+/// The Motion setting's level: "off" is Off, "low" is Gentle, and empty (the default) or the
+/// older "high" is Playful. Pure, so the default is a test.
+pub fn level_of_setting(setting: &str) -> Level {
+    match setting {
+        "off" => Level::Off,
+        "low" => Level::Gentle,
+        _ => Level::Playful,
+    }
+}
 /// What a setting and the system's own preference come to: the system wins, and Off is Off.
 fn level_of(os_reduced: bool, pref: Level) -> Level {
     if os_reduced { Level::Off } else { pref }
