@@ -38,4 +38,12 @@ public final class NativeBridge {
      * an implausible value is ignored.
      */
     public static native void setDisplayMaxRefreshRate(float hz);
+
+    /**
+     * Reports the rate the display is *running* at (from `Display.getRefreshRate()`), pushed once
+     * a second by the host Activity. The native implementation lives in `gpui_android` (`delu`
+     * patch 0114): the Perf HUD shows it next to the panel's top rate, which is the difference
+     * between "the panel can do 120" and "the panel is doing 120".
+     */
+    public static native void setPanelRefreshRate(float hz);
 }
