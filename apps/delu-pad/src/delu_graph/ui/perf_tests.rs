@@ -9,8 +9,13 @@ use delu_graph::{Edge, EdgeId, EdgeType, GraphData, NoteKey, Origin};
 use super::paint::{LINE_PATHS, line_path, stroke_of};
 use super::scene::{ALL_ON, Camera, EdgeStyle, Frame, Params, Scene, hit_edge, hit_node};
 
-/// A scene of `n` notes laid on a jittered grid with `2n` lines between near neighbours.
-pub(super) fn grid_scene(n: usize) -> Scene {
+/// The grid graph and its places, so a bench can build it twice (at its places, then moved). The strides keep one
+/// in that many down-links or diagonals, so a bench can land either side of the hairball guard.
+fn grid_graph(
+    n: usize,
+    down_every: usize,
+    diag_every: usize,
+) -> (GraphData, Vec<(NoteKey, delu_graph::Point)>) {
     let mut g = GraphData::default();
     let mut pos = Vec::new();
     let side = (n as f32).sqrt().ceil() as usize;
@@ -33,6 +38,12 @@ pub(super) fn grid_scene(n: usize) -> Scene {
             if i % side == side - 1 && j != side {
                 continue;
             }
+            if j == side && down_every > 1 && i % down_every != 0 {
+                continue;
+            }
+            if j == side + 1 && diag_every > 3 && i % diag_every != 0 {
+                continue;
+            }
             let t = i + j;
             if t >= n || (j == side + 1 && i % 3 != 0) {
                 continue;
@@ -47,7 +58,26 @@ pub(super) fn grid_scene(n: usize) -> Scene {
             ));
         }
     }
+    (g, pos)
+}
+
+/// A scene of `n` notes laid on a jittered grid with `2n` lines between near neighbours.
+pub(super) fn grid_scene(n: usize) -> Scene {
+    let (g, pos) = grid_graph(n, 1, 3);
     Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new())
+}
+
+/// The same grid, at its places and moved (a layout landing), for the settle bench.
+fn moved_grid_scene(n: usize, down_every: usize, diag_every: usize) -> (Scene, Scene) {
+    let (g, pos) = grid_graph(n, down_every, diag_every);
+    let empty = std::collections::HashMap::new();
+    let at = Scene::build(&g, &pos, &[], |_| None, &empty);
+    let moved: Vec<_> = pos
+        .iter()
+        .map(|(k, p)| (k.clone(), [p[0] * 0.94 + 12., p[1] * 1.06 + 8.]))
+        .collect();
+    let to = Scene::build(&g, &moved, &[], |_| None, &empty);
+    (at, to)
 }
 
 pub(super) fn params(cam: Camera) -> Params<'static> {
@@ -119,8 +149,9 @@ fn frame_cost_for_500_notes_and_1000_lines() {
 
 use super::canvas::{COUNTS, Cells, GraphCanvas, Input, Out, PAINT_NS, PAINT_SAMPLES, Sink};
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement, Render,
-    Styled, TestAppContext, Window, div, point, px,
+    AppContext as _, Background, Bounds, ContentMask, Context, Entity, IntoElement, Modifiers,
+    MouseButton, PaintedPath, ParentElement, Render, Styled, TestAppContext, Window, div, point,
+    px, size, transparent_black,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -149,11 +180,14 @@ struct Rig {
 }
 
 fn rig(cx: &mut TestAppContext, notes: usize) -> (Rig, &mut gpui::VisualTestContext) {
+    rig_with(cx, Rc::new(grid_scene(notes)))
+}
+
+fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::VisualTestContext) {
     cx.update(|cx| {
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
         let _ = cx;
     });
-    let scene = Rc::new(grid_scene(notes));
     let cells = Cells::default();
     let seen = Rc::new(RefCell::new(Vec::new()));
     let sink: Sink = {
@@ -741,4 +775,243 @@ fn frame_cost_for_2000_notes(cx: &mut TestAppContext) {
         "graph 2k pan at zoom 1.0 (dev profile): G5 canvas paint p50 {p50:.2} ms, p95 {p95:.2} ms, max {max:.2} ms over {painted} paints; before G5 p50 {old_p50:.2} ms, p95 {old_p95:.2} ms, max {old_max:.2} ms over {old_painted} paints"
     );
     assert!(fit_us < 200_000. && near_us < 300_000. && p95 < 50.);
+}
+
+/// Runs one settle at `cam` and prints what each frame cost: the canvas paint (the frame's preparation
+/// included), the frame preparation alone, the line group stroked and binned, and the instance records a custom
+/// primitive would build instead. Leaves the clock at the last settle frame, for its line probe.
+fn measure_settle(
+    rig: &Rig,
+    vcx: &mut gpui::VisualTestContext,
+    scene: &Rc<Scene>,
+    name: &str,
+    cam: Camera,
+    frames: u32,
+    step: std::time::Duration,
+) {
+    use crate::design::motion;
+    let wide = Params {
+        line_margin: super::paint::PathCache::MARGIN,
+        ..params(cam)
+    };
+    // frame preparation alone, as the canvas runs it each frame while the settle moves the notes
+    let prep_us = avg_us(10, || {
+        for i in 0..frames {
+            motion::freeze(Some(step * i));
+            std::hint::black_box(scene.frame(&wide));
+        }
+    }) / f64::from(frames);
+    // the camera, then one paint at age 0 to warm the atlas and the line cache
+    rig.cells.cam.set(Some(cam));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    rig.canvas.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    // the frames the canvas paints: one per 16 ms step over the settle, then the rest frame
+    let mut built_per_frame = Vec::new();
+    let mut last_built = rig.canvas.read_with(vcx, |c, _| c.path_cache().built);
+    let mut stats = None;
+    let mut settle_frames = 0;
+    let mut ms = Vec::new();
+    for i in 0..=frames {
+        motion::freeze(Some(step * i));
+        PAINT_SAMPLES.with(|s| s.borrow_mut().clear());
+        rig.canvas.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        let (built, s) = rig
+            .canvas
+            .read_with(vcx, |c, _| (c.path_cache().built, c.stats));
+        built_per_frame.push(built - last_built);
+        last_built = built;
+        stats = Some(s);
+        // a step may paint more than once (a deferred notify): the step's cost is all of it
+        let step_ms: f64 = PAINT_SAMPLES
+            .with(|s| std::mem::take(&mut *s.borrow_mut()))
+            .into_iter()
+            .map(|ns| ns as f64 / 1e6)
+            .sum();
+        assert!(step_ms > 0., "no paint on settle step {i}");
+        ms.push(step_ms);
+        if scene.settling() {
+            settle_frames += 1;
+        }
+    }
+    let rest_ms = ms.pop().expect("the rest frame");
+    let total: f64 = ms.iter().sum();
+    let mut sorted = ms.clone();
+    let stats = stats.expect("a frame was painted");
+    println!(
+        "graph 2k settle at {name} (dev profile): {settle_frames} frames + 1 rest over {:?}; canvas paint p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms, total {total:.1} ms; rest frame {rest_ms:.2} ms; scene.frame prep {prep_us:.0} us per frame; {} paths, {} quads, {} labels; line groups rebuilt over the settle {}",
+        motion::settle_len(),
+        pct(&mut sorted, 50.),
+        pct(&mut sorted, 95.),
+        pct(&mut sorted, 100.),
+        stats.paths,
+        stats.quads,
+        stats.labels,
+        built_per_frame.iter().sum::<usize>(),
+    );
+    assert!(sorted.iter().all(|m| *m > 0.));
+    assert!(pct(&mut sorted, 100.) < 200.);
+
+    // the last settle frame: its lines' CPU cost, and the instance records a custom primitive would build instead
+    motion::freeze(Some(step * (frames - 1)));
+    let last = Rc::new(scene.frame(&wide));
+    let mut grouped: std::collections::HashMap<(u8, bool), Vec<&super::scene::DrawEdge>> =
+        Default::default();
+    for e in &last.edges {
+        grouped
+            .entry((e.style as u8, e.proposed))
+            .or_default()
+            .push(e);
+    }
+    let groups: Vec<_> = grouped.into_values().collect();
+    let o = point(px(0.), px(0.));
+    let mask = ContentMask {
+        bounds: Bounds::new(point(px(0.), px(0.)), size(px(1200.), px(800.))),
+    };
+    let mut tiles = 0usize;
+    let line_us = avg_us(20, || {
+        let mut n = 0usize;
+        for es in &groups {
+            let st = stroke_of(es[0].style, es[0].proposed, es[0].count);
+            let offsets: &[f32] = if es[0].style == EdgeStyle::Tension {
+                &[-1.75, 1.75]
+            } else {
+                &[0.]
+            };
+            for off in offsets {
+                if let Some(p) = line_path(es, o, &st, *off) {
+                    n += PaintedPath::new(p, 1., mask, Background::from(transparent_black()))
+                        .tile_count();
+                }
+            }
+        }
+        std::hint::black_box(n);
+    });
+    for es in &groups {
+        let st = stroke_of(es[0].style, es[0].proposed, es[0].count);
+        if let Some(p) = line_path(es, o, &st, 0.) {
+            tiles +=
+                PaintedPath::new(p, 1., mask, Background::from(transparent_black())).tile_count();
+        }
+    }
+    // what the renderer walks each frame for those paths: paints, curves and tiles appended to the instance arrays
+    let paths: Vec<PaintedPath> = groups
+        .iter()
+        .flat_map(|es| {
+            let st = stroke_of(es[0].style, es[0].proposed, es[0].count);
+            let offsets: &[f32] = if es[0].style == EdgeStyle::Tension {
+                &[-1.75, 1.75]
+            } else {
+                &[0.]
+            };
+            offsets.iter().filter_map(move |off| {
+                line_path(es, o, &st, *off)
+                    .map(|p| PaintedPath::new(p, 1., mask, Background::from(transparent_black())))
+            })
+        })
+        .collect();
+    let mut paints: Vec<gpui::PathPaint> = Vec::new();
+    let mut curves: Vec<gpui::PathCurve> = Vec::new();
+    let mut path_tiles: Vec<gpui::PathTile> = Vec::new();
+    let append_us = avg_us(20, || {
+        paints.clear();
+        curves.clear();
+        path_tiles.clear();
+        for p in &paths {
+            p.append_to(&mut paints, &mut curves, &mut path_tiles);
+        }
+        std::hint::black_box((curves.len(), path_tiles.len()));
+    });
+    let path_bytes = paints.len() * size_of::<gpui::PathPaint>()
+        + curves.len() * size_of::<gpui::PathCurve>()
+        + path_tiles.len() * size_of::<gpui::PathTile>();
+    let mut nodes: Vec<[f32; 4]> = Vec::with_capacity(last.nodes.len());
+    let mut edges: Vec<[f32; 6]> = Vec::with_capacity(last.edges.len());
+    let inst_us = avg_us(100, || {
+        nodes.clear();
+        edges.clear();
+        for n in &last.nodes {
+            nodes.push([n.p[0], n.p[1], n.r, n.style as u8 as f32]);
+        }
+        for e in &last.edges {
+            let w = stroke_of(e.style, e.proposed, e.count).width;
+            edges.push([e.a[0], e.a[1], e.b[0], e.b[1], w, e.style as u8 as f32]);
+        }
+        std::hint::black_box((nodes.len(), edges.len()));
+    });
+    println!(
+        "graph 2k settle at {name}: guard {}, {} nodes, {} edges ({} visible lines), {} labels; line geometry stroked and binned {line_us:.0} us per frame ({tiles} tiles), its path instances appended {append_us:.0} us ({path_bytes} bytes); instance records a custom primitive must build {inst_us:.1} us ({} bytes a frame)",
+        last.guard,
+        last.nodes.len(),
+        last.edges.len(),
+        last.lines,
+        last.labels.len(),
+        nodes.len() * 16 + edges.len() * 24,
+    );
+}
+
+/// G1 (docs/plans/gpu-ui-ideas.html): what the Graph's layout settle costs the canvas at 2,000 notes, at the fit
+/// view the Graph opens on (where this grid is above the hairball guard) and at zoom 1.0 where the lines and the
+/// note labels are on. The scene moves as a layout landing does, so every frame rebuilds the frame and restrokes
+/// every line. Wall clock, dev profile (an upper bound); the numbers go in PERFORMANCE.md, "G1 GPU graph settle".
+#[gpui::test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn settle_cost_for_2000_notes(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let (prev, moved) = moved_grid_scene(2000, 1, 3);
+    let scene = Rc::new(moved.settle_from(Some(&prev)));
+    assert!(scene.settling(), "Playful is the test default");
+    let (rig, vcx) = rig_with(cx, scene.clone());
+    let fit = rig.cells.cam.get().expect("fitted");
+    let step = std::time::Duration::from_millis(16);
+    let frames = motion::settle_len().as_millis() as u32 / 16 + 1;
+    measure_settle(&rig, vcx, &scene, "fit", fit, frames, step);
+    measure_settle(
+        &rig,
+        vcx,
+        &scene,
+        "near zoom 1.0",
+        Camera { zoom: 1., ..fit },
+        frames,
+        step,
+    );
+    motion::freeze(Some(motion::settle_len()));
+    assert!(!scene.settling(), "the settle is over after 520 ms");
+    motion::freeze(None);
+}
+
+/// G1: the heaviest picture the design allows at fit, just under the hairball guard: 2,000 notes and 2,770
+/// visible lines, so every line is drawn and restroked each settle frame. The bench above is above the guard and
+/// draws none at fit, so this is the case that decides the spike.
+#[gpui::test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn settle_cost_at_fit_below_the_hairball_guard(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let (prev, moved) = moved_grid_scene(2000, 3, 12);
+    assert!(
+        (2_500..3_000).contains(&moved.edges.len()),
+        "{} lines, not just under the guard",
+        moved.edges.len()
+    );
+    let scene = Rc::new(moved.settle_from(Some(&prev)));
+    assert!(scene.settling(), "Playful is the test default");
+    let (rig, vcx) = rig_with(cx, scene.clone());
+    let fit = rig.cells.cam.get().expect("fitted");
+    let step = std::time::Duration::from_millis(16);
+    let frames = motion::settle_len().as_millis() as u32 / 16 + 1;
+    measure_settle(
+        &rig,
+        vcx,
+        &scene,
+        "fit, just below the guard",
+        fit,
+        frames,
+        step,
+    );
+    motion::freeze(Some(motion::settle_len()));
+    assert!(!scene.settling(), "the settle is over after 520 ms");
+    motion::freeze(None);
 }
