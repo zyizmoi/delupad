@@ -42,6 +42,10 @@ pub(super) struct TextDrag {
     pub phase: Phase,
     /// The last valid insertion point under the pointer, for the caret.
     pub target: Option<Pos>,
+    /// Where the insertion caret is drawn (window coords) and its line height;
+    /// taken when the target changes, because the layout cache is cleared for
+    /// each frame before the overlay is built.
+    pub caret: Option<(Point<Pixels>, Pixels)>,
     /// The blocks the lifted run covers; their selection fill is hidden.
     pub covered: Vec<BlockId>,
     /// The card's plain text, taken once at the lift.
@@ -56,6 +60,7 @@ impl TextDrag {
             at: press,
             phase: Phase::Armed,
             target: None,
+            caret: None,
             covered: vec![],
             card_text: String::new(),
         }
@@ -162,8 +167,14 @@ impl Editor {
             self.core
                 .can_move_range((d.source.anchor, d.source.head), *p)
         });
+        let caret = target.and_then(|p| {
+            let cache = self.cache.borrow();
+            let l = cache.get(&p.block)?;
+            Some((l.position_for(p.offset), l.line_height))
+        });
         if let Some(d) = &mut self.text_drag {
             d.target = target;
+            d.caret = caret;
         }
         cx.notify();
     }
@@ -216,13 +227,12 @@ impl Editor {
             }
         }
         self.toolbar_hidden = false;
-        window.request_animation_frame();
         cx.notify();
     }
 
     /// Esc, a lost window or a pointer cancel: no edit, the selection is the
     /// one from before the lift.
-    pub(super) fn cancel_text_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn cancel_text_drag(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.text_drag.take().is_none() {
             return;
         }
@@ -230,7 +240,6 @@ impl Editor {
         self.drag_scrolled = None;
         self.drag_active = None;
         self.toolbar_hidden = false;
-        window.request_animation_frame();
         cx.notify();
     }
 
@@ -281,26 +290,33 @@ impl Editor {
             .occlude()
             .cursor(CursorStyle::ClosedHand);
         // The insertion caret at the target, above the page and below the card.
-        if let Some(t) = d.target
-            && let Some(b) = self.probe(super::overlays::Probe::Point(t))
-        {
-            let x = b.origin.x - origin.x - px(1.);
-            let y = b.origin.y - origin.y;
+        if let Some((p, h)) = d.caret {
+            let x = p.x - origin.x - px(1.);
+            let y = p.y - origin.y;
             layer = layer.child(
                 div()
+                    .id("text-drag-caret")
+                    .debug_selector(|| "text-drag-caret".into())
                     .absolute()
                     .left(x)
                     .top(y)
                     .w(px(2.))
-                    .h(b.size.height)
+                    .h(h)
                     .rounded(px(1.))
                     .bg(crate::feishu_theme::Theme::caret()),
             );
         }
         let card = self.lift_card(&d.card_text)?;
         let at = d.at - origin;
+        let card = div()
+            .id("text-drag-card")
+            .debug_selector(|| "text-drag-card".into())
+            .absolute()
+            .left(at.x + px(LIFT_DX))
+            .top(at.y + px(LIFT_DY))
+            .child(card);
         Some(
-            deferred(layer.child(card.left(at.x + px(LIFT_DX)).top(at.y + px(LIFT_DY))))
+            deferred(layer.child(card))
                 .with_priority(4)
                 .into_any_element(),
         )
@@ -315,7 +331,6 @@ impl Editor {
         }
         Some(
             div()
-                .absolute()
                 .w(px(CARD_W))
                 .max_h(px(260.))
                 .overflow_hidden()
@@ -354,5 +369,22 @@ impl Editor {
             .filter(|u| u.text)
             .map(|u| u.id)
             .collect()
+    }
+}
+
+#[cfg(test)]
+impl Editor {
+    /// Test-only: what the drag reads from `at`, and the target it kept.
+    pub(crate) fn text_drag_debug(
+        &self,
+        at: gpui::Point<gpui::Pixels>,
+    ) -> (Option<(BlockId, usize)>, Option<(BlockId, usize)>) {
+        (
+            self.pos_at(at).map(|(p, _)| (p.block, p.offset)),
+            self.text_drag
+                .as_ref()
+                .and_then(|d| d.target)
+                .map(|p| (p.block, p.offset)),
+        )
     }
 }
