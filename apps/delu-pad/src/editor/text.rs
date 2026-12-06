@@ -2077,6 +2077,8 @@ impl Element for RichTextElement {
         cx: &mut App,
     ) {
         let bounds = self.spec.shifted(bounds);
+        #[cfg(debug_assertions)]
+        gpui::set_glyph_probe_tag(self.id.0);
         let cache = self.cache.borrow();
         let Some(layout) = cache.get(&self.id) else {
             return;
@@ -2489,6 +2491,8 @@ impl Element for RichTextElement {
                 .corner_radii(px(1.)),
             );
         }
+        #[cfg(debug_assertions)]
+        gpui::set_glyph_probe_tag(0);
     }
 }
 
