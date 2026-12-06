@@ -1207,4 +1207,64 @@ The HUD's panel is now opaque (`Token::Raised`, no alpha): at 86 % the note's te
 the figures stopped being readable over dense text.
 
 Reproduce: the six-swipe measurement is the one above. `--timestats` needs no root on the emulator;
-`input swipe` at the same coordinates and duration makes the runs comparable.
+`input swipe` at the same coordinates and duration makes the runs comparable. The idle row's
+wake-up figure was measured before the next section's idle-timer change; with it, `android_main`
+wakes 0.1 times a second and the `gpui-vsync` helper none at all.
+## Idle timers become OS events (6 Dec 2026)
+
+Vendor patch 0108 made the Android run loop sleep when nothing was due, but the app still ran five
+periodic timers, and the picture sweep ran every 2 s even with no picture. Each waits on a signal
+now:
+
+| Was | Now |
+|---|---|
+| `local_files::deliver`, a 250 ms loop | a `futures` channel sent by `push_urls` (a Finder open, a `delu://` link) |
+| the editor countdown, a 250 ms loop | one wake at the countdown's own next digit change while it is drawn (`countdown_arm`), stopped when none has time left |
+| `settings::watch_themes`, an 800 ms `stamp()` | the theme folder in the window's `PathWatcher`; the *system* appearance was already event-driven (`Window::observe_window_appearance`, macOS `view_did_change_effective_appearance`, web `prefers-color-scheme`, Android `ConfigChanged`) |
+| the 2 s loop in `app.rs` (top-folder presence, folder shapes, the open note's metadata) | one `notify` watcher per window (`fs_watch`) over each top-level folder (recursive), its parent, `folders.json`'s folder and the theme folder; the same checks run once per debounced batch |
+| `follow_folder_list`, a 2 s look at `folders.json` | the same watcher; one look at start and on a batch |
+| the picture sweep, 2 s | poked by a finished decode; sleeps with no decoded picture |
+| the reminder panel, a 30 s ticker | armed when the panel opens, stops when it closes |
+
+The remaining fallback is a top-level folder missing from the disk (an unplugged disk): no watcher
+can report its return, so the old 2 s look stays for as long as one is missing. A watcher that
+cannot start (permissions, the platform refusing it) also keeps that cadence.
+
+**Prior art.** The app's `delu_sync::watch::LibraryWatch` (`delu_native::VaultWatcher`, `notify`,
+debounced) and `sync_start`'s `next_wait` + one mpsc wake; GPUI's appearance observers above. The
+new general watcher is `delu_native::PathWatcher`, the same OS events with no vault mapping.
+
+**Android.** The `delu_phone` AVD (`sdk_gphone64_arm64`, API 36), one note open with the keyboard
+up, 20 s after launch, no input during the windows, on the tree that also has 0109's vsync clock.
+The app's loop is the `android_main` thread; `/proc/<pid>/status` reports only the thread-group
+leader, so its own file is read. The 0109 helper thread (`gpui-vsync`) is parked in its looper when
+idle: 0 voluntary switches in both windows (no callback is posted), and every thread of the process
+togethered moved 1 time in 10 s and 6 times in 30 s. `dumpsys gfxinfo` counted 1 frame, from the tap.
+
+| `android_main`, 30 s window | Before (main + 0108) | After |
+|---|---:|---:|
+| Voluntary context switches | 15.7 /s (470) | 0.1 /s (0 in 10 s, 3 in 30 s) |
+| CPU (one core = 100 %) | 0.33 % (10 ticks of 10 ms) | 0.0 % (0 ticks in 10 s, 2 in 30 s) |
+| Frames drawn at rest (`dumpsys gfxinfo`) | 0 | 0 |
+
+**macOS.** `python3 tools/perf/idle_probe.py <binary> short --warmup 30 --seconds 20
+--hidden-seconds 10` on a debug binary, scratch library in a temporary `DELU_HOME`; before is main
+(`db51023d`), after is this change.
+
+| `short`, visible | Before | After |
+|---|---:|---:|
+| CPU | 0.133 % | 0.033 % |
+| Wake-ups/s (`rusage` package idle + interrupt) | 7.31 | 2.29 |
+| Physical footprint | 53.0 MiB | 52.6 MiB |
+
+Hidden, the old build was 0.14 % and 7.47/s; the new one 0.084 % and 2.79/s. The macOS floor is
+not zero because `notify`'s FSEvents backend re-checks its run loop every 0.5 s
+(`RUNLOOP_STOP_RECHECK_SECONDS` in notify 9), so one watcher wakes about twice a second even while
+the folders are calm; a sleeping process measures 0. The app now runs one such watcher of its own
+(the sync's `LibraryWatch` is another when it is started). Android's inotify watchers block, which
+is why it reaches 0.1/s. A future change could share one watcher between the app and the sync, or
+use kqueue on macOS for the small flat folders, and remove the last 2/s.
+
+Reproduce the Android numbers with the example from the section above (`sh -s` script reading
+`voluntary_ctxt_switches` for `android_main` over 10 s and 30 s, and `dumpsys gfxinfo`); for macOS
+run the probe on a debug `cargo build -p delu-pad --bin delu-pad`.

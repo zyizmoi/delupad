@@ -175,6 +175,7 @@ impl SharedStore {
     }
     /// `folders.json` as it is now against the list here: top-level folders another program
     /// (the `delu` CLI) added there, and the keys of those it removed (`TopFolders::changed_elsewhere`).
+    #[cfg(not(target_family = "wasm"))]
     pub fn changed_elsewhere(
         &self,
         now: &[delu_doc::top_folders::TopFolderEntry],
@@ -182,6 +183,7 @@ impl SharedStore {
         self.0.borrow().tops.changed_elsewhere(now)
     }
     /// Top-level folders another program added to the list, opened here; their keys.
+    #[cfg(not(target_family = "wasm"))]
     pub fn adopt_folders(&self, added: Vec<delu_doc::top_folders::TopFolderEntry>) -> Vec<String> {
         let keys = added.iter().map(|e| e.key.clone()).collect();
         for e in added {
@@ -200,6 +202,7 @@ impl SharedStore {
     /// Each top-level folder against the disk: one whose folder is gone (no `.delu/library/format.json`
     /// any more) closes and leaves the window; one gone before that is back opens again.
     /// The keys lost and found.
+    #[cfg(not(target_family = "wasm"))]
     pub fn check_presence(&self) -> (Vec<String>, Vec<String>) {
         let mut sh = self.0.borrow_mut();
         let here = |p: &Path| {
@@ -1199,7 +1202,7 @@ impl SharedStore {
     pub fn front_matter_of(&self, id: &str) -> String {
         self.on(id, |s| s.front_matter_of(id)).unwrap_or_default()
     }
-    /// Every open top-level folder by key, for the 2 s look.
+    /// Every open top-level folder by key, for the folder-shape look.
     pub fn top_keys_dirs(&self) -> Vec<(String, PathBuf)> {
         self.0
             .borrow()

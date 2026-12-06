@@ -351,8 +351,8 @@ pub(super) struct RmUi {
     /// The two selects (their lists hang under them).
     selects: [Rc<Cell<Option<Bounds<Pixels>>>>; 2],
     list: ScrollHandle,
-    /// Redraws the chips as days and statuses change.
-    _tick: Task<()>,
+    /// A 30 s tick is running (only while the panel is open): the countdown labels in it change.
+    tick_armed: Rc<Cell<bool>>,
 }
 
 impl RmUi {
@@ -368,34 +368,51 @@ impl RmUi {
             window,
             |e: &mut Editor, _, ev: &TextFieldEvent, window, cx| e.on_reminder_time(ev, window, cx),
         )];
-        let tick = cx.spawn(async |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_secs(30))
-                    .await;
-                // the countdown labels live in the panel: a closed panel has nothing to redraw
-                if this
-                    .update(cx, |e, cx| {
-                        if e.rm.panel.is_some() {
-                            cx.notify()
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
         (
             RmUi {
                 panel: None,
                 time,
                 selects: Default::default(),
                 list: ScrollHandle::new(),
-                _tick: tick,
+                tick_armed: Rc::new(Cell::new(false)),
             },
             subs,
         )
+    }
+
+    /// Arms the panel's 30 s redraw. The countdown labels live in the panel: a closed panel has
+    /// nothing to redraw, so the tick stops there and the next open arms a new one.
+    fn reminder_tick_arm(&self, cx: &mut Context<Editor>) {
+        if self.tick_armed.replace(true) {
+            return;
+        }
+        let armed = self.tick_armed.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(30))
+                    .await;
+                let open = this
+                    .update(cx, |e, cx| {
+                        if e.rm.panel.is_some() {
+                            cx.notify();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !open {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |e, _| {
+                if Rc::ptr_eq(&armed, &e.rm.tick_armed) {
+                    e.rm.tick_armed.set(false);
+                }
+            });
+        })
+        .detach();
     }
 }
 
@@ -436,6 +453,7 @@ impl Editor {
             month: (y, m),
             drop: None,
         });
+        self.rm.reminder_tick_arm(cx);
         self.sync_reminder_time(&r, cx);
         self.core.clear_block_sel();
         self.slash = None;

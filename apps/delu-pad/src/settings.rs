@@ -19,7 +19,7 @@ use gpui::{prelude::FluentBuilder, *};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 
 // ---- preferences
 
@@ -732,37 +732,6 @@ fn open_in_editor(p: &std::path::Path, cx: &mut App) {
         return;
     }
     cx.open_url(&format!("file://{}", p.display()));
-}
-
-/// Theme files are watched: saving one in an editor redraws at once.
-pub(crate) fn watch_themes(cx: &mut Context<Workspace>) {
-    static LAST: Mutex<Option<Vec<(std::path::PathBuf, web_time::SystemTime, u64)>>> =
-        Mutex::new(None);
-    *LAST.lock().unwrap() = Some(themes::stamp());
-    cx.spawn(async |this, cx| {
-        loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(800))
-                .await;
-            let now = cx
-                .background_executor()
-                .spawn(async { themes::stamp() })
-                .await;
-            let changed = {
-                let mut l = LAST.lock().unwrap();
-                let c = l.as_ref() != Some(&now);
-                *l = Some(now);
-                c
-            };
-            if changed && this.update(cx, |w, cx| w.reload_themes(cx)).is_err() {
-                break;
-            }
-            if this.upgrade().is_none() {
-                break;
-            }
-        }
-    })
-    .detach();
 }
 
 // ---- the view

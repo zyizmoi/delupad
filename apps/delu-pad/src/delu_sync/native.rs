@@ -386,7 +386,7 @@ impl Workspace {
     }
 
     fn sync_refresh_open(&mut self, cx: &mut Context<Self>) {
-        // Same as the 2 s look, but now: a clean editor takes the new text, an unsaved one saves first.
+        // Same as the folder watcher's look, but now: a clean editor takes the new text, an unsaved one saves first.
         self.refresh_external(None, cx);
     }
 
