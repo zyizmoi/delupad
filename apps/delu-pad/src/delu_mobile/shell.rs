@@ -13,7 +13,6 @@ use gpui::{
 use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
 use crate::app::{View, Workspace};
 use crate::delu_theme::{self as delu, Token};
-use crate::store::Entry;
 use crate::theme::Theme;
 use crate::ui::{TitleBarExt as _, icon};
 
@@ -79,6 +78,10 @@ const TABLET: Rows = Rows {
     radius: 6.,
 };
 
+/// The "Notes" (and "Linked here") label's height at touch density: `touch_label`'s 16 px above,
+/// 16 px line and 6 px below. The drawer counts it to scroll the current note into view.
+const NOTE_LABEL_H: f32 = 16. + 16. + 6.;
+
 /// One row of the phone library's list. The quick rows and the "Notes" label scroll with the
 /// notes, in the same order they always had; a frame builds only the rows in view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,26 +130,6 @@ impl PhoneLayout {
 }
 
 impl Workspace {
-    /// The note rows of the tree, in the library's folder order: what both the phone screen and
-    /// the tablet sidebar list under "Notes".
-    fn touch_tree(&self) -> Vec<(&Entry, usize)> {
-        let tops = self.store.shown_tops();
-        let single = tops.len() <= 1;
-        let rows: Vec<(&Entry, usize)> = crate::tree::Tree::new(&self.entries)
-            .rows(|id| crate::shared_store::top_of_row(id).is_some() || self.expanded.contains(id))
-            .into_iter()
-            // the library's own row goes with one top-level folder; its contents take its place
-            .filter(|(e, _)| !(single && crate::shared_store::top_of_row(&e.id).is_some()))
-            .map(|(e, d)| (e, if single { d.saturating_sub(1) } else { d }))
-            .collect();
-        match self.shell.order() {
-            Some(order) if !order.is_empty() => {
-                crate::delu_shell::reorder(rows, order, self.shell.listed(), &self.show_all_folders)
-            }
-            _ => rows,
-        }
-    }
-
     /// The height of the row menu for `id` (what `design::hang` needs to pick a side).
     fn row_menu_height_for(&self, id: &str) -> f32 {
         crate::sidebar::row_menu_height(
@@ -280,21 +263,26 @@ impl Workspace {
             // The row's box, for the drawer's long press: one listener at the drawer asks which
             // row a finger is on. A listener on every row's own canvas was not delivered on the
             // web build (QA 47 item 3): the drawer's canvas is painted every frame either way.
-            let lid = menu_id.clone();
-            let rows = self.mobile.press_rows.clone();
-            let press = canvas(
-                |b, _, _| b,
-                move |b, _, _, _| {
-                    // one box per row drawn: the drawer's frame-local list, cleared as it opens
-                    rows.borrow_mut().push((lid.clone(), b));
-                },
-            )
-            .absolute()
-            .inset_0();
+            // Only the drawer reads these boxes (`drawer_long_press`, `mobile_long_press`), so only
+            // it records them: the library screen's and the pinned sidebar's rows would otherwise
+            // pile up a box per row per frame, and a long press could pick a box from an old frame.
+            let press = self.mobile.drawer.then(|| {
+                let lid = menu_id.clone();
+                let rows = self.mobile.press_rows.clone();
+                canvas(
+                    |b, _, _| b,
+                    move |b, _, _, _| {
+                        // one box per row drawn: the drawer's frame-local list, cleared as it paints
+                        rows.borrow_mut().push((lid.clone(), b));
+                    },
+                )
+                .absolute()
+                .inset_0()
+            });
             (more, press)
         });
         let (more_btn, press) = match menu {
-            Some((a, b)) => (Some(a), Some(b)),
+            Some((a, b)) => (Some(a), b),
             None => (None, None),
         };
         let two = sub.is_some();
@@ -479,13 +467,9 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The rows shared by the library screen and the sidebar: Today, Inbox, Pinned, then the notes.
-    fn touch_list(
-        &mut self,
-        m: Rows,
-        phone: bool,
-        cx: &mut Context<Self>,
-    ) -> (AnyElement, AnyElement) {
+    /// The rows the drawer and the pinned touch sidebar list: Today, Inbox, Pinned and Graph, then
+    /// the sidebar model's rows under "Notes".
+    fn touch_list(&mut self, m: Rows, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let ink3 = c(Token::Ink3);
         let current = if self.view == View::Doc {
             self.current.clone()
@@ -493,7 +477,6 @@ impl Workspace {
             None
         };
         let ic = |name: &'static str| icon(name, 18., ink3).into_any_element();
-        self.sync_sidebar_stats();
         let inbox = self.sidebar_model.quick[1].len();
         let quick: [(&str, &'static str, Option<usize>); 3] = [
             ("Today", "today", None),
@@ -539,24 +522,50 @@ impl Workspace {
             m,
             cx,
         ));
-        let counts = self.sidebar_model.counts.clone();
+        let rows = self.sidebar_model.rows.clone();
         let mut active_y = None;
-        let mut row_y = 0f32;
+        // the four quick rows and the "Notes" label sit in the same scroller above the tree
+        let mut row_y = 4. * m.height + NOTE_LABEL_H;
         let mut notes = div().flex_none().flex().flex_col().px(px(8.));
-        let now_notes = self.reader.live().count();
-        for (e, depth) in self.touch_tree() {
-            let folder = e.meta.folder.is_some() && e.note.is_none();
-            let open =
-                self.expanded.contains(&e.id) || crate::shared_store::top_of_row(&e.id).is_some();
-            let title = crate::settings::display_title(&e.title);
-            if folder {
-                let fold_id = e.id.clone();
+        for r in rows.iter() {
+            if let Some(n) = r.hidden {
+                // "Show all n": the notes a `Folder/*` line hides, revealed for the session, as the
+                // desktop sidebar's row does (B2-23). Not a library row: no menu, no count.
+                let folder = r.id.trim_start_matches("more:").to_string();
+                let name = format!("tr-show-all-{}", folder);
+                notes = notes.child(
+                    div()
+                        .id(gpui::SharedString::from(r.id.clone()))
+                        .when(cfg!(test), |d| d.debug_selector(move || name.clone()))
+                        .w_full()
+                        .h(px(m.height))
+                        .flex()
+                        .items_center()
+                        .pl(px(m.lv2))
+                        .pr(px(m.pad))
+                        .rounded(px(m.radius))
+                        .cursor_pointer()
+                        .text_size(px(m.font))
+                        .text_color(ink3)
+                        .hover(|d| d.bg(c(Token::Paper3)))
+                        .child(format!("Show all {n}"))
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            cx.stop_propagation();
+                            w.show_all_folders.insert(folder.clone());
+                            cx.notify();
+                        })),
+                );
+                row_y += m.height;
+                continue;
+            }
+            if r.folder {
+                let fold_id = r.id.clone();
                 let lead = div()
-                    .id(gpui::SharedString::from(format!("fold-{}", e.id)))
+                    .id(gpui::SharedString::from(format!("fold-{}", r.id)))
                     .flex()
                     .items_center()
                     .child(icon(
-                        if open { "dl-chev-d" } else { "dl-chev-r" },
+                        if r.open { "dl-chev-d" } else { "dl-chev-r" },
                         18.,
                         c(Token::Ink3),
                     ))
@@ -571,12 +580,12 @@ impl Workspace {
                     .into_any_element();
                 notes = notes.child(self.touch_row(
                     "doc",
-                    &e.id,
-                    title,
+                    &r.id,
+                    r.title.to_string(),
                     None,
                     Some(lead),
-                    counts.get(&e.id).copied(),
-                    depth > 0 && false,
+                    r.count,
+                    false,
                     false,
                     true,
                     None,
@@ -584,23 +593,23 @@ impl Workspace {
                     cx,
                 ));
             } else {
-                let active = current.as_deref() == Some(e.id.as_str());
+                let active = current.as_deref() == Some(r.id.as_str());
                 if active {
                     active_y = Some(row_y);
                 }
-                let sub = phone.then(|| {
-                    let w = when_at(e.meta.modified);
-                    if active && now_notes > 0 {
-                        format!(
-                            "{w} \u{b7} {}",
-                            crate::plural::counted(now_notes, "margin note")
-                        )
-                    } else {
-                        w
-                    }
-                });
                 notes = notes.child(self.touch_row(
-                    "doc", &e.id, title, sub, None, None, true, active, false, None, m, cx,
+                    "doc",
+                    &r.id,
+                    r.title.to_string(),
+                    None,
+                    None,
+                    None,
+                    true,
+                    active,
+                    false,
+                    None,
+                    m,
+                    cx,
                 ));
             }
             row_y += m.height;
@@ -609,13 +618,11 @@ impl Workspace {
         if !self.refused.is_empty() {
             notes = notes.child(Self::touch_refused_label(self.refused.len(), m));
             for f in &self.refused {
-                // the phone's second line says the whole sentence; a tablet or the drawer shows the badge
-                let sub = phone.then(|| delu_doc::not_utf8::NOT_UTF8_LABEL.to_string());
                 notes = notes.child(self.touch_row(
                     "refused",
                     &crate::tree_keys::refused_key(f),
                     f.rel.clone(),
-                    sub,
+                    None,
                     None,
                     None,
                     false,
@@ -674,7 +681,7 @@ impl Workspace {
     /// Scrolls the phone library to the end of its rows (the refused group's `Show`).
     pub(crate) fn phone_library_scroll_to_end(&mut self) {
         let n = PhoneLayout {
-            rows: self.sidebar_model.phone_rows.len(),
+            rows: self.sidebar_model.rows.len(),
             refused: self.refused.len(),
         }
         .len();
@@ -690,9 +697,8 @@ impl Workspace {
     /// panel draws its tree this way: `zed:crates/project_panel/src/project_panel.rs:7784`).
     fn phone_library_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.sidebar_model.rows.clone();
-        let phone_rows = self.sidebar_model.phone_rows.clone();
         let layout = PhoneLayout {
-            rows: phone_rows.len(),
+            rows: rows.len(),
             refused: self.refused.len(),
         };
         let state = self
@@ -768,9 +774,43 @@ impl Workspace {
                         .into_any_element(),
                     PhoneItem::Label => Self::touch_label("Notes", m),
                     PhoneItem::Tree(k) => {
-                        let Some(r) = phone_rows.get(k).and_then(|i| rows.get(*i)) else {
+                        let Some(r) = rows.get(k) else {
                             return div().into_any_element();
                         };
+                        if let Some(n) = r.hidden {
+                            // "Show all n": the notes a `Folder/*` line hides, revealed for the
+                            // session, as the desktop sidebar's row does (B2-23). Not a library
+                            // row: no menu, no note count.
+                            let folder = r.id.trim_start_matches("more:").to_string();
+                            let name = format!("tr-show-all-{}", folder);
+                            return div()
+                                .px(px(8.))
+                                .child(
+                                    div()
+                                        .id(gpui::SharedString::from(r.id.clone()))
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(move || name.clone())
+                                        })
+                                        .w_full()
+                                        .h(px(m.height))
+                                        .flex()
+                                        .items_center()
+                                        .pl(px(m.lv2))
+                                        .pr(px(m.pad))
+                                        .rounded(px(m.radius))
+                                        .cursor_pointer()
+                                        .text_size(px(m.font))
+                                        .text_color(c(Token::Ink3))
+                                        .hover(|d| d.bg(c(Token::Paper3)))
+                                        .child(format!("Show all {n}"))
+                                        .on_click(cx.listener(move |w, _, _, cx| {
+                                            cx.stop_propagation();
+                                            w.show_all_folders.insert(folder.clone());
+                                            cx.notify();
+                                        })),
+                                )
+                                .into_any_element();
+                        }
                         let row = if r.folder {
                             // The chevron folds and unfolds; the name opens the folder's page.
                             let fold_id = r.id.clone();
@@ -964,25 +1004,41 @@ impl Workspace {
             .border_t_1()
             .border_color(c(Token::Rule))
             .child(
+                // The words give way to the buttons, as the design's dock does; inside them the
+                // library's name gives way first, so the count is never cut mid-word (QA 60 F8:
+                // "Umbrella Notes · 155 fi…" lost the word "files" under New note at 390).
                 div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
                     .debug_selector(|| "lib-foot-text".into())
                     .font_family(crate::theme::MONO_FONT)
                     .text_size(px(11.5))
                     .text_color(ink3)
-                    .child(format!(
-                        "{} \u{b7} {}",
-                        if lib_name.is_empty() {
-                            "Delu Notes".into()
-                        } else {
-                            lib_name
-                        },
-                        crate::plural::counted(files, "file")
-                    )),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .debug_selector(|| "lib-foot-name".into())
+                            .child(if lib_name.is_empty() {
+                                "Delu Notes".to_string()
+                            } else {
+                                lib_name
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .debug_selector(|| "lib-foot-count".into())
+                            .child(format!("\u{b7} {}", crate::plural::counted(files, "file"))),
+                    ),
             )
             .children((!self.refused.is_empty()).then(|| {
                 div()
@@ -1061,10 +1117,11 @@ impl Workspace {
             .map(|t| t.1.clone())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "Delu Notes".into());
-        self.sync_sidebar_stats();
+        // the counts and the rows are the model's, rebuilt when their inputs move, not per frame
+        self.sync_sidebar_model(tops.len() <= 1);
         let files = self.sidebar_model.files;
         let env = super::env(cx);
-        let (quick, notes) = self.touch_list(TABLET, false, cx);
+        let (quick, notes) = self.touch_list(TABLET, cx);
         let linked: Vec<(String, String)> = if self.view == View::Doc {
             self.shell.linked_notes().to_vec()
         } else {
@@ -1264,15 +1321,19 @@ impl Workspace {
             // the header clears the traffic lights horizontally and drags the window
             .child(vault.title_bar())
             .child(search)
-            .child(quick)
-            .child(Self::touch_label("Notes", TABLET))
             .child(
+                // One scroller under the search, as the phone's library screen has: the quick rows
+                // and the "Notes" label scroll with the notes, so a wheel or a finger anywhere below
+                // the search moves the list (QA 60 F2: a wheel over the label did nothing, and the
+                // drawer read the pointer's place as "not the list").
                 div()
                     .id("sb-scroll")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.list_scroll)
+                    .child(quick)
+                    .child(Self::touch_label("Notes", TABLET))
                     .child(notes)
                     .children(
                         (!linked.is_empty()).then(|| Self::touch_label("Linked here", TABLET)),
