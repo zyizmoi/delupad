@@ -21,6 +21,7 @@ const DEV_FEATURES: &[&str] = &[
     "hotpatch",
     "devtools",
     "perf-hud",
+    "trace-slices",
     "personal",
 ];
 
