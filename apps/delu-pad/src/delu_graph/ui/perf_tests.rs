@@ -397,9 +397,10 @@ fn two_fingers_spreading_zoom_the_canvas(cx: &mut TestAppContext) {
     assert!(rig.seen.borrow().is_empty(), "a pinch is not a click");
 }
 
-/// One finger dragged across the canvas pans it (idea-visualisation §7.2). Android delivers the drag as a
-/// `TouchEvent` stream, and GPUI's recognizer turns it into scroll events (`TouchPhase` + `ScrollSource::Touch`,
-/// vendor/zed/crates/gpui/src/gestures.rs): the canvas must follow the finger, not zoom like a wheel.
+/// One finger dragged across the canvas pans it (idea-visualisation §7.2), on both axes at once: the canvas opts out
+/// of the recognizer's dominant-axis lock (GPUI's `free_touch_pan`), so a diagonal drag keeps the content under the
+/// finger. Android delivers the drag as a `TouchEvent` stream, and GPUI's recognizer turns it into scroll events
+/// (`TouchPhase` + `ScrollSource::Touch`, vendor/zed/crates/gpui/src/gestures.rs).
 #[gpui::test]
 fn one_finger_drag_pans_the_canvas(cx: &mut TestAppContext) {
     use gpui::{TouchEvent, TouchId, TouchPhase};
@@ -412,19 +413,21 @@ fn one_finger_drag_pans_the_canvas(cx: &mut TestAppContext) {
         predicted_position: None,
         force: None,
     };
+    // a diagonal drag: 100 px right and 70 px down, in two steps the old lock would have flattened
     vcx.simulate_event(touch(TouchPhase::Started, 500., 400.));
-    vcx.simulate_event(touch(TouchPhase::Moved, 540., 400.));
-    vcx.simulate_event(touch(TouchPhase::Moved, 600., 400.));
+    vcx.simulate_event(touch(TouchPhase::Moved, 540., 430.));
+    vcx.simulate_event(touch(TouchPhase::Moved, 600., 470.));
     vcx.run_until_parked();
     let moved = rig.cells.cam.get().expect("the camera");
     assert!(
-        (moved.x - (start.x - 100. / start.zoom)).abs() < 0.01,
-        "the finger went 100 px right: {start:?} -> {moved:?}"
+        (moved.x - (start.x - 100. / start.zoom)).abs() < 0.01
+            && (moved.y - (start.y - 70. / start.zoom)).abs() < 0.01,
+        "the finger went (100, 70): {start:?} -> {moved:?}"
     );
     assert_eq!(moved.zoom, start.zoom, "a one-finger drag is a pan");
-    vcx.simulate_event(touch(TouchPhase::Ended, 600., 400.));
+    vcx.simulate_event(touch(TouchPhase::Ended, 600., 470.));
     assert!(rig.seen.borrow().is_empty(), "a pan is not a click");
-    // and the other way: a drag whose dominant axis is vertical pans down the canvas
+    // and a drag whose dominant axis is vertical still pans down the canvas
     let from = rig.cells.cam.get().unwrap();
     vcx.simulate_event(touch(TouchPhase::Started, 600., 380.));
     vcx.simulate_event(touch(TouchPhase::Moved, 600., 440.));

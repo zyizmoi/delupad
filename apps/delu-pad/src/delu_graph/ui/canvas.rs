@@ -712,6 +712,10 @@ impl Render for GraphCanvas {
             .absolute()
             .inset_0()
             .overflow_hidden()
+            // A finger's pan follows both axes here: the Graph is a map, not a list, so its content stays under the
+            // finger on a diagonal (GPUI's `free_touch_pan`; lists keep the recognizer's axis lock). The wheel and a
+            // trackpad's scroll still zoom, in the handler below.
+            .free_touch_pan()
             .bg(c(Token::Paper))
             .child(
                 canvas(
