@@ -276,6 +276,7 @@ pub(crate) fn toolbar(
     });
     div()
         .id("kb-toolbar")
+        .debug_selector(|| "kb-toolbar".into())
         .occlude()
         .w_full()
         .h(px(HEIGHT))

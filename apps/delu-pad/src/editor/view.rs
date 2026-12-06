@@ -4166,8 +4166,43 @@ impl EntityInputHandler for Editor {
         Some(to16(&t.text, r.start)..to16(&t.text, r.end))
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        self.marked = None;
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A composition the IME finishes without a text change is committed text now, and the
+        // Markdown and smart-punctuation shortcuts act only on committed text (design-notes
+        // 11.12). Without this, Gboard's "--" and "..." stayed literal: the IME never sent them
+        // as a text edit, only "the composition ended" (QA 59).
+        let Some((b, r)) = self.marked.take() else {
+            return;
+        };
+        let head = self.core.sel.head;
+        let committed = {
+            let Some(t) = self.core.text_of(b) else {
+                cx.notify();
+                return;
+            };
+            let Some(r) = live_marked(&t.text, Some(r)) else {
+                cx.notify();
+                return;
+            };
+            let s = t.text[r.clone()].to_string();
+            (r, s)
+        };
+        let (r, committed) = committed;
+        if committed.is_empty() || head.block != b || head.offset != r.end {
+            // The caret left the composition (or it was empty): only the underline goes.
+            cx.notify();
+            return;
+        }
+        let _ = self.core.markdown_block_shortcut()
+            || self.core.markdown_divider()
+            || self.core.autolink();
+        self.core.markdown_inline_shortcut();
+        if let Some(kind) = self.core.typographic_shortcut() {
+            self.note_typographic(kind, window, cx);
+        }
+        self.toolbar_hidden = true;
+        self.goal_x = None;
+        self.changed(window, cx);
     }
 
     fn replace_text_in_range(
