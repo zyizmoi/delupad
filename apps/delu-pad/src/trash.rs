@@ -523,9 +523,7 @@ impl Workspace {
             "trash-menu",
             window,
         );
-        let Some(m) = data else {
-            return None;
-        };
+        let m = data?;
         // the Trash page is what the menu belongs to; leaving it takes no ghost along
         if self.view != crate::app::View::Trash {
             return None;

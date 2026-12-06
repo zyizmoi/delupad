@@ -2025,7 +2025,7 @@ impl Workspace {
                     let (id, hover_id) = (t.id.clone(), t.id.clone());
                     MenuItem::new(g)
                         .label(t.name().to_string())
-                        .selected(&t.id == &focused)
+                        .selected(t.id == focused)
                         .children(badge(t).map(|b| crate::design::Badge::new(label(b))))
                         .checked(t.id == current)
                         .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
@@ -2374,9 +2374,7 @@ impl Workspace {
             self.font_menu_closing = false;
             return None;
         }
-        let Some(menu) = self.font_menu.as_ref() else {
-            return None;
-        };
+        let menu = self.font_menu.as_ref()?;
         let b = *self.font_anchors.borrow().get(menu.target.key())?;
         crate::design::menu::while_leaving(pres.leaving(), || {
             let target = menu.target;
