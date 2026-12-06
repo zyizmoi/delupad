@@ -1,5 +1,6 @@
-# A nightly build of main: version X.Y.Z-nightly.YYYYMMDD+sha, own bundle id and Android app id, so it installs and
-# keeps its data beside stable. docs/spec/VERSIONING.md, sections 3 and 7. It runs on an event or by hand, never on a
+# A nightly build of main: version X.Y.Z-nightly.YYYYMMDD+YYYYMMDDTHHMMZ.sha, with the UTC build time
+# of the run in the metadata, its own bundle id and Android app id, so it installs and keeps its data
+# beside stable. docs/spec/VERSIONING.md, sections 3 and 7. It runs on an event or by hand, never on a
 # polling timer on a laptop (power budget).
 #   scripts/dagu.sh start cicd/nightly.yaml
 # Builds the web app and the macOS bundle with the nightly version. It does not tag, upload or move anything:
@@ -21,9 +22,12 @@ env:
 
 steps:
   - name: version
-    description: the nightly version, and the variables the build scripts read
+    description: the nightly version and the variables the build scripts read, with the UTC build time taken once for the whole run
     output: NIGHTLY
-    run: 'scripts/version.sh nightly-env | sed -n "s/^DELU_NIGHTLY_VERSION=//p"'
+    run: |
+      mkdir -p target
+      scripts/version.sh nightly-env > target/nightly-env
+      sed -n 's/^DELU_NIGHTLY_VERSION=//p' target/nightly-env
 
   - name: advisories
     description: RustSec advisories of every dependency. Vulnerabilities, unsound and yanked crates fail; the unmaintained ones are reasoned waivers in deny.toml (cargo deny check advisories; needs the network)
@@ -43,7 +47,7 @@ steps:
     depends: [gates, advisories]
     timeout_sec: 5400
     run: |
-      set -a; eval "$(scripts/version.sh nightly-env)"; set +a
+      set -a; . target/nightly-env; set +a
       zsh scripts/web-build.sh "$PWD/dist/delu-nightly-web"
       cat dist/delu-nightly-web/version.json
 
@@ -52,5 +56,5 @@ steps:
     depends: [gates, advisories]
     timeout_sec: 5400
     run: |
-      set -a; eval "$(scripts/version.sh nightly-env)"; set +a
+      set -a; . target/nightly-env; set +a
       OPEN=0 zsh scripts/mac-app.sh

@@ -186,21 +186,39 @@ pub fn run() -> Result<()> {
 
     // The stamp the artefact names are built from, and the names themselves (docs/development/versioning.md).
     let stamp = version_sh(&["stamp"], &[])?;
-    let build_id = version_sh(&["build-id"], &[])?;
+    // Read the time and the commit back from that one stamp, so a minute boundary cannot make the
+    // guard compare two builds; this is also the container's path (it gets DELU_STAMP from the host).
+    let time = version_sh(&["build-time"], &[("DELU_STAMP", &stamp)])?;
+    let build_id = version_sh(&["build-id"], &[("DELU_STAMP", &stamp)])?;
     let number = version_sh(&["build-number"], &[])?;
+    // Every stamp carries the UTC build time: <version>+<YYYYMMDD>T<HHMM>Z[.<sha7>[-dirty]]. A release
+    // tag's stamp has no commit, every other build appends it.
+    let time_re = Regex::new(
+        r"^[0-9]{4}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3])[0-5][0-9]Z$",
+    )?;
     let stamp_re = Regex::new(&format!(
-        r"^{}(?:\+[0-9a-f]{{7}}(-dirty)?)?$",
+        r"^{}\+[0-9]{{4}}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3])[0-5][0-9]Z(?:\.[0-9a-f]{{7}}(-dirty)?)?$",
         regex::escape(&v)
     ))?;
     if !stamp_re.is_match(&stamp) {
         report.bad(format!(
-            "scripts/version.sh stamp is {stamp:?}: {v} at the release tag, else {v}+<sha7>[-dirty]"
+            "scripts/version.sh stamp is {stamp:?}: {v}+<YYYYMMDD>T<HHMM>Z at the release tag, else {v}+<YYYYMMDD>T<HHMM>Z.<sha7>[-dirty]"
+        ));
+    }
+    if !time_re.is_match(&time) {
+        report.bad(format!(
+            "scripts/version.sh build-time is {time:?}, not YYYYMMDDTHHMMZ (UTC)"
         ));
     }
     let metadata = stamp.split_once('+').map_or("", |(_, id)| id);
-    if metadata != build_id {
+    let want_metadata = if build_id.is_empty() {
+        time.clone()
+    } else {
+        format!("{time}.{build_id}")
+    };
+    if metadata != want_metadata {
         report.bad(format!(
-            "scripts/version.sh build-id is {build_id:?}, not the metadata of the stamp {stamp:?}"
+            "scripts/version.sh build-id is {build_id:?}, not the commit of the stamp {stamp:?} (metadata {metadata:?})"
         ));
     }
     match number.parse::<u64>() {
@@ -215,11 +233,30 @@ pub fn run() -> Result<()> {
             "scripts/version.sh build-number is {number:?}, not a positive integer"
         )),
     }
-    if version_sh(&["stamp"], &[("DELU_STAMP", "0.1.0+befd573")])? != "0.1.0+befd573" {
+    // A caller's stamp is used as it is (the Linux container's host names it), and its time and commit
+    // are read back from it; a release stamp has no commit.
+    let named = format!("{v}+20261207T0412Z.befd573");
+    if version_sh(&["stamp"], &[("DELU_STAMP", named.as_str())])? != named {
         report
             .bad("scripts/version.sh stamp ignores DELU_STAMP (the Linux container's build name)");
     }
-    let gradle = version_sh(&["gradle-args"], &[])?;
+    if version_sh(&["build-id"], &[("DELU_STAMP", named.as_str())])? != "befd573" {
+        report.bad("scripts/version.sh build-id ignores the commit in DELU_STAMP");
+    }
+    if version_sh(&["build-time"], &[("DELU_STAMP", named.as_str())])? != "20261207T0412Z" {
+        report.bad("scripts/version.sh build-time ignores the time in DELU_STAMP");
+    }
+    let release_stamp = format!("{v}+20261207T0412Z");
+    if !version_sh(&["build-id"], &[("DELU_STAMP", release_stamp.as_str())])?.is_empty() {
+        report.bad("scripts/version.sh build-id names a commit for a release stamp");
+    }
+    let named_time = "20260102T0304Z";
+    if !version_sh(&["stamp"], &[("DELU_BUILD_TIME", named_time)])?
+        .starts_with(&format!("{v}+{named_time}"))
+    {
+        report.bad("scripts/version.sh stamp ignores DELU_BUILD_TIME");
+    }
+    let gradle = version_sh(&["gradle-args"], &[("DELU_STAMP", &stamp)])?;
     let gradle_want = format!("-PdeluVersionName={stamp} -PdeluVersionCode={number}");
     if gradle != gradle_want {
         report.bad(format!(
@@ -320,7 +357,7 @@ pub fn run() -> Result<()> {
         ),
     ];
     for (args, want) in &names {
-        let got = version_sh(args, &[])?;
+        let got = version_sh(args, &[("DELU_STAMP", &stamp)])?;
         if &got != want {
             report.bad(format!(
                 "`scripts/version.sh {}` prints {got:?}, not {want:?}",
@@ -328,8 +365,8 @@ pub fn run() -> Result<()> {
             ));
         }
     }
-    // The nightly DAG's contract: the pre-release and the build id reach the app, and the versionCode
-    // comes from the nightly code space.
+    // The nightly DAG's contract: the pre-release, the UTC time, the commit and the whole stamp reach
+    // the build scripts, and the versionCode comes from the nightly code space.
     let nightly = version_sh(
         &[
             "nightly-env",
@@ -342,11 +379,39 @@ pub fn run() -> Result<()> {
         ],
         &[],
     )?;
+    let field = |key: &str| {
+        nightly
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{key}=")))
+            .map(str::to_string)
+    };
+    let nightly_stamp =
+        field("DELU_STAMP").context("scripts/version.sh nightly-env does not print DELU_STAMP")?;
+    let nightly_version = field("DELU_NIGHTLY_VERSION")
+        .context("scripts/version.sh nightly-env does not print DELU_NIGHTLY_VERSION")?;
+    if nightly_version != nightly_stamp {
+        report.bad(format!(
+            "scripts/version.sh nightly-env prints DELU_NIGHTLY_VERSION {nightly_version:?}, not its DELU_STAMP {nightly_stamp:?}"
+        ));
+    }
+    let nightly_time = field("DELU_BUILD_TIME")
+        .context("scripts/version.sh nightly-env does not print DELU_BUILD_TIME")?;
+    if !time_re.is_match(&nightly_time) {
+        report.bad(format!(
+            "scripts/version.sh nightly-env's time is {nightly_time:?}, not YYYYMMDDTHHMMZ (UTC)"
+        ));
+    }
+    if !nightly_stamp.contains("-nightly.20261204+")
+        || !nightly_stamp.ends_with(&format!("+{nightly_time}.abcdef0"))
+    {
+        report.bad(format!(
+            "scripts/version.sh nightly-env's stamp is {nightly_stamp:?}, not <version>-nightly.20261204+<time>.abcdef0"
+        ));
+    }
     for line in [
         "DELU_PRERELEASE=nightly.20261204".to_string(),
         "DELU_BUILD_ID=abcdef0".to_string(),
         format!("DELU_BUILD_NUMBER={}", (20261204 - 20000000) * 100 + 7),
-        "DELU_NIGHTLY_VERSION=".to_string(),
     ] {
         if !nightly.lines().any(|l| l.starts_with(&line)) {
             report.bad(format!(

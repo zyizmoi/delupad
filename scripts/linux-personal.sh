@@ -189,8 +189,9 @@ else
   echo "linux-personal: target: volume $target_volume ($why)"
 fi
 
-# One build stamp for the run: the container does not own the checkout, so it cannot ask git itself.
-stamp=$("$root/scripts/version.sh" stamp)
+# One build stamp for the run: the container does not own the checkout, so it cannot ask git or the
+# clock itself. The time is taken here, once; DELU_STAMP carries it into every artefact.
+stamp=$("$root/scripts/version.sh" stamp); export DELU_STAMP="$stamp"
 build_id=$("$root/scripts/version.sh" build-id)
 build_number=$("$root/scripts/version.sh" build-number)
 key=$("$root/scripts/keys.sh" --service "$personal_service" get "$provider")

@@ -42,12 +42,12 @@ steps:
 
   - name: version-drift
     depends: xtask-build
-    description: every copy of the version equals the root Cargo.toml, and every artefact name and bundle takes the build stamp from scripts/version.sh (cargo xtask guard version)
+    description: every copy of the version equals the root Cargo.toml, and every artefact name and bundle takes the build stamp (version, UTC build time, commit) from scripts/version.sh (cargo xtask guard version)
     run: 'scripts/xtask.sh guard version'
 
   - name: version-stamp
     depends: version-drift
-    description: an untracked file does not mark the build -dirty, a tracked change does, and the versionCode stays above the retired scheme's floor (scripts/test-version.sh)
+    description: the UTC build time and its overrides, the dirty rule, the release tag, the nightly stamp, the container's DELU_STAMP read-back and the versionCode floor (scripts/test-version.sh)
     run: 'scripts/test-version.sh'
 
   - name: brand
