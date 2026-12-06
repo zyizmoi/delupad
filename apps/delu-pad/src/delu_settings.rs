@@ -1607,7 +1607,15 @@ impl Workspace {
     /// names are cut; the tooltip carries all of it (DESIGN.md 10b).
     pub(crate) fn settings_exit_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = td();
-        let name = self.back_name();
+        // while the page fades out, the row keeps the name it had when Settings opened: the step
+        // back has already moved the history, and a label is never re-read mid-fade
+        let name = if self.view != crate::app::View::Settings && self.settings_fade.moving() {
+            self.settings_exit_to
+                .clone()
+                .unwrap_or_else(|| self.back_name())
+        } else {
+            self.back_name()
+        };
         div()
             .id("settings-exit")
             .h(px(if t { 44. } else { 28. }))

@@ -13,6 +13,7 @@ The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI
 - Icons: Nucleo UI Outline 18 first; otherwise draw one and mark it as project artwork in a comment at the top of the SVG. Update THIRD_PARTY.md.
 - The vendored Zed tree (`vendor/zed`) is a pinned snapshot plus patches. After editing it run `cargo xtask vendor save <slug>`; a failing `cargo xtask vendor check` means unrecorded changes.
 - Increment `store::FORMAT` if older versions would misread a library layout change. Add `#[serde(default)]` to every new Meta field.
+- Changing an existing preference default: bump `PREFS_SCHEMA` in `settings.rs` and add its step to `migrate_prefs` (a value equal to the old default at the previous schema moves to the new default). A new preference key needs no bump: a missing key takes the current default.
 
 ## Checks
 - Scoped: `cargo check -p delu-pad`, `cargo clippy -p delu-pad --all-targets -- -D warnings`, `cargo test -p delu-pad <filter>`. More fuzz seeds: `FDL_FUZZ_SEEDS=2000 cargo test --release random_edits`. The full pass is `scripts/ci-local.sh` (cicd/).
