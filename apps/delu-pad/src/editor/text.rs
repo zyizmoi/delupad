@@ -1210,6 +1210,7 @@ fn layout_seed(
     runs: &[crate::model::Run],
     placeholder: Option<&str>,
     marked: Option<&Range<usize>>,
+    hidden: Option<&Range<usize>>,
     spec: &TextSpec,
 ) -> u64 {
     let mut kh = FxHasher::default();
@@ -1217,6 +1218,7 @@ fn layout_seed(
     text.hash(&mut kh);
     placeholder.hash(&mut kh);
     marked.map(|r| (r.start, r.end)).hash(&mut kh);
+    hidden.map(|r| (r.start, r.end)).hash(&mut kh);
     for r in runs {
         r.len.hash(&mut kh);
         r.marks.hash(&mut kh);
@@ -1726,6 +1728,7 @@ impl Element for RichTextElement {
             &self.text.runs,
             self.placeholder.as_deref(),
             self.marked.as_ref(),
+            self.hidden.as_ref(),
             &self.spec,
         );
         let cache = self.cache.clone();
@@ -3506,12 +3509,23 @@ mod tests {
     /// the layout key must move; it used to see only the text, and a bold toggle repainted the
     /// regular's layout (the screenshots were pixel-identical).
     #[test]
+    fn a_hidden_run_moves_the_layout_key() {
+        let spec = super::TextSpec::body();
+        let text = crate::model::RichText::plain("a lifted run");
+        let id = crate::model::BlockId(1);
+        let plain = super::layout_seed(id, &text.text, &text.runs, None, None, None, &spec);
+        let hidden =
+            super::layout_seed(id, &text.text, &text.runs, None, None, Some(&(0..6)), &spec);
+        assert_ne!(plain, hidden, "the lifted run is a new layout");
+    }
+
+    #[test]
     fn a_mark_change_moves_the_layout_key() {
         let spec = super::TextSpec::body();
         let mut text = crate::model::RichText::plain("a bold word");
         let id = crate::model::BlockId(1);
         let seed = |t: &crate::model::RichText| {
-            super::layout_seed(id, &t.text, &t.runs, None, None, &spec)
+            super::layout_seed(id, &t.text, &t.runs, None, None, None, &spec)
         };
         let plain = seed(&text);
         assert_eq!(plain, seed(&text), "the same text and marks: one layout");
