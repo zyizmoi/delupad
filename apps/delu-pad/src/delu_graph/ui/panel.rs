@@ -165,10 +165,16 @@ impl Workspace {
     pub(crate) fn gx_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.gx.toast.clone()?;
         let undo = t.edge.is_some();
+        // The same bottom inset the strip takes: a phone's toast stays above the home indicator.
+        let safe_bottom = if crate::delu_mobile::touch_targets() {
+            crate::delu_mobile::env(cx).safe.bottom
+        } else {
+            0.
+        };
         Some(
             div()
                 .absolute()
-                .bottom(px(20.))
+                .bottom(px(20. + safe_bottom))
                 .left_0()
                 .right_0()
                 .flex()

@@ -10,7 +10,7 @@ use super::{View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::settings::Page;
 use crate::shared_store::SharedStore;
-use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 
 /// A phone, a tablet and a desktop window.
 const SIZES: [(f32, f32); 3] = [(390., 844.), (820., 1100.), (1360., 900.)];
@@ -544,6 +544,48 @@ fn phone_strips_and_footers_truncate_inside_their_bars(cx: &mut TestAppContext) 
     assert!(
         text.size.width < strip.size.width,
         "the line is bounded by the strip, never the whole unbroken run: {text:?} in {strip:?}"
+    );
+}
+
+/// QA 58 item 2: on Android the Graph's footer ran under the gesture bar. A phone's or tablet's
+/// bottom bar adds the system's bottom inset below its line, as the note's status bar does
+/// (design-notes 11.10): with a 24 px home indicator the strip is 52 px tall and its words end
+/// above the 820 mark, and with no inset it is the same 28 px bar the desktop draws.
+#[gpui::test]
+fn the_graph_footer_clears_the_phone_gesture_bar(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    crate::delu_mobile::set_safe(crate::delu_mobile::Insets {
+        top: 24.,
+        right: 0.,
+        bottom: 24.,
+        left: 0.,
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    let strip = cx.debug_bounds("gx-strip").expect("the strip is drawn");
+    let text = cx
+        .debug_bounds("gx-strip-text")
+        .expect("the strip's words are drawn");
+    assert!(
+        f32::from(strip.size.height) >= 52. - 0.5,
+        "the strip takes the inset below its 28 px line: {strip:?}"
+    );
+    assert!(
+        (f32::from(strip.bottom()) - 844.).abs() <= 0.5,
+        "the strip's bar runs to the window's bottom edge: {strip:?}"
+    );
+    assert!(
+        f32::from(text.bottom()) <= 844. - 24. + 0.5,
+        "the footer's words sit above the gesture bar: {text:?}"
+    );
+    // No inset (a desktop, or a device without a gesture bar): the design's 28 px strip.
+    crate::delu_mobile::clear_safe();
+    draw(cx, &ws, (390., 844.));
+    let strip = cx.debug_bounds("gx-strip").expect("the strip is drawn");
+    assert!(
+        (f32::from(strip.size.height) - 28.).abs() <= 0.5,
+        "without an inset the strip is 28 px: {strip:?}"
     );
 }
 
@@ -2741,6 +2783,134 @@ fn a_second_press_on_the_appearance_triggers_closes_them(cx: &mut TestAppContext
         (1360., 900.),
         |w| w.font_anchors.borrow().get("doc").copied(),
         |w| w.font_menu.is_some(),
+    );
+}
+
+/// QA 58 item 3: Settings › Appearance at 390 (the phone). The Interface font list is a 460 px
+/// column on a desktop and ran off the right edge of the phone's window, clipping its samples;
+/// it is now the window less its margins, and the Document font list with it. The theme list and
+/// a General page picker stay inside the window too.
+#[gpui::test]
+fn phone_settings_menus_stay_inside_the_window(cx: &mut TestAppContext) {
+    use crate::settings::FontTarget;
+    let (ws, cx) = open_with_note(cx);
+    let phone = (390., 844.);
+    let inside = |cx: &mut VisualTestContext, selector: &'static str| {
+        let b = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"));
+        assert!(
+            b.left() >= px(0.) && b.right() <= px(phone.0) + px(0.5),
+            "{selector} runs off the phone's window: {b:?}"
+        );
+        assert!(
+            b.top() >= px(0.) && b.bottom() <= px(phone.1) + px(0.5),
+            "{selector} runs off the phone's window: {b:?}"
+        );
+        b
+    };
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    draw(cx, &ws, phone);
+    for target in [FontTarget::Ui, FontTarget::Doc] {
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.toggle_font_menu(target, window, cx)));
+        draw(cx, &ws, phone);
+        let menu = inside(cx, "font-menu");
+        assert!(
+            f32::from(menu.size.width) <= phone.0 - 16. + 0.5,
+            "{target:?}'s list keeps the window's margins: {menu:?}"
+        );
+        assert_inside(cx, "font-menu", "font-menu-search");
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.toggle_font_menu(target, window, cx)));
+        draw(cx, &ws, phone);
+    }
+    // the Document theme list (220 wide) from its field, scrolled into view
+    ws.update(cx, |w, cx| {
+        w.settings_scroll.set_offset(point(px(0.), px(400.)));
+        cx.notify();
+    });
+    draw(cx, &ws, phone);
+    ws.update(cx, |w, cx| {
+        w.theme_menu = Some(crate::settings::prefs().theme_id());
+        cx.notify();
+    });
+    draw(cx, &ws, phone);
+    inside(cx, "theme-menu");
+    ws.update(cx, |w, cx| {
+        w.theme_menu = None;
+        w.settings_scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    });
+    // General's "Open links" picker (224 wide)
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, phone);
+    let at = ws
+        .read_with(cx, |w, _| {
+            *w.pref_anchors
+                .borrow()
+                .get("browser")
+                .expect("the Open links picker is drawn")
+        })
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, phone);
+    inside(cx, "pref-menu");
+}
+
+/// QA 58 item 3, the sweep: every Settings page at 390 keeps its column inside the window, and
+/// the Document theme preview's callout wraps inside the page instead of running off the edge
+/// with its words clipped (two text runs on one flex row measured at full width).
+#[gpui::test]
+fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let phone = (390., 844.);
+    for page in [
+        Page::General,
+        Page::Editor,
+        Page::Appearance,
+        Page::Shortcuts,
+        Page::Library,
+        Page::About,
+        Page::Graph,
+        Page::Voice,
+    ] {
+        ws.update(cx, |w, cx| w.open_settings(page, cx));
+        draw(cx, &ws, phone);
+        let column = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("{page:?} draws its column"));
+        assert!(
+            column.left() >= px(0.) && column.right() <= px(phone.0) + px(0.5),
+            "{page:?}'s column runs off the phone's window: {column:?}"
+        );
+    }
+    // the sample page at the bottom of Appearance: its callout is inside the page's text column
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::Appearance, cx);
+        w.settings_scroll.set_offset(point(px(0.), px(2000.)));
+        cx.notify();
+    });
+    draw(cx, &ws, phone);
+    draw(cx, &ws, phone);
+    let page = cx
+        .debug_bounds("settings-preview-page")
+        .expect("the theme preview is drawn");
+    let callout = cx
+        .debug_bounds("settings-callout")
+        .expect("the callout is drawn");
+    let text = cx
+        .debug_bounds("settings-callout-text")
+        .expect("the callout's words are drawn");
+    assert!(
+        callout.right() <= page.right() + px(0.5),
+        "the callout runs past its page: {callout:?} in {page:?}"
+    );
+    assert!(
+        text.right() <= callout.right() + px(0.5),
+        "the callout's words run past it: {text:?} in {callout:?}"
+    );
+    assert!(
+        f32::from(callout.right()) <= phone.0 + 0.5,
+        "the callout runs off the phone's window: {callout:?}"
     );
 }
 
