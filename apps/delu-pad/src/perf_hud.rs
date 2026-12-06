@@ -671,6 +671,7 @@ mod tests {
             present_ns: 4_000_000,
             input_to_paint_ns: input_ms * 1_000_000,
             present_interval_ns: interval_ms * 1_000_000,
+            scene: Default::default(),
         }
     }
 
