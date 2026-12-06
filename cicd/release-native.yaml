@@ -30,7 +30,7 @@ steps:
   - name: size-gate-apk
     description: the APK against the Android budget
     depends: android-release
-    run: 'python3 scripts/size-gate.py apk target/android/delu-pad-release-unsigned.apk --json dist/size-apk.json'
+    run: 'python3 scripts/size-gate.py apk target/android/delu-pad-release-unsigned-latest.apk --json dist/size-apk.json'
 
   # The built artifacts, not the build tree: no dev-key reader and no dev-proxy entry in what ships.
   - name: dev-keys-scan-apk
@@ -39,7 +39,7 @@ steps:
     run: |
       cargo build -p xtask --locked
       tmp=$(mktemp -d)
-      unzip -q -o target/android/delu-pad-release-unsigned.apk 'lib/*' -d "$tmp"
+      unzip -q -o target/android/delu-pad-release-unsigned-latest.apk 'lib/*' -d "$tmp"
       scripts/xtask.sh guard no-dev-keys --no-build "$tmp"/lib/*/*.so
       rm -rf "$tmp"
 

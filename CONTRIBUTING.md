@@ -64,8 +64,8 @@ A native Android app: the same GPUI program (`apps/delu-pad/src/main.rs`, built 
 One-time tools: `cargo install cargo-ndk`, `rustup target add aarch64-linux-android`, the Android SDK with an NDK (tested with 30.0.16248370), platform 36 and build-tools, a JDK 17+ (`JAVA_HOME`), and network access for Gradle's first run.
 
 ```sh
-scripts/android-build.sh                      # -> target/android/delu-pad-debug.apk (arm64-v8a)
-adb install -r target/android/delu-pad-debug.apk
+scripts/android-build.sh                      # -> target/android/delu-pad-<stamp>-arm64-debug.apk (arm64-v8a)
+adb install -r target/android/delu-pad-latest.apk   # the stable link to that file
 adb shell am start -n app.delu.pad/.MainActivity
 ```
 

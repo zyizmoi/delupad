@@ -1,20 +1,23 @@
 #!/bin/zsh
 # Build the Android APK: the Rust cdylib (cargo-ndk), the demo library, then Gradle.
-# usage: scripts/android-build.sh                    -> target/android/delu-pad-debug.apk (arm64-v8a)
-#        VARIANT=release scripts/android-build.sh    -> target/android/delu-pad-release.apk, signed with the
-#                                                       release key from the macOS keychain
-#        VARIANT=release FORMAT=aab scripts/android-build.sh  -> target/android/delu-pad-release.aab (same key)
-#        VARIANT=release ALLOW_UNSIGNED=1 scripts/android-build.sh -> target/android/delu-pad-release-unsigned.apk
+# Every output is named from the build stamp (scripts/version.sh stamp, e.g. 0.1.0+befd573): the
+# version, the commit and -dirty when the tree has changes; a release at a tag drops the commit.
+# usage: scripts/android-build.sh                    -> target/android/delu-pad-<stamp>-arm64-debug.apk
+#                                                       (plus the stable link target/android/delu-pad-latest.apk)
+#        VARIANT=release scripts/android-build.sh    -> target/android/delu-pad-<stamp>-arm64-release.apk,
+#                                                       signed with the release key from the macOS keychain
+#        VARIANT=release FORMAT=aab scripts/android-build.sh  -> target/android/delu-pad-<stamp>-arm64-release.aab
+#        VARIANT=release ALLOW_UNSIGNED=1 scripts/android-build.sh -> target/android/delu-pad-<stamp>-arm64-release-unsigned.apk
 #                                                       (CI size checks only: no key, never installable, never published)
 #        ABI=x86_64 scripts/android-build.sh         (an x86_64 emulator; the default is arm64-v8a)
-#        scripts/android-build.sh --personal         -> target/android/delu-pad-personal-debug.apk:
+#        scripts/android-build.sh --personal         -> target/android/delu-pad-<stamp>-personal-arm64-debug.apk:
 #                                                       Perf HUD and the opencode-go key baked in from
 #                                                       the personal keychain service, debug-signed (a
 #                                                       dev build; never a release file). Add --preflight
 #                                                       to compile-check without building the APK.
 #        scripts/android-build.sh --clean            remove the personal key artifacts: the package's
 #                                                       OUT_DIR for android, the jniLibs .so, the personal
-#                                                       APK and the Gradle build outputs. No key needed.
+#                                                       APKs and the Gradle build outputs. No key needed.
 # The personal key comes from the keychain service `delu-pad-personal` (scripts/keys.sh --service
 # delu-pad-personal); the dev service `delu-pad-dev` is never a fallback.
 # The release variant is the size build: profile android-release (opt-level s, fat LTO, one codegen
@@ -23,7 +26,7 @@
 # writes it to a private temp dir for Gradle and deletes it on exit. A release build is never signed with
 # the debug key: with no release key it stops, and a finished APK or AAB whose certificate is a debug
 # certificate is refused (privacy audit F10). Check the size against the budget with
-# `scripts/size-gate.py apk target/android/delu-pad-release.apk`.
+# `scripts/size-gate.py apk target/android/delu-pad-release-latest.apk`.
 # Needs: cargo-ndk, the Android SDK with an NDK and a platform, a JDK 17+, and (first run) network
 # access for Gradle and its dependencies. The pinned toolchain (rust-toolchain.toml) installs
 # the aarch64-linux-android target; ABI=x86_64 also needs `rustup target add x86_64-linux-android`.
@@ -45,19 +48,19 @@ while (( $# )); do
     --personal) personal=1 ;;
     --preflight) preflight=1 ;;
     --clean) clean=1 ;;
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
 done
 abi=${ABI:-arm64-v8a}
+case $abi in
+  arm64-v8a) target=aarch64-linux-android ;;
+  x86_64) target=x86_64-linux-android ;;
+  *) echo "ABI is arm64-v8a or x86_64, not $abi" >&2; exit 2 ;;
+esac
 host=$root/platforms/android/app/src/main
 if (( clean )); then
-  case $abi in
-    arm64-v8a) target=aarch64-linux-android ;;
-    x86_64) target=x86_64-linux-android ;;
-    *) echo "ABI is arm64-v8a or x86_64, not $abi" >&2; exit 2 ;;
-  esac
   echo "android-build.sh: removing the personal build artifacts for $abi (they carry the key)"
   if ! cargo clean -p delu-pad --target "$target"; then
     echo "android-build.sh: cargo clean failed; the OUT_DIR personal_key.rs may remain" >&2
@@ -70,13 +73,29 @@ if (( clean )); then
   done
   lib=$host/jniLibs/$abi/libdelu_pad.so
   if [ -e "$lib" ]; then rm -f "$lib" && echo "removed $lib"; else echo "no $lib"; fi
-  apk_file=$root/target/android/delu-pad-personal-debug.apk
-  if [ -e "$apk_file" ]; then rm -f "$apk_file" && echo "removed $apk_file"; else echo "no $apk_file"; fi
+  # Every personal APK, whatever stamp it carries, and the stable link beside them.
+  personal_apks=("$root/target/android"/*-personal-*.apk(N))
+  if (( ${#personal_apks} )); then
+    rm -f -- "${personal_apks[@]}" && printf 'removed %s\n' "${personal_apks[@]}"
+  else
+    echo "no personal APK in target/android"
+  fi
   # The Gradle output holds the same signed APK as target/android.
   build_dir=$root/platforms/android/app/build
   if [ -e "$build_dir" ]; then rm -rf "$build_dir" && echo "removed $build_dir"; else echo "no $build_dir"; fi
   exit 0
 fi
+# One stamp for the whole build: the file names, the manifest's versionName and About agree even if the
+# tree changes during the cargo build (scripts/version.sh reads these three back when set). A nightly
+# gets its code space from nightly-env; a later nightly must carry the larger versionCode.
+if [ -n "${DELU_PRERELEASE:-}" ] && [ -z "${DELU_BUILD_NUMBER:-}" ]; then
+  echo "android-build.sh: a nightly needs DELU_BUILD_NUMBER (eval scripts/version.sh nightly-env)" >&2
+  exit 2
+fi
+stamp=$("$here/version.sh" stamp)
+DELU_BUILD_NUMBER=$("$here/version.sh" build-number)
+export DELU_STAMP="$stamp" DELU_BUILD_NUMBER
+export DELU_BUILD_ID=$("$here/version.sh" build-id)
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1)}
 variant=${VARIANT:-debug}
 if (( personal )) && [ "$variant" != debug ]; then
@@ -165,13 +184,13 @@ rm -f "$host/assets/delu.qmdb"
 
 cd platforms/android
 [ -x ./gradlew ] || { echo "platforms/android/gradlew is missing (gradle wrapper --gradle-version 8.11.1)" >&2; exit 1; }
-# The version comes from scripts/version.sh. A nightly build (DELU_PRERELEASE=nightly.YYYYMMDD, set by
-# scripts/version.sh nightly-env) is the separate app app.delu.pad.nightly with its own code space.
+# The version comes from the one stamp above: versionName <version>+<sha7>[-dirty] and versionCode
+# the build number (strictly increasing; docs/development/versioning.md). A nightly (DELU_PRERELEASE
+# set by scripts/version.sh nightly-env) is the separate app app.delu.pad.nightly with its own code space.
 if [ -n "${DELU_PRERELEASE:-}" ]; then
-  : "${DELU_ANDROID_CODE:?DELU_ANDROID_CODE is missing (eval scripts/version.sh nightly-env)}"
-  version_args=(-PdeluVersionName="$("$root/scripts/version.sh" core)-$DELU_PRERELEASE+${DELU_BUILD_ID:-dev}" -PdeluVersionCode="$DELU_ANDROID_CODE" -PdeluNightly=1)
+  version_args=(-PdeluVersionName="$stamp" -PdeluVersionCode="$DELU_BUILD_NUMBER" -PdeluNightly=1)
 else
-  version_args=($("$root/scripts/version.sh" gradle-args))
+  version_args=($("$here/version.sh" gradle-args))
 fi
 if [ "$compress" = 1 ]; then libs=-PcompressLibs=true; else libs=-PcompressLibs=false; fi
 # Gradle packages over the previous APK: zipflinger keeps the slot of a changed entry as virtual
@@ -181,29 +200,56 @@ if [ "$compress" = 1 ]; then libs=-PcompressLibs=true; else libs=-PcompressLibs=
 rm -f "$apk"
 ./gradlew --no-daemon ${version_args[@]+"${version_args[@]}"} ${sign_args[@]+"${sign_args[@]}"} $libs $task
 mkdir -p "$root/target/android"
-name=delu-pad-$variant
-(( personal )) && name=delu-pad-personal-$variant
-[ "$allow_unsigned" = 1 ] && name=$name-unsigned
-out="$root/target/android/$name.$format"
+# The stamped name, and the stable …-latest link beside it (docs/development/versioning.md).
+name=$(
+  args=("$format" --abi "$abi" --variant "$variant")
+  (( personal )) && args+=(--personal)
+  [ "$allow_unsigned" = 1 ] && args+=(--unsigned)
+  "$here/version.sh" artifact "${args[@]}"
+)
+alias_name=$(
+  args=("alias" --format "$format" --variant "$variant")
+  (( personal )) && args+=(--personal)
+  [ "$allow_unsigned" = 1 ] && args+=(--unsigned)
+  "$here/version.sh" artifact "${args[@]}"
+)
+out="$root/target/android/$name"
 cp $apk "$out"
+ln -sfn "$name" "$root/target/android/$alias_name"
+# A failed check below must not leave a link that names a broken build.
+drop() { rm -f "$out" "$root/target/android/$alias_name"; }
 
 # A compact APK is its payload plus a small central directory and signing block. Over 1.3 times its
 # payload means it kept a padded slot (see above) or duplicated content: fail instead of shipping it.
 if [ "$format" = apk ] && ! python3 "$root/scripts/size-gate.py" apk-payload "$out"; then
-  rm -f "$out"
+  drop
   echo "android-build.sh: removed $out; the APK kept dead space from packaging" >&2
   exit 1
+fi
+
+# The manifest must carry the version the file name claims: read it back from the APK, whatever Gradle
+# did. The file name and the manifest both come from the stamp above, so a mismatch is a bug.
+if [ "$format" = apk ]; then
+  aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
+  [ -n "$aapt2" ] || { drop; echo "android-build.sh: aapt2 not found under $ANDROID_HOME/build-tools; cannot verify the APK's version" >&2; exit 1; }
+  badging=$("$aapt2" dump badging "$out" 2>&1) || { drop; echo "android-build.sh: cannot read the APK's manifest: $badging" >&2; exit 1; }
+  manifest_version=$(printf '%s\n' "$badging" | sed -n "s/^package: name='[^']*' versionCode='\([0-9]*\)' versionName='\([^']*\)'.*/\1 \2/p" | head -1)
+  if [ "$manifest_version" != "$DELU_BUILD_NUMBER $stamp" ]; then
+    drop
+    echo "android-build.sh: the APK manifest says versionCode/versionName '$manifest_version', not '$DELU_BUILD_NUMBER $stamp'" >&2
+    exit 1
+  fi
 fi
 
 # The personal APK is a dev build: it must carry the Android debug certificate, read back from the
 # file whatever Gradle did. A non-debug certificate here is refused.
 if (( personal )); then
   apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
-  [ -n "$apksigner" ] || { rm -f "$out"; echo "android-build.sh: apksigner not found under $ANDROID_HOME/build-tools; cannot verify the personal APK" >&2; exit 1; }
-  certs=$("$apksigner" verify --print-certs "$out" 2>&1) || { rm -f "$out"; echo "android-build.sh: the personal APK does not verify: $certs" >&2; exit 1; }
+  [ -n "$apksigner" ] || { drop; echo "android-build.sh: apksigner not found under $ANDROID_HOME/build-tools; cannot verify the personal APK" >&2; exit 1; }
+  certs=$("$apksigner" verify --print-certs "$out" 2>&1) || { drop; echo "android-build.sh: the personal APK does not verify: $certs" >&2; exit 1; }
   case $certs in
     *"Android Debug"*) ;;
-    *) rm -f "$out"; echo "android-build.sh: the personal APK is not signed with the Android debug key; refusing" >&2; exit 1 ;;
+    *) drop; echo "android-build.sh: the personal APK is not signed with the Android debug key; refusing" >&2; exit 1 ;;
   esac
   printf '%s\n' "$certs" | grep -iE 'SHA-256 digest|SHA256:' | head -1
 fi
@@ -212,14 +258,14 @@ fi
 if [ "$variant" = release ] && [ "$allow_unsigned" != 1 ]; then
   if [ "$format" = apk ]; then
     apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
-    [ -n "$apksigner" ] || { rm -f "$out"; echo "android-build.sh: apksigner not found under $ANDROID_HOME/build-tools; cannot verify the signature" >&2; exit 1; }
-    certs=$("$apksigner" verify --print-certs "$out" 2>&1) || { rm -f "$out"; echo "android-build.sh: the release APK does not verify: $certs" >&2; exit 1; }
+    [ -n "$apksigner" ] || { drop; echo "android-build.sh: apksigner not found under $ANDROID_HOME/build-tools; cannot verify the signature" >&2; exit 1; }
+    certs=$("$apksigner" verify --print-certs "$out" 2>&1) || { drop; echo "android-build.sh: the release APK does not verify: $certs" >&2; exit 1; }
   else
-    certs=$("$JAVA_HOME/bin/keytool" -printcert -jarfile "$out" 2>&1) || { rm -f "$out"; echo "android-build.sh: the release AAB is not signed: $certs" >&2; exit 1; }
+    certs=$("$JAVA_HOME/bin/keytool" -printcert -jarfile "$out" 2>&1) || { drop; echo "android-build.sh: the release AAB is not signed: $certs" >&2; exit 1; }
   fi
   case $certs in
-    *"Android Debug"*) rm -f "$out"; echo "android-build.sh: the release file is signed with the Android debug key; refusing" >&2; exit 1 ;;
+    *"Android Debug"*) drop; echo "android-build.sh: the release file is signed with the Android debug key; refusing" >&2; exit 1 ;;
   esac
   printf '%s\n' "$certs" | grep -iE 'SHA-256 digest|SHA256:' | head -1
 fi
-ls -la "$out"
+ls -la "$out" "$root/target/android/$alias_name"

@@ -2,7 +2,7 @@
 # release commit. Publishes nothing: no tag, no push, no upload. docs/spec/VERSIONING.md, section 9.1.
 #   scripts/dagu.sh start cicd/release-prepare.yaml                        # VERSION from git-cliff's bumped version
 #   scripts/dagu.sh start cicd/release-prepare.yaml -- VERSION=0.1.0       # or name it
-#   scripts/dagu.sh start cicd/release-prepare.yaml -- VERSION=0.1.0 "BUDGET_ARGS=--apk target/android/delu-pad-debug.apk --set idle_mem_mb=148.9"
+#   scripts/dagu.sh start cicd/release-prepare.yaml -- VERSION=0.1.0 "BUDGET_ARGS=--apk target/android/delu-pad-latest.apk --set idle_mem_mb=148.9"
 # It stops at review-gate until a person has edited docs/releases/<version>.md and removed its DRAFT line.
 # Edit the file, then run it again: edits under docs/releases/ are allowed, and an existing notes file is kept.
 # Then run cicd/release-publish.yaml. Not run yet with Dagu: the params and output keys follow Dagu's docs,
@@ -37,7 +37,7 @@ steps:
     output: NEXT
     run: |
       v="${VERSION:-$(git-cliff --config cicd/cliff.toml --bumped-version | sed 's/^v//')}"
-      scripts/version.sh android-code "$v" >&2   # refuses a version a release cannot take; to the log, not into NEXT
+      scripts/version.sh validate "$v" >&2   # refuses a version a release cannot take; to the log, not into NEXT
       echo "$v"
 
   # Sub-DAGs, not scripts: each shows as a child run in the dashboard (scripts/dagu.sh sets DAGU_DAGS_DIR so "ci"
