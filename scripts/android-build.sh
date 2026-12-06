@@ -174,6 +174,11 @@ else
   version_args=($("$root/scripts/version.sh" gradle-args))
 fi
 if [ "$compress" = 1 ]; then libs=-PcompressLibs=true; else libs=-PcompressLibs=false; fi
+# Gradle packages over the previous APK: zipflinger keeps the slot of a changed entry as virtual
+# local headers and appends the new copy instead of compacting (ZipArchive.fillFreeLocation), so a
+# rebuilt stored .so doubled the personal APK (66,980,582 -> 130,179,422 bytes, 6 Dec 2026). Removing
+# the output makes packageDebug/packageRelease start a clean archive.
+rm -f "$apk"
 ./gradlew --no-daemon ${version_args[@]+"${version_args[@]}"} ${sign_args[@]+"${sign_args[@]}"} $libs $task
 mkdir -p "$root/target/android"
 name=delu-pad-$variant
@@ -181,6 +186,14 @@ name=delu-pad-$variant
 [ "$allow_unsigned" = 1 ] && name=$name-unsigned
 out="$root/target/android/$name.$format"
 cp $apk "$out"
+
+# A compact APK is its payload plus a small central directory and signing block. Over 1.3 times its
+# payload means it kept a padded slot (see above) or duplicated content: fail instead of shipping it.
+if [ "$format" = apk ] && ! python3 "$root/scripts/size-gate.py" apk-payload "$out"; then
+  rm -f "$out"
+  echo "android-build.sh: removed $out; the APK kept dead space from packaging" >&2
+  exit 1
+fi
 
 # The personal APK is a dev build: it must carry the Android debug certificate, read back from the
 # file whatever Gradle did. A non-debug certificate here is refused.

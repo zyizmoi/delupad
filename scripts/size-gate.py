@@ -3,10 +3,11 @@
 
   scripts/size-gate.py web DIR            release web build: folder, first load, wasm, compressed folder
   scripts/size-gate.py apk FILE           Android release APK
+  scripts/size-gate.py apk-payload FILE   dead space inside an APK (file at most 1.3 times its payload)
   scripts/size-gate.py macos --app Delu Pad.app [--dmg FILE]
   add --json FILE to write the numbers; --budgets FILE to use another budget file.
 
-Sizes are decimal bytes. Exit status: 0 every gate passed, 1 a budget is over, 2 bad input.
+Sizes are decimal bytes. Exit status: 0 every gate passed, 1 a gate failed, 2 bad input.
 Compressed size uses brotli -q 11 when brotli is installed, else gzip -9 (both are reported).
 """
 import argparse
@@ -16,9 +17,13 @@ import os
 import shutil
 import subprocess
 import sys
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUDGETS = os.path.join(HERE, "..", "cicd", "budgets.json")
+# An APK over this share of its own compressed entries keeps dead space (CONSTITUTION Article 1:
+# a guardrail against accidental growth, not a byte budget).
+APK_PAYLOAD_MAX_PERCENT = 130
 
 
 def die(message):
@@ -74,6 +79,24 @@ def web(root):
     return out
 
 
+def apk_payload(path):
+    """An APK against the sum of its compressed entries.
+
+    A compact APK is its payload plus the central directory, the APK signing block and a few bytes
+    of local headers. zipflinger's incremental packaging keeps the space of a replaced entry as
+    virtual local headers (ZipArchive.fillFreeLocation) instead of compacting the archive, so an
+    APK rebuilt over an older one can be nearly twice its payload with no new content: the personal
+    debug APK was 130,179,422 bytes for 66,945,695 bytes of entries on 6 Dec 2026.
+    """
+    with zipfile.ZipFile(path) as z:
+        payload = sum(entry.compress_size for entry in z.infolist())
+    size = fsize(path)
+    if payload == 0:
+        die(f"size-gate: {path} has no entries")
+    percent = size * 100 // payload
+    return size, payload, percent
+
+
 def verdicts(measured, budgets):
     rows, failed = [], False
     for key, value in measured.items():
@@ -95,6 +118,7 @@ def main():
     sub = ap.add_subparsers(dest="kind", required=True)
     sub.add_parser("web").add_argument("dir")
     sub.add_parser("apk").add_argument("file")
+    sub.add_parser("apk-payload").add_argument("file")
     m = sub.add_parser("macos")
     m.add_argument("--app", required=True)
     m.add_argument("--dmg")
@@ -108,6 +132,30 @@ def main():
             measured = web(a.dir)
         elif a.kind == "apk":
             measured = {"android.apk": fsize(a.file)}
+        elif a.kind == "apk-payload":
+            size, payload, percent = apk_payload(a.file)
+            ok = percent <= APK_PAYLOAD_MAX_PERCENT
+            print(
+                f"apk file {size:,} bytes, payload {payload:,} bytes "
+                f"({percent} % of payload, max {APK_PAYLOAD_MAX_PERCENT} %)"
+            )
+            if a.json:
+                measured = {
+                    "android.apk_file": size,
+                    "android.apk_payload": payload,
+                    "android.apk_payload_percent": percent,
+                }
+                with open(a.json, "w") as fh:
+                    json.dump({"measured": measured, "failed": not ok}, fh, indent=2, sort_keys=True)
+                    fh.write("\n")
+            if not ok:
+                print(
+                    "size-gate: the APK is over 1.3 times its payload: it keeps dead space from "
+                    "incremental packaging; remove the previous APK output and build again",
+                    file=sys.stderr,
+                )
+                return 1
+            return 0
         else:
             measured = {"macos.app": tree_size(a.app)}
             if a.dmg:
