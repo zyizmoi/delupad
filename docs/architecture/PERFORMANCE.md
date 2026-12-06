@@ -1827,3 +1827,191 @@ symbols defeats the size budget and is refused. The cost is APK size alone — 6
 live outside every load segment (the measured RSS was 208 MiB either way, in the section above on
 `debug = true`). Everything else about the build is unchanged: same profile, same optimisation,
 same Gradle packaging.
+
+## Phone trace 2 (High refresh, ADPF build)
+
+Two Perfetto traces the owner recorded at 22:03 on 6 Dec 2026, on the symbolised personal APK
+`0.1.0+4a30329` (main `4a30329e`: the 0109 vsync clock, 0113 bind-group cache, 0114 frame-rate
+vote, 0116 one instance upload, 0119 JNI cache, 0120 ADPF session), with the phone's refresh
+setting on **High**. The 120 MB system trace is 29.39 s of real time read with
+`trace_processor_shell` v49; the 957 KB "stack samples" file turned out to hold no user-space
+samples at all (§6). As in trace 1 there is no frame-timeline data source (one placeholder
+expected/actual slice), so everything below is built from sched, the ftrace slices Android
+records for us (Vulkan, BufferQueue, input), the app's own counters and the durations it reports
+to ADPF.
+
+**1. The panel ran at 120 Hz for 99 % of the trace, and the app held exactly 120 fps while
+scrolling.** SurfaceFlinger's `RenderRate` counter reads 120.0 Hz in 2,727 of its 2,756 samples
+(99.0 %); the other 29 are 60 or 61 Hz in the idle stretches, which is the compositor idling down
+as intended. During the two long scrolls the app presented on every vsync: 6.0–9.9 s is 468
+presents in 3.9 s = **120.0 fps**, present intervals p50 8.33 ms, p90 9.30, max 15.25; 15.5–17.1 s
+is 119.4 fps. Across the 121 hundred-millisecond buckets with more than three draws in them, the
+count is 12 frames per 100 ms at p50 *and* p90 (the display's 120 Hz), 64 % of them exactly 12,
+9 at ~90 fps, 6 at 60 and 6 at 40. The whole trace is 1,355 presents at 46.3/s, the rest of the
+time being idle or a caret blink.
+
+Trace 1, the same phone on `0.1.0+25d8d53` (0107) with the panel at 90 Hz: 595 presents in 13.51 s
+= 44 fps, intervals clustered at 10–12 and 21–29 ms. The 0109 clock and the 0114 vote are what
+changed that, and the 120 Hz mode held this time.
+
+| | trace 1 (11:28, `25d8d53`) | trace 2 (22:03, `4a30329`) |
+|---|---|---|
+| panel | 90 Hz, picked by ColorOS | 120 Hz in 99 % of samples |
+| presents per second, whole trace | 44 | 46.3 |
+| presents per second, scrolling | 44 | **120.0** |
+| present interval, scrolling | 10–12 ms and 21–29 ms | p50 8.38, p90 10.17 |
+| `QueuePresentKHR` | 923 µs mean, 6.7 ms max | 828 µs mean, 4.07 ms max |
+| `queueBuffer`, 2 per frame | 655 µs each, 6.7 ms max | 589 each, 4.0 ms max |
+| `AcquireNextImageKHR` | 288 µs mean, 1.6 ms max | 237, 1.73 |
+| `android_main` CPU | 4.53 s in 13.51 s = 33 % | 7.20 s in 29.39 s = **24.5 %** |
+| whole process | 6.5 s in 13.76 s = 47 % | 11.65 s in 29.39 s = 39.6 % |
+| CPU per presented frame | 7.6 ms | 5.3 ms (4.54 ms reported to ADPF) |
+| `android_main` on cores 0–3 | 68 % | 74 % |
+| symbols | 1,510 of 1,514 frames unnamed | no app samples at all |
+
+**2. The frame's critical path.** ADPF's own measurement of every drawn frame (frame start to the
+end of its present) is the cleanest frame time this trace has: 1,459 reports, **p50 4.35 ms, p75
+5.04, p90 6.65, p95 8.63, p99 12.44, max 24.92, mean 4.54**; 5.6 % are over the 8.33 ms the session
+is given as its target, 0.2 % over 16.67. The sched side agrees. Over the 1,317 present-to-present
+windows under 200 ms, `android_main` was:
+
+| per frame | p50 | p90 | p99 | max |
+|---|---|---|---|---|
+| running (our work, draw and the present call) | 3.59 ms | 5.75 | 10.71 | 19.17 |
+| runnable (waiting for a CPU) | 0.14 ms | 0.65 | 3.44 | 7.47 |
+| sleeping (input, the next vsync) | 3.59 ms | 6.20 | 126.18 | 172.37 |
+| `QueuePresentKHR` alone | 0.79 ms | 1.22 | 1.83 | 4.07 |
+
+The present path, per frame, from the ftrace slices Android takes in our process:
+
+| slice | per frame | what it is |
+|---|---|---|
+| `QueuePresentKHR` | 828 µs mean (p90 1.22 ms) | wgpu's present: `queueBuffer` 683 µs, inside it `onFrameAvailable` 371 µs and `acquireNextBufferLocked` 280 µs, plus a 62 µs GPU-completion fence wait |
+| `AcquireNextImageKHR` | 237 µs | wgpu's dequeue; the app's own `dequeueBuffer` inside it is only 29 µs, the rest is the driver's WSI |
+| `QueueSubmit`, twice | 105 µs each | one for the instance staging write, one for the scene |
+| `IHintSession::reportActualWorkDuration2` | 117 µs | the 0120 ADPF report, one AIDL call per frame |
+
+That is **1.36 ms of hand-off per frame, 16 % of an 8.33 ms budget**, around a draw of about 3.2 ms
+(ADPF's 4.54 less the hand-off). The draw itself — collect, layout, prepaint, paint, scene build —
+has no slices of its own in this trace: the app emits no TrackEvents, only the Java-side async
+slices (`InputConsumer processing`, 667 of them) and those counters, so §4's stretch cannot be
+attributed here.
+
+**3. The frame hands off 4.5 ms into an 8.33 ms period, and that is most of what is left.** From
+the wake after the clock's callback to the end of the frame's present is p50 4.52 ms, and a finger's
+movement (its `deliverInputEvent`) reaches that present in p50 3.43 ms and p90 4.14 ms during the
+scroll, so the path is about one vsync of input, 0.4 of work and one of latch. The frames
+that miss the next vsync are not CPU-starved: over the active windows (a 100 ms bucket with six or
+more draws in it) intervals are p50 8.38 ms and p90 10.17, and 6.4 % of frames take 14 ms or more, a
+full two vsyncs. The queue is 3 deep (`QueuedBuffer` mean 2.10, max 3; `PendingRelease` max 2), so
+at 120 Hz all three buffers are in flight and `queueBuffer` waits 0.28–0.37 ms inside the present
+for the compositor to release one: that wait is the price of the depth, not a leak.
+
+**4. One stretch is our own draw, and this trace cannot name it.** From 2.6 s to 3.8 s the app made
+62 fps with ADPF frames at **p50 8.21, p90 11.27, max 13.80 ms** — right on and past the deadline,
+so every frame lost a slot. The same signature appears at 19.7–20.7 s. The per-frame running time
+there is 6.4–8.6 ms against 3.3–3.6 ms in the 120 fps stretch, while the present path is
+*identical* (828 µs present, 215 µs acquire, 206 µs submit): the extra 3–5 ms is inside our draw,
+on some content. Input rate, the IME (no `InsetsAsyncAnimation: ime` in that window) and the
+frame-rate vote (120 Hz throughout) are all ruled out by the trace; without app-side slices or
+symbols it cannot be pinned to a function (§6).
+
+**5. After ADPF the thread still runs on the little cores.** `android_main` used 7.20 s of CPU in
+29.39 s (24.5 % of one core): 74 % on cores 0–3, 24 % on 4–6, 2.5 % on core 7. During the scroll
+windows the split is 68–84 % / 15–29 % / 1–5 %, the same as trace 1's 68 % before ADPF existed.
+Whole-system utilisation names the clusters — cores 0–3 about 40 %, 4–6 12–18 %, core 7 6 % — so
+0–3 are the four small cores on this SoC. There are no cpufreq counters in the trace, so no MHz.
+The session itself is real: 1,459 `actual duration` counter samples and 1,075
+`reportActualWorkDuration2` calls on `android_main` (117 µs each), and the service records every
+one. Runnable time is now 1.9 % of `android_main`'s life (429 ms `R` plus 128 ms `R+`), down from a
+scheduler that mattered: ADPF has not moved the thread, but it is no longer being starved.
+
+**6. The stack-sample recording holds nothing of ours.** The 957 KB file has 259 samples and one
+mapping, `/kernel`: 106 are in `_raw_spin_unlock_irqrestore`, 100 unnamed, and the busiest process
+is `mali-gpuq-kthread` (128) followed by `sbe_kthread` (38); there are no samples from
+`app.delu.pad` and none from user space at all. Its window is 240592.8–240615.2 s, 22.4 s that
+*end* 18 s before the system trace starts, and Perfetto reports 17,689 samples skipped. So the
+symbolised APK did what it promised — the `.so` can be symbolised — but the profile was taken of
+the kernel's threads, before the trace, not of our process during it. A `simpleperf`/Perfetto CPU
+profile needs the app's pid (`--app app.delu.pad` or `-p $(pidof app.delu.pad)`) and must run
+*inside* the same window as the system trace.
+
+**7. Threads and what wakes.** Over the 29.39 s window, per thread: `android_main` 7.20 s; the
+Java UI `app.delu.pad` 1.37 s; `mali-event-hand` 682 ms in 8,390 wake-ups (285/s, 81 µs each, the
+Mali driver's fence and event handling); the 0109 vsync helper `gpui-vsync` 578 ms in 3,838
+wake-ups (**2.83 per drawn frame**, 150 µs each, and 415 ms of its life runnable — about 108 µs per
+wake-up waiting for a CPU); binder threads 584 ms over four threads; the OEM `FramePolicy` 269 ms
+and `ScrollPolicy` 44 ms; `GPU completion` 177 ms in 3,031 wake-ups (58 µs each); `InsetsAnimation`
+143 ms; `gpui-android-wo` worker threads 208 ms and `gpui-android-ti` 164 ms; `notify` 16 ms; `RenderThread` 43 ms (656
+`sendCpuLoadResetHint` slices — the Java renderer is not doing our frames). At rest (26.0–29.3 s,
+no input) the app drew 12 frames in 3.3 s and used 219 ms of CPU, 6.6 % of a little core: the
+500 ms caret blink arrives as three frames 40 ms apart, one present each, and 68 ms of
+`android_main`'s 140 ms sits in eight Running slices of 2–11 ms spaced 170–200 ms apart, which is
+more than the blink's ~4 ms redraws and which this trace cannot attribute either (no app slices).
+Two of every three frames the blink draws are not presented; those cost 0.28 ms each, so they are
+not the answer.
+
+Memory is in line with the budgets: RSS 299 MB (182 MB of file-backed mappings, most of it the
+symbolised `.so`, 94 MB anonymous, 24 MB shared, 46 MB swapped), GPU memory 171 MB, Java heap
+3.6–10.5 MB.
+
+**What is left that only the platform controls.**
+
+- The compositor's latch deadline at 120 Hz. We hand a frame over at 4.5 ms of an 8.33 ms period
+  and cannot see when SF stops waiting; `ASurfaceTransaction_setFrameTimeline` (the expected-
+  presentation-time token) is the interface for that, and wgpu exposes no frame timeline. Until we
+  hand off earlier, jitter alone costs the 6 % of frames that land two vsyncs later.
+- The 3-deep BufferQueue's release cadence, which is the 0.3–0.4 ms inside `queueBuffer`. A fourth
+  buffer removes the wait and adds a frame of latency — the wrong trade for a writing app.
+- ColourOS's ADFR director (`FramePolicy`, 269 ms) still owns the mode and the DVFS. It holds 120
+  Hz with the setting on High and our vote, and ADPF did not move the thread off the little cores;
+  both decisions are the OEM's.
+- Mali's `mali-event-hand` (285 wake-ups/s) and kbase housekeeping, and the software-rendered
+  emulator's limits, are outside our code.
+
+**What the next trace needs.** App-side slices for the draw (a TrackEvent around collect, layout,
+prepaint, paint and scene build under the `app` atrace category, or the Perf HUD's phases recorded
+with the trace) and a CPU profile of `app.delu.pad` in the same window. That is what would name the
+3–5 ms that §4 shows and §2 cannot attribute.
+
+## Android: the frame clock wakes once per frame; ADPF names both threads (6 Dec 2026)
+
+Two changes come out of trace 2, both about the frame's *start*, which §2–§3 of that trace show is
+where the fixed cost sits: the hand-off is 1.36 ms and the frame runs on 4.5 ms of an 8.33 ms
+period, so every fixed millisecond before the draw pushes the hand-off towards the compositor's
+latch deadline.
+
+**0121: a standing frame request instead of one wake per request.** The loop armed the display's
+clock on every iteration it had a frame to draw — an input event, a timer, the frame it had just
+drawn — and `arm` woke the helper thread on each of them. The phone trace counts the cost: 3,838
+`gpui-vsync` wake-ups for 1,355 drawn frames (2.83 per frame, 150 µs of a little core each, and
+415 ms of that thread's life runnable, about 108 µs per wake-up waiting for a CPU). `arm` is now a
+standing request: only the first call of a run wakes the helper, which re-posts the next callback
+itself as each one fires, and the loop calls `idle` when the window has nothing more to draw. The
+one callback per frame that the display takes is the only wake-up left in a run, and a run that
+ends pays one callback in flight, exactly as before.
+
+**0122: the ADPF session names the frame clock too.** 0120 named only `android_main`, on the
+reasoning that the vsync helper "only posts a callback". The trace says otherwise: the helper is
+150 µs of CPU and about 110 µs runnable per frame, on the little cores, and no frame can start
+until it has run. `VsyncClock` now reports its thread id with the ready signal and the session is
+opened over both threads, which also asks the hint service to keep them on one cluster instead of
+handing the frame between cores.
+
+Measured on emulator-5554 (API 36, 1080×2400, a 60 Hz virtual panel, software rendering, so frame
+*pacing* says nothing there; the number that transfers is the clock's wake-ups per present), 11.7 s
+of seven drags over the same note:
+
+| per present | before (`4778ed3-dirty`) | after (0121) |
+|---|---|---|
+| `gpui-vsync` wake-ups | 3.61 | **1.56** |
+| its CPU | 150 µs | **111 µs** |
+
+The wake-ups per present stay above one because a run that stops and starts again (a drag that
+pauses for a frame, a caret blink) clears and re-sets the standing request, and each transition
+costs one wake; during a continuous scroll the count is one per frame that the display takes.
+
+`adb logcat` shows the session opening over both threads (`adpf: session over 2 thread(s), target
+16.67 ms`), and the phone trace that confirms both is the next recording: `gpui-vsync`'s sched
+slices should be one per drawn frame and its `R` time near zero, with the frame's hand-off (present
+end minus frame start) below 4.5 ms.
