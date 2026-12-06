@@ -9845,7 +9845,7 @@ fn phone_rows_answer_where_they_paint_after_a_scroll_or_a_change(cx: &mut TestAp
         .expect("a drawn row");
     let hits = cx.update(|window, _| window.debug_hit(b.center()));
     assert!(
-        hits.iter().any(|h| h == &name),
+        hits.iter().any(|h| h == name),
         "{name} does not answer at its painted centre after a scroll: {b:?} hits {hits:?}"
     );
     cx.simulate_click(b.center(), gpui::Modifiers::none());
@@ -9872,7 +9872,7 @@ fn phone_rows_answer_where_they_paint_after_a_scroll_or_a_change(cx: &mut TestAp
         .expect("the current note's row in the drawer");
     let hits = cx.update(|window, _| window.debug_hit(b.center()));
     assert!(
-        hits.iter().any(|h| h == &name),
+        hits.iter().any(|h| h == name),
         "{name} does not answer at its painted centre in the opened drawer: {b:?} hits {hits:?}"
     );
 }
@@ -10001,7 +10001,7 @@ fn the_touch_sidebar_answers_where_it_paints_through_its_slide(cx: &mut TestAppC
     assert!(mid.contains(&on_it), "{mid:?} holds {on_it:?}");
     let hits = cx.update(|window, _| window.debug_hit(on_it));
     assert!(
-        hits.iter().any(|h| h == &sel),
+        hits.iter().any(|h| h == sel),
         "{sel} answers where it paints mid-slide: {mid:?} hits {hits:?}"
     );
     // a point the row will cover once landed (its right part) is not the row yet
@@ -10009,7 +10009,7 @@ fn the_touch_sidebar_answers_where_it_paints_through_its_slide(cx: &mut TestAppC
     assert!(!mid.contains(&later), "{mid:?} does not hold {later:?} yet");
     let hits = cx.update(|window, _| window.debug_hit(later));
     assert!(
-        !hits.iter().any(|h| h == &sel),
+        !hits.iter().any(|h| h == sel),
         "{sel} answers at a place it does not paint mid-slide: hits {hits:?}"
     );
     // and the tap acts on the row under it, not on whatever used to be there
@@ -10040,7 +10040,7 @@ fn the_touch_sidebar_answers_where_it_paints_through_its_slide(cx: &mut TestAppC
     for at in [landed.center(), later] {
         let hits = cx.update(|window, _| window.debug_hit(at));
         assert!(
-            hits.iter().any(|h| h == &sel),
+            hits.iter().any(|h| h == sel),
             "{sel} answers at its rest place: {landed:?} hits {hits:?}"
         );
     }
