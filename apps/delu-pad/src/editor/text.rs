@@ -540,6 +540,27 @@ impl TextSpec {
     }
 }
 
+/// One run of a block painted at a distance from its laid-out place: the
+/// reflow's per-word FLIP offset.
+#[derive(Clone, Debug)]
+pub struct UnitShift {
+    pub range: Range<usize>,
+    pub by: Point<Pixels>,
+    /// 1 normally; line-changing words fade toward 0 while they wrap.
+    pub opacity: f32,
+}
+
+/// The live reflow of one block for this frame: the offsets of its units and
+/// the range the lifted run hides. The drag updates `units` in place; painting
+/// borrows it, so there is no allocation per frame.
+#[derive(Clone)]
+pub struct ReflowPaint {
+    pub block: BlockId,
+    pub units: Rc<RefCell<Vec<UnitShift>>>,
+    /// The selection painted at its per-word offsets instead of at the source.
+    pub carried: Range<usize>,
+}
+
 pub struct RichTextElement {
     pub id: BlockId,
     pub text: RichText,
@@ -557,6 +578,10 @@ pub struct RichTextElement {
     pub marked: Option<Range<usize>>,
     pub cache: SharedLayoutCache,
     pub show_caret: bool,
+    /// A text drag is moving this block's words: paint each glyph at its
+    /// interpolated offset and hide the lifted run.
+    pub reflow: Option<Rc<ReflowPaint>>,
+    pub hidden: Option<Range<usize>>,
     /// Vim outside Insert: the caret covers the character under it.
     pub block_caret: bool,
     /// Vim 整行可视 (`V`): selected rows fill the block's width.
@@ -1370,6 +1395,42 @@ fn cjk_quotes(text: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Replace the runs overlapping `hidden` with transparent ones, splitting at
+/// its edges: the lifted run leaves its old place but keeps the line's shape.
+fn hide_runs(runs: Vec<TextRun>, hidden: Range<usize>) -> Vec<TextRun> {
+    if hidden.is_empty() {
+        return runs;
+    }
+    let mut out = Vec::with_capacity(runs.len() + 2);
+    let mut at = 0;
+    for run in runs {
+        let end = at + run.len;
+        let h0 = hidden.start.clamp(at, end);
+        let h1 = hidden.end.clamp(at, end);
+        if h0 > at {
+            let mut r = run.clone();
+            r.len = h0 - at;
+            out.push(r);
+        }
+        if h1 > h0 {
+            let mut r = run.clone();
+            r.len = h1 - h0;
+            r.color = transparent_black();
+            r.background_color = None;
+            r.underline = None;
+            r.strikethrough = None;
+            out.push(r);
+        }
+        if end > h1 {
+            let mut r = run;
+            r.len = end - h1;
+            out.push(r);
+        }
+        at = end;
+    }
+    out
+}
+
 pub fn build_runs(
     text: &RichText,
     spec: &TextSpec,
@@ -1632,6 +1693,9 @@ impl Element for RichTextElement {
                     }
                     off += run.len;
                 }
+            }
+            if let Some(hidden) = &self.hidden {
+                runs = hide_runs(runs, hidden.clone());
             }
             (SharedString::from(text), runs)
         };
@@ -2015,6 +2079,7 @@ impl Element for RichTextElement {
             return;
         };
         let lh = layout.line_height;
+        let reflow = self.reflow.as_ref().filter(|r| r.block == self.id);
         // Per hard line: one that reads right to left sits against the right
         // edge (see `prepaint`).
         let gpui_align = |line: &WrappedLine| match self.align {
@@ -2024,7 +2089,7 @@ impl Element for RichTextElement {
             Align::Right => TextAlign::Right,
         };
         // `[[wiki]]` chips: the paper-3 fill, radius 4, 5 px beyond the glyphs (mockup `.wl`).
-        if !self.text.is_empty() && !self.spec.mono {
+        if reflow.is_none() && !self.text.is_empty() && !self.spec.mono {
             for (range, m) in self.text.spans() {
                 if !is_wiki(m) {
                     continue;
@@ -2059,7 +2124,7 @@ impl Element for RichTextElement {
         }
         // Inline code chips behind the text: a grey chip with a 1pt rim,
         // radius 3, 4.5pt beyond the glyphs.
-        if !self.text.is_empty() && !self.spec.mono {
+        if reflow.is_none() && !self.text.is_empty() && !self.spec.mono {
             for (range, m) in self.text.spans() {
                 if !m.code {
                     continue;
@@ -2109,13 +2174,22 @@ impl Element for RichTextElement {
         };
         let sx = prepaint.sx;
         let o = point(bounds.left() + dx - sx, bounds.top());
-        for (hi, (_, line)) in layout.lines.iter().enumerate() {
-            let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
-            let _ =
-                line.paint_background_rows(o, lh, tops, gpui_align(line), Some(bounds), window, cx);
+        if reflow.is_none() {
+            for (hi, (_, line)) in layout.lines.iter().enumerate() {
+                let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
+                let _ = line.paint_background_rows(
+                    o,
+                    lh,
+                    tops,
+                    gpui_align(line),
+                    Some(bounds),
+                    window,
+                    cx,
+                );
+            }
         }
         // The author's highlights: pear fill behind the glyphs, below the selection.
-        if !self.text.is_empty() && !self.marks.is_empty() {
+        if reflow.is_none() && !self.text.is_empty() && !self.marks.is_empty() {
             crate::delu_reader::marks::paint_highlights(
                 &self.marks,
                 &self.text.text,
@@ -2126,55 +2200,70 @@ impl Element for RichTextElement {
             );
         }
         if let Some(sel) = &self.selection {
-            let rects = if self.line_select {
-                if self.text.is_empty() {
-                    vec![Bounds::new(bounds.origin, size(bounds.size.width, lh))]
-                } else {
-                    layout
-                        .rows
-                        .iter()
-                        .filter(|r| {
-                            r.range.start <= sel.end
-                                && (r.range.end > sel.start || r.range.start >= sel.start)
-                        })
-                        .map(|r| {
-                            Bounds::new(
-                                point(bounds.left(), bounds.top() + r.y),
-                                size(bounds.size.width, r.h),
-                            )
-                        })
-                        .collect()
-                }
-            } else if self.text.is_empty() {
-                vec![Bounds::new(bounds.origin, size(px(5.), lh))]
-            } else {
-                // Equations show their own selected background instead
-                // (`.equation-leaf ::selection` is transparent).
-                let mut parts = vec![];
-                let mut a = sel.start;
-                let mut objs: Vec<usize> = layout
-                    .eqs
-                    .iter()
-                    .chain(&layout.buttons)
-                    .map(|(ix, _)| *ix)
-                    .collect();
-                objs.sort();
-                for ix in objs.iter().filter(|ix| sel.start <= **ix && **ix < sel.end) {
-                    if a < *ix {
-                        parts.push(a..*ix);
+            if let Some(rf) = reflow.filter(|r| !r.carried.is_empty()) {
+                let units = rf.units.borrow();
+                for u in units.iter() {
+                    if u.range.end <= sel.start || u.range.start >= sel.end {
+                        continue;
                     }
-                    a = ix + 3;
+                    for r in layout.rects_for(u.range.clone()) {
+                        window.paint_quad(fill(
+                            Bounds::new(r.origin + u.by, r.size),
+                            Theme::selection().opacity(u.opacity),
+                        ));
+                    }
                 }
-                if a < sel.end || parts.is_empty() && a == sel.start {
-                    parts.push(a..sel.end);
+            } else {
+                let rects = if self.line_select {
+                    if self.text.is_empty() {
+                        vec![Bounds::new(bounds.origin, size(bounds.size.width, lh))]
+                    } else {
+                        layout
+                            .rows
+                            .iter()
+                            .filter(|r| {
+                                r.range.start <= sel.end
+                                    && (r.range.end > sel.start || r.range.start >= sel.start)
+                            })
+                            .map(|r| {
+                                Bounds::new(
+                                    point(bounds.left(), bounds.top() + r.y),
+                                    size(bounds.size.width, r.h),
+                                )
+                            })
+                            .collect()
+                    }
+                } else if self.text.is_empty() {
+                    vec![Bounds::new(bounds.origin, size(px(5.), lh))]
+                } else {
+                    // Equations show their own selected background instead
+                    // (`.equation-leaf ::selection` is transparent).
+                    let mut parts = vec![];
+                    let mut a = sel.start;
+                    let mut objs: Vec<usize> = layout
+                        .eqs
+                        .iter()
+                        .chain(&layout.buttons)
+                        .map(|(ix, _)| *ix)
+                        .collect();
+                    objs.sort();
+                    for ix in objs.iter().filter(|ix| sel.start <= **ix && **ix < sel.end) {
+                        if a < *ix {
+                            parts.push(a..*ix);
+                        }
+                        a = ix + 3;
+                    }
+                    if a < sel.end || parts.is_empty() && a == sel.start {
+                        parts.push(a..sel.end);
+                    }
+                    parts
+                        .into_iter()
+                        .flat_map(|r| layout.rects_for(r))
+                        .collect()
+                };
+                for r in rects {
+                    window.paint_quad(fill(r, Theme::selection()));
                 }
-                parts
-                    .into_iter()
-                    .flat_map(|r| layout.rects_for(r))
-                    .collect()
-            };
-            for r in rects {
-                window.paint_quad(fill(r, Theme::selection()));
             }
         }
         // Vim's block caret, under the glyphs so the character stays readable.
@@ -2236,9 +2325,41 @@ impl Element for RichTextElement {
                 window.paint_quad(fill(eq.view, bg).corner_radii(px(4.)));
             }
         }
-        for (hi, (_, line)) in layout.lines.iter().enumerate() {
+        for (hi, (start, line)) in layout.lines.iter().enumerate() {
             let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
-            let _ = line.paint_rows(o, lh, tops, gpui_align(line), Some(bounds), window, cx);
+            if let Some(reflow) = reflow {
+                let units = reflow.units.borrow();
+                let base = *start;
+                let by = |byte: usize| {
+                    let abs = base + byte;
+                    let i = units.partition_point(|u| u.range.end <= abs);
+                    units
+                        .get(i)
+                        .filter(|u| u.range.contains(&abs))
+                        .map_or(Point::default(), |u| u.by)
+                };
+                let opacity = |byte: usize| {
+                    let abs = base + byte;
+                    let i = units.partition_point(|u| u.range.end <= abs);
+                    units
+                        .get(i)
+                        .filter(|u| u.range.contains(&abs))
+                        .map_or(1., |u| u.opacity)
+                };
+                let _ = line.paint_rows_with_offsets_and_fade(
+                    o,
+                    lh,
+                    tops,
+                    gpui_align(line),
+                    Some(bounds),
+                    &by,
+                    &opacity,
+                    window,
+                    cx,
+                );
+            } else {
+                let _ = line.paint_rows(o, lh, tops, gpui_align(line), Some(bounds), window, cx);
+            }
         }
         for eq in prepaint.placed.iter() {
             let o = eq.origin;
@@ -2287,7 +2408,7 @@ impl Element for RichTextElement {
         }
         // Find marks sit over the text box of each hit.
         let box_h = (px(self.spec.size * 1.4)).min(lh);
-        for (range, current) in &self.found {
+        for (range, current) in self.found.iter().filter(|_| reflow.is_none()) {
             // Find hits in marker yellow; the current one in orange.
             let color = if *current {
                 theme::ca(0xff9200, 0.45)
@@ -2303,7 +2424,7 @@ impl Element for RichTextElement {
             }
         }
         // Delu's underlines, only where the quote still sits in the text.
-        for m in &self.marks {
+        for m in self.marks.iter().filter(|_| reflow.is_none()) {
             if self.text.text.get(m.range.clone()) != Some(m.quote.as_str()) {
                 continue;
             }
