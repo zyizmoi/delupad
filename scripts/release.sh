@@ -26,6 +26,14 @@ case "$target" in
   x86_64-apple-darwin) arch=x86_64 ;;
   *) echo "Unsupported macOS target: $target" >&2; exit 1 ;;
 esac
+# One build stamp for the names and the bundle metadata (docs/development/versioning.md); About
+# shows its commit through DELU_BUILD_ID. A release at the tag v<version> gets the bare version.
+stamp=$(scripts/version.sh stamp)
+core=$(scripts/version.sh core)
+build_number=$(scripts/version.sh build-number)
+DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
+# The same stamp for the child builds (scripts/android-build.sh) and every later version.sh call.
+export DELU_STAMP="$stamp" DELU_BUILD_NUMBER="$build_number"
 # The dist profile (root Cargo.toml): LTO, no symbols, line tables in a dSYM.
 binary="${CARGO_TARGET_DIR:-target}/dist/delu-pad"
 if [ -n "${MACOS_TARGET:-}" ]; then
@@ -38,14 +46,13 @@ fi
 cli="$(dirname "$binary")/delu"
 lipo "$binary" -verify_arch "$arch"
 lipo "$cli" -verify_arch "$arch"
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out=$(mktemp -d "$PWD/dist-release.XXXXXX")
 app="$out/Delu Pad.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$cli" "$app/Contents/MacOS/"
 # Kept beside the package, not in it: resolves the addresses a panic logs
 # (`atos -o <dSYM> -l <base> <addresses>`) and crash reports, matched by UUID.
-ditto -c -k --norsrc --noextattr --noqtn --keepParent "$binary.dSYM/" "$out/dSYM-delu-pad-$version-macos-$arch.zip"
+ditto -c -k --norsrc --noextattr --noqtn --keepParent "$binary.dSYM/" "$out/$(scripts/version.sh artifact macos --arch "$arch" --format dsym)"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
 # Apple's container migration: the old folders.json and settings move into the sandbox container once.
 cp platforms/macos/container-migration.plist "$app/Contents/Resources/container-migration.plist"
@@ -68,8 +75,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>delu-pad</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>$version</string>
+<key>CFBundleShortVersionString</key><string>$core</string>
+<key>CFBundleVersion</key><string>$build_number</string>
+<key>DeluVersion</key><string>$stamp</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSMicrophoneUsageDescription</key><string>Delu Pad records a voice note when you press the microphone button.</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -113,9 +121,7 @@ fi
 codesign -d --entitlements - "$app" 2>/dev/null | grep -q 'com.apple.security.app-sandbox' \
   || { echo "Delu Pad.app is not signed with the App Sandbox entitlement" >&2; exit 1; }
 codesign --verify --deep --strict --verbose=2 "$app"
-suffix=
 if [ "$SIGNING_IDENTITY" = - ]; then
-  suffix=-unsigned
   echo "CI package only: ad-hoc signed, without notarization; do not publish."
 else
   ditto -c -k --norsrc --noextattr --noqtn --keepParent "$app" "$out/notarization.zip"
@@ -131,7 +137,13 @@ PYTHON
   xcrun stapler validate "$app"
   spctl --assess --type execute --verbose=2 "$app"
 fi
-archive="$out/delu-pad-$version-macos-$arch$suffix.zip"
+if [ "$SIGNING_IDENTITY" = - ]; then
+  archive="$out/$(scripts/version.sh artifact macos --arch "$arch" --format zip --unsigned)"
+  dmg="$out/$(scripts/version.sh artifact macos --arch "$arch" --format dmg --unsigned)"
+else
+  archive="$out/$(scripts/version.sh artifact macos --arch "$arch" --format zip)"
+  dmg="$out/$(scripts/version.sh artifact macos --arch "$arch" --format dmg)"
+fi
 # No extended attributes: ditto stores them as `._*` entries, which unzip and
 # other tools unpack as real files inside the bundle, breaking its signature
 # ("damaged and can't be opened", #407). The bundle goes in under its own name.
@@ -145,7 +157,6 @@ if unzip -l "$archive" | grep '/\._' >/dev/null; then echo "AppleDouble entries 
 # The download people install from: the same stapled .app beside an /Applications link to drag it onto,
 # in a laid-out window (make-dmg.sh), about a fifth smaller than the zip.
 # The zip above stays the in-app updater's package (latest/update-*.json); both hold the same bundle.
-dmg="$out/delu-pad-$version-macos-$arch$suffix.dmg"
 SIGNING_IDENTITY="$SIGNING_IDENTITY" platforms/macos/make-dmg.sh "$app" "$dmg"
 if [ "$SIGNING_IDENTITY" = - ]; then
   codesign --force --sign - "$dmg"
@@ -177,8 +188,10 @@ if [ "$with_android" = 1 ]; then
   # android-build.sh reads the key from the keychain, builds, and verifies the signature of what it wrote.
   VARIANT=release zsh scripts/android-build.sh
   VARIANT=release FORMAT=aab zsh scripts/android-build.sh
-  cp target/android/delu-pad-release.apk "$out/delu-pad-$version-android.apk"
-  cp target/android/delu-pad-release.aab "$out/delu-pad-$version-android.aab"
-  (cd "$out" && shasum -a 256 "delu-pad-$version-android.apk" "delu-pad-$version-android.aab" > "delu-pad-$version-android.sha256")
+  apk_name=$(scripts/version.sh artifact apk --abi arm64 --variant release)
+  aab_name=$(scripts/version.sh artifact aab --abi arm64)
+  cp "target/android/$apk_name" "$out/$apk_name"
+  cp "target/android/$aab_name" "$out/$aab_name"
+  (cd "$out" && shasum -a 256 "$apk_name" "$aab_name" > "${apk_name%.apk}.sha256")
 fi
-printf 'Release artifacts: %s (download), %s (in-app update)\nDebug symbols (keep, do not publish): %s\n' "$dmg" "$archive" "$out/dSYM-delu-pad-$version-macos-$arch.zip"
+printf 'Release artifacts: %s (download), %s (in-app update)\nDebug symbols (keep, do not publish): %s\n' "$dmg" "$archive" "$out/$(scripts/version.sh artifact macos --arch "$arch" --format dsym)"

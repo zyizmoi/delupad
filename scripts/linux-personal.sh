@@ -189,6 +189,10 @@ else
   echo "linux-personal: target: volume $target_volume ($why)"
 fi
 
+# One build stamp for the run: the container does not own the checkout, so it cannot ask git itself.
+stamp=$("$root/scripts/version.sh" stamp)
+build_id=$("$root/scripts/version.sh" build-id)
+build_number=$("$root/scripts/version.sh" build-number)
 key=$("$root/scripts/keys.sh" --service "$personal_service" get "$provider")
 [ -n "$key" ] || die "the personal '$provider' key read back empty"
 tail=${key[-6,-1]}
@@ -206,8 +210,11 @@ print -rn -- "$key" | docker run --rm -i --platform linux/amd64 \
   -e CARGO_TARGET_DIR=/cargo-target \
   -e RUSTUP_TOOLCHAIN="$channel" \
   -e DELU_APP_FEATURES=personal,perf-hud \
-  -e DELU_PACKAGE_SUFFIX=-personal \
+  -e DELU_PERSONAL=1 \
   -e DELU_DIST_DIR=/out \
+  -e DELU_STAMP="$stamp" \
+  -e DELU_BUILD_ID="$build_id" \
+  -e DELU_BUILD_NUMBER="$build_number" \
   -e DELU_PERSONAL_PROVIDER="$provider" \
   "$image" /work/scripts/linux-personal-container.sh "$mode" 2>&1 | tee "$log"
 pipe_status=("${pipestatus[@]}")

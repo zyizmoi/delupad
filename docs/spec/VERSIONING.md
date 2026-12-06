@@ -59,16 +59,16 @@ Calendar versioning was considered and not chosen: CalVer "does not signal break
 | nightly | `0.2.0-nightly.20261204` | `scripts/version.sh nightly-env` sets `DELU_PRERELEASE`. The base is the *next* version from `git cliff --bumped-version`, so it sorts above the last stable and below the coming release |
 | local build | `0.1.0` with build id `dev` | no git call in `build.rs` |
 
-Build metadata (`+g<sha7>`) appears in About, the web stamp and bug reports. SemVer ignores it for ordering, and it never goes into a User-Agent.
+Build metadata (`+<sha7>`, or `+<sha7>-dirty` on a changed tree) appears in About, every artefact name, the web stamp and bug reports. SemVer ignores it for ordering, and it never goes into a User-Agent.
 
 ## 3. One source of truth
 
 **The root `Cargo.toml` `[workspace.package].version` is the source.** It exists, every release tool understands it, the 13 crates already inherit it, and Cargo fails loudly when it is wrong. A plain `VERSION` file would be a second place Cargo does not read.
 
-Scripts (proposed, none written):
+Scripts (written; section 14 lists them, [docs/development/versioning.md](../development/versioning.md) the build side):
 
-- `scripts/version.sh print` prints the version. `scripts/version.sh set X.Y.Z[-pre]` rewrites it everywhere in one pass. `scripts/version.sh android-code` prints the Android code.
-- `scripts/check-version.sh` fails if any copy differs from the root. It becomes a cheap step in `cicd/ci.yaml` (a text compare).
+- `scripts/version.sh print` prints the version. `scripts/version.sh set X.Y.Z[-pre]` rewrites it everywhere in one pass. `scripts/version.sh stamp` prints the build stamp (`X.Y.Z+<sha7>[-dirty]`, or `X.Y.Z` at the release tag), `build-number` the Android code, and `artifact` every artefact file name.
+- `scripts/version.sh check` fails if any copy differs from the root, or an artefact name or bundle manifest drifts; CI runs it as `version-drift` (`cargo xtask guard version`).
 - Everything else reads the version and never types it.
 
 | Consumer | Mechanism |
@@ -76,30 +76,21 @@ Scripts (proposed, none written):
 | Root crates | `version.workspace = true` (unchanged) |
 | `apps/delu-pad/Cargo.toml`, `crates/delu-doc`, `apps/delu-cli`, both `Cargo.lock` files | `version.sh set` rewrites them; `check-version.sh` guards them |
 | About box, log line, self-test | Keep `env!("CARGO_PKG_VERSION")` but go through one `BuildInfo` in the app (version, channel, build id). Channel and build id come from `option_env!("DELU_PRERELEASE")` and `option_env!("DELU_BUILD_ID")`, set by the release scripts. No `git` in `build.rs`: builds stay hermetic and fast. |
-| macOS `Info.plist` (written by `release.sh`) | `CFBundleShortVersionString` = the numeric core `X.Y.Z` (Apple wants up to three integers, so no `-beta.1`; Apple's page would not load for me, so confirm before the first signed build). `CFBundleVersion` = the build number, the same integer as the Android code. New key `DeluVersion` = the full string, for About and the cask. |
+| macOS `Info.plist` (written by `release.sh` and `mac-app.sh`) | `CFBundleShortVersionString` = the numeric core `X.Y.Z` (Apple wants up to three integers, so no `-beta.1`). `CFBundleVersion` = the build number, the same integer as the Android code. `DeluVersion` = the full build stamp, for About and the cask. |
 | Android | `build.gradle.kts` takes `-PdeluVersionName` and `-PdeluVersionCode` from `scripts/android-build.sh` and fails when they are missing. No literals in the file. |
 | Web | `platforms/web/build.sh` writes `version.json` (`{"version","channel","commit","commit_date"}`, about 120 bytes; the commit date, not the build time, keeps the output reproducible), adds `<meta name="delu-version">` to `index.html`, and the debug API gains `__delu.version()`. The PWA manifest has no version field and gets none. |
 | User agent to providers | The app builds one string `delu-pad/<version>` (full SemVer; no build id, OS or device) and passes it into `delu-llm`'s factory as an argument; the crate stops reading its own `CARGO_PKG_VERSION`. This fits the rule that core crates take inputs and do not look around. Browsers forbid setting `User-Agent`, so the web build sends none. Sending it to every provider rather than only OpenCode Go is a privacy call; recommended: keep today's behaviour (BRIEF: no telemetry). |
 | Release notes, tag, GitHub release, cask | Derived from what `version.sh print` gives. |
 
-### Android versionCode: a monotonic scheme
+### Android versionCode: a strictly increasing build number
 
-Android blocks downgrades by comparing the integer `versionCode`, so it must only grow, and Google Play documents a cap of 2,100,000,000. We compute it from the version so it cannot be forgotten:
+Android blocks downgrades by comparing the integer `versionCode`, so it must only grow, and Google Play documents a cap of 2,100,000,000. A scheme derived from the version (the original `major*1e8 + minor*1e5 + patch*100 + slot`) repeats for two builds of the same version, so `adb install -r` of a newer commit could be refused. The code is therefore the commit count:
 
 ```text
-code = major * 100_000_000 + minor * 100_000 + patch * 100 + slot
-slot = 99 for a stable release;  N (1 to 98) for beta.N
+code = git rev-list --count HEAD
 ```
 
-| Version | Code |
-|---|---|
-| 0.1.0-beta.1 | 100,001 |
-| 0.1.0 | 100,099 |
-| 0.1.1 | 100,199 |
-| 0.2.0 | 200,099 |
-| 1.0.0 | 100,000,099 |
-
-The order equals SemVer precedence. Limits: minor and patch up to 999, major up to 20; `version.sh` refuses more. The same integer is the macOS `CFBundleVersion`, and Windows installers can use `M.m.p.slot` as a four-part file version. **Nightly** is a separate Android app id (`app.delu.pad.nightly`) with its own code space (the quarter hour of the UTC day, section 14), so it installs beside stable and never competes with it.
+It grows with every commit, stays far under the cap, and the same integer is the macOS `CFBundleVersion`. Without a git checkout the version-derived code above is the fallback. **Nightly** is a separate Android app id (`app.delu.pad.nightly`) with its own code space (the quarter hour of the UTC day, section 14), so it installs beside stable and never competes with it. The full names and metadata are in [docs/development/versioning.md](../development/versioning.md).
 
 ## 4. Do the crates share the app version?
 
@@ -360,10 +351,10 @@ Each commit that touches build scripts runs `scripts/ci-local.sh`. None touches 
 
 What was built, and where it differs from the sketch above.
 
-- **One script, `scripts/version.sh`** (also `just version`): `show`, `print`, `core`, `set X.Y.Z[-beta.N]`, `check`, `android-code`, `gradle-args`, `nightly`, `nightly-env`. The proposed `check-version.sh` is `version.sh check`; CI runs it in `cicd/ci.yaml` (`version-drift`). It covers the root and app manifests, both lock files, the web test crate, the Windows installer script, Gradle and the bundle script. The app crates, `Cargo.lock` and Android were reset from the fork's 0.2.1 to 0.1.0.
-- **Android:** `build.gradle.kts` has no version literal; it fails without `-PdeluVersionName` and `-PdeluVersionCode`, which `scripts/android-build.sh` passes. Stable code = major*1e8 + minor*1e5 + patch*100 + 99; beta.N uses N.
-- **macOS:** `scripts/mac-app.sh` writes `CFBundleShortVersionString` = X.Y.Z, `CFBundleVersion` = the Android code, and `DeluVersion` = the full string.
-- **Nightly:** `X.Y.Z-nightly.YYYYMMDD+sha`, where X.Y.Z is the version in Cargo.toml while it has no tag, else the next patch (so it sorts above the last stable and below the coming release). Its own app id (`app.delu.pad.nightly`, bundle id the same) and its own Android code space: `(YYYYMMDD - 20000000) * 100 + slot`, with the slot the quarter hour of the UTC day (0 to 95), so a later nightly has the larger code. `DELU_PRERELEASE` and `DELU_BUILD_ID` reach the app through `option_env!` (`apps/delu-pad/src/buildinfo.rs`); no `build.rs` calls git.
+- **One script, `scripts/version.sh`** (also `just version`): `show`, `print`, `core`, `stamp`, `build-id`, `build-number`, `artifact`, `validate`, `set X.Y.Z[-beta.N]`, `check`, `gradle-args`, `nightly`, `nightly-env`. The proposed `check-version.sh` is `version.sh check`; CI runs it in `cicd/ci.yaml` (`version-drift`). It covers the root and app manifests, both lock files, the web test crate, the Windows installer script, Gradle, the bundle scripts and every artefact name. The app crates, `Cargo.lock` and Android were reset from the fork's 0.2.1 to 0.1.0.
+- **Android:** `build.gradle.kts` has no version literal; it fails without `-PdeluVersionName` and `-PdeluVersionCode`, which `scripts/android-build.sh` passes. Since 6 Dec 2026 `versionName` is the build stamp (`X.Y.Z+<sha7>[-dirty]`, `X.Y.Z` at a release tag) and `versionCode` is `git rev-list --count HEAD` (strictly increasing; the version-derived code remains the no-git fallback).
+- **macOS:** `scripts/mac-app.sh` and `scripts/release.sh` write `CFBundleShortVersionString` = X.Y.Z, `CFBundleVersion` = the build number (the Android code), and `DeluVersion` = the stamp. The zip, dmg and dSYM zip carry the stamp in their names; the bundle keeps the name `Delu Pad.app`.
+- **Nightly:** `X.Y.Z-nightly.YYYYMMDD+sha`, where X.Y.Z is the version in Cargo.toml while it has no tag, else the next patch (so it sorts above the last stable and below the coming release). Its own app id (`app.delu.pad.nightly`, bundle id the same) and its own Android code space: `(YYYYMMDD - 20000000) * 100 + slot`, with the slot the quarter hour of the UTC day (0 to 95), so a later nightly has the larger code. `nightly-env` prints `DELU_PRERELEASE`, `DELU_BUILD_ID`, `DELU_BUILD_NUMBER` and `DELU_NIGHTLY_VERSION`; the first two reach the app through `option_env!` (`apps/delu-pad/src/buildinfo.rs`); no `build.rs` calls git.
 - **Where the version shows:** About, the log's start line, the web stamp (`version.json`, `<meta name="delu-version">`, `__delu.version()`; about 85 bytes in the output folder, about 40 in index.html), and the provider user agent (`delu-pad/<version>`, passed into `delu_llm::client_for` as an argument).
 - **What's new:** Quiet's notes are gone from `apps/delu-pad/src/changelog.rs`. The card reads a table of Delu's own "What's new" lines, one entry per release, and a test requires each entry to equal the same section of `docs/releases/X.Y.Z.md`. A version with no entry shows no card.
 - **Epoch:** `delu_annot::format` (`Epoch`, `Support`, `Access`, `Channel`), `delu_core::{vault_access, stamp_vault}`, `delu-sync` classifies `.delu/format.json` as `EpochMax` and `delu-git` merges it. In the app, `SidecarVault` opens read-only when the epoch is newer (or the file is unreadable), writes nothing under `.delu/`, and the reader's status line says "This vault was updated by a newer Delu Pad. Update Delu to edit it." The file is created on the first sidecar write; it is never rewritten. A pre-release writes the stable epoch. Not built yet: the prompt that raises an epoch in a synced vault (nothing raises one at 0.1.0), and the local backup before a migration.

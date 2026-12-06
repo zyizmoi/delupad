@@ -11,7 +11,7 @@ set -e
 root=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$PATH"
 avd=${AVD:-delu_phone}
-apk=$root/target/android/delu-pad-debug.apk
+apk=$root/target/android/delu-pad-latest.apk
 pkg=app.delu.pad
 
 "$root/scripts/android-build.sh"

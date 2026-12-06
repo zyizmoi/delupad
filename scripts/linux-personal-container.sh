@@ -45,13 +45,16 @@ if [ "$mode" = check ]; then
   exit 0
 fi
 
-version=$(scripts/version.sh core)
+# The host names the build (DELU_STAMP, DELU_BUILD_ID, DELU_BUILD_NUMBER): this container does not own
+# the bind-mounted checkout, so scripts/version.sh must not read the tree's git state here.
+: "${DELU_STAMP:?DELU_STAMP is missing: run this through scripts/linux-personal.sh}"
 out=${DELU_DIST_DIR:-dist/linux}
 platforms/linux/package-linux.sh
 platforms/linux/package-appimage.sh
-suffix=${DELU_PACKAGE_SUFFIX:-}
-tarball="delu-pad-$version$suffix-linux-x86_64.tar.gz"
-appimage="delu-pad-$version$suffix-x86_64.AppImage"
+personal=()
+if [ "${DELU_PERSONAL:-0}" = 1 ]; then personal=(--personal); fi
+tarball=$(scripts/version.sh artifact linux --format tar "${personal[@]+"${personal[@]}"}")
+appimage=$(scripts/version.sh artifact linux --format appimage "${personal[@]+"${personal[@]}"}")
 [ -f "$out/$tarball" ] || { echo "missing $out/$tarball" >&2; exit 1; }
 [ -f "$out/$appimage" ] || { echo "missing $out/$appimage" >&2; exit 1; }
 (cd "$out" && sha256sum "$tarball" "$appimage" > SHA256SUMS)
