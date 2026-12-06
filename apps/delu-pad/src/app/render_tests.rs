@@ -1368,40 +1368,102 @@ fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestApp
     );
 }
 
-/// The library drawer over a note gives the caret back when it closes: the editor's focus handle
-/// is focused again (on Android the IME follows), even if the tap on the top bar moved the focus
-/// away before it opened.
+/// Owner, 6 Dec 2026: tapping the side panel icon while typing closes the keyboard. The drawer
+/// takes the keys as it opens (the editor blurs, the platform hides the IME), keeps the caret
+/// and selection in the note, and leaves the keyboard down when it closes: only a tap in the
+/// text asks for it again.
 #[gpui::test]
-fn closing_the_phone_drawer_returns_focus_to_the_editor(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
+fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    // the owner's phone, with the IME up: the drawer still takes the whole height
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
     draw(cx, &ws, (390., 844.));
-    let elsewhere = cx.update(|window, cx| {
-        let h = cx.focus_handle();
-        window.focus(&h, cx);
-        h
+    // a caret with a selection in the body, as a tap and a drag leaves it
+    let sel = ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        let mut sel = None;
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let at = Selection {
+                anchor: Pos::new(block, 0),
+                head: Pos::new(block, 6),
+            };
+            e.core.sel = at;
+            sel = Some(at);
+            cx.notify();
+        });
+        sel.expect("the body")
     });
-    assert!(
-        !editor_focused(&ws, cx),
-        "the test starts outside the editor: {elsewhere:?}"
-    );
+    draw(cx, &ws, (390., 844.));
+    assert!(editor_focused(&ws, cx), "the note is being typed in");
+    let hides = ws.read_with(cx, |w, _| w.mobile.keyboard_hides);
+    // the tap on the side panel icon
     let b = cx
         .debug_bounds("sidebar-toggle")
         .expect("the phone's sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        assert!(w.mobile.drawer, "the drawer opens");
+        assert_eq!(
+            w.mobile.keyboard_hides,
+            hides + 1,
+            "the IME-hide request fires"
+        );
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert_eq!(e.core.sel, sel, "the caret and selection stay in the note");
+    });
     assert!(
-        ws.read_with(cx, |w, _| w.mobile.drawer),
-        "the drawer opened"
+        !editor_focused(&ws, cx),
+        "the note lost the keys with the keyboard"
     );
-    // a press on the scrim, as a tap just right of the drawer
+    // the drawer uses the window's whole height, and the IME inset collapsing mid-slide
+    // (the keyboard sliding away) moves nothing
+    let out = cx
+        .debug_bounds("mobile-drawer")
+        .expect("the drawer is drawn");
+    assert_eq!(
+        f32::from(out.size.height),
+        844.,
+        "the drawer lays out at the full height"
+    );
+    assert_eq!(f32::from(out.origin.y), 0., "from the window's top edge");
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    let after = cx
+        .debug_bounds("mobile-drawer")
+        .expect("the drawer is still drawn");
+    assert_eq!(
+        (after.origin.y, after.size.height),
+        (out.origin.y, out.size.height),
+        "no jump as the keyboard goes"
+    );
+    // closing does not bring the keyboard back
     cx.simulate_click(gpui::point(px(350.), px(400.)), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     assert!(
         !ws.read_with(cx, |w, _| w.mobile.drawer),
         "the scrim closes it"
     );
-    assert!(editor_focused(&ws, cx), "and the caret has the focus");
+    assert!(
+        !editor_focused(&ws, cx),
+        "the keyboard stays down: nothing took the keys"
+    );
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert_eq!(e.core.sel, sel, "the caret and selection are still there");
+    });
+    // a tap in the text gives the editor the keys back (and on Android the IME with them)
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    cx.simulate_click(text.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(editor_focused(&ws, cx), "a tap on the text resumes typing");
+    crate::delu_mobile::set_keyboard(0.);
 }
 
 #[gpui::test]
@@ -5315,10 +5377,11 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(other));
 }
 
-/// Opening the phone drawer and closing it again leaves the caret and the focus where they were, on
-/// every way of closing it (QA 35: the caret jumped to the end of the note).
+/// Opening the phone drawer and closing it again keeps the caret where it was, on every way of
+/// closing it (QA 35: the caret jumped to the end of the note). The keys do not come back with
+/// it (owner, 6 Dec 2026): the keyboard stays down until a tap in the text.
 #[gpui::test]
-fn the_drawer_keeps_the_caret_and_focus_on_every_close(cx: &mut TestAppContext) {
+fn the_drawer_keeps_the_caret_and_leaves_the_keys_down_on_every_close(cx: &mut TestAppContext) {
     use crate::editor::core::{Pos, Selection, TITLE};
     use gpui::{Modifiers, point};
     let files = vec![(
@@ -5378,10 +5441,11 @@ fn the_drawer_keeps_the_caret_and_focus_on_every_close(cx: &mut TestAppContext) 
         close(cx, &ws);
         draw(cx, &ws, (390., 844.));
         assert!(!ws.read_with(cx, |w, _| w.mobile.drawer), "{name}: closed");
-        assert_eq!(
-            state(cx),
-            before,
-            "{name}: caret and focus come back exactly"
+        let after = state(cx);
+        assert_eq!(after.0, before.0, "{name}: the caret comes back exactly");
+        assert!(
+            !after.1,
+            "{name}: the keys stay down; a tap in the text takes them"
         );
     }
 }
@@ -5835,6 +5899,11 @@ fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppC
         .read_with(cx, |w, _| w.more_bounds.borrow().get(&slot).copied())
         .expect("the row is drawn");
     let at = gpui::point(more.left() - px(40.), more.center().y);
+    // opening the drawer took the keys (the owner's rule): the probe must leave that as it is
+    assert!(
+        !editor_focused(&ws, cx),
+        "the drawer is open and has the keys"
+    );
     ws.update_in(cx, |w, window, cx| {
         w.open_touch_row_menu_at(&id, at, gpui::Anchor::TopLeft, false, window, cx);
     });
@@ -5846,7 +5915,7 @@ fn the_long_press_probe_opens_the_menu_without_taking_the_keys(cx: &mut TestAppC
             "the probe's long press opens the row's menu"
         );
     });
-    assert!(editor_focused(&ws, cx), "the keys stay where they were");
+    assert!(!editor_focused(&ws, cx), "the probe takes no keys either");
 }
 
 /// QA 45 item 3: the arrow keys walk the sidebar's rows, and the row the keys are on is lit (its
@@ -7873,8 +7942,8 @@ fn a_new_note_starts_in_the_title(cx: &mut TestAppContext) {
 }
 
 /// ⌘\ works the phone drawer, as the top-left control does (S2): it opens over
-/// the note, closes on the second press with the caret back, and does nothing
-/// on the library screen. A tablet keeps it too.
+/// the note, closes on the second press with the caret kept and the keys left
+/// down, and does nothing on the library screen. A tablet keeps it too.
 #[gpui::test]
 fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -7905,7 +7974,10 @@ fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
         !ws.read_with(cx, |w, _| w.mobile.drawer),
         "a second press shuts it"
     );
-    assert!(editor_focused(&ws, cx), "the caret is back");
+    assert!(
+        !editor_focused(&ws, cx),
+        "the keys stay down; a tap in the text takes them"
+    );
 
     // The library screen is the phone's home, not an overlay.
     ws.update(cx, |w, cx| w.show_view(View::Default, cx));
