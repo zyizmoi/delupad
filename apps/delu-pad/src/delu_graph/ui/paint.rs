@@ -124,7 +124,7 @@ pub(crate) fn text(
 
 pub(crate) struct Stroke {
     color: Hsla,
-    width: f32,
+    pub(crate) width: f32,
     dash: Option<[f32; 2]>,
 }
 
