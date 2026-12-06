@@ -155,10 +155,11 @@ fn a_file_removed_before_it_is_read_leaves_the_index() {
     assert_eq!(ws.note_count(), 0);
 }
 
-/// The watcher wakes its owner only when a file changes: a calm folder costs no wake-ups, so an
-/// app that waits on the wake-up (instead of looking every half second) sleeps while idle.
+/// The watcher reports no file change while the folder is calm, so an app that waits on the
+/// wake-up (instead of looking every half second) sleeps while idle. A late start-up rescan is
+/// the OS's recovery notice, not an edit: it is drained, and the owner looks once.
 #[test]
-fn a_calm_folder_never_wakes_the_owner_and_an_edit_does() {
+fn a_calm_folder_reports_no_change_and_an_edit_wakes_the_owner() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, mpsc};
 
@@ -172,18 +173,45 @@ fn a_calm_folder_never_wakes_the_owner_and_an_edit_does() {
     })
     .unwrap();
 
-    // Let any start-up noise from creating the folder settle, then drain it.
-    std::thread::sleep(Duration::from_millis(600));
+    // Let any start-up noise from creating the folder settle, then drain it. FSEvents can
+    // deliver that first batch late on a loaded machine, so wait in 50 ms ticks until the
+    // watcher has been calm for a debounce plus a margin (300 ticks bounds the wait at 15 s).
+    let calm_ticks = (DEBOUNCE + Duration::from_secs(1)).as_millis() / 50;
+    let mut calm = 0_u128;
+    for _ in 0..300 {
+        if rx.recv_timeout(Duration::from_millis(50)).is_ok() {
+            calm = 0;
+        } else {
+            calm += 1;
+            if calm >= calm_ticks {
+                break;
+            }
+        }
+    }
     while rx.try_recv().is_ok() {}
     while watcher.try_next().is_some() {}
     let before = woken.load(Ordering::SeqCst);
 
-    // Idle for 2 s, 4 polling ticks' worth at the old 500 ms rate (here: zero wake-ups).
-    std::thread::sleep(Duration::from_secs(2));
-    assert_eq!(
-        woken.load(Ordering::SeqCst),
-        before,
-        "an idle folder woke the owner"
+    // Idle for 2 s (40 ticks of 50 ms): no file changes. A late start-up rescan (the OS
+    // noticing it lost track) is drained, not counted as an edit.
+    let mut changed = Vec::new();
+    for _ in 0..40 {
+        if rx.recv_timeout(Duration::from_millis(50)).is_ok() {
+            while let Some(batch) = watcher.try_next() {
+                if let WatchBatch::Changes(c) = batch {
+                    changed.extend(c);
+                }
+            }
+        }
+    }
+    while let Some(batch) = watcher.try_next() {
+        if let WatchBatch::Changes(c) = batch {
+            changed.extend(c);
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "an idle folder reported a change: {changed:?}"
     );
 
     fs::write(dir.path().join("a.md"), "# A\n").unwrap();

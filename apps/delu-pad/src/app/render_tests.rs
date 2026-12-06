@@ -6501,15 +6501,34 @@ fn a_scoped_folder_names_its_notes_and_no_others(cx: &mut TestAppContext) {
         }
         cx.notify();
     });
-    for _ in 0..2 {
+    // The canvas repaints on the Workspace's next frame; a fixed two draws read the frame from
+    // before the scope change on a loaded machine (QA 49: a fixed number of draws is not a
+    // wait). Draw until the painted labels are the scope's, bounded.
+    let names_scope = |labels: &[String]| {
+        (1..=6).all(|i| labels.iter().any(|l| l == &format!("S{i}")))
+            && !labels.iter().any(|l| l == "C1")
+    };
+    let mut labels = Vec::new();
+    for _ in 0..200 {
         draw(cx, &ws, (1440., 900.));
+        // `draw` only marks the window dirty; a frame that really renders is what the canvas
+        // reads its scope in. `window.refresh()` disables the cached region for this draw, so
+        // the labels read below come from after the scope change, not the frame before it.
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        labels = ws.read_with(cx, |w, cx| {
+            w.gx.canvas
+                .as_ref()
+                .map(|c| c.read(cx).painted_labels())
+                .unwrap_or_default()
+        });
+        if names_scope(&labels) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let labels = ws.read_with(cx, |w, cx| {
-        w.gx.canvas
-            .as_ref()
-            .map(|c| c.read(cx).painted_labels())
-            .unwrap_or_default()
-    });
     for i in 1..=6 {
         assert!(
             labels.iter().any(|l| l == &format!("S{i}")),

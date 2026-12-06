@@ -100,25 +100,29 @@ mod tests {
         d
     }
 
-    /// Blocks on the watcher's wake-up (no sleeping and hoping) until a note shows up; the
-    /// deadline only bounds a failure.
-    fn wait(w: &LibraryWatch, woken: &std::sync::mpsc::Receiver<()>) -> Digest {
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    /// Blocks on the watcher's wake-up (no sleeping and hoping) until the edit shows up, or the
+    /// deadline passes. A rescan (`FSEvents` coalesced the batch to an ancestor) covers every
+    /// change, so it ends the wait too.
+    fn wait(
+        w: &LibraryWatch,
+        woken: &std::sync::mpsc::Receiver<()>,
+        timeout: Duration,
+    ) -> Option<Digest> {
+        let deadline = std::time::Instant::now() + timeout;
         let mut all = Digest::default();
-        while all.notes.is_empty() {
+        while all.notes.is_empty() && !all.rescan {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
-            woken
-                .recv_timeout(left)
-                .expect("the watcher woke us for the edit");
+            woken.recv_timeout(left).ok()?;
             let d = w.poll();
             all.any |= d.any;
+            all.rescan |= d.rescan;
             for n in d.notes {
                 if !all.notes.contains(&n) {
                     all.notes.push(n);
                 }
             }
         }
-        all
+        Some(all)
     }
 
     #[test]
@@ -126,6 +130,7 @@ mod tests {
         use crate::delu_reader::bridge::Bridge;
         use delu_annot::Kind;
 
+        let _serial = crate::fs_watch::watcher_test_serial();
         let dir = temp();
         let note = "# Cities\n\nParking mandates raise the price of housing a lot.\n";
         std::fs::write(dir.join("Cities.md"), note).unwrap();
@@ -155,12 +160,31 @@ mod tests {
 
         // Another program (Obsidian, say) puts a new paragraph above and edits the line.
         let edited = "# Cities\n\nA new first paragraph.\n\nParking mandates raise the price of housing a lot, by far.\n";
-        std::fs::write(dir.join("Cities.md"), edited).unwrap();
-        let digest = wait(&w, &woken);
-        assert!(digest.notes.contains(&"Cities.md".to_owned()), "{digest:?}");
+        // FSEvents can start its stream asynchronously and lose the write made straight after
+        // `LibraryWatch::start`; write again until the watcher reports it (delivery is
+        // eventual). Each attempt waits for the debounce plus the OS's delivery latency.
+        let mut digest = None;
+        for _ in 0..4 {
+            std::fs::write(dir.join("Cities.md"), edited).unwrap();
+            if let Some(d) = wait(&w, &woken, DEBOUNCE + Duration::from_secs(15)) {
+                digest = Some(d);
+                break;
+            }
+        }
+        let digest = digest.expect("the watcher woke us for the edit");
+        assert!(
+            digest.rescan || digest.notes.contains(&"Cities.md".to_owned()),
+            "{digest:?}"
+        );
 
-        // What the app does with the digest: read the file and hand it to the reader.
-        for p in &digest.notes {
+        // What the app does with the digest: read the file and hand it to the reader. A rescan
+        // stands for every note, so it re-reads the one this test knows.
+        let notes = if digest.rescan {
+            vec!["Cities.md".to_owned()]
+        } else {
+            digest.notes.clone()
+        };
+        for p in &notes {
             let text = std::fs::read_to_string(dir.join(p)).unwrap();
             assert!(bridge.sync_note(p, &text).unwrap());
         }
@@ -168,6 +192,8 @@ mod tests {
         assert_eq!(anns.len(), 1);
         assert_eq!(anns[0].id, id);
         assert_eq!(anns[0].anchor.exact, "raise the price");
+        // Stop the OS stream before the folder goes, so no watcher outlives its test.
+        drop(w);
         let _ = std::fs::remove_dir_all(dir);
     }
 
