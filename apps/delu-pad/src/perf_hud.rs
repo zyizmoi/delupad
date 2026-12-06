@@ -4,9 +4,9 @@
 //! Private builds only. With the feature off this module is not compiled, and with it on the HUD
 //! costs nothing until developer mode is turned on: GPUI's frame ring and cache counters are off
 //! (`render_counts::set_frame_recording`), and the overlay asks for no frame of its own. While it
-//! is shown, the numbers are kept in GPUI's fixed 240-frame ring (about four seconds at 60 Hz) and
-//! this module's fixed arrays; drawing only reuses the plan and processes are sampled at most once
-//! a second. The text is rebuilt about three times a second, and only while frames are already
+//! is shown, the numbers are kept in GPUI's fixed 240-frame ring (two seconds at 120 Hz, four at
+//! 60) and this module's fixed arrays; drawing only reuses the plan and processes are sampled at
+//! most once a second. The text is rebuilt about three times a second, and only while frames are already
 //! happening: an idle window stays idle and keeps drawing nothing.
 //!
 //! GPUI's public surface has no frame, phase or cache statistics; the counters come from the
@@ -19,14 +19,12 @@ mod process;
 use crate::delu_theme::{self, Token};
 use crate::design::alpha;
 use crate::theme;
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, SharedString,
-    StatefulInteractiveElement as _, Styled, Window, actions, canvas, deferred, div, point, px,
-    size,
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, SharedString, Size,
+    StatefulInteractiveElement as _, Styled, Window, actions, deferred, div, point, px, size,
 };
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use web_time::{Duration, Instant};
 
@@ -42,9 +40,23 @@ const BUDGET_FLOOR_NS: u128 = 8_333_333;
 
 /// How many lines the overlay can show.
 const LINES: usize = 8;
-/// The HUD's fixed width, and its height before the first frame measures it.
+/// The HUD's natural width and height in logical px. The window moves the HUD; it never sets its
+/// size, so a clamp or a saved position can never shrink it.
 const HUD_W: f32 = 344.;
 const HUD_H: f32 = 8. + LINES as f32 * 14. + 8.;
+/// The air the HUD keeps from the window's edges, the safe area and the phone dock.
+const EDGE: f32 = 8.;
+/// The desktop and tablet status strip at the window's bottom edge.
+const STATUS_STRIP: f32 = 28.;
+
+/// Render tests that show, hide or drag the HUD share its process-wide switches and preferences;
+/// they take this lock so one test's "off" cannot hide another's overlay (tests run on their own
+/// threads, the switches do not).
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// Developer mode, from the preferences.
 static DEVELOPER: AtomicBool = AtomicBool::new(false);
@@ -108,8 +120,9 @@ pub(crate) struct Hud {
     pos: Option<gpui::Point<gpui::Pixels>>,
     /// The pointer's offset from the HUD's top-left while it is being dragged.
     grab: Option<gpui::Point<gpui::Pixels>>,
-    /// The HUD's box as last painted, for the drag's offset and the clamp.
-    bounds: Rc<Cell<Option<Bounds<gpui::Pixels>>>>,
+    /// Where the HUD was last painted, for the drag's grab offset. `pos` alone is the user's
+    /// stored position; the painted one also includes the default corner and the clamp.
+    shown: Option<Point<Pixels>>,
     /// The stored position was read from the preferences.
     loaded: bool,
 }
@@ -124,7 +137,7 @@ impl Default for Hud {
             process: process::Sampler::default(),
             pos: None,
             grab: None,
-            bounds: Rc::new(Cell::new(None)),
+            shown: None,
             loaded: false,
         }
     }
@@ -215,10 +228,71 @@ impl Figures {
     }
 }
 
-/// Keep a box of `size` inside a window of `extent`, with 8 px of air.
-fn clamp_axis(value: gpui::Pixels, extent: gpui::Pixels, size: gpui::Pixels) -> gpui::Pixels {
-    let max = (f32::from(extent) - f32::from(size) - 8.).max(8.);
-    value.clamp(px(8.), px(max))
+/// The rectangle a dragged or stored HUD stays inside: the window minus the safe-area insets
+/// and, on the phone, the dock (which itself covers the gesture inset).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Area {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+/// The HUD's natural size, trimmed only when the window itself is narrower than the panel
+/// (a 320 px phone). This never reads back what was painted: a clamp cannot feed into the size.
+fn panel_size(vp: Size<Pixels>) -> Size<Pixels> {
+    let room = (f32::from(vp.width) - 2. * EDGE).max(1.);
+    size(px(room.min(HUD_W)), px(HUD_H))
+}
+
+/// The HUD's limit in `window`.
+fn safe_area(vp: Size<Pixels>, env: crate::delu_mobile::Env) -> Area {
+    let w = f32::from(vp.width);
+    let h = f32::from(vp.height);
+    // The phone's dock owns the bottom edge and covers the gesture inset; a HUD above it clears
+    // both. Wider layouts keep the status strip's room, as the corner always has.
+    let dock = if env.layout.phone() {
+        crate::delu_mobile::bottom_bar::height(env.safe.bottom)
+    } else {
+        STATUS_STRIP
+    };
+    Area {
+        left: env.safe.left + EDGE,
+        top: env.safe.top + EDGE,
+        right: w - env.safe.right - EDGE,
+        bottom: (h - dock).min(h - env.safe.bottom) - EDGE,
+    }
+}
+
+/// Move the box to `pos`, inside `area`. A window too small for it leaves it at the area's
+/// top-left corner; the size still stays natural.
+fn clamp(pos: Point<Pixels>, area: Area, size: Size<Pixels>) -> Point<Pixels> {
+    let x = f32::from(pos.x).clamp(
+        area.left,
+        (area.right - f32::from(size.width)).max(area.left),
+    );
+    let y = f32::from(pos.y).clamp(
+        area.top,
+        (area.bottom - f32::from(size.height)).max(area.top),
+    );
+    point(px(x), px(y))
+}
+
+/// The default corner: bottom-left, above the dock or the status-bar allowance, inside the safe
+/// area. Recomputed every frame, so a window resize moves it back instead of pinning it.
+fn default_pos(area: Area, size: Size<Pixels>) -> Point<Pixels> {
+    let y = area.bottom - f32::from(size.height) - 12.;
+    clamp(point(px(area.left + 4.), px(y)), area, size)
+}
+
+/// The first line: the display's top rate (the frame budget's source) and how many frames the
+/// ring holds. The measured rate is the line below it.
+fn header(interval: Option<Duration>, frames: usize) -> String {
+    let display = interval.map_or_else(
+        || "60 Hz assumed".to_string(),
+        |interval| format!("display {:.0} Hz", 1. / interval.as_secs_f64()),
+    );
+    format!("PERF · {display} · {frames} frames")
 }
 
 fn ms(ns: u32) -> String {
@@ -259,22 +333,18 @@ impl Hud {
             self.last = Some(now);
             self.refresh(window, cx);
         }
-        // The default corner is bottom-left, above the status bar; a stored or dragged position is
-        // clamped inside the window, and re-clamped on every resize.
+        // The HUD keeps its natural size on every screen. A stored or dragged position is
+        // clamped into the safe area, above the phone's dock and clear of the gesture inset, and
+        // re-clamped on every resize; the default corner is recomputed each frame until a drag or
+        // a stored position takes over.
         let vp = window.viewport_size();
-        let box_ = self
-            .bounds
-            .get()
-            .map_or_else(|| size(px(HUD_W), px(HUD_H)), |b| b.size);
-        let default = point(
-            px(12.),
-            px((f32::from(vp.height) - 28. - f32::from(box_.height) - 12.).max(8.)),
-        );
-        let mut pos = self.pos.unwrap_or(default);
-        pos.x = clamp_axis(pos.x, vp.width, box_.width);
-        pos.y = clamp_axis(pos.y, vp.height, box_.height);
-        self.pos = Some(pos);
-        let panel = self.panel(pos, box_, cx);
+        let size = panel_size(vp);
+        let area = safe_area(vp, crate::delu_mobile::env(cx));
+        let pos = self
+            .pos
+            .map_or_else(|| default_pos(area, size), |pos| clamp(pos, area, size));
+        self.shown = Some(pos);
+        let panel = self.panel(pos, size, cx);
         let Some(grab) = self.grab else {
             return Some(panel);
         };
@@ -289,7 +359,8 @@ impl Hud {
                     .occlude()
                     .on_mouse_move(cx.listener(move |w, ev: &MouseMoveEvent, window, cx| {
                         if ev.pressed_button == Some(MouseButton::Left) {
-                            w.perf_hud.dragged(ev.position, grab, window);
+                            let env = crate::delu_mobile::env(cx);
+                            w.perf_hud.dragged(ev.position, grab, window, env);
                             cx.notify();
                         } else {
                             w.perf_hud.end_drag();
@@ -313,12 +384,11 @@ impl Hud {
     /// The HUD's box at `pos`, with its own drag, reset and close.
     fn panel(
         &self,
-        pos: gpui::Point<gpui::Pixels>,
-        box_: gpui::Size<gpui::Pixels>,
+        pos: Point<Pixels>,
+        size: Size<Pixels>,
         cx: &mut Context<crate::app::Workspace>,
     ) -> AnyElement {
         let lines = self.lines.clone();
-        let bounds = self.bounds.clone();
         let title = lines.first().cloned().unwrap_or_else(|| "PERF".into());
         let rest: Vec<SharedString> = lines.iter().skip(1).cloned().collect();
         let reset = div()
@@ -369,8 +439,8 @@ impl Hud {
             .absolute()
             .left(pos.x)
             .top(pos.y)
-            .w(box_.width)
-            .min_h(box_.height)
+            .w(size.width)
+            .min_h(size.height)
             .px(px(10.))
             .py(px(8.))
             .rounded(px(8.))
@@ -381,7 +451,9 @@ impl Hud {
             .text_size(px(10.5))
             .line_height(px(14.))
             .text_color(delu_theme::color(Token::Ink))
-            .occlude()
+            // While dragging, the full-window layer above is the occluder: an occluding panel
+            // here would hide that layer from the hit test it needs for moves and the release.
+            .when(self.grab.is_none(), |panel| panel.occlude())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|w, ev: &MouseDownEvent, _, cx| {
@@ -392,11 +464,6 @@ impl Hud {
                     }
                     cx.notify();
                 }),
-            )
-            .child(
-                canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
             )
             .child(
                 div()
@@ -428,30 +495,23 @@ impl Hud {
     }
 
     /// A press on the body: begin a drag from the pointer's offset inside the box.
-    fn start_drag(&mut self, at: gpui::Point<gpui::Pixels>) {
-        let origin = self
-            .bounds
-            .get()
-            .map_or(point(px(10.), px(10.)), |b| b.origin);
+    fn start_drag(&mut self, at: Point<Pixels>) {
+        let origin = self.shown.unwrap_or_else(|| point(px(EDGE), px(EDGE)));
         self.grab = Some(at - origin);
     }
 
-    /// A move while dragging: follow the pointer, clamped inside the window.
+    /// A move while dragging: follow the pointer, clamped into the safe area.
     fn dragged(
         &mut self,
-        at: gpui::Point<gpui::Pixels>,
-        grab: gpui::Point<gpui::Pixels>,
+        at: Point<Pixels>,
+        grab: Point<Pixels>,
         window: &Window,
+        env: crate::delu_mobile::Env,
     ) {
         let vp = window.viewport_size();
-        let box_ = self
-            .bounds
-            .get()
-            .map_or_else(|| size(px(HUD_W), px(HUD_H)), |b| b.size);
-        let mut pos = at - grab;
-        pos.x = clamp_axis(pos.x, vp.width, box_.width);
-        pos.y = clamp_axis(pos.y, vp.height, box_.height);
+        let pos = clamp(at - grab, safe_area(vp, env), panel_size(vp));
         self.pos = Some(pos);
+        self.shown = Some(pos);
     }
 
     /// Let go: keep the position, and remember it in the dev preferences.
@@ -489,11 +549,7 @@ impl Hud {
         if figures.frames == 0 {
             lines.push("PERF · collecting…".into());
         } else {
-            let hz = refresh_interval.map_or_else(
-                || "60 Hz assumed".to_string(),
-                |interval| format!("{:.0} Hz", 1. / interval.as_secs_f64()),
-            );
-            lines.push(format!("PERF · {hz} · {} frames", figures.frames).into());
+            lines.push(header(refresh_interval, figures.frames).into());
             let fps = figures
                 .fps
                 .map_or_else(|| "—".into(), |fps| format!("{fps:.1}"));
@@ -558,8 +614,9 @@ impl Hud {
 
 #[cfg(test)]
 mod tests {
-    use super::{Figures, hit_rate};
+    use super::{Figures, header, hit_rate};
     use gpui::render_counts::{FRAME_SAMPLES, FrameSample};
+    use web_time::Duration;
 
     fn sample(draw_ms: u32, interval_ms: u32, input_ms: u32) -> FrameSample {
         FrameSample {
@@ -592,6 +649,30 @@ mod tests {
         assert_eq!(f.input_last_ns, Some(9_000_000));
         let fps = f.fps.expect("intervals give a frame rate");
         assert!((fps - 62.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_high_rate_ring_measures_the_panel_rate() {
+        // Eight milliseconds between presents is 125 fps; the HUD reads the ring, not a 60 Hz
+        // constant, so a 120 Hz phone shows its real cadence.
+        let samples = [sample(1, 8, 0), sample(2, 8, 0), sample(2, 8, 0)];
+        let mut scratch = [0; FRAME_SAMPLES];
+        let f = Figures::of(&samples, &mut scratch, 8_333_333);
+        let fps = f.fps.expect("intervals give a frame rate");
+        assert!((fps - 125.0).abs() < 0.01, "{fps}");
+    }
+
+    #[test]
+    fn the_header_names_the_display_rate() {
+        assert_eq!(
+            header(Some(Duration::from_nanos(8_333_333)), 240),
+            "PERF · display 120 Hz · 240 frames"
+        );
+        assert_eq!(
+            header(Some(Duration::from_nanos(16_666_667)), 120),
+            "PERF · display 60 Hz · 120 frames"
+        );
+        assert_eq!(header(None, 1), "PERF · 60 Hz assumed · 1 frames");
     }
 
     #[test]
