@@ -213,6 +213,9 @@ pub(crate) struct FollowKey {
     sel: (u64, usize, u64, usize),
     scroll: (usize, u32),
     extent: u32,
+    /// The margin's base (the text column's left edge and width): the margin is a cached view, and
+    /// a layout change that moves the column must re-render it (`margin.column`).
+    column: (u32, u32),
 }
 
 pub struct Editor {
@@ -796,6 +799,10 @@ impl Editor {
             ),
             scroll: (top.item_ix, f32::from(top.offset_in_item).to_bits()),
             extent: f32::from(max.y).to_bits(),
+            column: {
+                let (ml, content) = self.margin.column.get();
+                (ml.to_bits(), content.to_bits())
+            },
         }
     }
 

@@ -484,7 +484,7 @@ pub struct RowMenu {
 /// T3, the liquid edge (docs/plans/gpu-ui-ideas.html): the sidebar's edge bows into the page while
 /// the sidebar moves, as if its paper were turned down. One fill and one 1 px stroke of an eight-point
 /// cubic over a strip `BEND` wide; nothing is laid out and nothing is cached between frames.
-fn paint_bend(bounds: Bounds<Pixels>, bow: f32, window: &mut Window) {
+pub(crate) fn paint_bend(bounds: Bounds<Pixels>, bow: f32, window: &mut Window) {
     use gpui::PathBuilder;
     let (o, h) = (bounds.origin, bounds.size.height);
     if bow.abs() < 0.01 || h <= px(0.) {
@@ -935,10 +935,12 @@ impl Workspace {
     ) -> AnyElement {
         crate::regions::part(div().flex_none(), &self.parts.header, &self.focus)
             .child(self.delu_top_bar(
+                // the room the page has *now*, not the one it is moving to: the bar's layout must
+                // not change on the toggle's frame, only as the room lands (with the page)
                 crate::delu_mobile::pane_width(
                     layout,
                     f32::from(window.viewport_size().width),
-                    self.sidebar_open,
+                    self.sidebar_progress.shown(),
                     self.sidebar_w(window),
                 ),
                 self.shell.check_hop(window),
@@ -4082,6 +4084,9 @@ impl Workspace {
         // the sidebar, so a later change to that notify cannot bring the stale hitboxes back. A move
         // renders it inline for its few frames; at rest it is cached again.
         let sidebar_moving = self.sidebar_progress.moving();
+        // the chrome anchored to the pane's left edge (the breadcrumb, the status bar's words,
+        // the toggle as it is handed over) glides by this same room, every frame
+        crate::delu_mobile::metrics::set_sidebar_move(sb_w, sb_p, sidebar_moving);
         let sidebar = match layout {
             // phones have the library screen, overlay widths the drawer (below)
             crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Overlay => None,
@@ -4117,10 +4122,17 @@ impl Workspace {
         } else {
             None
         };
-        // The drawer takes the window whole: while it is on screen the page does not reserve the
-        // IME inset, so the keyboard sliding away under the first frames of the slide cannot
-        // resize the frame it covers (the drawer's own box already spans the window).
-        let keyboard_pad = if drawer.is_some() { 0. } else { keyboard };
+        // A drawer whose layout went away (a size class change closed it) lands its flow, so the
+        // next one opens from closed and the slide does not start half way.
+        if drawer.is_none() && !self.mobile.drawer {
+            self.mobile.drawer_flow.snap(false);
+        }
+        // The drawer takes the window whole: while it is on screen (or on its first frame, before
+        // the flow has drawn it) the page does not reserve the IME inset, so the keyboard sliding
+        // away under the first frames of the slide cannot resize the frame it covers (the
+        // drawer's own box already spans the window).
+        let drawer_up = drawer.is_some() || self.mobile.drawer;
+        let keyboard_pad = if drawer_up { 0. } else { keyboard };
         // The page keeps its room while the sidebar is on its way out, and the sidebar keeps its
         // width while it is on its way in; either way it glides over the page, and the room
         // changes once, on the frame the move lands (motion-v2 §2.3).
@@ -4367,9 +4379,13 @@ impl Workspace {
                                         let id = e.entity_id();
                                         let e = AnyView::from(e)
                                             .cached(StyleRefinement::default().size_full());
-                                        crate::design::motion::arrive(("note-arrive", id), e)
-                                            .over(crate::design::motion::SHORT)
-                                            .seen(0.35)
+                                        // the page lays its columns out from this frame's width, not
+                                        // the page's last viewport (design::measure)
+                                        crate::design::measure::measured(
+                                            crate::design::motion::arrive(("note-arrive", id), e)
+                                                .over(crate::design::motion::SHORT)
+                                                .seen(0.35),
+                                        )
                                     }))
                                     .children(
                                         self.editor
@@ -4389,10 +4405,7 @@ impl Workspace {
                 .child(if compact {
                     // The drawer is a layer over this page: the dock stays out of it, and out of
                     // the frame that follows the keyboard away.
-                    if !self.focus_mode.on()
-                        && keyboard < 100.
-                        && !mobile_env.short()
-                        && drawer.is_none()
+                    if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() && !drawer_up
                     {
                         self.phone_dock(window, cx).into_any_element()
                     } else {

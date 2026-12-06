@@ -476,6 +476,10 @@ impl Render for MarginView {
                         )
                     });
                 div()
+                    .debug_selector({
+                        let id = c.id.clone();
+                        move || format!("mn-card-{id}")
+                    })
                     .absolute()
                     .top(px(top))
                     .left(px(if open && !c.is_own() {

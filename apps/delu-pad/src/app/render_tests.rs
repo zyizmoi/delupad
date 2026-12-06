@@ -4268,11 +4268,230 @@ fn a_second_sidebar_toggle_turns_the_room_around(cx: &mut TestAppContext) {
     crate::design::motion::freeze(None);
 }
 
-/// Motion v2 step 3: the bar's leading cluster (the toggle and the title) glides with the page by the
-/// same paint offset; its layout does not change during the move and the toggle ends in the
-/// sidebar's header, in the same box it had in the bar.
+/// The owner's flicker: mid-open or mid-close the margin cards were drawn over the body text, and
+/// on the landing frame the page sat a half-room off until a later notify. Frame by frame at
+/// 1440×900: every card stays right of the text column, the text's left edge only moves one way,
+/// and the landing frame is already the rest layout; the bar's title and the status bar's path
+/// glide with the room and land with it, in both directions.
 #[gpui::test]
-fn the_bar_glides_with_the_page_and_keeps_its_layout(cx: &mut TestAppContext) {
+fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
+    #[derive(Clone, Debug)]
+    struct Snapshot {
+        text: gpui::Bounds<gpui::Pixels>,
+        title: gpui::Bounds<gpui::Pixels>,
+        path: gpui::Bounds<gpui::Pixels>,
+        cards: Vec<gpui::Bounds<gpui::Pixels>>,
+    }
+    let text = include_str!(
+        "../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+    );
+    let (ws, cx) = open_with_text(cx, text);
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+    }
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let cards: Vec<String> = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .map(|c| format!("mn-card-{}", c.id))
+            .collect()
+    });
+    assert!(
+        cards.len() >= 2,
+        "a margin note to follow the text: {cards:?}"
+    );
+    // older than the arrival drift (D3): the move must not be confused with an entrance
+    ws.update(cx, |w, _| {
+        for c in &mut w.reader.cards {
+            c.at -= 10_000;
+        }
+    });
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = true;
+    });
+    draw(cx, &ws, (1440., 900.));
+    let closed_rest = {
+        let (t, title, path) = cx.update(|window, _| {
+            (
+                window.debug_bounds("page-text").expect("the text column"),
+                window.debug_bounds("top-bar-title").expect("the title"),
+                window.debug_bounds("status-path").expect("the status path"),
+            )
+        });
+        Snapshot {
+            text: t,
+            title,
+            path,
+            cards: Vec::new(),
+        }
+    };
+    let one = |cx: &mut VisualTestContext| -> Snapshot {
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|window, _| {
+            let get = |name: &str| {
+                window
+                    .debug_bounds(name)
+                    .unwrap_or_else(|| panic!("{name} is drawn"))
+            };
+            Snapshot {
+                text: get("page-text"),
+                title: get("top-bar-title"),
+                path: get("status-path"),
+                cards: cards.iter().map(|id| get(id)).collect(),
+            }
+        })
+    };
+    let in_step = |s: &Snapshot, what: &str| {
+        for (i, card) in s.cards.iter().enumerate() {
+            assert!(
+                card.left() >= s.text.right() - px(0.5),
+                "{what}: card {i} is over the text: card {card:?}, text {:?}",
+                s.text
+            );
+        }
+        assert_eq!(s.cards.len(), cards.len(), "{what}: every card is drawn");
+        // the cards and the text are one sheet: their distance never changes through the move
+        let first = s.cards[0].left() - s.text.left();
+        for (i, card) in s.cards.iter().enumerate() {
+            assert!(
+                (card.left() - s.text.left() - first).abs() <= px(1.),
+                "{what}: card {i} left the text ({:?} vs {first:?})",
+                card.left() - s.text.left()
+            );
+        }
+    };
+    // Opening: one frame at each step of the 300 ms move, then the landing.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let mut frames = vec![one(cx)];
+    assert_eq!(
+        frames[0].text, closed_rest.text,
+        "the first frame has not moved the page"
+    );
+    assert_eq!(
+        frames[0].title.left(),
+        closed_rest.title.left(),
+        "nor the title"
+    );
+    assert_eq!(
+        frames[0].path.left(),
+        closed_rest.path.left(),
+        "nor the status bar"
+    );
+    in_step(&frames[0], "open 0");
+    for ms in (16..=320).step_by(16) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        let now = one(cx);
+        in_step(&now, &format!("open {ms}"));
+        assert!(
+            now.text.left() >= frames.last().expect("a frame").text.left() - px(0.01),
+            "the text column went back at {ms} ms: {:?}",
+            now.text
+        );
+        assert!(
+            now.title.left() >= frames.last().expect("a frame").title.left() - px(0.01),
+            "the title went back at {ms} ms: {:?}",
+            now.title
+        );
+        assert!(
+            now.path.left() >= frames.last().expect("a frame").path.left() - px(0.01),
+            "the status path went back at {ms} ms: {:?}",
+            now.path
+        );
+        frames.push(now);
+    }
+    crate::design::motion::freeze(None);
+    draw(cx, &ws, (1440., 900.));
+    let open_rest = one(cx);
+    let landed = frames.last().expect("the last frame");
+    for (name, at, rest) in [
+        ("the text column", landed.text, open_rest.text),
+        ("the title", landed.title, open_rest.title),
+        ("the status path", landed.path, open_rest.path),
+    ] {
+        assert!(
+            (at.left() - rest.left()).abs() <= px(1.),
+            "{name} landed a jump away: {at:?} vs {rest:?}"
+        );
+    }
+    assert!(
+        open_rest.text.left() > closed_rest.text.left() + px(100.),
+        "the room moved the page right: {:?} -> {:?}",
+        closed_rest.text,
+        open_rest.text
+    );
+    // Closing: the same, backwards.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let mut frames = vec![one(cx)];
+    assert_eq!(
+        frames[0].text.left(),
+        open_rest.text.left(),
+        "the first frame has not moved"
+    );
+    for ms in (16..=320).step_by(16) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        let now = one(cx);
+        in_step(&now, &format!("close {ms}"));
+        assert!(
+            now.text.left() <= frames.last().expect("a frame").text.left() + px(0.01),
+            "the text column went back at {ms} ms: {:?}",
+            now.text
+        );
+        assert!(
+            now.title.left() <= frames.last().expect("a frame").title.left() + px(0.01),
+            "the title went back at {ms} ms: {:?}",
+            now.title
+        );
+        assert!(
+            now.path.left() <= frames.last().expect("a frame").path.left() + px(0.01),
+            "the status path went back at {ms} ms: {:?}",
+            now.path
+        );
+        frames.push(now);
+    }
+    crate::design::motion::freeze(None);
+    draw(cx, &ws, (1440., 900.));
+    let closed_again = one(cx);
+    let landed = frames.last().expect("the last frame");
+    for (name, at, rest) in [
+        ("the text column", landed.text, closed_again.text),
+        ("the title", landed.title, closed_again.title),
+        ("the status path", landed.path, closed_again.path),
+    ] {
+        assert!(
+            (at.left() - rest.left()).abs() <= px(1.),
+            "{name} landed a jump away: {at:?} vs {rest:?}"
+        );
+    }
+    assert!(
+        (closed_again.text.left() - closed_rest.text.left()).abs() <= px(0.5),
+        "closed is closed: {:?} vs {:?}",
+        closed_again.text,
+        closed_rest.text
+    );
+}
+
+/// The bar's leading controls glide by the pane's own edge (the whole room, not the half a
+/// centred page glides): the toggle never moves — it is one box at the design's inset, handed
+/// between the bar and the sidebar's header — and the pair, the crumb and the title land exactly
+/// where they already are, so nothing jumps on the landing frame.
+#[gpui::test]
+fn the_bar_glides_with_the_pane_and_hands_the_toggle_over_in_place(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, _| {
         w.sidebar_open = false;
@@ -4280,40 +4499,233 @@ fn the_bar_glides_with_the_page_and_keeps_its_layout(cx: &mut TestAppContext) {
         w.sidebar_user = false;
     });
     draw(cx, &ws, (1440., 900.));
-    let toggle = cx.debug_bounds("sidebar-toggle").expect("the bar's toggle");
-    let title = cx.debug_bounds("top-bar-title").expect("the bar's title");
-    // the title is the bar's on the first frame: the room has not moved yet
+    let one = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        let toggle = cx.update(|window, _| window.debug_bounds("sidebar-toggle"));
+        let title = cx.update(|window, _| window.debug_bounds("top-bar-title"));
+        (toggle.expect("the toggle"), title.expect("the title"))
+    };
+    let (closed_toggle, closed_title) = one(cx);
+    // Opening: the toggle stays at its one box; the title glides right, and the landing is no step.
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    draw(cx, &ws, (1440., 900.));
+    let (a_toggle, a_title) = one(cx);
     assert_eq!(
-        cx.debug_bounds("top-bar-title"),
-        Some(title),
+        a_title, closed_title,
         "the bar has not moved on the first frame"
     );
-    // mid-move: the same box, moved by exactly the page's paint offset, not by a layout
+    assert_eq!(a_toggle, closed_toggle, "nor has the toggle");
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(75)));
-    draw(cx, &ws, (1440., 900.));
-    let slide = crate::delu_mobile::metrics::slide();
-    assert!(slide > 60. && slide < 200., "{slide}");
-    let mid_title = cx.debug_bounds("top-bar-title").expect("the bar's title");
-    assert_eq!(mid_title.size, title.size, "the title does not re-wrap");
-    assert!(
-        (mid_title.origin.x - (title.origin.x + px(slide))).abs() <= px(1.),
-        "the title moves by the paint offset: {title:?} -> {mid_title:?} at {slide}"
+    let (mid_toggle, mid_title) = one(cx);
+    assert_eq!(
+        mid_title.size, closed_title.size,
+        "the title does not re-wrap"
     );
-    // the room lands: one relayout, and the toggle is the sidebar's, in the box it kept at rest
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
-    draw(cx, &ws, (1440., 900.));
-    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
-    let open = cx
-        .debug_bounds("sidebar-toggle")
-        .expect("the sidebar's toggle");
     assert!(
-        (open.origin.x - toggle.origin.x).abs() <= px(2.),
-        "the toggle keeps its box: {toggle:?} -> {open:?}"
+        mid_title.left() > closed_title.left() + px(20.),
+        "the title glides with the room: {closed_title:?} -> {mid_title:?}"
+    );
+    assert_eq!(mid_toggle, closed_toggle, "the toggle stands still");
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(299)));
+    let (_, almost) = one(cx);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(320)));
+    let (open_toggle, open_title) = one(cx);
+    assert!(
+        (almost.left() - open_title.left()).abs() <= px(1.),
+        "the title lands where it already was: {almost:?} -> {open_title:?}"
+    );
+    assert!(
+        (open_toggle.left() - closed_toggle.left()).abs() <= px(1.),
+        "the toggle is handed over at the same pixel: {closed_toggle:?} -> {open_toggle:?}"
+    );
+    assert_eq!(crate::delu_mobile::metrics::slide(), 0.);
+    // Closing: the same, the other way.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let (_, c_first) = one(cx);
+    assert_eq!(
+        c_first.left(),
+        open_title.left(),
+        "the bar has not moved on the first frame"
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(299)));
+    let (c_toggle, almost) = one(cx);
+    assert!(
+        (c_toggle.left() - closed_toggle.left()).abs() <= px(1.),
+        "the toggle stands still through the close: {closed_toggle:?} -> {c_toggle:?}"
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(320)));
+    let (back_toggle, back_title) = one(cx);
+    assert!(
+        (almost.left() - back_title.left()).abs() <= px(1.),
+        "the title lands where it already was: {almost:?} -> {back_title:?}"
+    );
+    assert!(
+        (back_toggle.left() - closed_toggle.left()).abs() <= px(1.),
+        "the toggle keeps its box: {closed_toggle:?} -> {back_toggle:?}"
+    );
+    assert!(
+        (back_title.left() - closed_title.left()).abs() <= px(1.),
+        "closed is where it started: {closed_title:?} -> {back_title:?}"
     );
     crate::design::motion::freeze(None);
+}
+
+/// The owner's phone complaint: the drawer bounced in. It now flows: no overshoot in either
+/// direction at any level (the settle is critically damped), a plain end at Off, and the liquid
+/// edge is drawn while it moves and gone at rest. The drawer's offset follows the same number, so
+/// this is the offset too.
+#[gpui::test]
+fn the_phone_drawer_flows_without_overshoot_at_every_level(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (768., 1000.));
+    let one = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+    };
+    let p_now = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.mobile.drawer_flow.p());
+    let edge = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.debug_bounds("drawer-edge").is_some())
+    };
+    for level in [Level::Playful, Level::Gentle, Level::Off] {
+        ws.update(cx, |w, _| {
+            w.mobile.drawer = false;
+            w.mobile.drawer_flow = w.mobile.drawer_flow.forced_level(level);
+            w.mobile.drawer_flow.snap(false);
+        });
+        draw(cx, &ws, (768., 1000.));
+        // Opening: tapped, so it flows in by itself.
+        motion::freeze(Some(std::time::Duration::ZERO));
+        ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+        assert!(ws.read_with(cx, |w, _| w.mobile.drawer), "{level:?}: open");
+        let mut last = 0.;
+        let mut bowed = false;
+        for ms in (0..=400).step_by(16) {
+            motion::freeze(Some(std::time::Duration::from_millis(ms)));
+            one(cx);
+            let p = p_now(cx);
+            assert!(
+                (0. ..=1.).contains(&p),
+                "{level:?} opened past its ends at {ms} ms: {p}"
+            );
+            assert!(
+                p >= last - 1e-4,
+                "{level:?} bounced at {ms} ms: {last} -> {p}"
+            );
+            last = p;
+            bowed |= edge(cx);
+        }
+        assert_eq!(last, 1., "{level:?}: it lands open");
+        if level == Level::Off {
+            assert!(!bowed, "Off draws no edge");
+        } else {
+            assert!(bowed, "{level:?}: the edge bows while it moves");
+        }
+        assert!(!edge(cx), "{level:?}: straight at rest");
+        // Closing: the same flow out, and it is gone at 0.
+        motion::freeze(Some(std::time::Duration::ZERO));
+        ws.update(cx, |w, cx| {
+            w.mobile.drawer = false;
+            cx.notify()
+        });
+        let mut last = 1.;
+        let mut bowed = false;
+        for ms in (0..=320).step_by(16) {
+            motion::freeze(Some(std::time::Duration::from_millis(ms)));
+            one(cx);
+            let p = p_now(cx);
+            assert!(
+                (0. ..=1.).contains(&p),
+                "{level:?} closed past its ends at {ms} ms: {p}"
+            );
+            assert!(
+                p <= last + 1e-4,
+                "{level:?} bounced out at {ms} ms: {last} -> {p}"
+            );
+            last = p;
+            bowed |= edge(cx);
+        }
+        assert_eq!(last, 0., "{level:?}: it lands shut");
+        if level == Level::Off {
+            assert!(!bowed, "Off draws no edge");
+        } else {
+            assert!(bowed, "{level:?}: the edge bows on the way out");
+        }
+        assert!(
+            !cx.update(|window, _| window.debug_bounds("drawer-scrim").is_some()),
+            "{level:?}: nothing of the drawer is left at rest"
+        );
+    }
+    motion::freeze(None);
+}
+
+/// The liquid edge's budget: one path (the fill and its 1 px rule) per moving frame, nothing at
+/// rest. The frame ring's scene counts are the probe: the same frame with the drawer's edge adds
+/// two paths, not a path per row. `perf-hud` (as the frame-ring test above) brings the ring.
+#[cfg(feature = "perf-hud")]
+#[gpui::test]
+fn the_drawer_edge_costs_two_paths_a_frame_and_none_at_rest(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use gpui::render_counts::{FrameSample, copy_frames, set_frame_recording};
+    // the frame ring is one global ring: the HUD tests take turns with it
+    let _hud = crate::perf_hud::test_lock();
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (768., 1000.));
+    let sample = |cx: &mut VisualTestContext| -> (usize, FrameSample) {
+        draw(cx, &ws, (768., 1000.));
+        cx.update(|window, _| window.present_if_needed());
+        let mut frames = [FrameSample::default(); gpui::render_counts::FRAME_SAMPLES];
+        let n = copy_frames(&mut frames);
+        (n, frames[..n].last().copied().expect("a presented frame"))
+    };
+    set_frame_recording(true);
+    motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    motion::freeze(Some(std::time::Duration::from_millis(600)));
+    let (n_rest, rest) = sample(cx);
+    assert!(
+        cx.update(|window, _| window.debug_bounds("drawer-edge").is_none()),
+        "straight at rest"
+    );
+    // closing: a frame 16 ms in, the edge bowed, the drawer 10 % out (its rows still drawn)
+    motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = false;
+        cx.notify()
+    });
+    motion::freeze(Some(std::time::Duration::from_millis(16)));
+    let (n_moving, moving) = sample(cx);
+    assert!(
+        cx.update(|window, _| window.debug_bounds("drawer-edge").is_some()),
+        "the edge is drawn mid-move"
+    );
+    eprintln!(
+        "drawer edge: frames {n_rest}/{n_moving}, paths {} -> {}, quads {} -> {}, \
+         paint {} -> {} ns",
+        rest.scene.paths,
+        moving.scene.paths,
+        rest.scene.quads,
+        moving.scene.quads,
+        rest.paint_ns,
+        moving.paint_ns
+    );
+    let extra = moving.scene.paths.saturating_sub(rest.scene.paths);
+    assert!(
+        (1..=4).contains(&extra),
+        "the edge is one path and its rule, not a path per row: {} -> {} (quads {} -> {})",
+        rest.scene.paths,
+        moving.scene.paths,
+        rest.scene.quads,
+        moving.scene.quads
+    );
+    set_frame_recording(false);
+    motion::freeze(None);
 }
 
 /// QA 52 F4: Esc closes the phone's Connections sheet, the top layer, before it clears the note's

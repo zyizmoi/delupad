@@ -1001,12 +1001,27 @@ impl Workspace {
             .pr(px(6.))
             .title_bar()
             .pl(px(crate::design::chrome::leading_inset()))
-            .child(crate::shell::chrome::sidebar_toggle(
-                self,
-                crate::shell::chrome::Toggle::Library,
-                cx,
-            ))
+            // The document's bar keeps the toggle while the room moves, pinned at this same pixel,
+            // and hands it back when the room lands (owner, 6 Dec 2026). A spacer keeps the header
+            // (and the touch sidebar's vault row) laid out alike either way.
+            .child(self.sidebar_toggle_slot(cx))
             .child(div().flex_1())
+    }
+
+    /// The sidebar header's toggle, or its box while the document's bar owns it during a move of
+    /// a docked sidebar (a drawer keeps its own toggle: the page bar behind it is out of sight).
+    pub(crate) fn sidebar_toggle_slot(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mine = !(self.view == View::Doc
+            && crate::delu_mobile::metrics::current().docked()
+            && crate::delu_mobile::metrics::sidebar_moving());
+        if mine {
+            crate::shell::chrome::sidebar_toggle(self, crate::shell::chrome::Toggle::Library, cx)
+        } else {
+            div()
+                .flex_none()
+                .size(px(crate::shell::chrome::target()))
+                .into_any_element()
+        }
     }
 
     /// What the sidebar needs before it draws: the folders above the open note unfolded, its backlinks, and
@@ -2186,7 +2201,39 @@ impl Workspace {
                 .line_height(px(10.5))
                 .text_color(color)
         };
-        let show_toggle = !crate::shell::chrome::sidebar_owns_toggle();
+        let show_toggle = !crate::shell::chrome::sidebar_owns_toggle()
+            || crate::delu_mobile::metrics::sidebar_moving();
+        // The bar's leading controls glide by the room's own edge (the pane's left edge moves the
+        // whole sidebar's width, not the half a centred page glides): the breadcrumb, the pair and
+        // the title land exactly where they sit once the room is in, instead of jumping on the
+        // landing frame (owner, 6 Dec 2026: every element moves in step).
+        let (sb_w, side_p, beside) = (
+            crate::delu_mobile::metrics::sidebar_w(),
+            crate::delu_mobile::metrics::sidebar_p(),
+            crate::delu_mobile::metrics::beside(),
+        );
+        let lead_now = f32::from(crate::shell::chrome::lead());
+        let lead_inset = crate::design::chrome::leading_inset();
+        let toggle_gap = crate::shell::chrome::target() + f32::from(crate::shell::chrome::gap());
+        let origin_now = if beside { sb_w } else { 0. };
+        // Where the pair and the title sat at rest (its bar has the toggle only when the sidebar
+        // is away), where they are laid out during the move (the bar keeps the toggle), and where
+        // they will be at rest on the other side. The first moving frame puts the toggle into the
+        // bar's layout, which shifts the group right by its width: the offset takes that back, so
+        // the close's first frame does not jump either.
+        let start = origin_now + lead_now + if beside { 0. } else { toggle_gap };
+        let laid_out_now = origin_now + lead_now + toggle_gap;
+        let target = (if beside { 0. } else { sb_w })
+            + if beside { lead_inset } else { 20. }
+            + if beside { toggle_gap } else { 0. };
+        let group_dx = if crate::delu_mobile::metrics::sidebar_moving() {
+            side_p * (target - laid_out_now) + (1. - side_p) * (start - laid_out_now)
+        } else {
+            0.
+        };
+        // The toggle is one box at `leading_inset` on every screen: the bar draws it there while
+        // the room moves and hands it to the sidebar's header at the same pixel when it lands.
+        let toggle_dx = lead_inset - (origin_now + lead_now);
         // what room the bar has beside the title: the left side as it is laid out below, the
         // right-hand controls (More, Check me with its key cap, the cadence, the mic) and the gap
         let arrows_on = !self.focus_mode.on();
@@ -2438,36 +2485,54 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .pl(crate::shell::chrome::lead())
             .title_bar()
-            .child(crate::shell::chrome::slid(crate::shell::chrome::leading(
-                self,
-                show_toggle.then_some(crate::shell::chrome::Toggle::Library),
-                arrows_on,
-                true,
-                cx,
-            )))
-            .child(crate::shell::chrome::slid(
-                // the shared crumb: 13 / 650 with a pointer, 14.5 at touch density, cut with an
-                // ellipsis; it takes what the right side leaves
-                crate::shell::chrome::crumb()
+            .when(show_toggle, |d| {
+                d.child(crate::design::motion::slide_x(
+                    toggle_dx,
+                    crate::shell::chrome::sidebar_toggle(
+                        self,
+                        crate::shell::chrome::Toggle::Library,
+                        cx,
+                    ),
+                ))
+            })
+            .child(crate::design::motion::slide_x(
+                group_dx,
+                div()
                     .flex_1()
-                    .children(show_folder.then(|| {
-                        crate::shell::chrome::crumb_word(folder.clone())
-                            .id("top-bar-crumb")
-                            .no_drag()
-                            .px(px(4.))
-                            .rounded(px(4.))
-                            .debug_selector(|| "top-bar-crumb".into())
-                            .when_some(folder_page, |d, page| {
-                                d.cursor_pointer().hover(|s| s.text_color(ink)).on_click(
-                                    cx.listener(move |w, _, window, cx| w.open(&page, window, cx)),
-                                )
-                            })
-                    }))
-                    .children(show_folder.then(|| glyph("dl-chev-r", ink3)))
-                    .child(crate::shell::chrome::crumb_title_named(
-                        title,
-                        "top-bar-title",
-                    )),
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(crate::shell::chrome::gap())
+                    .when(arrows_on, |d| {
+                        d.child(self.nav_arrows(crate::delu_mobile::touch_targets(), cx))
+                    })
+                    .child(div().flex_none().w(px(crate::shell::chrome::TITLE_GAP)))
+                    // the shared crumb: 13 / 650 with a pointer, 14.5 at touch density, cut with an
+                    // ellipsis; it takes what the right side leaves
+                    .child(
+                        crate::shell::chrome::crumb()
+                            .flex_1()
+                            .children(show_folder.then(|| {
+                                crate::shell::chrome::crumb_word(folder.clone())
+                                    .id("top-bar-crumb")
+                                    .no_drag()
+                                    .px(px(4.))
+                                    .rounded(px(4.))
+                                    .debug_selector(|| "top-bar-crumb".into())
+                                    .when_some(folder_page, |d, page| {
+                                        d.cursor_pointer().hover(|s| s.text_color(ink)).on_click(
+                                            cx.listener(move |w, _, window, cx| {
+                                                w.open(&page, window, cx)
+                                            }),
+                                        )
+                                    })
+                            }))
+                            .children(show_folder.then(|| glyph("dl-chev-r", ink3)))
+                            .child(crate::shell::chrome::crumb_title_named(
+                                title,
+                                "top-bar-title",
+                            )),
+                    ),
             ))
             // 16 px stay between the title and the reader status
             .child(div().flex_none().w(px(BAR_GAP)))
@@ -2691,6 +2756,20 @@ impl Workspace {
         } else {
             when.to_string()
         };
+        // The path and the saved state sit on the pane's left edge, which moves the whole
+        // sidebar's width as the room opens or closes (the right-hand words and the count stay on
+        // the window's right edge, so they do not move). Glide them by the same room every frame;
+        // the box is widened leftwards so the slide is never clipped, and clipped at its right
+        // end so a long path never draws over the words on the right.
+        let (sb_w, side_p) = (
+            crate::delu_mobile::metrics::sidebar_w(),
+            crate::delu_mobile::metrics::sidebar_p(),
+        );
+        let room_dx = if crate::delu_mobile::metrics::beside() {
+            -sb_w * side_p
+        } else {
+            sb_w * side_p
+        };
         div()
             .relative()
             .h(px(28. + safe_bottom))
@@ -2710,19 +2789,37 @@ impl Workspace {
             .overflow_hidden()
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .text_ellipsis()
-                    .child(path),
+                    .ml(px(-sb_w))
+                    .pl(px(sb_w))
+                    .child(crate::design::motion::slide_x(
+                        room_dx,
+                        div()
+                            .debug_selector(|| "status-path".into())
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(16.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(path),
+                            )
+                            .when(self.current.is_some(), |d| {
+                                d.child(
+                                    div()
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(|| "status-saved".into())
+                                        })
+                                        .child(saved),
+                                )
+                            }),
+                    )),
             )
-            .when(self.current.is_some(), |d| {
-                d.child(
-                    div()
-                        .when(cfg!(test), |d| d.debug_selector(|| "status-saved".into()))
-                        .child(saved),
-                )
-            })
-            .child(div().flex_1())
             .when(reader, |d| {
                 d.child(
                     div()
