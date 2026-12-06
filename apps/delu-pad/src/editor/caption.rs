@@ -170,6 +170,8 @@ fn caption_label(id: BlockId, text: &str) -> RichTextElement {
         caret_row_end: false,
         marked: None,
         cache: Default::default(),
+        reflow: None,
+        hidden: None,
         show_caret: false,
         block_caret: false,
         line_select: false,
