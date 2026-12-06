@@ -26,16 +26,18 @@ just version check             # cargo xtask guard version
 | --- | --- |
 | a clean checkout at the tag `v0.1.0` | `0.1.0` |
 | any other commit | `0.1.0+befd573` |
-| a tree with uncommitted changes | `0.1.0+befd573-dirty` |
+| a tree with changes to tracked files | `0.1.0+befd573-dirty` |
 | a nightly (`scripts/version.sh nightly-env`) | `0.1.0-nightly.20261204+befd573` |
 
-A **release is the clean tree at its own tag**: then the stamp is just the version, with no commit
-and no dirty flag, and so is every file name below. Anywhere else the commit is part of the name,
-because two builds of `0.1.0` from different commits are different builds.
+A **release is the tree with no tracked change at its own tag**: then the stamp is just the version,
+with no commit and no dirty flag, and so is every file name below. Anywhere else the commit is part
+of the name, because two builds of `0.1.0` from different commits are different builds.
 
-`-dirty` means `git status --porcelain` is not empty: uncommitted edits and untracked files count,
-ignored ones (`target/`, `dist-release.*`) do not. It never appears on a nightly, whose name comes
-from `DELU_BUILD_ID` instead of the tree.
+`-dirty` means a **tracked** file has changed (`git status --porcelain --untracked-files=no`).
+Untracked files and ignored ones (`target/`, `dist-release.*`) do not count: a scratch folder or a
+downloaded file beside the checkout must not rename every artefact, and an untracked folder at the
+release tag must not stop the release. `scripts/test-version.sh` proves both (CI's `version-stamp`
+step). It never appears on a nightly, whose name comes from `DELU_BUILD_ID` instead of the tree.
 
 Scripts that build from a checkout they do not own pass the stamp in and `scripts/version.sh` reads
 it back: `DELU_STAMP` (the whole stamp), `DELU_BUILD_ID` (the commit, for About) and
@@ -94,7 +96,7 @@ A failed build removes its link with the file, so the link never names a broken 
 | Where | Value |
 | --- | --- |
 | Android `versionName` | the stamp: `0.1.0+befd573` (`0.1.0` at the tag) |
-| Android `versionCode` | the build number: `git rev-list --count HEAD`, e.g. `1377` |
+| Android `versionCode` | the build number: `1_000_000 + git rev-list --count HEAD`, e.g. `1001381` |
 | macOS `CFBundleShortVersionString` | the numeric core, `0.1.0` (Apple wants up to three integers) |
 | macOS `CFBundleVersion` | the build number (the same integer as Android's `versionCode`) |
 | macOS `DeluVersion` | the stamp, for About and any cask or launcher |
@@ -103,14 +105,24 @@ A failed build removes its link with the file, so the link never names a broken 
 | Web page | `<meta name="delu-version" content="<stamp>">` and `version.json` |
 | Settings › About | `buildinfo::display()`: the version plus the commit (`0.1.0+befd573`, `-dirty` included) |
 
-**Why a commit count for `versionCode`.** Android and Google Play only compare the integer: every
-build must carry a larger one than the last, or an upgrade is refused. A number derived from the
-version repeats for two builds of the same version and can go backwards against an older commit
-count, so the count of commits on the branch is the simple strictly-increasing number. (The old
-version-derived code, `major*1e8 + minor*1e5 + patch*100 + slot`, survives only as the fallback for
-a tree with no git history.) A nightly is a separate app (`app.delu.pad.nightly`) with a code space
-of its own, `(YYYYMMDD-20000000)*100 + quarter-hour`, so it never competes with stable; a nightly
-build must carry `DELU_BUILD_NUMBER` from `scripts/version.sh nightly-env`.
+**Why a base plus the commit count for `versionCode`.** Android and Google Play only compare the
+integer: every build must carry a larger one than the last, or the install fails with
+`INSTALL_FAILED_VERSION_DOWNGRADE`. The retired version-derived scheme
+(`major*1e8 + minor*1e5 + patch*100 + slot`) gave 0.1.0 the code **100099**, and that build is
+installed on the owner's phone and the emulator. The commit count alone (about 1,381) is far below
+it, and uninstalling to upgrade would lose data, so the code is
+
+```text
+versionCode = 1_000_000 + git rev-list --count HEAD
+```
+
+The base is above every code the old scheme ever shipped; the count on top makes it grow with every
+commit, and the version does not enter the number at all, so no future version bump can move it
+backwards. Google Play caps the integer at 2,100,000,000, which leaves about 2.1 billion commits of
+headroom. A nightly is a separate app (`app.delu.pad.nightly`) with a code space of its own,
+`(YYYYMMDD-20000000)*100 + quarter-hour`, so it never competes with stable; a nightly build must
+carry `DELU_BUILD_NUMBER` from `scripts/version.sh nightly-env`. A tree with no git history cannot
+count commits and fails the build (`DELU_BUILD_NUMBER` names it instead).
 
 Build scripts export `DELU_BUILD_ID` (the commit part of the stamp) before cargo, so the app's About
 page and log name the commit. The web build needs no export: the page's own stamp has it, and
@@ -118,11 +130,12 @@ page and log name the commit. The web build needs no export: the page's own stam
 
 ## Release builds
 
-A release is built from the clean tag, and the tag alone turns the stamp into the version:
+A release is built from the tag, and the tag alone turns the stamp into the version (untracked files
+beside the checkout do not matter):
 
 ```sh
-git checkout v0.1.0        # clean tree, tag at HEAD
-scripts/release.sh         # -> delu-pad-0.1.0-macos-arm64.dmg / .zip, CFBundleVersion = commit count
+git checkout v0.1.0        # no tracked change, tag at HEAD
+scripts/release.sh         # -> delu-pad-0.1.0-macos-arm64.dmg / .zip, CFBundleVersion = build number
 VARIANT=release scripts/android-build.sh   # -> delu-pad-0.1.0-arm64-release.apk, versionName 0.1.0
 ```
 
@@ -139,6 +152,8 @@ stamp is `X.Y.Z-nightly.YYYYMMDD+sha`.
 - a build script does not take its version from `scripts/version.sh`, or still names an artefact by
   hand, or reads a version out of `Cargo.toml` itself;
 - the stamp is malformed, or `build-id` and `build-number` disagree with it;
+- the build number is at or below the retired scheme's 100099 (`LEGACY_VERSION_CODE_FLOOR`, the code
+  installed on the owner's phone) or at or over Google Play's 2,100,000,000 cap;
 - `gradle-args` does not print `-PdeluVersionName=<stamp>` and `-PdeluVersionCode=<build number>`;
 - any `artifact` name (APK, AAB, tarball, AppImage, zip, DMG, dSYM, the stable links) differs from
   the documented pattern;
@@ -148,4 +163,6 @@ stamp is `X.Y.Z-nightly.YYYYMMDD+sha`.
 The build reads the numbers back where the platform allows it: `scripts/android-build.sh` runs `aapt2
 dump badging` on the finished APK and fails when its `versionCode` and `versionName` differ from the
 build number and the stamp, and the Linux scripts check `X-Delu-Version` / `X-AppImage-Version` in
-the packaged desktop entry. `scripts/check-shell.sh` runs shellcheck over the same scripts in CI.
+the packaged desktop entry. `scripts/test-version.sh` (CI's `version-stamp` step) proves the dirty
+rule and that the versionCode stays above the floor and grows by one per commit, in a throwaway git
+repository. `scripts/check-shell.sh` runs shellcheck over the same scripts in CI.
