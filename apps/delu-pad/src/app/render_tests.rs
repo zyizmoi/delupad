@@ -8117,6 +8117,138 @@ fn writing_surface_the_typographers_hint_waits_then_shows_and_goes(cx: &mut Test
     motion::freeze(None);
 }
 
+/// QA 59: the keyboard toolbar rides on the IME (design-notes 11.8). It is drawn whenever the
+/// caret is in the note and the keyboard is up: at cold launch, and after a physical key arrives
+/// while the IME stays up. "Hide keyboard" takes it away until the IME is shown again.
+#[gpui::test]
+fn writing_surface_the_keyboard_toolbar_follows_the_ime(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (390., 844.));
+    // The note is open and the caret sits in the body paragraph, as after opening a note.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    let at = cx
+        .debug_bounds("kb-toolbar")
+        .expect("the IME is up and the caret is in the note: the toolbar rides on it");
+    // A physical key while the IME stays up (Ctrl+Z injected by adb, or a tablet's keyboard with
+    // the on-screen one open): hints come on, and the toolbar stays — the IME is what it sits on.
+    cx.simulate_keystrokes("ctrl-z");
+    draw(cx, &ws, (390., 844.));
+    let after_key = cx
+        .debug_bounds("kb-toolbar")
+        .expect("a physical key does not take the toolbar away while the IME is up");
+    assert_eq!(after_key, at, "it stays where it was");
+    // Hide keyboard (the right-hand key) puts it away; showing the IME again brings it back.
+    cx.simulate_click(
+        point(after_key.right() - px(22.), after_key.center().y),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_none(),
+        "Hide keyboard takes the toolbar away"
+    );
+    // The IME hides, then the next tap in the text shows it again: an inset change, which the
+    // platform reports by refreshing the window.
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_none(),
+        "no IME: there is nothing to sit on"
+    );
+    crate::delu_mobile::set_keyboard(320.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_some(),
+        "the IME is shown again: the toolbar is back"
+    );
+    crate::delu_mobile::set_keyboard(0.);
+}
+
+/// QA 59: a composition the IME finishes without a text edit is committed text, and the smart
+/// punctuation runs on it then — Gboard's "..." stayed three dots. The commit also opens no undo
+/// step that does nothing: one Undo is one visible change, and Redo puts the glyph back.
+#[gpui::test]
+fn writing_surface_a_finalised_composition_runs_the_shortcuts(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (1360., 900.));
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = e.core.text_of(block).map_or(0, |t| t.len());
+        (block, end)
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+            e.replace_text_in_range(None, "He said ", window, cx);
+            // Gboard composes the three dots: they are in the document and marked. The IME
+            // finishes by clearing the composition, with no text edit.
+            e.replace_and_mark_text_in_range(None, "...", None, window, cx);
+            e.unmark_text(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    let read = |cx: &mut VisualTestContext| -> String {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.read(cx)
+                .core
+                .text_of(block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default()
+        })
+    };
+    let after_commit = read(cx);
+    assert_eq!(
+        after_commit, "A paragraph.He said \u{2026}",
+        "the committed composition took the ellipsis"
+    );
+    // One tap, one visible change: the substitution's step first (the typed dots come back)...
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    let one = read(cx);
+    assert_eq!(
+        one, "A paragraph.He said ...",
+        "one Undo restores the typed dots"
+    );
+    // ...then the run that led to it; the commit left no step of its own.
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    let two = read(cx);
+    assert_eq!(two, "A paragraph.", "the next Undo takes the whole run");
+    // Redo is the mirror: the typed run, then the glyph.
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    let back = read(cx);
+    assert_eq!(back, one, "the first Redo restores the typed dots");
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    let again = read(cx);
+    assert_eq!(
+        again, after_commit,
+        "the next Redo restores the glyph, not the dots"
+    );
+}
+
 /// A3 "The save pulse": one pear line sweeps along the status hairline over its
 /// 160 ms and is gone; the status word alone carries the state after.
 #[gpui::test]

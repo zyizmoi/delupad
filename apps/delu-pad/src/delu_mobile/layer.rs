@@ -38,6 +38,9 @@ pub(crate) struct TouchLayer {
     drag: Option<Edge>,
     /// "Hide keyboard" was pressed: the toolbar stays away until the next tap in the text.
     dismissed: bool,
+    /// The on-screen keyboard was up at the last frame. It coming back is the "next tap in the
+    /// text" that clears `dismissed` (the tap that shows the IME again).
+    kbd: bool,
     /// The selection's ends as of the last paint: the editor's layout exists only after it paints.
     geo: Rc<Cell<Option<TouchGeometry>>>,
     _subs: Vec<Subscription>,
@@ -83,6 +86,7 @@ impl TouchLayer {
             more: false,
             drag: None,
             dismissed: false,
+            kbd: false,
             geo: Rc::default(),
             _subs: subs,
         }
@@ -522,8 +526,15 @@ impl Render for TouchLayer {
         let editing =
             self.ed.read(cx).touch_caret_in_text() && self.ed.read(cx).focus.is_focused(window);
         // the toolbar rides on the on-screen keyboard: with none up (a hardware keyboard, a desktop browser) there is nothing to sit on
-        let show_tb =
-            !self.dismissed && env.input.keyboard_toolbar(editing) && env.input.soft_keyboard();
+        let kbd = env.input.soft_keyboard();
+        // "Hide keyboard" keeps it away until the keyboard is shown again, which is the next tap
+        // in the text (design-notes 11.8). QA 59: nothing cleared it before, so the toolbar never
+        // came back after that key without reopening the note.
+        if kbd && !self.kbd {
+            self.dismissed = false;
+        }
+        self.kbd = kbd;
+        let show_tb = !self.dismissed && env.input.keyboard_toolbar(editing) && kbd;
         // `?kbd=` stands in for a keyboard the browser does not raise: ride on it as well
         let bottom_y = f32::from(vis.bottom()).min(env.size.1 - env.keyboard);
         if show_tb {
