@@ -91,6 +91,14 @@
   });
 </script>
 <meta name="delu-version" content="dev">
+<script>
+  // One console line names the build for a bug report (docs/development/versioning.md): the meta tag
+  // beside it is the stamp platforms/web/build.sh wrote, with the UTC build time in it.
+  (function () {
+    var meta = document.querySelector('meta[name="delu-version"]');
+    if (meta) console.info("Delu Pad " + meta.content);
+  })();
+</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">

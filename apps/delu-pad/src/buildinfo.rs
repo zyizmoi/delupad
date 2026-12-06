@@ -1,14 +1,18 @@
 //! The version this build reports: About, the log, the web stamp and the provider user agent.
 //!
 //! The number is the crate's own (`CARGO_PKG_VERSION`, set by `scripts/version.sh` from the root
-//! Cargo.toml). A nightly adds its pre-release and commit through two compile-time variables that
-//! `scripts/version.sh nightly-env` prints: `DELU_PRERELEASE` (`nightly.20261204`) and
-//! `DELU_BUILD_ID` (the short commit). Nothing here reads git, the clock or the network at run time.
+//! Cargo.toml). A nightly adds its pre-release through `DELU_PRERELEASE`; a native build script
+//! exports the whole stamp (`DELU_STAMP`: version, UTC build time and commit) before cargo. The web
+//! build passes no stamp to cargo: the page's `<meta name="delu-version">` names the build that was
+//! actually served, and this module reads it once at startup. Nothing here reads git, the clock or
+//! the network at run time.
 
 /// The crate version: `X.Y.Z`, or `X.Y.Z-beta.N` on a beta.
 const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PRERELEASE: Option<&str> = option_env!("DELU_PRERELEASE");
 const BUILD_ID: Option<&str> = option_env!("DELU_BUILD_ID");
+/// The whole stamp (`0.1.0+20261207T0412Z.befd573`), exported by the build scripts.
+const BUILD_STAMP: Option<&str> = option_env!("DELU_STAMP");
 
 /// The version of this build, as SemVer without build metadata: `0.1.0`, `0.2.0-beta.1`, `0.1.0-nightly.20261204`.
 pub(crate) fn version() -> String {
@@ -16,7 +20,7 @@ pub(crate) fn version() -> String {
 }
 
 /// The web page's own stamp (`<meta name="delu-version">`, written by the build), read once at
-/// startup: a local web build has no `DELU_BUILD_ID`, and About still says which commit it is
+/// startup: a local web build has no `DELU_STAMP`, and About still says which build served the page
 /// (VERSIONING.md section 3).
 #[cfg(target_family = "wasm")]
 static PAGE_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -36,20 +40,23 @@ fn page_version() -> Option<&'static str> {
     None
 }
 
-/// `version()` plus `+<commit>` when the build knows its commit: what About and bug reports show.
-pub(crate) fn display() -> String {
-    shown(&version(), BUILD_ID, page_version())
+/// The raw stamp this build reports: the served page's, else the stamp cargo embedded, else
+/// `version+commit`. Its metadata is `<YYYYMMDD>T<HHMM>Z[.<sha7>[-dirty]]`.
+pub(crate) fn stamp() -> String {
+    shown(&version(), BUILD_STAMP, BUILD_ID, page_version())
 }
 
-/// The version a build shows: its own commit, else the page's stamp when that names this version.
-fn shown(version: &str, build: Option<&str>, page: Option<&str>) -> String {
-    if build.is_some_and(|b| !b.is_empty()) {
-        return with_build(version, build);
-    }
-    match page.filter(|p| p.split('+').next() == Some(version)) {
-        Some(stamp) => stamp.to_owned(),
-        None => with_build(version, build),
-    }
+/// What About and bug reports show: the raw stamp.
+pub(crate) fn display() -> String {
+    stamp()
+}
+
+/// The build time in the stamp, for people: `2026-12-07 04:12 UTC`. None when the build has no
+/// stamped time (a plain `cargo run`). UTC needs no clock or zone lookup, so About stays a pure render.
+pub(crate) fn built_at() -> Option<String> {
+    let stamp = stamp();
+    let time = stamp.split_once('+')?.1.split('.').next()?;
+    human_time(time)
 }
 
 /// The user agent for AI providers: `delu-pad/<version>`. No build id, OS or device (BRIEF: no telemetry).
@@ -60,6 +67,45 @@ pub(crate) fn user_agent() -> String {
 /// Whether the data format epoch rules treat this build as a pre-release (it never advances an epoch).
 pub(crate) fn format_channel() -> delu_annot::Channel {
     delu_annot::Channel::of_version(&version())
+}
+
+/// The stamp this build shows: the page's (the build actually served), else the compile-time stamp,
+/// else the commit. A stamp of another version is not this build's.
+fn shown(version: &str, stamp: Option<&str>, build: Option<&str>, page: Option<&str>) -> String {
+    if let Some(page) = page.filter(|p| names(p, version)) {
+        return page.to_owned();
+    }
+    if let Some(stamp) = stamp.filter(|s| names(s, version)) {
+        return stamp.to_owned();
+    }
+    with_build(version, build)
+}
+
+fn names(stamp: &str, version: &str) -> bool {
+    !stamp.is_empty() && stamp.split('+').next() == Some(version)
+}
+
+/// `20261207T0412Z` as `2026-12-07 04:12 UTC`; anything else is not a build time.
+fn human_time(t: &str) -> Option<String> {
+    let bytes = t.as_bytes();
+    if bytes.len() != 14 || bytes[8] != b'T' || bytes[13] != b'Z' {
+        return None;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(i, b)| i == 8 || i == 13 || b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!(
+        "{}-{}-{} {}:{} UTC",
+        &t[0..4],
+        &t[4..6],
+        &t[6..8],
+        &t[9..11],
+        &t[11..13]
+    ))
 }
 
 fn compose(crate_version: &str, prerelease: Option<&str>) -> String {
@@ -91,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn a_nightly_replaces_the_prerelease_and_keeps_the_commit_out_of_the_version() {
+    fn a_nightly_replaces_the_prerelease_and_keeps_the_build_metadata_out_of_the_version() {
         let v = compose("0.1.0", Some("nightly.20261204"));
         assert_eq!(v, "0.1.0-nightly.20261204");
         assert_eq!(
@@ -108,16 +154,65 @@ mod tests {
     }
 
     #[test]
-    fn about_shows_the_pages_stamp_when_the_build_has_none() {
-        assert_eq!(shown("0.1.0", None, Some("0.1.0+2393b20")), "0.1.0+2393b20");
-        // a stamp of another version is not this build's
-        assert_eq!(shown("0.1.0", None, Some("0.2.0+2393b20")), "0.1.0");
-        // a compile-time build id wins, and is not doubled
+    fn a_stamp_carries_the_time_and_the_commit() {
         assert_eq!(
-            shown("0.1.0", Some("abc1234"), Some("0.1.0+2393b20")),
-            "0.1.0+abc1234"
+            shown("0.1.0", None, None, Some("0.1.0+20261207T0412Z.2393b20")),
+            "0.1.0+20261207T0412Z.2393b20"
         );
-        assert_eq!(shown("0.1.0", None, None), "0.1.0");
+        assert_eq!(
+            shown("0.1.0", Some("0.1.0+20261207T0412Z.abc1234"), None, None),
+            "0.1.0+20261207T0412Z.abc1234"
+        );
+        // The served page is its own build, even when cargo embedded an older exported stamp.
+        assert_eq!(
+            shown(
+                "0.1.0",
+                Some("0.1.0+20261207T0412Z.aaa1111"),
+                None,
+                Some("0.1.0+20261207T0510Z.bbb2222")
+            ),
+            "0.1.0+20261207T0510Z.bbb2222"
+        );
+        // A stamp of another version is not this build's.
+        assert_eq!(
+            shown(
+                "0.1.0",
+                Some("0.2.0+20261207T0412Z"),
+                None,
+                Some("0.2.0+20261207T0412Z")
+            ),
+            "0.1.0"
+        );
+        // A release stamp carries the time alone; an id alone still names the commit.
+        assert_eq!(
+            shown("0.1.0", Some("0.1.0+20261207T0412Z"), None, None),
+            "0.1.0+20261207T0412Z"
+        );
+        assert_eq!(
+            shown(
+                "0.1.0",
+                None,
+                Some("abc1234"),
+                Some("0.1.0+20261207T0412Z.2393b20")
+            ),
+            "0.1.0+20261207T0412Z.2393b20"
+        );
+        assert_eq!(shown("0.1.0", None, None, None), "0.1.0");
+    }
+
+    #[test]
+    fn the_build_time_reads_as_utc() {
+        assert_eq!(
+            human_time("20261207T0412Z").as_deref(),
+            Some("2026-12-07 04:12 UTC")
+        );
+        assert_eq!(
+            human_time("20231114T2213Z").as_deref(),
+            Some("2023-11-14 22:13 UTC")
+        );
+        assert_eq!(human_time("abc1234"), None);
+        assert_eq!(human_time("20261207T0412"), None);
+        assert_eq!(human_time("20261207T0412+"), None);
     }
 
     #[test]

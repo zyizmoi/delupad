@@ -19,7 +19,9 @@ root=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/cargo-cache.sh"
 app=$root/apps/delu-pad
-# About names the commit this dev build came from (scripts/version.sh build-id, empty at a release tag).
+# About shows this dev build's stamp (scripts/version.sh stamp): the version, the time this launch was
+# built and the commit (-dirty on a changed tree). One stamp for the build; the app embeds it.
+stamp=$("$root/scripts/version.sh" stamp); export DELU_STAMP="$stamp"
 DELU_BUILD_ID=$("$root/scripts/version.sh" build-id); export DELU_BUILD_ID
 if [ "${RELEASE:-0}" = 1 ]; then
   profile_args=(--release)
