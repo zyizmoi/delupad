@@ -1514,7 +1514,10 @@ impl Core {
             anchor: start,
             head: end,
         };
-        Some((start, end))
+        // A pasted container or a folded block at an edge is not a caret unit;
+        // put the selection on the nearest text unit before returning it.
+        self.fix_selection();
+        Some((self.sel.anchor, self.sel.head))
     }
 
     /// The keyboard alternative to a drag: move the selected text into the
@@ -4546,7 +4549,8 @@ impl Core {
             }
             self.normalize();
             self.caret_to_end_of(last);
-            return Some((Pos::new(first, 0), self.sel.head));
+            let (start, end) = self.inserted_selection(Pos::new(first, 0), self.sel.head);
+            return Some((start, end));
         };
         let tail = self.text_mut(p.block).unwrap().split_off(p.offset);
         // First block merges into the head.
@@ -4591,14 +4595,16 @@ impl Core {
                 }
                 self.normalize();
                 self.caret_to_end_of(last);
-                return Some((start, self.sel.head));
+                let (start, end) = self.inserted_selection(start, self.sel.head);
+                return Some((start, end));
             }
         } else {
             self.text_mut(p.block).unwrap().append(&tail);
         }
         self.normalize();
         self.sel = Selection::caret(caret);
-        Some((start, self.sel.head))
+        let (start, end) = self.inserted_selection(start, self.sel.head);
+        Some((start, end))
     }
 
     /// Put the caret at the end of the last text unit inside block `id`
@@ -4622,6 +4628,49 @@ impl Core {
         let target = self.block(id).and_then(last).unwrap_or(id);
         let len = self.len_of(target);
         self.sel = Selection::caret(Pos::new(target, len));
+    }
+
+    /// The first or last visible caret unit inside `id` (itself included),
+    /// by its subtree: containers, folded children and atomic blocks are
+    /// skipped exactly as [`Self::units`] skips them.
+    fn unit_inside(&self, id: BlockId, first: bool) -> Option<BlockId> {
+        let path = self.path(id)?;
+        let us = self.units();
+        let mut found = None;
+        for u in us {
+            if let Some(p) = self.path(u.id)
+                && p.starts_with(&path)
+            {
+                if first {
+                    return Some(u.id);
+                }
+                found = Some(u.id);
+            }
+        }
+        found
+    }
+
+    /// A selection over inserted content may name a container at either end;
+    /// move it to the first/last paragraph inside so the selection is a valid
+    /// caret range and the fuzz/model invariant holds.
+    fn inserted_selection(&self, start: Pos, end: Pos) -> (Pos, Pos) {
+        let us = self.units();
+        let has = |id| us.iter().any(|u| u.id == id);
+        let start = if has(start.block) {
+            start
+        } else {
+            self.unit_inside(start.block, true)
+                .map(|id| Pos::new(id, 0))
+                .unwrap_or(start)
+        };
+        let end = if has(end.block) {
+            end
+        } else {
+            self.unit_inside(end.block, false)
+                .map(|id| Pos::new(id, self.len_of(id)))
+                .unwrap_or(end)
+        };
+        (start, end)
     }
 
     /// Paste plain text: newlines create paragraphs (or stay literal in code).
@@ -7001,6 +7050,21 @@ mod tests {
         assert_eq!(&text(&c, a)[start.offset..end.offset], "garden,");
         assert!(c.undo());
         assert_eq!(text(&c, a), "engine garden, meadow paper");
+    }
+
+    #[test]
+    fn move_range_leaves_the_selection_on_text_units() {
+        let mut c = doc("<title>t</title><blockquote><p>abc</p></blockquote><p>def</p><p>ghi</p>");
+        let us: Vec<BlockId> = c.units().iter().map(|u| u.id).collect();
+        // The run starts inside a quote: the moved blocks begin with the quote
+        // container, which is not a caret unit.
+        let (s, e, to) = (us[1], us[2], us[3]);
+        let (start, end) = c
+            .move_range((Pos::new(s, 0), Pos::new(e, 2)), Pos::new(to, 3))
+            .unwrap();
+        let now: Vec<BlockId> = c.units().iter().map(|u| u.id).collect();
+        assert!(now.contains(&start.block), "{start:?} is on a unit");
+        assert!(now.contains(&end.block), "{end:?} is on a unit");
     }
 
     #[test]
