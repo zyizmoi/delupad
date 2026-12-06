@@ -215,6 +215,10 @@ impl VaultWatcher {
 }
 
 /// A batch from [`PathWatcher`]: raw paths, with no vault mapping.
+///
+/// A reported path is the change itself or a directory above it: FSEvents coalesces a batch to
+/// the watched root (with a must-scan-subdirs flag) instead of naming the child. Treat a path as
+/// covering everything under it, and a batch as covering every change it might stand for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PathBatch {
@@ -457,17 +461,34 @@ mod tests {
         )
         .unwrap();
         assert!(w.try_next().is_none(), "a calm folder reports nothing");
-        fs::create_dir(dir.path().join("New")).unwrap();
+        let new = dir.path().join("New");
+        fs::create_dir(&new).unwrap();
         woken
             .recv_timeout(Duration::from_secs(30))
             .expect("the watcher woke us");
-        let batch = w.try_next().expect("the batch the wake announced");
-        let PathBatch::Changed(paths) = batch else {
-            panic!("a watched folder changed, not a rescan");
+        // FSEvents coalesces: it may name the new folder, or the watched root that holds it
+        // (with a must-scan-subdirs flag). Either covers the change; the app only needs a path
+        // at or above it, then re-checks everything under that path.
+        let mut covered = false;
+        let mut take = |batch: PathBatch| match batch {
+            PathBatch::Changed(paths) => {
+                covered |= paths.iter().any(|p| new.starts_with(p));
+            }
+            // A rescan stands for every change.
+            _ => covered = true,
         };
+        take(w.try_next().expect("the batch the wake announced"));
+        // One change may arrive as two batches (the folder, then its parent): let the debounce
+        // settle, fold those in, and only then expect silence.
+        std::thread::sleep(Duration::from_millis(150));
+        while let Some(batch) = w.try_next() {
+            take(batch);
+        }
+        assert!(covered, "the batch covers the new folder or an ancestor");
+        while woken.try_recv().is_ok() {}
         assert!(
-            paths.iter().any(|p| p.ends_with("New")),
-            "the new folder is in the batch: {paths:?}"
+            woken.recv_timeout(Duration::from_millis(500)).is_err(),
+            "a calm folder reports nothing after the change"
         );
     }
 
