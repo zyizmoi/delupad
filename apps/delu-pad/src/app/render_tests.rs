@@ -9471,3 +9471,44 @@ fn text_drag_autoscrolls_near_the_edge(cx: &mut TestAppContext) {
     );
     draw(cx, &ws, (800., 600.));
 }
+
+#[gpui::test]
+fn a_mouse_selection_drag_keeps_its_first_character(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nroom: you pass through it.\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 0) + point(px(1.), px(6.));
+    let end = caret_point(&ws, cx, block, 22) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(end, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert_eq!(selected, "room: you pass through");
+}
+
+#[gpui::test]
+fn a_key_after_a_press_inside_a_selection_does_not_move_the_run(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    // A press inside the selection arms a move; a key before the mouse up
+    // settles the click to a caret, so the shortcut cannot move the old run.
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_keystrokes("cmd-alt-down");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "one two three four five");
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+}
