@@ -2017,3 +2017,39 @@ costs one wake; during a continuous scroll the count is one per frame that the d
 16.67 ms`), and the phone trace that confirms both is the next recording: `gpui-vsync`'s sched
 slices should be one per drawn frame and its `R` time near zero, with the frame's hand-off (present
 end minus frame start) below 4.5 ms.
+
+## Android: frame-thread priority, and what ColorOS already gives it (6 Dec 2026)
+
+Trace 2 left three candidates for the 74 % of `android_main` that ran on cores 0–3: a thread-priority
+boost, an affinity mask, or a tighter ADPF target. The trace answers the first with data it already
+carried: every `sched_switch` into one of our threads has `next_prio` 110 — 6,771 of them into
+`android_main`, 3,857 into the display clock, 1,490 into the Java UI thread. Linux's mapping is
+prio 120 = nice 0, so 110 is **nice −10**: six steps *better* than `THREAD_PRIORITY_DISPLAY` (−4),
+the constant Android names for work with one display period, which is what its own `RenderThread`
+runs at (`RenderThread` in this trace: 110 for 2,147 switches, 116 for 505). ColorOS boosts the
+whole top app itself; SurfaceFlinger runs at prio 97 (nice −23) and the OEM's `FramePolicy` at 118
+(−2). So a hard-coded −4 would have *lowered* the thread that draws every frame.
+
+**0124** makes display priority a floor instead: it reads the thread's nice with `getpriority` and
+only calls `setpriority` when the thread is above −4, logging which happened — "already at priority
+-10; left as it is" on this phone and on `emulator-5554`, where both threads are also at −10.
+On a ROM that leaves an app's threads at 0, the two threads the frame depends on would get −4.
+
+**Priority cannot choose a core**, and the other two candidates do not survive the numbers:
+
+- *Affinity to the big cores* would pin a thread whose frames meet their deadline 94 % of the time
+  onto the two or three cores the governor keeps for short bursts, at a standing power cost for the
+  whole session, and the OEM's own placement policy would be fighting it. Article 2 rules it out.
+- *A tighter ADPF target* would make the hint service believe the frame has 4 ms to spend when the
+  display gives it 8.33. The one lever that would buy is more frequency and bigger cores for every
+  frame, including the 94 % that are already comfortable — a power cost for a 6 % miss rate, and a
+  lie to the governor about the deadline it exists to protect. The target stays the display period.
+- The hint itself is being taken: 1,459 `actual duration` counter samples and 1,075
+  `IHintSession::reportActualWorkDuration2` calls on `android_main` (117 µs each) in the trace, and
+  `dumpsys performance_hint` on the emulator shows the service tracking sessions with their target
+  and a `PowerEfficient` flag. With a 4.35 ms frame against an 8.33 ms target the service sees 52 %
+  headroom and keeps the thread on the efficient cluster, which is the policy working as designed.
+
+The lever that is left is the work itself: the 2.6–3.8 s stretch where our draw doubles to 8.2 ms
+(§4 of the trace above). Lowering that one number is what turns the 6 % of late frames into 120 fps,
+and the sections and callstacks in `docs/development/phone-trace.md` are how to find it.
