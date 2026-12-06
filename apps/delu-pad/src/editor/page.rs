@@ -1,0 +1,824 @@
+//! The note page as one element (Zed's `EditorElement` pattern), phase 1 of
+//! `docs/plans/note-page-element.md`: the element owns the page's rows and positions them
+//! itself, and the blocks are still child elements, so nothing about how a block draws changes.
+//!
+//! Zed's editor is one custom element that lays out only the visible display rows
+//! (`zed:crates/editor/src/element.rs:1170`, `:10665`), not a `List` of views. This is the same
+//! shape: `Editor::render` builds one [`NotePageElement`], which renders the `Item` builders for
+//! the rows around the viewport, measures them, and prepaints and paints them itself.
+//!
+//! [`PageState`] keeps what `ListState` kept for the page: each row's measured height (at the
+//! current width) and the row at the page's top with the offset into it. The estimate rules for
+//! the scrollbar are `ListState`'s (`vendor/zed/crates/gpui/src/elements/list.rs`,
+//! `estimated_scroll_metrics`, `max_offset_for_scrollbar`), so the thumb moves as it did.
+
+use super::scrollbar::OVERDRAW;
+use gpui::*;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+/// A row's offset pending a remeasure, applied once the row is measured again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pending {
+    /// The row keeps this many pixels scrolled past its top.
+    Absolute(Pixels),
+    /// The row keeps this share of its height scrolled past its top.
+    Share(f32),
+}
+
+/// What a pending remeasure keeps once its row is measured again.
+fn pending_offset(pending: Pending, height: Pixels) -> Pixels {
+    match pending {
+        Pending::Absolute(into) => into.min(height),
+        Pending::Share(share) => height * share,
+    }
+}
+
+/// A Fenwick node: the summed heights of its range and the measured rows among them.
+type Sum = (Pixels, u32);
+
+/// The measured rows and the scroll offset of the note page.
+///
+/// The offset is the row at the page's top plus the pixels into it, as a row's height can
+/// change while it is read (an image decodes, a fold opens). Heights are kept only for the
+/// width they were measured at: a resize forgets them, and the rows on screen measure again.
+#[derive(Clone)]
+pub struct PageState(Rc<RefCell<PageInner>>);
+
+#[derive(Default)]
+struct PageInner {
+    /// Each row's height; 0 until measured at `width`.
+    heights: Vec<Pixels>,
+    /// Whether each row has been measured at `width`.
+    known: Vec<bool>,
+    /// Fenwick tree over (summed heights, measured rows), 1-based; node 0 is unused.
+    ///
+    /// The page only ever needs a prefix sum, so this is its `SumTree`: O(log n) lookups on a
+    /// 73k-row note, two arrays of 8 bytes a row.
+    sums: Vec<Sum>,
+    /// Rows measured at `width`.
+    measured: usize,
+    /// The row at the page's top and the offset into it; `None` is the page's top.
+    top: Option<ListOffset>,
+    /// A remeasure's offset, applied once its row is measured.
+    pending: Option<Pending>,
+    /// The page's bounds in the window, from the last prepaint (zeros before the first).
+    viewport: Bounds<Pixels>,
+    /// The content width the heights were measured at.
+    width: Option<Pixels>,
+    overdraw: Pixels,
+}
+
+impl Default for PageState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PageState {
+    /// A page with no rows, laying out [`OVERDRAW`] beyond the viewport.
+    pub fn new() -> Self {
+        Self(Rc::new(RefCell::new(PageInner {
+            overdraw: px(OVERDRAW),
+            ..PageInner::default()
+        })))
+    }
+
+    /// The number of rows.
+    pub fn item_count(&self) -> usize {
+        self.0.borrow().heights.len()
+    }
+
+    /// The row at the page's top and the offset into it.
+    pub fn logical_scroll_top(&self) -> ListOffset {
+        self.0.borrow().top.unwrap_or_default()
+    }
+
+    /// The page's scroll offset in pixels: the rows above the top, and the offset into it.
+    pub fn scroll_top_px(&self) -> Pixels {
+        let state = self.0.borrow();
+        let top = state.top.unwrap_or_default();
+        state.prefix(top.item_ix).0 + top.offset_in_item
+    }
+
+    /// The reported rows have been replaced by `count` rows at `range`: their heights are
+    /// measured again, and the scroll offset keeps its row, as `ListState::splice` did.
+    pub fn splice(&self, range: std::ops::Range<usize>, count: usize) {
+        let state = &mut *self.0.borrow_mut();
+        let len = state.heights.len();
+        let range = range.start.min(len)..range.end.min(len);
+        if range.len() == count {
+            for ix in range.clone() {
+                state.set_height(ix, None);
+            }
+        } else {
+            state
+                .heights
+                .splice(range.clone(), std::iter::repeat(px(0.)).take(count));
+            state
+                .known
+                .splice(range.clone(), std::iter::repeat(false).take(count));
+            state.rebuild();
+        }
+        let Some(top) = state.top else { return };
+        if range.contains(&top.item_ix) {
+            state.top = Some(ListOffset {
+                item_ix: range.start,
+                offset_in_item: px(0.),
+            });
+            state.pending = None;
+        } else if range.end <= top.item_ix {
+            state.top = Some(ListOffset {
+                item_ix: top.item_ix - range.len() + count,
+                offset_in_item: top.offset_in_item,
+            });
+        }
+    }
+
+    /// Scrolls so that `top` is the row at the page's top. A row past the last is the page's
+    /// end, as `ListState::scroll_to` clamped it.
+    pub fn scroll_to(&self, top: ListOffset) {
+        let state = &mut *self.0.borrow_mut();
+        let count = state.heights.len();
+        let mut top = top;
+        if top.item_ix >= count {
+            top = ListOffset {
+                item_ix: count,
+                offset_in_item: px(0.),
+            };
+        }
+        state.top = Some(top);
+        state.pending = None;
+    }
+
+    /// Scrolls by `distance` pixels, from the page's top as it stands.
+    pub fn scroll_by(&self, distance: Pixels) {
+        if distance == px(0.) {
+            return;
+        }
+        let mut state = self.0.borrow_mut();
+        let top = state.top.unwrap_or_default();
+        let y = (state.prefix(top.item_ix).0 + top.offset_in_item + distance).max(px(0.));
+        state.top = Some(state.at_y(y));
+        state.pending = None;
+    }
+
+    /// The page's bounds in the window from the last prepaint.
+    pub fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.0.borrow().viewport
+    }
+
+    /// How far beyond the viewport to lay rows out (none while a scrollbar thumb is held).
+    pub fn set_overdraw(&self, overdraw: Pixels) {
+        self.0.borrow_mut().overdraw = overdraw;
+    }
+
+    /// Measures every row again, keeping the top row's share of the page (`ListState::remeasure`).
+    pub fn remeasure(&self) {
+        let state = &mut *self.0.borrow_mut();
+        if let Some(top) = state.top {
+            let known = state.known.get(top.item_ix).copied().unwrap_or(false);
+            let height = state.heights.get(top.item_ix).copied().unwrap_or_default();
+            state.pending = Some(if known && height > px(0.) {
+                Pending::Share(f32::from(top.offset_in_item) / f32::from(height))
+            } else {
+                Pending::Absolute(top.offset_in_item)
+            });
+        }
+        state.forget();
+    }
+
+    /// The scroll offset, content height and viewport height the scrollbar draws from
+    /// (`ListState::estimated_scroll_metrics`). Rows never on screen count at the average
+    /// measured height.
+    pub fn estimated_scroll_metrics(&self) -> (Pixels, Pixels, Pixels) {
+        let state = self.0.borrow();
+        let (height, known) = state.total();
+        let avg = state.average(height, known as usize);
+        let top = state.top.unwrap_or_default();
+        let (before, before_known) = state.prefix(top.item_ix);
+        let offset = before
+            + avg * top.item_ix.saturating_sub(before_known as usize) as f32
+            + top.offset_in_item;
+        let content = height + avg * (state.heights.len() - known as usize) as f32;
+        (offset, content, state.viewport.size.height)
+    }
+
+    /// Scrolls so the estimated `offset` (`estimated_scroll_metrics`) is the page's top
+    /// (`ListState::scroll_to_estimated_offset`).
+    pub fn scroll_to_estimated_offset(&self, offset: Pixels) {
+        let mut state = self.0.borrow_mut();
+        let count = state.heights.len();
+        if count == 0 {
+            return;
+        }
+        let (height, known) = state.total();
+        let avg = state.average(height, known as usize);
+        // The first row whose bottom would pass `offset`, else the last row (the walk in
+        // `ListState` takes the same row).
+        let (mut lo, mut hi) = (0, count - 1);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if state.estimated_bottom(mid, avg) <= offset {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let top = state.estimated_top(lo, avg);
+        let into = (offset - top).clamp(px(0.), state.row_height(lo, avg));
+        state.top = Some(ListOffset {
+            item_ix: lo,
+            offset_in_item: into,
+        });
+        state.pending = None;
+    }
+
+    /// The scrollbar was dragged to `point` (`ListState::set_offset_from_scrollbar`).
+    pub fn set_offset_from_scrollbar(&self, point: Point<Pixels>) {
+        let mut state = self.0.borrow_mut();
+        let (content, _) = state.total();
+        let scroll_max = (content - state.viewport.size.height).max(px(0.));
+        let y = (-point.y).max(px(0.)).min(scroll_max);
+        state.top = Some(state.at_y(y));
+        state.pending = None;
+    }
+
+    /// The largest offset the measured content allows (`ListState::max_offset_for_scrollbar`).
+    pub fn max_offset_for_scrollbar(&self) -> Point<Pixels> {
+        let state = self.0.borrow();
+        let (content, _) = state.total();
+        point(px(0.), (content - state.viewport.size.height).max(px(0.)))
+    }
+
+    /// The current offset as the scrollbar sees it (`ListState::scroll_px_offset_for_scrollbar`).
+    pub fn scroll_px_offset_for_scrollbar(&self) -> Point<Pixels> {
+        point(px(0.), -self.scroll_top_px())
+    }
+}
+
+impl PageInner {
+    fn prefix(&self, end: usize) -> Sum {
+        let end = end.min(self.heights.len());
+        let mut sum = px(0.);
+        let mut known = 0;
+        let mut i = end;
+        while i > 0 {
+            sum += self.sums[i].0;
+            known += self.sums[i].1;
+            i -= lowbit(i);
+        }
+        (sum, known)
+    }
+
+    fn total(&self) -> Sum {
+        self.prefix(self.heights.len())
+    }
+
+    fn add(&mut self, ix: usize, height: Pixels, known: i32) {
+        let mut i = ix + 1;
+        while i < self.sums.len() {
+            self.sums[i].0 += height;
+            self.sums[i].1 = (self.sums[i].1 as i32 + known) as u32;
+            i += lowbit(i);
+        }
+    }
+
+    /// Sets a row's height, or forgets it when `height` is `None`.
+    fn set_height(&mut self, ix: usize, height: Option<Pixels>) {
+        if ix >= self.heights.len() {
+            return;
+        }
+        let was = u32::from(self.known[ix]);
+        let now = u32::from(height.is_some());
+        let old = self.heights[ix];
+        let new = height.unwrap_or_default();
+        self.add(ix, new - old, now as i32 - was as i32);
+        self.measured -= was as usize;
+        self.measured += now as usize;
+        self.heights[ix] = new;
+        self.known[ix] = height.is_some();
+    }
+
+    /// Forgets every height: the rows measure again at a new width or after a remeasure.
+    fn forget(&mut self) {
+        self.heights.fill(px(0.));
+        self.known.fill(false);
+        self.measured = 0;
+        self.rebuild();
+    }
+
+    /// Rebuilds the Fenwick tree from the row heights (the row count moved), in O(n).
+    fn rebuild(&mut self) {
+        let n = self.heights.len();
+        self.sums.clear();
+        self.sums.resize(n + 1, (px(0.), 0));
+        self.measured = 0;
+        for ix in 0..n {
+            let known = u32::from(self.known[ix]);
+            self.measured += known as usize;
+            self.sums[ix + 1] = (if known == 1 { self.heights[ix] } else { px(0.) }, known);
+        }
+        for i in 1..=n {
+            let node = self.sums[i];
+            let j = i + lowbit(i);
+            if j <= n {
+                self.sums[j].0 += node.0;
+                self.sums[j].1 += node.1;
+            }
+        }
+    }
+
+    fn average(&self, height: Pixels, known: usize) -> Pixels {
+        if known == 0 {
+            px(24.)
+        } else {
+            px(f32::from(height) / known as f32)
+        }
+    }
+
+    fn row_height(&self, ix: usize, avg: Pixels) -> Pixels {
+        if self.known.get(ix).copied().unwrap_or(false) {
+            self.heights[ix]
+        } else {
+            avg
+        }
+    }
+
+    fn estimated_top(&self, ix: usize, avg: Pixels) -> Pixels {
+        let (height, known) = self.prefix(ix);
+        height + avg * (ix - known as usize) as f32
+    }
+
+    fn estimated_bottom(&self, ix: usize, avg: Pixels) -> Pixels {
+        self.estimated_top(ix, avg) + self.row_height(ix, avg)
+    }
+
+    /// The row at `y`, measured heights only, with the offset into it; a `y` past the content
+    /// is the page's end (`ListState::list_offset_at_y` and its seek past the end).
+    fn at_y(&self, y: Pixels) -> ListOffset {
+        let y = y.max(px(0.));
+        let count = self.heights.len();
+        // The number of row boundaries at or below `y`: the largest prefix at or below it
+        // (Bias::Right, so rows of no height at `y` are stepped over).
+        let mut idx = 0;
+        let mut sum = px(0.);
+        if count > 0 {
+            let mut step = 1 << (usize::BITS - 1 - count.leading_zeros());
+            while step > 0 {
+                let next = idx + step;
+                if next <= count && sum + self.sums[next].0 <= y {
+                    idx = next;
+                    sum += self.sums[next].0;
+                }
+                step >>= 1;
+            }
+        }
+        ListOffset {
+            item_ix: idx,
+            offset_in_item: y - sum,
+        }
+    }
+
+    /// A wheel step (`ListState::scroll`), applied from the offset the frame was laid out at.
+    fn scroll(&mut self, from: ListOffset, height: Pixels, dy: Pixels) -> bool {
+        if dy == px(0.) {
+            return false;
+        }
+        let start = self.prefix(from.item_ix).0 + from.offset_in_item;
+        let (content, _) = self.total();
+        let scroll_max = (content - height).max(px(0.));
+        let y = (start - dy).max(px(0.)).min(scroll_max);
+        self.top = Some(self.at_y(y));
+        self.pending = None;
+        true
+    }
+}
+
+fn lowbit(i: usize) -> usize {
+    i & i.wrapping_neg()
+}
+
+/// The page element: the visible rows of the note, positioned here.
+pub struct NotePageElement {
+    state: PageState,
+    render_item: Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static>,
+    style: StyleRefinement,
+}
+
+/// The visible rows a prepaint built, for the paint pass.
+pub struct PagePrepaint {
+    hitbox: Hitbox,
+    items: Vec<AnyElement>,
+}
+
+/// Builds the note page element.
+pub fn note_page(
+    state: PageState,
+    render_item: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
+) -> NotePageElement {
+    NotePageElement {
+        state,
+        render_item: Box::new(render_item),
+        style: StyleRefinement::default(),
+    }
+}
+
+impl Styled for NotePageElement {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// The space a row is laid out in: the page's width, as tall as it needs.
+fn row_space(width: Pixels) -> Size<AvailableSpace> {
+    size(AvailableSpace::Definite(width), AvailableSpace::MinContent)
+}
+
+impl Element for NotePageElement {
+    type RequestLayoutState = ();
+    type PrepaintState = PagePrepaint;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        // The page is as big as the room it is given (`size_full`): its content never grows it,
+        // it scrolls inside it.
+        let mut style = Style::default();
+        style.overflow.y = Overflow::Scroll;
+        style.refine(&self.style);
+        let layout_id = window.with_text_style(style.text_style().cloned(), |window| {
+            window.request_layout(style, None, cx)
+        });
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let width = bounds.size.width;
+        let height = bounds.size.height;
+        let state = self.state.clone();
+        state.0.borrow_mut().begin(width);
+        let count = state.item_count();
+        let overdraw = state.0.borrow().overdraw;
+        let mut top = state.logical_scroll_top();
+        let mut pending = state.0.borrow().pending;
+        if count == 0 || height <= px(0.) {
+            state.0.borrow_mut().end(top, bounds);
+            return PagePrepaint {
+                hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                items: vec![],
+            };
+        }
+
+        // Measure the rows just above the page's top, so scrolling back up finds their heights
+        // ready (the List measured its leading overdraw the same way).
+        {
+            let mut lead = top.offset_in_item;
+            let mut ix = top.item_ix.min(count);
+            while lead < overdraw && ix > 0 {
+                ix -= 1;
+                // The borrow ends before the arm: measuring needs `borrow_mut`.
+                let known = state.0.borrow().known(ix);
+                let h = match known {
+                    Some(h) => h,
+                    None => {
+                        let mut el = (self.render_item)(ix, window, cx);
+                        let size = el.layout_as_root(row_space(width), window, cx);
+                        state.0.borrow_mut().set_height(ix, Some(size.height));
+                        size.height
+                    }
+                };
+                lead += h;
+            }
+        }
+
+        // The rows in and below the viewport, down to the overdraw.
+        let mut rendered = px(0.);
+        let mut offset = top.offset_in_item;
+        let mut items: VecDeque<AnyElement> = VecDeque::new();
+        let start = top.item_ix.min(count);
+        let mut ix = start;
+        while ix < count {
+            let visible = rendered - offset;
+            if visible >= height + overdraw {
+                break;
+            }
+            let known = state.0.borrow().known(ix);
+            let mut element = None;
+            let h = match known {
+                Some(h) if visible >= height => h,
+                _ => {
+                    let mut el = (self.render_item)(ix, window, cx);
+                    let size = el.layout_as_root(row_space(width), window, cx);
+                    state.0.borrow_mut().set_height(ix, Some(size.height));
+                    if ix == start
+                        && let Some(p) = pending.take()
+                    {
+                        offset = pending_offset(p, size.height);
+                        top.offset_in_item = offset;
+                    }
+                    element = Some(el);
+                    size.height
+                }
+            };
+            rendered += h;
+            if visible < height {
+                items.push_back(element.expect("a row in the viewport is rendered"));
+            }
+            ix += 1;
+        }
+
+        // Fewer rows than the page is tall: fill it from the rows above (the page's end, or
+        // the first frame after a jump).
+        if rendered - offset < height {
+            let mut first = start;
+            while rendered < height {
+                let Some(prev) = first.checked_sub(1) else {
+                    break;
+                };
+                first = prev;
+                let mut el = (self.render_item)(first, window, cx);
+                let size = el.layout_as_root(row_space(width), window, cx);
+                state.0.borrow_mut().set_height(first, Some(size.height));
+                rendered += size.height;
+                items.push_front(el);
+            }
+            offset = (rendered - height).max(px(0.));
+            top = ListOffset {
+                item_ix: first,
+                offset_in_item: offset,
+            };
+        }
+
+        state.0.borrow_mut().end(top, bounds);
+        let origin = point(bounds.left(), bounds.top() - offset);
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let mask = ContentMask { bounds };
+        let mut at = origin;
+        let mut first = top.item_ix;
+        for el in &mut items {
+            window.with_content_mask(Some(mask), |window| {
+                el.prepaint_at(at, window, cx);
+            });
+            at.y += state.0.borrow().heights[first];
+            first += 1;
+        }
+        PagePrepaint {
+            hitbox,
+            items: items.into_iter().collect(),
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let state = self.state.clone();
+        let current_view = window.current_view();
+        let height = bounds.size.height;
+        // The offset this frame was laid out at: every wheel event in the frame is applied
+        // from it, as the List did (one frame of scrolling, not a sum of the frame's events).
+        let from = state.logical_scroll_top();
+        let hitbox_id = prepaint.hitbox.id;
+        let mut accumulated = ScrollDelta::default();
+        // Registered before the rows paint: a nested scroller (a table, an unwrapped code
+        // block) handles the wheel in its own paint and stops it here.
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
+                accumulated = accumulated.coalesce(event.delta);
+                let delta = accumulated.pixel_delta(px(20.));
+                if state.0.borrow_mut().scroll(from, height, delta.y) {
+                    cx.notify(current_view);
+                }
+            }
+        });
+
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for el in &mut prepaint.items {
+                el.paint(window, cx);
+            }
+        });
+    }
+}
+
+impl PageInner {
+    /// Starts a frame at `width`: rows measured at another width are measured again.
+    fn begin(&mut self, width: Pixels) {
+        if self.width != Some(width) {
+            self.width = Some(width);
+            self.forget();
+        }
+    }
+
+    fn end(&mut self, top: ListOffset, bounds: Bounds<Pixels>) {
+        self.top = Some(top);
+        self.viewport = bounds;
+        self.pending = None;
+    }
+
+    fn known(&self, ix: usize) -> Option<Pixels> {
+        self.known
+            .get(ix)
+            .copied()
+            .unwrap_or(false)
+            .then(|| self.heights[ix])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // `gpui::*` re-exports its own `test` attribute, which a glob here would shadow the built-in
+    // one with; import what the tests use instead.
+    use super::{PageState, Pending, pending_offset};
+    use gpui::{Bounds, ListOffset, point, px, size};
+
+    fn page(heights: &[f32]) -> PageState {
+        let state = PageState::new();
+        state.splice(0..0, heights.len());
+        state.0.borrow_mut().begin(px(600.));
+        for (ix, h) in heights.iter().enumerate() {
+            state.0.borrow_mut().set_height(ix, Some(px(*h)));
+        }
+        state
+    }
+
+    fn top(state: &PageState) -> (usize, f32) {
+        let top = state.logical_scroll_top();
+        (top.item_ix, f32::from(top.offset_in_item))
+    }
+
+    #[test]
+    fn a_scroll_lands_on_the_row_it_passes() {
+        let state = page(&[100., 100., 100., 100.]);
+        state.scroll_by(px(50.));
+        assert_eq!(top(&state), (0, 50.));
+        state.scroll_by(px(50.));
+        assert_eq!(top(&state), (1, 0.));
+        // Past the last row, the page is its end (as `ListState` seeked past it).
+        state.scroll_by(px(375.));
+        assert_eq!(top(&state), (4, 75.));
+        assert_eq!(state.scroll_top_px(), px(475.));
+        // The top holds.
+        state.scroll_by(px(-500.));
+        assert_eq!(top(&state), (0, 0.));
+    }
+
+    #[test]
+    fn a_scroll_to_a_row_keeps_the_offset_into_it() {
+        let state = page(&[100., 50., 100.]);
+        state.scroll_to(ListOffset {
+            item_ix: 2,
+            offset_in_item: px(20.),
+        });
+        assert_eq!(top(&state), (2, 20.));
+        assert_eq!(state.scroll_top_px(), px(170.));
+        // Past the last row the page is its end.
+        state.scroll_to(ListOffset {
+            item_ix: 9,
+            offset_in_item: px(30.),
+        });
+        assert_eq!(top(&state), (3, 0.));
+    }
+
+    #[test]
+    fn a_splice_keeps_the_row_at_the_top() {
+        let state = page(&[100., 100., 100.]);
+        state.scroll_to(ListOffset {
+            item_ix: 2,
+            offset_in_item: px(10.),
+        });
+        // A row above changes height: the top row stays, and the page follows its new height.
+        state.splice(0..1, 1);
+        assert_eq!(top(&state), (2, 10.));
+        state.0.borrow_mut().set_height(0, Some(px(300.)));
+        assert_eq!(state.scroll_top_px(), px(410.));
+        // Rows above are inserted: the top row moves with them.
+        state.splice(0..0, 2);
+        assert_eq!(top(&state), (4, 10.));
+        // The top row itself is replaced: the page goes to its first row.
+        state.splice(4..5, 1);
+        assert_eq!(top(&state), (4, 0.));
+    }
+
+    /// Forgetting a row lowers the measured count the estimate uses, and measuring it again
+    /// raises it: the two must stay in step with the row count (a stale count underflowed).
+    #[test]
+    fn forgetting_and_measuring_a_row_keeps_the_estimate_in_step() {
+        let state = page(&[100., 100., 100.]);
+        state.splice(0..1, 1);
+        state.0.borrow_mut().set_height(0, Some(px(50.)));
+        let (_, content, _) = state.estimated_scroll_metrics();
+        assert_eq!(content, px(250.));
+        for _ in 0..5 {
+            state.splice(0..1, 1);
+            state.0.borrow_mut().set_height(0, Some(px(40.)));
+        }
+        let (_, content, _) = state.estimated_scroll_metrics();
+        assert_eq!(content, px(240.));
+    }
+
+    #[test]
+    fn the_scrollbar_estimate_counts_unknown_rows_at_the_average() {
+        let state = PageState::new();
+        state.splice(0..0, 10);
+        state.0.borrow_mut().begin(px(600.));
+        for (ix, h) in [100., 200.].into_iter().enumerate() {
+            state.0.borrow_mut().set_height(ix, Some(px(h)));
+        }
+        // 300 measured in two rows, so an unknown row counts 150.
+        state.scroll_to(ListOffset {
+            item_ix: 4,
+            offset_in_item: px(0.),
+        });
+        let (offset, content, view) = state.estimated_scroll_metrics();
+        assert_eq!(f32::from(offset), 300. + 150. * 2.);
+        assert_eq!(f32::from(content), 300. + 150. * 8.);
+        assert_eq!(f32::from(view), 0.);
+        // Aiming by the estimate lands on the row the estimate puts there.
+        state.scroll_to_estimated_offset(px(750.));
+        assert_eq!(top(&state), (5, 0.));
+        state.scroll_to_estimated_offset(px(940.));
+        assert_eq!(top(&state), (6, 40.));
+    }
+
+    #[test]
+    fn the_scrollbar_metrics_match_the_measured_rows() {
+        let state = page(&[100., 100., 100., 100.]);
+        state.0.borrow_mut().viewport =
+            Bounds::new(point(px(0.), px(0.)), size(px(600.), px(300.)));
+        assert_eq!(state.max_offset_for_scrollbar().y, px(100.));
+        state.scroll_to(ListOffset {
+            item_ix: 1,
+            offset_in_item: px(50.),
+        });
+        assert_eq!(state.scroll_px_offset_for_scrollbar().y, px(-150.));
+        state.set_offset_from_scrollbar(point(px(0.), px(-80.)));
+        assert_eq!(top(&state), (0, 80.));
+        // Past the end the drag stops at it.
+        state.set_offset_from_scrollbar(point(px(0.), px(-800.)));
+        assert_eq!(top(&state), (1, 0.));
+    }
+
+    #[test]
+    fn the_scrollbar_drag_lands_the_page_at_the_thumb() {
+        let state = PageState::new();
+        state.splice(0..0, 10);
+        state.0.borrow_mut().begin(px(600.));
+        for ix in 0..10 {
+            state.0.borrow_mut().set_height(ix, Some(px(400.)));
+        }
+        state.0.borrow_mut().viewport =
+            Bounds::new(point(px(0.), px(0.)), size(px(600.), px(300.)));
+        let (_, content, view) = state.estimated_scroll_metrics();
+        let travel = content - view;
+        // A thumb at f aims the page at f of the way through it (`scrollbar::aim`).
+        for f in [0., 0.25, 0.5, 0.75, 1.] {
+            let aim = if f >= 1. { travel } else { travel * f };
+            state.set_offset_from_scrollbar(point(px(0.), -aim));
+            let (offset, ..) = state.estimated_scroll_metrics();
+            assert!((offset - aim).abs() <= px(1.), "{f}: {offset:?} vs {aim:?}");
+        }
+    }
+
+    #[test]
+    fn a_remeasure_keeps_the_tops_share_of_its_row() {
+        let state = page(&[100., 200.]);
+        state.scroll_to(ListOffset {
+            item_ix: 1,
+            offset_in_item: px(50.),
+        });
+        state.remeasure();
+        assert_eq!(state.0.borrow().pending, Some(Pending::Share(0.25)));
+        // The share is 25% of whatever the row measures next; an absolute offset is capped
+        // by the row it is in.
+        assert_eq!(pending_offset(Pending::Share(0.25), px(400.)), px(100.));
+        assert_eq!(pending_offset(Pending::Absolute(px(50.)), px(20.)), px(20.));
+    }
+}

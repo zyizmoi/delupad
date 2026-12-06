@@ -685,7 +685,7 @@ impl Editor {
             .filter(|p| p.at == Pos::new(block, offset))?;
         let r = self.probed(Probe::Button(p.at))?;
         let vh = f32::from(window.viewport_size().height);
-        let view_top = f32::from(self.list.viewport_bounds().top());
+        let view_top = f32::from(self.page.viewport_bounds().top());
         let below = vh - f32::from(r.bottom());
         let above = f32::from(r.top()) - view_top;
         let up = below < 400. && above > below;
