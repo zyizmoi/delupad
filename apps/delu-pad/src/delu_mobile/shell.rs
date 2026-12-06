@@ -13,6 +13,7 @@ use gpui::{
 use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
 use crate::app::{View, Workspace};
 use crate::delu_theme::{self as delu, Token};
+use crate::design::motion;
 use crate::theme::Theme;
 use crate::ui::{TitleBarExt as _, icon};
 
@@ -126,6 +127,220 @@ impl PhoneLayout {
             ix if ix == Self::HEAD + self.rows => PhoneItem::RefusedLabel,
             ix => PhoneItem::Refused(ix - Self::HEAD - self.rows - 1),
         }
+    }
+}
+
+/// The drawer's position and settle (owner, 6 Dec 2026): 0 closed, 1 open. A finger moves it 1:1
+/// (its leading edge follows the hand); a tap starts a settle with [`motion::drawer_flow`], a
+/// critically damped curve that turns at most once and never passes its end, so the drawer flows
+/// instead of bouncing. The edge's bow (T3, a page turned down) is read from the same state: the
+/// arc of the settle across the move, the finger's speed while it drags; nothing at rest.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DrawerFlow {
+    p: f32,
+    run: Option<DrawerRun>,
+    drag: Option<DrawerDrag>,
+    /// Tests: play at this level without touching the process-wide setting.
+    #[cfg(test)]
+    forced: Option<motion::Level>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DrawerRun {
+    from: f32,
+    to: f32,
+    /// The finger's speed when it let go, drawer widths a second, positive opening.
+    v0: f32,
+    at: web_time::Instant,
+    over: std::time::Duration,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DrawerDrag {
+    /// The gesture's travel so far, to claim only a mostly-sideways pan.
+    spent_x: f32,
+    spent_y: f32,
+    claimed: bool,
+    last_p: f32,
+    /// Smoothed finger speed, drawer widths a second.
+    v: f32,
+    at: web_time::Instant,
+}
+
+impl DrawerFlow {
+    /// The level this flow plays at: the test override, else the process's.
+    fn level_here(&self) -> motion::Level {
+        #[cfg(test)]
+        if let Some(level) = self.forced {
+            return level;
+        }
+        motion::level()
+    }
+    /// Tests: play at `level` without touching the process-wide setting, so parallel tests do not
+    /// see each other's level.
+    #[cfg(test)]
+    pub(crate) fn forced_level(mut self, level: motion::Level) -> Self {
+        self.forced = Some(level);
+        self
+    }
+    /// How far the drawer is out: 0 closed, 1 open.
+    pub(crate) fn p(&self) -> f32 {
+        self.p
+    }
+    /// A finger owns the drawer (frames come from its events, not a settle).
+    pub(crate) fn dragging(&self) -> bool {
+        self.drag.is_some_and(|d| d.claimed)
+    }
+
+    /// Lands at once: the layout no longer shows a drawer, or Off.
+    pub(crate) fn snap(&mut self, open: bool) {
+        self.p = if open { 1. } else { 0. };
+        self.run = None;
+        self.drag = None;
+    }
+
+    /// Starts (or retargets) the settle toward `open`. Off lands at once; a settle already going
+    /// the same way is left alone.
+    pub(crate) fn show(&mut self, open: bool, over: std::time::Duration) {
+        if self.drag.is_some() {
+            return;
+        }
+        let to = if open { 1. } else { 0. };
+        if self.run.is_some_and(|r| r.to == to) {
+            return;
+        }
+        if self.level_here() == motion::Level::Off || (self.p - to).abs() < 1e-4 {
+            self.p = to;
+            self.run = None;
+            return;
+        }
+        self.run = Some(DrawerRun {
+            from: self.p,
+            to,
+            v0: 0.,
+            at: web_time::Instant::now(),
+            over,
+        });
+    }
+
+    /// One frame: advances a settle or lets a still finger's edge settle flat. True when another
+    /// frame is due.
+    pub(crate) fn tick(&mut self) -> bool {
+        if let Some(d) = self.drag.as_mut() {
+            let idle = web_time::Instant::now().saturating_duration_since(d.at);
+            if idle >= std::time::Duration::from_millis(80) && d.v != 0. {
+                d.v *= 0.5;
+                if d.v.abs() < 0.02 {
+                    d.v = 0.;
+                }
+                return true;
+            }
+            return false;
+        }
+        let Some(run) = self.run else { return false };
+        match motion::drawer_flow(run.from, run.to, run.v0, motion::since(run.at), run.over) {
+            Some(p) => {
+                self.p = p;
+                true
+            }
+            None => {
+                self.p = run.to;
+                self.run = None;
+                false
+            }
+        }
+    }
+
+    /// The leading edge's bow this frame, px into the page: T3's arc across a settle, the finger's
+    /// speed while it drags. Zero at rest, so no path is built.
+    pub(crate) fn bend(&self) -> f32 {
+        if let Some(d) = self.drag {
+            return motion::drag_bend(d.v);
+        }
+        let Some(run) = self.run else { return 0. };
+        let span = run.to - run.from;
+        if span.abs() < 1e-4 {
+            return 0.;
+        }
+        motion::bend(((self.p - run.from) / span).clamp(0., 1.))
+    }
+
+    /// A pan step over the drawer (a touch drag): `dx`/`dy` in px, `width` the drawer's. Claims
+    /// the gesture only when it is mostly sideways, so the drawer's list still scrolls. True
+    /// while the drawer owns the pan.
+    pub(crate) fn drag_by(&mut self, dx: f32, dy: f32, width: f32) -> bool {
+        let width = width.max(1.);
+        let (claimed, p) = {
+            let d = self.drag.get_or_insert(DrawerDrag {
+                spent_x: 0.,
+                spent_y: 0.,
+                claimed: false,
+                last_p: self.p,
+                v: 0.,
+                at: web_time::Instant::now(),
+            });
+            d.spent_x += dx.abs();
+            d.spent_y += dy.abs();
+            if !d.claimed {
+                if d.spent_x < 8. || d.spent_x < d.spent_y * 1.2 {
+                    return false;
+                }
+                d.claimed = true;
+            }
+            let now = web_time::Instant::now();
+            let dt = now.saturating_duration_since(d.at).as_secs_f32().max(1e-3);
+            // the drawer follows the hand: dragging left closes it
+            let p = (self.p + dx / width).clamp(0., 1.);
+            let v = (p - d.last_p) / dt;
+            d.v = d.v * 0.5 + v * 0.5;
+            d.last_p = p;
+            d.at = now;
+            (d.claimed, p)
+        };
+        if claimed {
+            self.p = p;
+            self.run = None;
+        }
+        claimed
+    }
+
+    /// The finger lifted: the drawer settles open or shut from where it is, carrying the finger's
+    /// speed (clamped so it cannot pass the end). Returns whether it stays open.
+    pub(crate) fn release(&mut self) -> bool {
+        let Some(d) = self.drag.take() else {
+            return self.p >= 0.5;
+        };
+        if !d.claimed {
+            return self.p >= 0.5;
+        }
+        // a flick decides even from the far side of the halfway point
+        let open = if d.v.abs() > 1.2 {
+            d.v > 0.
+        } else {
+            self.p >= 0.5
+        };
+        let to = if open { 1. } else { 0. };
+        let level = self.level_here();
+        if level == motion::Level::Off {
+            self.p = to;
+            self.run = None;
+        } else {
+            let gentle = level == motion::Level::Gentle;
+            let over = match (open, gentle) {
+                (true, true) => motion::SIDEBAR_IN,
+                (true, false) => motion::SHEET,
+                (false, true) => motion::SIDEBAR_OUT,
+                (false, false) => motion::MEDIUM,
+            };
+            self.run = Some(DrawerRun {
+                from: self.p,
+                to,
+                v0: d.v,
+                at: web_time::Instant::now(),
+                over,
+            });
+        }
+        open
     }
 }
 
@@ -1177,11 +1392,7 @@ impl Workspace {
             .font_weight(FontWeight(700.))
             .text_size(px(16.))
             .text_color(c(Token::Ink))
-            .child(crate::shell::chrome::sidebar_toggle(
-                self,
-                crate::shell::chrome::Toggle::Library,
-                cx,
-            ))
+            .child(self.sidebar_toggle_slot(cx))
             .child(
                 self.library_trigger(
                     div()
@@ -1402,6 +1613,11 @@ impl Workspace {
     }
 
     /// The Medium layout's drawer over the page, with its flat scrim (design-notes 11.3).
+    ///
+    /// One flow (owner, 6 Dec 2026): the drawer follows a finger 1:1 and, tapped or let go,
+    /// settles with `motion::drawer_flow` — critically damped, so it never bounces past its end;
+    /// its leading edge bows into the page while it moves (T3) and is straight at rest. Nothing is
+    /// drawn once it has landed at 0, and nothing asks for a frame then.
     pub(crate) fn mobile_drawer(
         &mut self,
         window: &mut Window,
@@ -1409,12 +1625,26 @@ impl Workspace {
     ) -> Option<AnyElement> {
         // (`sync_drawer` ran this frame: `opening` is true for the first frame of an opening)
         let opening = self.mobile.opening;
-        // the drawer stays alive for its exit: it slides back out and the scrim fades (design/motion.md, "Shell")
-        let pres = crate::design::motion::presence("drawer", 0, self.mobile.drawer, window);
-        if !pres.shown() {
+        let open = self.mobile.drawer;
+        // in on the sheet's 360 ms (200 at Gentle), out on 240 (140): either way the same damped
+        // curve, which never passes its end
+        let gentle = crate::design::motion::level() == crate::design::motion::Level::Gentle;
+        let over = match (open, gentle) {
+            (true, true) => crate::design::motion::SIDEBAR_IN,
+            (true, false) => crate::design::motion::SHEET,
+            (false, true) => crate::design::motion::SIDEBAR_OUT,
+            (false, false) => crate::design::motion::MEDIUM,
+        };
+        self.mobile.drawer_flow.show(open, over);
+        if self.mobile.drawer_flow.tick() {
+            window.request_animation_frame();
+        }
+        let p = self.mobile.drawer_flow.p();
+        // at rest shut it is gone; on its first opening frame it is already on stage, off the left
+        // edge (its rows are drawn where they will arrive)
+        if p <= 0. && !open {
             return None;
         }
-        let out = pres.leaving();
         // 320 on a tablet; on a phone it leaves the scrim a strip to tap
         let width = (super::env(cx).size.0 * 0.86).min(320.);
         // The rows record their boxes as they paint; this frame's list replaces the last one.
@@ -1431,74 +1661,82 @@ impl Workspace {
             self.list_scroll
                 .set_offset(gpui::point(px(0.), px(-(y - room).max(0.))));
         }
-        let swipe = self.mobile.drawer_swipe.clone();
+        // The drawer is on `--paper-2`, so the turned-down edge fills in that colour behind its
+        // 1 px rule; straight (no path at all) as the speed goes and at rest.
+        let bow = self.mobile.drawer_flow.bend();
+        let edge = (bow.abs() >= 0.5).then(|| {
+            div()
+                .debug_selector(|| "drawer-edge".into())
+                .absolute()
+                .left(px(width))
+                .top_0()
+                .bottom_0()
+                .w(px(crate::design::motion::BEND + 1.))
+                .child(
+                    canvas(
+                        |bounds, _, _| bounds,
+                        move |bounds, _, window, _| crate::app::paint_bend(bounds, bow, window),
+                    )
+                    .size_full(),
+                )
+        });
+        let drawer = div()
+            .id("drawer")
+            .debug_selector(|| "mobile-drawer".into())
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(px(width))
+            // a press on it is the drawer's own: it never reaches the note beneath
+            .occlude()
+            .shadow(crate::design::shadow::popover())
+            .child(self.drawer_long_press(cx))
+            // a finger's pan: the drawer follows it, and a flick past halfway settles it shut
+            // (touch pans arrive as scroll events)
+            .on_scroll(cx.listener(move |w, ev: &gpui::ScrollEvent, window, cx| {
+                let d = match ev.delta {
+                    gpui::ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
+                    gpui::ScrollDelta::Lines(l) => (l.x * 16., l.y * 16.),
+                };
+                if matches!(
+                    ev.touch_phase,
+                    gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled
+                ) {
+                    if w.mobile.drawer_flow.dragging() {
+                        let open = w.mobile.drawer_flow.release();
+                        if !open {
+                            w.mobile.drawer = false;
+                        }
+                        window.request_animation_frame();
+                        cx.notify();
+                    }
+                } else if w.mobile.drawer_flow.drag_by(d.0, d.1, width) {
+                    cx.stop_propagation();
+                    window.refresh();
+                }
+            }))
+            .child(side)
+            .children(edge);
         Some(
             div()
                 .absolute()
                 .inset_0()
-                // the scrim fades in while the drawer slides in from the left edge by its own width
+                // the scrim dims with the drawer: the same progress, so the two never part
                 // (design/motion.md, "Shell")
                 .child(
-                    crate::design::motion::arrive(
-                        "drawer-scrim-arrive",
-                        div()
-                            .id("drawer-scrim")
-                            .absolute()
-                            .inset_0()
-                            // a press on it is the scrim's alone: it never reaches the note beneath
-                            .occlude()
-                            .bg(c(Token::Ink).opacity(0.28))
-                            .on_click(cx.listener(|w, _, _, cx| {
-                                w.mobile.drawer = false;
-                                cx.notify()
-                            })),
-                    )
-                    .over(crate::design::motion::SHORT)
-                    .leave_if(out),
+                    div()
+                        .id("drawer-scrim")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(c(Token::Ink).opacity(0.28 * p))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.mobile.drawer = false;
+                            cx.notify()
+                        })),
                 )
-                .child(
-                    crate::design::motion::arrive(
-                        "drawer-arrive",
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .occlude()
-                            .debug_selector(|| "mobile-drawer".into())
-                            .shadow(crate::design::shadow::popover())
-                            .child(self.drawer_long_press(cx))
-                            // a swipe left shuts it (touch pans arrive as scroll events)
-                            .on_scroll(cx.listener(move |w, ev: &gpui::ScrollEvent, window, cx| {
-                                let d = match ev.delta {
-                                    gpui::ScrollDelta::Pixels(p) => {
-                                        (f32::from(p.x), f32::from(p.y))
-                                    }
-                                    gpui::ScrollDelta::Lines(l) => (l.x * 16., l.y * 16.),
-                                };
-                                let mut t = swipe.borrow_mut();
-                                if matches!(
-                                    ev.touch_phase,
-                                    gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled
-                                ) {
-                                    let a = t.end(width);
-                                    drop(t);
-                                    if a == Some(super::swipe::SwipeAction::Dismiss) {
-                                        w.mobile.drawer = false;
-                                        cx.notify();
-                                    }
-                                } else if t.pan(d.0, d.1) {
-                                    cx.stop_propagation();
-                                    window.refresh();
-                                }
-                            }))
-                            .child(side),
-                    )
-                    .travel(crate::design::motion::Travel::OwnWidthLeft)
-                    .spring(0.62)
-                    .over(crate::design::motion::SHEET)
-                    .leave_if(out),
-                )
+                .child(crate::design::motion::slide_x(-width * (1. - p), drawer))
                 .into_any_element(),
         )
     }
