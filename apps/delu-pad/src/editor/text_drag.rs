@@ -1344,7 +1344,12 @@ impl Editor {
                 }
             } else if let Some(target) = target {
                 let source = (d.source.anchor, d.source.head);
-                if self.core.move_range(source, target).is_some() {
+                let moved = if d.source.anchor.block != d.source.head.block {
+                    self.core.move_range_inline(source, target)
+                } else {
+                    self.core.move_range(source, target)
+                };
+                if moved.is_some() {
                     self.changed_preserving_viewport(window, cx);
                 } else {
                     cx.notify();
