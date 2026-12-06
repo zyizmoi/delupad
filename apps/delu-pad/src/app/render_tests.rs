@@ -8894,8 +8894,7 @@ fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppCont
 /// Playful path. Another test running beside this one may leave the process-wide
 /// level elsewhere, so each sets it here.
 fn effect_test_playful() {
-    crate::design::motion::set_os_reduced(false);
-    crate::design::motion::set_level(crate::design::motion::Level::Playful);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
 }
 
 /// W2 "A caret that lands": a jump over a line glides on the frozen clock, from
@@ -10397,8 +10396,7 @@ fn text_drag_drops_into_a_heading_at_a_word_edge(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn text_drag_reduced_motion_has_a_gap_and_settles_at_once(cx: &mut TestAppContext) {
-    let level = crate::design::motion::level();
-    crate::design::motion::set_level(crate::design::motion::Level::Off);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(
         cx,
         "# N\n\none two three four five\n\nsix seven eight nine ten\n",
@@ -10433,12 +10431,11 @@ fn text_drag_reduced_motion_has_a_gap_and_settles_at_once(cx: &mut TestAppContex
     cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert!(!text_drag_active(&ws, cx));
-    crate::design::motion::set_level(level);
+    crate::design::motion::set_test_level(None);
 }
 
 fn text_drag_visits_blocks(cx: &mut TestAppContext, level: crate::design::motion::Level) {
-    crate::design::motion::set_os_reduced(false);
-    crate::design::motion::set_level(level);
+    crate::design::motion::set_test_level(Some(level));
     let (ws, cx) = open_with_text(
         cx,
         "# N\n\none two three four five\n\nsix seven eight nine ten\n\neleven twelve thirteen fourteen\n",
@@ -10505,7 +10502,7 @@ fn text_drag_visits_blocks(cx: &mut TestAppContext, level: crate::design::motion
         c_text.contains("two three"),
         "the drop follows the gap: {c_text:?}"
     );
-    crate::design::motion::set_level(crate::design::motion::Level::Playful);
+    crate::design::motion::set_test_level(None);
 }
 
 #[gpui::test]
