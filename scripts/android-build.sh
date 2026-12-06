@@ -14,6 +14,10 @@
 #                                                       profiling build for the phone's stack
 #                                                       samples and backtraces: CARGO_PROFILE_ANDROID_STRIP=none),
 #                                                       named ...-debug-symbols.apk; debug only
+#        scripts/android-build.sh --trace            -> the same debug APK with the `trace-slices` feature:
+#                                                       a frame's phases as ATrace slices for a Perfetto
+#                                                       recording (docs/development/phone-trace.md). The
+#                                                       sections cost nothing unless the device traces.
 #        scripts/android-build.sh --personal         -> target/android/delu-pad-<stamp>-personal-arm64-debug.apk:
 #                                                       Perf HUD and the opencode-go key baked in from
 #                                                       the personal keychain service, debug-signed (a
@@ -46,15 +50,17 @@ export ANDROID_HOME=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}
 personal=0
 symbols=0
+trace=0
 preflight=0
 clean=0
 while (( $# )); do
   case $1 in
     --personal) personal=1 ;;
     --symbols) symbols=1 ;;
+    --trace) trace=1 ;;
     --preflight) preflight=1 ;;
     --clean) clean=1 ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -134,6 +140,7 @@ if (( personal )) && [ "$format" != apk ]; then echo "android-build.sh: --person
 # The personal build's features: the Perf HUD, and the key baked in by build.rs (app Cargo.toml
 # `personal`). It is the debug variant, so Gradle signs with the debug key; a release file never is.
 features=()
+feature_list=()
 # A profiling build keeps the symbol table so a phone trace or a backtrace names our functions;
 # it costs APK size (about 45 MB) and nothing in memory, since symbols are outside every load
 # segment.
@@ -141,9 +148,16 @@ if (( symbols )); then
   export CARGO_PROFILE_ANDROID_STRIP=none
 fi
 if (( personal )); then
-  features=(--features personal,perf-hud)
+  feature_list+=(personal perf-hud)
   # The repo's CPU budget (docs/development/build-budget.md) for a heavy build on the owner's Mac.
   export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}
+fi
+# `--trace` for a build that can record a phone trace; the personal build has it through perf-hud.
+if (( trace )); then
+  feature_list+=(trace-slices)
+fi
+if (( ${#feature_list} )); then
+  features=(--features "${(j:,:)feature_list}")
 fi
 
 # A release build needs the release key from the keychain (or ALLOW_UNSIGNED=1, an unsigned file for size
