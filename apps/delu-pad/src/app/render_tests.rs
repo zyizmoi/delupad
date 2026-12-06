@@ -3122,14 +3122,14 @@ fn a_second_press_on_the_appearance_triggers_closes_them(cx: &mut TestAppContext
         cx,
         (1360., 900.),
         |w| w.font_anchors.borrow().get("ui").copied(),
-        |w| w.font_menu.is_some(),
+        |w| w.font_menu_open(),
     );
     second_press_closes(
         &ws,
         cx,
         (1360., 900.),
         |w| w.font_anchors.borrow().get("doc").copied(),
-        |w| w.font_menu.is_some(),
+        |w| w.font_menu_open(),
     );
 }
 
@@ -11901,4 +11901,230 @@ fn settings_fade_turns_around_mid_flight(cx: &mut TestAppContext) {
         crate::design::motion::freeze(None);
         draw(cx, &ws, (w, h));
     }
+}
+
+/// A menu's exit (design/motion.md, "Slash menu and menus"): on the frame it closes it is still
+/// drawn at its size, it is still drawn mid-fade, and it is gone once `--dur-exit` is up. The
+/// shared presence carries the fade and its 4 px back (unit-tested in `motion`); the position is
+/// not compared here because a menu hangs from its trigger and a parallel test can change the
+/// preferences that move the page under it. The tests run at Playful; Off draws it gone at once.
+fn assert_menu_exit(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+    selector: &'static str,
+    close: impl FnOnce(&mut Workspace, &mut gpui::Context<Workspace>),
+) {
+    use std::time::Duration;
+    // the caller opened it under `freeze(500)`: its entry is at the menu spring's end
+    let open = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn while open"))
+        .size;
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| close(w, cx));
+    draw(cx, ws, size);
+    let first = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn on the close frame"));
+    assert_eq!(first.size, open, "{selector} is not relaid out by its exit");
+    // 60 ms in: still drawn, fading and back through its 4 px
+    crate::design::motion::freeze(Some(Duration::from_millis(60)));
+    draw(cx, ws, size);
+    let mid = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn mid-exit"));
+    assert_eq!(mid.size, open, "{selector} is not relaid out mid-exit");
+    // and gone once --dur-exit is up
+    crate::design::motion::freeze(Some(Duration::from_millis(120)));
+    draw(cx, ws, size);
+    assert_eq!(
+        cx.debug_bounds(selector),
+        None,
+        "{selector} is gone once the exit ends"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// The sidebar's popovers — a row's menu and the library switcher — leave through the shared
+/// menu presence: still drawn on the frame they close, gone after `--dur-exit`.
+#[gpui::test]
+fn sidebar_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.row_menu = Some(crate::app::RowMenu {
+            id,
+            pos: point(px(320.), px(240.)),
+            corner: gpui::Anchor::TopLeft,
+            sub: false,
+            batch: false,
+            from: None,
+        });
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "row-menu", |w, _| w.row_menu = None);
+    // the library switcher under the library's name
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.shell.lib_open = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "library-menu", |w, _| {
+        w.shell.lib_open = false
+    });
+}
+
+/// 回收站's two popovers — a row's menu and the 自动删除 list — share the menu exit.
+#[gpui::test]
+fn trash_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.trash_menu = Some((
+            "gone".to_owned(),
+            point(px(900.), px(300.)),
+            gpui::Anchor::TopLeft,
+        ));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "trash-menu", |w, _| {
+        w.trash_menu = None
+    });
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.trash_days_menu = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "trash-days-menu", |w, _| {
+        w.trash_days_menu = false
+    });
+}
+
+/// A breadcrumb's folded-crumb menu shares the menu exit.
+#[gpui::test]
+fn breadcrumb_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.crumb_menu = Some((
+            vec![("Parking".to_owned(), None)],
+            point(px(360.), px(120.)),
+            gpui::Anchor::TopLeft,
+        ));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "crumb-menu", |w, _| {
+        w.crumb_menu = None
+    });
+}
+
+/// 外观's theme dropdown shares the menu exit.
+#[gpui::test]
+fn theme_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.theme_menu = Some(crate::settings::prefs().theme_id());
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "theme-menu", |w, _| {
+        w.theme_menu = None
+    });
+}
+
+/// 通用's dropdown pickers share the menu exit.
+#[gpui::test]
+fn preference_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, (1440., 900.));
+    let at = ws
+        .read_with(cx, |w, _| {
+            *w.pref_anchors
+                .borrow()
+                .get("browser")
+                .expect("the Open links picker is drawn")
+        })
+        .center();
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "pref-menu", |w, _| {
+        w.pref_menu = None
+    });
+}
+
+/// 外观's font list shares the menu exit, through its own kept state rather than a copy.
+#[gpui::test]
+fn font_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    use crate::settings::FontTarget;
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.toggle_font_menu(FontTarget::Ui, window, cx)));
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "font-menu", |w, cx| {
+        w.close_font_menu(cx)
+    });
+}
+
+/// QA 62: the first frame of the phone's Settings open is not the bare page. The note it was
+/// opened from stays drawn under the transparent sheet and is gone once the sheet has arrived.
+#[gpui::test]
+fn the_phone_settings_open_keeps_the_page_under_the_sheet(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("page-text").is_some(),
+        "the note is drawn before Settings"
+    );
+    // the open, held on its first frame
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.settings_fade.p()),
+        0.,
+        "the first frame of the open"
+    );
+    assert!(
+        cx.debug_bounds("settings-column").is_some(),
+        "the sheet is drawn"
+    );
+    assert!(
+        cx.debug_bounds("page-text").is_some(),
+        "the note is under the transparent sheet, not a blank page"
+    );
+    // the sheet has arrived: the underlay is gone, and nothing of it is kept
+    crate::design::motion::freeze(Some(Duration::from_millis(400)));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.settings_fade.p()), 1.);
+    assert_eq!(
+        cx.debug_bounds("page-text"),
+        None,
+        "the note is not kept under a settled Settings"
+    );
+    crate::design::motion::freeze(None);
 }
