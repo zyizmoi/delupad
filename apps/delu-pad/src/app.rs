@@ -4025,7 +4025,7 @@ impl Workspace {
         page_menus.extend(self.consent_layer(window, cx));
         let theme_menu = self.render_theme_menu(cx);
         let pref_menu = self.render_pref_menu(cx);
-        let font_menu = self.render_font_menu(cx);
+        let font_menu = self.render_font_menu(window, cx);
         let toast = crate::design::toast::toaster(window, cx);
         // delu_mobile hook: selection bar, handles, note sheet and keyboard toolbar over the editor
         let mobile_layer = if self.view == View::Doc {

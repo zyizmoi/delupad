@@ -45,7 +45,18 @@ pub fn typewriter() -> bool {
 }
 /// 段落聚焦 is on (typewriter.rs).
 pub fn paragraph_focus() -> bool {
-    PARAGRAPH_FOCUS.load(Ordering::Relaxed)
+    #[cfg(test)]
+    {
+        // A test reads its own snapshot, as `prefs` does. The process-wide atomic is shared by
+        // tests running beside each other, and `apply` in another test's `fresh`/`load` reset it
+        // between a switch's click and the assertion that followed (the pre-merge gate's
+        // `bar_controls_answer_where_they_paint_after_a_move` flake).
+        prefs().paragraph_focus
+    }
+    #[cfg(not(test))]
+    {
+        PARAGRAPH_FOCUS.load(Ordering::Relaxed)
+    }
 }
 /// A UI string: Delu Pad is English-only, so this is `en`. The first argument is the upstream
 /// (Delu Pad) Chinese key, kept so call sites stay mergeable.
@@ -1643,6 +1654,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
                 )),
         );
     let callout = div()
+        .debug_selector(|| "settings-callout".into())
         .px(sc(st.num("callout.pad-x")))
         .py(sc(st.num("callout.pad-y")))
         .rounded(sc(st.num("callout.radius")))
@@ -1656,10 +1668,23 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
                         .unwrap_or_else(|| st.token("code_chip_border")),
                 )
         })
-        .child(p(div().flex().gap(px(6.))).child("💡").child(tr(
-            "一边读一边动手试，记得最快。",
-            "Try things as you read; it sticks faster.",
-        )));
+        // The text is a column that takes the callout's width, so it wraps inside it: as two
+        // text runs on one flex row its longest line was laid out at full width and clipped at
+        // the window's edge (QA 58). The editor's own callout keeps the same shape.
+        .child(
+            p(div().flex().gap(px(6.)))
+                .child(div().flex_none().child("💡"))
+                .child(
+                    div()
+                        .debug_selector(|| "settings-callout-text".into())
+                        .flex_1()
+                        .min_w_0()
+                        .child(tr(
+                            "一边读一边动手试，记得最快。",
+                            "Try things as you read; it sticks faster.",
+                        )),
+                ),
+        );
     let line_c = st
         .color("table.line")
         .unwrap_or_else(|| st.token("table_line"));
@@ -1995,6 +2020,7 @@ impl Workspace {
                 let h = crate::design::scroll::handle("theme-menu-list");
                 crate::design::scroll::make_room(
                     div()
+                        .debug_selector(|| "theme-menu".into())
                         .id("theme-menu-list")
                         .w(px(220.))
                         .max_h(px(302.))
@@ -2108,7 +2134,14 @@ impl Workspace {
                     cx.notify();
                 }),
             )
-            .children(rows);
+            .child(
+                div()
+                    .debug_selector(|| "pref-menu".into())
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .children(rows),
+            );
         {
             let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
             Some(
@@ -2262,7 +2295,11 @@ impl Workspace {
 
     /// The font list under its button: a search field, then the rows
     /// (`font_choices`), each font drawing a sample in its own face.
-    pub(crate) fn render_font_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_font_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let menu = self.font_menu.as_ref()?;
         if self.view != View::Settings || self.settings_page != Page::Appearance {
             return None;
@@ -2319,6 +2356,12 @@ impl Workspace {
         let bar_handle = menu.scroll.0.borrow().base_handle.clone();
         let anchors = self.font_anchors.clone();
         let key = target.key();
+        // The list's column is 460 wide on a desktop; a phone is narrower than that (390 at the
+        // design's width), and the popover hung from the field's right edge ran off the window
+        // and clipped its samples (QA 58). Keep it inside the window's margins; `hang` and
+        // `snap_to_window_with_margin` then have room to place it.
+        let width =
+            (f32::from(window.viewport_size().width) - 2. * crate::design::menu::EDGE).min(460.);
         let popup = Popover::new("font-menu")
             .flex()
             // a press on the button itself: its click closes the list
@@ -2331,20 +2374,24 @@ impl Workspace {
             )
             .child(
                 div()
-                    .w(px(460.))
+                    .debug_selector(|| "font-menu".into())
+                    .w(px(width))
                     .flex()
                     .flex_col()
                     .child(
-                        div().p(px(menu::PAD)).child(
-                            Field::new("font-search")
-                                .sized(FieldSize::Sm)
-                                .child(crate::design::icon(
-                                    "search",
-                                    14.,
-                                    crate::design::color::muted_foreground(),
-                                ))
-                                .child(div().flex_1().min_w_0().child(menu.field.clone())),
-                        ),
+                        div()
+                            .debug_selector(|| "font-menu-search".into())
+                            .p(px(menu::PAD))
+                            .child(
+                                Field::new("font-search")
+                                    .sized(FieldSize::Sm)
+                                    .child(crate::design::icon(
+                                        "search",
+                                        14.,
+                                        crate::design::color::muted_foreground(),
+                                    ))
+                                    .child(div().flex_1().min_w_0().child(menu.field.clone())),
+                            ),
                     )
                     .child(
                         div()
@@ -2803,6 +2850,9 @@ impl Workspace {
                         .pb(px(64.))
                         .child(
                             div()
+                                .when(cfg!(test), |d| {
+                                    d.debug_selector(|| "settings-column".into())
+                                })
                                 .w_full()
                                 .max_w(px(COLUMN_W))
                                 .flex()
@@ -3146,7 +3196,11 @@ impl Workspace {
                 .or_else(|| list.first())
                 .map(|t| sample_page(t, PAGE_S))
         };
-        let sample = div().w_full().h(px(640.)).children(shown);
+        let sample = div()
+            .debug_selector(|| "settings-preview-page".into())
+            .w_full()
+            .h(px(640.))
+            .children(shown);
         div().w_full().flex().flex_col().gap(px(SECTION_GAP))
             .child(div().w_full().flex().flex_col().gap(px(SECTION_GAP))
                 .child(group("group-appearance", None, vec![
