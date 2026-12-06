@@ -4613,26 +4613,22 @@ fn the_drawer_edge_costs_two_paths_a_frame_and_none_at_rest(cx: &mut TestAppCont
     let _hud = crate::perf_hud::test_lock();
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (768., 1000.));
-    let sample = |cx: &mut VisualTestContext| -> FrameSample {
-        cx.update(|window, cx| {
-            ws.update(cx, |_, cx| cx.notify());
-            window.draw(cx).clear(cx);
-            window.present_if_needed();
-        });
+    let sample = |cx: &mut VisualTestContext| -> (usize, FrameSample) {
+        draw(cx, &ws, (768., 1000.));
+        cx.update(|window, _| window.present_if_needed());
         let mut frames = [FrameSample::default(); gpui::render_counts::FRAME_SAMPLES];
         let n = copy_frames(&mut frames);
-        frames[..n].last().copied().expect("a presented frame")
+        (n, frames[..n].last().copied().expect("a presented frame"))
     };
     set_frame_recording(true);
     motion::freeze(Some(std::time::Duration::ZERO));
     ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
     motion::freeze(Some(std::time::Duration::from_millis(600)));
-    draw(cx, &ws, (768., 1000.));
+    let (n_rest, rest) = sample(cx);
     assert!(
         cx.update(|window, _| window.debug_bounds("drawer-edge").is_none()),
         "straight at rest"
     );
-    let rest = sample(cx);
     // closing: a frame 16 ms in, the edge bowed, the drawer 10 % out (its rows still drawn)
     motion::freeze(Some(std::time::Duration::ZERO));
     ws.update(cx, |w, cx| {
@@ -4640,17 +4636,29 @@ fn the_drawer_edge_costs_two_paths_a_frame_and_none_at_rest(cx: &mut TestAppCont
         cx.notify()
     });
     motion::freeze(Some(std::time::Duration::from_millis(16)));
-    let moving = sample(cx);
+    let (n_moving, moving) = sample(cx);
     assert!(
         cx.update(|window, _| window.debug_bounds("drawer-edge").is_some()),
         "the edge is drawn mid-move"
     );
+    eprintln!(
+        "drawer edge: frames {n_rest}/{n_moving}, paths {} -> {}, quads {} -> {}, \
+         paint {} -> {} ns",
+        rest.scene.paths,
+        moving.scene.paths,
+        rest.scene.quads,
+        moving.scene.quads,
+        rest.paint_ns,
+        moving.paint_ns
+    );
     let extra = moving.scene.paths.saturating_sub(rest.scene.paths);
     assert!(
         (1..=4).contains(&extra),
-        "the edge is one path and its rule, not a path per row: {} -> {}",
+        "the edge is one path and its rule, not a path per row: {} -> {} (quads {} -> {})",
         rest.scene.paths,
-        moving.scene.paths
+        moving.scene.paths,
+        rest.scene.quads,
+        moving.scene.quads
     );
     set_frame_recording(false);
     motion::freeze(None);
