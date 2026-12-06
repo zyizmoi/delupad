@@ -28,7 +28,7 @@ pub fn run_fmt(args: &[String]) -> Result<()> {
         .collect();
     for chunk in files.chunks(CHUNK) {
         let mut c = Command::new("rustfmt");
-        c.current_dir(&root)
+        c.current_dir(root)
             .arg("--config-path")
             .arg(root.join("rustfmt.toml"))
             .args(["--edition", "2024"]);

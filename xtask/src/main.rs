@@ -1,5 +1,8 @@
 //! Developer commands, run as `cargo xtask <command>` (the alias is in .cargo/config.toml).
 //!
+//! The repository root is resolved at run time from the current directory (see `util::root`), so a
+//! binary cloned into a warmed worktree acts on that worktree. Set `XTASK_VERBOSE=1` to print it.
+//!
 //! | Command | What it does |
 //! | --- | --- |
 //! | `guard <name>` | a repo gate: `brand`, `network`, `no-dev-keys [--web [--web-built]] [files]`, `no-hotpatch`, `no-perf-hud`, `secrets [--staged] [files]`, `version`, `size`, `screenshots` |
@@ -22,6 +25,8 @@ use anyhow::{Result, bail};
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Err(e) = run(&args) {
+        // A warmed worktree can run a cloned binary: say which tree it acted on.
+        eprintln!("xtask: root {}", util::root().display());
         eprintln!("xtask: {e:#}");
         // 2 = the command itself failed (usage, I/O); a guard that finds a problem exits 1 (see guard secrets).
         std::process::exit(2);

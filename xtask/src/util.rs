@@ -3,13 +3,63 @@
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 use toml_edit::DocumentMut;
 
-/// The repository root (xtask lives directly under it).
-pub fn root() -> PathBuf {
+/// The repository root: the nearest ancestor of the current directory whose
+/// `Cargo.toml` has a `[workspace]` table, resolved once per process.
+///
+/// This must be a run-time lookup, not `env!("CARGO_MANIFEST_DIR")`: a worktree warmed from
+/// another worktree's `target/` keeps that target's xtask binary (a workspace member's Cargo
+/// fingerprint is relative and the clone matches), so a build-time path would make the guards,
+/// links, fmt and vendor check act on the *other* tree. `scripts/xtask.sh` cd's to its own root
+/// and `cargo xtask` runs inside the tree, so the walk finds the right one. `XTASK_VERBOSE=1`
+/// prints the result; a failed walk warns and falls back to the build-time root.
+pub fn root() -> &'static Path {
+    ROOT.as_path()
+}
+
+static ROOT: LazyLock<PathBuf> = LazyLock::new(|| {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if let Some(root) = find_root(&cwd) {
+        if verbose() {
+            eprintln!("xtask: root {}", root.display());
+        }
+        return root;
+    }
+    let baked = baked_root();
+    eprintln!(
+        "xtask: no Cargo.toml with a [workspace] table above {}; using the build-time root {}",
+        cwd.display(),
+        baked.display()
+    );
+    baked
+});
+
+/// The nearest directory at or above `start` whose `Cargo.toml` has a `[workspace]` table.
+fn find_root(start: &Path) -> Option<PathBuf> {
+    start.ancestors().find_map(|dir| {
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+        let doc: DocumentMut = manifest.parse().ok()?;
+        if doc.get("workspace").and_then(|w| w.as_table()).is_some() {
+            Some(dir.to_path_buf())
+        } else {
+            None
+        }
+    })
+}
+
+/// The root baked into the binary at build time (xtask lives directly under it). Only the
+/// fallback of [`root`] uses it.
+fn baked_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}
+
+/// `XTASK_VERBOSE` set to anything but `0` or empty: print what xtask acts on.
+fn verbose() -> bool {
+    std::env::var_os("XTASK_VERBOSE").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// `cargo` (the one that started xtask) run from the repository root.
@@ -114,5 +164,60 @@ impl Report {
         }
         println!("{}: {ok}", self.name);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_root, root};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("xtask-root-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn manifest(dir: &Path, workspace: bool) {
+        let text = if workspace {
+            "[workspace]\nresolver = \"2\"\nmembers = [\"crates/a\"]\n"
+        } else {
+            "[package]\nname = \"a\"\nversion = \"0.0.0\"\nedition = \"2024\"\n"
+        };
+        fs::write(dir.join("Cargo.toml"), text).unwrap();
+    }
+
+    #[test]
+    fn a_temp_workspace_is_the_root_not_the_build_tree() {
+        let dir = scratch("workspace");
+        manifest(&dir, true);
+        let nested = dir.join("crates/a/src");
+        fs::create_dir_all(&nested).unwrap();
+        manifest(&dir.join("crates/a"), false);
+        assert_eq!(find_root(&dir), Some(dir.clone()));
+        assert_eq!(find_root(&nested), Some(dir.clone()));
+        // The bug: a binary built in another checkout answered with its build tree.
+        let built = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        assert_ne!(find_root(&nested).as_deref(), Some(built));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_package_manifest_alone_is_skipped() {
+        let dir = scratch("package");
+        manifest(&dir, false);
+        let nested = dir.join("src");
+        fs::create_dir_all(&nested).unwrap();
+        assert_ne!(find_root(&nested).as_deref(), Some(dir.as_path()));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn root_is_this_workspace_from_the_xtask_package() {
+        // `cargo test` starts in xtask/, inside this repository's workspace.
+        let built = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        assert_eq!(root(), built);
     }
 }

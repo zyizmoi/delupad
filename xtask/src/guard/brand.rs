@@ -164,7 +164,7 @@ pub fn run() -> Result<()> {
     // 5. The old name. -I skips binary files. The needle is built, so this file does not hold it.
     let needle = ["qui", "et"].concat();
     let mut grep = Command::new("git");
-    grep.current_dir(&root).args([
+    grep.current_dir(root).args([
         "grep",
         "-nIi",
         &needle,
