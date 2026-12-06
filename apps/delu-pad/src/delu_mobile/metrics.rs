@@ -286,6 +286,9 @@ thread_local! {
     static BESIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SHAPE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static SLIDE: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+    static SIDEBAR_W: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+    static SIDEBAR_P: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+    static SIDEBAR_MOVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Records the page's x offset this frame: the sidebar's room moving, in px (motion-v2 step 3).
@@ -297,6 +300,30 @@ pub(crate) fn set_slide(dx: f32) {
 /// The page's x offset this frame, for the content that glides with the sidebar.
 pub(crate) fn slide() -> f32 {
     SLIDE.with(std::cell::Cell::get)
+}
+
+/// Records the sidebar's painted width, its move's progress and whether it is moving (the chrome
+/// anchored to the pane's left edge glides by the same room: the breadcrumb, the status bar's
+/// left words, the toggle it hands over).
+pub(crate) fn set_sidebar_move(w: f32, p: f32, moving: bool) {
+    SIDEBAR_W.with(|c| c.set(w));
+    SIDEBAR_P.with(|c| c.set(p));
+    SIDEBAR_MOVING.with(|c| c.set(moving));
+}
+
+/// The sidebar's painted width this frame (the room the pane gives up).
+pub(crate) fn sidebar_w() -> f32 {
+    SIDEBAR_W.with(std::cell::Cell::get)
+}
+
+/// How far the sidebar's move has travelled, 0 to 1.
+pub(crate) fn sidebar_p() -> f32 {
+    SIDEBAR_P.with(std::cell::Cell::get)
+}
+
+/// The sidebar's room is moving this frame.
+pub(crate) fn sidebar_moving() -> bool {
+    SIDEBAR_MOVING.with(std::cell::Cell::get)
 }
 
 /// Records the width of the margin column the editor laid out this frame (340 when the desktop

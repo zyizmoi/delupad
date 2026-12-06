@@ -70,8 +70,9 @@ pub(crate) struct MobileUi {
     /// The library list must go to its end once it has the new rows (the refused group's `Show`
     /// runs before the frame that lists them).
     pub(crate) library_to_end: bool,
-    /// A swipe left on the open drawer.
-    pub(crate) drawer_swipe: std::rc::Rc<std::cell::RefCell<super::swipe::SwipeTracker>>,
+    /// The drawer's position and settle: a finger moves it, a tap flows it in or out with no
+    /// bounce (`super::shell::DrawerFlow`).
+    pub(crate) drawer_flow: super::shell::DrawerFlow,
     /// Each library row of the drawer as last painted: (row id, its box). The drawer's one long-press
     /// listener asks which row the finger is on, and the `__delu.longPress()` probe asks the same.
     pub(crate) press_rows:
