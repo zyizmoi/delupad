@@ -3221,6 +3221,31 @@ impl Editor {
         }
     }
 
+    /// ⌘⌥↑ / ⌘⌥↓: the keyboard path to moving a text selection, for a screen
+    /// reader and for anyone who cannot drag. Whole-block selections keep
+    /// Alt+↑/↓ (they are blocks, not a run of text).
+    fn on_move_selection_up(
+        &mut self,
+        _: &k::MoveSelectionUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.move_selection_paragraph(false) {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_move_selection_down(
+        &mut self,
+        _: &k::MoveSelectionDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.move_selection_paragraph(true) {
+            self.changed(window, cx);
+        }
+    }
+
     /// Attach every editor action to the root element.
     pub fn register_actions(&self, d: Div, cx: &mut Context<Self>) -> Div {
         d.on_action(guard(cx, Self::on_move_left))
@@ -3310,6 +3335,8 @@ impl Editor {
             .on_action(guard(cx, Self::on_align_right))
             .on_action(guard(cx, Self::on_move_block_up))
             .on_action(guard(cx, Self::on_move_block_down))
+            .on_action(guard(cx, Self::on_move_selection_up))
+            .on_action(guard(cx, Self::on_move_selection_down))
     }
 
     // ---- mouse
