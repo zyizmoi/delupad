@@ -10,6 +10,10 @@
 #        VARIANT=release ALLOW_UNSIGNED=1 scripts/android-build.sh -> target/android/delu-pad-<stamp>-arm64-release-unsigned.apk
 #                                                       (CI size checks only: no key, never installable, never published)
 #        ABI=x86_64 scripts/android-build.sh         (an x86_64 emulator; the default is arm64-v8a)
+#        scripts/android-build.sh --personal --symbols -> the same with the symbol table kept (a
+#                                                       profiling build for the phone's stack
+#                                                       samples and backtraces: CARGO_PROFILE_ANDROID_STRIP=none),
+#                                                       named ...-debug-symbols.apk; debug only
 #        scripts/android-build.sh --personal         -> target/android/delu-pad-<stamp>-personal-arm64-debug.apk:
 #                                                       Perf HUD and the opencode-go key baked in from
 #                                                       the personal keychain service, debug-signed (a
@@ -41,11 +45,13 @@ export PATH="$HOME/.cargo/bin:$PATH"
 export ANDROID_HOME=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}
 personal=0
+symbols=0
 preflight=0
 clean=0
 while (( $# )); do
   case $1 in
     --personal) personal=1 ;;
+    --symbols) symbols=1 ;;
     --preflight) preflight=1 ;;
     --clean) clean=1 ;;
     -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -98,6 +104,10 @@ export DELU_STAMP="$stamp" DELU_BUILD_NUMBER
 export DELU_BUILD_ID=$("$here/version.sh" build-id)
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1)}
 variant=${VARIANT:-debug}
+if (( symbols )) && [ "$variant" != debug ]; then
+  echo "android-build.sh: --symbols is a profiling build and is debug only; a release never keeps the symbol table" >&2
+  exit 2
+fi
 if (( personal )) && [ "$variant" != debug ]; then
   echo "android-build.sh: --personal is a debug-signed dev build; never sign a release with the debug key" >&2
   exit 2
@@ -124,6 +134,12 @@ if (( personal )) && [ "$format" != apk ]; then echo "android-build.sh: --person
 # The personal build's features: the Perf HUD, and the key baked in by build.rs (app Cargo.toml
 # `personal`). It is the debug variant, so Gradle signs with the debug key; a release file never is.
 features=()
+# A profiling build keeps the symbol table so a phone trace or a backtrace names our functions;
+# it costs APK size (about 45 MB) and nothing in memory, since symbols are outside every load
+# segment.
+if (( symbols )); then
+  export CARGO_PROFILE_ANDROID_STRIP=none
+fi
 if (( personal )); then
   features=(--features personal,perf-hud)
   # The repo's CPU budget (docs/development/build-budget.md) for a heavy build on the owner's Mac.
@@ -204,12 +220,14 @@ mkdir -p "$root/target/android"
 name=$(
   args=("$format" --abi "$abi" --variant "$variant")
   (( personal )) && args+=(--personal)
+  (( symbols )) && args+=(--symbols)
   [ "$allow_unsigned" = 1 ] && args+=(--unsigned)
   "$here/version.sh" artifact "${args[@]}"
 )
 alias_name=$(
   args=("alias" --format "$format" --variant "$variant")
   (( personal )) && args+=(--personal)
+  (( symbols )) && args+=(--symbols)
   [ "$allow_unsigned" = 1 ] && args+=(--unsigned)
   "$here/version.sh" artifact "${args[@]}"
 )
