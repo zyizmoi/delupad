@@ -96,7 +96,7 @@ pub fn main(args: &[String]) -> ExitCode {
     reason = "one linear read-run-print pass; splitting it would only pass state around"
 )]
 fn run(args: &[String]) -> Result<ExitCode, String> {
-    let mut data: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/voice");
+    let mut data: PathBuf = crate::paths::evals("voice");
     let mut out: Option<PathBuf> = None;
     let mut model_dir: Option<PathBuf> = None;
     let mut it = args.iter();
