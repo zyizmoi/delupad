@@ -22,7 +22,9 @@ use gpui::{
 };
 
 use crate::app::Workspace;
-pub(crate) use region::{FolderView, Palette, Sidebar, StatusBar, TopBar, TouchSidebar};
+pub(crate) use region::{
+    FolderView, MobileLibrary, Palette, Sidebar, StatusBar, TopBar, TouchSidebar,
+};
 
 /// The region views of a window, made when first drawn.
 #[derive(Default)]
@@ -33,6 +35,7 @@ pub(crate) struct Views {
     pub(crate) palette: Option<Entity<Palette>>,
     pub(crate) folder: Option<Entity<FolderView>>,
     pub(crate) touch_sidebar: Option<Entity<TouchSidebar>>,
+    pub(crate) mobile_library: Option<Entity<MobileLibrary>>,
 }
 
 impl Workspace {
@@ -96,6 +99,21 @@ impl Workspace {
             .shell_views
             .folder
             .get_or_insert_with(|| cx.new(|cx| FolderView::new(&ws, folder_build, cx)))
+            .clone();
+        AnyView::from(v)
+            .cached(StyleRefinement::default().size_full())
+            .into_any_element()
+    }
+
+    /// The phone's home screen (its library) as a cached view filling its slot.
+    pub(crate) fn cached_mobile_library(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let ws = cx.entity();
+        let v = self
+            .shell_views
+            .mobile_library
+            .get_or_insert_with(|| {
+                cx.new(|cx| MobileLibrary::new(&ws, Workspace::mobile_library, cx))
+            })
             .clone();
         AnyView::from(v)
             .cached(StyleRefinement::default().size_full())

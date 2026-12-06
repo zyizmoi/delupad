@@ -1430,6 +1430,88 @@ no fps gain — the wait follows the compositor's pace, not the app's depth, and
 adds latency. The lever for that wait is the frame timeline (`ASurfaceTransaction_setFrameTimeline`,
 which wgpu does not expose) rather than more images.
 
+## Zed rendering parity (6 Dec 2026)
+
+An audit of Zed's text and UI rendering work against Delu Pad's own element code, at the vendored
+snapshot (`vendor/zed/upstream.toml`, Zed `0b8d056a5f`) and after the shell batches. The comparison
+is with Zed's editor (`crates/editor/src/element.rs` in the full clone), GPUI's text system and
+lists, and `crates/workspace`/`crates/project_panel`, plus the merged optimisation PRs around the
+snapshot. Each row says whether the pattern is adopted, missing, or not applicable here, and where.
+
+| Optimisation | State | Where, or why not |
+|---|---|---|
+| Cached regions (`AnyView::cached`) for chrome | Adopted | Sidebar, touch sidebar, top bar, status bar, folder page, palette, reader margin, Graph page and every graph panel (`apps/delu-pad/src/shell/mod.rs:40-160`, `apps/delu-pad/src/delu_graph/ui/page.rs:134-234`, `apps/delu-pad/src/delu_reader/glue.rs:222`), the editor (`apps/delu-pad/src/app.rs:4291`) and the phone's home library (`apps/delu-pad/src/shell/region.rs:76-80`). The phone's top bar and dock stay inline: a cached bar answered at the position it had before the window changed and the page bar slid (render-test regression), because the hitboxes a cached view replays are not invalidated by the slide and layout state it sits in; they are rebuilt with the Workspace render as before. Zed's pane and dock caching is `zed:crates/workspace/src/pane_group.rs:534`, `dock.rs:1352`. Settings and Trash stay inline: they are only on screen when no note is, nothing else notifies during their interactions except the Workspace that owns the values they show, and their own hovers go through `Context<Workspace>` listeners, so a cached copy would replay only on a background notify. Not measurable; left as they are. |
+| Editor lays out only the visible lines | Partial | The page is a GPUI `list` of blocks, so only the blocks in the viewport (+600 pt overdraw) are built, measured and prepainted (`apps/delu-pad/src/editor/render.rs:2918`; `vendor/zed/crates/gpui/src/elements/list.rs:1120-1210` measures and prepaints only that range). Inside one tall block, all its wrapped rows are still shaped and walked. Zed instead keeps a display map and builds `line_layouts` for `visible_display_row_range` only (`zed:crates/editor/src/element.rs:1170`, `:10665`). A row display map is the structural next step; prof-mac-web's probe measured the cost it would remove. |
+| `LineLayoutCache` reuse, `shape_line` vs `shape_text`, wrapped lines, font fallback | Adopted, plus block rows | GPUI swaps previous/current frame caches in `line_layout.rs:669-790`; the app's `Prepared` cache (256 blocks) skips shaping an unchanged block entirely (`apps/delu-pad/src/editor/text.rs:327-386`), and the new `CachedRows` cache reuses a block's visual rows and per-line row tops (same file, `rows_for`/`remember_rows`) instead of walking every line per frame. Font fallback is cached by the platform text system (vendor patches 0003, 0080, 0105). |
+| Glyph atlas: texture size, eviction, subpixel variants, scale | Adopted (parity) | `SUBPIXEL_VARIANTS_X = 4`, Y = 1 (`vendor/zed/crates/gpui/src/text_system.rs:53-56`), and `paint_glyph` snaps each origin to those variants before the atlas key (`window.rs:5723-5733`), exactly as Zed. The Metal atlas starts at 1024² and grows to 16384², with dedicated textures above 512 px and in-flight-frame tile removal (`vendor/zed/crates/gpui_apple/src/metal_atlas.rs:15-80`); wgpu the same. No app-specific limit is needed. |
+| `uniform_list` for fixed-height lists | Adopted where the list is long | Desktop sidebar tree (`apps/delu-pad/src/delu_shell.rs:1345`), folder rows and grid, catalogue, loose notes, font list and quick pages. The palette is capped at ~70 rows (commands + 5 recent or 8 matches + 4 folders + 12 tags, `delu_palette.rs`), the Graph table at 200 (`delu_graph/ui/lists.rs:821`), menus are short, so those stay ordinary lists. The phone library is now a virtual `List` of the sidebar model's rows (below). The tablet/drawer touch sidebar stays a cached region that builds its rows when it renders; its own scroll still builds every row, and it is the same model and row builder if it needs the list next. |
+| Element ids and keyed state (Zed #67222) | Adopted where state exists | Editor items keep their place through `ListState::splice` keyed by block (`editor/render.rs:1774`); a `RichTextElement` has no element state of its own (its data lives in `LayoutCache`), so it needs no id. The web probe measured stable row ids and saw no change (`prof-mac-web`, "Cross-platform frame cost"), so none was added. |
+| Paint culling: content mask, off-screen children | Adopted | Each glyph is skipped before its atlas lookup when its font box misses the content mask (`vendor/zed/crates/gpui/src/text_system/line.rs:824-846`), and the scene drops any primitive whose clipped bounds are empty (`vendor/zed/crates/gpui/src/scene.rs:225-229`). Lists paint only their visible items. Background runs are not culled per glyph, but the scene drops their quads and they are bounded by the visible block. Shadows stay the design's one plane shadow and popovers; no blur is used (CONSTITUTION Article 2). |
+| Notify discipline | Adopted | `cx.notify()` only when something visible changed, observed and event edges for cached regions, `window.refresh()` removed from menu/scroll components (PERFORMANCE.md batches 2-5), the idle-after-typing watcher loop fixed, and a phone library scroll now notifies the library view, which builds only the rows in view (the root renders as its ancestor; the other regions replay). The remaining per-frame sites are user-driven or timed at the exact due time (`ReaderSession::next_wake`). |
+| Text measurement: avoid max-content then wrap | Owned elsewhere / measured no-op | `request_measured_layout` is unkeyed today and the list's definite width avoids the max-content pass in the app; the keyed variant and the list double pass were built and measured by prof-mac-web's web probe: line-cache lookups halve, frame time unchanged (1.8 → 1.9 ms), so neither is in this tree. |
+| Images: decode off the thread, upload at the displayed size | Adopted | `DocImages` decodes on the background executor at the size shown and caches by display size (`apps/delu-pad/src/editor/image.rs:298-340`, `:526`), `img(..).load_visible_only()` defers a card's decode until it is painted in view (`vendor/zed/crates/gpui/src/elements/img.rs:209`), and the atlas drops tiles no window drew for 30 s or past 64 MiB. |
+
+### The phone library is a virtual list
+
+The phone's home screen built a row element for every note in the library on every frame it drew
+(and on every scroll step, because the scrollable was built inline by the Workspace). It now uses
+the sidebar's flattened model (`SidebarModel::phone_rows`, built only when the library, folds or
+folder order change) and a GPUI `List`, so a frame builds the rows in view plus the 600 pt overdraw
+(Zed's project panel draws its tree the same way: `zed:crates/project_panel/src/project_panel.rs:7784`).
+The page is a cached region (`shell::MobileLibrary`), so a scroll notifies the library (the root
+renders as its ancestor; the other regions replay), not the uncached Workspace body. Folders, the
+"Notes" label, the quick rows (Today, Inbox, Pinned, Graph) and the refused files keep their order,
+sizes and handlers; the "Show all n" rows, which only the desktop sidebar has, stay out of the
+phone list exactly as before.
+
+Measured by render counts and the rows-built counter (deterministic; the worktree build policy runs
+no release build, so frame times are the owner's gate):
+
+| Phone library, 200 notes | Before | After |
+|---|---:|---:|
+| Row elements built per frame | 205 (every row) | 12 (the rows in view; the first frame also measures the overdraw) |
+| Work in a scroll step | the root rebuilds every row inline | the root is composition; `MobileLibrary` builds the rows in view |
+
+Test: `app::render_tests::the_phone_library_builds_only_the_rows_in_view` and
+`app::render_tests::region_counts::a_phone_library_scroll_renders_the_library_only` (the latter needs
+`--features devtools`).
+
+### Rows are built once per block, not once per frame
+
+`RichTextElement::prepaint` used to walk every wrapped row of every visible block on every frame,
+into a fresh `Vec<Row>`, and `paint` filtered all rows again for each hard line to build its
+`paint_rows` tops (twice: backgrounds and glyphs). The rows and the per-line tops are now built once,
+kept in `LayoutCache` under the block's shaped lines (bounded at 256 blocks, like the shaped lines
+they come from) and reused while the lines, alignment, width and placeholder state are unchanged. A
+width or theme change builds them again, as does an edit (its shaped lines are a new `Rc`).
+
+Measured by the rows-built counter, 24 wrapping paragraphs at 1280 × 800:
+
+| | Rows built |
+|---|---:|
+| First frame | 166 |
+| Same frame again (scroll, blink) | 166; none built that frame when the test runs alone (the test asserts blocks are reused, since a test running in parallel can change the theme or font generation the key includes) |
+| After narrowing the page to 1000 px | 200, 34 more |
+
+Test: `app::render_tests::an_unchanged_frame_reuses_the_blocks_rows`. This removes the row walk and
+its allocations from the prepaint phase the web probe found dominant (1.3 ms of a 1.8 ms scroll
+frame); the frame-time change is left to the owner's gate. The per-line tops also remove the
+rows × lines filtering from paint.
+
+### What is left
+
+The one structural item from Zed's editor that Delu Pad does not have is a display map: one element
+that shapes and lays out the visible display rows of the note rather than one element tree per
+block. The web probe put the page's prepaint at 1.3 ms of a 1.8 ms scroll frame with the line cache
+answering 54 % of lookups, and showed that keyed measurement and keyed row ids do not move it. Inside
+one block an edit still shapes the block from end to end, so a 10,000-word paragraph is the
+pathological case (a normal paragraph is a few rows); a display map would reshape only the dirty
+rows. That change is large enough to need its own line of work; the visible-block list, the row
+cache above and the glyph-level culling already cover the parts that fit the block model. The scope
+and phases are in [note-page-element.md](../plans/note-page-element.md), which also records why
+avoiding the ancestor render (a `window.refresh`-only scroll) is not the fix: GPUI renders the
+window's root view every frame and a refresh disables every cached region for that frame.
+
 ## Android: asking the panel for 120 Hz (6 Dec 2026)
 
 The phone's own HUD settled the earlier question and opened a new one. With 0109 and 0111 on it, a
