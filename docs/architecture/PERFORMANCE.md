@@ -1089,3 +1089,122 @@ adb shell 'dumpsys gfxinfo app.delu.pad | grep "Total frames rendered"'
 
 The emulator cannot show a 120 Hz panel; the frame-rate work and the phone check are in the
 Perf HUD section (`display 120 Hz` and the measured `fps` during an animation).
+
+## Android while scrolling: frames on the display's vsync (6 Dec 2026)
+
+The owner's phone (Oppo Find X9 Pro, 120 Hz; personal APK `0.1.0+25d8d53`) reported 45.6 fps while
+scrolling a note, with 240 frames in the ring, a frame that cost 2.9 ms on average and **none** over
+the 8.3 ms budget (`0 of 240`). Process CPU was 30.1 %, RSS 313 MiB, wake-ups 9.78/s. Our work was
+not the bottleneck: the frames were not reaching the display.
+
+**What the numbers said.** Nothing in the frame was slow (2.9 ms of an 8.3 ms budget, none over),
+so the missing time was outside our frame code and the frames were not coming from the display —
+the loop had no vsync source and GPUI's two frame hooks were dead (both below). The atlas line
+(`99.9 %`) is a *hit rate* — the share of glyph lookups answered by the atlas, not how full it is —
+so it says the atlas was being reused, not evicted. `lines 28.4 %` is the two-frame shaped-line
+cache's hit rate, and a scroll into new text misses by nature; both costs sit inside `paint`
+(1.2 ms). The HUD's `wake` figure is `/proc/self/status`, which on Android is the process's
+thread-group leader (the Java UI thread), not `android_main`, so it does not describe the loop; the
+loop's own counters are the ones measured below.
+
+**Cause 1: the platform's frame hooks were not wired.** `AndroidWindow` implements
+`PlatformWindow::schedule_frame` (0107's frame demand) and `frame_waker` (0108's "wake the sleeping
+loop"), but `AndroidWindowHandle` — the object GPUI actually holds, `open_window` returns it and
+`App` stores it — forwarded 50 of the trait's methods and not those two. The trait's defaults (`no-op`,
+`None`) swallowed both. So, in code that shipped: the 0107 interval grid never saw a demand and
+never paced a frame, and an invalidation never woke the loop. The old `run` loop hid it by calling
+`dispatch_request_frame` on every turn of the loop; frames therefore followed input events and the
+loop's own 16 ms heartbeat, and a 120 Hz panel was only ever fed as fast as touches arrived.
+
+**Cause 2: nothing asked the display for a frame.** Even with the hooks wired, the loop had no vsync
+source. 0107's grid computed `next_due` from *after* the last frame (`max(now, due) + interval`)
+and ALooper takes a whole-millisecond timeout (8.333 ms at 120 Hz becomes 9 and 8 ms alternating), so
+the frame's own cost plus present time landed past the deadline often enough to cost a whole vsync.
+Zed paces macOS from a `CADisplayLink` that runs while frames are needed; Android's equivalent is
+`AChoreographer`, which Flutter and Skia use for the same reason.
+
+**Fix (vendor patch 0109).** `VsyncClock` owns the frame source: a helper thread with its own
+`ALooper` holds an `AChoreographer`, posts one frame callback per requested frame and wakes the app
+thread from it. The loop arms it while `has_frame_demand` is set, clears the demand when the frame is
+served and draws on the callback, so a frame lands on the compositor's grid at whatever rate the
+panel is running. A frame that overruns loses its own slot instead of delaying the next, and an idle
+window posts no callback. Input that arrives between ticks is drawn at once (once per tick), as
+`gpui_macos`'s `draw_after_input` does, so a keystroke or a finger's move is not held for a whole
+refresh; the present still waits for the next vsync. The helper thread exists because a source
+dispatched inside `ALooper_pollOnce` comes back as `ALOOPER_POLL_CALLBACK`, which `android-activity`
+logs at error level on every frame; its own `poll_events` stays the only way to pump the activity,
+so the clock gets a looper of its own.
+
+**Environment.** The `delu_phone` AVD (`sdk_gphone64_arm64`, API 36, 1080 × 2400, 60 Hz, Vulkan on
+llvmpipe) on an M-series Mac; debug APKs from this tree (`scripts/android-build.sh` with
+`--features perf-hud`, `adb install -r`), the long scroll note open, soft keyboard down. The emulator
+cannot present at 120 Hz, so it cannot show the phone's failure directly; judge the cadence and the
+lost vsyncs.
+
+**Method.** `dumpsys SurfaceFlinger --timestats -clear`, then six 500 ms `input swipe`s (3 s of
+continuous scrolling), then `--timestats -dump`: `totalFrames`, `totalP2PTime` (present-to-present)
+and the `presentToPresent` histogram are SurfaceFlinger's own view of what reached the display. CPU
+is `user + system` ticks of `android_main` from `/proc/<pid>/task/<tid>/stat` (100 ticks a second).
+The HUD is read from a screenshot after the same burst of eight 700 ms swipes.
+
+| Metric | Before (0107 + 0108) | After (0109) |
+|---|---:|---:|
+| Frames the app presented while scrolling (HUD, 240-frame ring) | 130.0 a second | 59.8 a second |
+| Frames SurfaceFlinger latched, 3 s of scrolling | 188 (3008 ms, 62.5 fps) | 189 (3019 ms, 62.6 fps) |
+| One 4 s drag: presents / present-to-present | 244 / 3913 ms (62.3 fps) | 245 / 3926 ms (62.4 fps) |
+| `android_main` CPU, 4.93 s of scripted scrolling | 444 ticks (4.44 s, 90 % of one core) | 225 ticks (2.25 s, 46 %) |
+| `android_main` voluntary switches in that scroll | 53 | 830 |
+| HUD process CPU / RSS | 96.6 % / 209 MiB | 57.0 % / 209 MiB |
+| HUD frame work: average / max / p99 | 0.8 / 4.3 / 1.6 ms | 1.1 / 7.2 / 2.9 ms |
+| HUD input→paint: last / p95 | 4.3 / 1.1 ms | 12.8 / 10.2 ms |
+| Idle: presents / `android_main` wake-ups / CPU | 0 / 16 per s / 0.3 % | 0 / 16 per s / 0.2 % |
+| `ALOOPER_POLL_CALLBACK` error lines in logcat | — | 0 |
+
+The two halves of the bug show up in that table. **The app presented 130 frames a second on a
+60 Hz display**: 60 of them were shown, the rest were latched over by the next vsync, and the main
+thread spent 44 ms of every 50 ms of the scroll producing them (llvmpipe renders in software on the
+emulator, so the figure is the whole render, not just our frame code; the phone's 30 % is the same
+shape with a real GPU). **The loop never slept** (53 switches in 4.9 s): it drew whenever input woke
+it and went straight back to work. After 0109 it presents once per display frame — 59.8 a second,
+SurfaceFlinger's 62.6 — on 46 % of a core, and sleeps between frames (830 switches: one per vsync
+and one per input batch).
+
+`input→paint` reads higher because it now includes the wait for the frame start: the draw happens
+when the compositor begins the frame (or at once, for the first input of a period), so the 12.8 ms
+is mostly waiting, and the frame it produces is the one that vsync latches. Before, the draw began
+with the input and the present could still wait a whole refresh — and there were 2.2 presents per
+display frame, most of them thrown away.
+
+At 60 Hz the app was already reaching the display during a fast scripted drag, so SurfaceFlinger's
+fps barely moves between the halves; what changes is where the frames come from and what a frame
+costs. The phone's 45.6 fps is the same bug with half the budget: the loop presented whenever input
+woke it (2.2 presents per display frame here), so at 120 Hz each of those presents was one more
+chance to miss the 8.3 ms deadline, and the work of the presents the display never showed was spent
+anyway. With one frame per display frame, drawn when the compositor schedules it, the same 2.9 ms of
+work leaves 5.4 ms of the 8.3 ms budget unused.
+
+**Which threads spend the CPU.** Not a driver thread and not the IME: `simpleperf record -e
+cpu-clock` during a scroll put 47 of 49 samples on `android_main` (the thread that runs the loop,
+GPUI's draw and, on the emulator, llvmpipe's software rasterisation), and `top -H` agrees. The
+`wgpu-atlas-reclaim` thread, the IME and the mailbox threads took no measurable share. So the 30 %
+the phone reported was our own loop presenting frames the display never showed, at twice the
+display's rate.
+
+RSS (209 MiB on the emulator, 313 MiB on the phone) is the debug build, not the atlas: `dumpsys
+meminfo` attributes 133 MiB of RSS to code, of which the 67 MB `libdelu_pad.so` alone is mapped
+straight out of the APK (the release APK is 23.5 MB for the same code); the native heap is 27 MiB
+(font caches, the atlas pages and their upload scratch), `.jar` mmap 44 MiB is the Android
+framework, shared with every process. Nothing there grows while scrolling.
+
+Atlas growth is page-at-a-time and bounded, as on Zed's other backends: a packed page is 1024² (R8,
+1 MiB; RGBA8, 4 MiB for subpixel and colour), a new page is allocated only when the last has no
+room, a page whose tiles are all released is freed once the GPU has finished with it (the
+`wgpu-atlas-reclaim` poll), and at most 16,384 tiles are packed into one page. A 2.6× phone needs
+about a page for a screen of body text, and the 100 % hit rate during a scroll says the pages were
+reused rather than re-rasterised.
+
+The HUD's panel is now opaque (`Token::Raised`, no alpha): at 86 % the note's text showed through and
+the figures stopped being readable over dense text.
+
+Reproduce: the six-swipe measurement is the one above. `--timestats` needs no root on the emulator;
+`input swipe` at the same coordinates and duration makes the runs comparable.
