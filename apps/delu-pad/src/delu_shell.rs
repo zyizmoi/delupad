@@ -1874,9 +1874,9 @@ impl Workspace {
     }
 
     /// The cadence dropdown under the top bar's "After each paragraph".
-    pub(crate) fn shell_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn shell_menus(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::design::{MenuItem, Popover};
-        let mut out: Vec<AnyElement> = self.library_menu(cx).into_iter().collect();
+        let mut out: Vec<AnyElement> = self.library_menu(window, cx).into_iter().collect();
         let (true, Some(b)) = (self.shell.cadence_open, self.shell.cadence_bounds.get()) else {
             return out;
         };
@@ -1970,80 +1970,94 @@ impl Workspace {
 
     /// The library menu under the library name: the libraries (top-level folders) with the one in front
     /// checked, then Add folder and Settings.
-    fn library_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn library_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover, menu_w};
-        let (true, Some(b)) = (self.shell.lib_open, self.shell.lib_bounds.get()) else {
-            return None;
-        };
-        let close = |w: &mut Self, cx: &mut Context<Self>| {
-            w.shell.lib_open = false;
-            cx.notify();
-        };
-        let mut menu = Popover::new("library-menu")
-            .menu()
-            .w(px(menu_w::SM))
-            .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
-            .keyboard(crate::docmenu::on_ws(cx, close))
-            .child(MenuLabel::new("Libraries"));
-        let front = self.store.active_top();
-        for (key, name, _, _) in self.store.shown_tops() {
-            let label = if name.is_empty() {
-                "Delu Notes".to_owned()
-            } else {
-                name
-            };
-            let on = front.as_deref() == Some(key.as_str());
-            menu = menu.child(
-                MenuItem::new(SharedString::from(format!("library-{key}")))
-                    .label(label)
-                    .checked(on)
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        w.shell.lib_open = false;
-                        if w.store.set_active_top(&key) {
-                            cx.defer(crate::settings::top_switched);
-                        }
-                        cx.notify();
-                    })),
-            );
+        // stays drawn for its exit (design/motion.md, "Slash menu and menus")
+        let pres = crate::design::motion::presence("library-menu", 0, self.shell.lib_open, window);
+        if self.shell.lib_open {
+            self.library_menu_last.set(true);
         }
-        menu = menu
-            .child(MenuSeparator::new())
-            .child(
-                MenuItem::new("library-add")
-                    .icon("folder-plus")
-                    .label("Add folder\u{2026}")
-                    .shortcut(crate::shortcuts::hint(
-                        "workspace::OpenFolder",
-                        "\u{21e7}\u{2318}O",
-                    ))
-                    .on_click(cx.listener(|w, _, window, cx| {
-                        w.shell.lib_open = false;
-                        w.open_folder_dialog(window, cx);
-                    })),
+        if !pres.shown() {
+            self.library_menu_last.set(false);
+            return None;
+        }
+        // the sidebar is replaced by Settings' column, and leaving Settings takes no ghost along
+        if self.view == View::Settings {
+            return None;
+        }
+        let b = self.shell.lib_bounds.get()?;
+        crate::design::menu::while_leaving(pres.leaving(), || {
+            let close = |w: &mut Self, cx: &mut Context<Self>| {
+                w.shell.lib_open = false;
+                cx.notify();
+            };
+            let mut menu = Popover::new("library-menu")
+                .debug_selector("library-menu")
+                .menu()
+                .w(px(menu_w::SM))
+                .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
+                .keyboard(crate::docmenu::on_ws(cx, close))
+                .child(MenuLabel::new("Libraries"));
+            let front = self.store.active_top();
+            for (key, name, _, _) in self.store.shown_tops() {
+                let label = if name.is_empty() {
+                    "Delu Notes".to_owned()
+                } else {
+                    name
+                };
+                let on = front.as_deref() == Some(key.as_str());
+                menu = menu.child(
+                    MenuItem::new(SharedString::from(format!("library-{key}")))
+                        .label(label)
+                        .checked(on)
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.shell.lib_open = false;
+                            if w.store.set_active_top(&key) {
+                                cx.defer(crate::settings::top_switched);
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            menu = menu
+                .child(MenuSeparator::new())
+                .child(
+                    MenuItem::new("library-add")
+                        .icon("folder-plus")
+                        .label("Add folder\u{2026}")
+                        .shortcut(crate::shortcuts::hint(
+                            "workspace::OpenFolder",
+                            "\u{21e7}\u{2318}O",
+                        ))
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.shell.lib_open = false;
+                            w.open_folder_dialog(window, cx);
+                        })),
+                )
+                .child(
+                    MenuItem::new("library-settings")
+                        .debug_selector(|| "library-settings-row".into())
+                        .icon("sliders")
+                        .label("Settings")
+                        .shortcut("\u{2318},")
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.shell.lib_open = false;
+                            w.show_view(View::Settings, cx);
+                        })),
+                );
+            let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, None);
+            Some(
+                deferred(
+                    anchored()
+                        .anchor(corner)
+                        .position(pos)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(menu.fit(crate::design::room(pos, corner))),
+                )
+                .with_priority(2)
+                .into_any_element(),
             )
-            .child(
-                MenuItem::new("library-settings")
-                    .debug_selector(|| "library-settings-row".into())
-                    .icon("sliders")
-                    .label("Settings")
-                    .shortcut("\u{2318},")
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.shell.lib_open = false;
-                        w.show_view(View::Settings, cx);
-                    })),
-            );
-        let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, None);
-        Some(
-            deferred(
-                anchored()
-                    .anchor(corner)
-                    .position(pos)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(menu.fit(crate::design::room(pos, corner))),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        })
     }
 
     /// The window has no home page: with no note picked it opens the most recently edited one, unless the
