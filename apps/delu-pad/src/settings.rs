@@ -119,9 +119,19 @@ fn quick_new_markdown(p: &Preferences, markdown_folder: bool) -> bool {
     }
 }
 
+/// The preferences schema this build writes. Bump it when an existing default changes, and add
+/// the matching step to [`migrate_prefs`]; a new key needs no bump (a missing key takes the
+/// current default). Every save writes the value.
+const PREFS_SCHEMA: u16 = 1;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    /// The schema this file was written with; 0 in files from before schemas. The field-level
+    /// `#[serde(default)]` is deliberate: the struct's own `#[serde(default)]` would fill a
+    /// missing key from `Default` (the current schema), and an old file would never migrate.
+    #[serde(default)]
+    pub prefs_schema: u16,
     /// Document theme id (themes.rs); empty in files from before themes, see `feishu`.
     pub theme: String,
     /// The old two-way switch, still written so older builds keep the base style.
@@ -264,6 +274,7 @@ pub fn migrate_ask_due() -> bool {
 impl Default for Preferences {
     fn default() -> Self {
         Preferences {
+            prefs_schema: PREFS_SCHEMA,
             open_folders: Vec::new(),
             theme: String::new(),
             feishu: true,
@@ -308,6 +319,33 @@ impl Default for Preferences {
             voice: Default::default(),
         }
     }
+}
+
+/// Brings `p` up to [`PREFS_SCHEMA`]. A stored value equal to the old default at its schema was
+/// written out by an older save and takes the new default; any other value is a choice and stays.
+/// Returns true when the file was below the current schema, so the caller writes it back and
+/// stamps the schema even when no value moved.
+fn migrate_prefs(p: &mut Preferences) -> bool {
+    let from = p.prefs_schema;
+    if from >= PREFS_SCHEMA {
+        // A file from a newer build keeps its schema: a downgrade must not lower it.
+        return false;
+    }
+    // Schema 0 -> 1 (6 Dec 2026): the owner's GPU UI defaults. Each comparison is the rule, not a
+    // simplification: a value differing from the old default was chosen and is kept.
+    if from < 1 {
+        if p.hide_outline {
+            p.hide_outline = false;
+        }
+        if !p.paragraph_focus {
+            p.paragraph_focus = true;
+        }
+        if !p.typewriter {
+            p.typewriter = true;
+        }
+    }
+    p.prefs_schema = PREFS_SCHEMA;
+    true
 }
 
 impl Preferences {
@@ -356,6 +394,14 @@ pub fn load() {
         p.feishu = look.feishu.unwrap_or(d.feishu);
         p.doc_family = look.doc_family.unwrap_or(d.doc_family);
         p.doc_size = look.doc_size.unwrap_or(d.doc_size);
+    }
+    // A file from before the schemas gets its written-out defaults moved, and is stamped at once.
+    // This runs before the page-only web state below: a consent answer and a dev proxy pick belong
+    // to this page, not to the saved file. A failed write re-runs next launch, which is harmless.
+    if migrate_prefs(&mut p)
+        && let Err(e) = write_prefs(&p)
+    {
+        log::warn!("settings: migrating preferences: {e:#}");
     }
     // The web keeps a key in the tab's memory only, so a page load starts a new key session: the
     // consent answer does not outlive the key (design §4.1). Later loads in the same page (a top
@@ -667,11 +713,17 @@ pub fn prefs() -> Preferences {
     }
 }
 
-pub(crate) fn save(p: &Preferences) -> anyhow::Result<()> {
+/// Writes only `preferences.json`: owner-only, written beside and renamed in, synced (app data,
+/// not a note). [`load`]'s migration uses it before the page-only web state exists.
+fn write_prefs(p: &Preferences) -> anyhow::Result<()> {
     let root = crate::store::Store::settings_dir();
     delu_doc::vfs::create_private_dir_all(&root)?;
-    // Owner-only, written beside and renamed in, synced (app data, not a note).
     delu_doc::vfs::write_private(path(), serde_json::to_vec_pretty(p)?)?;
+    Ok(())
+}
+
+pub(crate) fn save(p: &Preferences) -> anyhow::Result<()> {
+    write_prefs(p)?;
     // The document theme, font and 正文字号 are the top-level folder in front's (W21).
     if let Some(root) = look_dir() {
         let look = crate::store::FolderLook {
@@ -4450,7 +4502,7 @@ mod localization_tests {
 
 #[cfg(test)]
 mod preference_tests {
-    use super::Preferences;
+    use super::{PREFS_SCHEMA, Preferences, migrate_prefs};
 
     #[test]
     fn new_preferences_use_feishu_without_overriding_saved_themes() {
@@ -4479,6 +4531,7 @@ mod preference_tests {
     fn gpu_ui_ideas_are_on_by_default() {
         use crate::design::motion::{Level, level_of_setting};
         let p = Preferences::default();
+        assert_eq!(p.prefs_schema, PREFS_SCHEMA, "a new file is current");
         assert!(!p.hide_outline, "the document outline is shown");
         assert!(p.paragraph_focus, "W3 paragraph fog is on");
         assert!(p.typewriter, "typewriter mode is on");
@@ -4487,17 +4540,163 @@ mod preference_tests {
             Level::Playful,
             "the default level plays W2, W5, A3, D1, D2, D3, G5 and T3"
         );
-        // A file that never stored these keys reads with the same defaults…
+        // A file that never stored these keys reads with the same defaults, and reads as old…
         let old: Preferences = serde_json::from_str("{}").expect("reads");
+        assert_eq!(old.prefs_schema, 0, "no schema means schema 0");
         assert!(!old.hide_outline && old.paragraph_focus && old.typewriter);
         assert_eq!(level_of_setting(&old.motion), Level::Playful);
-        // …and a stored choice wins, so a person who turned one off keeps it off.
+        // …and at the current schema a stored choice wins, so a person who turned one off keeps it off.
         let chosen: Preferences = serde_json::from_str(
-            r#"{"hide_outline":true,"paragraph_focus":false,"typewriter":false,"motion":"low"}"#,
+            r#"{"prefs_schema":1,"hide_outline":true,"paragraph_focus":false,"typewriter":false,"motion":"low"}"#,
         )
         .expect("reads");
         assert!(chosen.hide_outline && !chosen.paragraph_focus && !chosen.typewriter);
         assert_eq!(level_of_setting(&chosen.motion), Level::Gentle);
+    }
+
+    /// A file written before schemas has no `prefs_schema` (0) where `Preferences::default()` is
+    /// current; the field's own `#[serde(default)]` is what keeps them apart.
+    #[test]
+    fn a_file_without_a_schema_reads_as_old() {
+        assert_eq!(Preferences::default().prefs_schema, PREFS_SCHEMA);
+        let old: Preferences = serde_json::from_str("{}").expect("reads");
+        assert_eq!(old.prefs_schema, 0);
+    }
+
+    /// Schema 0 wrote the old defaults out; at schema 1 those values move to the new defaults and
+    /// the schema is stamped. A second pass is a no-op.
+    #[test]
+    fn the_schema_0_defaults_move_to_the_new_ones() {
+        let mut p: Preferences = serde_json::from_str(
+            r#"{"hide_outline":true,"paragraph_focus":false,"typewriter":false}"#,
+        )
+        .expect("reads");
+        assert_eq!(p.prefs_schema, 0);
+        assert!(migrate_prefs(&mut p), "a schema-0 file is written back");
+        assert_eq!(
+            (p.hide_outline, p.paragraph_focus, p.typewriter),
+            (false, true, true)
+        );
+        assert_eq!(p.prefs_schema, PREFS_SCHEMA);
+        // Migrating twice equals migrating once, and asks for no second write.
+        assert!(!migrate_prefs(&mut p));
+        assert_eq!(
+            (
+                p.hide_outline,
+                p.paragraph_focus,
+                p.typewriter,
+                p.prefs_schema
+            ),
+            (false, true, true, PREFS_SCHEMA)
+        );
+    }
+
+    /// A value that differed from the schema-0 default was a choice; the rule keeps it rather than
+    /// writing a constant. (For these three the choice is already the new default.)
+    #[test]
+    fn a_choice_that_differed_from_the_old_default_survives() {
+        let mut p: Preferences = serde_json::from_str(
+            r#"{"hide_outline":false,"paragraph_focus":true,"typewriter":true}"#,
+        )
+        .expect("reads");
+        assert!(migrate_prefs(&mut p));
+        assert_eq!(
+            (p.hide_outline, p.paragraph_focus, p.typewriter),
+            (false, true, true)
+        );
+        assert_eq!(p.prefs_schema, PREFS_SCHEMA);
+    }
+
+    /// A file already at the current schema never runs the old rule: there, an old-default value is
+    /// a choice and is left alone.
+    #[test]
+    fn a_current_schema_file_keeps_its_values() {
+        let mut p: Preferences = serde_json::from_str(
+            r#"{"prefs_schema":1,"hide_outline":true,"paragraph_focus":false,"typewriter":false}"#,
+        )
+        .expect("reads");
+        assert!(!migrate_prefs(&mut p));
+        assert!(p.hide_outline && !p.paragraph_focus && !p.typewriter);
+        assert_eq!(p.prefs_schema, PREFS_SCHEMA);
+    }
+
+    /// A downgrade does not lower a newer file's schema or touch its values.
+    #[test]
+    fn a_newer_schema_file_is_left_alone() {
+        let mut p: Preferences = serde_json::from_str(
+            r#"{"prefs_schema":9,"hide_outline":true,"paragraph_focus":false,"typewriter":false}"#,
+        )
+        .expect("reads");
+        assert!(!migrate_prefs(&mut p));
+        assert_eq!(p.prefs_schema, 9);
+        assert!(p.hide_outline && !p.paragraph_focus && !p.typewriter);
+    }
+
+    /// A save writes every key, the schema included (there is no `skip_serializing_if`), so the
+    /// next launch knows which defaults the file was written with.
+    #[test]
+    fn a_save_writes_the_schema_and_the_three_keys() {
+        let json = serde_json::to_value(Preferences::default()).expect("serializes");
+        let obj = json.as_object().expect("an object");
+        assert_eq!(obj["prefs_schema"].as_u64(), Some(u64::from(PREFS_SCHEMA)));
+        for (key, value) in [
+            ("hide_outline", false),
+            ("paragraph_focus", true),
+            ("typewriter", true),
+        ] {
+            assert_eq!(
+                obj.get(key).and_then(serde_json::Value::as_bool),
+                Some(value),
+                "{key} is written even at its default"
+            );
+        }
+    }
+
+    /// `load` migrates an old file and writes the stamp once; a file already at the current schema
+    /// is a choice and is not rewritten.
+    #[gpui::test]
+    fn load_migrates_an_old_file_once_and_leaves_a_current_one(cx: &mut gpui::TestAppContext) {
+        crate::test_state::fresh(cx);
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+
+        std::fs::write(
+            &file,
+            r#"{"hide_outline":true,"paragraph_focus":false,"typewriter":false}"#,
+        )
+        .expect("writes the old fixture");
+        crate::settings::load();
+        let p = crate::settings::prefs();
+        assert_eq!(
+            (p.hide_outline, p.paragraph_focus, p.typewriter),
+            (false, true, true),
+            "the written-out old defaults moved"
+        );
+        assert_eq!(p.prefs_schema, PREFS_SCHEMA);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).expect("the migrated file"))
+                .expect("json");
+        assert_eq!(
+            saved["prefs_schema"].as_u64(),
+            Some(u64::from(PREFS_SCHEMA))
+        );
+        assert_eq!(saved["hide_outline"].as_bool(), Some(false));
+        assert_eq!(saved["paragraph_focus"].as_bool(), Some(true));
+        assert_eq!(saved["typewriter"].as_bool(), Some(true));
+
+        let current =
+            br#"{"prefs_schema":1,"hide_outline":true,"paragraph_focus":false,"typewriter":true}"#;
+        std::fs::write(&file, current).expect("writes the current fixture");
+        crate::settings::load();
+        let p = crate::settings::prefs();
+        assert!(
+            p.hide_outline && !p.paragraph_focus && p.typewriter,
+            "the current schema is a choice and keeps it"
+        );
+        assert_eq!(
+            std::fs::read(&file).expect("the current file"),
+            current,
+            "a current file is not rewritten"
+        );
     }
 
     /// Files from the days of an interface-language setting (`english`, `language`) still load.
