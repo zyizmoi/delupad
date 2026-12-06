@@ -333,6 +333,9 @@ pub struct LayoutCache {
     /// rows adds nothing.
     #[cfg(test)]
     rows_built: std::cell::Cell<u64>,
+    /// Blocks whose rows were reused, ever (tests).
+    #[cfg(test)]
+    rows_reused: std::cell::Cell<u64>,
 }
 
 /// A block's visual rows as last built, kept while its shaped lines, alignment and width stay
@@ -399,11 +402,16 @@ impl LayoutCache {
         placeholder: bool,
     ) -> Option<(Rc<Vec<Row>>, Rc<Vec<Vec<Pixels>>>)> {
         let c = self.rows.get(&id)?;
-        (Rc::ptr_eq(&c.lines, lines)
+        let hit = Rc::ptr_eq(&c.lines, lines)
             && c.align == align
             && c.width_bits == f32::from(width).to_bits()
-            && c.placeholder == placeholder)
-            .then(|| (c.rows.clone(), c.tops.clone()))
+            && c.placeholder == placeholder;
+        #[cfg(test)]
+        if hit {
+            self.rows_reused
+                .set(self.rows_reused.get().saturating_add(1));
+        }
+        hit.then(|| (c.rows.clone(), c.tops.clone()))
     }
 
     /// Keeps the rows just built for `id`, bounded like the shaped blocks they come from.
@@ -445,6 +453,12 @@ impl LayoutCache {
     #[cfg(test)]
     pub(crate) fn rows_built(&self) -> u64 {
         self.rows_built.get()
+    }
+
+    /// Blocks whose rows were reused, ever (tests).
+    #[cfg(test)]
+    pub(crate) fn rows_reused(&self) -> u64 {
+        self.rows_reused.get()
     }
 }
 

@@ -4219,8 +4219,6 @@ impl Workspace {
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
-        let mut phone_top_cached = (self.view == View::Doc && compact && !self.focus_mode.on())
-            .then(|| self.cached_phone_top_bar(cx));
         let mut status_cached = (self.view == View::Doc && !compact && !self.focus_mode.on())
             .then(|| self.cached_status_bar(if touch { mobile_env.safe.bottom } else { 0. }, cx));
         let main = match self.view {
@@ -4257,9 +4255,7 @@ impl Workspace {
                             if self.focus_mode.on() {
                                 self.focus_bar(cx)
                             } else if compact {
-                                phone_top_cached
-                                    .take()
-                                    .unwrap_or_else(|| self.phone_top_bar(cx).into_any_element())
+                                self.phone_top_bar(cx).into_any_element()
                             } else {
                                 top_cached
                                     .take()
@@ -4314,7 +4310,7 @@ impl Workspace {
                 })
                 .child(if compact {
                     if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() {
-                        self.cached_phone_dock(cx)
+                        self.phone_dock(window, cx).into_any_element()
                     } else {
                         div().into_any_element()
                     }
