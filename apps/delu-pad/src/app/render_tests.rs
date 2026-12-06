@@ -9666,3 +9666,98 @@ fn a_key_after_a_press_inside_a_selection_does_not_move_the_run(cx: &mut TestApp
     cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
 }
+
+#[gpui::test]
+fn text_drag_touch_long_press_on_a_selection_moves_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    let arm = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .can_arm_debug(press)
+    });
+    // A real touch, held for the recognizer's long-press delay.
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(1),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (1200., 800.));
+    let phase = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_phase_debug()
+    });
+    assert!(
+        cx.debug_bounds("text-drag-card").is_some(),
+        "a long press on a selection lifts it: {arm:?} {phase:?}"
+    );
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(1),
+        phase: gpui::TouchPhase::Moved,
+        position: target,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(1),
+        phase: gpui::TouchPhase::Ended,
+        position: target,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx, &ws, (1200., 800.));
+    let moved = body_text(&ws, cx, block);
+    assert_ne!(moved, "one two three four five", "the run moved: {moved:?}");
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert_eq!(selected, "two three");
+}
+
+#[gpui::test]
+fn text_drag_touch_long_press_on_unselected_text_still_selects_a_word(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 5) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        cx.debug_bounds("text-drag-card").is_none(),
+        "unselected text gets a word selection, not a lift"
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert_eq!(selected, "two");
+}

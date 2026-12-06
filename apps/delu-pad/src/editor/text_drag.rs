@@ -371,7 +371,7 @@ impl Editor {
         self.restart_blink(window, cx);
     }
 
-    pub(super) fn text_drag_active(&self) -> bool {
+    pub(crate) fn text_drag_active(&self) -> bool {
         self.text_drag.is_some()
     }
 
@@ -384,7 +384,42 @@ impl Editor {
         d.phase == Phase::Moving && d.covered.contains(&id)
     }
 
-    pub(super) fn text_drag_move(
+    /// Lift an armed run now: the pointer threshold (or a touch long press)
+    /// has been passed. Sets the card, hides the source run and starts the
+    /// speculative reflow; safe to call once.
+    pub(crate) fn lift_text_drag(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self
+            .text_drag
+            .as_ref()
+            .is_none_or(|d| d.phase != Phase::Armed)
+        {
+            return;
+        }
+        let text = self.core.selected_text().replace('\n', " ");
+        let covered = self.selected_text_blocks();
+        let source = self.text_drag.as_ref().map(|d| d.source);
+        let reflow = (motion::level() != motion::Level::Off)
+            .then(|| source)
+            .flatten()
+            .and_then(|s| {
+                (s.anchor.block == s.head.block)
+                    .then(|| Reflow::start(self, s.anchor.block, s))
+                    .flatten()
+            });
+        if let Some(d) = self.text_drag.as_mut() {
+            d.at = at;
+            d.phase = Phase::Moving;
+            d.card_text = text;
+            d.covered = covered;
+            d.reflow = reflow;
+        }
+        self.menu = None;
+        self.slash = None;
+        self.toolbar_hidden = true;
+        self.update_text_drag_target(at, cx);
+    }
+
+    pub(crate) fn text_drag_move(
         &mut self,
         at: Point<Pixels>,
         pressed: bool,
@@ -406,26 +441,8 @@ impl Editor {
             if f32::from(delta.x).hypot(f32::from(delta.y)) < ARM_PX {
                 return;
             }
-            let text = self.core.selected_text().replace('\n', " ");
-            let covered = self.selected_text_blocks();
-            let source = self.text_drag.as_ref().map(|d| d.source);
-            let reflow = (motion::level() != motion::Level::Off)
-                .then(|| source)
-                .flatten()
-                .and_then(|s| {
-                    (s.anchor.block == s.head.block)
-                        .then(|| Reflow::start(self, s.anchor.block, s))
-                        .flatten()
-                });
-            if let Some(d) = self.text_drag.as_mut() {
-                d.phase = Phase::Moving;
-                d.card_text = text;
-                d.covered = covered;
-                d.reflow = reflow;
-            }
-            self.menu = None;
-            self.slash = None;
-            self.toolbar_hidden = true;
+            self.lift_text_drag(at, cx);
+            return;
         }
         self.update_text_drag_target(at, cx);
         cx.notify();
@@ -485,7 +502,7 @@ impl Editor {
 
     /// Pointer up (or a cancel with `None`). A valid target is one edit; an
     /// armed press that never moved collapses to a caret.
-    pub(super) fn drop_text_drag(
+    pub(crate) fn drop_text_drag(
         &mut self,
         at: Option<Point<Pixels>>,
         window: &mut Window,
@@ -494,6 +511,7 @@ impl Editor {
         let Some(d) = self.text_drag.take() else {
             return;
         };
+        self.touch_lift = false;
         self.drag_at = None;
         self.drag_scrolled = None;
         self.drag_active = None;
@@ -536,10 +554,11 @@ impl Editor {
 
     /// Esc, a lost window or a pointer cancel: no edit, the selection is the
     /// one from before the lift.
-    pub(super) fn cancel_text_drag(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn cancel_text_drag(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.text_drag.take().is_none() {
             return;
         }
+        self.touch_lift = false;
         self.drag_at = None;
         self.drag_scrolled = None;
         self.drag_active = None;
@@ -695,6 +714,23 @@ impl Editor {
 #[cfg(test)]
 impl Editor {
     /// Test-only: what the drag reads from `at`, and the target it kept.
+    pub(crate) fn text_drag_phase_debug(&self) -> (Option<&'static str>, bool) {
+        (
+            self.text_drag.as_ref().map(|d| match d.phase {
+                Phase::Armed => "armed",
+                Phase::Moving => "moving",
+            }),
+            self.touch_lift,
+        )
+    }
+
+    pub(crate) fn can_arm_debug(&self, at: gpui::Point<gpui::Pixels>) -> (bool, bool) {
+        let Some((p, _)) = self.pos_at(at) else {
+            return (false, false);
+        };
+        (self.core.selection_holds(p), self.can_arm_text_drag(p))
+    }
+
     pub(crate) fn text_drag_debug(
         &self,
         at: gpui::Point<gpui::Pixels>,

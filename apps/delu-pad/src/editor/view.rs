@@ -258,6 +258,8 @@ pub struct Editor {
     pub dragging: bool,
     /// A run lifted by a pointer press inside the selection (`text_drag`).
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
+    /// A touch long press lifted the selection; the finger moves the run.
+    pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
     pub(super) marquee: Option<Marquee>,
     /// A touch long press selected a word and its drag extends the selection (iOS).
@@ -644,6 +646,7 @@ impl Editor {
             marked: None,
             dragging: false,
             text_drag: None,
+            touch_lift: false,
             marquee: None,
             long_press: false,
             drag_at: None,
@@ -3644,9 +3647,26 @@ impl Editor {
     ) {
         match ev.phase {
             TouchPhase::Started => {
+                if self.text_drag.is_some() {
+                    return;
+                }
                 let Some((pos, _)) = self.pos_at(ev.position) else {
                     return;
                 };
+                // A long press on already selected text lifts it for a move.
+                // A press on unselected text still selects the word below.
+                if self.core.selection_holds(pos) && self.can_arm_text_drag(pos) {
+                    window.focus(&self.focus, cx);
+                    self.arm_text_drag(pos, ev.position, window, cx);
+                    self.lift_text_drag(ev.position, cx);
+                    self.touch_lift = true;
+                    self.long_press = false;
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                self.touch_lift = false;
                 let text = self
                     .core
                     .text_of(pos.block)
@@ -3670,7 +3690,18 @@ impl Editor {
                 self.restart_blink(window, cx);
                 cx.notify();
             }
+            TouchPhase::Moved if self.touch_lift => {
+                self.text_drag_move(ev.position, true, window, cx)
+            }
             TouchPhase::Moved if self.long_press => self.drag_to(ev.position, cx),
+            TouchPhase::Ended if self.touch_lift => {
+                self.touch_lift = false;
+                self.drop_text_drag(Some(ev.position), window, cx);
+            }
+            TouchPhase::Cancelled if self.touch_lift => {
+                self.touch_lift = false;
+                self.cancel_text_drag(window, cx);
+            }
             TouchPhase::Ended | TouchPhase::Cancelled => self.long_press = false,
             _ => {}
         }

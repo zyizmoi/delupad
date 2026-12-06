@@ -20,6 +20,28 @@ pub(crate) struct TouchGeometry {
 }
 
 impl Editor {
+    /// A touch long press on already selected text lifts it for a move.
+    /// Returns false when the press is not on a selection (the layer selects
+    /// the word instead).
+    pub(crate) fn touch_lift_at(
+        &mut self,
+        p: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((pos, _)) = self.pos_at(p) else {
+            return false;
+        };
+        if !self.core.selection_holds(pos) || !self.can_arm_text_drag(pos) {
+            return false;
+        }
+        window.focus(&self.focus, cx);
+        self.arm_text_drag(pos, p, window, cx);
+        self.lift_text_drag(p, cx);
+        self.touch_lift = true;
+        true
+    }
+
     /// Long press: selects the word under `p`. Returns false when there is no text there.
     pub(crate) fn touch_select_word_at(
         &mut self,
