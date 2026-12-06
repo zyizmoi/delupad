@@ -1739,7 +1739,7 @@ impl Editor {
         _window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.list.viewport_bounds().contains(&pos) {
+        if !self.page.viewport_bounds().contains(&pos) {
             self.toolbar_hidden = true;
             self.menu = None;
             cx.notify();
@@ -1771,7 +1771,7 @@ impl Editor {
         let (hp, _) = self.point_of(sel.head)?;
         // The bar is centred on the selection focus and floats 5px
         // above the first line box (below the last one when there is no room).
-        let viewport = self.list.viewport_bounds();
+        let viewport = self.page.viewport_bounds();
         let view_top = viewport.top();
         let pane_left = self.rel(point(viewport.left() + px(8.), px(0.))).x;
         let pane_right = self.rel(point(viewport.right() - px(8.), px(0.))).x;
@@ -2279,7 +2279,7 @@ impl Editor {
         // vertical alignment, so those are left out (as on the text toolbar).
         let md = self.markdown;
         let (at_x, w) = toolbar_layout(&table_toolbar_widths(md, whole));
-        let viewport = self.list.viewport_bounds();
+        let viewport = self.page.viewport_bounds();
         let pane_left = viewport.left() + px(12.);
         let pane_right = viewport.right() - px(12.);
         // Same two-sided clamp as the text toolbar (#95).

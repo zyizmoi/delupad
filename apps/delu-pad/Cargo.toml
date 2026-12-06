@@ -199,6 +199,8 @@ git2 = { version = "0.21", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_apple = { path = "../../vendor/zed/crates/gpui_apple", features = ["font-kit"] }
+# The Metal headless renderer for the offscreen pixel captures (src/app/offscreen_capture.rs).
+gpui_platform = { path = "../../vendor/zed/crates/gpui_platform", features = ["test-support"] }
 
 # A window-less text system for the bundled emoji font test (src/editor/emoji.rs)
 # and the system font test (src/theme.rs).

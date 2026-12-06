@@ -456,7 +456,7 @@ impl Editor {
         let origin = self.content_origin.get();
         let label = hint_label(hint.kind);
         let width = px(label.chars().count() as f32 * 5.4 + 14.);
-        let view = self.list.viewport_bounds();
+        let view = self.page.viewport_bounds();
         let mut left = caret.x - px(4.);
         if left + width > view.right() - px(8.) {
             left = (view.right() - px(8.) - width).max(view.left() + px(8.));

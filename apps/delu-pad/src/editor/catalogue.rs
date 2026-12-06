@@ -242,9 +242,9 @@ impl Editor {
         }
     }
 
-    /// Pane size for this frame's layout (last frame's list viewport).
+    /// Pane size for this frame's layout (last frame's page viewport).
     pub(super) fn pane_size(&self) -> Size<Pixels> {
-        let v = self.list.viewport_bounds().size;
+        let v = self.page.viewport_bounds().size;
         if v.width > px(0.) {
             PANE.with(|p| p.set(v));
             v
@@ -379,7 +379,7 @@ impl Editor {
     }
 
     fn spy(&mut self) {
-        let top = self.list.logical_scroll_top();
+        let top = self.page.logical_scroll_top();
         let scroll = (top.item_ix, f32::from(top.offset_in_item).to_bits());
         let head = self.core.sel.head.block;
         let entries = self.cat_entries.clone();
@@ -410,7 +410,7 @@ impl Editor {
                 .cat_active
                 .is_none_or(|id| !entries.iter().any(|e| e.id == id))
         {
-            let view = self.list.viewport_bounds();
+            let view = self.page.viewport_bounds();
             let bounds = self.block_bounds.borrow();
             self.cat_active = entries
                 .iter()
@@ -440,7 +440,7 @@ impl Editor {
         self.cat_active = Some(id);
         self.cat_jump = Some(id);
         if id == TITLE {
-            self.list.scroll_to(ListOffset {
+            self.page.scroll_to(ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.),
             });

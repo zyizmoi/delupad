@@ -1,5 +1,5 @@
 //! The page scrollbar: a thin trackless thumb on the right edge, drawn over
-//! the virtualized list after it lays out, so it never lags a frame behind.
+//! the virtualized page after it lays out, so it never lags a frame behind.
 
 use super::view::Editor;
 
@@ -56,7 +56,7 @@ struct Grab {
 }
 
 const TRIES: u8 = 8;
-/// How far beyond the window the page lays out rows (`ListState::new`): none
+/// How far beyond the window the page lays out rows (`page::PageState::new`): none
 /// while the thumb is held, where every frame lands somewhere new and rows
 /// nobody sees were most of the frame.
 pub(super) const OVERDRAW: f32 = 600.;
@@ -108,13 +108,13 @@ fn reaim(g: &Grab, offset: Pixels, content: Pixels, view: Pixels, now: Instant) 
 
 impl Editor {
     pub(super) fn page_scrollbar(&self) -> impl IntoElement {
-        let list = self.list.clone();
+        let page = self.page.clone();
         let sb = self.scrollbar.clone();
         let sb2 = sb.clone();
-        let list2 = list.clone();
+        let page2 = page.clone();
         canvas(
             move |bounds, window, _| {
-                let (offset, content, view) = list.estimated_scroll_metrics();
+                let (offset, content, view) = page.estimated_scroll_metrics();
                 let mut grab = sb.held.get();
                 if let Some(g) = grab {
                     if let Some(to) = reaim(&g, offset, content, view, Instant::now()) {
@@ -122,12 +122,12 @@ impl Editor {
                             tries: g.tries - 1,
                             ..g
                         }));
-                        list.scroll_to_estimated_offset(to);
+                        page.scroll_to_estimated_offset(to);
                         window.refresh();
                     } else if !g.down {
                         // Let go and settled: the estimate has the thumb again.
                         sb.held.set(None);
-                        list.set_overdraw(px(OVERDRAW));
+                        page.set_overdraw(px(OVERDRAW));
                         grab = None;
                     }
                 }
@@ -149,7 +149,7 @@ impl Editor {
                 let sb = sb2;
                 let Some((top, h, f, hitbox)) = state else {
                     if sb.held.take().is_some() {
-                        list2.set_overdraw(px(OVERDRAW));
+                        page2.set_overdraw(px(OVERDRAW));
                     }
                     return;
                 };
@@ -177,7 +177,7 @@ impl Editor {
                 }
 
                 window.on_mouse_event({
-                    let (sb, hitbox, list) = (sb.clone(), hitbox.clone(), list2.clone());
+                    let (sb, hitbox, page) = (sb.clone(), hitbox.clone(), page2.clone());
                     move |ev: &MouseDownEvent, phase, window, cx| {
                         if phase == DispatchPhase::Bubble
                             && ev.button == MouseButton::Left
@@ -191,14 +191,14 @@ impl Editor {
                                 moved: Instant::now(),
                                 down: true,
                             }));
-                            list.set_overdraw(px(0.));
+                            page.set_overdraw(px(0.));
                             cx.stop_propagation();
                             window.refresh();
                         }
                     }
                 });
                 window.on_mouse_event({
-                    let (sb, hitbox, list) = (sb.clone(), hitbox.clone(), list2.clone());
+                    let (sb, hitbox, page) = (sb.clone(), hitbox.clone(), page2.clone());
                     move |ev: &MouseMoveEvent, phase, window, cx| {
                         if phase != DispatchPhase::Bubble {
                             return;
@@ -217,8 +217,8 @@ impl Editor {
                                     moved: Instant::now(),
                                     ..g
                                 }));
-                                let (_, content, view) = list.estimated_scroll_metrics();
-                                list.scroll_to_estimated_offset(aim(f, content, view));
+                                let (_, content, view) = page.estimated_scroll_metrics();
+                                page.scroll_to_estimated_offset(aim(f, content, view));
                                 window.refresh();
                                 // A frame once the pointer rests, to aim the page again.
                                 window
@@ -267,10 +267,10 @@ pub(super) fn table_scrollbar(
     sb: std::rc::Rc<Scrollbar>,
 ) -> Canvas<Option<(Pixels, Pixels, Hitbox)>> {
     let sb2 = sb.clone();
-    let list = handle.clone();
+    let scroll = handle.clone();
     canvas(
         move |bounds, window, _| {
-            let max = list.max_offset().x;
+            let max = scroll.max_offset().x;
             if max <= px(1.) {
                 return None;
             }
@@ -280,7 +280,7 @@ pub(super) fn table_scrollbar(
                 Some((_, _, w)) => w,
                 None => (view * (view / content)).max(px(MIN_H)).min(view),
             };
-            let left = bounds.left() + (view - w) * (-list.offset().x / max).clamp(0., 1.);
+            let left = bounds.left() + (view - w) * (-scroll.offset().x / max).clamp(0., 1.);
             let zone = Bounds::new(point(left, bounds.top()), size(w, px(HIT_W)));
             Some((
                 left,
@@ -332,7 +332,7 @@ pub(super) fn table_scrollbar(
                 }
             });
             window.on_mouse_event({
-                let (sb, hitbox, list) = (sb.clone(), hitbox.clone(), handle.clone());
+                let (sb, hitbox, scroll) = (sb.clone(), hitbox.clone(), handle.clone());
                 move |ev: &MouseMoveEvent, phase, window, _| {
                     if phase != DispatchPhase::Bubble {
                         return;
@@ -341,7 +341,7 @@ pub(super) fn table_scrollbar(
                         Some((dx, _, w)) if ev.pressed_button == Some(MouseButton::Left) => {
                             let travel = (bounds.size.width - w).max(px(1.));
                             let f = ((ev.position.x - dx - bounds.left()) / travel).clamp(0., 1.);
-                            list.set_offset(point(-list.max_offset().x * f, list.offset().y));
+                            scroll.set_offset(point(-scroll.max_offset().x * f, scroll.offset().y));
                             window.refresh();
                         }
                         Some(_) => {
