@@ -39,7 +39,7 @@ const UNKNOWN_BUDGET_NS: u128 = 16_666_667;
 const BUDGET_FLOOR_NS: u128 = 8_333_333;
 
 /// How many lines the overlay can show.
-const LINES: usize = 8;
+const LINES: usize = 9;
 /// The HUD's natural width and height in logical px. The window moves the HUD; it never sets its
 /// size, so a clamp or a saved position can never shrink it.
 const HUD_W: f32 = 344.;
@@ -164,6 +164,8 @@ struct Figures {
     request_layout_ns: u32,
     prepaint_ns: u32,
     paint_ns: u32,
+    present_ns: u32,
+    present_max_ns: u32,
     input_last_ns: Option<u32>,
     input_p95_ns: Option<u32>,
 }
@@ -185,6 +187,7 @@ impl Figures {
         let mut cpu_ns = 0u64;
         for sample in samples {
             cpu_ns += u64::from(sample.draw_ns);
+            figures.present_max_ns = figures.present_max_ns.max(sample.present_ns);
             if sample.draw_ns > budget_ns {
                 figures.over += 1;
             }
@@ -217,6 +220,7 @@ impl Figures {
             figures.request_layout_ns = last.request_layout_ns;
             figures.prepaint_ns = last.prepaint_ns;
             figures.paint_ns = last.paint_ns;
+            figures.present_ns = last.present_ns;
         }
 
         let mut inputs = 0usize;
@@ -592,6 +596,17 @@ impl Hud {
                 )
                 .into(),
             );
+            // Outside `draw`: the scene walk through the GPU, the submission and the
+            // compositor hand-off. On a phone this is where the frame's Vulkan time goes, and
+            // the maximum over the ring catches a present that blocked on the swapchain.
+            lines.push(
+                format!(
+                    "present {} · max {} ms",
+                    ms(figures.present_ns),
+                    ms(figures.present_max_ns)
+                )
+                .into(),
+            );
             lines.push(match (figures.input_last_ns, figures.input_p95_ns) {
                 (Some(last), Some(p95)) => {
                     format!("input→paint {} ms · p95 {}", ms(last), ms(p95)).into()
@@ -633,6 +648,7 @@ mod tests {
             request_layout_ns: 1_000_000,
             prepaint_ns: 2_000_000,
             paint_ns: 1_000_000,
+            present_ns: 4_000_000,
             input_to_paint_ns: input_ms * 1_000_000,
             present_interval_ns: interval_ms * 1_000_000,
         }
