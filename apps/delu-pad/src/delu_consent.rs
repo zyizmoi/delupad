@@ -385,6 +385,11 @@ impl Workspace {
             };
             (sheet.open, sheet.scope.take())
         };
+        // The sheet and its scrim stay drawn for their exit, the way the drawer and the phone sheet
+        // do: they fade (the sheet slides back down on a phone) over `--dur-exit` while the focus
+        // goes back on the frame it closes (design/motion.md, "Phone bottom sheet"). Off draws it
+        // gone at once and asks for no frame.
+        let pres = crate::design::motion::presence("consent", id.as_u64(), open, window);
         // The scope is taken out for `sync` (it needs the window and the app at once), then put back.
         let mut scope = scope.unwrap_or_else(|| crate::design::focus::Scope::new(cx).stay());
         scope.sync(open, window, cx);
@@ -392,9 +397,10 @@ impl Workspace {
         if let Some(sheet) = sheet_at(cx.global_mut::<ConsentUi>(), id) {
             sheet.scope = Some(scope);
         }
-        if !open {
+        if !pres.shown() {
             return Vec::new();
         }
+        let leaving = pres.leaving();
         let (provider, cadence) = {
             let ui = cx.global::<ConsentUi>();
             let sheet = sheet(ui, id).expect("the sheet is open");
@@ -453,8 +459,11 @@ impl Workspace {
             crate::design::motion::arrive("consent-arrive", card)
                 .from(0., 320.)
                 .over(crate::design::motion::MEDIUM)
+                .leave_if(leaving)
         } else {
-            crate::design::motion::arrive("consent-arrive", card).over(crate::design::motion::SHORT)
+            crate::design::motion::arrive("consent-arrive", card)
+                .over(crate::design::motion::SHORT)
+                .leave_if(leaving)
         };
         let keys = crate::design::focus::trap(
             div()
@@ -480,20 +489,29 @@ impl Workspace {
             &handle,
         )
         .child(card);
-        let body = scrim.child(
-            div()
-                .relative()
-                .w_full()
-                .h_full()
-                .flex()
-                .when(phone, |d| d.flex_col().justify_end())
-                .when(!phone, |d| {
-                    d.flex_col()
-                        .items_center()
-                        .pt(px(if medium { 48. } else { 96. }))
-                })
-                .child(keys),
-        );
+        // The scrim fades on the same presence as the card, and the card rides over it; both are
+        // gone on the same frame, so neither is left on screen a frame past the other.
+        let body = div()
+            .absolute()
+            .inset_0()
+            .child(
+                crate::design::motion::arrive("consent-scrim-arrive", scrim)
+                    .over(crate::design::motion::SHORT)
+                    .leave_if(leaving),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .when(phone, |d| d.flex_col().justify_end())
+                    .when(!phone, |d| {
+                        d.flex_col()
+                            .items_center()
+                            .pt(px(if medium { 48. } else { 96. }))
+                    })
+                    .child(keys),
+            );
         // The consent sheet is the top modal: above the phone/tablet margin sheet (5), the folder
         // card (5), the guide (6) and the editor's countdown (10/11), under only the toasts (QA 50
         // P2-3: a margin sheet opened over it and covered Turn on Delu and Not now).
