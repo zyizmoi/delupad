@@ -10,6 +10,13 @@ use std::collections::BTreeSet;
 use std::process::Command;
 use toml_edit::DocumentMut;
 
+/// The highest Android versionCode ever shipped under the retired version-derived scheme (0.1.0 was
+/// 100099, installed on the owner's phone). Android refuses a lower code as a downgrade, so no build
+/// may compute one at or below this.
+const LEGACY_VERSION_CODE_FLOOR: u64 = 100_099;
+/// Google Play's versionCode cap.
+const VERSION_CODE_CAP: u64 = 2_100_000_000;
+
 /// Entry point.
 pub fn run() -> Result<()> {
     let root = util::workspace_manifest()?;
@@ -196,10 +203,17 @@ pub fn run() -> Result<()> {
             "scripts/version.sh build-id is {build_id:?}, not the metadata of the stamp {stamp:?}"
         ));
     }
-    if !matches!(number.parse::<u32>(), Ok(n) if n > 0) {
-        report.bad(format!(
+    match number.parse::<u64>() {
+        Ok(n) if n <= LEGACY_VERSION_CODE_FLOOR => report.bad(format!(
+            "scripts/version.sh build-number is {n}: at or below the retired scheme's {LEGACY_VERSION_CODE_FLOOR}, which Android refuses as a downgrade"
+        )),
+        Ok(n) if n >= VERSION_CODE_CAP => report.bad(format!(
+            "scripts/version.sh build-number is {n}: at or over Google Play's {VERSION_CODE_CAP} cap"
+        )),
+        Ok(_) => {}
+        Err(_) => report.bad(format!(
             "scripts/version.sh build-number is {number:?}, not a positive integer"
-        ));
+        )),
     }
     if version_sh(&["stamp"], &[("DELU_STAMP", "0.1.0+befd573")])? != "0.1.0+befd573" {
         report
