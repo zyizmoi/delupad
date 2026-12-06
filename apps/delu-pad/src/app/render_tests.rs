@@ -10941,6 +10941,11 @@ fn text_drag_moves_a_multi_block_run_as_carried_text(cx: &mut TestAppContext) {
     let (p1, _) = blocks[0];
     let (p2, _) = blocks[1];
     let (p3, p3_len) = blocks[2];
+    let before = (
+        body_text(&ws, cx, p1),
+        body_text(&ws, cx, p2),
+        body_text(&ws, cx, p3),
+    );
     select_across(&ws, cx, (p1, 4), (p2, blocks[1].1));
     draw(cx, &ws, (1200., 800.));
     let selected_before = ws.read_with(cx, |w, cx| {
@@ -10984,6 +10989,24 @@ fn text_drag_moves_a_multi_block_run_as_carried_text(cx: &mut TestAppContext) {
     assert!(
         joined.contains("two three four") && joined.contains("five six seven eight"),
         "the multi-block run is preserved: {joined:?}"
+    );
+    assert!(
+        after.iter().any(|t| t.contains("two three four")),
+        "the first carried block sits inline at the slot: {after:?}"
+    );
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, _| assert!(e.core.undo()));
+        }
+    });
+    assert_eq!(
+        (
+            body_text(&ws, cx, p1),
+            body_text(&ws, cx, p2),
+            body_text(&ws, cx, p3)
+        ),
+        before,
+        "one undo restores all three source/target blocks"
     );
 }
 
