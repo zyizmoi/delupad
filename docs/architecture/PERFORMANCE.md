@@ -1775,3 +1775,33 @@ line; if `panel 120 Hz` arrives, the 0113/0116 CPU cuts are what make it hold. (
 `desired_maximum_frame_latency` (or a frame timeline, which wgpu does not expose) is the next lever.
 (c) Finish the JNI audit (no `find_class` on a per-frame path) and (d) ship a symbolized build for
 the next phone trace.
+
+## Android: a performance-hint session for the frame loop (6 Dec 2026)
+
+The phone trace put 68 % of `android_main`'s time on cores 0–3 while a scroll needed a frame every
+vsync: nothing had told the scheduler that thread was latency-sensitive, so it took whatever core
+was free. Android's Dynamic Performance Framework is the interface for saying so — a session names
+the threads that build one frame, declares how long a frame should take and reports how long each
+one took — and the hint service uses that to place the threads and lift their frequency.
+
+**Vendor patch 0120** (`gpui_android/performance_hint.rs`) opens one `APerformanceHint` session over
+`android_main` (the wgpu render runs inline on it; the vsync helper only posts a callback, so there
+is no second thread to name), with the display's period as the target, and reports the measured
+duration of every drawn frame — from the frame's start to the end of its present. The API is
+`APerformanceHint*` in `libandroid.so`, API 33 and up, so every entry point is looked up with
+`dlsym`; a phone without it logs once and runs as before. The session is opened when a run of frames
+starts and closed on the same one-second idle edge that releases the refresh-rate vote, so an idle
+app holds no session and makes no hint calls.
+
+Measured on emulator-5554 (API 36, the `android.os.IHintManager` service present):
+
+- `adpf: session over 1 thread(s), target 16.67 ms` on the first scroll, and a second identical line
+  after a pause — the first session was closed at rest and a new one opened, as intended.
+- At rest: **0 ticks of `android_main` CPU in 10 s** and 2 voluntary wake-ups (the app's own timers),
+  so the hint path costs nothing while nothing is drawn.
+- The first accepted frame report is logged once per session (`adpf: first frame report accepted
+  (… ns)`), which is what the next phone run should show to prove the service took it.
+
+What the phone will show is the point: if the hint service honours the session, `android_main` should
+move off the little cores during a scroll, and the trace's core histogram is the measurement. The
+target follows the display's top rate, so a 120 Hz panel gets 8.33 ms and a 60 Hz one 16.67 ms.
