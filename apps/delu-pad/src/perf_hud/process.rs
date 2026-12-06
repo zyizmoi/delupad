@@ -4,7 +4,8 @@
 //! (the same figure the idle probe judges, compressed pages included) and the package-idle and
 //! interrupt wake-ups charged to the process. Linux and Android read `/proc/self/stat` for the CPU
 //! ticks and resident pages, and `/proc/self/status` for the context switches, which are the
-//! kernel's wake-ups on that platform. The browser has no process to read and says so.
+//! kernel's wake-ups on that platform. The browser has no process to read: [`SAMPLES`] is false
+//! there and the HUD leaves its line out rather than showing three dashes.
 //!
 //! Nothing here runs while the HUD is hidden, and at most once a second while it is shown.
 #![allow(
@@ -14,6 +15,14 @@
 
 use std::time::Duration;
 use web_time::Instant;
+
+/// Whether this platform can read the process's own cost. The browser (and Windows) cannot, and
+/// the HUD then has one line fewer.
+pub const SAMPLES: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+));
 
 /// A process sample. A figure this platform cannot read is `None`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

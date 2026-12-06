@@ -562,6 +562,7 @@ Rules:
 - **Delu has character.** The pad in the sidebar peeks at a new note, hops on "Check me", nods at "Fair point", looks sheepish at "Dismiss", perks up at "Argue back" and naps in focus mode. Every moment answers something the writer did, is rate-limited, and is dropped while they type ([motion.md §5](design/motion.md)). In the voice surfaces it listens: perked up while you speak, one hop when you file (§11b).
 - Working state is a text change: "reading ¶6", "Reading notes for meaning · 140 of 412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
 - **Three levels.** Settings › Motion is Off, Gentle or Playful, and the OS reduced-motion setting always means Off. Off is the static end state: nothing fades, travels or asks for a frame. Gentle is short ease-outs with at most an 8 px nudge, no springs, no stagger and no Delu moments. Playful plays everything: springs with a little overshoot, staggered entrances, Delu's reactions. At every level finger-following stays, and the Graph appears settled at Off and Gentle.
+- **On by default.** New GPU UI ideas ship on, in every build. Playful is the default level, and paragraph fog, the document outline and typewriter mode default on. Settings › Motion Off, the OS reduced-motion setting and each idea's own switch still turn it off, and a stored choice wins over the default.
 - Haptics: one light tick on block lift and swipe commit where the platform offers it. Never required.
 
 ---

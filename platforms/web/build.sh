@@ -26,6 +26,9 @@ profile=${FAST:+release}; profile=${profile:-web}
 # FAST builds also get the "via dev proxy" providers (feature dev-proxy); the release build never does.
 features=(); # window.__delu (src/delu_reader/debug.rs, feature debug-api) is dev only too: it reads note text for any script on the page.
 if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed,debug-api); fi
+# The Perf HUD is a dev overlay: only a quick build that asks for it passes the feature
+# (`PERF_HUD=1`, set by scripts/web-dev.sh). The release build and CI's FAST build ask for nothing.
+if [ -n "$FAST" ] && [ -n "${PERF_HUD:-}" ]; then features+=(--features perf-hud); fi
 cargo build --profile $profile --target wasm32-unknown-unknown -p delu-pad --bin delu-pad "${features[@]}"
 "$wb" --target web --no-typescript --out-name delu_pad --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/delu-pad.wasm"
 if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then

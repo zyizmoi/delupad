@@ -273,6 +273,8 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
                         (c.painted_labels(), scope)
                     })
                     .unwrap_or_default();
+            let cam = w.gx.canvas.as_ref().and_then(|c| c.read(cx).camera());
+            let settling = w.gx.scene.as_ref().is_some_and(|s| s.settling());
             serde_json::json!({
                 "scope": scope,
                 "set": number,
@@ -282,6 +284,8 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
                 "labels": labels,
                 "canvasScope": canvas_scope,
                 "scoped": scoped,
+                "zoom": cam.map(|c| c.zoom),
+                "settling": settling,
             })
             .to_string()
         })

@@ -21,4 +21,17 @@ export DELU_HOME="$root/target/dev-library"
 # builds for itself the same way, so the hot-patched app also shows as "Delu Pad Dev".
 "$root/scripts/dev-bundle.sh" >/dev/null 2>&1 || true
 cd "$root/apps/delu-pad"
-exec "$dx" serve --hot-patch --platform macos --renderer native --package delu-pad --bin delu-pad --features hotpatch,dev-keys --open false "$@"
+# dx 0.7.10 builds with an adhoc `desktop-dev` profile (inherits `dev`), the host target triple, no
+# default features, and Rust's `--target` layout. Cargo.toml names the profile, and this is the build
+# dx's first serve would do, sent through the pueue queue (one task) so the heavy compile waits its
+# turn instead of racing CI and the gates. dx then finds the dependency tree compiled; its own
+# workspace wrapper still recompiles our crates, which is the small part. The serve and its patch
+# rebuilds stay outside the queue, because they must answer at once on save. DELU_NO_QUEUE=1 runs
+# this build here and now.
+host=$(rustc -vV | sed -n 's/^host: //p')
+echo "hot: queued warm-up build (dx reuses it; DELU_NO_QUEUE=1 skips the queue)"
+cargo build --profile desktop-dev --config 'profile.desktop-dev.strip=false' \
+  --target "$host" --no-default-features -p delu-pad --bin delu-pad \
+  --features hotpatch,dev-keys,perf-hud
+echo "hot: performance overlay with ⌘⇧P (⌘⌥⇧P if a browser or the system takes it)"
+exec "$dx" serve --hot-patch --platform macos --renderer native --package delu-pad --bin delu-pad --features hotpatch,dev-keys,perf-hud --open false "$@"

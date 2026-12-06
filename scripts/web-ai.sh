@@ -57,6 +57,7 @@ if [ -z "${WATCH:-}" ]; then
   if command -v watchexec > /dev/null 2>&1; then WATCH=1; else WATCH=0; fi
 fi
 echo "page: http://127.0.0.1:$port/?debug&ai=proxy   (after the build below finishes; Ctrl-C stops everything)"
+echo "performance overlay: ⌘⇧P, or ⌘⌥⇧P where the browser keeps it (first press turns developer mode on)"
 # Not exec: this shell must outlive web-dev.sh to stop the proxy.
 WATCH=$WATCH PORT=$port scripts/web-dev.sh &
 web=$!

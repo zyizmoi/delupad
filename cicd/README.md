@@ -67,12 +67,13 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 | `evals` (after clippy) | `cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02` |
 | `check-network` | `cargo xtask guard network` |
 | `no-dev-keys` (after clippy) | `cargo xtask guard no-dev-keys` |
+| `no-perf-hud` (after clippy) | `cargo xtask guard no-perf-hud`: the Perf HUD is on in every dev recipe and in no release or CI graph |
 | `no-dev-proxy-web` (after app-web, in the root) | `cargo xtask guard no-dev-keys --web` |
 | `app-build` (after clippy, in `app/`) | `cargo build --locked`: compiles the app, never launches it |
 | `app-clippy` (after app-build, in `app/`) | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
 | `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin delu-pad -- -D warnings` |
 | `app-clippy-wasm-dev` (after `app-clippy-wasm`) | the same with `--features dev-proxy,dev-seed,debug-api`, the quick web build's features |
-| `app-check-android` (after clippy) | `zsh scripts/android-check.sh`: `cargo check` for `aarch64-linux-android` with the APK build's target, profile and features, so a target-only cfg break fails CI; prints a notice and passes where the NDK, cargo-ndk or the target is missing |
+| `app-check-android` (after clippy) | `zsh scripts/android-check.sh`: `cargo check` for `aarch64-linux-android` with the APK build's target and profile (default features; `PERF_HUD=1` adds the debug APK's panel), so a target-only cfg break fails CI; prints a notice and passes where the NDK, cargo-ndk or the target is missing |
 | `app-test-fdl` (after app-build, in `app/`) | `cargo test -p delu-doc --locked` |
 | `app-test` (after app-build, in `app/`) | `cargo test -p delu-pad --locked`: the whole suite |
 | `token-report` (after evals) | `delu-evals --usage-out`, then `scripts/token-report.py` against `evals/results/token-baseline.json`: fails when tokens or cost per run (median or p95) rise by more than 5 % or the cache hit rate falls |

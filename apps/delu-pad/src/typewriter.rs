@@ -1,12 +1,13 @@
 //! 打字机模式: the caret's line stays in the middle of the page while one
 //! writes, as in iA Writer, Typora and Scrivener (the retired design notes).
 //! A switch in the "…" menu and ⌘⇧T (Ctrl+Shift+T), remembered for every
-//! document. The scrolling itself is the editor's caret reveal
-//! (`Editor::apply_reveal`); this holds the switch.
+//! document, on by default: every GPU UI idea ships on. The scrolling itself
+//! is the editor's caret reveal (`Editor::apply_reveal`); this holds the switch.
 //!
-//! 段落聚焦 is its own switch beside it (⌘⇧F, Ctrl+Shift+F), off by default: the paragraph being
-//! written (every one a selection spans) stays at full ink and the others recede into paper
-//! (`Editor::item_fog`, the W3 paragraph fog), as iA Writer's and Typora's focus do.
+//! 段落聚焦 is its own switch beside it (⌘⇧F, Ctrl+Shift+F), on by default too: the paragraph
+//! being written (every one a selection spans) stays at full ink and the others recede into
+//! paper (`Editor::item_fog`, the W3 paragraph fog), as iA Writer's and Typora's focus do.
+//! Settings › Motion Off and the OS reduced-motion setting still show no fog.
 use crate::app::Workspace;
 use gpui::*;
 
