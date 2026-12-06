@@ -1269,16 +1269,24 @@ impl Editor {
                 let local = at - r.origin;
                 if r.in_block(local) {
                     let slot = r.slot_at(local).unwrap_or(r.source_insert);
-                    if slot == r.source_insert {
-                        r.retarget(None, Some(at));
-                    } else if r.insert != slot || r.gap.is_empty() {
+                    if r.insert != slot || r.gap.is_empty() {
                         r.retarget(Some(slot), Some(at));
                     }
                 } else {
                     r.retarget(None, Some(at));
                 }
             } else {
-                r.retarget(None, Some(at));
+                // The source itself is a valid preview target even when the
+                // edit would be a no-op: open the gap under the pointer so
+                // the run never paints over its own words.
+                let local = at - r.origin;
+                if r.in_block(local)
+                    && let Some(slot) = r.slot_at(local)
+                {
+                    r.retarget(Some(slot), Some(at));
+                } else {
+                    r.retarget(None, Some(at));
+                }
             }
         }
         cx.notify();

@@ -10209,7 +10209,7 @@ fn text_drag_overlay_tracks_pointer_off(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn text_drag_back_in_source_is_inline_and_disjoint(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(
         cx,
         "# N\n\nfirst paragraph one two three four five\n\nsecond paragraph six seven eight nine ten\n",
@@ -10227,11 +10227,24 @@ fn text_drag_back_in_source_is_inline_and_disjoint(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(away, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     cx.simulate_mouse_move(back, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
+    for _ in 0..120 {
+        draw(cx, &ws, (1200., 800.));
+        let moving = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note is open")
+                .read(cx)
+                .text_drag_moving_debug()
+        });
+        if !moving {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
     let (_, _, block, _, inline, gaps, _) = drag_frame(&ws, cx).expect("a frame");
     assert_eq!(block, a);
     assert!(inline);
-    let _ = gaps;
+    assert!(!gaps.is_empty(), "the source opens a gap at the pointer");
     assert_disjoint(&glyph_rects(&ws, cx, a), "source glyphs");
 }
 
