@@ -17,6 +17,10 @@ dx=${DX:-$HOME/.local/dx-0.7.10/bin/dx}
 # (Cargo.toml [profile.dev.package."*"]); only our own crates are patched.
 mkdir -p "$root/target/dev-library"
 export DELU_HOME="$root/target/dev-library"
+# One stamp for the session: dx's warm-up and its patch rebuilds reuse it, so About names the time
+# this `just hot` was started (scripts/version.sh stamp).
+stamp=$("$root/scripts/version.sh" stamp); export DELU_STAMP="$stamp"
+DELU_BUILD_ID=$("$root/scripts/version.sh" build-id); export DELU_BUILD_ID
 # The same "Delu Pad Dev.app" skeleton the plain dev run uses, and apps/delu-pad/Dioxus.toml names the bundle dx
 # builds for itself the same way, so the hot-patched app also shows as "Delu Pad Dev".
 "$root/scripts/dev-bundle.sh" >/dev/null 2>&1 || true

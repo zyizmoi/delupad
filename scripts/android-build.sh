@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Build the Android APK: the Rust cdylib (cargo-ndk), the demo library, then Gradle.
-# Every output is named from the build stamp (scripts/version.sh stamp, e.g. 0.1.0+befd573): the
-# version, the commit and -dirty when the tree has changes; a release at a tag drops the commit.
+# Every output is named from the build stamp (scripts/version.sh stamp, e.g.
+# 0.1.0+20261207T0412Z.befd573): the version, the UTC build time, the commit and -dirty when the tree
+# has changes; a release at a tag drops the commit, never the time.
 # usage: scripts/android-build.sh                    -> target/android/delu-pad-<stamp>-arm64-debug.apk
 #                                                       (with the Perf HUD; the release variant never has it)
 #                                                       (plus the stable link target/android/delu-pad-latest.apk)
@@ -221,9 +222,10 @@ rm -f "$host/assets/delu.qmdb"
 
 cd platforms/android
 [ -x ./gradlew ] || { echo "platforms/android/gradlew is missing (gradle wrapper --gradle-version 8.11.1)" >&2; exit 1; }
-# The version comes from the one stamp above: versionName <version>+<sha7>[-dirty] and versionCode
-# the build number (strictly increasing; docs/development/versioning.md). A nightly (DELU_PRERELEASE
-# set by scripts/version.sh nightly-env) is the separate app app.delu.pad.nightly with its own code space.
+# The version comes from the one stamp above: versionName <version>+<UTC time>[.<sha7>[-dirty]] and
+# versionCode the build number (strictly increasing; docs/development/versioning.md). A nightly
+# (DELU_PRERELEASE set by scripts/version.sh nightly-env) is the separate app app.delu.pad.nightly
+# with its own code space.
 if [ -n "${DELU_PRERELEASE:-}" ]; then
   version_args=(-PdeluVersionName="$stamp" -PdeluVersionCode="$DELU_BUILD_NUMBER" -PdeluNightly=1)
 else

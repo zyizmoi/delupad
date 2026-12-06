@@ -14,12 +14,15 @@ bundle=$out/"Delu Pad.app"
 contents=$bundle/Contents
 exe=$contents/MacOS/delu-pad
 # The version comes from scripts/version.sh (root Cargo.toml is the source); the build stamp adds the
-# commit and -dirty. Apple wants up to three integers in CFBundleShortVersionString, so a pre-release
-# suffix lives only in DeluVersion. CFBundleVersion is the build number (strictly increasing).
-# A nightly (DELU_PRERELEASE=nightly.YYYYMMDD, DELU_BUILD_ID=sha; see scripts/version.sh nightly-env)
-# is its own app: another bundle id and name, so it installs and keeps its data beside stable.
+# UTC build time, the commit and -dirty. Apple wants up to three integers in CFBundleShortVersionString,
+# so a pre-release suffix lives only in DeluVersion. CFBundleVersion is the build number (strictly
+# increasing). A nightly (DELU_PRERELEASE=nightly.YYYYMMDD, DELU_STAMP=...; see scripts/version.sh
+# nightly-env) is its own app: another bundle id and name, so it installs and keeps its data beside
+# stable.
 core=$("$root/scripts/version.sh" core)
 stamp=$("$root/scripts/version.sh" stamp)
+# The same stamp in About and the plist: one build, one time. DeluVersion below carries it.
+export DELU_STAMP="$stamp"
 build=$("$root/scripts/version.sh" build-number)
 bundle_id=app.delu.pad
 display="Delu Pad"
@@ -28,7 +31,7 @@ if [ -n "${DELU_PRERELEASE:-}" ]; then
   bundle_id=app.delu.pad.nightly
   display="Delu Pad Nightly"
 fi
-# About shows the same stamp: scripts/version.sh build-id is the commit (and -dirty) of the stamp.
+# About shows the same stamp: it is in DELU_STAMP for the app and in DeluVersion for the bundle.
 DELU_BUILD_ID=$("$root/scripts/version.sh" build-id); export DELU_BUILD_ID
 
 (cd "$root" && cargo build --release -p delu-pad --bin delu-pad)
