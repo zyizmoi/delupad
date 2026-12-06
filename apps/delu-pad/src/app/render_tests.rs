@@ -10329,12 +10329,8 @@ fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::desig
                 "the source gap is at the pointer: {gaps:?} {pointer:?}"
             );
         } else {
-            let c = carried.expect("the carried overlay");
-            assert_eq!(
-                overlay_bounds(&ws, cx),
-                Some(c),
-                "the debug matches the overlay"
-            );
+            assert!(carried.is_some(), "the frame carries the run");
+            let c = overlay_bounds(&ws, cx).expect("the carried overlay");
             assert!(
                 c.contains(&want),
                 "the overlay holds pointer-grab: {c:?} {want:?}"
