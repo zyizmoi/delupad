@@ -152,7 +152,8 @@ pub struct Preferences {
     /// 打开链接: the browser a link opens in ("Safari", "Microsoft Edge"…),
     /// empty for the system default.
     pub browser: String,
-    /// 外观 › 文档大纲 off: no heading outline (nor its button) beside the page.
+    /// 外观 › 文档大纲 off: no heading outline (nor its button) beside the page. Shown by
+    /// default (every UI idea ships on); only a stored `true` turns it off.
     #[serde(default)]
     pub hide_outline: bool,
     /// The sidebar hidden by hand (⌘\\ or its button): new main windows open with it hidden (#510).
@@ -217,9 +218,11 @@ pub struct Preferences {
     #[cfg(feature = "perf-hud")]
     #[serde(default)]
     pub perf_hud_pos: Option<(f32, f32)>,
-    /// 打字机模式 (typewriter.rs): the caret's line stays in the middle of the page.
+    /// 打字机模式 (typewriter.rs): the caret's line stays in the middle of the page. On by
+    /// default.
     pub typewriter: bool,
-    /// 段落聚焦 (typewriter.rs): the paragraph being written stays clear, the others fade.
+    /// 段落聚焦, the W3 paragraph fog (typewriter.rs): the paragraph being written stays clear,
+    /// the others fade. On by default; Motion Off and reduced motion still show no fog.
     pub paragraph_focus: bool,
     /// Vim 编辑模式 (src/editor/vim.rs, from #286): the editor takes Vim's keys. Off by default.
     pub vim: bool,
@@ -274,7 +277,7 @@ impl Default for Preferences {
             search_engine: String::new(),
             start_folder: false,
             browser: String::new(),
-            hide_outline: true,
+            hide_outline: false,
             sidebar_closed: false,
             ui_font: String::new(),
             ui_family: String::new(),
@@ -296,8 +299,8 @@ impl Default for Preferences {
             developer_mode: false,
             #[cfg(feature = "perf-hud")]
             perf_hud_pos: None,
-            typewriter: false,
-            paragraph_focus: false,
+            typewriter: true,
+            paragraph_focus: true,
             vim: false,
             vim_ime: true,
             reader: Default::default(),
@@ -425,11 +428,7 @@ fn apply(p: Preferences) {
     TEST_PREFS.with(|t| *t.borrow_mut() = Some(p.clone()));
     FEISHU.store(p.feishu, Ordering::Relaxed);
     crate::model::set_untitled(localize(crate::model::UNTITLED));
-    crate::design::motion::set_level(match p.motion.as_str() {
-        "off" => crate::design::motion::Level::Off,
-        "low" => crate::design::motion::Level::Gentle,
-        _ => crate::design::motion::Level::Playful,
-    });
+    crate::design::motion::set_level(crate::design::motion::level_of_setting(&p.motion));
     TYPEWRITER.store(p.typewriter, Ordering::Relaxed);
     PARAGRAPH_FOCUS.store(p.paragraph_focus, Ordering::Relaxed);
     VIM.store(p.vim, Ordering::Relaxed);
@@ -4470,6 +4469,35 @@ mod preference_tests {
                 serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
             assert_eq!(round_trip.theme_id(), expected);
         }
+    }
+
+    /// Every GPU UI idea ships on by default (owner, 6 Dec 2026): the heading outline is
+    /// shown, W3's paragraph fog is on, typewriter mode is on, and the default motion level is
+    /// Playful — what W2's glide, W5's hint, A3's pulse, D1's breath, D2's lean, D3's drift,
+    /// G5's depth planes and T3's bent edge play at.
+    #[test]
+    fn gpu_ui_ideas_are_on_by_default() {
+        use crate::design::motion::{Level, level_of_setting};
+        let p = Preferences::default();
+        assert!(!p.hide_outline, "the document outline is shown");
+        assert!(p.paragraph_focus, "W3 paragraph fog is on");
+        assert!(p.typewriter, "typewriter mode is on");
+        assert_eq!(
+            level_of_setting(&p.motion),
+            Level::Playful,
+            "the default level plays W2, W5, A3, D1, D2, D3, G5 and T3"
+        );
+        // A file that never stored these keys reads with the same defaults…
+        let old: Preferences = serde_json::from_str("{}").expect("reads");
+        assert!(!old.hide_outline && old.paragraph_focus && old.typewriter);
+        assert_eq!(level_of_setting(&old.motion), Level::Playful);
+        // …and a stored choice wins, so a person who turned one off keeps it off.
+        let chosen: Preferences = serde_json::from_str(
+            r#"{"hide_outline":true,"paragraph_focus":false,"typewriter":false,"motion":"low"}"#,
+        )
+        .expect("reads");
+        assert!(chosen.hide_outline && !chosen.paragraph_focus && !chosen.typewriter);
+        assert_eq!(level_of_setting(&chosen.motion), Level::Gentle);
     }
 
     /// Files from the days of an interface-language setting (`english`, `language`) still load.

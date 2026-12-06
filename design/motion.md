@@ -20,6 +20,8 @@ This file is the motion system: principles, tokens, what each surface does, and 
 
 **Three levels, and Off costs nothing.** Playful (the default) plays everything. Gentle plays short ease-outs and a small nudge, with no overshoot. Off is the static end state: every surface is simply there, nothing fades or travels, and no frame is asked for. The OS reduced-motion setting means Off, over any choice in Settings. At every level, things that follow a finger still follow it.
 
+**On by default.** Every GPU UI idea in [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html) ships on in every build — local dev, test and release alike. The default level is Playful, where W2's glide, W5's hint, A3's pulse, D1's breath, D2's lean, D3's drift, G5's depth planes and T3's bent edge play; W3's paragraph fog, the document outline and typewriter mode default on as well. A person's own switch wins over the default (a stored off stays off), and the effects still obey Settings › Motion Off and the OS's reduced-motion setting. A new idea lands on by default too, with a switch that only turns it off.
+
 ## 2. Tokens
 
 CSS names are used in the mockups, Rust names in `design::motion`.
