@@ -758,6 +758,14 @@ impl Editor {
         let focus = e.focus.clone();
         e._subs
             .push(cx.on_focus_in(&focus, window, |e, window, cx| e.restart_blink(window, cx)));
+        // A drag that is following the pointer must not survive the window
+        // losing focus: no mouse-up will arrive after that.
+        e._subs
+            .push(cx.observe_window_activation(window, |e, window, cx| {
+                if !window.is_window_active() && e.text_drag.is_some() {
+                    e.abandon_text_drag(cx);
+                }
+            }));
         e.restart_blink(window, cx);
         e
     }

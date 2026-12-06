@@ -8,7 +8,7 @@
 //! already wraps differently from this greedy pass is left to the caller to
 //! recognise; it then keeps the plain lift without the live reflow.
 
-use gpui::{LineLayout, Pixels, Point, px};
+use gpui::{Bounds, LineLayout, Pixels, Point, point, px, size};
 use std::ops::Range;
 
 /// One paint unit: a word and the spaces after it, or the spaces alone. A
@@ -137,6 +137,71 @@ pub(super) fn hidden(units: &[Unit], run: Range<usize>) -> Range<usize> {
     }
 }
 
+/// The insertion slot under a pointer, read from the stable source-closed
+/// `base` layout (the run is already removed and the gap is not in it).
+/// `sticky` holds the currently open gap slots; a pointer inside one keeps
+/// `current`, so a gap that moves words under the pointer cannot feed back
+/// into its own position. Past the last word on a row the slot is that row's
+/// end, never the row's start.
+pub(super) fn slot_at(
+    base: &[Unit],
+    line_height: Pixels,
+    x: Pixels,
+    y: Pixels,
+    current: Option<usize>,
+    sticky: &[Bounds<Pixels>],
+) -> Option<usize> {
+    if base.is_empty() {
+        return Some(0);
+    }
+    if let Some(at) = current {
+        let p = point(x, y);
+        let pad = px(2.);
+        if sticky.iter().any(|b| {
+            Bounds::new(
+                b.origin - point(pad, pad),
+                b.size + size(pad * 2., pad * 2.),
+            )
+            .contains(&p)
+        }) {
+            return Some(at.min(base.len()));
+        }
+    }
+    // The nearest row wins; a point above or below the paragraph still maps
+    // to the nearest row instead of the first row's start.
+    let rows: Vec<u16> = {
+        let mut v: Vec<u16> = base.iter().map(|u| u.row).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    let row = *rows
+        .iter()
+        .min_by(|a, b| {
+            let da = (y - (px(**a as f32 * f32::from(line_height)) + line_height / 2.)).abs();
+            let db = (y - (px(**b as f32 * f32::from(line_height)) + line_height / 2.)).abs();
+            f32::from(da).total_cmp(&f32::from(db))
+        })
+        .unwrap_or(&0);
+    let mut at = None;
+    let mut last = None;
+    for (i, u) in base.iter().enumerate() {
+        if u.row != row {
+            continue;
+        }
+        last = Some(i);
+        if at.is_none() && x < u.at.x + u.width / 2. {
+            at = Some(i);
+        }
+    }
+    at.or_else(|| last.map(|i| i + 1)).or(Some(0))
+}
+
+/// The byte offset of insertion slot `at` in `base`, or the end of the text.
+pub(super) fn offset_at(base: &[Unit], text_len: usize, at: usize) -> usize {
+    base.get(at).map_or(text_len, |u| u.range.start)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +253,44 @@ mod tests {
             vec![0, 4, 8, 12]
         );
         assert_eq!(hidden(&u, run), 4..8);
+    }
+
+    #[test]
+    fn a_sweep_across_a_row_is_monotonic_and_past_the_end_is_the_end() {
+        let mut u = vec![
+            unit(0..4, 20.),
+            unit(4..8, 20.),
+            unit(8..12, 20.),
+            unit(12..16, 20.),
+        ];
+        place(&mut u, px(200.), px(20.));
+        let mut last = 0;
+        for x in (-20..140).step_by(2) {
+            let at = slot_at(&u, px(20.), px(x as f32), px(5.), None, &[]).unwrap();
+            assert!(at >= last, "slot went backwards at x={x}: {last} -> {at}");
+            last = at;
+        }
+        assert_eq!(
+            slot_at(&u, px(20.), px(500.), px(5.), None, &[]),
+            Some(4),
+            "past the row end maps to the row end, not its start"
+        );
+        assert_eq!(slot_at(&u, px(20.), px(-10.), px(5.), None, &[]), Some(0));
+    }
+
+    #[test]
+    fn a_pointer_inside_the_open_gap_keeps_the_current_slot() {
+        let u: Vec<Unit> = (0..4).map(|i| unit(i * 4..i * 4 + 4, 20.)).collect();
+        let gap = Bounds::new(point(px(40.), px(0.)), size(px(40.), px(20.)));
+        assert_eq!(
+            slot_at(&u, px(20.), px(50.), px(5.), Some(2), &[gap]),
+            Some(2),
+            "the pointer inside the gap sticks to its slot"
+        );
+        assert_eq!(
+            slot_at(&u, px(20.), px(100.), px(5.), Some(2), &[gap]),
+            Some(4),
+            "past the gap and row end moves on"
+        );
     }
 }

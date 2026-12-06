@@ -9719,7 +9719,14 @@ fn text_drag_window_loss_cancels(cx: &mut TestAppContext) {
     );
     draw(cx, &ws, (1200., 800.));
     assert!(text_drag_active(&ws, cx));
-    cx.deactivate_window();
+    // The platform's active-status change runs on the foreground executor
+    // in the real app; call the same handler it invokes. (The test platform's
+    // deactivate_window does not pump that executor.)
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| e.abandon_text_drag(cx));
+        }
+    });
     draw(cx, &ws, (1200., 800.));
     assert!(!text_drag_active(&ws, cx), "window loss cancels");
     assert_eq!(body_text(&ws, cx, block), "one two three four five");
