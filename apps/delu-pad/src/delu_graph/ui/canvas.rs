@@ -397,6 +397,36 @@ impl GraphCanvas {
         cx.notify();
     }
 
+    /// Pans the camera by a finger's travel in this step: the point under the finger stays under it. A one-finger
+    /// drag reaches a canvas as scroll events from GPUI's touch recognizer, not as mouse moves (its
+    /// `ScrollSource::Touch` steps, and the platform's fling after the finger lifts:
+    /// vendor/zed/crates/gpui/src/gestures.rs). Idea-visualisation §7.2: one-finger drag pans the canvas.
+    pub(crate) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        if dx == 0. && dy == 0. {
+            // the stream's own bookkeeping steps (a fling caught, a pinch taking over) move nothing
+            return;
+        }
+        let Some(cam) = self.cells.cam.get() else {
+            return;
+        };
+        // the user takes the camera back from any move in flight, as a press does
+        self.cam_move = None;
+        self.cells.touched.set(true);
+        self.cells.cam.set(Some(Camera {
+            x: cam.x - dx / cam.zoom,
+            y: cam.y - dy / cam.zoom,
+            zoom: cam.zoom,
+        }));
+        // G5: the line and label planes trail the notes by a few px while the finger moves
+        self.depth = self.depth_step(Depth {
+            anchor: [0., 0.],
+            zoom: 0.,
+            pan: [dx, dy],
+        });
+        self.moved(cx);
+        cx.notify();
+    }
+
     /// Forgets a drag or an eased camera move in progress (the camera was set from outside, e.g. by
     /// Back). The camera itself is already the caller's.
     pub(crate) fn cancel_drag(&mut self) {
@@ -717,8 +747,18 @@ impl Render for GraphCanvas {
                 MouseButton::Left,
                 cx.listener(|t, ev: &MouseUpEvent, _, cx| t.pointer_up(ev.position, cx)),
             )
-            // two-finger scroll and the mouse wheel: scrolling up zooms in, about the pointer
+            // a finger's one-finger drag (and the fling after it) pans; the mouse wheel and a trackpad's two-finger
+            // scroll zoom. GPUI's touch recognizer reports both as scroll events; `ScrollSource` tells them apart.
             .on_scroll(cx.listener(|t, ev: &ScrollEvent, _, cx| {
+                if ev.source == ScrollSource::Touch {
+                    let (dx, dy) = match ev.delta {
+                        ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
+                        // a touch platform that counts lines: 16 px a line, as the phone's swipes read them
+                        ScrollDelta::Lines(l) => (l.x * 16., l.y * 16.),
+                    };
+                    t.pan_by(dx, dy, cx);
+                    return;
+                }
                 let dy = match ev.delta {
                     ScrollDelta::Pixels(p) => f32::from(p.y),
                     ScrollDelta::Lines(l) => l.y * Camera::WHEEL_NOTCH,
