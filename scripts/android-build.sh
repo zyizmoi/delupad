@@ -3,6 +3,7 @@
 # Every output is named from the build stamp (scripts/version.sh stamp, e.g. 0.1.0+befd573): the
 # version, the commit and -dirty when the tree has changes; a release at a tag drops the commit.
 # usage: scripts/android-build.sh                    -> target/android/delu-pad-<stamp>-arm64-debug.apk
+#                                                       (with the Perf HUD; the release variant never has it)
 #                                                       (plus the stable link target/android/delu-pad-latest.apk)
 #        VARIANT=release scripts/android-build.sh    -> target/android/delu-pad-<stamp>-arm64-release.apk,
 #                                                       signed with the release key from the macOS keychain
@@ -137,10 +138,16 @@ if [ "$allow_unsigned" = 1 ] && [ "$variant" != release ]; then echo "ALLOW_UNSI
 if [ "$allow_unsigned" = 1 ] && [ "$format" = apk ]; then apk=app/build/outputs/apk/release/app-release-unsigned.apk; fi
 if (( personal )) && [ "$format" != apk ]; then echo "android-build.sh: --personal builds an APK, not $format" >&2; exit 2; fi
 
-# The personal build's features: the Perf HUD, and the key baked in by build.rs (app Cargo.toml
-# `personal`). It is the debug variant, so Gradle signs with the debug key; a release file never is.
+# The personal build bakes in the key from build.rs (app Cargo.toml `personal`); every debug
+# build, personal or not, has the Perf HUD. It is the debug variant, so Gradle signs with the debug
+# key; a release file never is.
 features=()
 feature_list=()
+# Every debug APK is a dev build and carries the Perf HUD (Ctrl+Shift+P); the release variant
+# never does, and the feature is not a default of the app either.
+if [ "$variant" = debug ]; then
+  feature_list+=(perf-hud) # debug only: a release variant adds no dev features
+fi
 # A profiling build keeps the symbol table so a phone trace or a backtrace names our functions;
 # it costs APK size (about 45 MB) and nothing in memory, since symbols are outside every load
 # segment.
@@ -148,7 +155,7 @@ if (( symbols )); then
   export CARGO_PROFILE_ANDROID_STRIP=none
 fi
 if (( personal )); then
-  feature_list+=(personal perf-hud)
+  feature_list+=(personal)
   # The repo's CPU budget (docs/development/build-budget.md) for a heavy build on the owner's Mac.
   export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}
 fi

@@ -116,6 +116,7 @@ if [ "${1:-}" = --cycle ]; then
 fi
 
 seed
+echo "performance overlay: ⌘⇧P (first press turns developer mode on)"
 
 if [ "${WATCH:-0}" = 1 ]; then
   command -v watchexec >/dev/null || { echo "watchexec is not installed: brew install watchexec" >&2; exit 127; }

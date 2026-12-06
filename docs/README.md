@@ -11,3 +11,4 @@ Start with [CONSTITUTION.md](../CONSTITUTION.md) (the four core values) and [spe
 | [plans/](plans/) | Plans that are not built yet: [ai-quality-latency.md](plans/ai-quality-latency.md), [repo-tidy.md](plans/repo-tidy.md) |
 | [releases/](releases/) | Release notes per version and their budgets |
 | [screenshots/](screenshots/) | Evidence screenshots that a doc embeds (every file must be named by a doc) |
+| [development/](development/) | The dev machine: [build budget](development/build-budget.md), [build queue](development/build-queue.md), [Perf HUD](development/perf-hud.md), [ports](development/ports.md), [personal builds](development/personal-builds.md), [demo seed](development/demo-seed.md), [versioning](development/versioning.md), [worktree warming](development/worktree-warming.md) |

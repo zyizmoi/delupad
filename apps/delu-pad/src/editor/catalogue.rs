@@ -243,15 +243,14 @@ impl Editor {
     }
 
     /// Pane size for this frame's layout: the width the page is laid out at now
-    /// (`design::measure`, set in prepaint just before this render) with the list viewport's
-    /// height. The list viewport is a frame behind in width — it is published after the page is
-    /// built — and using it laid the text column and the margin out for the room the last frame
-    /// had, so the page sat a half-room off the frame the sidebar landed (`design::measure`).
+    /// (`design::measure`, set in prepaint just before this render) with the page viewport's
+    /// height (a frame behind, and unchanged by the sidebar). The page publishes its viewport in
+    /// its own prepaint, after this render — using its width would lay the text column and the
+    /// margin out for the room the last frame had, so the page sat a half-room off on the frame
+    /// the sidebar landed (`design::measure`).
     pub(super) fn pane_size(&self) -> Size<Pixels> {
-        let v = self.list.viewport_bounds().size;
+        let v = self.page.viewport_bounds().size;
         let w = crate::design::measure::reported_width().map_or(v.width, px);
-        // the height comes from the list (a frame behind, and unchanged by the sidebar); the
-        // first frame has neither and keeps the stored pane
         if v.width > px(0.) {
             let size = size(w, v.height);
             PANE.with(|p| p.set(size));
@@ -387,7 +386,7 @@ impl Editor {
     }
 
     fn spy(&mut self) {
-        let top = self.list.logical_scroll_top();
+        let top = self.page.logical_scroll_top();
         let scroll = (top.item_ix, f32::from(top.offset_in_item).to_bits());
         let head = self.core.sel.head.block;
         let entries = self.cat_entries.clone();
@@ -418,7 +417,7 @@ impl Editor {
                 .cat_active
                 .is_none_or(|id| !entries.iter().any(|e| e.id == id))
         {
-            let view = self.list.viewport_bounds();
+            let view = self.page.viewport_bounds();
             let bounds = self.block_bounds.borrow();
             self.cat_active = entries
                 .iter()
@@ -448,7 +447,7 @@ impl Editor {
         self.cat_active = Some(id);
         self.cat_jump = Some(id);
         if id == TITLE {
-            self.list.scroll_to(ListOffset {
+            self.page.scroll_to(ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.),
             });
