@@ -1037,51 +1037,69 @@ impl Workspace {
     }
 
     /// The menu of a breadcrumb's folded crumbs.
-    pub(crate) fn render_crumb_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (items, pos, corner) = self.crumb_menu.clone()?;
-        let menu = crate::design::Popover::new("crumb-menu")
-            .menu()
-            .fit(crate::design::room(pos, corner))
-            .w(px(crate::design::menu_w::SM))
-            .dismiss(
-                &[
-                    self.folder_page.anchor("crumb-more"),
-                    self.folder_page.anchor("folder-crumb-more"),
-                ],
-                crate::docmenu::on_ws(cx, |w, cx| {
+    pub(crate) fn render_crumb_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // stays drawn for its exit (design/motion.md, "Slash menu and menus")
+        let (data, exit) = crate::design::menu::show_while_leaving(
+            &self.crumb_menu_last,
+            self.crumb_menu.as_ref(),
+            "crumb-menu",
+            window,
+        );
+        let (items, pos, corner) = data?;
+        // it belongs to the crumb it hangs from; a view change takes no ghost along
+        if self.view == View::Settings {
+            return None;
+        }
+        crate::design::menu::while_leaving(exit, || {
+            let menu = crate::design::Popover::new("crumb-menu")
+                .debug_selector("crumb-menu")
+                .menu()
+                .fit(crate::design::room(pos, corner))
+                .w(px(crate::design::menu_w::SM))
+                .dismiss(
+                    &[
+                        self.folder_page.anchor("crumb-more"),
+                        self.folder_page.anchor("folder-crumb-more"),
+                    ],
+                    crate::docmenu::on_ws(cx, |w, cx| {
+                        w.crumb_menu = None;
+                        cx.notify();
+                    }),
+                )
+                .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
                     w.crumb_menu = None;
                     cx.notify();
-                }),
-            )
-            .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
-                w.crumb_menu = None;
-                cx.notify();
-            }))
-            .children(items.into_iter().enumerate().map(|(i, (label, target))| {
-                crate::design::MenuItem::new(("crumb-item", i))
-                    .label(label)
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.crumb_menu = None;
-                        match &target {
-                            Some(t) => {
-                                w.open(t, window, cx);
+                }))
+                .children(items.into_iter().enumerate().map(|(i, (label, target))| {
+                    crate::design::MenuItem::new(("crumb-item", i))
+                        .label(label)
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.crumb_menu = None;
+                            match &target {
+                                Some(t) => {
+                                    w.open(t, window, cx);
+                                }
+                                None => w.show_view(View::Default, cx),
                             }
-                            None => w.show_view(View::Default, cx),
-                        }
-                        cx.notify();
-                    }))
-            }));
-        Some(
-            deferred(
-                anchored()
-                    .anchor(corner)
-                    .position(pos)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(menu),
+                            cx.notify();
+                        }))
+                }));
+            Some(
+                deferred(
+                    anchored()
+                        .anchor(corner)
+                        .position(pos)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(menu),
+                )
+                .with_priority(3)
+                .into_any_element(),
             )
-            .with_priority(3)
-            .into_any_element(),
-        )
+        })
     }
 
     /// Where a path's top-level folder crumb goes: its own page when it has one, else the default page.

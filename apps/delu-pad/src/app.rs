@@ -643,6 +643,18 @@ pub struct Workspace {
     pub font_menu: Option<crate::settings::FontMenu>,
     pub font_anchors:
         std::rc::Rc<std::cell::RefCell<std::collections::HashMap<&'static str, Bounds<Pixels>>>>,
+    /// The font list was closed and is drawing its exit: its state is kept until it is gone.
+    pub(crate) font_menu_closing: bool,
+    /// The data a closed menu is drawn from for its exit (`design::menu::show_while_leaving`):
+    /// the live menu when it is open, a copy from its last open frame while it fades.
+    pub(crate) theme_menu_last: std::cell::RefCell<Option<String>>,
+    pub(crate) pref_menu_last: std::cell::RefCell<Option<crate::settings::PrefMenu>>,
+    pub(crate) row_menu_last: std::cell::RefCell<Option<RowMenu>>,
+    pub(crate) trash_menu_last: std::cell::RefCell<Option<crate::trash::TrashGhost>>,
+    pub(crate) crumb_menu_last:
+        std::cell::RefCell<Option<(Vec<crate::folders::Crumb>, Point<Pixels>, Anchor)>>,
+    /// The library switcher's menu, drawn from its state for its exit like the rest.
+    pub(crate) library_menu_last: std::cell::Cell<bool>,
     /// 快捷键's filter field.
     pub settings_filter: Entity<TextField>,
     /// 设置 › 快速笔记's 子文件夹 and 名称格式, saved as they are typed.
@@ -1301,6 +1313,13 @@ impl Workspace {
             sidebar_seen_toggles: 0,
             settings_fade: crate::design::motion::Fade::new(false),
             settings_exit_to: None,
+            font_menu_closing: false,
+            theme_menu_last: Default::default(),
+            pref_menu_last: Default::default(),
+            row_menu_last: Default::default(),
+            trash_menu_last: Default::default(),
+            crumb_menu_last: Default::default(),
+            library_menu_last: Default::default(),
             chrome_epoch: 0,
             lights_placed: false,
             shell_views: Default::default(),
@@ -3856,6 +3875,35 @@ impl Render for Workspace {
 }
 
 impl Workspace {
+    /// The phone screen Settings was opened from, drawn under its sheet while it fades in: the
+    /// note (its bar and the editor, cached) or the library. Compact only, where the pane is the
+    /// same width either way, so the note is not laid out at another size; paint only, so the
+    /// sheet takes every press (design/motion.md, "Navigation").
+    fn settings_underlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::nav_history::Place;
+        match self.nav_dest(crate::nav_history::Dir::Back)? {
+            Place::Note(id) if self.current.as_deref() == Some(id.as_str()) => {
+                let ed = self.editor.clone()?;
+                let editor = AnyView::from(ed).cached(StyleRefinement::default().size_full());
+                Some(
+                    crate::design::motion::inert(
+                        div()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(self.phone_top_bar(cx))
+                            .child(editor),
+                    )
+                    .into_any_element(),
+                )
+            }
+            Place::Default => Some(
+                crate::design::motion::inert(self.cached_mobile_library(cx)).into_any_element(),
+            ),
+            _ => None,
+        }
+    }
+
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::startup::first_render();
         crate::devtools::frame_begin();
@@ -4200,7 +4248,7 @@ impl Workspace {
         let card_drag_overlay = self.render_card_drag_overlay(window, cx);
         let file_drop = self.render_file_drop(window, cx);
         let create_menu = self.render_create_menu(window, cx);
-        let crumb_menu = self.render_crumb_menu(cx);
+        let crumb_menu = self.render_crumb_menu(window, cx);
         let search = Some(self.cached_palette(cx));
         let doc_menu = self.render_doc_menu(window, cx);
         let nav_menu = self.render_nav_menu(window, cx);
@@ -4219,14 +4267,14 @@ impl Workspace {
             cx,
         );
         let confirm = self.render_confirm(cx);
-        let trash_menu = self.render_trash_menu(cx);
+        let trash_menu = self.render_trash_menu(window, cx);
         let mut page_menus = self.render_page_menus(cx);
-        page_menus.extend(self.shell_menus(cx));
+        page_menus.extend(self.shell_menus(window, cx));
         page_menus.extend(self.gx_scope_menu(cx));
         page_menus.extend(self.voice_layer(window, cx));
         page_menus.extend(self.consent_layer(window, cx));
-        let theme_menu = self.render_theme_menu(cx);
-        let pref_menu = self.render_pref_menu(cx);
+        let theme_menu = self.render_theme_menu(window, cx);
+        let pref_menu = self.render_pref_menu(window, cx);
         let font_menu = self.render_font_menu(window, cx);
         let toast = crate::design::toast::toaster(window, cx);
         // delu_mobile hook: selection bar, handles, note sheet and keyboard toolbar over the editor
@@ -4295,6 +4343,12 @@ impl Workspace {
         let settings_shield =
             settings_dim.map(|_| div().absolute().inset_0().occlude().into_any_element());
         let dest_dim = settings_dim.unwrap_or(1.);
+        // The phone's Settings opens over the screen it came from: that screen stays drawn under
+        // the sheet while it fades in, so the first frame is not the bare page (design/motion.md,
+        // "Navigation"). Compact only, and only while the sheet is still arriving.
+        let settings_under = (self.view == View::Settings && compact && settings_p < 1.)
+            .then(|| self.settings_underlay(cx))
+            .flatten();
         // the page pane: the window less the sidebar's room. During a toggle this is the room the
         // move started from, so the note is not laid out again per frame; it lands with the move.
         let pane_w = crate::delu_mobile::pane_width(layout, vw, sb_shown, self.sidebar_w(window));
@@ -4426,12 +4480,24 @@ impl Workspace {
             View::Trash => self.render_trash(cx),
             // the settings page fades in 16 px up (design/motion.md, "Settings"), on the presence
             // above so a close mid-arrival leaves from the opacity it had
-            View::Settings => crate::design::motion::fade_shift(
-                settings_dy,
-                settings_p,
-                self.render_settings(window, cx),
-            )
-            .into_any_element(),
+            View::Settings => {
+                let sheet = crate::design::motion::fade_shift(
+                    settings_dy,
+                    settings_p,
+                    self.render_settings(window, cx),
+                );
+                match settings_under {
+                    Some(under) => div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(div().absolute().inset_0().child(under))
+                        .child(sheet)
+                        .into_any_element(),
+                    None => sheet.into_any_element(),
+                }
+            }
             View::Graph => self.gx_view(window, cx),
             View::List(kind) => self.render_quick_page(kind, cx),
         };
