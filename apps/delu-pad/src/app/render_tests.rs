@@ -8857,6 +8857,47 @@ mod perf_hud_frame {
         assert!(last.scene.paint_operations >= last.scene.quads, "{last:?}");
         gpui::render_counts::set_frame_recording(false);
     }
+
+    #[gpui::test]
+    fn a_cross_block_text_drag_draw_stays_under_the_frame_budget(cx: &mut TestAppContext) {
+        use super::{body_text, caret_point, draw, open_with_text, select_text, text_blocks};
+        let _hud = crate::perf_hud::test_lock();
+        let (ws, cx) = open_with_text(
+            cx,
+            "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+        );
+        draw(cx, &ws, (1200., 800.));
+        let blocks = text_blocks(&ws, cx);
+        let (a, _) = blocks[0];
+        let (b, b_len) = blocks[1];
+        select_text(&ws, cx, a, 4, 13);
+        draw(cx, &ws, (1200., 800.));
+        let press = caret_point(&ws, cx, a, 6) + gpui::point(gpui::px(2.), gpui::px(6.));
+        let target = caret_point(&ws, cx, b, b_len.saturating_sub(3))
+            + gpui::point(gpui::px(2.), gpui::px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            target,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        gpui::render_counts::set_frame_recording(true);
+        draw(cx, &ws, (1200., 800.));
+        cx.update(|window, _| window.present_if_needed());
+        let mut samples = [FrameSample::default(); FRAME_SAMPLES];
+        let n = gpui::render_counts::copy_frames(&mut samples);
+        let last = samples[..n].last().expect("a drawn drag frame");
+        eprintln!(
+            "text drag draw_ns={} paint_ns={}",
+            last.draw_ns, last.paint_ns
+        );
+        assert!(
+            last.draw_ns < 50_000_000,
+            "a cross-block drag frame stays under 50 ms: {last:?}"
+        );
+        gpui::render_counts::set_frame_recording(false);
+        assert!(body_text(&ws, cx, a).contains("one"));
+    }
 }
 
 // ---- QA 53: what Turn on Delu sends, and Back closing the guide (Web QA 53, 5 Dec 2026)

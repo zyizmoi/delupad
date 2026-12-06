@@ -1139,9 +1139,12 @@ impl Editor {
         if let Some(d) = self.text_drag.as_mut() {
             let was_inline = d.inline;
             d.inline = inline;
-            if inline && let Some(mut old) = d.gap_reflow.take() {
-                old.close();
-                d.closing_gap = Some(old);
+            if inline {
+                let old = d.gap_reflow.take();
+                if let Some(mut old) = old {
+                    old.close();
+                    d.closing_gap = Some(old);
+                }
             } else if was_inline && let Some(r) = d.reflow.as_mut() {
                 r.retarget(None, None);
             }
