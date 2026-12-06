@@ -3236,8 +3236,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard(window, cx) && !self.read_only && self.core.move_selection_paragraph(false) {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.move_selection_paragraph(false) {
+                self.changed(window, cx);
+            }
         }
     }
 
@@ -3247,8 +3250,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard(window, cx) && !self.read_only && self.core.move_selection_paragraph(true) {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.move_selection_paragraph(true) {
+                self.changed(window, cx);
+            }
         }
     }
 

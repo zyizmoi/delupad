@@ -2894,6 +2894,7 @@ impl Editor {
                 "Editor"
             })
             .on_key_down(cx.listener(|ed, ev: &KeyDownEvent, window, cx| {
+                ed.settle_armed_text_drag(cx);
                 if ed.read_only {
                     if ed.focus.is_focused(window) {
                         ed.read_only_key(ev, cx);

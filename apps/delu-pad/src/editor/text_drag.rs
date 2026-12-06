@@ -179,6 +179,32 @@ impl Editor {
         cx.notify();
     }
 
+    /// A key before a possible drag has moved finishes the press as a click:
+    /// the caret lands at the press point and no run stays armed. This is what
+    /// a mouse up does on a platform that delivered it late.
+    pub(super) fn settle_armed_text_drag(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .text_drag
+            .as_ref()
+            .is_some_and(|d| d.phase == Phase::Armed)
+        {
+            return;
+        }
+        let Some(d) = self.text_drag.take() else {
+            return;
+        };
+        if let Some((p, row_end)) = self.pos_at(d.press) {
+            self.set_caret(p, false);
+            self.caret_row_end = row_end.then_some((p.block, p.offset));
+            self.goal_x = None;
+        }
+        self.drag_at = None;
+        self.drag_scrolled = None;
+        self.drag_active = None;
+        self.dragging = false;
+        cx.notify();
+    }
+
     /// Pointer up (or a cancel with `None`). A valid target is one edit; an
     /// armed press that never moved collapses to a caret.
     pub(super) fn drop_text_drag(
