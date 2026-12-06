@@ -2931,7 +2931,7 @@ impl Workspace {
                     }))).into_any_element(),
                 row(tr("性能浮层", "Performance overlay"),
                     Some(tr("帧时间、输入延迟、CPU、内存、唤醒次数和缓存命中率，在窗口右上角。开发者模式打开时，按 {key} 开关它。",
-                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, bottom-left above the status bar. Drag it anywhere; double-click or its reset control puts it back. Use {key} to toggle it while developer mode is on.").replace("{key}", key).into()),
+                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, bottom-left above the status bar or the phone's dock. Drag it anywhere inside the safe area; double-click or its reset control puts it back. Use {key} to toggle it while developer mode is on.").replace("{key}", key).into()),
                     keycap("perf-hud-key", key, false)).into_any_element(),
             ]))
             .into_any_element()
