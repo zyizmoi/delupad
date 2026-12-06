@@ -849,7 +849,8 @@ fn phone_graph_point(
 /// The owner's phone bug (APK 0.1.0+cf9daf7): one finger dragged across the Graph did nothing. Android sends the
 /// drag as raw touches, GPUI's recognizer turns them into scroll steps (`ScrollSource::Touch`), and the canvas used
 /// every scroll step as a zoom, so a horizontal drag was a zoom by 1. This is the phone route end to end: 390 wide,
-/// touch chrome, the finger pans the camera (idea-visualisation §7.2) and the zoom stays put.
+/// touch chrome, a diagonal finger pans the camera on both axes at once (idea-visualisation §7.2; the canvas opts
+/// out of the recognizer's axis lock) and the zoom stays put.
 #[gpui::test]
 fn a_one_finger_drag_pans_the_phone_graph(cx: &mut TestAppContext) {
     let files: Vec<(String, String)> = (0..8)
@@ -885,16 +886,17 @@ fn a_one_finger_drag_pans_the_phone_graph(cx: &mut TestAppContext) {
     };
     let (x, y) = (f32::from(at.x), f32::from(at.y));
     cx.simulate_event(touch(gpui::TouchPhase::Started, x, y));
-    cx.simulate_event(touch(gpui::TouchPhase::Moved, x + 60., y));
-    cx.simulate_event(touch(gpui::TouchPhase::Moved, x + 120., y));
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, x + 60., y + 40.));
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, x + 120., y + 80.));
     draw(cx, &ws, (390., 844.));
     let after = ws.read_with(cx, |w, _| w.gx.cam.get().expect("panned"));
     assert!(
-        (after.x - (before.x - 120. / before.zoom)).abs() < 0.01,
-        "120 px of finger pan the camera: {before:?} -> {after:?}"
+        (after.x - (before.x - 120. / before.zoom)).abs() < 0.01
+            && (after.y - (before.y - 80. / before.zoom)).abs() < 0.01,
+        "120 x 80 px of finger pan the camera: {before:?} -> {after:?}"
     );
     assert_eq!(after.zoom, before.zoom, "a one-finger drag is not a zoom");
-    cx.simulate_event(touch(gpui::TouchPhase::Ended, x + 120., y));
+    cx.simulate_event(touch(gpui::TouchPhase::Ended, x + 120., y + 80.));
     draw(cx, &ws, (390., 844.));
     crate::delu_graph::ui::canvas::force_camera_off(false);
 }
