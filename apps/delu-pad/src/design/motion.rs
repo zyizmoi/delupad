@@ -934,6 +934,157 @@ impl Progress {
     }
 }
 
+/// A reversible presence for a page that replaces the place it was opened from (Settings): how
+/// shown it is, 0 gone to 1 fully there. It arrives on `ease_out` over [`MEDIUM`] and leaves on `ease_in`
+/// over [`EXIT`] (design/motion.md, "Navigation": Settings fades out while the place underneath is
+/// drawn at once); Gentle keeps the fade shorter, and Off is the end state on the frame of the
+/// change. A change of target turns an in-flight fade around from its current value, so a close
+/// mid-open, or an open mid-close, never jumps (motion.md §3 rule 3). The caller draws
+/// [`Fade::frame`]: an opacity and a paint offset, never a layout. The caller draws the place it
+/// returns to at the fade's complement, so the exit is the arrival read backwards.
+#[derive(Debug, Clone, Copy)]
+pub struct Fade {
+    p: f32,
+    /// How far below its place the page is painted, px. A fresh arrival starts at the travel and
+    /// settles to 0; a close from rest has none, and one that interrupts an arrival finishes the
+    /// short rise it had left instead of reversing it (design/motion.md: Settings leaves with no
+    /// travel). Never above the start, so no frame of a turn moves backwards.
+    dy: f32,
+    run: Option<Move>,
+    dy_run: Option<Move>,
+    /// Tests: play at this level without touching the process-wide setting.
+    #[cfg(test)]
+    forced: Option<Level>,
+}
+
+impl Fade {
+    /// At `shown` (1) or gone (0), with nothing in flight.
+    pub fn new(shown: bool) -> Self {
+        Self {
+            p: if shown { 1. } else { 0. },
+            dy: 0.,
+            run: None,
+            dy_run: None,
+            #[cfg(test)]
+            forced: None,
+        }
+    }
+    /// The level this fade plays at: the test override, else the process's.
+    fn level_here(self) -> Level {
+        #[cfg(test)]
+        if let Some(level) = self.forced {
+            return level;
+        }
+        level()
+    }
+    /// Tests: play at `level` without touching the process-wide setting.
+    #[cfg(test)]
+    pub(crate) fn forced_level(mut self, level: Level) -> Self {
+        self.forced = Some(level);
+        self
+    }
+    /// The arrival's travel at this level, px: [`SHIFT_L`], or Gentle's 8.
+    fn travel(self) -> f32 {
+        if self.level_here() == Level::Gentle {
+            GENTLE_SHIFT
+        } else {
+            SHIFT_L
+        }
+    }
+    /// How shown it is, 0 to 1.
+    pub fn p(&self) -> f32 {
+        self.p.clamp(0., 1.)
+    }
+    /// A leg is in flight: the window must ask for the next frame.
+    pub fn moving(&self) -> bool {
+        self.run.is_some() || self.dy_run.is_some()
+    }
+    /// Here now, with no move (Off, or a first frame that must not animate).
+    pub fn snap(&mut self, shown: bool) {
+        self.p = if shown { 1. } else { 0. };
+        self.dy = 0.;
+        self.run = None;
+        self.dy_run = None;
+    }
+    /// Starts toward `shown` (or turns an earlier fade around from where it is). Off snaps.
+    pub fn step(&mut self, shown: bool) {
+        let level = self.level_here();
+        if level == Level::Off {
+            self.snap(shown);
+            return;
+        }
+        let to = if shown { 1. } else { 0. };
+        if self.run.as_ref().is_some_and(|r| r.to == to) {
+            return self.advance();
+        }
+        // nothing to fade this frame: only the last of an interrupted arrival's rise may be left
+        if to == self.p && self.run.is_none() {
+            return self.advance();
+        }
+        let fresh = self.p == 0. && self.run.is_none();
+        // a turn covers less ground than a whole arrival: keep roughly the same speed
+        let span = (to - self.p).abs().clamp(0.35, 1.);
+        let dur = if shown {
+            let dur = if level == Level::Gentle {
+                MEDIUM.min(GENTLE_MAX)
+            } else {
+                MEDIUM
+            };
+            dur.mul_f32(span)
+        } else {
+            EXIT.mul_f32(span)
+        };
+        let now = Instant::now();
+        self.run = Some(Move {
+            from: self.p,
+            to,
+            at: now,
+            dur,
+            curve: if shown { Curve::Out } else { Curve::In },
+        });
+        // the travel: a fresh arrival starts at the level's length; anything else only finishes
+        // whatever rise is left, so the exit itself never moves the page
+        if shown && fresh && self.dy_run.is_none() {
+            self.dy = self.travel();
+        }
+        if self.dy > 0. {
+            self.dy_run = Some(Move {
+                from: self.dy,
+                to: 0.,
+                at: now,
+                dur,
+                curve: if shown { Curve::Out } else { Curve::In },
+            });
+        }
+        self.advance();
+    }
+    /// Advances an in-flight fade by the animation clock. Lands on the target on its frame.
+    pub fn advance(&mut self) {
+        if let Some(run) = self.run {
+            let t = since(run.at).as_secs_f32() / run.dur.as_secs_f32();
+            if t < 1. {
+                self.p = run.from + (run.to - run.from) * run.curve.at(t);
+            } else {
+                self.p = run.to;
+                self.run = None;
+            }
+        }
+        if let Some(run) = self.dy_run {
+            let t = since(run.at).as_secs_f32() / run.dur.as_secs_f32();
+            if t < 1. {
+                self.dy = run.from + (run.to - run.from) * run.curve.at(t);
+            } else {
+                self.dy = run.to;
+                self.dy_run = None;
+            }
+        }
+    }
+    /// What to draw: the opacity, and how far below its place the page is painted. Paint only.
+    pub fn frame(&self) -> (f32, f32) {
+        (self.p(), self.dy)
+    }
+}
+
 /// How far the sidebar's edge bows at progress `p` (T3, a page turned down): straight at rest, out to
 /// [`BEND`] around a third of the way through, and straight again by 70 %, in either direction.
 pub fn bend(p: f32) -> f32 {
@@ -944,20 +1095,36 @@ pub fn bend(p: f32) -> f32 {
 /// Offsets `child` horizontally at prepaint: its layout, width and wrap stay as they are and only
 /// the painted box moves. The same `window.with_element_offset` [`Arrive`] uses; transparent to
 /// layout, so the child keeps its flex role (`vendor/zed/crates/gpui/src/window.rs`).
-pub fn slide_x(dx: f32, child: impl IntoElement) -> SlideX {
-    SlideX {
+pub fn slide_x(dx: f32, child: impl IntoElement) -> PaintOffset {
+    paint_shift(dx, 0., 1., child)
+}
+
+/// Fades and shifts `child` down by `dy` at prepaint, for a surface whose presence is a number of
+/// its own ([`Fade`]): paint only, so nothing is laid out or re-wrapped per frame. The opacity is
+/// set for prepaint too, as [`Arrive`] does, so anything the child defers is drawn with it.
+pub fn fade_shift(dy: f32, opacity: f32, child: impl IntoElement) -> PaintOffset {
+    paint_shift(0., dy, opacity, child)
+}
+
+/// A [`slide_x`] or [`fade_shift`] decided once per frame by the caller.
+pub fn paint_shift(dx: f32, dy: f32, opacity: f32, child: impl IntoElement) -> PaintOffset {
+    PaintOffset {
         child: Some(child.into_any_element()),
         dx,
+        dy,
+        opacity: opacity.clamp(0., 1.),
     }
 }
 
-/// A [`slide_x`] offset, decided once per frame by the caller.
-pub struct SlideX {
+/// A paint-time offset and fade, decided once per frame by the caller.
+pub struct PaintOffset {
     child: Option<AnyElement>,
     dx: f32,
+    dy: f32,
+    opacity: f32,
 }
 
-impl Element for SlideX {
+impl Element for PaintOffset {
     type RequestLayoutState = Option<AnyElement>;
     type PrepaintState = ();
 
@@ -992,13 +1159,15 @@ impl Element for SlideX {
         cx: &mut App,
     ) {
         let Some(child) = child else { return };
-        if self.dx.abs() < 0.01 {
+        if self.dx.abs() < 0.01 && self.dy.abs() < 0.01 && self.opacity >= 1. {
             child.prepaint(window, cx);
-        } else {
-            window.with_element_offset(point(px(self.dx), px(0.)), |window| {
-                child.prepaint(window, cx)
-            });
+            return;
         }
+        // the opacity is set for prepaint too, as `Div` does: anything the child defers is drawn with it
+        let opacity = (self.opacity < 1.).then_some(self.opacity);
+        window.with_element_offset(point(px(self.dx), px(self.dy)), |window| {
+            window.with_element_opacity(opacity, |window| child.prepaint(window, cx))
+        });
     }
 
     fn paint(
@@ -1011,9 +1180,9 @@ impl Element for SlideX {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(child) = child {
-            child.paint(window, cx);
-        }
+        let Some(child) = child else { return };
+        let opacity = (self.opacity < 1.).then_some(self.opacity);
+        window.with_element_opacity(opacity, |window| child.paint(window, cx));
     }
 }
 
@@ -1629,6 +1798,114 @@ mod tests {
         freeze(Some(Duration::from_millis(400)));
         p.advance();
         assert_eq!((p.shown(), p.p(), p.moving()), (false, 0., false));
+        freeze(None);
+    }
+
+    /// Settings' presence (motion.md, "Navigation"): the page fades in over `--dur-medium` on
+    /// `ease_out`, rising its last 16 px, and out over `--dur-exit` on `ease_in` with no travel of
+    /// its own; Off is the end state at once.
+    #[test]
+    fn the_settings_fade_arrives_over_the_medium_and_leaves_over_the_exit() {
+        freeze(Some(Duration::ZERO));
+        let mut f = Fade::new(false).forced_level(Level::Playful);
+        assert_eq!((f.p(), f.frame(), f.moving()), (0., (0., 0.), false));
+        f.step(true);
+        assert_eq!(f.p(), 0., "the first frame is the start, not a jump");
+        assert_eq!(
+            f.frame().1,
+            SHIFT_L,
+            "a fresh arrival starts below its place"
+        );
+        assert!(f.moving());
+        // half way in: past 90 % of the fade, but still a few px below its place
+        freeze(Some(MEDIUM / 2));
+        f.advance();
+        let (opacity, dy) = f.frame();
+        assert!(opacity > 0.9 && opacity < 1., "{opacity}");
+        assert!(dy > 0. && dy < 1., "{dy}");
+        freeze(Some(MEDIUM));
+        f.advance();
+        assert_eq!((f.p(), f.frame(), f.moving()), (1., (1., 0.), false));
+        // leaving: slow to start, like every exit, and the page stays where it is (no travel)
+        freeze(Some(Duration::ZERO));
+        f.step(false);
+        assert_eq!(
+            f.p(),
+            1.,
+            "the first frame of the close is still fully there"
+        );
+        freeze(Some(EXIT / 2));
+        f.advance();
+        let (opacity, dy) = f.frame();
+        assert!(opacity > 0.85 && opacity < 1., "{opacity}");
+        assert_eq!(dy, 0., "a close from rest does not move the page");
+        freeze(Some(EXIT));
+        f.advance();
+        assert_eq!((f.p(), f.frame(), f.moving()), (0., (0., 0.), false));
+        freeze(None);
+    }
+
+    /// A close mid-open and an open mid-close both turn around from the value on screen; neither
+    /// restarts from an end (motion.md §3 rule 3). The short rise an interrupted arrival had left
+    /// finishes on the way out instead of reversing under the fade.
+    #[test]
+    fn the_settings_fade_turns_around_without_a_jump() {
+        freeze(Some(Duration::ZERO));
+        let mut f = Fade::new(false).forced_level(Level::Playful);
+        f.step(true);
+        freeze(Some(Duration::from_millis(120)));
+        f.advance();
+        let (opening, rise) = f.frame();
+        assert!(opening > 0.9, "{opening}");
+        assert!(rise > 0. && rise < 1., "{rise}");
+        // closed mid-open: it starts where it is, not from 1 and not from its place
+        freeze(Some(Duration::ZERO));
+        f.step(false);
+        assert_eq!(f.frame(), (opening, rise), "the turn keeps where it was");
+        assert!(f.moving());
+        freeze(Some(Duration::from_millis(60)));
+        f.advance();
+        let (closing, rising) = f.frame();
+        assert!(closing < opening && closing > 0., "{closing}");
+        assert!(
+            rising < rise,
+            "the rise finishes, it does not reverse: {rising}"
+        );
+        // opened mid-close: the other way, from the same place
+        freeze(Some(Duration::ZERO));
+        f.step(true);
+        assert_eq!(f.frame(), (closing, rising));
+        freeze(Some(Duration::from_millis(30)));
+        f.advance();
+        let (turning, dy) = f.frame();
+        assert!(turning > closing && turning <= 1., "{turning}");
+        assert!(dy < rising, "{dy}");
+        freeze(Some(MEDIUM));
+        f.advance();
+        assert_eq!((f.p(), f.frame(), f.moving()), (1., (1., 0.), false));
+        freeze(None);
+    }
+
+    /// Off draws the end state on the frame of the change and asks for no frame; Gentle fades in over
+    /// its own ceiling, rising at most 8 px.
+    #[test]
+    fn the_settings_fade_is_instant_at_off_and_short_at_gentle() {
+        let mut off = Fade::new(false).forced_level(Level::Off);
+        off.step(true);
+        assert_eq!((off.p(), off.frame(), off.moving()), (1., (1., 0.), false));
+        off.step(false);
+        assert_eq!((off.p(), off.frame(), off.moving()), (0., (0., 0.), false));
+
+        freeze(Some(Duration::ZERO));
+        let mut gentle = Fade::new(false).forced_level(Level::Gentle);
+        gentle.step(true);
+        assert_eq!(gentle.frame().1, GENTLE_SHIFT, "the nudge is capped");
+        freeze(Some(GENTLE_MAX));
+        gentle.advance();
+        assert_eq!(
+            (gentle.p(), gentle.frame(), gentle.moving()),
+            (1., (1., 0.), false)
+        );
         freeze(None);
     }
 

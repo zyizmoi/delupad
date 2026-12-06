@@ -99,6 +99,18 @@ fn assert_inside(cx: &mut VisualTestContext, parent: &'static str, child: &'stat
     );
 }
 
+/// Bounds within a pixel: a paint offset can land between device pixels, and a layout's own
+/// rounding moves an origin by a fraction; a real shift (a column's width) is tens of pixels.
+fn assert_near(a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>, what: &str) {
+    assert!(
+        (a.origin.x - b.origin.x).abs() <= px(1.)
+            && (a.origin.y - b.origin.y).abs() <= px(1.)
+            && (a.size.width - b.size.width).abs() <= px(1.)
+            && (a.size.height - b.size.height).abs() <= px(1.),
+        "{what}: {a:?} vs {b:?}"
+    );
+}
+
 #[gpui::test]
 fn main_views_draw(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
@@ -7189,6 +7201,56 @@ fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppCon
     }
 }
 
+/// The consent sheet closes like every other transient surface: it stays drawn for its exit (the
+/// card and its scrim fading together, the card sliding back down on a phone) and nothing of it is
+/// left once `--dur-exit` is up (design/motion.md, "Phone bottom sheet").
+#[gpui::test]
+fn the_consent_sheet_fades_out_with_its_scrim(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    crate::design::motion::freeze(Some(Duration::from_millis(500)));
+    draw(cx, &ws, (390., 844.));
+    assert!(consent_open(&ws, cx));
+    let open = cx.debug_bounds("consent-sheet").expect("the sheet at rest");
+    // dismissed: the first frame of the exit still draws it, from the place it had
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(!consent_open(&ws, cx), "the state says closed");
+    assert_eq!(
+        cx.debug_bounds("consent-sheet"),
+        Some(open),
+        "still drawn on the first frame of the exit"
+    );
+    assert!(
+        cx.debug_bounds("page-text").is_some(),
+        "the note is underneath"
+    );
+    // 60 ms in: still drawn, sliding back down
+    crate::design::motion::freeze(Some(Duration::from_millis(60)));
+    draw(cx, &ws, (390., 844.));
+    let mid = cx
+        .debug_bounds("consent-sheet")
+        .expect("still drawn mid-exit");
+    assert!(
+        mid.origin.y > open.origin.y,
+        "the phone sheet slides back down: {open:?} -> {mid:?}"
+    );
+    // and gone once the exit is over, with nothing kept
+    crate::design::motion::freeze(Some(Duration::from_millis(120)));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        cx.debug_bounds("consent-sheet"),
+        None,
+        "gone on the frame the exit ends"
+    );
+    crate::design::motion::freeze(None);
+}
+
 #[gpui::test]
 fn the_held_banner_draws_until_it_is_closed_for_the_session(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -10164,4 +10226,181 @@ fn the_touch_sidebar_answers_where_it_paints_through_its_slide(cx: &mut TestAppC
         );
     }
     crate::design::motion::freeze(None);
+}
+
+/// Closing Settings mirrors the open (owner, 6 Dec 2026): the page and its section column stay
+/// drawn at the place they had, over the place underneath (drawn on the same frame), and fade out
+/// over `--dur-exit`; the column is part of the surface, so the page never shifts when the
+/// library's sidebar comes back. At desktop width and on a phone.
+#[gpui::test]
+fn settings_close_fades_out_from_where_it_was(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        let at = format!("{w} wide");
+        // settled open: the open arrival is older than its 240 ms
+        crate::design::motion::freeze(Some(Duration::from_millis(500)));
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = true;
+            v.sidebar_auto_hidden = false;
+            v.open_settings(Page::General, cx);
+        });
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Settings, "{at}");
+        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 1., "{at}");
+        let open_col = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("the settings page at {at}"));
+        let open_nav = cx.debug_bounds("settings-nav-General");
+        if w >= 1000. {
+            assert!(open_nav.is_some(), "{at}: the section column is drawn");
+        }
+        assert_eq!(
+            ws.read_with(cx, |v, _| v.settings_exit_to.clone()),
+            Some("Parking".to_owned()),
+            "{at}: the exit row names the note"
+        );
+        // close, held on the first frame of the exit: the whole surface is still there, at its place
+        crate::design::motion::freeze(Some(Duration::ZERO));
+        ws.update_in(cx, |v, window, cx| v.close_surface(window, cx));
+        draw(cx, &ws, (w, h));
+        assert_eq!(
+            ws.read_with(cx, |v, _| v.view),
+            View::Doc,
+            "{at}: the note is back"
+        );
+        assert!(
+            cx.debug_bounds("page-text").is_some(),
+            "{at}: the note is drawn underneath"
+        );
+        assert_eq!(
+            ws.read_with(cx, |v, _| v.settings_exit_to.clone()),
+            Some("Parking".to_owned()),
+            "{at}: the exit row keeps the note's name while the page fades"
+        );
+        assert_eq!(
+            ws.read_with(cx, |v, _| v.settings_fade.p()),
+            1.,
+            "{at}: the close starts fully there, not from a jump"
+        );
+        assert_near(
+            cx.debug_bounds("settings-column")
+                .unwrap_or_else(|| panic!("the page on the close frame at {at}")),
+            open_col,
+            "the page is where it was, not shifted by the library's room",
+        );
+        if let Some(nav) = open_nav {
+            assert_near(
+                cx.debug_bounds("settings-nav-General")
+                    .unwrap_or_else(|| panic!("the column on the close frame at {at}")),
+                nav,
+                "the column goes with the page",
+            );
+        }
+        // 60 ms into the 120 ms exit: still drawn, at the opacity and paint offset of that frame
+        crate::design::motion::freeze(Some(Duration::from_millis(60)));
+        draw(cx, &ws, (w, h));
+        let p = ws.read_with(cx, |v, _| v.settings_fade.p());
+        assert!(p > 0.8 && p < 1., "{at}: mid-close, p {p}");
+        let mid = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("the page is still drawn mid-close at {at}"));
+        assert_eq!(
+            mid, open_col,
+            "{at}: the exit fades the page where it was, with no sideways jump and no travel"
+        );
+        // the exit is over: nothing of Settings is drawn, and nothing is kept
+        crate::design::motion::freeze(Some(Duration::from_millis(120)));
+        draw(cx, &ws, (w, h));
+        assert!(!ws.read_with(cx, |v, _| v.settings_fade.moving()));
+        assert_eq!(
+            cx.debug_bounds("settings-column"),
+            None,
+            "{at}: gone on the frame the exit ends"
+        );
+        assert_eq!(cx.debug_bounds("settings-nav-General"), None, "{at}");
+        crate::design::motion::freeze(None);
+        draw(cx, &ws, (w, h));
+    }
+}
+
+/// A close mid-open, and an open mid-close, turn the fade around from the value on screen: no
+/// frame of either direction starts from an end (motion.md §3 rule 3). At desktop width and on
+/// a phone.
+#[gpui::test]
+fn settings_fade_turns_around_mid_flight(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        let at = format!("{w} wide");
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = true;
+            v.sidebar_auto_hidden = false;
+            v.show_view(View::Doc, cx);
+        });
+        // a settled close from a previous pass, then a clean start at 0
+        crate::design::motion::freeze(Some(Duration::from_millis(500)));
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 0., "{at}");
+        // opening, stopped at 120 ms of the 240 ms arrival
+        crate::design::motion::freeze(Some(Duration::ZERO));
+        ws.update(cx, |v, cx| v.open_settings(Page::General, cx));
+        draw(cx, &ws, (w, h));
+        crate::design::motion::freeze(Some(Duration::from_millis(120)));
+        draw(cx, &ws, (w, h));
+        let opening = ws.read_with(cx, |v, _| v.settings_fade.p());
+        assert!(opening > 0.9 && opening < 1., "{at}: {opening}");
+        let open_col = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("the page at {at}"));
+        // closed mid-open: it starts the exit where it is, not from a full page
+        crate::design::motion::freeze(Some(Duration::ZERO));
+        ws.update_in(cx, |v, window, cx| v.close_surface(window, cx));
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Doc, "{at}");
+        let (closing, rise) = ws.read_with(cx, |v, _| v.settings_fade.frame());
+        assert_eq!(closing, opening, "{at}: the turn keeps where it was");
+        let ghost = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("the ghost mid-close at {at}"));
+        assert_eq!(ghost.origin.x, open_col.origin.x, "{at}: no sideways jump");
+        assert!(
+            (ghost.origin.y - (open_col.origin.y + px(rise))).abs() < px(1.),
+            "{at}: the ghost continues from the page's place: {open_col:?} -> {ghost:?}, rise {rise}"
+        );
+        // 60 ms into the exit, reopened: the page is drawn from the same value and place, so
+        // the frame the ghost became the page again does not jump
+        crate::design::motion::freeze(Some(Duration::from_millis(60)));
+        draw(cx, &ws, (w, h));
+        let before_turn = ws.read_with(cx, |v, _| v.settings_fade.frame());
+        let before = cx
+            .debug_bounds("settings-column")
+            .unwrap_or_else(|| panic!("the ghost at 60 ms at {at}"));
+        crate::design::motion::freeze(Some(Duration::ZERO));
+        ws.update(cx, |v, cx| v.open_settings(Page::General, cx));
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Settings, "{at}");
+        assert_eq!(
+            ws.read_with(cx, |v, _| v.settings_fade.frame()),
+            before_turn,
+            "{at}: the open keeps where it was"
+        );
+        assert_near(
+            cx.debug_bounds("settings-column")
+                .unwrap_or_else(|| panic!("the page after the turn at {at}")),
+            before,
+            "the page takes over the ghost's frame without a jump",
+        );
+        // and it settles fully open, with no frame left asked for
+        crate::design::motion::freeze(Some(Duration::from_millis(500)));
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 1., "{at}");
+        assert!(!ws.read_with(cx, |v, _| v.settings_fade.moving()));
+        // leave the next pass a closed page, not a ghost mid-exit
+        ws.update(cx, |v, cx| v.show_view(View::Doc, cx));
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.settings_fade.p()), 0., "{at}");
+        crate::design::motion::freeze(None);
+        draw(cx, &ws, (w, h));
+    }
 }
