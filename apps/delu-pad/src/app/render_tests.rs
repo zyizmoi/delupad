@@ -6577,6 +6577,18 @@ fn a_scoped_folder_names_its_notes_and_no_others(cx: &mut TestAppContext) {
     ));
     let (ws, cx) = open_files(cx, &files);
     draw(cx, &ws, (1440., 900.));
+    // The Graph always names its selected note, even outside the scope, so open a note inside the
+    // folder first: which entry `open_files` leaves open depends on the library's modified-time
+    // order (the test writes C1 last), and a selected C1 would be named with the scope on.
+    let inside = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "S1")
+            .map(|e| e.id.clone())
+            .expect("S1 is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&inside, window, cx));
+    draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
     draw_graph_until_ready(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| {
