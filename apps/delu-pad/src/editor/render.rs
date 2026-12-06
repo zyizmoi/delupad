@@ -352,6 +352,16 @@ impl R<'_> {
                 .filter(|(b, _)| *b == id && !self.ghost)
                 .map(|(_, r)| r.clone()),
             cache: self.cache.clone(),
+            reflow: if self.ghost {
+                None
+            } else {
+                self.ed.text_reflow_paint(id)
+            },
+            hidden: if self.ghost {
+                None
+            } else {
+                self.ed.text_reflow_hidden(id)
+            },
             // W2: the gliding caret (the overlay) is the only one drawn while it travels.
             show_caret: caret_here
                 && self.focused
@@ -1987,7 +1997,9 @@ impl Editor {
                 r.flat = flattens(b).then_some(b.id);
                 let ends = |d: usize| !matches!(self.items.get(ix + 1), Some(Item::Block { path: next, .. }) if next.starts_with(&path[..=d]));
                 let last = sel_depth.is_some_and(ends);
-                let shift = self.drawn_shift(Flow::Rows, ix, glide.unwrap_or(b.id));
+                let shift = self
+                    .drawn_shift(Flow::Rows, ix, glide.unwrap_or(b.id))
+                    .or_else(|| self.text_reflow_shift(glide.unwrap_or(b.id)));
                 let row = div()
                     .relative()
                     .pt(px(gap))
@@ -2476,6 +2488,9 @@ impl Editor {
         self.table_autoscroll(window);
         self.block_autoscroll(window);
         self.tick_drag_fx(window);
+        if self.tick_text_reflow() {
+            window.request_animation_frame();
+        }
         self.text_autoscroll(window, cx);
         self.tick_drop_flash(window);
         if let Some((_, t0)) = self.fold_anim {

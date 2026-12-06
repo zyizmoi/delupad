@@ -9342,6 +9342,10 @@ fn text_drag_lifts_drops_and_undoes_as_one_step(cx: &mut TestAppContext) {
         cx.debug_bounds("text-drag-caret").is_some(),
         "the insertion caret shows on a valid target: {debug:?}"
     );
+    assert!(
+        cx.debug_bounds("text-drag-gap").is_some(),
+        "the run's gap opens at the target"
+    );
     cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     let moved = body_text(&ws, cx, block);
