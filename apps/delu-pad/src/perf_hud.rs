@@ -298,12 +298,20 @@ fn default_pos(area: Area, size: Size<Pixels>) -> Point<Pixels> {
 
 /// The first line: the display's top rate (the frame budget's source) and how many frames the
 /// ring holds. The measured rate is the line below it.
-fn header(interval: Option<Duration>, frames: usize) -> String {
+/// The first line: the display's top rate (the frame budget's source), the rate the panel is
+/// actually running at when the platform reports one (a 120 Hz phone can sit at 60), and how many
+/// frames the ring holds. The measured rate is the line below it.
+fn header(interval: Option<Duration>, panel: Option<f32>, frames: usize) -> String {
     let display = interval.map_or_else(
         || "60 Hz assumed".to_string(),
         |interval| format!("display {:.0} Hz", 1. / interval.as_secs_f64()),
     );
-    format!("PERF · {display} · {frames} frames")
+    // With the panel rate the line is at the panel's width already, and the frame count is on the
+    // "over budget N of M" line below, so it is the count that goes rather than either rate.
+    match panel {
+        Some(hz) => format!("PERF · {display} · panel {hz:.0} Hz"),
+        None => format!("PERF · {display} · {frames} frames"),
+    }
 }
 
 fn ms(ns: u32) -> String {
@@ -562,7 +570,14 @@ impl Hud {
         if figures.frames == 0 {
             lines.push("PERF · collecting…".into());
         } else {
-            lines.push(header(refresh_interval, figures.frames).into());
+            lines.push(
+                header(
+                    refresh_interval,
+                    gpui::display_rate::panel_refresh_hz(),
+                    figures.frames,
+                )
+                .into(),
+            );
             let fps = figures
                 .fps
                 .map_or_else(|| "—".into(), |fps| format!("{fps:.1}"));
@@ -690,14 +705,28 @@ mod tests {
     #[test]
     fn the_header_names_the_display_rate() {
         assert_eq!(
-            header(Some(Duration::from_nanos(8_333_333)), 240),
+            header(Some(Duration::from_nanos(8_333_333)), None, 240),
             "PERF · display 120 Hz · 240 frames"
         );
         assert_eq!(
-            header(Some(Duration::from_nanos(16_666_667)), 120),
+            header(Some(Duration::from_nanos(16_666_667)), None, 120),
             "PERF · display 60 Hz · 120 frames"
         );
-        assert_eq!(header(None, 1), "PERF · 60 Hz assumed · 1 frames");
+        assert_eq!(header(None, None, 1), "PERF · 60 Hz assumed · 1 frames");
+    }
+
+    /// A 120 Hz panel can be running at 60: the header tells the two apart, which is what a
+    /// smoothness report has to start with.
+    #[test]
+    fn the_header_names_the_rate_the_panel_is_running_at() {
+        assert_eq!(
+            header(Some(Duration::from_nanos(8_333_333)), Some(60.0), 240),
+            "PERF · display 120 Hz · panel 60 Hz"
+        );
+        assert_eq!(
+            header(Some(Duration::from_nanos(8_333_333)), Some(119.9), 240),
+            "PERF · display 120 Hz · panel 120 Hz"
+        );
     }
 
     #[test]
