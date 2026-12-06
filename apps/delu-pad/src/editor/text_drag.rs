@@ -37,6 +37,17 @@ pub(super) enum Phase {
     Cancelling,
 }
 
+/// The plain-text overlay used when the carried run leaves its paragraph or
+/// spans several blocks. It is not a card: body face, body size, selection
+/// fill, no border or shadow. Its source glyphs and fill are hidden.
+#[derive(Clone)]
+struct Carried {
+    text: String,
+    width: Pixels,
+    rows: Vec<Pixels>,
+    ranges: Vec<(BlockId, Range<usize>)>,
+}
+
 pub(super) struct TextDrag {
     pub source: Selection,
     pub press: Point<Pixels>,
@@ -46,6 +57,15 @@ pub(super) struct TextDrag {
     pub target: Option<Pos>,
     /// The live reflow of the run's paragraph while it is Moving or returning.
     reflow: Option<Reflow>,
+    /// The gap opened in the block under the pointer when the run is not
+    /// carried by its own glyphs (another block, or a multi-block run).
+    gap_reflow: Option<GapReflow>,
+    /// The previous target's gap, closing while the pointer moves on.
+    closing_gap: Option<GapReflow>,
+    /// The plain-text carried run for the cross-block / multi-block path.
+    carried: Option<Carried>,
+    /// The run's own glyphs carry it (same block); false uses `carried`.
+    inline: bool,
 }
 
 impl TextDrag {
@@ -57,6 +77,10 @@ impl TextDrag {
             phase: Phase::Armed,
             target: None,
             reflow: None,
+            gap_reflow: None,
+            closing_gap: None,
+            carried: None,
+            inline: false,
         }
     }
 }
@@ -246,10 +270,9 @@ impl Reflow {
 
     /// Whether a pointer in paragraph coordinates is over this paragraph.
     fn in_block(&self, local: Point<Pixels>) -> bool {
-        local.x >= px(-40.)
-            && local.x <= self.width + px(40.)
-            && local.y >= px(-8.)
-            && local.y <= px(self.old_rows as f32 * f32::from(self.line_height) + 8.)
+        // A pointer outside the text column still maps to the nearest row's
+        // end; only the vertical band decides whether this block answers.
+        local.y >= px(-8.) && local.y <= px(self.old_rows as f32 * f32::from(self.line_height) + 8.)
     }
 
     /// Redirect every unit from where it is now to its place in `target`, or
@@ -428,6 +451,267 @@ impl Reflow {
     }
 }
 
+/// A target block's speculative gap: the block's own units, a synthetic
+/// gap of the carried width at the pointer's slot, and per-unit springs.
+/// The carried text is a separate plain-text overlay; this struct only opens
+/// the hole and moves the block's words.
+struct GapReflow {
+    block: BlockId,
+    units: Vec<text_reflow::Unit>,
+    gap_rows: Vec<Pixels>,
+    from: Vec<Point<Pixels>>,
+    vel: Vec<Point<Pixels>>,
+    to: Vec<Point<Pixels>>,
+    delay: Vec<f32>,
+    opacity: Vec<f32>,
+    wrap: Vec<bool>,
+    paint: Rc<ReflowPaint>,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    width: Pixels,
+    old_rows: u16,
+    target_rows: u16,
+    after: Vec<BlockId>,
+    gap: Vec<Bounds<Pixels>>,
+    insert: usize,
+    shift: f32,
+    shift_vel: f32,
+    shift_to: f32,
+    last: Instant,
+    settled: bool,
+}
+
+impl GapReflow {
+    fn start(ed: &Editor, block: BlockId, gap_rows: Vec<Pixels>) -> Option<Self> {
+        let (text, line, bounds, lh) = {
+            let cache = ed.cache.borrow();
+            let l = cache.get(&block)?;
+            if l.lines.len() != 1 {
+                return None;
+            }
+            (
+                ed.core.text_of(block)?.text.clone(),
+                l.lines[0].1.clone(),
+                l.bounds,
+                l.line_height,
+            )
+        };
+        if text.contains('\n') || text.contains('\u{fffc}') {
+            return None;
+        }
+        let width = bounds.size.width;
+        let mut units = text_reflow::units(&text, &line.unwrapped_layout, 0..0);
+        if units.is_empty() {
+            return None;
+        }
+        let old_rows = text_reflow::place(&mut units, width, lh) as u16;
+        let paint = Rc::new(ReflowPaint {
+            block,
+            units: Rc::new(RefCell::new(
+                units
+                    .iter()
+                    .map(|u| UnitShift {
+                        range: u.range.clone(),
+                        by: Point::default(),
+                        opacity: 1.,
+                    })
+                    .collect(),
+            )),
+            carried: 0..0,
+        });
+        let us = ed.core.units();
+        let at_i = us.iter().position(|u| u.id == block)?;
+        let after = us[at_i + 1..].iter().map(|u| u.id).collect();
+        let n = units.len();
+        let mut g = GapReflow {
+            block,
+            units,
+            gap_rows: if gap_rows.is_empty() {
+                vec![px(48.)]
+            } else {
+                gap_rows
+            },
+            from: vec![Point::default(); n],
+            vel: vec![Point::default(); n],
+            to: vec![Point::default(); n],
+            delay: vec![0.; n],
+            opacity: vec![1.; n],
+            wrap: vec![false; n],
+            paint,
+            origin: bounds.origin,
+            line_height: lh,
+            width,
+            old_rows,
+            target_rows: old_rows,
+            after,
+            gap: vec![],
+            insert: 0,
+            shift: 0.,
+            shift_vel: 0.,
+            shift_to: 0.,
+            last: Instant::now(),
+            settled: true,
+        };
+        g.retarget(0);
+        Some(g)
+    }
+
+    fn slot_at(&self, local: Point<Pixels>) -> Option<usize> {
+        text_reflow::slot_at(
+            &self.units,
+            self.line_height,
+            local.x,
+            local.y,
+            Some(self.insert),
+            &self.gap,
+        )
+    }
+
+    fn in_block(&self, local: Point<Pixels>) -> bool {
+        // A pointer outside the text column still maps to the nearest row's
+        // end; only the vertical band decides whether this block answers.
+        local.y >= px(-8.) && local.y <= px(self.old_rows as f32 * f32::from(self.line_height) + 8.)
+    }
+
+    fn retarget(&mut self, insert: usize) {
+        if insert == self.insert && !self.gap.is_empty() {
+            return;
+        }
+        self.insert = insert.min(self.units.len());
+        let mut t = text_reflow::with_gap_rows(&self.units, self.insert, &self.gap_rows);
+        self.target_rows = text_reflow::place(&mut t, self.width, self.line_height) as u16;
+        self.gap = t
+            .iter()
+            .filter(|u| u.range.start == usize::MAX)
+            .map(|u| Bounds::new(point(u.at.x, u.at.y), size(u.width, self.line_height)))
+            .collect();
+        for i in 0..self.units.len() {
+            let u = &self.units[i];
+            let to = t
+                .iter()
+                .find(|t| t.range == u.range)
+                .map_or(Point::default(), |t| t.at - u.at);
+            self.to[i] = to;
+            self.wrap[i] = t
+                .iter()
+                .find(|t| t.range == u.range)
+                .is_some_and(|t| t.row != u.row);
+            let dist = (i as f32 - self.insert as f32).abs();
+            self.delay[i] = (dist * 0.004).min(0.060);
+            self.opacity[i] = if self.wrap[i] { 0.05 } else { 1. };
+        }
+        self.shift_to =
+            (f32::from(self.target_rows) - f32::from(self.old_rows)) * f32::from(self.line_height);
+        self.last = Instant::now();
+        if motion::level() == motion::Level::Off {
+            self.snap();
+        } else {
+            self.settled = false;
+        }
+    }
+
+    /// Animate the gap closed while the pointer is off any text block.
+    fn close(&mut self) {
+        if self.gap.is_empty() && self.to.iter().all(|p| *p == Point::default()) {
+            return;
+        }
+        self.gap.clear();
+        self.insert = 0;
+        self.target_rows = self.old_rows;
+        for i in 0..self.units.len() {
+            self.to[i] = Point::default();
+            self.wrap[i] = false;
+        }
+        self.shift_to = 0.;
+        self.last = Instant::now();
+        if motion::level() == motion::Level::Off {
+            self.snap();
+        } else {
+            self.settled = false;
+        }
+    }
+
+    fn snap(&mut self) {
+        for i in 0..self.units.len() {
+            self.from[i] = self.to[i];
+            self.vel[i] = Point::default();
+            self.opacity[i] = 1.;
+        }
+        self.shift = self.shift_to;
+        self.shift_vel = 0.;
+        self.settled = true;
+        let mut paint = self.paint.units.borrow_mut();
+        for (i, s) in paint.iter_mut().enumerate() {
+            s.by = self.from[i];
+            s.opacity = 1.;
+        }
+    }
+
+    fn frame(&mut self) -> bool {
+        if self.settled {
+            return false;
+        }
+        if motion::level() == motion::Level::Off {
+            self.snap();
+            return false;
+        }
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f32().min(0.04);
+        self.last = now;
+        let lh = f32::from(self.line_height);
+        let k: f32 = 260.;
+        let c = 2. * 0.70 * k.sqrt();
+        let mut moving = false;
+        let mut paint = self.paint.units.borrow_mut();
+        for i in 0..self.units.len() {
+            if self.delay[i] > 0. {
+                self.delay[i] -= dt;
+                moving = true;
+            } else {
+                let ax = -k * (f32::from(self.from[i].x) - f32::from(self.to[i].x))
+                    - c * f32::from(self.vel[i].x);
+                let ay = -k * (f32::from(self.from[i].y) - f32::from(self.to[i].y))
+                    - c * f32::from(self.vel[i].y);
+                self.vel[i].x += px(ax * dt);
+                self.vel[i].y += px(ay * dt);
+                self.from[i].x += self.vel[i].x * dt;
+                self.from[i].y += self.vel[i].y * dt;
+                let near = (f32::from(self.from[i].x) - f32::from(self.to[i].x)).abs() < 0.06
+                    && (f32::from(self.from[i].y) - f32::from(self.to[i].y)).abs() < 0.06
+                    && f32::from(self.vel[i].x).abs() < 0.08
+                    && f32::from(self.vel[i].y).abs() < 0.08;
+                if near {
+                    self.from[i] = self.to[i];
+                    self.vel[i] = Point::default();
+                } else {
+                    moving = true;
+                }
+            }
+            self.opacity[i] = if self.wrap[i] {
+                let d = (f32::from(self.from[i].y) - f32::from(self.to[i].y)).abs();
+                (1. - d / (lh * 1.2)).clamp(0.05, 1.)
+            } else {
+                1.
+            };
+            if let Some(s) = paint.get_mut(i) {
+                s.by = self.from[i];
+                s.opacity = self.opacity[i];
+            }
+        }
+        let ax = -k * (self.shift - self.shift_to) - c * self.shift_vel;
+        self.shift_vel += ax * dt;
+        self.shift += self.shift_vel * dt;
+        if (self.shift - self.shift_to).abs() < 0.06 && self.shift_vel.abs() < 0.08 {
+            self.shift = self.shift_to;
+            self.shift_vel = 0.;
+        } else {
+            moving = true;
+        }
+        self.settled = !moving;
+        moving
+    }
+}
+
 fn run_rect(units: &[text_reflow::Unit], run: Range<usize>, lh: Pixels) -> Bounds<Pixels> {
     let Some(first) = units.get(run.start) else {
         return Bounds::default();
@@ -454,24 +738,64 @@ impl Editor {
 
     /// The live reflow of `id` for this frame, when the drag moves its words.
     pub(super) fn text_reflow_paint(&self, id: BlockId) -> Option<Rc<ReflowPaint>> {
-        self.reflow_of(id).map(|r| r.paint.clone())
+        let d = self.text_drag.as_ref()?;
+        if !d.inline {
+            // Close the source block when the target is another block; a
+            // same-block carried run keeps the block still (one paint table
+            // cannot hold both the close and the gap).
+            let same = d.gap_reflow.as_ref().is_some_and(|g| g.block == id);
+            if !same && let Some(r) = d.reflow.as_ref().filter(|r| r.block == id) {
+                return Some(r.paint.clone());
+            }
+        }
+        if let Some(g) = d.gap_reflow.as_ref().filter(|g| g.block == id) {
+            return Some(g.paint.clone());
+        }
+        if let Some(g) = d.closing_gap.as_ref().filter(|g| g.block == id) {
+            return Some(g.paint.clone());
+        }
+        if d.inline {
+            self.reflow_of(id).map(|r| r.paint.clone())
+        } else {
+            None
+        }
     }
 
-    /// The carried run is painted by its own glyphs; nothing is hidden.
-    pub(super) fn text_reflow_hidden(&self, _id: BlockId) -> Option<Range<usize>> {
-        None
+    /// The source run hidden for the plain-text carried path; the inline path
+    /// paints its own glyphs and hides nothing.
+    pub(super) fn text_reflow_hidden(&self, id: BlockId) -> Option<Range<usize>> {
+        let d = self.text_drag.as_ref()?;
+        if d.inline {
+            return None;
+        }
+        d.carried
+            .as_ref()?
+            .ranges
+            .iter()
+            .find(|(b, _)| *b == id)
+            .map(|(_, r)| r.clone())
     }
 
     /// How far a block after the paragraph is drawn moved by the rows the
     /// reflow opens or closes, on the same spring as the words.
     pub(super) fn text_reflow_shift(&self, id: BlockId) -> Option<((f32, f32), f32)> {
-        let r = self
-            .text_drag
-            .as_ref()?
+        let d = self.text_drag.as_ref()?;
+        let mut shift = d
             .reflow
             .as_ref()
-            .filter(|r| r.after.contains(&id))?;
-        (r.shift.abs() > 0.5).then_some(((0., r.shift), 0.))
+            .filter(|r| r.after.contains(&id))
+            .map_or(0., |r| r.shift);
+        shift += d
+            .gap_reflow
+            .as_ref()
+            .filter(|g| g.after.contains(&id))
+            .map_or(0., |g| g.shift);
+        shift += d
+            .closing_gap
+            .as_ref()
+            .filter(|g| g.after.contains(&id))
+            .map_or(0., |g| g.shift);
+        (shift.abs() > 0.5).then_some(((0., shift), 0.))
     }
 
     /// Step the reflow once a frame. True while another frame is due.
@@ -479,10 +803,62 @@ impl Editor {
         let Some(d) = self.text_drag.as_mut() else {
             return false;
         };
-        let Some(r) = d.reflow.as_mut() else {
-            return false;
-        };
-        let moving = r.frame();
+        let mut moving = false;
+        if d.inline {
+            if let Some(r) = d.reflow.as_mut() {
+                moving |= r.frame();
+            }
+        } else {
+            let same = d
+                .gap_reflow
+                .as_ref()
+                .zip(d.reflow.as_ref())
+                .is_some_and(|(g, r)| g.block == r.block);
+            if !same && let Some(r) = d.reflow.as_mut() {
+                moving |= r.frame();
+            }
+            if let Some(g) = d.gap_reflow.as_mut() {
+                moving |= g.frame();
+            }
+        }
+        let mut closing_settled = false;
+        if let Some(g) = d.closing_gap.as_mut() {
+            moving |= g.frame();
+            closing_settled = g.settled;
+        }
+        if closing_settled {
+            d.closing_gap = None;
+        }
+        if let Some(block) = d.gap_reflow.as_ref().map(|g| g.block) {
+            let shift = d
+                .reflow
+                .as_ref()
+                .filter(|r| r.after.contains(&block))
+                .map_or(0., |r| r.shift);
+            let origin = self
+                .cache
+                .borrow()
+                .get(&block)
+                .map(|l| l.bounds.origin + point(px(0.), px(shift)));
+            if let (Some(origin), Some(g)) = (origin, d.gap_reflow.as_mut()) {
+                g.origin = origin;
+            }
+        }
+        if let Some(block) = d.closing_gap.as_ref().map(|g| g.block) {
+            let shift = d
+                .reflow
+                .as_ref()
+                .filter(|r| r.after.contains(&block))
+                .map_or(0., |r| r.shift);
+            let origin = self
+                .cache
+                .borrow()
+                .get(&block)
+                .map(|l| l.bounds.origin + point(px(0.), px(shift)));
+            if let (Some(origin), Some(g)) = (origin, d.closing_gap.as_mut()) {
+                g.origin = origin;
+            }
+        }
         let done = !moving && d.phase == Phase::Cancelling;
         if done {
             self.text_drag = None;
@@ -539,8 +915,52 @@ impl Editor {
 
     /// The carried run keeps its selection fill in its own paragraph; the
     /// per-word offsets move that fill with the glyphs.
-    pub(super) fn text_drag_covers(&self, _id: BlockId) -> bool {
-        false
+    pub(super) fn text_drag_covers(&self, id: BlockId) -> bool {
+        self.text_drag
+            .as_ref()
+            .filter(|d| !d.inline)
+            .and_then(|d| d.carried.as_ref())
+            .is_some_and(|c| c.ranges.iter().any(|(b, _)| *b == id))
+    }
+
+    /// The run as plain text, its source ranges and the widest row it covers.
+    /// Used when the run leaves its paragraph or spans several blocks.
+    fn selection_carried(&self) -> Option<Carried> {
+        let text = self.core.selected_text().replace('\n', " ");
+        if text.trim().is_empty() {
+            return None;
+        }
+        let us = self.core.units();
+        let (a, b) = self.core.ordered_in(&us);
+        let ia = us.iter().position(|u| u.id == a.block)?;
+        let ib = us.iter().position(|u| u.id == b.block)?;
+        let mut ranges = vec![];
+        let mut rows = vec![];
+        let mut width = px(0.);
+        for u in &us[ia.min(ib)..=ia.max(ib)] {
+            if !u.text {
+                continue;
+            }
+            let Some(r) = self.core.range_in(u.id, &us) else {
+                continue;
+            };
+            if let Some(l) = self.cache.borrow().get(&u.id) {
+                for b in l.rects_for(r.clone()) {
+                    width = width.max(b.size.width);
+                    rows.push(b.size.width);
+                }
+            }
+            ranges.push((u.id, r));
+        }
+        if ranges.is_empty() {
+            return None;
+        }
+        Some(Carried {
+            text,
+            width: width.max(px(48.)),
+            rows,
+            ranges,
+        })
     }
 
     /// Lift an armed run now: the pointer threshold (or a touch long press)
@@ -560,10 +980,16 @@ impl Editor {
                 .then(|| Reflow::start(self, s.anchor.block, s, at))
                 .flatten()
         });
+        let carried = self.selection_carried();
+        let inline = reflow.is_some();
         if let Some(d) = self.text_drag.as_mut() {
             d.at = at;
             d.phase = Phase::Moving;
             d.reflow = reflow;
+            d.carried = carried;
+            d.inline = inline;
+            d.gap_reflow = None;
+            d.closing_gap = None;
         }
         self.menu = None;
         self.slash = None;
@@ -610,7 +1036,21 @@ impl Editor {
         if d.phase != Phase::Moving {
             return None;
         }
-        if let Some(r) = d.reflow.as_ref() {
+        if !d.inline {
+            if let Some(g) = d.gap_reflow.as_ref() {
+                let local = at - g.origin;
+                if !g.in_block(local) {
+                    return None;
+                }
+                let slot = g.slot_at(local)?;
+                let text_len = self.core.text_of(g.block).map_or(0, |t| t.text.len());
+                let pos = Pos::new(g.block, text_reflow::offset_at(&g.units, text_len, slot));
+                return self
+                    .core
+                    .can_move_range((d.source.anchor, d.source.head), pos)
+                    .then_some(pos);
+            }
+        } else if let Some(r) = d.reflow.as_ref() {
             let local = at - r.origin;
             if r.in_block(local) {
                 let slot = r.slot_at(local)?;
@@ -634,23 +1074,183 @@ impl Editor {
         })
     }
 
+    /// The source close's row shift for a block after it.
+    fn source_shift_for(&self, id: BlockId) -> f32 {
+        self.text_drag
+            .as_ref()
+            .and_then(|d| d.reflow.as_ref())
+            .filter(|r| r.after.contains(&id))
+            .map_or(0., |r| r.shift)
+    }
+
     /// Update the target, the gap and the carried run. The hit test reads the
     /// source-closed base, never the moved words; a pointer inside the open
     /// gap keeps its slot, and past a row's end maps to that row's end.
     pub(super) fn update_text_drag_target(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         // Autoscroll moves the paragraph under the pointer; the speculative
-        // layout is relative to the block, so only its window origin changes.
-        let origin = self
+        // layouts are relative to their block, so only the window origin
+        // changes.
+        let origins: Vec<(BlockId, Point<Pixels>)> = {
+            let Some(d) = self.text_drag.as_ref() else {
+                return;
+            };
+            let mut blocks = vec![];
+            if let Some(r) = d.reflow.as_ref() {
+                blocks.push(r.block);
+            }
+            if let Some(g) = d.gap_reflow.as_ref() {
+                blocks.push(g.block);
+            }
+            blocks
+                .into_iter()
+                .filter_map(|block| {
+                    let shift = self.source_shift_for(block);
+                    self.cache
+                        .borrow()
+                        .get(&block)
+                        .map(|l| (block, l.bounds.origin + point(px(0.), px(shift))))
+                })
+                .collect()
+        };
+        if let Some(d) = self.text_drag.as_mut() {
+            for (block, origin) in origins {
+                if let Some(r) = d.reflow.as_mut().filter(|r| r.block == block) {
+                    r.origin = origin;
+                }
+                if let Some(g) = d.gap_reflow.as_mut().filter(|g| g.block == block) {
+                    g.origin = origin;
+                }
+            }
+        }
+
+        let (source_block, can_inline, mut inline) = {
+            let Some(d) = self.text_drag.as_ref() else {
+                return;
+            };
+            (d.source.anchor.block, d.reflow.is_some(), d.inline)
+        };
+        let target_block = self.pos_at(at).map(|(p, _)| p.block);
+        if inline && target_block != Some(source_block) {
+            inline = false;
+        }
+        if !inline && can_inline && target_block == Some(source_block) {
+            inline = true;
+        }
+        if let Some(d) = self.text_drag.as_mut() {
+            let was_inline = d.inline;
+            d.inline = inline;
+            if inline {
+                let old = d.gap_reflow.take();
+                if let Some(mut old) = old {
+                    old.close();
+                    d.closing_gap = Some(old);
+                }
+            } else if was_inline && let Some(r) = d.reflow.as_mut() {
+                r.retarget(None, None);
+            }
+        }
+        let carried = self
             .text_drag
             .as_ref()
-            .and_then(|d| d.reflow.as_ref())
-            .map(|r| r.block)
-            .and_then(|block| self.cache.borrow().get(&block).map(|l| l.bounds.origin));
-        if let Some(origin) = origin
-            && let Some(r) = self.text_drag.as_mut().and_then(|d| d.reflow.as_mut())
-        {
-            r.origin = origin;
+            .filter(|d| !d.inline)
+            .and_then(|d| d.carried.as_ref())
+            .cloned();
+        if let Some(carried) = carried {
+            let source = self.text_drag.as_ref().unwrap().source;
+            let mut target_block = self.pos_at(at).map(|(p, _)| p.block).filter(|b| {
+                *b != TITLE
+                    && self.core.text_of(*b).is_some()
+                    && !self.core.is_code(*b)
+                    && !self.core.is_in_table(*b)
+            });
+            if target_block.is_none() {
+                // Outside the text column: the nearest text block on the
+                // pointer's row still answers, and its slot is the row end.
+                let bb = self.block_bounds.borrow();
+                target_block = bb
+                    .iter()
+                    .filter(|(id, b)| {
+                        b.top() <= at.y
+                            && at.y <= b.bottom()
+                            && **id != TITLE
+                            && self.core.text_of(**id).is_some()
+                            && !self.core.is_code(**id)
+                            && !self.core.is_in_table(**id)
+                    })
+                    .min_by_key(|(_, b)| {
+                        let d = at.y - b.center().y;
+                        f32::from(d).abs() as i32
+                    })
+                    .map(|(id, _)| *id);
+            }
+            let mut target = None;
+            if let Some(block) = target_block {
+                let need_start = self
+                    .text_drag
+                    .as_ref()
+                    .and_then(|d| d.gap_reflow.as_ref())
+                    .is_none_or(|g| g.block != block);
+                if need_start {
+                    let g = GapReflow::start(self, block, carried.rows.clone());
+                    if let Some(d) = self.text_drag.as_mut() {
+                        let old = d.gap_reflow.take();
+                        if let Some(mut old) = old {
+                            old.close();
+                            d.closing_gap = Some(old);
+                        }
+                        d.gap_reflow = g;
+                    }
+                }
+                let (block, slot) =
+                    if let Some(g) = self.text_drag.as_mut().and_then(|d| d.gap_reflow.as_mut()) {
+                        let local = at - g.origin;
+                        if g.in_block(local) {
+                            let slot = g.slot_at(local);
+                            if let Some(slot) = slot {
+                                g.retarget(slot);
+                            }
+                            (g.block, slot)
+                        } else {
+                            g.close();
+                            (g.block, None)
+                        }
+                    } else {
+                        (block, None)
+                    };
+                if let Some(slot) = slot {
+                    let text_len = self.core.text_of(block).map_or(0, |t| t.text.len());
+                    let pos = Pos::new(
+                        block,
+                        text_reflow::offset_at(
+                            &self
+                                .text_drag
+                                .as_ref()
+                                .unwrap()
+                                .gap_reflow
+                                .as_ref()
+                                .unwrap()
+                                .units,
+                            text_len,
+                            slot,
+                        ),
+                    );
+                    if self.core.can_move_range((source.anchor, source.head), pos) {
+                        target = Some(pos);
+                    }
+                }
+            } else if let Some(d) = self.text_drag.as_mut()
+                && let Some(mut old) = d.gap_reflow.take()
+            {
+                old.close();
+                d.closing_gap = Some(old);
+            }
+            if let Some(d) = self.text_drag.as_mut() {
+                d.target = target;
+            }
+            cx.notify();
+            return;
         }
+
         let target = self.text_drag_target_at(at);
         let Some(d) = self.text_drag.as_mut() else {
             return;
@@ -758,6 +1358,42 @@ impl Editor {
         cx.notify();
     }
 
+    /// The carried run when it is not painted by its own paragraph glyphs.
+    /// Body face, body size and selection fill; no border, shadow or card.
+    pub(super) fn text_drag_overlay(&self) -> Option<AnyElement> {
+        let d = self.text_drag.as_ref()?;
+        if d.phase != Phase::Moving || d.inline {
+            return None;
+        }
+        let c = d.carried.as_ref()?;
+        let origin = self.content_origin.get();
+        let (left, top) = d
+            .gap_reflow
+            .as_ref()
+            .and_then(|g| g.gap.first())
+            .map_or_else(
+                || {
+                    (
+                        d.at.x + px(8.),
+                        d.at.y - px(crate::editor_theme::body_line() / 2.),
+                    )
+                },
+                |b| (origin.x + b.left(), origin.y + b.top()),
+            );
+        let text = div()
+            .absolute()
+            .left(left - origin.x)
+            .top(top - origin.y)
+            .w(c.width)
+            .font_family(crate::editor_theme::body_font())
+            .text_size(px(crate::editor_theme::body_size()))
+            .line_height(px(crate::editor_theme::body_line()))
+            .text_color(crate::feishu_theme::Theme::text())
+            .bg(crate::feishu_theme::Theme::selection())
+            .child(SharedString::from(c.text.clone()));
+        Some(deferred(text).with_priority(4).into_any_element())
+    }
+
     /// A window that lost focus cannot animate; drop the drag state at once.
     pub(crate) fn abandon_text_drag(&mut self, cx: &mut Context<Self>) {
         if self.text_drag.take().is_none() {
@@ -772,9 +1408,16 @@ impl Editor {
     }
 
     /// Esc, a lost window or a pointer cancel: no edit, the selection is the
-    /// one from before the lift. Esc animates the run home; an inactive
-    /// window has no frames to animate in and clears at once.
+    /// one from before the lift. The state change is deferred: an action
+    /// handler runs inside the window's input update, and starting the
+    /// return frame from there re-enters the same update (QA 61 F1).
     pub(crate) fn cancel_text_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |e, window, cx| e.cancel_text_drag_now(window, cx));
+    }
+
+    /// Esc animates the run home; an inactive window has no frames to animate
+    /// in and clears at once. Runs after the input dispatch.
+    fn cancel_text_drag_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.text_drag.as_mut() else {
             return;
         };
@@ -787,6 +1430,9 @@ impl Editor {
             d.target = None;
             if let Some(r) = d.reflow.as_mut() {
                 r.retarget(None, None);
+            }
+            if let Some(g) = d.gap_reflow.as_mut() {
+                g.close();
             }
             self.touch_lift = false;
             self.drag_at = None;
@@ -852,6 +1498,74 @@ impl Editor {
             }),
             self.touch_lift,
         )
+    }
+
+    pub(crate) fn text_drag_carried_debug(&self) -> bool {
+        self.text_drag.as_ref().is_some_and(|d| !d.inline)
+    }
+
+    pub(crate) fn text_drag_carried_rows_debug(&self) -> usize {
+        self.text_drag
+            .as_ref()
+            .and_then(|d| d.carried.as_ref())
+            .map_or(0, |c| c.rows.len())
+    }
+
+    /// Test-only: the stable insertion slot under `at`, never the animated
+    /// positions and never the ordinary `pos_at` fallback.
+    pub(crate) fn text_drag_slot_debug(&self, at: Point<Pixels>) -> Option<(BlockId, usize)> {
+        let d = self.text_drag.as_ref()?;
+        if d.phase != Phase::Moving {
+            return None;
+        }
+        if !d.inline {
+            let g = d.gap_reflow.as_ref()?;
+            let local = at - g.origin;
+            g.in_block(local)
+                .then(|| g.slot_at(local).map(|s| (g.block, s)))
+                .flatten()
+        } else {
+            let r = d.reflow.as_ref()?;
+            let local = at - r.origin;
+            r.in_block(local)
+                .then(|| r.slot_at(local).map(|s| (r.block, s)))
+                .flatten()
+        }
+    }
+
+    pub(crate) fn text_drag_gap_debug(&self) -> Option<(BlockId, Vec<Bounds<Pixels>>)> {
+        let d = self.text_drag.as_ref()?;
+        if d.inline {
+            let r = d.reflow.as_ref()?;
+            return Some((
+                r.block,
+                r.gap
+                    .iter()
+                    .map(|b| Bounds::new(b.origin + r.origin, b.size))
+                    .collect(),
+            ));
+        }
+        let g = d.gap_reflow.as_ref()?;
+        Some((
+            g.block,
+            g.gap
+                .iter()
+                .map(|b| Bounds::new(b.origin + g.origin, b.size))
+                .collect(),
+        ))
+    }
+
+    pub(crate) fn text_drag_moving_debug(&self) -> bool {
+        if motion::level() == motion::Level::Off {
+            return false;
+        }
+        let Some(d) = self.text_drag.as_ref() else {
+            return false;
+        };
+        let source = d.reflow.as_ref().is_some_and(|r| !r.settled);
+        let gap = d.gap_reflow.as_ref().is_some_and(|g| !g.settled);
+        let closing = d.closing_gap.as_ref().is_some_and(|g| !g.settled);
+        source || gap || closing
     }
 
     pub(crate) fn can_arm_debug(&self, at: gpui::Point<gpui::Pixels>) -> (bool, bool) {
