@@ -35,6 +35,7 @@ pub mod vim;
 pub use delu_doc::editor::table_ops;
 pub mod text;
 mod text_drag;
+mod text_reflow;
 pub(crate) mod touch;
 pub mod view;
 

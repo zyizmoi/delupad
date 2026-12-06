@@ -55,8 +55,16 @@ devtools = ["gpui/render-counts"]
 # The Perf HUD (src/perf_hud.rs): a translucent overlay of frame times, input latency, CPU, memory,
 # wake-ups and cache hit rates, with a Developer section in Settings. On in the personal dev builds
 # (scripts/mac-dev.sh: just dev, just dev-release), off in every release and CI graph. The same
-# `render-counts` counters, plus a fixed ring of per-frame costs (patch 0099).
-perf-hud = ["gpui/render-counts"]
+# `render-counts` counters, plus a fixed ring of per-frame costs (patch 0099), and the HUD's phases
+# as trace sections so a Perfetto capture names them (patch 0123).
+perf-hud = ["gpui/render-counts", "trace-slices"]
+# Named sections for a frame's phases (vendor patch 0123): `gpui` opens them around the draw and
+# its phases, `gpui_wgpu` around acquire, scene, upload, encode, submit and present, and
+# `gpui_android` installs ATrace as the sink, so Android's System Tracing records them as slices
+# next to the Vulkan and BufferQueue ones. Cost when the device is not tracing: one
+# `ATrace_isEnabled` per frame plus a thread-local read per section. Dev and personal builds only
+# (docs/development/phone-trace.md); a release graph has none of the calls.
+trace-slices = ["gpui/trace-slices", "gpui_android/trace-slices"]
 # The owner's personal builds (scripts/linux-personal.sh, scripts/android-build.sh --personal): the
 # provider key the compiler bakes in at build time (build.rs, DELU_PERSONAL_KEY_FILE). Never a
 # release or CI graph: `cargo xtask guard no-hotpatch` keeps it off by default, and the guard's

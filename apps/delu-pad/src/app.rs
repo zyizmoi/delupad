@@ -678,6 +678,13 @@ pub struct Workspace {
     /// that came from anywhere but the user's toggle lands at once instead of sliding.
     sidebar_anim_target: bool,
     sidebar_seen_toggles: u32,
+    /// How far Settings is shown (0 gone to 1 open): the page arrives over the place it replaces
+    /// and stays drawn on its way out, so the close mirrors the open and neither direction jumps
+    /// (design/motion.md, "Navigation").
+    pub(crate) settings_fade: crate::design::motion::Fade,
+    /// The place Settings' exit row named when it opened. The step back moves the history first,
+    /// so the row would otherwise be renamed on the first frame of its exit; the ghost keeps it.
+    pub(crate) settings_exit_to: Option<String>,
     /// Counts entering and leaving 专注模式, so the bars that come back fade in each time (0: never yet).
     pub(crate) chrome_epoch: u32,
     /// The traffic lights have been put on the header row's middle after the window showed.
@@ -1289,6 +1296,8 @@ impl Workspace {
             sidebar_progress: crate::design::motion::Progress::new(sidebar_open),
             sidebar_anim_target: sidebar_open,
             sidebar_seen_toggles: 0,
+            settings_fade: crate::design::motion::Fade::new(false),
+            settings_exit_to: None,
             chrome_epoch: 0,
             lights_placed: false,
             shell_views: Default::default(),
@@ -2865,6 +2874,11 @@ impl Workspace {
         self.close_font_menu(cx);
         self.nav_menu = None;
         self.nav_here(cx);
+        // The place Settings' exit row names. Kept for the exit: the step back moves the history
+        // before the page fades, and the row keeps the name it had while the page was open.
+        if view == View::Settings {
+            self.settings_exit_to = Some(self.back_name());
+        }
         cx.notify();
     }
 
@@ -4102,6 +4116,10 @@ impl Workspace {
         } else {
             None
         };
+        // The drawer takes the window whole: while it is on screen the page does not reserve the
+        // IME inset, so the keyboard sliding away under the first frames of the slide cannot
+        // resize the frame it covers (the drawer's own box already spans the window).
+        let keyboard_pad = if drawer.is_some() { 0. } else { keyboard };
         // The page keeps its room while the sidebar is on its way out, and the sidebar keeps its
         // width while it is on its way in; either way it glides over the page, and the room
         // changes once, on the frame the move lands (motion-v2 §2.3).
@@ -4205,19 +4223,65 @@ impl Workspace {
             None
         };
         let mode_menu = self.render_mode_menu(window, cx);
-        // Leaving Settings: it fades out over the place already drawn underneath (design/motion.md,
-        // "Navigation"); Off draws it gone at once. Nothing is kept once it is gone.
-        let settings_leave = if crate::design::motion::animating() {
-            crate::design::motion::presence(
-                "settings-leave",
-                0,
-                self.view == View::Settings,
-                window,
+        // Settings' presence, stepped once here: the page and its column stay drawn at the place
+        // they had while the place it returns to fades in over them, so the exit is the arrival
+        // read backwards (design/motion.md, "Navigation"). A close mid-open, or an open
+        // mid-close, turns the fade around from where it is; Off draws it gone on the change frame.
+        self.settings_fade.step(self.view == View::Settings);
+        if self.settings_fade.moving() {
+            window.request_animation_frame();
+        }
+        let (settings_p, settings_dy) = self.settings_fade.frame();
+        // The tablet's section list hangs over the page from a deferred draw, so it would sit at
+        // full opacity over the exit: leaving Settings takes it with it, on whatever path left.
+        if self.view != View::Settings {
+            crate::delu_settings::close_pages_popup(cx);
+        }
+        // Leaving Settings: the whole surface — the section column and the page — stays drawn
+        // where it was, and the place underneath fades in over it, so the exit reads as the
+        // page's own fade read backwards and the place is interactive from its first frame.
+        // A full-window block between the two keeps the pointer on the place underneath: GPUI
+        // sends a press to every hitbox under it, so a fading control would otherwise answer it
+        // too. Nothing is kept once the fade ends.
+        let settings_dim =
+            (self.view != View::Settings && settings_p > 0.).then_some(1. - settings_p);
+        let settings_leave = settings_dim.map(|_| {
+            let column = layout == crate::delu_mobile::Layout::Docked && sb_on;
+            let page = div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .pt(px(inset_top))
+                .child(self.render_settings(window, cx));
+            let surface = div()
+                .flex()
+                .h_full()
+                .when(column, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .h_full()
+                            .when(!touch && inset_top + inset_bottom > 0., |d| {
+                                d.pt(px(inset_top)).pb(px(if keyboard > 0. {
+                                    0.
+                                } else {
+                                    inset_bottom
+                                }))
+                            })
+                            .child(self.render_settings_sidebar(window, cx)),
+                    )
+                })
+                .child(page);
+            crate::design::motion::fade_shift(
+                settings_dy,
+                1.,
+                div().absolute().inset_0().child(surface),
             )
-            .leaving()
-        } else {
-            None
-        };
+            .into_any_element()
+        });
+        let settings_shield =
+            settings_dim.map(|_| div().absolute().inset_0().occlude().into_any_element());
+        let dest_dim = settings_dim.unwrap_or(1.);
         // the page pane: the window less the sidebar's room. During a toggle this is the room the
         // move started from, so the note is not laid out again per frame; it lands with the move.
         let pane_w = crate::delu_mobile::pane_width(layout, vw, sb_shown, self.sidebar_w(window));
@@ -4322,7 +4386,13 @@ impl Workspace {
                     )
                 })
                 .child(if compact {
-                    if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() {
+                    // The drawer is a layer over this page: the dock stays out of it, and out of
+                    // the frame that follows the keyboard away.
+                    if !self.focus_mode.on()
+                        && keyboard < 100.
+                        && !mobile_env.short()
+                        && drawer.is_none()
+                    {
                         self.phone_dock(window, cx).into_any_element()
                     } else {
                         div().into_any_element()
@@ -4340,12 +4410,14 @@ impl Workspace {
             View::Default => self.render_empty(window, cx),
             View::Folder => self.cached_folder(cx),
             View::Trash => self.render_trash(cx),
-            // the settings page fades in 16 px up (design/motion.md, "Settings")
-            View::Settings => {
-                crate::design::motion::arrive("settings-arrive", self.render_settings(window, cx))
-                    .from(0., crate::design::motion::SHIFT_L)
-                    .into_any_element()
-            }
+            // the settings page fades in 16 px up (design/motion.md, "Settings"), on the presence
+            // above so a close mid-arrival leaves from the opacity it had
+            View::Settings => crate::design::motion::fade_shift(
+                settings_dy,
+                settings_p,
+                self.render_settings(window, cx),
+            )
+            .into_any_element(),
             View::Graph => self.gx_view(window, cx),
             View::List(kind) => self.render_quick_page(kind, cx),
         };
@@ -4426,21 +4498,7 @@ impl Workspace {
             })
             .children(file_drop)
             .children(load_layer)
-            .children(history)
-            .children(settings_leave.map(|p| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(page)
-                    .child(
-                        crate::design::motion::arrive(
-                            "settings-leave",
-                            self.render_settings(window, cx),
-                        )
-                        .leave(p),
-                    )
-                    .into_any_element()
-            }));
+            .children(history);
         // Tab / ⇧Tab walk the window's controls; a key shows the focused one's ring, a click hides it
         // "DocView" scopes ⌘↵ (Check me) to a note: on the Graph, Tensions and the other pages it does nothing
         #[cfg(feature = "perf-hud")]
@@ -4489,7 +4547,7 @@ impl Workspace {
             )
             .relative()
             .size_full()
-            .pb(px(keyboard))
+            .pb(px(keyboard_pad))
             .flex()
             .bg(Theme::window())
             .font_family(theme::ui_family())
@@ -4966,10 +5024,14 @@ impl Workspace {
                 }
                 cx.stop_propagation();
             }))
-            .children(sidebar_flow)
-            .child(note)
+            // Settings on its way out: the whole surface at the place it had, under the place it
+            // returns to, which fades in over it, and under the drawer and menus it had above it
+            .children(settings_leave)
+            .children(settings_shield)
+            .children(sidebar_flow.map(|d| crate::design::motion::fade_shift(0., dest_dim, d)))
+            .child(crate::design::motion::fade_shift(0., dest_dim, note))
             // leaving, the sidebar is drawn over the page, which has already taken its room
-            .children(sidebar_ghost)
+            .children(sidebar_ghost.map(|d| crate::design::motion::fade_shift(0., dest_dim, d)))
             .children(drawer)
             .children(resize)
             // 专注模式: the caption buttons come and go with the top strip

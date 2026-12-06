@@ -20,6 +20,8 @@ This file is the motion system: principles, tokens, what each surface does, and 
 
 **Three levels, and Off costs nothing.** Playful (the default) plays everything. Gentle plays short ease-outs and a small nudge, with no overshoot. Off is the static end state: every surface is simply there, nothing fades or travels, and no frame is asked for. The OS reduced-motion setting means Off, over any choice in Settings. At every level, things that follow a finger still follow it.
 
+**On by default.** Every GPU UI idea in [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html) ships on in every build — local dev, test and release alike. The default level is Playful, where W2's glide, W5's hint, A3's pulse, D1's breath, D2's lean, D3's drift, G5's depth planes and T3's bent edge play; W3's paragraph fog, the document outline and typewriter mode default on as well. A person's own switch wins over the default (a stored off stays off), and the effects still obey Settings › Motion Off and the OS's reduced-motion setting. A new idea lands on by default too, with a switch that only turns it off.
+
 ## 2. Tokens
 
 CSS names are used in the mockups, Rust names in `design::motion`.
@@ -499,20 +501,21 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 | Palette and its scrim | Built, with the panel's spring, the exit and the staggered first results (45 ms × 6, once per opening) |
 | Toast arrival | Built (the exit is the fade that was there) |
 | Phone bottom sheet rise, tablet drawer slide and scrim | Built: both spring in (ζ 0.62, 360 ms). Release-after-drag does not spring on native yet (the web build does) |
+| Consent sheet | Built, with its exit: the scrim fades in and the card rises on a phone; both stay for `--dur-exit`, the scrim fading and the card sliding back down (`delu_consent.rs`) |
 | Underline draw-in, highlight sweep | Built |
 | Margin note arrival and card opening | Built, on the card spring (ζ 0.70, 280 ms). Dismiss fades the card out over the strip, and the strip fades out over its last `--dur-exit` before the 8 s undo window ends (one extra callback). Closing an open card fades its surface out. Pin has Delu's reaction but no card exit |
 | Switch thumb pop | Built |
-| Note open fade, settings page arrival | Built |
+| Note open fade, settings page arrival | Built. The settings page's fade is reversible (`motion::Fade`): it arrives 16 px up over `--dur-medium`, and on the way out it stays drawn where it is over `--dur-exit` while the place it returns to is drawn under it |
 | Desktop and tablet sidebar, every screen | Built (motion v2 step 3): the room changes in one layout at the end of the move, the page glides by a prepaint offset (Home, Note, Graph, Settings, Trash and a quick page), a second ⌘\\ turns the move around, Playful springs it with T3's bent edge, Gentle eases it straight, Off is instant. The phone drawer stays the drawer of §4 |
 | Focus mode | The desktop top bar fades out as the focus strip fades in; the margin notes fade back on leaving. Not built: the margin notes fading out on entering |
 | Graph empty state, node settle, camera, hover | Built. Nodes settle on their spring (ζ 0.60, 520 ms, 9.5 % overshoot) and the camera eases to a pick, Focus and the zoom buttons (ζ 0.65, 420 ms; a wheel, pinch or one-finger pan cancels it). A finger's pan arrives as GPUI's touch-recognized scroll steps and follows it 1:1 on both axes at once (the canvas opts out of the recognizer's dominant-axis lock, which lists keep), and the platform's fling carries the pan on in the same direction after the finger lifts; a tap is a click. Hovering a note also fades the lines of notes that are not its neighbours with the labels (`--dur-micro`) |
 | Graph confirm | Built: the line is dashed first and drawn solid along its length over `--dur-medium`. Undo is instant, as designed |
 | Slash menu rows stagger | Built |
 | Drag lift | Not built |
-| Navigation (§4): arrows, the history list, leaving Settings, the Graph and Trash | Not built. Designed in [mockup-navigation.html](mockup-navigation.html). Back and Forward already use the note open fade |
+| Navigation (§4): arrows, the history list, leaving Settings, the Graph and Trash | Arrows, the history list and leaving Settings are built: Settings — its section column and its page — stays drawn at the place it had while it fades (`--dur-exit`, `ease_in`), the place underneath drawn at once, and a close mid-open or an open mid-close turns around from where it is (`motion::Fade`). The Graph and Trash exits are not built. Back and Forward use the note open fade. Designed in [mockup-navigation.html](mockup-navigation.html) |
 | Voice capture (§4) and Delu while you speak (§5) | The surface moves of §4 are not built. Delu's held poses and the glad hop are (`Held` and `glad_hop` in `delu_face.rs`, in the voice header and the filed toast), with their mouths. Designed in [mockup-voice.html](mockup-voice.html) |
 
-Exits: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. `motion::presence` does that; each surface asks it every frame and draws the exit it gets.
+Exits: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. `motion::presence` does that for a surface whose state is open or closed (a menu, a sheet, the consent card). `motion::Fade` does it for a page that replaces the place it was opened from (Settings): it carries the page's own presence, so a second change of state turns the fade around instead of starting it again. Each surface asks every frame and draws the exit it gets.
 
 ### The caret
 
