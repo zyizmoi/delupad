@@ -6290,18 +6290,37 @@ fn a_root_notes_trash_row_names_the_library(cx: &mut TestAppContext) {
         !library.is_empty() && library != "My documents",
         "the library has a name of its own: {library:?}"
     );
-    ws.update_in(cx, |w, window, cx| w.delete_docs(&[id], window, cx));
-    // the Trash list is the store's, filled off the main thread under load: wait for it, never
-    // one parked pass (QA 49: it failed once in the parallel suite and passes alone)
-    for _ in 0..100 {
+    ws.update_in(cx, |w, window, cx| {
+        w.delete_docs(std::slice::from_ref(&id), window, cx)
+    });
+    // The row goes at once; the Trash list is read back after the store's file task has moved the
+    // file and synced the move. Wait for the list itself, not a count of parked passes or a wall
+    // clock: a loaded disk takes as long as it takes, and this list is not a timeout. The bound
+    // only keeps a broken delete from hanging the suite, and its failure says which gate held it.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
         cx.run_until_parked();
-        if ws.read_with(cx, |w, _| !w.trash.is_empty()) {
+        if ws.read_with(cx, |w, _| w.trash.iter().any(|t| t.id == id)) {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the note is in the Trash within 30 s: listed={}, trash={}, file task busy={}, \
+             history busy={}, tree writes={}",
+            ws.read_with(cx, |w, _| w.entries.iter().any(|e| e.id == id)),
+            ws.read_with(cx, |w, _| w.trash.len()),
+            ws.read_with(cx, |w, _| w.store.file_task_busy()),
+            ws.read_with(cx, |w, _| w.file_history.busy),
+            ws.read_with(cx, |w, _| w.tree_writes_pending()),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let (row, at) = ws.read_with(cx, |w, _| {
-        let t = w.trash.first().expect("the note is in the Trash");
+        let t = w
+            .trash
+            .iter()
+            .find(|t| t.id == id)
+            .expect("the note is in the Trash");
         (w.trash_location(t), t.parent.clone())
     });
     assert_eq!(at, None, "a root note's parent is the library itself");
