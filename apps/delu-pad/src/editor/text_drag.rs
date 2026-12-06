@@ -744,10 +744,8 @@ impl Editor {
             // same-block carried run keeps the block still (one paint table
             // cannot hold both the close and the gap).
             let same = d.gap_reflow.as_ref().is_some_and(|g| g.block == id);
-            if !same {
-                if let Some(r) = d.reflow.as_ref().filter(|r| r.block == id) {
-                    return Some(r.paint.clone());
-                }
+            if !same && let Some(r) = d.reflow.as_ref().filter(|r| r.block == id) {
+                return Some(r.paint.clone());
             }
         }
         if let Some(g) = d.gap_reflow.as_ref().filter(|g| g.block == id) {
@@ -816,10 +814,8 @@ impl Editor {
                 .as_ref()
                 .zip(d.reflow.as_ref())
                 .is_some_and(|(g, r)| g.block == r.block);
-            if !same {
-                if let Some(r) = d.reflow.as_mut() {
-                    moving |= r.frame();
-                }
+            if !same && let Some(r) = d.reflow.as_mut() {
+                moving |= r.frame();
             }
             if let Some(g) = d.gap_reflow.as_mut() {
                 moving |= g.frame();
@@ -1143,15 +1139,11 @@ impl Editor {
         if let Some(d) = self.text_drag.as_mut() {
             let was_inline = d.inline;
             d.inline = inline;
-            if inline {
-                if let Some(mut old) = d.gap_reflow.take() {
-                    old.close();
-                    d.closing_gap = Some(old);
-                }
-            } else if was_inline {
-                if let Some(r) = d.reflow.as_mut() {
-                    r.retarget(None, None);
-                }
+            if inline && let Some(mut old) = d.gap_reflow.take() {
+                old.close();
+                d.closing_gap = Some(old);
+            } else if was_inline && let Some(r) = d.reflow.as_mut() {
+                r.retarget(None, None);
             }
         }
         let carried = self
@@ -1198,7 +1190,8 @@ impl Editor {
                 if need_start {
                     let g = GapReflow::start(self, block, carried.rows.clone());
                     if let Some(d) = self.text_drag.as_mut() {
-                        if let Some(mut old) = d.gap_reflow.take() {
+                        let old = d.gap_reflow.take();
+                        if let Some(mut old) = old {
                             old.close();
                             d.closing_gap = Some(old);
                         }
@@ -1242,11 +1235,11 @@ impl Editor {
                         target = Some(pos);
                     }
                 }
-            } else if let Some(d) = self.text_drag.as_mut() {
-                if let Some(mut old) = d.gap_reflow.take() {
-                    old.close();
-                    d.closing_gap = Some(old);
-                }
+            } else if let Some(d) = self.text_drag.as_mut()
+                && let Some(mut old) = d.gap_reflow.take()
+            {
+                old.close();
+                d.closing_gap = Some(old);
             }
             if let Some(d) = self.text_drag.as_mut() {
                 d.target = target;
