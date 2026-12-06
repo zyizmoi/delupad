@@ -70,9 +70,12 @@ impl Watch {
     }
 }
 
-/// A theme file: the active library's theme folder (or this computer's).
+/// A theme file, the theme folder, or any folder above it: the OS may coalesce a batch to a
+/// watched ancestor (FSEvents reports the root with a must-scan-subdirs flag), and an ancestor
+/// covers a theme file's change just as the file's own path does.
 pub(crate) fn is_theme(path: &Path) -> bool {
-    path.starts_with(crate::themes::dir())
+    let dir = crate::themes::dir();
+    path.starts_with(&dir) || dir.starts_with(path)
 }
 
 /// The app's own metadata (`.delu`, and a synced folder's `.git`) cannot change the note list.
@@ -130,6 +133,20 @@ mod tests {
             "the written file is reported: {paths:?}"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_theme_batch_covers_the_theme_folder_and_the_folders_above_it() {
+        let dir = crate::themes::dir();
+        assert!(is_theme(&dir), "the theme folder itself");
+        assert!(
+            is_theme(dir.parent().expect("the folder above")),
+            "a coalesced batch on the folder above still covers a theme file"
+        );
+        assert!(
+            !is_theme(Path::new("/definitely/not-a-delu-theme")),
+            "an unrelated path is not a theme change"
+        );
     }
 
     #[test]
