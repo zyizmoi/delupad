@@ -1034,3 +1034,58 @@ python3 scripts/web-serve.py --directory target/web-dev-fast --port 8843 --bind 
 #   __delu.startup()                     a debug-api build: every phase, with counts
 #   performance.getEntriesByType("mark") any build: delu:frame:first, delu:render:first
 ```
+
+## Android at rest: the run loop sleeps in the looper (6 Dec 2026)
+
+The Android backend polled `ALooper_pollOnce` with a 16 ms timeout even when no window work was
+due, so an idle app woke about 60 times a second and drew nothing. Vendor patch 0108 makes the loop
+block with no timeout when no frame run is due. The foreground mailbox now carries the app's
+`AndroidAppWaker` and wakes the looper from `send` (GPUI timers and cross-thread dispatches) and
+from `signal_stop`; `PlatformWindow::frame_waker` wakes it when GPUI invalidates outside a frame;
+input, lifecycle and surface events wake it from the OS. The display-interval grid from 0107 still
+paces an animation (33 ms cap while the window is inactive), and an idle window still presents no
+frame.
+
+**Environment.** The `delu_phone` AVD (`sdk_gphone64_arm64`, API 36, 1080 × 2400) on an M-series
+Mac; debug APKs from this tree (`scripts/android-build.sh`, installed with `adb install -r -d`).
+The same note was open with the soft keyboard up and the caret focused; counters were read 20 s
+after launch, with no input during the windows. The app's Rust loop is the thread named
+`android_main`.
+
+**Method.** Read the per-thread counters, not `/proc/<pid>/status`: on Android the process file
+reports only the thread-group leader (it stayed at 181/283 context switches while `android_main`
+took 500 more), so that figure misses the loop entirely. Voluntary context switches are the
+wake-ups; CPU is user plus system ticks from `/proc/<pid>/task/<tid>/stat` (100 ticks a second).
+
+| Metric | Before (16 ms heartbeat, 0107) | After (blocking, 0108) |
+|---|---:|---:|
+| `android_main` voluntary context switches | 52.5 /s (525 in 10 s; 1,579 in 30 s) | 14.6 /s (147 in 10 s; 439 in 30 s) |
+| `android_main` CPU (one core = 100 %) | 1.1 % (10 ticks in 10 s; 34 in 30 s) | 0.3 % (3 ticks in 10 s; 10 in 30 s) |
+| Frames presented while idle | 0 | 0 |
+
+The heartbeat is gone: the loop is blocked in `ALooper_pollOnce(-1)` between real events. The
+14.6 wake-ups a second that remain are the app's own timers, each of which the mailbox waker now
+delivers: `local_files::deliver` and the editor's countdown tick (250 ms each), the theme watch
+(800 ms), the 2 s app loop and folder-shape checks, and the editor's 250–800 ms housekeeping.
+Those are scheduled work, not polling; the next step for idle power would be to make the two 250 ms
+loops event-driven.
+
+Reproduce (10 s window):
+
+```sh
+adb shell sh -s <<'SH'
+pid=$(pidof app.delu.pad)
+t=$(for x in /proc/$pid/task/*; do [ "$(cat $x/comm)" = android_main ] && basename $x; done)
+a=$(awk '{print $14 + $15}' /proc/$pid/task/$t/stat)
+v0=$(awk '/^voluntary_ctxt_switches/ {print $2}' /proc/$pid/task/$t/status)
+sleep 10
+b=$(awk '{print $14 + $15}' /proc/$pid/task/$t/stat)
+v1=$(awk '/^voluntary_ctxt_switches/ {print $2}' /proc/$pid/task/$t/status)
+echo "wakeups/s $(( (v1 - v0) / 10 )), ticks in 10 s $(( b - a ))"
+SH
+# 10 ticks = 100 ms of CPU in 10 s = 1.0 % of one core.
+adb shell 'dumpsys gfxinfo app.delu.pad | grep "Total frames rendered"'
+```
+
+The emulator cannot show a 120 Hz panel; the frame-rate work and the phone check are in the
+Perf HUD section (`display 120 Hz` and the measured `fps` during an animation).
