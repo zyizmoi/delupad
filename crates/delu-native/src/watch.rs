@@ -305,6 +305,34 @@ impl std::fmt::Debug for PathWatcher {
     }
 }
 
+/// Handles one batch from notify's debouncer: sort and dedupe its paths, drop a batch that has
+/// nothing in it, and otherwise queue it and wake the owner. notify calls it on its own thread.
+struct Batches<W> {
+    events: mpsc::Sender<Result<PathBatch, notify::Error>>,
+    wake: W,
+}
+
+impl<W: Fn()> Batches<W> {
+    fn handle(&self, res: Result<DebouncedEventBatch, notify::Error>) {
+        let batch = res.map(|batch| match batch {
+            DebouncedEventBatch::Events(events) => {
+                let mut paths: Vec<PathBuf> = events.into_iter().map(|e| e.path).collect();
+                paths.sort();
+                paths.dedup();
+                PathBatch::Changed(paths)
+            }
+            _ => PathBatch::Rescan,
+        });
+        // A window that coalesced down to nothing (Delu's own `.git` writes, say) is not a batch
+        // worth reading: skip the queue and the wake.
+        let worth = !matches!(&batch, Ok(PathBatch::Changed(paths)) if paths.is_empty());
+        // The receiver is gone when the watcher is being dropped.
+        if worth && self.events.send(batch).is_ok() {
+            (self.wake)();
+        }
+    }
+}
+
 impl PathWatcher {
     /// Watches `paths`, each with its recursion flag, and calls `wake` after every batch worth
     /// reading is queued. Every path must exist: a watch on a missing path is an error.
@@ -317,27 +345,9 @@ impl PathWatcher {
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, Error> {
         let (tx, events) = mpsc::channel();
-        let mut debouncer = new_debouncer(
-            debounce,
-            move |res: Result<DebouncedEventBatch, notify::Error>| {
-                let batch = res.map(|batch| match batch {
-                    DebouncedEventBatch::Events(events) => {
-                        let mut paths: Vec<std::path::PathBuf> =
-                            events.into_iter().map(|e| e.path).collect();
-                        paths.sort();
-                        paths.dedup();
-                        PathBatch::Changed(paths)
-                    }
-                    _ => PathBatch::Rescan,
-                });
-                let worth = !matches!(&batch, Ok(PathBatch::Changed(paths)) if paths.is_empty());
-                // The receiver is gone when the watcher is being dropped.
-                if tx.send(batch).is_ok() && worth {
-                    wake();
-                }
-            },
-        )
-        .map_err(Error::Watch)?;
+        let batches = Batches { events: tx, wake };
+        let mut debouncer =
+            new_debouncer(debounce, move |res| batches.handle(res)).map_err(Error::Watch)?;
         // One watch per path: a folder that is both a top-level folder (recursive) and another
         // one's parent (not) is watched once, recursively.
         let mut merged: std::collections::BTreeMap<&Path, bool> = std::collections::BTreeMap::new();
@@ -524,49 +534,62 @@ mod tests {
         ));
     }
 
+    /// The wake contract, driven at the seam notify calls: the OS may deliver a batch at any time
+    /// (FSEvents has stalled for over a minute on a loaded machine), so a test that creates a real
+    /// folder and waits for the OS to report it is a test of fseventsd's schedule, not of this
+    /// code. The real stream is covered by `tests/watch.rs` and the app's watcher tests.
     #[test]
     fn a_path_watcher_wakes_for_a_change_and_says_nothing_when_calm() {
+        use notify_debouncer_mini::{DebouncedEvent, DebouncedEventKind};
         use std::sync::mpsc;
         let dir = root();
-        let (tx, woken) = mpsc::channel();
-        let w = PathWatcher::start(
-            &[(dir.path().to_path_buf(), true)],
-            Duration::from_millis(50),
-            move || {
-                let _ = tx.send(());
+        let (tx, batches) = mpsc::channel();
+        let (wake_tx, woken) = mpsc::channel();
+        let queued = Batches {
+            events: tx,
+            wake: move || {
+                let _ = wake_tx.send(());
             },
-        )
-        .unwrap();
-        assert!(w.try_next().is_none(), "a calm folder reports nothing");
-        let new = dir.path().join("New");
-        fs::create_dir(&new).unwrap();
-        woken
-            .recv_timeout(Duration::from_secs(30))
-            .expect("the watcher woke us");
-        // FSEvents coalesces: it may name the new folder, or the watched root that holds it
-        // (with a must-scan-subdirs flag). Either covers the change; the app only needs a path
-        // at or above it, then re-checks everything under that path.
-        let mut covered = false;
-        let mut take = |batch: PathBatch| match batch {
-            PathBatch::Changed(paths) => {
-                covered |= paths.iter().any(|p| new.starts_with(p));
-            }
-            // A rescan stands for every change.
-            _ => covered = true,
         };
-        take(w.try_next().expect("the batch the wake announced"));
-        // One change may arrive as two batches (the folder, then its parent): let the debounce
-        // settle, fold those in, and only then expect silence.
-        std::thread::sleep(Duration::from_millis(150));
-        while let Some(batch) = w.try_next() {
-            take(batch);
-        }
-        assert!(covered, "the batch covers the new folder or an ancestor");
-        while woken.try_recv().is_ok() {}
+        // A calm folder: no debounced batch at all, and a window that expired with no path in it
+        // (an empty batch) is dropped: nothing queued, nobody woken.
+        assert!(woken.try_recv().is_err(), "a calm folder reports nothing");
+        queued.handle(Ok(DebouncedEventBatch::Events(vec![])));
         assert!(
-            woken.recv_timeout(Duration::from_millis(500)).is_err(),
-            "a calm folder reports nothing after the change"
+            batches.try_recv().is_err(),
+            "an empty batch is not queued for reading"
         );
+        assert!(woken.try_recv().is_err(), "an empty batch wakes nobody");
+        // A change: one batch with the path deduplicated and sorted, and exactly one wake.
+        let new = dir.path().join("New");
+        let event = DebouncedEvent::new(new.clone(), DebouncedEventKind::Any);
+        queued.handle(Ok(DebouncedEventBatch::Events(vec![event.clone(), event])));
+        assert!(
+            matches!(
+                batches.recv_timeout(Duration::from_secs(5)),
+                Ok(Ok(PathBatch::Changed(paths))) if paths == vec![new.clone()]
+            ),
+            "the change is queued once"
+        );
+        assert!(woken.try_recv().is_ok(), "the change wakes the owner");
+        assert!(woken.try_recv().is_err(), "one wake per batch");
+        // A rescan is always worth reading: the paths it covers are unknown.
+        queued.handle(Ok(DebouncedEventBatch::Rescan));
+        assert!(
+            matches!(
+                batches.recv_timeout(Duration::from_secs(5)),
+                Ok(Ok(PathBatch::Rescan))
+            ),
+            "the rescan is queued"
+        );
+        assert!(woken.try_recv().is_ok(), "a rescan wakes the owner");
+        // A backend error may have lost events: queued and woken like a rescan.
+        queued.handle(Err(notify::Error::generic("test")));
+        assert!(
+            matches!(batches.recv_timeout(Duration::from_secs(5)), Ok(Err(_))),
+            "the backend error is queued"
+        );
+        assert!(woken.try_recv().is_ok(), "an error wakes the owner");
     }
 
     #[test]
