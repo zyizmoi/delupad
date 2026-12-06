@@ -223,10 +223,10 @@ pub struct Editor {
     pub block_bounds: BoundsMap,
     /// Delu's underlines (src/delu_reader/).
     pub margin: crate::delu_reader::marks::EditorMargin,
-    /// The page is virtualized: one list item per visible top-level block
-    /// (plus the title header and the click area below), so only what is on
-    /// screen is laid out and painted.
-    pub list: ListState,
+    /// The page's rows and scroll offset: one row per visible top-level block (plus the
+    /// title header and the click area below), so only what is on screen is laid out and
+    /// painted (`super::page::NotePageElement`).
+    pub page: super::page::PageState,
     /// The item range whose glyphs are in the atlas ahead of the scroll.
     pub(super) warm: super::render::GlyphWarm,
     pub(super) items: Vec<super::render::Item>,
@@ -625,7 +625,7 @@ impl Editor {
             cache: Default::default(),
             block_bounds: Default::default(),
             margin: Default::default(),
-            list: ListState::new(0, ListAlignment::Top, px(super::scrollbar::OVERDRAW)),
+            page: super::page::PageState::new(),
             items: vec![],
             item_keys: vec![],
             items_key: None,
@@ -775,7 +775,7 @@ impl Editor {
     /// 阅读位置: the top row and how far into it the page sits. `None` at the
     /// very top, so a document that was never scrolled keeps no entry.
     pub fn scroll_top(&self) -> Option<(usize, f32)> {
-        let top = self.list.logical_scroll_top();
+        let top = self.page.logical_scroll_top();
         (top.item_ix > 0 || top.offset_in_item > px(0.))
             .then(|| (top.item_ix, f32::from(top.offset_in_item)))
     }
@@ -784,8 +784,8 @@ impl Editor {
     /// document's generation, the selection and the scroll position and extent. The caret's
     /// blink changes none of it, so a follower notifies itself only when the key moves.
     pub(crate) fn follow_key(&self) -> FollowKey {
-        let top = self.list.logical_scroll_top();
-        let max = self.list.max_offset_for_scrollbar();
+        let top = self.page.logical_scroll_top();
+        let max = self.page.max_offset_for_scrollbar();
         FollowKey {
             generation: self.core.generation,
             sel: (
@@ -3555,7 +3555,7 @@ impl Editor {
         if self.dragging && !ev.modifiers.shift && self.beside_column(ev.position) {
             self.marquee = self.top_block_near(ev.position.y).map(|anchor| Marquee {
                 from: ev.position,
-                scroll: self.list.scroll_px_offset_for_scrollbar().y,
+                scroll: self.page.scroll_px_offset_for_scrollbar().y,
                 anchor,
                 on: false,
                 at: ev.position,
@@ -3751,7 +3751,7 @@ impl Editor {
                 (l.min(f32::from(b.left())), r.max(f32::from(b.right())))
             });
         l <= r
-            && self.list.viewport_bounds().contains(&p)
+            && self.page.viewport_bounds().contains(&p)
             && (f32::from(p.x) < l - 4. || f32::from(p.x) > r + 4.)
     }
 
@@ -3801,7 +3801,7 @@ impl Editor {
         let m = self.marquee.filter(|m| m.on)?;
         let from = point(
             m.from.x,
-            m.from.y + self.list.scroll_px_offset_for_scrollbar().y - m.scroll,
+            m.from.y + self.page.scroll_px_offset_for_scrollbar().y - m.scroll,
         );
         Some(Bounds::from_corners(
             point(from.x.min(m.at.x), from.y.min(m.at.y)),
@@ -3825,7 +3825,7 @@ impl Editor {
             self.drag_scrolled = None;
             return;
         }
-        let v = self.list.viewport_bounds();
+        let v = self.page.viewport_bounds();
         let dir = if at.y < v.top() + px(20.) {
             -1.
         } else if at.y > v.bottom() - px(20.) {
@@ -3844,7 +3844,7 @@ impl Editor {
             .drag_scrolled
             .map_or(0., |t| (now - t).as_secs_f32().min(0.05));
         self.drag_scrolled = Some(now);
-        self.list.scroll_by(px(dir * 600. * dt));
+        self.page.scroll_by(px(dir * 600. * dt));
         window.request_animation_frame();
     }
 
@@ -4091,14 +4091,14 @@ impl Editor {
 
     /// Measures every block again (a note open in the flow changed the room under its block).
     pub(crate) fn relayout(&mut self, cx: &mut Context<Self>) {
-        self.list.remeasure();
+        self.page.remeasure();
         cx.notify();
     }
 
     /// Scrolls the document to `y` logical px from the top (the page's `?scroll=`); true once it stands there.
     pub(crate) fn set_scroll_px(&self, y: f32) -> bool {
-        let max = f32::from(self.list.max_offset_for_scrollbar().y);
-        self.list
+        let max = f32::from(self.page.max_offset_for_scrollbar().y);
+        self.page
             .set_offset_from_scrollbar(point(px(0.), px(-y.min(max))));
         max + 1. >= y
     }
