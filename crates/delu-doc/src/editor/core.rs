@@ -1520,6 +1520,141 @@ impl Core {
         Some((self.sel.anchor, self.sel.head))
     }
 
+    /// Move a selection that spans blocks into the target block inline: the
+    /// target splits at `to`, the first carried block's text takes the slot,
+    /// middle carried blocks follow as blocks, and the last carried block's
+    /// text merges with the target's tail. One undo step. Single-block runs
+    /// use [`Self::move_range`] unchanged.
+    pub fn move_range_inline(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
+        let us = self.units();
+        let (s, e) = self.ordered_points(source.0, source.1, &us);
+        if s == e || s.block == e.block {
+            return self.move_range(source, to);
+        }
+        if s.block == TITLE || e.block == TITLE {
+            return None;
+        }
+        let si = self.unit_index(&us, s.block)?;
+        let ei = self.unit_index(&us, e.block)?;
+        let ti = self.unit_index(&us, to.block)?;
+        if us[si].scope.is_some()
+            || us[si].scope != us[ei].scope
+            || us[si..=ei].iter().any(|u| !u.text || self.is_code(u.id))
+            || [s.block, e.block, to.block]
+                .iter()
+                .any(|id| self.is_code(*id) || self.is_in_table(*id) || *id == TITLE)
+        {
+            return None;
+        }
+        self.text_of(to.block)?;
+        let before = ti < si || (ti == si && to.offset < s.offset);
+        let after = ti > ei || (ti == ei && to.offset > e.offset);
+        if !before && !after {
+            return None;
+        }
+        // The destination end block's tail joins the start block after the
+        // delete; map the slot there first.
+        let mut mapped = if ti == ei && to.offset > e.offset {
+            Pos::new(s.block, s.offset + (to.offset - e.offset))
+        } else {
+            to
+        };
+        let old_sel = self.sel;
+        self.sel = Selection { anchor: s, head: e };
+        let carried = self.selected_blocks_content();
+        self.sel = old_sel;
+        if carried.len() < 2 || carried.iter().any(|b| !b.children.is_empty()) {
+            return None;
+        }
+
+        self.checkpoint(EditKind::Other);
+        self.sel = Selection { anchor: s, head: e };
+        self.delete_selection_inner();
+        // The source join: a word run keeps no spaces when it leaves, and two
+        // whole words side by side get one. The mapped destination follows
+        // the inserted/removed byte.
+        let mut shift = 0isize;
+        if let Some(t) = self.text_of(s.block).map(|t| t.text.clone()) {
+            let at = s.offset.min(t.len());
+            let before = t[..at].chars().next_back();
+            let here = t[at..].chars().next();
+            match (before, here) {
+                (Some(' '), Some(' ')) => {
+                    self.text_mut(s.block)
+                        .unwrap()
+                        .replace(at..at + 1, &RichText::default());
+                    shift = -1;
+                }
+                (None, Some(' ')) if at == 0 => {
+                    self.text_mut(s.block)
+                        .unwrap()
+                        .replace(0..1, &RichText::default());
+                    shift = -1;
+                }
+                (Some(' '), None) => {
+                    self.text_mut(s.block)
+                        .unwrap()
+                        .replace(at - 1..at, &RichText::default());
+                    shift = -1;
+                }
+                (Some(b), Some(h)) if word_char(b) && word_char(h) => {
+                    let marks = self.text_of(s.block).map(|t| t.marks_at(at));
+                    self.text_mut(s.block).unwrap().insert_plain(
+                        at,
+                        " ",
+                        marks.unwrap_or_default(),
+                    );
+                    shift = 1;
+                }
+                _ => {}
+            }
+        }
+        if mapped.block == s.block && mapped.offset >= s.offset {
+            mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
+        }
+
+        let target = self.block(mapped.block)?;
+        let kind = target.kind.clone();
+        let t = target.text.clone();
+        let off = mapped.offset.min(t.len());
+        let head = t.slice(0..off);
+        let tail = t.slice(off..t.len());
+        let first = carried.first()?.text.clone();
+        let last = carried.last()?.text.clone();
+        let middle: Vec<Block> = carried[1..carried.len() - 1].to_vec();
+
+        let mut new_target = head.clone();
+        append_word_text(&mut new_target, &first);
+        self.text_mut(mapped.block)
+            .unwrap()
+            .replace(0..t.len(), &new_target);
+        let start = Pos::new(mapped.block, head.len());
+
+        let mut after = middle;
+        let last_middle = after.last().map(|b| b.id);
+        let mut tail_block = None;
+        if !last.is_empty() || !tail.is_empty() {
+            let mut merged = last.clone();
+            append_word_text(&mut merged, &tail);
+            let b = Block::new(kind, merged);
+            tail_block = Some((b.id, last.len()));
+            after.push(b);
+        }
+        self.insert_all_after(mapped.block, after);
+        self.normalize();
+
+        let end = tail_block
+            .map(|(id, len)| Pos::new(id, len))
+            .or_else(|| last_middle.map(|id| Pos::new(id, self.len_of(id))))
+            .unwrap_or(start);
+        self.sel = Selection {
+            anchor: start,
+            head: end,
+        };
+        self.fix_selection();
+        Some((self.sel.anchor, self.sel.head))
+    }
+
     /// The keyboard alternative to a drag: move the selected text into the
     /// previous or next text paragraph, keeping it selected. No-op at the
     /// document's ends or when the neighbour is not a text block.
@@ -4786,6 +4921,18 @@ fn opens_quote(c: Option<char>) -> bool {
 /// separated again. CJK scripts do not use spaces between words, so Han, kana
 /// and Hangul are not word characters here even though Unicode calls them
 /// alphanumeric.
+fn append_word_text(dst: &mut RichText, src: &RichText) {
+    if src.is_empty() {
+        return;
+    }
+    if dst.plain_text().chars().next_back().is_some_and(word_char)
+        && src.plain_text().chars().next().is_some_and(word_char)
+    {
+        dst.push(" ", Marks::default());
+    }
+    dst.append(src);
+}
+
 fn word_char(c: char) -> bool {
     c.is_alphanumeric()
         && !crate::spacing::is_han(c)
@@ -7036,6 +7183,113 @@ mod tests {
         assert!(c.undo());
         assert_eq!(text(&c, a), "beta alpha gamma");
         assert_eq!(text(&c, b), "three four");
+    }
+
+    fn text_blocks(c: &Core) -> Vec<String> {
+        c.units()
+            .iter()
+            .filter(|u| u.text && u.id != TITLE)
+            .map(|u| c.text_of(u.id).unwrap().text.clone())
+            .collect()
+    }
+
+    #[test]
+    fn move_range_inline_two_blocks_mid_paragraph() {
+        let mut c =
+            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let source = (Pos::new(a, 4), Pos::new(b, 4));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one five six", "seven two three", "four eight nine"]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_two_blocks_at_the_end() {
+        let mut c =
+            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let source = (Pos::new(a, 4), Pos::new(b, 4));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 16)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one five six", "seven eight nine two three", "four"]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_two_blocks_mid_word() {
+        let mut c =
+            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let source = (Pos::new(a, 6), Pos::new(b, 2));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one tw ur five six", "seven o three", "fo eight nine"]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_three_blocks_mid_paragraph() {
+        let mut c = doc(
+            "<title>T</title><p>one two three</p><p>four five</p><p>six seven</p><p>eight nine ten</p>",
+        );
+        let (a, _b, cc, t) = (id(&c, 1), id(&c, 2), id(&c, 3), id(&c, 4));
+        let source = (Pos::new(a, 4), Pos::new(cc, 3));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 11)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one seven", "eight nine two three", "four five", "six ten"]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_three_blocks_mid_word_edge() {
+        let mut c = doc(
+            "<title>T</title><p>one two three</p><p>four five</p><p>six seven</p><p>eight nine ten</p>",
+        );
+        let (a, _b, cc, t) = (id(&c, 1), id(&c, 2), id(&c, 3), id(&c, 4));
+        let source = (Pos::new(a, 4), Pos::new(cc, 3));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one seven", "eight two three", "four five", "six nine ten"]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_three_blocks_at_the_end() {
+        let mut c = doc(
+            "<title>T</title><p>one two three</p><p>four five</p><p>six seven</p><p>eight nine ten</p>",
+        );
+        let (a, _b, cc, t) = (id(&c, 1), id(&c, 2), id(&c, 3), id(&c, 4));
+        let source = (Pos::new(a, 4), Pos::new(cc, 3));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 14)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one seven", "eight nine ten two three", "four five", "six"]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
     }
 
     #[test]
