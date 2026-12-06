@@ -73,6 +73,10 @@ apk *args:
 apk-personal *args:
     scripts/android-build.sh --personal "$@"
 
+# Linux release build (tarball + AppImage) in a container (scripts/linux-build.sh): x86_64 by default, 'just linux --arch aarch64' for arm64, --smoke for a headless run.
+linux *args:
+    scripts/linux-build.sh "$@"
+
 # Personal Linux x86_64 build (tarball + AppImage) in a linux/amd64 container (scripts/linux-personal.sh; --preflight for the dry run).
 linux-personal *args:
     scripts/linux-personal.sh "$@"
