@@ -234,6 +234,20 @@ impl Editor {
                         crate::settings::text("粘贴为纯文本"),
                         k::PastePlain,
                     ))
+                    .push(fire_row(
+                        cx,
+                        "ctx-move-up",
+                        "arrow-up",
+                        crate::settings::text("上移一段"),
+                        k::MoveSelectionUp,
+                    ))
+                    .push(fire_row(
+                        cx,
+                        "ctx-move-down",
+                        "arrow-down",
+                        crate::settings::text("下移一段"),
+                        k::MoveSelectionDown,
+                    ))
                     .rule()
                     .push(fire_row(
                         cx,
