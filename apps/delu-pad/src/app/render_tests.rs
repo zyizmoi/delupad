@@ -9775,6 +9775,35 @@ fn text_drag_lost_button_on_move_drops(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_drag_second_press_drops_a_stuck_run(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx));
+    // The pointerup never arrived; the next press ends the drag at its
+    // current target instead of starting a second gesture.
+    cx.simulate_mouse_down(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert!(!text_drag_active(&ws, cx), "the second press ends the drag");
+    assert_ne!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "the stuck run dropped at its last target"
+    );
+}
+
+#[gpui::test]
 fn text_drag_window_loss_cancels(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
     draw(cx, &ws, (1200., 800.));
