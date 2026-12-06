@@ -2207,21 +2207,28 @@ mod tests {
         freeze(Some(Duration::from_millis(120)));
         m.advance();
         let opening = m.frame();
+        // the turn checks the unclamped value: a Playful opening is a hair past 1, where the
+        // clamped opacity no longer tells two frames apart
+        let opening_p = m.p;
         // closed mid-open: it starts the exit where it is, not from full
         freeze(Some(Duration::ZERO));
         m.step(false);
         assert_eq!(m.frame(), opening, "the turn keeps where it was");
-        freeze(Some(Duration::from_millis(60)));
+        assert_eq!(m.p, opening_p);
+        freeze(Some(Duration::from_millis(100)));
         m.advance();
+        // past the opening's Playful overshoot and back inside 0..1, still on its way out
+        assert!(m.p < opening_p && m.p > 0. && m.p < 1., "{}", m.p);
         let closing = m.frame();
-        assert!(closing.0 < opening.0 && closing.0 > 0., "{closing:?}");
+        let closing_p = m.p;
         // opened mid-close: the other way, from the same place
         freeze(Some(Duration::ZERO));
         m.step(true);
         assert_eq!(m.frame(), closing);
+        assert_eq!(m.p, closing_p);
         freeze(Some(Duration::from_millis(30)));
         m.advance();
-        assert!(m.frame().0 > closing.0, "{:?}", m.frame());
+        assert!(m.p > closing_p, "{}", m.p);
         freeze(Some(MEDIUM));
         m.advance();
         assert_eq!((m.p(), m.moving()), (1., false));
