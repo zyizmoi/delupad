@@ -4219,6 +4219,8 @@ impl Workspace {
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
+        let mut phone_top_cached = (self.view == View::Doc && compact && !self.focus_mode.on())
+            .then(|| self.cached_phone_top_bar(cx));
         let mut status_cached = (self.view == View::Doc && !compact && !self.focus_mode.on())
             .then(|| self.cached_status_bar(if touch { mobile_env.safe.bottom } else { 0. }, cx));
         let main = match self.view {
@@ -4255,7 +4257,9 @@ impl Workspace {
                             if self.focus_mode.on() {
                                 self.focus_bar(cx)
                             } else if compact {
-                                self.phone_top_bar(cx).into_any_element()
+                                phone_top_cached
+                                    .take()
+                                    .unwrap_or_else(|| self.phone_top_bar(cx).into_any_element())
                             } else {
                                 top_cached
                                     .take()
@@ -4310,7 +4314,7 @@ impl Workspace {
                 })
                 .child(if compact {
                     if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() {
-                        self.phone_dock(window, cx).into_any_element()
+                        self.cached_phone_dock(cx)
                     } else {
                         div().into_any_element()
                     }
@@ -4323,7 +4327,7 @@ impl Workspace {
                     )
                 })
                 .into_any_element(),
-            View::Default if compact => self.mobile_library(window, cx),
+            View::Default if compact => self.cached_mobile_library(cx),
             View::Default => self.render_empty(window, cx),
             View::Folder => self.cached_folder(cx),
             View::Trash => self.render_trash(cx),

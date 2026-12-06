@@ -61,6 +61,15 @@ pub(crate) struct MobileUi {
     pub(crate) kept: Option<(gpui::EntityId, crate::editor::core::Selection)>,
     /// Top of the current note's row in the notes list, from the last list built.
     pub(crate) active_y: Option<f32>,
+    /// The phone library's notes list: only the rows in view are built (the sidebar's model
+    /// supplies the rows). Created on the first phone frame; the list keeps its place.
+    pub(crate) library_list: Option<gpui::ListState>,
+    /// Rows the phone library built in its last frame (tests, devtools): the items in view (the
+    /// first frame also measures the overdraw), never the library.
+    pub(crate) library_built: Cell<usize>,
+    /// The library list must go to its end once it has the new rows (the refused group's `Show`
+    /// runs before the frame that lists them).
+    pub(crate) library_to_end: bool,
     /// A swipe left on the open drawer.
     pub(crate) drawer_swipe: std::rc::Rc<std::cell::RefCell<super::swipe::SwipeTracker>>,
     /// Each library row of the drawer as last painted: (row id, its box). The drawer's one long-press
