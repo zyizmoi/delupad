@@ -944,7 +944,7 @@ impl Editor {
             + if timed { SELECT_H } else { 0. }
             + if notify { SELECT_H } else { 0. };
         let vh = f32::from(window.viewport_size().height);
-        let view_top = f32::from(self.list.viewport_bounds().top());
+        let view_top = f32::from(self.page.viewport_bounds().top());
         let below = vh - f32::from(rect.bottom());
         let above = f32::from(rect.top()) - view_top;
         let up = below < h && above > below;

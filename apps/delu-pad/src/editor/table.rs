@@ -361,7 +361,7 @@ impl Editor {
         let (c0, r0) = (*cs.first()?, *rs.first()?);
         let (left, right, top, bottom) =
             (c0.left(), cs.last()?.right(), r0.top(), rs.last()?.bottom());
-        let view = self.list.viewport_bounds();
+        let view = self.page.viewport_bounds();
         if p.x < left - hot
             || p.x > right.min(view.right())
             || p.y < top - hot
@@ -452,7 +452,7 @@ impl Editor {
             Some(Drag::Move {
                 started: true, at, ..
             }) => {
-                let v = self.list.viewport_bounds();
+                let v = self.page.viewport_bounds();
                 if at.y < v.top() + px(20.) {
                     -1.
                 } else if at.y > v.bottom() - px(20.) {
@@ -473,7 +473,7 @@ impl Editor {
             .scrolled
             .map_or(0., |t| (now - t).as_secs_f32().min(0.05));
         self.tables.scrolled = Some(now);
-        self.list.scroll_by(px(dir * 600. * dt));
+        self.page.scroll_by(px(dir * 600. * dt));
         window.request_animation_frame();
     }
 

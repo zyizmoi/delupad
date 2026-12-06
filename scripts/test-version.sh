@@ -37,6 +37,15 @@ dirty=$(stamp)
 [ "$dirty" = "1.2.3+$sha-dirty" ] || fail "a tracked change did not mark the build dirty: $dirty"
 git checkout -q -- Cargo.toml
 
+# The Linux artefact names carry the architecture: x86_64 when unnamed (every existing caller), and
+# aarch64 when asked (scripts/linux-build.sh --arch aarch64).
+art() { bash scripts/version.sh artifact linux "$@"; }
+[ "$(art --format tar)" = "delu-pad-1.2.3+$sha-x86_64.tar.gz" ] || fail "linux tar name: $(art --format tar)"
+[ "$(art --arch aarch64 --format appimage)" = "delu-pad-1.2.3+$sha-aarch64.AppImage" ] \
+  || fail "linux aarch64 name: $(art --arch aarch64 --format appimage)"
+[ "$(art --arch arm64 --format tar --personal)" = "delu-pad-1.2.3+$sha-personal-aarch64.tar.gz" ] \
+  || fail "linux arm64 personal name: $(art --arch arm64 --format tar --personal)"
+
 # The versionCode is the base plus the commit count: above every code the retired scheme shipped
 # (0.1.0 was 100099 on the owner's phone; a lower one is refused as a downgrade), and one higher
 # with every commit.

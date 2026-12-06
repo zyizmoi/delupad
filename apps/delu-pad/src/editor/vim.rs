@@ -255,7 +255,7 @@ impl Editor {
                 extend,
             } => self.vim_rows(count.max(1), down, extend, window, cx),
             VimViewCmd::HalfPage { down } => {
-                let rows = ((f32::from(self.list.viewport_bounds().size.height) / 28.) * 0.5)
+                let rows = ((f32::from(self.page.viewport_bounds().size.height) / 28.) * 0.5)
                     .round()
                     .max(4.) as usize;
                 let extend = self.vim.is_visual();
@@ -352,7 +352,7 @@ impl Editor {
 
     /// Flash's targets among the rows in view.
     fn refresh_flash_targets(&mut self) {
-        let viewport = self.list.viewport_bounds();
+        let viewport = self.page.viewport_bounds();
         let cache = self.cache.borrow();
         let mut visible: Vec<(BlockId, &RichText, Range<usize>)> = vec![];
         for u in self.core.units().into_iter().filter(|u| u.text) {

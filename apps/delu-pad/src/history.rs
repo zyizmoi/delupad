@@ -170,7 +170,7 @@ impl Workspace {
                 e.diff_marks = (!marks.is_empty()).then_some(marks);
                 // A much older version is often shorter: start at its top
                 // instead of leaving the view past the end.
-                e.list.scroll_to(ListOffset {
+                e.page.scroll_to(ListOffset {
                     item_ix: 0,
                     offset_in_item: px(0.),
                 });
