@@ -861,9 +861,10 @@ fn graph_text_stays_inside_its_boxes(cx: &mut TestAppContext) {
 #[cfg(feature = "perf-hud")]
 #[gpui::test]
 fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
+    let _hud = crate::perf_hud::test_lock();
     use gpui::{MouseButton, point};
     let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| {
+    ws.update(cx, |_, cx| {
         let mut p = crate::settings::prefs();
         p.developer_mode = true;
         p.perf_hud_pos = None;
@@ -877,11 +878,24 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
         b.origin.x < px(40.) && b.origin.y > px(400.),
         "the default corner is bottom-left: {b:?}"
     );
+    assert_eq!(
+        b.size,
+        size(px(344.), px(128.)),
+        "its natural size, not the size it painted: {b:?}"
+    );
     // drag it by its body to the middle
     cx.simulate_mouse_down(b.center(), MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     cx.simulate_mouse_move(
         point(px(600.), px(400.)),
+        Some(MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    // a second move follows too: the panel is under the pointer now, and the layer's hit test
+    // must still reach it (the panel does not occlude during a drag)
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_move(
+        point(px(700.), px(360.)),
         Some(MouseButton::Left),
         gpui::Modifiers::none(),
     );
@@ -896,6 +910,19 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
         moved.origin.x > px(100.) && moved.origin.y < px(500.),
         "the HUD followed the pointer: {moved:?}"
     );
+    assert_eq!(
+        moved.origin,
+        point(px(700. - 172.), px(360. - 64.)),
+        "the second move followed the pointer: {moved:?}"
+    );
+    // released: a hover move no longer drags it
+    cx.simulate_mouse_move(point(px(100.), px(100.)), None, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        cx.debug_bounds("perf-hud").expect("the HUD after release"),
+        moved,
+        "the release ended the drag"
+    );
     // a smaller window re-clamps it
     draw(cx, &ws, (600., 420.));
     draw(cx, &ws, (600., 420.));
@@ -905,6 +932,11 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     assert!(
         small.right() <= px(600.) + px(0.5) && small.bottom() <= px(420.) + px(0.5),
         "the HUD stays inside the smaller window: {small:?}"
+    );
+    assert_eq!(
+        small.size,
+        size(px(344.), px(128.)),
+        "a resize re-clamps the place, never the size: {small:?}"
     );
     ws.update(cx, |_, cx| {
         crate::perf_hud::developer_mode_changed(false, cx);
@@ -8117,6 +8149,138 @@ fn writing_surface_the_typographers_hint_waits_then_shows_and_goes(cx: &mut Test
     motion::freeze(None);
 }
 
+/// QA 59: the keyboard toolbar rides on the IME (design-notes 11.8). It is drawn whenever the
+/// caret is in the note and the keyboard is up: at cold launch, and after a physical key arrives
+/// while the IME stays up. "Hide keyboard" takes it away until the IME is shown again.
+#[gpui::test]
+fn writing_surface_the_keyboard_toolbar_follows_the_ime(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (390., 844.));
+    // The note is open and the caret sits in the body paragraph, as after opening a note.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    let at = cx
+        .debug_bounds("kb-toolbar")
+        .expect("the IME is up and the caret is in the note: the toolbar rides on it");
+    // A physical key while the IME stays up (Ctrl+Z injected by adb, or a tablet's keyboard with
+    // the on-screen one open): hints come on, and the toolbar stays — the IME is what it sits on.
+    cx.simulate_keystrokes("ctrl-z");
+    draw(cx, &ws, (390., 844.));
+    let after_key = cx
+        .debug_bounds("kb-toolbar")
+        .expect("a physical key does not take the toolbar away while the IME is up");
+    assert_eq!(after_key, at, "it stays where it was");
+    // Hide keyboard (the right-hand key) puts it away; showing the IME again brings it back.
+    cx.simulate_click(
+        point(after_key.right() - px(22.), after_key.center().y),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_none(),
+        "Hide keyboard takes the toolbar away"
+    );
+    // The IME hides, then the next tap in the text shows it again: an inset change, which the
+    // platform reports by refreshing the window.
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_none(),
+        "no IME: there is nothing to sit on"
+    );
+    crate::delu_mobile::set_keyboard(320.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_some(),
+        "the IME is shown again: the toolbar is back"
+    );
+    crate::delu_mobile::set_keyboard(0.);
+}
+
+/// QA 59: a composition the IME finishes without a text edit is committed text, and the smart
+/// punctuation runs on it then — Gboard's "..." stayed three dots. The commit also opens no undo
+/// step that does nothing: one Undo is one visible change, and Redo puts the glyph back.
+#[gpui::test]
+fn writing_surface_a_finalised_composition_runs_the_shortcuts(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (1360., 900.));
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = e.core.text_of(block).map_or(0, |t| t.len());
+        (block, end)
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+            e.replace_text_in_range(None, "He said ", window, cx);
+            // Gboard composes the three dots: they are in the document and marked. The IME
+            // finishes by clearing the composition, with no text edit.
+            e.replace_and_mark_text_in_range(None, "...", None, window, cx);
+            e.unmark_text(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    let read = |cx: &mut VisualTestContext| -> String {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.read(cx)
+                .core
+                .text_of(block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default()
+        })
+    };
+    let after_commit = read(cx);
+    assert_eq!(
+        after_commit, "A paragraph.He said \u{2026}",
+        "the committed composition took the ellipsis"
+    );
+    // One tap, one visible change: the substitution's step first (the typed dots come back)...
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    let one = read(cx);
+    assert_eq!(
+        one, "A paragraph.He said ...",
+        "one Undo restores the typed dots"
+    );
+    // ...then the run that led to it; the commit left no step of its own.
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    let two = read(cx);
+    assert_eq!(two, "A paragraph.", "the next Undo takes the whole run");
+    // Redo is the mirror: the typed run, then the glyph.
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    let back = read(cx);
+    assert_eq!(back, one, "the first Redo restores the typed dots");
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    let again = read(cx);
+    assert_eq!(
+        again, after_commit,
+        "the next Redo restores the glyph, not the dots"
+    );
+}
+
 /// A3 "The save pulse": one pear line sweeps along the status hairline over its
 /// 160 ms and is gone; the status word alone carries the state after.
 #[gpui::test]
@@ -8168,6 +8332,7 @@ mod perf_hud_frame {
 
     #[gpui::test]
     fn a_drawn_frame_reports_its_phases(cx: &mut TestAppContext) {
+        let _hud = crate::perf_hud::test_lock();
         let (ws, cx) = open(cx);
         gpui::render_counts::set_frame_recording(true);
         draw(cx, &ws, (1100., 800.));
@@ -8776,4 +8941,136 @@ No off-street parking, though: the permit lottery again, every spring, without f
         .expect("the note is still drawn");
     assert_eq!(again.origin, end.origin, "it rests in its slot");
     crate::design::motion::freeze(None);
+}
+
+/// Turn the Perf HUD on for a test (developer mode and no stored corner).
+#[cfg(feature = "perf-hud")]
+fn show_hud(cx: &mut VisualTestContext, ws: &Entity<Workspace>, pos: Option<(f32, f32)>) {
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.developer_mode = true;
+        p.perf_hud_pos = pos;
+        crate::settings::set_prefs_for_test(p);
+        crate::perf_hud::developer_mode_changed(true, cx);
+        cx.notify();
+    });
+}
+
+/// The HUD's natural size, in logical px.
+#[cfg(feature = "perf-hud")]
+const HUD: (f32, f32) = (344., 128.);
+
+/// QA 59: the phone showed the HUD as an empty narrow pill over the dock. The old panel took its
+/// width from the canvas it had painted, lost two pixels a frame to the clamp and collapsed; a
+/// phone-sized window must keep the natural size draw after draw and stay above the dock and the
+/// gesture inset.
+#[cfg(feature = "perf-hud")]
+#[gpui::test]
+fn the_perf_hud_keeps_its_size_on_a_phone(cx: &mut TestAppContext) {
+    let _hud = crate::perf_hud::test_lock();
+    let (ws, cx) = open_with_note(cx);
+    show_hud(cx, &ws, None);
+    crate::delu_mobile::set_safe(crate::delu_mobile::Insets {
+        top: 32.,
+        right: 0.,
+        bottom: 24.,
+        left: 0.,
+    });
+    for _ in 0..6 {
+        draw(cx, &ws, (390., 780.));
+    }
+    let hud = cx.debug_bounds("perf-hud").expect("the HUD is drawn");
+    assert_eq!(
+        hud.size,
+        size(px(HUD.0), px(HUD.1)),
+        "the HUD keeps its natural size: {hud:?}"
+    );
+    assert!(
+        hud.origin.x >= px(8.) && hud.right() <= px(390. - 8.),
+        "inside the window's width: {hud:?}"
+    );
+    assert!(
+        hud.origin.y >= px(32. + 8.),
+        "below the status-bar inset: {hud:?}"
+    );
+    assert!(
+        hud.bottom() <= px(780. - 24.),
+        "above the gesture inset: {hud:?}"
+    );
+    let search = cx
+        .debug_bounds("bb-search")
+        .expect("the phone dock draws its search button");
+    assert!(
+        hud.bottom() <= search.top() - px(8.),
+        "the HUD is clear of the dock: {hud:?} {search:?}"
+    );
+    crate::delu_mobile::clear_safe();
+    ws.update(cx, |_, cx| {
+        crate::perf_hud::developer_mode_changed(false, cx)
+    });
+}
+
+/// The same at a phone's 3x density: Pixels are logical on every backend, so the HUD keeps its
+/// size and place when the window reports a 3x scale factor.
+#[cfg(feature = "perf-hud")]
+#[gpui::test]
+fn the_perf_hud_keeps_its_size_at_three_x(cx: &mut TestAppContext) {
+    let _hud = crate::perf_hud::test_lock();
+    let (ws, cx) = open_with_note(cx);
+    show_hud(cx, &ws, None);
+    cx.simulate_scale_factor_change(3.0);
+    for _ in 0..4 {
+        draw(cx, &ws, (390., 780.));
+    }
+    assert_eq!(
+        cx.update(|window, _| window.scale_factor()),
+        3.0,
+        "the window is at the phone's density"
+    );
+    let hud = cx.debug_bounds("perf-hud").expect("the HUD is drawn");
+    assert_eq!(
+        hud.size,
+        size(px(HUD.0), px(HUD.1)),
+        "the natural size does not follow the scale factor: {hud:?}"
+    );
+    assert!(
+        hud.right() <= px(390.) && hud.bottom() <= px(780.),
+        "inside the phone's window: {hud:?}"
+    );
+}
+
+/// A corner saved at another window size is re-clamped for the window it is drawn in, never
+/// shrunk: on a phone the old desktop corner still leaves the natural panel, clear of the dock.
+#[cfg(feature = "perf-hud")]
+#[gpui::test]
+fn a_saved_hud_corner_is_re_clamped_on_a_phone(cx: &mut TestAppContext) {
+    let _hud = crate::perf_hud::test_lock();
+    let (ws, cx) = open_with_note(cx);
+    show_hud(cx, &ws, Some((900., 700.)));
+    draw(cx, &ws, (390., 780.));
+    draw(cx, &ws, (390., 780.));
+    let hud = cx.debug_bounds("perf-hud").expect("the HUD is drawn");
+    assert_eq!(
+        hud.size,
+        size(px(HUD.0), px(HUD.1)),
+        "the saved corner never sets the size: {hud:?}"
+    );
+    assert!(
+        hud.origin.x >= px(8.) && hud.origin.y >= px(8.),
+        "the old corner is inside: {hud:?}"
+    );
+    assert!(
+        hud.right() <= px(390. - 8.) && hud.bottom() <= px(780. - 8.),
+        "the old corner is clamped to the phone: {hud:?}"
+    );
+    let search = cx
+        .debug_bounds("bb-search")
+        .expect("the dock's search button");
+    assert!(
+        hud.bottom() <= search.top() - px(8.),
+        "the clamped corner is above the dock: {hud:?} {search:?}"
+    );
+    ws.update(cx, |_, cx| {
+        crate::perf_hud::developer_mode_changed(false, cx)
+    });
 }
