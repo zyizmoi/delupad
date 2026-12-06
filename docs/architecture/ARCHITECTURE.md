@@ -82,11 +82,11 @@ This approach copies the entire document at each history step. A historical benc
 
 ## Rendering and virtualization
 
-- A GPUI `List` contains the title area (`Item::Header`), visible top-level blocks and the references section (`Item::Below`).
+- One `NotePageElement` (`editor/page.rs`) draws the page: the title area (`Item::Header`), the visible top-level blocks and the references section (`Item::Below`), as child elements it measures and positions itself. A row's height is measured the first time it is drawn at the current width and kept until a splice, a remeasure or a width change forgets it; the element lays out only the rows around the viewport (plus the overdraw), as Zed's `EditorElement` does.
 - Children of text, heading and list blocks get separate rows (`flattens`). Containers draw children within the container row.
-- `sync_items` uses `hash_block` as the row key. It compares keys with the previous frame and uses `splice` on the interval between the unchanged prefix and suffix. Only changed rows need new height measurements.
-- `hash_block` hashes text length. The list remeasures visible rows each frame. A same-length change such as applying ⌘B to a paragraph may leave an offscreen cached height temporarily stale. Hashing the text itself added about 3 ms per keystroke for a million-character document. See the measurements in the comments in `render.rs`.
-- The scrollbar uses the vendored GPUI method `ListState::estimated_scroll_metrics` to estimate unmeasured rows from average row height. See vendor/PATCHES.md.
+- `sync_items` uses `hash_block` as the row key. It compares keys with the previous frame and splices the page state on the interval between the unchanged prefix and suffix. Only changed rows need new height measurements.
+- `hash_block` hashes text length. The page measures the visible rows each frame. A same-length change such as applying ⌘B to a paragraph may leave an offscreen cached height temporarily stale. Hashing the text itself added about 3 ms per keystroke for a million-character document. See the measurements in the comments in `render.rs`.
+- The scrollbar estimates unmeasured rows from the average row height (`PageState::estimated_scroll_metrics`, the same rule the vendored `ListState` uses). See vendor/PATCHES.md.
 
 ## Memory and caches
 
