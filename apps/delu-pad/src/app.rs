@@ -4323,7 +4323,7 @@ impl Workspace {
                     )
                 })
                 .into_any_element(),
-            View::Default if compact => self.mobile_library(window, cx),
+            View::Default if compact => self.cached_mobile_library(cx),
             View::Default => self.render_empty(window, cx),
             View::Folder => self.cached_folder(cx),
             View::Trash => self.render_trash(cx),

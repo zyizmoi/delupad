@@ -46,6 +46,20 @@ fn with_window<R>(f: impl FnOnce(&mut gpui::Window) -> R) -> Option<R> {
     handle.update(&mut cx, |_, window, _| f(window)).ok()
 }
 
+/// The open window and the app, for a probe that drives a frame (`__delu.draw`). It takes the
+/// window without leasing its root view: drawing the root reads the workspace's entity itself,
+/// so a typed `WindowHandle<Workspace>::update` around it fails as a re-entrant update.
+fn with_window_and_app<R>(f: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> R) -> Option<R> {
+    let (_, mut cx) = HANDLE.with(|h| h.borrow().clone())?;
+    let handle = cx.update(|app| {
+        let root = std::any::type_name::<Workspace>();
+        app.windows()
+            .into_iter()
+            .find(|w| w.root_entity_type_name() == root)
+    })?;
+    handle.update(&mut cx, |_, window, app| f(window, app)).ok()
+}
+
 fn act(id: &str, action: &str, body: &str) -> String {
     let r = with_ws(|w, cx| match action {
         "accept" | "dismiss" | "pin" => {
@@ -326,6 +340,77 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     );
     set("ai", ai.as_ref().clone());
     ai.forget();
+    // draw(): one frame drawn and presented synchronously, in ms. A tab the compositor is not
+    // driving gets almost no animation frames, so a scripted scroll cannot time the frame loop;
+    // this runs the loop's own steps (draw → animations → present), as the native harness's
+    // `bench` calls `window.draw`.
+    let draw = Closure::<dyn Fn() -> f64>::new(|| {
+        with_window_and_app(|window, cx| {
+            let started = web_time::Instant::now();
+            window.debug_draw_and_present(cx);
+            started.elapsed().as_secs_f64() * 1000.
+        })
+        .unwrap_or(-1.)
+    });
+    set("draw", draw.as_ref().clone());
+    draw.forget();
+    // perf(enable?): the frame ring with each frame's draw and phase costs and its scene's
+    // primitive counts, plus the shaped-line and atlas cache lookups since recording started.
+    // perf(true) starts a fresh recording, perf(false) stops it, perf() reads. The scene counts
+    // are what the renderer walks and uploads (one GPU instance each), so a scroll's additions and
+    // a layout's overdraw show up here.
+    let perf = Closure::<dyn Fn(JsValue) -> String>::new(|enable: JsValue| {
+        if !enable.is_undefined() && !enable.is_null() {
+            let on = enable.as_bool().unwrap_or(false);
+            gpui::render_counts::set_frame_recording(on);
+            return if on { "ok".into() } else { "stopped".into() };
+        }
+        let mut samples =
+            [gpui::render_counts::FrameSample::default(); gpui::render_counts::FRAME_SAMPLES];
+        let n = gpui::render_counts::copy_frames(&mut samples);
+        let caches = gpui::render_counts::cache_counts();
+        let frames: Vec<serde_json::Value> = samples[..n]
+            .iter()
+            .map(|f| {
+                serde_json::json!({
+                    "draw_ns": f.draw_ns,
+                    "layout_ns": f.request_layout_ns,
+                    "prepaint_ns": f.prepaint_ns,
+                    "paint_ns": f.paint_ns,
+                    "present_ns": f.present_ns,
+                    "input_ns": f.input_to_paint_ns,
+                    "interval_ns": f.present_interval_ns,
+                    "quads": f.scene.quads,
+                    "shadows": f.scene.shadows,
+                    "paths": f.scene.paths,
+                    "underlines": f.scene.underlines,
+                    "mono": f.scene.monochrome,
+                    "subpixel": f.scene.subpixel,
+                    "poly": f.scene.polychrome,
+                    "surfaces": f.scene.surfaces,
+                    "ops": f.scene.paint_operations,
+                })
+            })
+            .collect();
+        // Views rendered and cached views replayed since the app started: a probe diffs two
+        // calls to see which views a step re-rendered (vendor/zed/crates/gpui/src/render_counts.rs).
+        let counts = gpui::render_counts::snapshot();
+        serde_json::json!({
+            "frames": frames,
+            "caches": {
+                "line_hits": caches.line_hits,
+                "line_misses": caches.line_misses,
+                "atlas_hits": caches.atlas_hits,
+                "atlas_misses": caches.atlas_misses,
+            },
+            "renders": counts.renders,
+            "reused": counts.reused,
+            "draws": counts.draws,
+        })
+        .to_string()
+    });
+    set("perf", perf.as_ref().clone());
+    perf.forget();
     let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
     // Focus, blur, visibility and charging events feed the reader's gates.
     super::env::install_web(|| {
