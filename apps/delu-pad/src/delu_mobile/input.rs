@@ -124,9 +124,14 @@ impl InputState {
         self.mode() == InputMode::Pointer || self.hardware_keyboard
     }
 
-    /// The 48 px toolbar over the keyboard: touch, a caret in text, no hardware keyboard.
+    /// The 48 px toolbar over the keyboard: touch and a caret in text. The caller shows it only
+    /// while the on-screen keyboard is up, which is what it rides on (design-notes 11.8); a
+    /// tablet with a hardware keyboard has no on-screen keyboard and so no toolbar (11.9). A
+    /// physical key typed while the IME stays up (an adb injection, a Bluetooth key with the IME
+    /// open) does not take it away: QA 59 found the toolbar gone after Ctrl+Z and after typed
+    /// dashes, while the keyboard was still on screen.
     pub(crate) fn keyboard_toolbar(&self, caret_in_text: bool) -> bool {
-        self.mode() == InputMode::Touch && caret_in_text && !self.hardware_keyboard
+        self.mode() == InputMode::Touch && caret_in_text
     }
 
     /// Hover-only affordances may be relied on only with a mouse or trackpad in play.
@@ -173,13 +178,15 @@ mod tests {
     }
 
     #[test]
-    fn first_physical_key_shows_hints_and_hides_the_toolbar() {
+    fn first_physical_key_shows_hints_and_keeps_the_toolbar() {
         let mut s = InputState::new(true);
         assert!(!s.shortcut_hints());
         assert!(s.keyboard_toolbar(true));
         s.physical_key();
         assert!(s.shortcut_hints());
-        assert!(!s.keyboard_toolbar(true));
+        // QA 59: the IME may still be up (hints say a hardware key was seen); the toolbar stays
+        // until the on-screen keyboard goes.
+        assert!(s.keyboard_toolbar(true));
         assert!(s.hardware_keyboard());
     }
 

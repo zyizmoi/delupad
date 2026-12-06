@@ -1320,6 +1320,13 @@ impl Core {
 
     /// Insert text at the selection. `\n` in a text block is a soft break.
     pub fn insert_text(&mut self, s: &str) {
+        // An IME committing the composition the document already holds is not an edit: typing
+        // the same text over it would only open an undo step that undoes nothing (QA 59: the
+        // first ⌘Z appeared to need a second tap).
+        if let Some(caret) = self.typing_over_the_same_text(s) {
+            self.sel = Selection::caret(caret);
+            return;
+        }
         self.checkpoint(EditKind::Typing);
         let mut p = self.delete_selection_inner();
         if self.text_of(p.block).is_none() {
@@ -1345,6 +1352,31 @@ impl Core {
             t.insert_plain(p.offset, s, marks);
         }
         self.sel = Selection::caret(Pos::new(p.block, p.offset + s.len()));
+    }
+
+    /// The caret typing `s` over the selection would leave, when the selection already reads `s`
+    /// in one set of marks — the marks typing would give it. Then the "edit" changes nothing, and
+    /// no undo step is opened for it. `None` when it is a real edit.
+    fn typing_over_the_same_text(&self, s: &str) -> Option<Pos> {
+        if s.is_empty() || self.sel.is_collapsed() || self.pending_marks.is_some() {
+            return None;
+        }
+        let (a, h) = self.ordered();
+        if a.block != h.block || a.block == TITLE || self.is_code(a.block) {
+            return None;
+        }
+        let t = self.text_of(a.block)?;
+        if t.text.get(a.offset..h.offset) != Some(s) {
+            return None;
+        }
+        // A range whose runs differ in marks would lose those marks to the one set typing gives
+        // it: that is a real edit, and not the IME commit this is for.
+        let marks = t.marks_at(a.offset);
+        t.slice(a.offset..h.offset)
+            .runs
+            .iter()
+            .all(|r| r.marks == marks)
+            .then_some(h)
     }
 
     /// Replace `range` in the caret block (IME / input handler path).
@@ -6144,6 +6176,97 @@ mod tests {
         c.sel = Selection::caret(Pos::new(b, 2));
         typed_smart(&mut c, "--");
         assert_eq!(c.text_of(b).unwrap().text, "ab--c");
+    }
+
+    /// QA 59: redo is the mirror of undo across a substitution. The first redo puts the typed
+    /// characters back and the next the glyph, never a half-restored run.
+    #[test]
+    fn redo_across_a_substitution_restores_the_glyph() {
+        // (typed, the glyph it ends in)
+        for (typed, glyph) in [
+            ("wait...", "wait\u{2026}"),
+            ("so --", "so \u{2014}"),
+            ("don'", "don\u{2019}"),
+        ] {
+            let mut c = doc("<title>T</title><p></p>");
+            let b = id(&c, 1);
+            c.sel = Selection::caret(Pos::new(b, 0));
+            typed_smart(&mut c, typed);
+            let text = |c: &Core| c.text_of(b).map(|t| t.text.clone()).unwrap_or_default();
+            assert_eq!(text(&c), glyph);
+            assert!(c.undo(), "undo the substitution");
+            assert_eq!(text(&c), typed);
+            assert!(c.redo(), "redo the substitution");
+            assert_eq!(
+                text(&c),
+                glyph,
+                "one redo restores the glyph, not the typed run"
+            );
+            // Undoing the typing itself, then redoing both steps, lands back on the glyph too.
+            assert!(c.undo());
+            assert!(c.undo(), "the run that led to the substitution");
+            assert!(!text(&c).contains('\u{2026}') && !text(&c).contains('\u{2014}'));
+            assert!(c.redo());
+            assert_eq!(text(&c), typed);
+            assert!(c.redo());
+            assert_eq!(text(&c), glyph);
+        }
+    }
+
+    /// QA 59: one tap of undo is one visible change. Walking a typed run with substitutions
+    /// never lands on a step that leaves the text as it was.
+    #[test]
+    fn every_undo_and_redo_step_changes_the_text() {
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed_smart(&mut c, "He said -- and stopped... \"oh\"");
+        let text = |c: &Core| c.text_of(b).map(|t| t.text.clone()).unwrap_or_default();
+        let start = text(&c);
+        let mut back = vec![start.clone()];
+        while c.undo() {
+            let now = text(&c);
+            assert_ne!(
+                now,
+                *back.last().unwrap(),
+                "an undo step that changes nothing"
+            );
+            back.push(now);
+        }
+        assert_eq!(back.last().map(String::as_str), Some(""));
+        for want in back.iter().rev().skip(1) {
+            assert!(c.redo(), "redo back through the same steps");
+            assert_eq!(&text(&c), want);
+        }
+    }
+
+    /// QA 59: an IME committing the composition the document already holds is not an edit. It
+    /// opens no undo step that undoes nothing, so one tap still undoes one visible change.
+    #[test]
+    fn a_commit_of_the_same_text_opens_no_empty_undo_step() {
+        let mut c = doc("<title>T</title><p></p>");
+        let b = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(b, 0));
+        typed(&mut c, "so ");
+        // The composition is already in the document (the IME path replaces the marked range),
+        // and the commit types the same characters over it.
+        c.replace_in_block(b, 3..3, "--...");
+        assert_eq!(c.text_of(b).unwrap().text, "so --...");
+        c.sel = Selection {
+            anchor: Pos::new(b, 3),
+            head: Pos::new(b, 8),
+        };
+        c.insert_text("--...");
+        assert_eq!(
+            c.text_of(b).unwrap().text,
+            "so --...",
+            "the commit changes nothing"
+        );
+        // The first undo takes the run, not an empty step.
+        assert!(c.undo());
+        assert_eq!(c.text_of(b).unwrap().text, "");
+        assert!(c.redo());
+        assert_eq!(c.text_of(b).unwrap().text, "so --...");
     }
 
     #[test]
