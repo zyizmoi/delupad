@@ -73,3 +73,18 @@ region_view!(
     /// (`Workspace::notify_palette`), so the sidebar, the editor and the bars stay as drawn.
     Palette
 );
+region_view!(
+    /// The phone's home screen, the library. Its notes list scrolls itself (`List` notifies the
+    /// view that built it), so a scroll step no longer renders the Workspace's other regions.
+    MobileLibrary
+);
+region_view!(
+    /// The phone's dock (search, the notes pill, Check me). A note's scroll or a blink renders
+    /// the editor, and the dock replays; it follows the Workspace for its counts and voice state.
+    PhoneDock
+);
+region_view!(
+    /// The phone's top bar: the library toggle, the folder's name and the Graph chip. A scroll
+    /// or a blink replays it; it follows the Workspace for the place and the note count.
+    PhoneTopBar
+);
