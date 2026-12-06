@@ -42,9 +42,9 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>, ext: &str) -> 
 }
 
 fn run(args: &[String]) -> Result<(GraphReport, Vec<String>), String> {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut data = manifest.join("../../evals/graph");
-    let mut src = manifest.join("../delu-graph/src");
+    let root = crate::paths::root();
+    let mut data = root.join("evals/graph");
+    let mut src = root.join("crates/delu-graph/src");
     let (mut out, mut compare): (Option<PathBuf>, Option<PathBuf>) = (None, None);
     let mut tolerance = 0.02_f64;
     let mut it = args.iter();
