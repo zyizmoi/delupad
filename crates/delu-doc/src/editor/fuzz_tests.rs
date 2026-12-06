@@ -107,6 +107,12 @@ fn offset_in(c: &Core, id: BlockId, rng: &mut Rng) -> usize {
     o
 }
 
+/// A position in one of the text units, on a character boundary.
+fn random_pos(c: &Core, ids: &[BlockId], rng: &mut Rng) -> Pos {
+    let id = *rng.pick(ids);
+    Pos::new(id, offset_in(c, id, rng))
+}
+
 /// A caret or a range inside one scope, as mouse and keyboard produce.
 fn random_selection(c: &mut Core, rng: &mut Rng) {
     let us = c.units();
@@ -181,7 +187,7 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
     }
     let us = c.units();
     let any = |rng: &mut Rng| rng.pick(&us).id;
-    match rng.below(30) {
+    match rng.below(31) {
         0..=2 => {
             let s = *rng.pick(TEXTS);
             c.insert_text(s);
@@ -359,6 +365,22 @@ fn step(c: &mut Core, rng: &mut Rng, vim: &mut super::vim::VimState, base: &mut 
             format!("replace_all({q:?}, {with:?}, {regex}) = {n}")
         }
         29 => group_step(c, rng),
+        30 => {
+            let ids: Vec<BlockId> = c
+                .units()
+                .iter()
+                .filter(|u| u.text && u.id != TITLE)
+                .map(|u| u.id)
+                .collect();
+            if ids.len() < 2 {
+                return "move_range(one unit)".into();
+            }
+            let a = random_pos(c, &ids, rng);
+            let b = random_pos(c, &ids, rng);
+            let to = random_pos(c, &ids, rng);
+            let moved = c.move_range((a, b), to);
+            format!("move_range({a:?}, {b:?}, {to:?}) = {}", moved.is_some())
+        }
         _ => {
             c.trailing_line();
             "trailing_line".into()

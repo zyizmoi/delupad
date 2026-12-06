@@ -2371,6 +2371,92 @@ fn a_single_library_lists_its_notes(cx: &mut TestAppContext) {
     });
 }
 
+/// The phone's library draws its notes from a virtual list: a frame builds the rows in view and
+/// its overdraw, not the library (the sidebar's model supplies the rows, as for the desktop
+/// `uniform_list`; `zed:crates/project_panel/src/project_panel.rs:7784`).
+#[gpui::test]
+fn the_phone_library_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..200)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    // The layout has to be the phone's before the view changes: at a wider one the next frame
+    // opens the note again (see the refused-file test).
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.view = View::Default;
+        w.mobile.drawer = false;
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (rows, items, built) = ws.read_with(cx, |w, _| {
+        (
+            w.sidebar_model.phone_rows.len(),
+            w.mobile.library_list.as_ref().map_or(0, |l| l.item_count()),
+            w.mobile.library_built.get(),
+        )
+    });
+    assert!(rows >= 200, "{rows} rows");
+    assert_eq!(
+        items,
+        rows + 5,
+        "the tree plus the four quick rows and the label"
+    );
+    assert!(
+        built > 0 && built < 80,
+        "{built} rows built of {items}: the list built the library"
+    );
+    println!("phone library: {items} items, {built} rows built in a frame");
+}
+
+/// A block's visual rows are built once and reused: a frame with nothing changed (a scroll, a
+/// blink) does not walk every line of every visible block again; a width change does.
+#[gpui::test]
+fn an_unchanged_frame_reuses_the_blocks_rows(cx: &mut TestAppContext) {
+    let text: String = (0..24)
+        .map(|i| {
+            format!(
+                "Paragraph {i} with enough words to wrap at least once when the page is narrower than the window.\n\n"
+            )
+        })
+        .collect();
+    let (ws, cx) = open_with_text(cx, &text);
+    draw(cx, &ws, (1280., 800.));
+    draw(cx, &ws, (1280., 800.));
+    let ed = ws
+        .read_with(cx, |w, _| w.editor.clone())
+        .expect("a note is open");
+    let (built, reused0) = ed.read_with(cx, |e, _| {
+        let c = e.cache.borrow();
+        (c.rows_built(), c.rows_reused())
+    });
+    assert!(built > 0, "the first frames built rows");
+    draw(cx, &ws, (1280., 800.));
+    let (again, reused1) = ed.read_with(cx, |e, _| {
+        let c = e.cache.borrow();
+        (c.rows_built(), c.rows_reused())
+    });
+    // Another test running in parallel may change a global the layout key includes (the theme
+    // or font generation) between these frames; blocks that still match are reused.
+    assert!(
+        reused1 > reused0,
+        "an unchanged frame reused no block's rows: {built} built, {again} after"
+    );
+    draw(cx, &ws, (1000., 800.));
+    let narrower = ed.read_with(cx, |e, _| e.cache.borrow().rows_built());
+    assert!(
+        narrower > again,
+        "a narrower page wraps again, so its rows are built again"
+    );
+    println!(
+        "rows built: first frame {built}, unchanged frame {again} ({} blocks reused), narrower page {narrower}",
+        reused1 - reused0
+    );
+}
+
 /// The Delu sidebar's Rename opens an inline field in the row: typing and Enter rename the note,
 /// Esc leaves the name as it was (QA 25, 29: the row menu's Rename did nothing).
 #[gpui::test]
@@ -3596,6 +3682,63 @@ mod region_counts {
         cx.run_until_parked();
         let d = gpui::render_counts::snapshot().since(&before);
         assert_eq!(count(&d.renders, "FolderView"), 1, "{d:?}");
+    }
+
+    /// The phone library is a cached region: a scroll (the list notifies the view that built it)
+    /// renders the library and its rows, not the Workspace's other regions.
+    #[gpui::test]
+    fn a_phone_library_scroll_renders_the_library_only(cx: &mut TestAppContext) {
+        let files: Vec<(String, String)> = (0..40)
+            .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
+            .collect();
+        let (ws, cx) = open_files(cx, &files);
+        draw(cx, &ws, (390., 844.));
+        ws.update(cx, |w, cx| {
+            w.view = View::Default;
+            w.mobile.drawer = false;
+            w.sidebar_open = false;
+            w.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        draw(cx, &ws, (390., 844.));
+        draw(cx, &ws, (390., 844.));
+        let view = ws
+            .read_with(cx, |w, _| w.shell_views.mobile_library.clone())
+            .expect("the phone library view");
+        let before = gpui::render_counts::snapshot();
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let d = gpui::render_counts::snapshot().since(&before);
+        assert_eq!(count(&d.renders, "MobileLibrary"), 1, "{d:?}");
+        // The root renders as the notifying view's ancestor; the other regions replay.
+        assert!(count(&d.renders, "Workspace") <= 1, "{d:?}");
+        for other in ["Sidebar", "TopBar", "StatusBar", "Editor"] {
+            assert_eq!(count(&d.renders, other), 0, "{other}: {d:?}");
+        }
+    }
+
+    /// `window.refresh()` disables every cached region for the next draw (GPUI sets
+    /// `refreshing`, and a cached view's check requires it to be false), so it is not a way to
+    /// scroll without rendering the shell: the regions render and the Workspace root renders
+    /// anyway. A scroll notifies the editor instead.
+    #[gpui::test]
+    fn a_window_refresh_rerenders_every_cached_region(cx: &mut TestAppContext) {
+        let (ws, cx) = open_with_note(cx);
+        ws.update(cx, |w, _| w.sidebar_open = true);
+        draw(cx, &ws, (1360., 900.));
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        draw(cx, &ws, (1360., 900.));
+        let before = gpui::render_counts::snapshot();
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let d = gpui::render_counts::snapshot().since(&before);
+        for region in ["Sidebar", "TopBar", "StatusBar"] {
+            assert_eq!(count(&d.renders, region), 1, "{region}: {d:?}");
+            assert_eq!(count(&d.reused, region), 0, "{region}: {d:?}");
+        }
+        assert!(count(&d.renders, "Workspace") >= 1, "{d:?}");
     }
 
     /// A key in the palette's field renders the palette and nothing else (batch 5): the selection
@@ -8476,6 +8619,8 @@ mod perf_hud_frame {
         gpui::render_counts::set_frame_recording(true);
         draw(cx, &ws, (1100., 800.));
         draw(cx, &ws, (1100., 800.));
+        // The test platform draws without presenting; the scene counts are recorded at present.
+        cx.update(|window, _| window.present_if_needed());
         let mut samples = [FrameSample::default(); FRAME_SAMPLES];
         let n = gpui::render_counts::copy_frames(&mut samples);
         let last = samples[..n].last().expect("a drawn frame");
@@ -8488,6 +8633,11 @@ mod perf_hud_frame {
             .saturating_add(last.prepaint_ns)
             .saturating_add(last.paint_ns);
         assert!(phases <= last.draw_ns, "{last:?}");
+        // The presented scene carries the window's chrome and every primitive is in the replay
+        // log. (The test window's text system draws no glyph sprites, so only the quads are a
+        // count the test can rely on.)
+        assert!(last.scene.quads > 0, "{last:?}");
+        assert!(last.scene.paint_operations >= last.scene.quads, "{last:?}");
         gpui::render_counts::set_frame_recording(false);
     }
 }
@@ -9212,4 +9362,262 @@ fn a_saved_hud_corner_is_re_clamped_on_a_phone(cx: &mut TestAppContext) {
     ws.update(cx, |_, cx| {
         crate::perf_hud::developer_mode_changed(false, cx)
     });
+}
+
+// ---- text drag
+
+fn text_block(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (delu_doc::model::BlockId, usize) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let u = e
+            .core
+            .units()
+            .into_iter()
+            .find(|u| {
+                u.text
+                    && u.id != crate::editor::core::TITLE
+                    && !matches!(
+                        e.core.kind_of(u.id),
+                        Some(crate::model::BlockKind::Heading { .. })
+                    )
+            })
+            .expect("a body paragraph");
+        (u.id, e.core.text_of(u.id).map_or(0, |t| t.len()))
+    })
+}
+
+fn caret_point(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    offset: usize,
+) -> gpui::Point<gpui::Pixels> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the paragraph was laid out");
+        l.position_for(offset)
+    })
+}
+
+fn select_text(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    a: usize,
+    b: usize,
+) {
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.core.sel = crate::editor::core::Selection {
+                    anchor: crate::editor::core::Pos::new(block, a),
+                    head: crate::editor::core::Pos::new(block, b),
+                };
+                cx.notify();
+            });
+        }
+    });
+}
+
+fn body_text(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> String {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .text_of(block)
+            .map_or_else(String::new, |t| t.text.clone())
+    })
+}
+
+#[gpui::test]
+fn text_drag_does_not_lift_below_the_threshold(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_move(
+        press + point(px(1.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        cx.debug_bounds("text-drag-card").is_none(),
+        "one point is below the lift threshold"
+    );
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "one two three four five");
+}
+
+#[gpui::test]
+fn text_drag_lifts_drops_and_undoes_as_one_step(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        cx.debug_bounds("text-drag-card").is_some(),
+        "the run lifts onto the card"
+    );
+    let debug = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_debug(target)
+    });
+    assert!(
+        cx.debug_bounds("text-drag-caret").is_some(),
+        "the insertion caret shows on a valid target: {debug:?}"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let moved = body_text(&ws, cx, block);
+    assert_ne!(moved, "one two three four five", "the run moved: {moved:?}");
+    assert!(
+        moved.starts_with("one four"),
+        "the source closed: {moved:?}"
+    );
+    assert!(moved.contains("two three"), "the run landed: {moved:?}");
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert_eq!(selected, "two three");
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, _| assert!(e.core.undo()));
+        }
+    });
+    assert_eq!(body_text(&ws, cx, block), "one two three four five");
+}
+
+#[gpui::test]
+fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(cx.debug_bounds("text-drag-card").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1200., 800.));
+    assert!(cx.debug_bounds("text-drag-card").is_none());
+    assert_eq!(body_text(&ws, cx, block), "one two three four five");
+}
+
+#[gpui::test]
+fn text_drag_dropping_inside_the_source_is_refused(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let inside = caret_point(&ws, cx, block, 9) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        inside,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(cx.debug_bounds("text-drag-card").is_some());
+    assert!(
+        cx.debug_bounds("text-drag-caret").is_none(),
+        "the gap has no caret inside the source"
+    );
+    cx.simulate_mouse_up(inside, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "one two three four five");
+}
+
+#[gpui::test]
+fn text_drag_autoscrolls_near_the_edge(cx: &mut TestAppContext) {
+    let mut text = String::from("# N\n\n");
+    for i in 0..80 {
+        text.push_str(&format!("paragraph {i} has a few words to fill a line\n\n"));
+    }
+    let (ws, cx) = open_with_text(cx, &text);
+    draw(cx, &ws, (800., 600.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 4);
+    draw(cx, &ws, (800., 600.));
+    let before = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .list
+            .scroll_px_offset_for_scrollbar()
+            .y
+    });
+    let press = caret_point(&ws, cx, block, 1) + point(px(2.), px(6.));
+    let bottom = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.list.viewport_bounds().bottom() - px(10.)
+    });
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        point(press.x, bottom),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    for _ in 0..24 {
+        draw(cx, &ws, (800., 600.));
+    }
+    let after = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .list
+            .scroll_px_offset_for_scrollbar()
+            .y
+    });
+    assert!(
+        after != before,
+        "the page scrolled under the pointer: {before:?} -> {after:?}"
+    );
+    cx.simulate_mouse_up(
+        point(press.x, bottom),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (800., 600.));
 }

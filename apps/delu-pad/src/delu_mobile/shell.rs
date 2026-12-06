@@ -5,9 +5,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, LongPressEvent,
-    MouseButton, ParentElement, StatefulInteractiveElement, Styled, TouchPhase, Window, canvas,
-    div, prelude::FluentBuilder, px,
+    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ListAlignment,
+    ListState, LongPressEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled,
+    TouchPhase, Window, canvas, div, list, prelude::FluentBuilder, px,
 };
 
 use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
@@ -21,10 +21,9 @@ fn c(t: Token) -> gpui::Hsla {
     delu::color(t)
 }
 
-/// "2 min ago", "yesterday" or "28 Nov" for a library row.
-fn when(entry: &Entry) -> String {
+/// "2 min ago", "yesterday" or "28 Nov" for a library row, from the file's modified time.
+pub(crate) fn when_at(m: u64) -> String {
     let now = delu_doc::time::now();
-    let m = entry.meta.modified;
     if m == 0 {
         return String::new();
     }
@@ -79,6 +78,53 @@ const TABLET: Rows = Rows {
     label: 12.5,
     radius: 6.,
 };
+
+/// One row of the phone library's list. The quick rows and the "Notes" label scroll with the
+/// notes, in the same order they always had; a frame builds only the rows in view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PhoneItem {
+    /// Today, Inbox or Pinned.
+    Quick(usize),
+    Graph,
+    Label,
+    /// One row of the sidebar's flattened tree.
+    Tree(usize),
+    RefusedLabel,
+    Refused(usize),
+}
+
+/// How the phone library's list is laid out: the four quick rows, the label, the tree and the
+/// group of files the library could not read.
+#[derive(Clone, Copy)]
+struct PhoneLayout {
+    rows: usize,
+    refused: usize,
+}
+
+impl PhoneLayout {
+    const HEAD: usize = 4 + 1;
+
+    fn len(&self) -> usize {
+        Self::HEAD
+            + self.rows
+            + if self.refused > 0 {
+                1 + self.refused
+            } else {
+                0
+            }
+    }
+
+    fn item(&self, ix: usize) -> PhoneItem {
+        match ix {
+            0..=2 => PhoneItem::Quick(ix),
+            3 => PhoneItem::Graph,
+            4 => PhoneItem::Label,
+            ix if ix < Self::HEAD + self.rows => PhoneItem::Tree(ix - Self::HEAD),
+            ix if ix == Self::HEAD + self.rows => PhoneItem::RefusedLabel,
+            ix => PhoneItem::Refused(ix - Self::HEAD - self.rows - 1),
+        }
+    }
+}
 
 impl Workspace {
     /// The note rows of the tree, in the library's folder order: what both the phone screen and
@@ -543,7 +589,7 @@ impl Workspace {
                     active_y = Some(row_y);
                 }
                 let sub = phone.then(|| {
-                    let w = when(e);
+                    let w = when_at(e.meta.modified);
                     if active && now_notes > 0 {
                         format!(
                             "{w} \u{b7} {}",
@@ -625,6 +671,199 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Scrolls the phone library to the end of its rows (the refused group's `Show`).
+    pub(crate) fn phone_library_scroll_to_end(&mut self) {
+        let n = PhoneLayout {
+            rows: self.sidebar_model.phone_rows.len(),
+            refused: self.refused.len(),
+        }
+        .len();
+        self.mobile
+            .library_list
+            .get_or_insert_with(|| ListState::new(n, ListAlignment::Top, px(600.)))
+            .scroll_to_end();
+        self.mobile.library_to_end = true;
+    }
+
+    /// The phone library's rows, in view order. Quick rows scroll with the notes, as before; the
+    /// rows come from the sidebar's model, so a frame builds only those in view (Zed's project
+    /// panel draws its tree this way: `zed:crates/project_panel/src/project_panel.rs:7784`).
+    fn phone_library_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.sidebar_model.rows.clone();
+        let phone_rows = self.sidebar_model.phone_rows.clone();
+        let layout = PhoneLayout {
+            rows: phone_rows.len(),
+            refused: self.refused.len(),
+        };
+        let state = self
+            .mobile
+            .library_list
+            .get_or_insert_with(|| ListState::new(0, ListAlignment::Top, px(600.)))
+            .clone();
+        if state.item_count() != layout.len() {
+            state.splice(0..state.item_count(), layout.len());
+        }
+        if std::mem::take(&mut self.mobile.library_to_end) {
+            // The refused group's rows may have arrived after `scroll_to_end` was called.
+            state.scroll_to_end();
+        }
+        let current = (self.view == View::Doc)
+            .then(|| self.current.clone())
+            .flatten();
+        let now_notes = self.reader.live().count();
+        let inbox = self.sidebar_model.quick[1].len();
+        self.mobile.library_built.set(0);
+        list(
+            state,
+            cx.processor(move |w, ix: usize, _, cx| {
+                w.mobile
+                    .library_built
+                    .set(w.mobile.library_built.get().saturating_add(1));
+                let m = PHONE;
+                match layout.item(ix) {
+                    PhoneItem::Quick(q) => {
+                        let (name, ico, count) = match q {
+                            0 => ("Today", "today", None),
+                            1 => ("Inbox", "inbox", (inbox > 0).then_some(inbox)),
+                            _ => ("Pinned", "pin-tack", None),
+                        };
+                        let active = crate::delu_shell::Quick::ALL
+                            .iter()
+                            .find(|k| k.title() == name)
+                            .is_some_and(|k| w.view == View::List(*k));
+                        div()
+                            .px(px(8.))
+                            .child(w.touch_row(
+                                "quick",
+                                name,
+                                name.to_string(),
+                                None,
+                                Some(icon(ico, 18., c(Token::Ink3)).into_any_element()),
+                                count,
+                                false,
+                                active,
+                                false,
+                                None,
+                                m,
+                                cx,
+                            ))
+                            .into_any_element()
+                    }
+                    PhoneItem::Graph => div()
+                        .px(px(8.))
+                        .child(w.touch_row(
+                            "graph",
+                            "graph",
+                            "Graph".to_string(),
+                            None,
+                            Some(icon("dl-graph", 18., c(Token::Ink3)).into_any_element()),
+                            None,
+                            false,
+                            w.view == View::Graph,
+                            false,
+                            None,
+                            m,
+                            cx,
+                        ))
+                        .into_any_element(),
+                    PhoneItem::Label => Self::touch_label("Notes", m),
+                    PhoneItem::Tree(k) => {
+                        let Some(r) = phone_rows.get(k).and_then(|i| rows.get(*i)) else {
+                            return div().into_any_element();
+                        };
+                        let row = if r.folder {
+                            // The chevron folds and unfolds; the name opens the folder's page.
+                            let fold_id = r.id.clone();
+                            let lead = div()
+                                .id(gpui::SharedString::from(format!("fold-{}", r.id)))
+                                .flex()
+                                .items_center()
+                                .child(icon(
+                                    if r.open { "dl-chev-d" } else { "dl-chev-r" },
+                                    18.,
+                                    c(Token::Ink3),
+                                ))
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    cx.stop_propagation();
+                                    if !w.expanded.remove(&fold_id) {
+                                        w.expanded.insert(fold_id.clone());
+                                    }
+                                    window.focus(&w.focus, cx);
+                                    cx.notify();
+                                }))
+                                .into_any_element();
+                            w.touch_row(
+                                "doc",
+                                &r.id,
+                                r.title.to_string(),
+                                None,
+                                Some(lead),
+                                r.count,
+                                false,
+                                false,
+                                true,
+                                None,
+                                m,
+                                cx,
+                            )
+                        } else {
+                            let active = current.as_deref() == Some(r.id.as_str());
+                            let sub = {
+                                let when = when_at(r.modified);
+                                if active && now_notes > 0 {
+                                    format!(
+                                        "{when} \u{b7} {}",
+                                        crate::plural::counted(now_notes, "margin note")
+                                    )
+                                } else {
+                                    when
+                                }
+                            };
+                            w.touch_row(
+                                "doc",
+                                &r.id,
+                                r.title.to_string(),
+                                Some(sub),
+                                None,
+                                None,
+                                true,
+                                active,
+                                false,
+                                None,
+                                m,
+                                cx,
+                            )
+                        };
+                        div().px(px(8.)).child(row).into_any_element()
+                    }
+                    PhoneItem::RefusedLabel => Self::touch_refused_label(w.refused.len(), m),
+                    PhoneItem::Refused(k) => {
+                        let Some(f) = w.refused.get(k) else {
+                            return div().into_any_element();
+                        };
+                        let row = w.touch_row(
+                            "refused",
+                            &crate::tree_keys::refused_key(f),
+                            f.rel.clone(),
+                            Some(delu_doc::not_utf8::NOT_UTF8_LABEL.to_string()),
+                            None,
+                            None,
+                            false,
+                            false,
+                            false,
+                            Some(f),
+                            m,
+                            cx,
+                        );
+                        div().px(px(8.)).child(row).into_any_element()
+                    }
+                }
+            }),
+        )
+        .size_full()
+        .into_any_element()
+    }
+
     /// The phone's library screen (design/mobile/phone-library.png): the home screen of the app.
     pub(crate) fn mobile_library(
         &mut self,
@@ -643,11 +882,14 @@ impl Workspace {
             .map(|t| t.1.clone())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "Delu Notes".into());
-        self.sync_sidebar_stats();
+        // The state first: it may unfold the current note's folders and load the folder order,
+        // which the rows are built from.
+        self.sync_sidebar_state(cx);
+        let single = tops.len() <= 1;
+        self.sync_sidebar_model(single);
         let files = self.sidebar_model.files;
         let safe = super::env(cx).safe;
-        self.sync_sidebar_state(cx);
-        let (quick, notes) = self.touch_list(PHONE, true, cx);
+        let list = self.phone_library_list(window, cx);
         let head = div()
             .h(px(56.))
             .flex_none()
@@ -794,17 +1036,7 @@ impl Workspace {
             .child(crate::design::chrome::titlebar_row())
             .child(head)
             .child(search)
-            .child(
-                div()
-                    .id("lib-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.list_scroll)
-                    .child(quick)
-                    .child(Self::touch_label("Notes", PHONE))
-                    .child(notes),
-            )
+            .child(div().flex_1().min_h_0().child(list))
             .child(footer)
             .into_any_element()
     }
@@ -1435,5 +1667,41 @@ impl Workspace {
             self.shell.check_hop(window),
             actions,
         )
+    }
+}
+
+#[cfg(test)]
+mod phone_layout_tests {
+    use super::{PhoneItem, PhoneLayout};
+
+    /// The phone library's item indices, including the refused group at the end.
+    #[test]
+    fn the_phone_library_items_are_in_order() {
+        let layout = PhoneLayout {
+            rows: 2,
+            refused: 1,
+        };
+        let items: Vec<PhoneItem> = (0..layout.len()).map(|i| layout.item(i)).collect();
+        assert_eq!(
+            items,
+            vec![
+                PhoneItem::Quick(0),
+                PhoneItem::Quick(1),
+                PhoneItem::Quick(2),
+                PhoneItem::Graph,
+                PhoneItem::Label,
+                PhoneItem::Tree(0),
+                PhoneItem::Tree(1),
+                PhoneItem::RefusedLabel,
+                PhoneItem::Refused(0),
+            ]
+        );
+        // No refused files: no group at all.
+        let layout = PhoneLayout {
+            rows: 1,
+            refused: 0,
+        };
+        assert_eq!(layout.len(), 6);
+        assert_eq!(layout.item(5), PhoneItem::Tree(0));
     }
 }

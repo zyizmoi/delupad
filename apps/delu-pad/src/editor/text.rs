@@ -40,7 +40,12 @@ pub struct Row {
 pub struct TextLayout {
     pub bounds: Bounds<Pixels>,
     pub lines: Rc<Vec<(usize, WrappedLine)>>,
-    pub rows: Vec<Row>,
+    /// The block's visual rows. Shared with the layout cache: a frame that scrolls reuses the
+    /// same rows instead of walking every line again (`LayoutCache::rows_for`).
+    pub rows: Rc<Vec<Row>>,
+    /// Row tops (relative to the element) per hard line, for `WrappedLine::paint_rows`.
+    /// Built with the rows; painting no longer filters all rows for every line.
+    pub tops: Rc<Vec<Vec<Pixels>>>,
     pub line_height: Pixels,
     /// Laid out as code (monospace).
     pub mono: bool,
@@ -55,7 +60,7 @@ impl TextLayout {
     /// Wrapped rows per hard line.
     pub fn rows_per_line(&self) -> Vec<usize> {
         let mut v = vec![0; self.rows.last().map_or(0, |r| r.hard + 1)];
-        for r in &self.rows {
+        for r in self.rows.iter() {
             v[r.hard] += 1;
         }
         v
@@ -322,6 +327,27 @@ pub struct LayoutCache {
     text: HashMap<BlockId, TextLayout>,
     prepared: HashMap<u64, Prepared>,
     order: VecDeque<u64>,
+    rows: HashMap<BlockId, CachedRows>,
+    rows_order: VecDeque<BlockId>,
+    /// Rows built by `RichTextElement::prepaint`, ever (tests): a frame that reuses a block's
+    /// rows adds nothing.
+    #[cfg(test)]
+    rows_built: std::cell::Cell<u64>,
+    /// Blocks whose rows were reused, ever (tests).
+    #[cfg(test)]
+    rows_reused: std::cell::Cell<u64>,
+}
+
+/// A block's visual rows as last built, kept while its shaped lines, alignment and width stay
+/// the same. The lines are held by pointer: a cache hit hands the element the same `Rc`, so an
+/// edited block always has a different one.
+struct CachedRows {
+    lines: Rc<Vec<(usize, WrappedLine)>>,
+    align: Align,
+    width_bits: u32,
+    placeholder: bool,
+    rows: Rc<Vec<Row>>,
+    tops: Rc<Vec<Vec<Pixels>>>,
 }
 
 /// Bound on cached shaped blocks: a few screens, independent of note length.
@@ -362,6 +388,77 @@ impl LayoutCache {
         }
         self.prepared.insert(key, prepared.clone());
         self.order.push_back(key);
+    }
+
+    /// A block's visual rows and per-line row tops, reused while its shaped lines (the same
+    /// `Rc`), the alignment, the width and the placeholder state are what they were. A frame
+    /// that scrolls or blinks otherwise walks every line of every visible block again.
+    fn rows_for(
+        &self,
+        id: BlockId,
+        lines: &Rc<Vec<(usize, WrappedLine)>>,
+        align: Align,
+        width: Pixels,
+        placeholder: bool,
+    ) -> Option<(Rc<Vec<Row>>, Rc<Vec<Vec<Pixels>>>)> {
+        let c = self.rows.get(&id)?;
+        let hit = Rc::ptr_eq(&c.lines, lines)
+            && c.align == align
+            && c.width_bits == f32::from(width).to_bits()
+            && c.placeholder == placeholder;
+        #[cfg(test)]
+        if hit {
+            self.rows_reused
+                .set(self.rows_reused.get().saturating_add(1));
+        }
+        hit.then(|| (c.rows.clone(), c.tops.clone()))
+    }
+
+    /// Keeps the rows just built for `id`, bounded like the shaped blocks they come from.
+    fn remember_rows(
+        &mut self,
+        id: BlockId,
+        lines: &Rc<Vec<(usize, WrappedLine)>>,
+        align: Align,
+        width: Pixels,
+        placeholder: bool,
+        rows: Rc<Vec<Row>>,
+        tops: Rc<Vec<Vec<Pixels>>>,
+    ) {
+        let replaced = self.rows.insert(
+            id,
+            CachedRows {
+                lines: lines.clone(),
+                align,
+                width_bits: f32::from(width).to_bits(),
+                placeholder,
+                rows: rows.clone(),
+                tops,
+            },
+        );
+        if replaced.is_none() {
+            if self.rows_order.len() == MAX_PREPARED
+                && let Some(old) = self.rows_order.pop_front()
+            {
+                self.rows.remove(&old);
+            }
+            self.rows_order.push_back(id);
+        }
+        #[cfg(test)]
+        self.rows_built
+            .set(self.rows_built.get().saturating_add(rows.len() as u64));
+    }
+
+    /// Rows built by the editor's text elements so far (tests).
+    #[cfg(test)]
+    pub(crate) fn rows_built(&self) -> u64 {
+        self.rows_built.get()
+    }
+
+    /// Blocks whose rows were reused, ever (tests).
+    #[cfg(test)]
+    pub(crate) fn rows_reused(&self) -> u64 {
+        self.rows_reused.get()
     }
 }
 
@@ -1782,53 +1879,81 @@ impl Element for RichTextElement {
         // cached layout then answers hit-testing and IME in window coords.
         let text_origin = point(bounds.left() - sx, bounds.top());
         let lh = p.line_height;
-        let mut rows = vec![];
-        let mut y = px(0.);
         let showing_placeholder = self.text.is_empty();
-        let mut heights = p.rows.iter();
-        for (hi, (start, line)) in p.lines.iter().enumerate() {
-            let layout = &line.unwrapped_layout;
-            let mut bounds_ix = row_starts(line);
-            bounds_ix.push((line.len(), layout.width));
-            // A line that reads right to left keeps the default (left)
-            // alignment against the right edge, as the platform text views do.
-            let align = if self.align == Align::Left && bidi::rtl_line(&line.text) {
-                Align::Right
-            } else {
-                self.align
-            };
-            for w in bounds_ix.windows(2) {
-                let (a, xa) = w[0];
-                let (b, xb) = w[1];
-                let width = xb - xa;
-                let align_dx = match align {
-                    Align::Left => px(0.),
-                    Align::Center => ((bounds.size.width - width) / 2.).max(px(0.)),
-                    Align::Right => (bounds.size.width - width).max(px(0.)),
-                };
-                let (ra, rb) = if showing_placeholder {
-                    (0, 0)
+        // Rows depend only on the shaped lines, the alignment, the width and whether the
+        // placeholder is shown: a scroll or a blink reuses them instead of walking every line.
+        let cached = self.cache.borrow().rows_for(
+            self.id,
+            &p.lines,
+            self.align,
+            bounds.size.width,
+            showing_placeholder,
+        );
+        let (rows, tops) = if let Some(hit) = cached {
+            hit
+        } else {
+            let mut rows = Vec::new();
+            let mut tops: Vec<Vec<Pixels>> = vec![Vec::new(); p.lines.len()];
+            let mut y = px(0.);
+            let mut heights = p.rows.iter();
+            for (hi, (start, line)) in p.lines.iter().enumerate() {
+                let layout = &line.unwrapped_layout;
+                let mut bounds_ix = row_starts(line);
+                bounds_ix.push((line.len(), layout.width));
+                // A line that reads right to left keeps the default (left)
+                // alignment against the right edge, as the platform text views do.
+                let align = if self.align == Align::Left && bidi::rtl_line(&line.text) {
+                    Align::Right
                 } else {
-                    (start + a, start + b)
+                    self.align
                 };
-                let (h, base_dy) = heights.next().copied().unwrap_or((lh, px(0.)));
-                rows.push(Row {
-                    range: ra..rb,
-                    hard: hi,
-                    y,
-                    h,
-                    base_dy,
-                    x0: xa,
-                    x1: xb,
-                    align_dx,
-                });
-                y += h;
+                for w in bounds_ix.windows(2) {
+                    let (a, xa) = w[0];
+                    let (b, xb) = w[1];
+                    let width = xb - xa;
+                    let align_dx = match align {
+                        Align::Left => px(0.),
+                        Align::Center => ((bounds.size.width - width) / 2.).max(px(0.)),
+                        Align::Right => (bounds.size.width - width).max(px(0.)),
+                    };
+                    let (ra, rb) = if showing_placeholder {
+                        (0, 0)
+                    } else {
+                        (start + a, start + b)
+                    };
+                    let (h, base_dy) = heights.next().copied().unwrap_or((lh, px(0.)));
+                    tops[hi].push(y + base_dy);
+                    rows.push(Row {
+                        range: ra..rb,
+                        hard: hi,
+                        y,
+                        h,
+                        base_dy,
+                        x0: xa,
+                        x1: xb,
+                        align_dx,
+                    });
+                    y += h;
+                }
             }
-        }
+            let rows = Rc::new(rows);
+            let tops = Rc::new(tops);
+            self.cache.borrow_mut().remember_rows(
+                self.id,
+                &p.lines,
+                self.align,
+                bounds.size.width,
+                showing_placeholder,
+                rows.clone(),
+                tops.clone(),
+            );
+            (rows, tops)
+        };
         let mut layout = TextLayout {
             bounds: Bounds::new(text_origin, bounds.size),
             lines: p.lines.clone(),
             rows,
+            tops,
             line_height: lh,
             mono: self.spec.mono,
             eqs: vec![],
@@ -1985,21 +2110,9 @@ impl Element for RichTextElement {
         let sx = prepaint.sx;
         let o = point(bounds.left() + dx - sx, bounds.top());
         for (hi, (_, line)) in layout.lines.iter().enumerate() {
-            let tops: Vec<Pixels> = layout
-                .rows
-                .iter()
-                .filter(|r| r.hard == hi)
-                .map(|r| r.y + r.base_dy)
-                .collect();
-            let _ = line.paint_background_rows(
-                o,
-                lh,
-                &tops,
-                gpui_align(line),
-                Some(bounds),
-                window,
-                cx,
-            );
+            let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
+            let _ =
+                line.paint_background_rows(o, lh, tops, gpui_align(line), Some(bounds), window, cx);
         }
         // The author's highlights: pear fill behind the glyphs, below the selection.
         if !self.text.is_empty() && !self.marks.is_empty() {
@@ -2124,13 +2237,8 @@ impl Element for RichTextElement {
             }
         }
         for (hi, (_, line)) in layout.lines.iter().enumerate() {
-            let tops: Vec<Pixels> = layout
-                .rows
-                .iter()
-                .filter(|r| r.hard == hi)
-                .map(|r| r.y + r.base_dy)
-                .collect();
-            let _ = line.paint_rows(o, lh, &tops, gpui_align(line), Some(bounds), window, cx);
+            let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
+            let _ = line.paint_rows(o, lh, tops, gpui_align(line), Some(bounds), window, cx);
         }
         for eq in prepaint.placed.iter() {
             let o = eq.origin;

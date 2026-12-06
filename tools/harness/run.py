@@ -31,6 +31,12 @@ import signal
 def _exit(signum, _frame): sys.exit(128 + signum)
 for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT): signal.signal(s, _exit)
 proc = subprocess.Popen(binary, env=env, cwd=work, stdout=open(os.path.join(work, 'log'), 'w'), stderr=subprocess.STDOUT)
+# FDL_PIDFILE: the app's pid in a file, for a profiler (`sample $(cat pid) 10`) attached to this run.
+# Removed on the way out with the process it named; nothing else is ever written there.
+pidfile = os.environ.get('FDL_PIDFILE')
+if pidfile:
+    with open(pidfile, 'w') as fh:
+        fh.write(str(proc.pid))
 try:
     code = proc.wait(timeout=int(os.environ.get('FDL_TIMEOUT', '600')))
 except subprocess.TimeoutExpired:
@@ -41,5 +47,8 @@ finally:
         try: proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill(); proc.wait()
+    if pidfile:
+        try: os.remove(pidfile)
+        except OSError: pass
 # 3: a `row` / `anchor` step found nothing to click (the reason is in the log).
 if code: sys.exit(f'delu-pad exited with {code}; see {os.path.join(work, "log")}')
