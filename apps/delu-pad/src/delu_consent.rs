@@ -512,6 +512,15 @@ impl Workspace {
                     })
                     .child(keys),
             );
+        // On its way out the sheet is paint only: the click that closes it and any press while it
+        // fades belong to the page underneath (a fading card must not answer for the place it
+        // covers). The decisions themselves (Not now, Turn on Delu, the hold) were taken on the
+        // frame of the press; only the fade lingers.
+        let body = if leaving.is_some() {
+            crate::design::motion::inert(body).into_any_element()
+        } else {
+            body.into_any_element()
+        };
         // The consent sheet is the top modal: above the phone/tablet margin sheet (5), the folder
         // card (5), the guide (6) and the editor's countdown (10/11), under only the toasts (QA 50
         // P2-3: a margin sheet opened over it and covered Turn on Delu and Not now).
