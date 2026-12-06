@@ -60,6 +60,8 @@ pub(super) struct TextDrag {
     /// The gap opened in the block under the pointer when the run is not
     /// carried by its own glyphs (another block, or a multi-block run).
     gap_reflow: Option<GapReflow>,
+    /// The previous target's gap, closing while the pointer moves on.
+    closing_gap: Option<GapReflow>,
     /// The plain-text carried run for the cross-block / multi-block path.
     carried: Option<Carried>,
     /// The run's own glyphs carry it (same block); false uses `carried`.
@@ -76,6 +78,7 @@ impl TextDrag {
             target: None,
             reflow: None,
             gap_reflow: None,
+            closing_gap: None,
             carried: None,
             inline: false,
         }
@@ -746,13 +749,18 @@ impl Editor {
                     return Some(r.paint.clone());
                 }
             }
-            return d
-                .gap_reflow
-                .as_ref()
-                .filter(|g| g.block == id)
-                .map(|g| g.paint.clone());
         }
-        self.reflow_of(id).map(|r| r.paint.clone())
+        if let Some(g) = d.gap_reflow.as_ref().filter(|g| g.block == id) {
+            return Some(g.paint.clone());
+        }
+        if let Some(g) = d.closing_gap.as_ref().filter(|g| g.block == id) {
+            return Some(g.paint.clone());
+        }
+        if d.inline {
+            self.reflow_of(id).map(|r| r.paint.clone())
+        } else {
+            None
+        }
     }
 
     /// The source run hidden for the plain-text carried path; the inline path
@@ -774,22 +782,22 @@ impl Editor {
     /// reflow opens or closes, on the same spring as the words.
     pub(super) fn text_reflow_shift(&self, id: BlockId) -> Option<((f32, f32), f32)> {
         let d = self.text_drag.as_ref()?;
-        if !d.inline {
-            let source = d
-                .reflow
-                .as_ref()
-                .filter(|r| r.after.contains(&id))
-                .map_or(0., |r| r.shift);
-            let gap = d
-                .gap_reflow
-                .as_ref()
-                .filter(|g| g.after.contains(&id))
-                .map_or(0., |g| g.shift);
-            let shift = source + gap;
-            return (shift.abs() > 0.5).then_some(((0., shift), 0.));
-        }
-        let r = d.reflow.as_ref().filter(|r| r.after.contains(&id))?;
-        (r.shift.abs() > 0.5).then_some(((0., r.shift), 0.))
+        let mut shift = d
+            .reflow
+            .as_ref()
+            .filter(|r| r.after.contains(&id))
+            .map_or(0., |r| r.shift);
+        shift += d
+            .gap_reflow
+            .as_ref()
+            .filter(|g| g.after.contains(&id))
+            .map_or(0., |g| g.shift);
+        shift += d
+            .closing_gap
+            .as_ref()
+            .filter(|g| g.after.contains(&id))
+            .map_or(0., |g| g.shift);
+        (shift.abs() > 0.5).then_some(((0., shift), 0.))
     }
 
     /// Step the reflow once a frame. True while another frame is due.
@@ -817,6 +825,14 @@ impl Editor {
                 moving |= g.frame();
             }
         }
+        let mut closing_settled = false;
+        if let Some(g) = d.closing_gap.as_mut() {
+            moving |= g.frame();
+            closing_settled = g.settled;
+        }
+        if closing_settled {
+            d.closing_gap = None;
+        }
         if let Some(block) = d.gap_reflow.as_ref().map(|g| g.block) {
             let shift = d
                 .reflow
@@ -829,6 +845,21 @@ impl Editor {
                 .get(&block)
                 .map(|l| l.bounds.origin + point(px(0.), px(shift)));
             if let (Some(origin), Some(g)) = (origin, d.gap_reflow.as_mut()) {
+                g.origin = origin;
+            }
+        }
+        if let Some(block) = d.closing_gap.as_ref().map(|g| g.block) {
+            let shift = d
+                .reflow
+                .as_ref()
+                .filter(|r| r.after.contains(&block))
+                .map_or(0., |r| r.shift);
+            let origin = self
+                .cache
+                .borrow()
+                .get(&block)
+                .map(|l| l.bounds.origin + point(px(0.), px(shift)));
+            if let (Some(origin), Some(g)) = (origin, d.closing_gap.as_mut()) {
                 g.origin = origin;
             }
         }
@@ -962,6 +993,7 @@ impl Editor {
             d.carried = carried;
             d.inline = inline;
             d.gap_reflow = None;
+            d.closing_gap = None;
         }
         self.menu = None;
         self.slash = None;
@@ -1112,7 +1144,10 @@ impl Editor {
             let was_inline = d.inline;
             d.inline = inline;
             if inline {
-                d.gap_reflow = None;
+                if let Some(mut old) = d.gap_reflow.take() {
+                    old.close();
+                    d.closing_gap = Some(old);
+                }
             } else if was_inline {
                 if let Some(r) = d.reflow.as_mut() {
                     r.retarget(None, None);
@@ -1163,6 +1198,10 @@ impl Editor {
                 if need_start {
                     let g = GapReflow::start(self, block, carried.rows.clone());
                     if let Some(d) = self.text_drag.as_mut() {
+                        if let Some(mut old) = d.gap_reflow.take() {
+                            old.close();
+                            d.closing_gap = Some(old);
+                        }
                         d.gap_reflow = g;
                     }
                 }
@@ -1203,8 +1242,11 @@ impl Editor {
                         target = Some(pos);
                     }
                 }
-            } else if let Some(g) = self.text_drag.as_mut().and_then(|d| d.gap_reflow.as_mut()) {
-                g.close();
+            } else if let Some(d) = self.text_drag.as_mut() {
+                if let Some(mut old) = d.gap_reflow.take() {
+                    old.close();
+                    d.closing_gap = Some(old);
+                }
             }
             if let Some(d) = self.text_drag.as_mut() {
                 d.target = target;
@@ -1496,7 +1538,18 @@ impl Editor {
     }
 
     pub(crate) fn text_drag_gap_debug(&self) -> Option<(BlockId, Vec<Bounds<Pixels>>)> {
-        let g = self.text_drag.as_ref()?.gap_reflow.as_ref()?;
+        let d = self.text_drag.as_ref()?;
+        if d.inline {
+            let r = d.reflow.as_ref()?;
+            return Some((
+                r.block,
+                r.gap
+                    .iter()
+                    .map(|b| Bounds::new(b.origin + r.origin, b.size))
+                    .collect(),
+            ));
+        }
+        let g = d.gap_reflow.as_ref()?;
         Some((
             g.block,
             g.gap
@@ -1515,7 +1568,8 @@ impl Editor {
         };
         let source = d.reflow.as_ref().is_some_and(|r| !r.settled);
         let gap = d.gap_reflow.as_ref().is_some_and(|g| !g.settled);
-        source || gap
+        let closing = d.closing_gap.as_ref().is_some_and(|g| !g.settled);
+        source || gap || closing
     }
 
     pub(crate) fn can_arm_debug(&self, at: gpui::Point<gpui::Pixels>) -> (bool, bool) {
