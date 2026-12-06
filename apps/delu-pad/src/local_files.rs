@@ -7,6 +7,7 @@ use crate::app::Workspace;
 use crate::settings::tr;
 use crate::ui::ToastKind;
 use delu_doc::vfs::PathExt as _;
+use futures::StreamExt as _;
 use gpui::*;
 use std::path::PathBuf;
 
@@ -452,8 +453,30 @@ pub(crate) fn runs_program(p: &std::path::Path) -> bool {
 
 /// Files the system asked us to open (Finder's Open With, a double-click,
 /// the command line), and `delu://` links (`delu open`), waiting for a main window.
-#[derive(Clone, Default)]
-pub struct Incoming(std::rc::Rc<std::cell::RefCell<(Vec<PathBuf>, Vec<String>)>>);
+#[derive(Clone)]
+pub struct Incoming {
+    queue: std::rc::Rc<std::cell::RefCell<(Vec<PathBuf>, Vec<String>)>>,
+    /// Wakes [`Self::deliver`] when something is pushed; `deliver` takes it once. No timer: a
+    /// still app with no files waiting sleeps.
+    rx: std::rc::Rc<std::cell::RefCell<Option<futures::channel::mpsc::UnboundedReceiver<()>>>>,
+    /// The web has no file opens to push; only the native build reads it.
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "the web has no file opens to push")
+    )]
+    tx: futures::channel::mpsc::UnboundedSender<()>,
+}
+
+impl Default for Incoming {
+    fn default() -> Self {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        Self {
+            queue: std::rc::Rc::default(),
+            rx: std::rc::Rc::new(std::cell::RefCell::new(Some(rx))),
+            tx,
+        }
+    }
+}
 
 impl Incoming {
     /// Markdown files, folders and links named on the command line (Windows and Linux
@@ -467,7 +490,7 @@ impl Incoming {
             .filter_map(|a| a.into_string().ok())
             .partition(|a| is_link(a) || a.starts_with("file://"));
         me.push_urls(links);
-        me.0.borrow_mut().0.extend(
+        me.queue.borrow_mut().0.extend(
             paths
                 .into_iter()
                 .map(PathBuf::from)
@@ -483,14 +506,16 @@ impl Incoming {
             .iter()
             .filter_map(|u| u.strip_prefix("file://"))
             .map(|p| PathBuf::from(crate::markdown::percent_decode(p.trim_end_matches('/'))));
-        let mut q = self.0.borrow_mut();
+        let mut q = self.queue.borrow_mut();
         q.0.extend(paths.filter(|p| is_markdown_path(p) || p.fs_is_dir()));
         q.1.extend(links);
+        // The queue is the truth; this only wakes the delivery task.
+        let _ = self.tx.unbounded_send(());
     }
 
     /// Only Markdown files wait (no folder, link or other file): they may need no main window (#523).
     pub fn only_markdown(&self) -> bool {
-        let q = self.0.borrow();
+        let q = self.queue.borrow();
         !q.0.is_empty()
             && q.1.is_empty()
             && q.0.iter().all(|p| is_markdown_path(p) && !p.fs_is_dir())
@@ -499,10 +524,13 @@ impl Incoming {
     /// Hand waiting files and links to the front main window, now and whenever more arrive.
     /// A link waits until the window has listed its folders: what it names may be in one.
     pub fn deliver(self, cx: &mut App) {
+        let Some(mut rx) = self.rx.borrow_mut().take() else {
+            return;
+        };
         cx.spawn(async move |cx| {
             loop {
                 let waiting = {
-                    let q = self.0.borrow();
+                    let q = self.queue.borrow();
                     !q.0.is_empty() || !q.1.is_empty()
                 };
                 if waiting {
@@ -526,7 +554,7 @@ impl Incoming {
                             }
                             return;
                         };
-                        let paths = std::mem::take(&mut self.0.borrow_mut().0);
+                        let paths = std::mem::take(&mut self.queue.borrow_mut().0);
                         let _ = target.update(cx, |w, window, cx| {
                             // a script never takes the keyboard or the front
                             if !w.for_files && !crate::devtools::scripted() {
@@ -538,15 +566,16 @@ impl Incoming {
                             if w.store.loading() {
                                 return;
                             }
-                            for link in std::mem::take(&mut self.0.borrow_mut().1) {
+                            for link in std::mem::take(&mut self.queue.borrow_mut().1) {
                                 w.open_link(&link, window, cx);
                             }
                         });
                     });
                 }
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(250))
-                    .await;
+                // Sleep until a file or link arrives; nothing wakes while the queue is calm.
+                if rx.next().await.is_none() {
+                    break;
+                }
             }
         })
         .detach();
@@ -555,6 +584,16 @@ impl Incoming {
 
 #[cfg(test)]
 mod tests {
+    /// The delivery task sleeps on the channel; a pushed file wakes it, with no timer behind it.
+    #[test]
+    fn a_pushed_file_wakes_delivery() {
+        let incoming = super::Incoming::default();
+        let mut rx = incoming.rx.borrow_mut().take().expect("its receiver");
+        assert!(rx.try_recv().is_err(), "calm before a push");
+        incoming.push_urls(vec!["file:///notes/a.md".into()]);
+        assert!(rx.try_recv().is_ok(), "the push woke the delivery task");
+    }
+
     /// #523: started for Markdown files alone, the main window can stay unseen; a folder, a link or
     /// another file needs it.
     #[test]
@@ -563,14 +602,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let q = |paths: &[&str], links: &[&str]| {
             let i = super::Incoming::default();
-            i.0.borrow_mut().0.extend(paths.iter().map(|p| {
+            i.queue.borrow_mut().0.extend(paths.iter().map(|p| {
                 if p.is_empty() {
                     dir.clone()
                 } else {
                     std::path::PathBuf::from(p)
                 }
             }));
-            i.0.borrow_mut()
+            i.queue
+                .borrow_mut()
                 .1
                 .extend(links.iter().map(|l| l.to_string()));
             i.only_markdown()

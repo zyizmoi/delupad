@@ -1727,23 +1727,6 @@ pub fn select(id: &str) -> String {
     t.id.clone()
 }
 
-/// Modification stamps of the user's theme files (live reload compares them).
-pub fn stamp() -> Vec<(PathBuf, web_time::SystemTime, u64)> {
-    let mut v: Vec<_> = delu_doc::vfs::read_dir(dir())
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.path().extension().is_some_and(|x| x == "css"))
-                .filter_map(|e| {
-                    let m = e.metadata().ok()?;
-                    Some((e.path(), m.modified().ok()?, m.len()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    v.sort();
-    v
-}
-
 /// The stylesheet of theme `id` as a file the user can edit: their own file,
 /// or for a built-in theme a full copy of it (written now) that replaces it.
 pub fn editable_file(id: &str) -> std::io::Result<PathBuf> {

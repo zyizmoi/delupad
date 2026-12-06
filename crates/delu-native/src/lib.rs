@@ -9,6 +9,8 @@
 //!   [`NativeSecretStore`] picks between them.
 //! - [`VaultWatcher`] and [`apply`]: watch the folder (`notify`, debounced) and feed edits made
 //!   by other programs to a `delu_core::Workspace`, which re-anchors annotations.
+//! - [`PathWatcher`]: the same OS events for arbitrary paths (the folder list, theme files, each
+//!   top-level folder), with no vault mapping.
 //! - [`lazy_static_model`]: loads the local embedding model from a folder on first use.
 //!
 //! - `DevKeys` (only with the `dev-keys` feature in a debug build): API keys added with
@@ -72,4 +74,4 @@ pub use ids::UlidGen;
 pub use keychain::KeyringSecretStore;
 pub use loopback::{LoopbackRedirect, parse_redirect_request};
 pub use secrets::{FileFallback, NativeSecretStore, SecretBackend};
-pub use watch::{Change, ChangeKind, VaultWatcher, WatchBatch, apply};
+pub use watch::{Change, ChangeKind, PathBatch, PathWatcher, VaultWatcher, WatchBatch, apply};

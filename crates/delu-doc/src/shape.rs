@@ -1,4 +1,5 @@
-//! The two-second library poll. Keep one stamp per visited directory or ignore file,
+//! The library's shape, taken when the folder watcher reports a change (it was a 2 s poll).
+//! Keep one stamp per visited directory or ignore file,
 //! including empty directories that might gain their first note.
 use super::{Store, layout};
 use std::{
