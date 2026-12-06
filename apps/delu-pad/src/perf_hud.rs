@@ -46,6 +46,13 @@ const HUD_W: f32 = 344.;
 const HUD_H: f32 = 8. + LINES as f32 * 14. + 8.;
 /// The air the HUD keeps from the window's edges, the safe area and the phone dock.
 const EDGE: f32 = 8.;
+
+/// The phone dock's whole height at `safe_bottom`: the 8 px above its 48 px controls (as
+/// `phone_bottom_bar` lays them out), the room below them covering the gesture inset, and the
+/// hairline on top.
+fn dock_height(safe_bottom: f32) -> f32 {
+    8. + crate::delu_mobile::bottom_bar::CONTROL + (safe_bottom - 2.).max(8.) + 1.
+}
 /// The desktop and tablet status strip at the window's bottom edge.
 const STATUS_STRIP: f32 = 28.;
 
@@ -252,7 +259,7 @@ fn safe_area(vp: Size<Pixels>, env: crate::delu_mobile::Env) -> Area {
     // The phone's dock owns the bottom edge and covers the gesture inset; a HUD above it clears
     // both. Wider layouts keep the status strip's room, as the corner always has.
     let dock = if env.layout.phone() {
-        crate::delu_mobile::bottom_bar::height(env.safe.bottom)
+        dock_height(env.safe.bottom)
     } else {
         STATUS_STRIP
     };
