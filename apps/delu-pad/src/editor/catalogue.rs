@@ -242,12 +242,20 @@ impl Editor {
         }
     }
 
-    /// Pane size for this frame's layout (last frame's list viewport).
+    /// Pane size for this frame's layout: the width the page is laid out at now
+    /// (`design::measure`, set in prepaint just before this render) with the list viewport's
+    /// height. The list viewport is a frame behind in width — it is published after the page is
+    /// built — and using it laid the text column and the margin out for the room the last frame
+    /// had, so the page sat a half-room off the frame the sidebar landed (`design::measure`).
     pub(super) fn pane_size(&self) -> Size<Pixels> {
         let v = self.list.viewport_bounds().size;
+        let w = crate::design::measure::reported_width().map_or(v.width, px);
+        // the height comes from the list (a frame behind, and unchanged by the sidebar); the
+        // first frame has neither and keeps the stored pane
         if v.width > px(0.) {
-            PANE.with(|p| p.set(v));
-            v
+            let size = size(w, v.height);
+            PANE.with(|p| p.set(size));
+            size
         } else {
             PANE.with(|p| p.get())
         }

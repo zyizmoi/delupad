@@ -72,6 +72,7 @@ pub mod focus;
         reason = "native-only: browser menu rows do not need the desktop glyph inset"
     )
 )]
+pub mod measure;
 pub mod menu;
 pub mod motion;
 pub mod scroll;

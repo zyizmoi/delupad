@@ -938,8 +938,9 @@ render tests and the existing native idle gate.
 
 **Screenshots.** `docs/screenshots/motion/sidebar-mid-1440.png` is the move frozen at 50 ms (the
 page glided right, the sidebar half in, its edge bowed), and
-`sidebar-drawer-mid-820.png` is the tablet drawer at 60 ms of its own spring, the behaviour at
-that width.
+`sidebar-drawer-mid-820.png` is the tablet drawer at 60 ms of its own move, the behaviour at
+that width (recorded before the drawer's flow: the drawer no longer overshoots, and its leading
+edge carries the same bow).
 
 ## Web startup (6 Dec 2026)
 
