@@ -1495,3 +1495,74 @@ The emulator's numbers overstate the win — llvmpipe stages every `write_buffer
 the shape is the same on a phone, where each call is a staging copy plus a copy command the driver
 has to walk. The same commit's probe also confirmed the frame's shape: 60 quads, ~1,100 subpixel
 glyph sprites, 9 monochrome, no paths, shadows or underlines.
+
+## Phone trace (Oppo Find X9 Pro)
+
+Two Perfetto traces the owner recorded at 11:28 on 6 Dec 2026, on build `0.1.0+25d8d53` — the
+personal APK that has 0107 but predates 0109 — so they describe the phone and the system around it,
+not the current code. System Tracing categories were gfx, view, input, sched, freq, idle and power.
+The 87 MB trace is 45.3 MB of packets followed by 42.2 MB of zeros (the file was preallocated and
+the recording was cut off), so the last, truncated packet was dropped to load it; the frame-timeline
+data source was not enabled. Read with `trace_processor_shell` v49.
+
+**1. The panel ran at 90 Hz, chosen by ColorOS, and 120 never appears.** SurfaceFlinger switched to
+mode 2 (`setDisplayModePtr {id=2, resolution=1272x2772, vsyncRate=90.00 Hz}`) at 1.28 s into the
+trace and re-applied it at 12.1–13.4 s. The decision is the OEM layer's: `requestRefreshRateByOti
+insert [oti-hw, {fps=90, modePtr={vsyncRate=90.00 Hz, peakRefreshRate=90.00 Hz}}]` followed by
+`selectBestFrameRate DirectorMapOti [oti-hw, {fps=90, …}]`, once, at 1.28 s. No 120 Hz mode appears
+anywhere in the trace, and the app's own vote — 0107's `ANativeWindow_setFrameRate(120, DEFAULT)`
+was in that build — did not move it: with `DEFAULT` compatibility the system is free to keep its own
+rate, and ColorOS's ADFR director (`FramePolicy` and `ScrollPolicy` threads inside our process,
+`oplus_adfr_set_display_id`) is the one that picks. This is what 0114 addresses with `AT_LEAST` plus
+`CHANGE_FRAME_RATE_ALWAYS` and `preferredDisplayModeId`.
+
+**2. No frame-timeline tables, so jank types cannot be read; the substitutes say the app was late.**
+595 presents in 13.51 s (44 fps) with `QueuePresentKHR` intervals in two clusters: 10–12 ms (one
+90 Hz vsync) and 21–29 ms (two or three). SurfaceFlinger composed 775 times in 13.76 s (56/s), so
+about half the vsyncs showed the previous buffer. The main thread spent, per frame, 923 µs inside
+`QueuePresentKHR` (max 6,746 µs), 2 × 655 µs in `queueBuffer` (max 6,670 µs), 288 µs in
+`AcquireNextImageKHR` (max 1,616 µs) and 2 × 133 µs in `QueueSubmit`: about **2.8 ms of blocking
+present-path time per frame**, on top of the draw. That build presented once per input event rather
+than per vsync, which is why the intervals cluster at multiples of the period.
+
+**3. Threads.** Over the 13.76 s window, `android_main` used 4.53 s of CPU (33 % of one core) and the
+whole process about 6.5 s (47 %): `app.delu.pad` (the Java UI thread) 0.80 s, `mali-event-hand`
+0.42 s, the OEM `FramePolicy` 0.17 s (431 `requestNextVsync` calls) and `ScrollPolicy` 0.06 s, GPU
+completion 0.11 s, binder threads 0.42 s, `gpui-android-ti` 0.08 s, RenderThread 0.03 s. Of
+`android_main`'s time, 68 % ran on cores 0–3 (0.44/0.99/0.98/0.66 s) and 32 % on cores 4–7
+(0.67/0.55/0.23/0.01 s); the trace carries no frequency counters, so the cluster sizes cannot be
+named. The stack samples agree: 82 % of them landed on cores 0–3.
+
+**4. Stack samples.** 722 samples over 18.25 s (454 user, 268 kernel — 37 % in the kernel). 1,514 of
+1,694 frames are in `libdelu_pad.so` and 1,510 of those are **unnamed**: the shipped `.so` is
+stripped, so the phone's own samples cannot name our code. What is named is small and pointed:
+`art_jni_trampoline` 30, `__memcpy_aarch64_simd` 13, `art::mirror::Class::FindClassMethod` 12,
+`je_malloc` 11, `Surface::dequeueBuffer` 10, `BLASTBufferQueue::releaseBufferCallbackLocked` 9,
+`NativeInputEventReceiver::consumeEvents` 8, `ViewRootImpl$ViewPostImeInputStage.processPointerEvent`
+8, `Choreographer.doFrame` 7; the hottest leaves are kernel spinlocks (65), `memcpy` (17), JNI class
+lookups (15) and `malloc` (9).
+
+**What still applies to 0114–0116, and what does not.**
+
+- Still applies: the panel's rate is ColorOS's to choose, and 0107's `DEFAULT` vote lost to the
+  `oti-hw` director. 0114's `AT_LEAST`/`ALWAYS` vote plus the window's `preferredDisplayModeId` is
+  the answer, and the HUD's new `panel N Hz` is how the next screenshot settles it.
+- Still applies: the present call blocks (923 µs mean, 6.7 ms tail). 0109 changed the cadence to one
+  present per vsync and 0113/0116 cut the per-frame descriptor sets and uploads, but the swapchain
+  hand-off itself is unchanged; the `present` line's maximum is where that tail would show.
+- Still applies: per-frame JNI class lookups were a real cost (`FindClassMethod` in the samples).
+  0110 removed three crossings a frame on the IME path and cached `SDK_INT`; the same audit is worth
+  finishing on any remaining `find_class` in a per-frame path.
+- Does not apply any more: 44 fps with intervals at 2–3 vsyncs, and `queueBuffer` twice per frame —
+  that was the input-driven loop 0109 replaced. The 90 Hz mode itself is not a defect of ours; it is
+  what the system chose for a build that asked with `DEFAULT`.
+- Still open from the samples: the shipped `.so` is stripped, so the phone cannot symbolize our own
+  code. A profiling build (`CARGO_PROFILE_ANDROID_STRIP=none`) or a `.dwp` kept beside the APK is
+  what makes the next trace useful.
+
+**Next fixes this points to.** (a) Confirm 120 Hz on the phone with 0114's vote and the HUD's panel
+line; if `panel 120 Hz` arrives, the 0113/0116 CPU cuts are what make it hold. (b) Watch the
+`present` maximum on the phone: a tail near 11 ms means the swapchain depth is costing a vsync and
+`desired_maximum_frame_latency` (or a frame timeline, which wgpu does not expose) is the next lever.
+(c) Finish the JNI audit (no `find_class` on a per-frame path) and (d) ship a symbolized build for
+the next phone trace.
