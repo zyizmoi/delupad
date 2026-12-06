@@ -128,6 +128,14 @@ pub(crate) fn touch_density() -> bool {
     TOUCH.with(std::cell::Cell::get)
 }
 
+/// A native phone or tablet is a finger's device before the first event: the first frame already
+/// draws touch chrome. (The web asks `(pointer: coarse)`; a desktop is a pointer device.) QA 59:
+/// without this the cold-launch frame was pointer mode, and the keyboard toolbar stayed away
+/// while the restored note had focus and the soft keyboard was up.
+fn native_touch() -> bool {
+    cfg!(any(target_os = "android", target_os = "ios"))
+}
+
 /// A render test stands in for a tablet: the test window's pointer is a mouse, so set the input
 /// the way a coarse device would report it.
 #[cfg(test)]
@@ -210,13 +218,19 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
     let vv = window.visual_viewport_bounds();
     let below = env.size.1 - f32::from(vv.origin.y + vv.size.height);
     // `?kbd=<px>` (the page shell) stands in for an on-screen keyboard that a desktop browser does not raise
+    // A render test stands in for one too: the test window has no IME inset.
+    #[cfg(test)]
+    let test_keyboard = tests::keyboard_override();
+    #[cfg(not(test))]
+    let test_keyboard = 0.;
     env.keyboard = below
         .max(f32::from(ins.ime.bottom))
         .max(web::keyboard_override())
+        .max(test_keyboard)
         .max(0.);
     if !env.started {
         env.started = true;
-        env.input = InputState::new(web::coarse(cx));
+        env.input = InputState::new(native_touch() || web::coarse(cx));
     }
     if window.last_input_was_touch() {
         env.input.pointer(PointerKind::Touch);
@@ -357,7 +371,7 @@ mod web {
 }
 
 #[cfg(test)]
-pub(crate) use tests::{clear_safe, set_safe};
+pub(crate) use tests::{clear_safe, set_keyboard, set_safe};
 
 #[cfg(test)]
 mod tests {
@@ -367,6 +381,8 @@ mod tests {
     thread_local! {
         /// A safe area a render test wants instead of the test window's (always zero).
         static SAFE: Cell<Option<Insets>> = const { Cell::new(None) };
+        /// An on-screen keyboard height a render test wants (none by default).
+        static KEYBOARD: Cell<f32> = const { Cell::new(0.) };
     }
 
     /// What [`sync`] should read as the device's safe area in tests, if one was set.
@@ -382,6 +398,16 @@ mod tests {
     /// Back to the test window's own (zero) insets.
     pub(crate) fn clear_safe() {
         SAFE.with(|s| s.set(None));
+    }
+
+    /// What [`sync`] should read as the on-screen keyboard's height in tests.
+    pub(super) fn keyboard_override() -> f32 {
+        KEYBOARD.with(Cell::get)
+    }
+
+    /// Stands in for a device's soft keyboard in a render test (0 hides it).
+    pub(crate) fn set_keyboard(height: f32) {
+        KEYBOARD.with(|k| k.set(height));
     }
 
     #[test]

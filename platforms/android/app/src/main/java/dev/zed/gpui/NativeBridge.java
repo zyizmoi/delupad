@@ -28,4 +28,14 @@ public final class NativeBridge {
      * picker (SAF file/folder picker, PhotoPicker, etc.).
      */
     public static native void onActivityResult(int requestCode, int resultCode, Intent data);
+
+    /**
+     * Reports the display's maximum supported refresh rate in Hz (from
+     * `Display.getSupportedModes()`). The native implementation lives in
+     * `gpui_android` (`delu` patch 0107): it paces frames at that rate while
+     * the app animates and asks the compositor for it through
+     * `ANativeWindow_setFrameRate`. Calling it more than once is harmless;
+     * an implausible value is ignored.
+     */
+    public static native void setDisplayMaxRefreshRate(float hz);
 }
