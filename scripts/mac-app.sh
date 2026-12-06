@@ -13,21 +13,23 @@ out=$root/target/delu-mac
 bundle=$out/"Delu Pad.app"
 contents=$bundle/Contents
 exe=$contents/MacOS/delu-pad
-# The version comes from scripts/version.sh (root Cargo.toml is the source). Apple wants up to three
-# integers in CFBundleShortVersionString, so a pre-release suffix lives only in DeluVersion.
+# The version comes from scripts/version.sh (root Cargo.toml is the source); the build stamp adds the
+# commit and -dirty. Apple wants up to three integers in CFBundleShortVersionString, so a pre-release
+# suffix lives only in DeluVersion. CFBundleVersion is the build number (strictly increasing).
 # A nightly (DELU_PRERELEASE=nightly.YYYYMMDD, DELU_BUILD_ID=sha; see scripts/version.sh nightly-env)
 # is its own app: another bundle id and name, so it installs and keeps its data beside stable.
 core=$("$root/scripts/version.sh" core)
-version=$("$root/scripts/version.sh" print)
-build=$("$root/scripts/version.sh" android-code)
+stamp=$("$root/scripts/version.sh" stamp)
+build=$("$root/scripts/version.sh" build-number)
 bundle_id=app.delu.pad
 display="Delu Pad"
 if [ -n "${DELU_PRERELEASE:-}" ]; then
-  version="$core-$DELU_PRERELEASE+${DELU_BUILD_ID:-dev}"
-  build=${DELU_ANDROID_CODE:?DELU_ANDROID_CODE is missing (eval scripts/version.sh nightly-env)}
+  build=${DELU_BUILD_NUMBER:?DELU_BUILD_NUMBER is missing (eval scripts/version.sh nightly-env)}
   bundle_id=app.delu.pad.nightly
   display="Delu Pad Nightly"
 fi
+# About shows the same stamp: scripts/version.sh build-id is the commit (and -dirty) of the stamp.
+DELU_BUILD_ID=$("$root/scripts/version.sh" build-id); export DELU_BUILD_ID
 
 (cd "$root" && cargo build --release -p delu-pad --bin delu-pad)
 
@@ -59,7 +61,7 @@ cat > "$contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$core</string>
   <key>CFBundleVersion</key><string>$build</string>
-  <key>DeluVersion</key><string>$version</string>
+  <key>DeluVersion</key><string>$stamp</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
@@ -70,7 +72,7 @@ plutil -lint "$contents/Info.plist"
 xattr -cr "$bundle"
 codesign --force --sign - "$bundle"
 codesign --verify --deep --strict --verbose=2 "$bundle"
-echo "built $bundle ($version)"
+echo "built $bundle ($stamp)"
 
 if [ "${OPEN:-0}" = 1 ]; then
   # Sends SIGTERM to processes whose command line starts with this bundle's executable, then waits.

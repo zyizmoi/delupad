@@ -5,23 +5,42 @@
 #   scripts/version.sh                  show the version and every value derived from it
 #   scripts/version.sh print            the version, e.g. 0.1.0 or 0.2.0-beta.1
 #   scripts/version.sh core             X.Y.Z without any pre-release part
-#   scripts/version.sh android-code [V] the Android versionCode (and macOS CFBundleVersion) of V (default: the version)
+#   scripts/version.sh stamp            the build stamp every artefact name and bundle carries:
+#                                       0.1.0+befd573, 0.1.0+befd573-dirty on a changed tree, and just
+#                                       0.1.0 for a clean checkout at the tag v0.1.0 (a release)
+#   scripts/version.sh build-id         the metadata after '+' of the stamp; empty at a release tag
+#   scripts/version.sh build-number     the Android versionCode and macOS CFBundleVersion
+#   scripts/version.sh artifact KIND [options]
+#                                       the file name of a build output, without its directory:
+#                                       apk --abi arm64|x86_64 --variant debug|release [--personal] [--unsigned]
+#                                       aab --abi ...
+#                                       linux --format tar|appimage [--personal]
+#                                       macos --arch arm64|x86_64 --format zip|dmg|dsym [--unsigned]
+#                                       alias --format apk|aab --variant debug|release [--personal] [--unsigned]
+#   scripts/version.sh validate V       refuse a version a release cannot take
 #   scripts/version.sh set X.Y.Z[-beta.N]   rewrite every copy of the version, then run check
 #   scripts/version.sh check            fail if any copy differs from the source (cargo xtask guard version, the CI drift check)
 #   scripts/version.sh nightly [--date YYYYMMDD] [--sha SHA] [--run N]
 #                                       print the nightly version, e.g. 0.1.0-nightly.20261204+3f2a1bc
 #   scripts/version.sh nightly-env [same options]
-#                                       print DELU_PRERELEASE=, DELU_BUILD_ID=, DELU_ANDROID_CODE= and
+#                                       print DELU_PRERELEASE=, DELU_BUILD_ID=, DELU_BUILD_NUMBER= and
 #                                       DELU_NIGHTLY_VERSION= lines (eval them, as cicd/nightly.yaml does)
-#   scripts/version.sh gradle-args [V]  the -P arguments scripts/android-build.sh gives Gradle
+#   scripts/version.sh gradle-args      the -P arguments scripts/android-build.sh gives Gradle
 #
-# Android versionCode (monotonic, equal to SemVer order, under Google Play's 2,100,000,000 cap):
-#   code = major * 100_000_000 + minor * 100_000 + patch * 100 + slot
-#   slot = 99 for a stable release, N (1 to 98) for X.Y.Z-beta.N
+# Build stamp: the version plus the commit and worktree state, one string for every artefact name and
+# every bundle's metadata (docs/development/versioning.md). A clean checkout at the tag v<version> is
+# a release and is just <version>, with no commit and no -dirty; every other build is <version>+<sha7>,
+# with -dirty when the tree has uncommitted changes. DELU_STAMP, DELU_BUILD_ID and DELU_BUILD_NUMBER
+# name the build instead of the git state when they are set: the Linux container builds from a
+# bind-mounted checkout it does not own, so scripts/linux-personal.sh passes them in.
+#
+# Android versionCode (strictly increasing, under Google Play's 2,100,000,000 cap):
+#   code = git rev-list --count HEAD (the build number, also the macOS CFBundleVersion)
 # Nightly builds are a separate app (app.delu.pad.nightly), so they have a code space of their own:
 #   nightly code = (YYYYMMDD - 20000000) * 100 + run, where run is the quarter hour of the UTC day (0 to 95),
 #   so a later nightly always has the larger code (two builds in one quarter hour share one; --run overrides, 0 to 99)
-# No git call runs at build time; only the nightly command asks git (for the last tag and the commit).
+# Without git the build number falls back to the version-derived code
+#   major * 100_000_000 + minor * 100_000 + patch * 100 + slot (slot 99 stable, N for beta.N).
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -61,6 +80,123 @@ android_code() {
   validate "$1"
   local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]} slot=${BASH_REMATCH[6]:-99}
   echo $(( major * 100000000 + minor * 100000 + patch * 100 + slot ))
+}
+
+# --- the build stamp and the artefact names -------------------------------------------------------
+
+# The commit a build is named after; "dev" outside a git checkout (a packaged tree).
+short_sha() {
+  git rev-parse --short=7 HEAD 2>/dev/null || printf 'dev'
+}
+
+# -dirty when the worktree has changes. A build told its own id (DELU_BUILD_ID, from nightly-env or a
+# script) carries that id, not the state of the tree it was told from.
+dirty_suffix() {
+  [ -z "${DELU_BUILD_ID:-}" ] || return 0
+  git rev-parse --git-dir >/dev/null 2>&1 || return 0
+  if [ -n "$(git status --porcelain 2>/dev/null)" ]; then printf -- '-dirty'; fi
+}
+
+# Whether this checkout is the release the version names: no pre-release, a clean tree, HEAD at v<version>.
+at_release_tag() {
+  [ -z "${DELU_PRERELEASE:-}" ] || return 1
+  git rev-parse --git-dir >/dev/null 2>&1 || return 1
+  [ -z "$(git status --porcelain 2>/dev/null)" ] || return 1
+  local v tag
+  v=$(source_version)
+  tag=$(git describe --exact-match --tags --match "v$v" HEAD 2>/dev/null || true)
+  [ "$tag" = "v$v" ]
+}
+
+# The version this build reports: the source version, with DELU_PRERELEASE on a nightly.
+build_version() {
+  local v; v=$(source_version)
+  if [ -n "${DELU_PRERELEASE:-}" ]; then v="${v%%-*}-$DELU_PRERELEASE"; fi
+  printf '%s\n' "$v"
+}
+
+# <version>+<sha7>[-dirty]; just <version> on a release checkout; DELU_STAMP when a caller names it.
+build_stamp() {
+  if [ -n "${DELU_STAMP:-}" ]; then printf '%s\n' "$DELU_STAMP"; return 0; fi
+  local v sha
+  v=$(build_version)
+  if at_release_tag; then printf '%s\n' "$v"; return 0; fi
+  sha=${DELU_BUILD_ID:-$(short_sha)}
+  printf '%s+%s%s\n' "$v" "${sha:0:7}" "$(dirty_suffix)"
+}
+
+# The metadata after the '+' of the stamp: the commit, with -dirty; empty at a release tag.
+build_id() {
+  local stamp; stamp=$(build_stamp)
+  case $stamp in *+*) printf '%s\n' "${stamp#*+}" ;; *) printf '\n' ;; esac
+}
+
+# The Android versionCode and the macOS CFBundleVersion: strictly increasing with every commit.
+build_number() {
+  if [ -n "${DELU_BUILD_NUMBER:-}" ]; then printf '%s\n' "$DELU_BUILD_NUMBER"; return 0; fi
+  local n; n=$(git rev-list --count HEAD 2>/dev/null || true)
+  if [ -n "$n" ]; then printf '%s\n' "$n"; else android_code "$(source_version)"; fi
+}
+
+# The file name of a build output, from the stamp (docs/development/versioning.md). No directory.
+artifact() {
+  local kind=${1:-} abi='' variant='' format='' arch='' personal=0 unsigned=0
+  [ -n "$kind" ] || die "usage: version.sh artifact KIND [options]"
+  shift
+  while (( $# )); do
+    case $1 in
+      --abi) abi=${2:?--abi needs a value}; shift ;;
+      --variant) variant=${2:?--variant needs a value}; shift ;;
+      --format) format=${2:?--format needs a value}; shift ;;
+      --arch) arch=${2:?--arch needs a value}; shift ;;
+      --personal) personal=1 ;;
+      --unsigned) unsigned=1 ;;
+      *) die "artifact: unknown option $1" ;;
+    esac
+    shift
+  done
+  # The APK's ABI is Gradle's (arm64-v8a); file names use the short form.
+  case $abi in arm64-v8a) abi=arm64 ;; esac
+  local stamp marker='' dead=''; stamp=$(build_stamp)
+  (( personal )) && marker=personal-
+  (( unsigned )) && dead=-unsigned
+  case $kind in
+    apk)
+      [[ $abi == arm64 || $abi == x86_64 ]] || die "apk: --abi arm64 (or arm64-v8a) or x86_64, got '${abi:-}'"
+      [[ $variant == debug || $variant == release ]] || die "apk: --variant debug or release, got '${variant:-}'"
+      printf 'delu-pad-%s-%s%s-%s%s.apk\n' "$stamp" "$marker" "$abi" "$variant" "$dead" ;;
+    aab)
+      [[ $abi == arm64 || $abi == x86_64 ]] || die "aab: --abi arm64 or x86_64, got '${abi:-}'"
+      (( personal || unsigned )) && die "aab: a release bundle is never personal or unsigned"
+      printf 'delu-pad-%s-%s-release.aab\n' "$stamp" "$abi" ;;
+    linux)
+      case $format in
+        tar) printf 'delu-pad-%s-%sx86_64.tar.gz\n' "$stamp" "$marker" ;;
+        appimage) printf 'delu-pad-%s-%sx86_64.AppImage\n' "$stamp" "$marker" ;;
+        *) die "linux: --format tar or appimage, got '${format:-}'" ;;
+      esac ;;
+    macos)
+      [[ $arch == arm64 || $arch == x86_64 ]] || die "macos: --arch arm64 or x86_64, got '${arch:-}'"
+      case $format in
+        zip) printf 'delu-pad-%s-macos-%s%s.zip\n' "$stamp" "$arch" "$dead" ;;
+        dmg) printf 'delu-pad-%s-macos-%s%s.dmg\n' "$stamp" "$arch" "$dead" ;;
+        dsym) printf 'dSYM-delu-pad-%s-macos-%s.zip\n' "$stamp" "$arch" ;;
+        *) die "macos: --format zip, dmg or dsym, got '${format:-}'" ;;
+      esac ;;
+    alias)
+      # The stable name beside the stamped file: scripts and docs never chase a commit id.
+      case $format in
+        apk)
+          if [[ $personal == 1 ]]; then
+            [[ $variant == debug ]] || die "alias: a personal build is debug only"
+            printf 'delu-pad-personal-latest.apk\n'
+          elif [[ $variant == release ]]; then printf 'delu-pad-release%s-latest.apk\n' "$dead"
+          else printf 'delu-pad-latest.apk\n'; fi ;;
+        aab) printf 'delu-pad-release-latest.aab\n' ;;
+        *) die "alias: --format apk or aab, got '${format:-}'" ;;
+      esac ;;
+    *) die "artifact: unknown kind '$kind' (apk, aab, linux, macos, alias)" ;;
+  esac
 }
 
 # Reads --date, --sha and --run into NIGHTLY_DATE, NIGHTLY_SHA and NIGHTLY_RUN.
@@ -165,7 +301,7 @@ do_set() {
     tmp=$(mktemp)
     sed -E 's|^([[:space:]]*#define AppVersion ")[^"]*(")|\1'"$v"'\2|' "$ISS" >"$tmp"; cat "$tmp" >"$ISS"; rm -f "$tmp"
   fi
-  echo "version set to $v (Android versionCode $(android_code "$v"))"
+  echo "version set to $v"
   do_check
 }
 
@@ -179,10 +315,14 @@ do_show() {
   validate "$v"
   printf '%-22s %s\n' "version" "$v"
   printf '%-22s %s\n' "core" "$(core_of "$v")"
-  printf '%-22s %s\n' "android versionName" "$v"
-  printf '%-22s %s\n' "android versionCode" "$(android_code "$v")"
+  printf '%-22s %s\n' "build stamp" "$(build_stamp)"
+  printf '%-22s %s\n' "android versionName" "$(build_stamp)"
+  printf '%-22s %s\n' "android versionCode" "$(build_number)"
   printf '%-22s %s\n' "macOS short version" "$(core_of "$v")"
-  printf '%-22s %s\n' "macOS CFBundleVersion" "$(android_code "$v")"
+  printf '%-22s %s\n' "macOS CFBundleVersion" "$(build_number)"
+  printf '%-22s %s\n' "APK (debug)" "$(artifact apk --abi arm64 --variant debug)"
+  printf '%-22s %s\n' "Linux AppImage" "$(artifact linux --format appimage)"
+  printf '%-22s %s\n' "macOS .dmg" "$(artifact macos --arch arm64 --format dmg)"
 }
 
 cmd=${1:-show}
@@ -191,8 +331,12 @@ case $cmd in
   show) do_show ;;
   print) source_version ;;
   core) core_of "$(source_version)" ;;
-  android-code) android_code "${1:-$(source_version)}" ;;
-  gradle-args) v=${1:-$(source_version)}; echo "-PdeluVersionName=$v -PdeluVersionCode=$(android_code "$v")" ;;
+  stamp) build_stamp ;;
+  build-id) build_id ;;
+  build-number) build_number ;;
+  artifact) artifact "$@" ;;
+  validate) [[ $# -eq 1 ]] || die "usage: version.sh validate V"; validate "$1" && echo "$1" ;;
+  gradle-args) echo "-PdeluVersionName=$(build_stamp) -PdeluVersionCode=$(build_number)" ;;
   set) [[ $# -eq 1 ]] || die "usage: version.sh set X.Y.Z[-beta.N]"; do_set "$1" ;;
   check) do_check ;;
   nightly) nightly_args "$@"; echo "$(nightly_base)-nightly.$NIGHTLY_DATE+$NIGHTLY_SHA" ;;
@@ -200,9 +344,9 @@ case $cmd in
     nightly_args "$@"
     echo "DELU_PRERELEASE=nightly.$NIGHTLY_DATE"
     echo "DELU_BUILD_ID=$NIGHTLY_SHA"
-    echo "DELU_ANDROID_CODE=$(nightly_code)"
+    echo "DELU_BUILD_NUMBER=$(nightly_code)"
     echo "DELU_NIGHTLY_VERSION=$(nightly_base)-nightly.$NIGHTLY_DATE+$NIGHTLY_SHA"
     ;;
-  -h|--help|help) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$cmd' (try: scripts/version.sh help)" ;;
 esac
