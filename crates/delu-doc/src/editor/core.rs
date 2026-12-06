@@ -1404,8 +1404,16 @@ impl Core {
         // The source join is normalized from the characters actually left
         // beside each other, not from how the selection cut a word.
         let shift = self.join_seam(s.block, s.offset);
-        if shift != 0 && mapped.block == s.block {
+        if shift != 0 && mapped.block == s.block && mapped.offset >= s.offset {
             mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
+        }
+        if mapped.block == s.block
+            && let Some(t) = self.text_of(s.block)
+        {
+            mapped.offset = mapped.offset.min(t.text.len());
+            while mapped.offset > 0 && !t.text.is_char_boundary(mapped.offset) {
+                mapped.offset -= 1;
+            }
         }
         if self.block(mapped.block).is_none() {
             // The destination block was removed with the run (a child of a
