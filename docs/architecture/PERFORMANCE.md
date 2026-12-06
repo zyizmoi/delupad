@@ -2142,23 +2142,58 @@ Two structural findings for the appendix's plan:
 | size | - | shader sources and pipeline code, tens of KB at most, shipped in every build by the owner's rule (no off-by-default feature) |
 | energy at rest | 0 frames | 0 frames |
 
-**Decision: park G1 for now; no vendor patch.** The ceiling is real: up to ~20-26 % of a heavy settle frame and
-~32 % of the guarded fit frame. But the settle's whole main-thread cost is 112-268 ms dev (about 75-185 ms release)
-for a 520 ms motion that runs only at Playful after a layout, and on native no settle frame measured here crosses a
-frame threshold (8.0 ms p50 at the heaviest, 3.4-3.8 ms otherwise, against 16.7 ms), so the saving would not show.
-The case that could change is the web and the phone, where the same canvas is 2-3× slower and 8 ms becomes 16-24 ms;
-a worktree cannot build the web or the release profile, so that number belongs to the QA run on main. A new
-primitive kind (per-instance positions, not the appendix's 16 uniforms), two primitive shapes (a node sprite and a
-line quad), two backends, a WebGL2 texture variant and a registry, shipped on every build, is not earned by an
-unmeasured web case. The draw budget in play is "≤ 4 ms per frame for 3,000 edges and 2,000 nodes in view"
-(`docs/spec/specs/idea-visualisation.md` §9); the heavy view here is 7.98 ms dev, about 5.5 ms release by batch 5's
-ratio, at 2,770 lines, so that budget is plausibly missed, and this worktree cannot settle the number. If a release
-or web measurement shows the 2k settle over budget, the two levers measured here are G1's ~2.1 ms and the
-`scene.frame` preparation (1.76 ms in the same view); G1 needs the renderer work, the preparation does not. That
-measurement is the next step, not this patch.
+**Native release (7 Dec 2026).** The same benches under `cargo test --release -p delu-pad --bin delu-pad
+settle_cost -- --ignored --nocapture`, which needs no GUI: canvas paint p50/p95 0.53/0.85 ms at the guarded fit,
+1.24/1.71 ms at zoom 1.0, 3.26/4.26 ms at the unguarded fit (2,770 lines), with `scene.frame` preparation at
+141-149 us and the line bin 839-854 us where lines draw. The `dist` profile (fat LTO) would be a little faster again.
 
-Revisit G1 if the Graph becomes a daily surface, if an upstream instanced-line primitive appears (the unguarded fit
-case is exactly its shape), or if QA measures settle frames over 16.7 ms on a 2,000-note web or phone library.
+**The web, the deciding number (7 Dec 2026).** The owner's estimate was that the web runs about 10x native, which
+would make a 3.4-8 ms native settle a 30-80 ms web one. Measured instead with the build users get (profile `web`:
+opt-level z, fat LTO, `wasm-opt -Oz`) plus only the dev instrumentation (`dev-seed` and `debug-api`; nothing else
+differs), in the Orca browser at 1950 x 1339, on a generated 2,000-note vault (2,000 notes, 7,967 connections)
+bundled as `perf2k`:
 
-**Reproduce:** `cargo test -p delu-pad --bin delu-pad settle_cost -- --ignored --nocapture` (the two settle benches;
-`2000_notes` also runs the pan baseline, `frame_cost_for_2000_notes`).
+- Playful, pinned with `deluMotion.freeze`, so the settle never ends; one `__delu.draw()` at each 16 ms step of the
+  520 ms settle (33 frames), each painting the frame the app would paint at that age.
+- Each number is the whole-window draw + present in ms (`__delu.draw()` includes the present); 3 sweeps per view.
+  The machine was also running other workers' builds (the shared queue), so these are upper bounds.
+- The scene counts are the last frame of a sweep, as `__delu.perf()` reports them.
+
+| view | what it draws | p50 | p95 | max |
+|---|---|---:|---:|---:|
+| fit (0.475), guard on, the shipped default | 2,000 notes, area links only | 3.7-3.8 | 3.9-4.2 | 4.3-15.4 |
+| zoom 1.0, guard on (one sample) | 2,000 notes, area links only | 3.8 | 4.5 | 13.8 |
+| fit, Show all | 7,959 lines, 10.4k quads | 3.3-3.4 | 3.7-3.8 | 10.1-15.1 |
+| zoom 1.0, Show all, the heaviest | 7,959 lines, 5,909 quads, 2,074 glyphs | 9.3-13.0 | 10.0-14.7 | 10.2-17.7 |
+
+The default view never draws the individual links at 2,000 notes: the hairball guard's budget is four lines per note
+in view and this library has about four connections a note, so the guard held at fit, at 1.0 and at 1.6 in these runs
+and the shipped settle is the first row. The heaviest picture the canvas can be made to draw, every line with every
+note label, is the last row: p50 9.9 ms (the median of the three runs), p95 11.4, one run's p95 14.7 and one frame
+17.7 while other work built. Every view is inside the 16.7 ms frame; the p50s are 20-60 % of it.
+
+So the web does not run the settle at 10x native: it is 1.1-1.2x the native dev numbers at the same views, and about
+3x the native release numbers for the heavy view (9.9 against 3.26 ms), because the settle's cost is scene
+construction and text at a few thousand primitives, and `opt-level z` keeps that fast enough. The 30-80 ms estimate
+does not hold.
+
+**Decision: close G1; no GPU primitive.** The web, the only platform that could have earned it, draws the settle at
+3.7-3.8 ms p50 in the shipped default view and 9.9 ms p50 in the heaviest view the UI can be made to draw, under
+the 16.7 ms frame and far under the 30-80 ms the estimate suggested. A renderer primitive that could take 20-26 % of
+a frame would not turn a late frame into an on-time one anywhere measured; against that it costs a new primitive
+kind (per-instance positions, not the appendix's 16 uniforms), two backend pipelines, a WebGL2 texture variant and a
+registry, shipped on every build by the owner's rule. The benches, the native release numbers and the web method stay
+here for a future re-check: the Graph is the surface to revisit if it becomes a daily one, or if an upstream
+instanced-line primitive lands (the unguarded fit case is exactly its shape).
+
+**Reproduce (native):** `cargo test -p delu-pad --bin delu-pad settle_cost -- --ignored --nocapture` (the two
+settle benches; `2000_notes` also runs the pan baseline, `frame_cost_for_2000_notes`), and the same with `--release`
+for the release numbers.
+
+**Reproduce (web):** build the shipped profile with the dev hooks (`cargo build --profile web --target
+wasm32-unknown-unknown -p delu-pad --bin delu-pad --features dev-seed,debug-api`, then wasm-bindgen and `wasm-opt
+-Oz` as `platforms/web/build.sh` does), bundle a 2,000-note vault with `platforms/web/bundle.py`, serve it with
+`scripts/web-serve.py`, open `?lib=<name>` in the Orca browser, run `deluMotion.level('playful')` and
+`deluMotion.freeze(0)`, open the Graph (cmd-shift-G), then sweep `deluMotion.freeze(t); __delu.draw()` for t = 0 to
+512 ms in 16 ms steps. Toggle the hairball guard's Show all for the heavy view. The bench's own print says "dev
+profile" whichever profile it runs; read the command line, not the label.
