@@ -4110,6 +4110,12 @@ impl Workspace {
         if drawer.is_none() && !self.mobile.drawer {
             self.mobile.drawer_flow.snap(false);
         }
+        // The drawer takes the window whole: while it is on screen (or on its first frame, before
+        // the flow has drawn it) the page does not reserve the IME inset, so the keyboard sliding
+        // away under the first frames of the slide cannot resize the frame it covers (the
+        // drawer's own box already spans the window).
+        let drawer_up = drawer.is_some() || self.mobile.drawer;
+        let keyboard_pad = if drawer_up { 0. } else { keyboard };
         // The page keeps its room while the sidebar is on its way out, and the sidebar keeps its
         // width while it is on its way in; either way it glides over the page, and the room
         // changes once, on the frame the move lands (motion-v2 §2.3).
@@ -4334,7 +4340,10 @@ impl Workspace {
                     )
                 })
                 .child(if compact {
-                    if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() {
+                    // The drawer is a layer over this page: the dock stays out of it, and out of
+                    // the frame that follows the keyboard away.
+                    if !self.focus_mode.on() && keyboard < 100. && !mobile_env.short() && !drawer_up
+                    {
                         self.phone_dock(window, cx).into_any_element()
                     } else {
                         div().into_any_element()
@@ -4501,7 +4510,7 @@ impl Workspace {
             )
             .relative()
             .size_full()
-            .pb(px(keyboard))
+            .pb(px(keyboard_pad))
             .flex()
             .bg(Theme::window())
             .font_family(theme::ui_family())
