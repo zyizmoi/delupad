@@ -30,17 +30,21 @@
 # Build stamp: the version plus the commit and worktree state, one string for every artefact name and
 # every bundle's metadata (docs/development/versioning.md). A clean checkout at the tag v<version> is
 # a release and is just <version>, with no commit and no -dirty; every other build is <version>+<sha7>,
-# with -dirty when the tree has uncommitted changes. DELU_STAMP, DELU_BUILD_ID and DELU_BUILD_NUMBER
-# name the build instead of the git state when they are set: the Linux container builds from a
-# bind-mounted checkout it does not own, so scripts/linux-personal.sh passes them in.
+# with -dirty when tracked files have changes (untracked files do not count). DELU_STAMP,
+# DELU_BUILD_ID and DELU_BUILD_NUMBER name the build instead of the git state when they are set: the
+# Linux container builds from a bind-mounted checkout it does not own, so scripts/linux-personal.sh
+# passes them in.
 #
 # Android versionCode (strictly increasing, under Google Play's 2,100,000,000 cap):
-#   code = git rev-list --count HEAD (the build number, also the macOS CFBundleVersion)
+#   code = 1_000_000 + git rev-list --count HEAD (the build number, also the macOS CFBundleVersion)
+# The base is above every code the retired version-derived scheme
+# (major*1e8 + minor*1e5 + patch*100 + slot) ever shipped: 0.1.0 was 100099 on the owner's phone, and
+# Android refuses a lower code as a downgrade. The commit count on top only grows, whatever the
+# version does. No git history is an error: pass DELU_BUILD_NUMBER (the Linux container gets it from
+# the host).
 # Nightly builds are a separate app (app.delu.pad.nightly), so they have a code space of their own:
 #   nightly code = (YYYYMMDD - 20000000) * 100 + run, where run is the quarter hour of the UTC day (0 to 95),
 #   so a later nightly always has the larger code (two builds in one quarter hour share one; --run overrides, 0 to 99)
-# Without git the build number falls back to the version-derived code
-#   major * 100_000_000 + minor * 100_000 + patch * 100 + slot (slot 99 stable, N for beta.N).
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -66,21 +70,16 @@ source_version() {
 
 core_of() { echo "${1%%-*}"; }
 
-# Checks that $1 is a version a release can take; leaves the parts in BASH_REMATCH.
+# Checks that $1 is a version a release can take (X.Y.Z or X.Y.Z-beta.N).
 validate() {
   [[ $1 =~ $SEMVER_RE ]] || die "'$1' is not X.Y.Z or X.Y.Z-beta.N (the forms a release can take)"
-  local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]} n=${BASH_REMATCH[6]:-}
-  (( major <= 20 )) || die "major $major is over 20: the Android versionCode would pass 2,100,000,000"
-  (( minor <= 999 && patch <= 999 )) || die "minor and patch must be 999 or less (versionCode has three digits each)"
-  if [[ -n $n ]]; then (( n <= 98 )) || die "beta.$n: the slot holds beta.1 to beta.98"; fi
   return 0
 }
 
-android_code() {
-  validate "$1"
-  local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]} slot=${BASH_REMATCH[6]:-99}
-  echo $(( major * 100000000 + minor * 100000 + patch * 100 + slot ))
-}
+# Android's versionCode must only grow. 1_000_000 is above every code the retired version-derived
+# scheme ever shipped (0.1.0 was 100099; Android refuses a lower code as a downgrade), and the commit
+# count on top keeps it strictly increasing. Google Play caps it at 2,100,000,000.
+VERSION_CODE_BASE=1000000
 
 # --- the build stamp and the artefact names -------------------------------------------------------
 
@@ -89,19 +88,22 @@ short_sha() {
   git rev-parse --short=7 HEAD 2>/dev/null || printf 'dev'
 }
 
-# -dirty when the worktree has changes. A build told its own id (DELU_BUILD_ID, from nightly-env or a
-# script) carries that id, not the state of the tree it was told from.
+# -dirty when tracked files have changes (scripts/test-version.sh). Untracked and ignored files do not
+# count: a scratch folder or a build output must not rename every artefact. A build told its own id
+# (DELU_BUILD_ID, from nightly-env or a script) carries that id, not the state of the tree it was
+# told from.
 dirty_suffix() {
   [ -z "${DELU_BUILD_ID:-}" ] || return 0
   git rev-parse --git-dir >/dev/null 2>&1 || return 0
-  if [ -n "$(git status --porcelain 2>/dev/null)" ]; then printf -- '-dirty'; fi
+  if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then printf -- '-dirty'; fi
 }
 
-# Whether this checkout is the release the version names: no pre-release, a clean tree, HEAD at v<version>.
+# Whether this checkout is the release the version names: no pre-release, no tracked change, HEAD at
+# v<version>. Untracked files do not stop a release (the same rule as dirty_suffix).
 at_release_tag() {
   [ -z "${DELU_PRERELEASE:-}" ] || return 1
   git rev-parse --git-dir >/dev/null 2>&1 || return 1
-  [ -z "$(git status --porcelain 2>/dev/null)" ] || return 1
+  [ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ] || return 1
   local v tag
   v=$(source_version)
   tag=$(git describe --exact-match --tags --match "v$v" HEAD 2>/dev/null || true)
@@ -131,11 +133,13 @@ build_id() {
   case $stamp in *+*) printf '%s\n' "${stamp#*+}" ;; *) printf '\n' ;; esac
 }
 
-# The Android versionCode and the macOS CFBundleVersion: strictly increasing with every commit.
+# The Android versionCode and the macOS CFBundleVersion: strictly increasing with every commit, and
+# always above every code the old version-derived scheme shipped.
 build_number() {
   if [ -n "${DELU_BUILD_NUMBER:-}" ]; then printf '%s\n' "$DELU_BUILD_NUMBER"; return 0; fi
   local n; n=$(git rev-list --count HEAD 2>/dev/null || true)
-  if [ -n "$n" ]; then printf '%s\n' "$n"; else android_code "$(source_version)"; fi
+  [ -n "$n" ] || die "no git history to count: pass DELU_BUILD_NUMBER (the number must keep growing)"
+  printf '%s\n' $(( VERSION_CODE_BASE + n ))
 }
 
 # The file name of a build output, from the stamp (docs/development/versioning.md). No directory.

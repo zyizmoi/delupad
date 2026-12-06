@@ -117,6 +117,10 @@ test *args:
 test-queue:
     scripts/test-queue.sh
 
+# The build stamp's rules: untracked files are clean, tracked changes are -dirty, the versionCode only grows (scripts/test-version.sh).
+test-version:
+    scripts/test-version.sh
+
 # Clippy as CI runs it: every crate but the app, all targets, warnings are errors. The app: 'just clippy-app'.
 clippy:
     cargo clippy --workspace --exclude delu-pad --all-targets -- -D warnings
