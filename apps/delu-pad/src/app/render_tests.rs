@@ -8619,6 +8619,8 @@ mod perf_hud_frame {
         gpui::render_counts::set_frame_recording(true);
         draw(cx, &ws, (1100., 800.));
         draw(cx, &ws, (1100., 800.));
+        // The test platform draws without presenting; the scene counts are recorded at present.
+        cx.update(|window, _| window.present_if_needed());
         let mut samples = [FrameSample::default(); FRAME_SAMPLES];
         let n = gpui::render_counts::copy_frames(&mut samples);
         let last = samples[..n].last().expect("a drawn frame");
@@ -8631,6 +8633,11 @@ mod perf_hud_frame {
             .saturating_add(last.prepaint_ns)
             .saturating_add(last.paint_ns);
         assert!(phases <= last.draw_ns, "{last:?}");
+        // The presented scene carries the window's chrome and every primitive is in the replay
+        // log. (The test window's text system draws no glyph sprites, so only the quads are a
+        // count the test can rely on.)
+        assert!(last.scene.quads > 0, "{last:?}");
+        assert!(last.scene.paint_operations >= last.scene.quads, "{last:?}");
         gpui::render_counts::set_frame_recording(false);
     }
 }

@@ -305,7 +305,7 @@ pub(crate) fn equation_numbers(doc: &crate::model::Document) -> HashMap<BlockId,
 }
 
 impl R<'_> {
-    fn text_el(
+    pub(super) fn text_el(
         &self,
         id: BlockId,
         text: &RichText,
@@ -319,7 +319,8 @@ impl R<'_> {
         spec.link_underline = !bm && self.focused && sel.head.block == id;
         // Vim's Visual covers the character under the caret, and the caret stays shown in it.
         let visual = !bm && self.ed.vim_in_visual();
-        let selection = if bm {
+        let covered = self.ed.text_drag_covers(id);
+        let selection = if bm || covered {
             None
         } else if visual {
             self.ed.vim_visual_range_in(id, &self.units)
@@ -329,6 +330,7 @@ impl R<'_> {
             core.range_in(id, &self.units)
         };
         let caret_here = !bm
+            && !covered
             && core.cell_sel.is_none()
             && sel.head.block == id
             && (sel.is_collapsed() || visual);
@@ -2622,6 +2624,8 @@ impl Editor {
         let table_overlay = self.table_drag_overlay();
         let block_dragging = self.block_drag.is_some();
         let block_overlay = self.block_drag_overlay(cx);
+        let text_dragging = self.text_drag_active();
+        let text_overlay = self.text_drag_overlay(cx);
         let image_dragging = self.resizing_image() || self.crop_dragging();
         let image_layer = self.image_drag_layer();
         let file_line = self.file_drop_line();
@@ -2733,21 +2737,38 @@ impl Editor {
                         }
                     });
                 }
-                if dragging {
+                if dragging || text_dragging {
                     let e = entity.clone();
-                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
                         if phase == DispatchPhase::Bubble {
-                            e.update(cx, |ed, cx| match ev.pressed_button {
-                                Some(MouseButton::Left) => ed.drag_to(ev.position, cx),
-                                // The button went up somewhere we didn't see.
-                                _ => ed.end_drag(None, cx),
+                            e.update(cx, |ed, cx| {
+                                if ed.text_drag_active() {
+                                    ed.text_drag_move(
+                                        ev.position,
+                                        ev.pressed_button == Some(MouseButton::Left),
+                                        window,
+                                        cx,
+                                    );
+                                } else {
+                                    match ev.pressed_button {
+                                        Some(MouseButton::Left) => ed.drag_to(ev.position, cx),
+                                        // The button went up somewhere we didn't see.
+                                        _ => ed.end_drag(None, cx),
+                                    }
+                                }
                             });
                         }
                     });
                     let e = entity.clone();
-                    window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                    window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
                         if phase == DispatchPhase::Bubble {
-                            e.update(cx, |ed, cx| ed.end_drag(Some(ev.position), cx));
+                            e.update(cx, |ed, cx| {
+                                if ed.text_drag_active() {
+                                    ed.drop_text_drag(Some(ev.position), window, cx);
+                                } else {
+                                    ed.end_drag(Some(ev.position), cx);
+                                }
+                            });
                         }
                     });
                 }
@@ -2897,6 +2918,7 @@ impl Editor {
                     ed.end_col_drag(window, cx);
                     ed.end_table_drag(window, cx);
                     ed.end_block_drag(Some(ev.position), window, cx);
+                    ed.drop_text_drag(Some(ev.position), window, cx);
                     ed.button_release(ev.position, cx);
                     ed.gap_release(ev.position, window, cx);
                     ed.end_drag(Some(ev.position), cx)
@@ -2937,6 +2959,7 @@ impl Editor {
             .children(col_overlay)
             .children(table_overlay)
             .children(block_overlay)
+            .children(text_overlay)
             .children(image_layer)
             .children(flash)
             .children(if zoom_badge.is_some() {
