@@ -1463,3 +1463,12 @@ activity; the Java side is outside the patch, as for 0107.)
   That line is the difference between what the panel can do and what it is doing, and it is what
   makes the next screenshot decisive: a 120 Hz panel and `panel 60 Hz` means the request is not
   landing, `panel 120 Hz` with a low fps means we are.
+
+**The active rate is pulled, not pushed (vendor 0115).** 0114 had the activity push
+`Display.getRefreshRate()` from a one-second `Handler` loop, which put a timer in every build,
+release included, and one wake-up a second into an app that is otherwise asleep at rest (`wake
+0.99/s` in the emulator HUD). The rate is only ever read by the HUD, so the platform now *pulls* it
+from the run loop, at most once a second, and only while `gpui::display_rate::tracking` is on —
+which the app turns on exactly while the HUD is shown. A build without the HUD never calls into
+Java for it, and a resting app never wakes for it; the emulator reads `wake 0.00/s` at rest where
+0114 read 0.99.
