@@ -893,7 +893,8 @@ impl Progress {
     pub fn shown(&self) -> bool {
         self.shown
     }
-    /// How far from `shown`, 0 to 1. A Playful spring goes a little past 1 and comes back.
+    /// How far from `shown`, 0 to 1. The room's curves never pass 1: a shrink or a grow is one
+    /// flow, not a bounce (owner, 6 Dec 2026).
     pub fn p(&self) -> f32 {
         self.p
     }
