@@ -1268,3 +1268,86 @@ use kqueue on macOS for the small flat folders, and remove the last 2/s.
 Reproduce the Android numbers with the example from the section above (`sh -s` script reading
 `voluntary_ctxt_switches` for `android_main` over 10 s and 30 s, and `dumpsys gfxinfo`); for macOS
 run the probe on a debug `cargo build -p delu-pad --bin delu-pad`.
+
+## Android: where a scrolling frame's CPU goes (6 Dec 2026)
+
+0109 put a frame on each display vsync, but the phone still reported 88.4 fps at **80.1 %** CPU with
+a 3.3 ms frame, and the emulator measured 46 % of a core for a 1.1 ms frame. A frame's cost was
+therefore not in the frame. This section is the search for the rest, and the instrument that shows
+it.
+
+**The frame the HUD timed was only half the frame.** `FrameSample::draw_ns` runs from the root
+layout to the end of paint; `PlatformWindow::draw` — the scene walk into GPU instances, the upload,
+the submission and the compositor hand-off — happens after it, in `Window::present`, and no counter
+covered it. Vendor patch 0111 times that call (`FrameSample::present_ns`) and the HUD shows it with
+the maximum over its ring, which is what catches a present that blocked on the swapchain:
+
+```
+fps 59.9 · frame avg 1.2 ms
+layout 0.2 · prepaint 0.2 · paint 0.3 ms
+present 5.6 · max 12.3 ms
+cpu 59.2% · rss 215 MiB
+```
+
+On the emulator (60 Hz, Vulkan on llvmpipe) a steady scrolling frame is **5.6 ms of present and
+1.2 ms of draw**: the larger half was invisible, and the phone's 3.3 ms figure has the same blind
+spot. The maximum earns its place as the tail metric: 12.3 ms in a steady scroll, and 150.8 ms for
+the frames right after launch, when the surface first attaches — exactly the spikes that cost a
+vsync while the average looks healthy.
+
+**Where the rest goes: simpleperf, 8 s of scripted swipes** (`simpleperf record -p <pid> -e
+cpu-clock -f 400 -g --duration 8`, then `report --sort dso`, 1,839 samples on the emulator):
+
+| Share | Where |
+|---:|---|
+| 56.3 % | `goldfish_pipe.ko` `writel` — the emulator's virtio GPU pipe, i.e. the frame leaving the guest |
+| 25.8 % | the rest of the kernel (`internal_get_user_pages_fast` 8.4 %, `mod_node_state` 3.9 %, folio pinning) |
+| **10.2 %** | **`libdelu_pad.so`: our code, GPUI's element tree, wgpu's encode** |
+| 2.5 % | `libart` (the GameActivity host) |
+| 1.9 % | `libc` |
+| 1.1 % | `vulkan.ranchu.so` (the emulator's Vulkan driver) |
+
+The inclusive view says the same thing from the other end: **81.2 % of the process's sampled CPU is
+under `Window::present` → `WgpuRenderer::draw`**, and most of that is `el0_svc`/`do_el0_svc` — system
+time in the emulator's GPU transport, not arithmetic. Inside our 10 %, the profile is flat: the
+largest single symbol is 2.1 % (`Editor::render_editor`), followed by allocation, style refinement
+and scene insertion at 1–2 % each. There is no hot function to fix.
+
+**What it is not.** A drag and a fling cost the same per frame on the emulator — 0.69 ticks of
+`android_main` per frame (6.9 ms) for 163 drag frames and 85 fling frames alike — so input dispatch,
+touch and gesture maths are not the cost. The HUD is not either: `just apk` has no HUD at all, and
+the personal build's overlay only re-renders when its text changes (3 Hz).
+
+**The build profiles are not the problem.** `just apk` and the personal build both use
+`[profile.android]`: inherits `release`, opt-level 2, `lto = "off"`, 16 codegen units,
+`strip = "symbols"`, `debug = false`. `VARIANT=release` uses `[profile.android-release]`: opt-level
+`s`, fat LTO, one codegen unit, `panic = "abort"`, stripped. Our own crate is *not* built at
+opt-level 0 (that override is `[profile.dev.package.delu-pad]`, which only applies to the `dev`
+profile).
+
+`debug` and the symbol table do not touch RSS: they live in sections outside every `PT_LOAD`
+segment, so they are never mapped. Measured on the same tree, the same APK with
+`CARGO_PROFILE_ANDROID_STRIP=none`:
+
+| | stripped (shipped) | with symbols |
+|---|---:|---:|
+| `libdelu_pad.so` on disk | 63.1 MB | 103.4 MB |
+| of which `.symtab`/`.strtab`/`.debug_*` | 0 | 44.7 MB |
+| `PT_LOAD` `R E` segment | 0x3945190 (57.3 MiB) | 0x395a220 (57.4 MiB) |
+| APK | 66.9 MB | 111.6 MB |
+| RSS (`dumpsys meminfo`) | 208 MiB (212,980 kB) | 210 MiB (214,520 kB) |
+
+So the 313 MiB on the phone is mapped code that gets touched (the 57 MiB executable segment plus
+`.art`/`.jar` for the Java host) and the native heap (fonts, atlas pages, uploads), not debug info.
+Stripping more would not help; the honest lever there is `opt-level = "s"` + fat LTO in the release
+variant, which already makes a 45.7 MB `.so`. For profiling, build once with
+`CARGO_PROFILE_ANDROID_STRIP=none just apk`; for panic addresses in a shipped build, the release
+profile would need `debug = "line-tables-only"` and `split-debuginfo = "packed"` so a `.dwp` can be
+kept beside the APK — `strip = "symbols"` alone leaves nothing to resolve.
+
+**Next, on the phone's own numbers.** The `present` line is the missing figure: if it is a few
+milliseconds, the frame's cost is the GPU pipeline and the way to 120 fps is fewer, cheaper
+instances; if its maximum is near a refresh interval, the present blocked on the swapchain and the
+image count (or a frame timeline) is the lever. At 120 Hz the callback arrives about 4 ms before the
+vsync it is for, so a frame that takes longer than about 12 ms misses a vsync: the misses are a tail,
+and the maximum is the number to watch.
