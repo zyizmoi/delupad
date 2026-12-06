@@ -693,7 +693,7 @@ impl Editor {
         let rects = self.cache.borrow().get(&lr.0)?.rects_for(lr.1.clone());
         let first = *rects.first()?;
         let union = rects.iter().skip(1).fold(first, |a, b| a.union(b));
-        let view_top = self.list.viewport_bounds().top();
+        let view_top = self.page.viewport_bounds().top();
         let x = union.center().x - px(CARD_W / 2.);
         let above = first.top() - px(7. + CARD_H) >= view_top;
         let (pos, corner) = if above {

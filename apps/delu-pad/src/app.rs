@@ -3822,6 +3822,8 @@ pub(crate) const HEADER_ACTIONS_H: f32 = 32.;
 /// (添加文件夹, the toggle). 2, the folder header's spacing since #421.
 pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 
+#[cfg(all(test, target_os = "macos"))]
+mod offscreen_capture;
 #[cfg(test)]
 mod render_tests;
 
