@@ -8,8 +8,6 @@ package app.delu.pad;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.Display;
 import android.view.WindowManager;
 
@@ -24,15 +22,7 @@ public class MainActivity extends GameActivity {
         System.loadLibrary("delu_pad");
     }
 
-    /** Pushes the active display rate once a second; the Perf HUD shows it (delu 0114). */
-    private final Handler refreshRateHandler = new Handler(Looper.getMainLooper());
-    private final Runnable refreshRateTick = new Runnable() {
-        @Override
-        public void run() {
-            reportPanelRefreshRate();
-            refreshRateHandler.postDelayed(this, 1000);
-        }
-    };
+
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,14 +38,6 @@ public class MainActivity extends GameActivity {
         super.onCreate(savedInstanceState);
         // A display handed over during onCreate (fold, rotation) reports again.
         reportDisplayRefreshRate();
-        // The active rate, once a second: the top rate above is what the panel *can* do.
-        refreshRateHandler.post(refreshRateTick);
-    }
-
-    @Override
-    protected void onDestroy() {
-        refreshRateHandler.removeCallbacks(refreshRateTick);
-        super.onDestroy();
     }
 
     /**
@@ -128,15 +110,19 @@ public class MainActivity extends GameActivity {
         return display != null ? display : getWindowManager().getDefaultDisplay();
     }
 
-    /** The rate the display is running at now, for the Perf HUD's "panel N Hz". */
-    private void reportPanelRefreshRate() {
+    /**
+     * The rate the display is running at now, for the Perf HUD's "panel N Hz".
+     *
+     * Pulled by the native side at most once a second, and only while the Perf HUD reads it: a
+     * pushed timer would keep the UI thread waking in every build, including the ones that never
+     * show the number (delu 0115).
+     */
+    public float panelRefreshRate() {
         try {
             Display display = currentDisplay();
-            if (display != null) {
-                NativeBridge.setPanelRefreshRate(display.getRefreshRate());
-            }
+            return display == null ? 0f : display.getRefreshRate();
         } catch (RuntimeException ignored) {
-            // No display (tearing down): the last reported rate stands.
+            return 0f;
         }
     }
 

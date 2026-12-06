@@ -77,10 +77,15 @@ fn visible() -> bool {
     DEVELOPER.load(Ordering::Relaxed) && !HIDDEN.load(Ordering::Relaxed)
 }
 
-/// Turn GPUI's sampling on with the HUD and off with it, so a hidden HUD records nothing.
+/// Turn GPUI's sampling on with the HUD and off with it, so a hidden HUD records nothing. The
+/// same switch tells the platform whether anything reads the display's active refresh rate: nothing
+/// asks for it in a build that does not show the HUD (delu 0115).
 fn apply_recording(cx: &mut App) {
     let on = visible();
     gpui::render_counts::set_frame_recording(on);
+    // The same switch: nothing asks the platform for the display's active rate in a build that
+    // does not show the HUD (delu 0115).
+    gpui::display_rate::set_tracking(on);
     // One line, in the dev build's log: a probe run can tell an overlay-on run from an overlay-off one.
     if on {
         eprintln!("perf-hud: overlay shown");
