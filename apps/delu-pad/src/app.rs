@@ -4058,20 +4058,31 @@ impl Workspace {
         };
         crate::delu_mobile::metrics::set_slide(slide);
         let sb_on = sb_shown || self.sidebar_open || sb_p > 0.;
+        // A cached view replays last frame's prepaint and paint, hitboxes included, and a slide's
+        // element offset is not in its cache key: cached through a move, it answers where it used to
+        // paint (the phone bars' bug, 9e402e09). Today the root's animation-frame notify dirties the
+        // cached regions on every moving frame, so the slide is right; this makes the rule local to
+        // the sidebar, so a later change to that notify cannot bring the stale hitboxes back. A move
+        // renders it inline for its few frames; at rest it is cached again.
+        let sidebar_moving = self.sidebar_progress.moving();
         let sidebar = match layout {
             // phones have the library screen, overlay widths the drawer (below)
             crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Overlay => None,
             crate::delu_mobile::Layout::Docked if sb_on && !settings_view => Some(if touch {
-                if crate::devtools::baseline() {
+                if crate::devtools::baseline() || sidebar_moving {
                     self.render_touch_sidebar(sb_w, window, cx)
                 } else {
                     self.cached_touch_sidebar(sb_w, cx)
                 }
+            } else if sidebar_moving {
+                self.render_delu_sidebar(sb_w, window, cx)
             } else {
                 self.cached_sidebar(sb_w, cx)
             }),
             _ if sb_on => Some(if settings_view {
                 self.render_settings_sidebar(window, cx)
+            } else if sidebar_moving {
+                self.render_delu_sidebar(sb_w, window, cx)
             } else {
                 self.cached_sidebar(sb_w, cx)
             }),

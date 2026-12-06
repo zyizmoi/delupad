@@ -66,9 +66,6 @@ pub(crate) struct SidebarModel {
     /// order (B2-25). Rebuilt with the counts, so a frame only reads what it draws.
     pub quick: [Vec<usize>; 3],
     pub rows: Rc<Vec<TreeRow>>,
-    /// The rows the phone library shows: `rows` without the desktop sidebar's "Show all n"
-    /// rows, which the phone list never had. Built with `rows`, so a frame indexes it.
-    pub phone_rows: Rc<Vec<usize>>,
     /// The list's scroll position, kept across rebuilds.
     pub scroll: UniformListScrollHandle,
     /// Times the tree's rows were built (tests, devtools).
@@ -86,7 +83,6 @@ impl Default for SidebarModel {
             counts: Rc::default(),
             quick: Default::default(),
             rows: Rc::new(vec![]),
-            phone_rows: Rc::new(vec![]),
             scroll: UniformListScrollHandle::new(),
             rebuilds: 0,
             built: Default::default(),
@@ -289,14 +285,7 @@ impl Workspace {
         }
         let counts = self.sidebar_model.counts.clone();
         let rows = self.build_tree_rows(single, &counts);
-        let phone_rows = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.hidden.is_none())
-            .map(|(i, _)| i)
-            .collect();
         self.sidebar_model.rows = Rc::new(rows);
-        self.sidebar_model.phone_rows = Rc::new(phone_rows);
         self.sidebar_model.rows_key = Some(key);
         self.sidebar_model.rebuilds += 1;
     }

@@ -40,6 +40,11 @@ pub struct Change {
 #[non_exhaustive]
 pub enum WatchBatch {
     /// Files that changed, each once, sorted by path.
+    ///
+    /// A folder (or the vault root) in a batch covers everything under it: FSEvents may coalesce
+    /// a batch to an ancestor. When the batch names no file, that is reported as
+    /// [`WatchBatch::Rescan`] instead, since the notes it covers cannot be known without
+    /// reading them.
     Changes(Vec<Change>),
     /// The operating system dropped events (or too many arrived). Treat every file as possibly
     /// changed: [`apply`] re-reads the whole vault.
@@ -73,9 +78,9 @@ impl std::fmt::Debug for VaultWatcher {
     }
 }
 
-/// Maps an absolute path under `root` to the change it stands for, or `None` if it is not a
-/// vault file we report.
-fn to_change(root: &Path, path: &Path) -> Option<Change> {
+/// The vault-relative path of `path`, or `None` if it is outside `root` or inside the app's own
+/// metadata (`.git`, temporary files). The root itself is `Some("")`: it covers the whole vault.
+fn vault_rel(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?;
     let mut parts = Vec::new();
     for c in rel.components() {
@@ -85,7 +90,15 @@ fn to_change(root: &Path, path: &Path) -> Option<Change> {
         }
         parts.push(name);
     }
-    let path_in_vault = VaultPath::new(parts.join("/")).ok()?;
+    Some(parts.join("/"))
+}
+
+/// Maps an absolute path under `root` to the change it stands for, or `None` if it is not a
+/// vault file we report. The batch path is [`batch_of`]; this is the single-path form its tests
+/// read.
+#[cfg(test)]
+fn to_change(root: &Path, path: &Path) -> Option<Change> {
+    let path_in_vault = VaultPath::new(vault_rel(root, path)?).ok()?;
     match fs::metadata(path) {
         Ok(m) if m.is_dir() => None,
         Ok(_) => Some(Change {
@@ -97,6 +110,41 @@ fn to_change(root: &Path, path: &Path) -> Option<Change> {
             kind: ChangeKind::Removed,
         }),
     }
+}
+
+/// The batch for the paths one debounced window reported.
+///
+/// FSEvents coalesces a batch to an ancestor directory instead of naming the children. A
+/// directory path therefore covers its subtree, and a batch that names nothing else may stand
+/// for a change filtered down to nothing: without this the app was never woken for a coalesced
+/// edit. When the same batch names files too, the directory is a save's mtime event (Delu's own
+/// writes are a temp file, a rename and the directory's mtime): re-reading every note after each
+/// save would burn power, so the named files are the batch.
+fn batch_of(root: &Path, paths: &[PathBuf]) -> WatchBatch {
+    let mut changes = Vec::new();
+    let mut directory = false;
+    for path in paths {
+        let Some(rel) = vault_rel(root, path) else {
+            continue;
+        };
+        let kind = match fs::metadata(path) {
+            Ok(m) if m.is_dir() => {
+                directory = true;
+                continue;
+            }
+            Ok(_) => ChangeKind::Changed,
+            Err(_) => ChangeKind::Removed,
+        };
+        if let Ok(path) = VaultPath::new(rel) {
+            changes.push(Change { path, kind });
+        }
+    }
+    if directory && changes.is_empty() {
+        return WatchBatch::Rescan;
+    }
+    changes.sort_by(|a, b| a.path.cmp(&b.path));
+    changes.dedup();
+    WatchBatch::Changes(changes)
 }
 
 impl VaultWatcher {
@@ -153,13 +201,8 @@ impl VaultWatcher {
             move |res: Result<DebouncedEventBatch, notify::Error>| {
                 let batch = res.map(|batch| match batch {
                     DebouncedEventBatch::Events(events) => {
-                        let mut changes: Vec<Change> = events
-                            .iter()
-                            .filter_map(|e| to_change(&base, &e.path))
-                            .collect();
-                        changes.sort_by(|a, b| a.path.cmp(&b.path));
-                        changes.dedup();
-                        WatchBatch::Changes(changes)
+                        let paths: Vec<PathBuf> = events.iter().map(|e| e.path.clone()).collect();
+                        batch_of(&base, &paths)
                     }
                     _ => WatchBatch::Rescan,
                 });
@@ -445,6 +488,40 @@ mod tests {
         );
         assert_eq!(to_change(dir.path(), Path::new("/somewhere/else.md")), None);
         assert_eq!(to_change(dir.path(), dir.path()), None);
+    }
+
+    #[test]
+    fn a_batch_on_an_ancestor_covers_the_notes_below_it() {
+        let dir = root();
+        let file = dir.path().join("Essays/a.md");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "x").unwrap();
+        // FSEvents coalesces a write to the watched root, or to the folder above the file: with
+        // no file named, the batch stands for everything under it.
+        assert_eq!(
+            batch_of(dir.path(), &[dir.path().to_path_buf()]),
+            WatchBatch::Rescan
+        );
+        assert_eq!(
+            batch_of(dir.path(), &[dir.path().join("Essays")]),
+            WatchBatch::Rescan
+        );
+        // A file is still a file, and the app's own folders stay silent.
+        assert!(matches!(
+            batch_of(dir.path(), std::slice::from_ref(&file)),
+            WatchBatch::Changes(changes) if changes.len() == 1
+        ));
+        fs::create_dir_all(dir.path().join(".git/objects")).unwrap();
+        assert_eq!(
+            batch_of(dir.path(), &[dir.path().join(".git/objects")]),
+            WatchBatch::Changes(Vec::new())
+        );
+        // A save by Delu itself names the note and its folder: the note is the batch, not a
+        // whole-vault rescan.
+        assert!(matches!(
+            batch_of(dir.path(), &[dir.path().to_path_buf(), file]),
+            WatchBatch::Changes(changes) if changes.len() == 1
+        ));
     }
 
     #[test]
