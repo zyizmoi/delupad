@@ -954,7 +954,7 @@ impl Editor {
                 .flatten()
         });
         let carried = self.selection_carried();
-        let inline = reflow.is_some() && carried.as_ref().is_some_and(|c| c.rows.len() <= 1);
+        let inline = reflow.is_some();
         if let Some(d) = self.text_drag.as_mut() {
             d.at = at;
             d.phase = Phase::Moving;
