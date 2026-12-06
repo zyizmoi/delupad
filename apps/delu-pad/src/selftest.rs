@@ -176,7 +176,7 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
         }
     }
     let json = serde_json::json!({
-        "app": "delu", "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+        "app": "delu", "version": crate::buildinfo::display(), "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
         "exe": exe, "library": library, "ok": ok, "ms": start.elapsed().as_millis() as u64, "scenarios": all,
     });
     if let Some(p) = report.parent() {

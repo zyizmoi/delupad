@@ -36,9 +36,10 @@ if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
     "$out/delu_pad_bg.wasm" -o "$out/delu_pad_bg.wasm.opt" && mv "$out/delu_pad_bg.wasm.opt" "$out/delu_pad_bg.wasm"
 fi
 # The build stamp (docs/development/versioning.md): version.json and a <meta name="delu-version"> so a
-# bug report from a browser can say which build it is. About 150 bytes. The commit date, not the build
-# time, keeps the output reproducible. The wasm itself learns its commit only from DELU_BUILD_ID (set
-# by the nightly), so a local commit never forces a rebuild; __delu.version() reports the page stamp.
+# bug report from a browser can say which build it is, and which UTC time it was built. About 150 bytes.
+# The stamp is the watcher's own time: each rebuild takes a new one (scripts/web-dev.sh). It is written
+# after cargo and never passed to it, so a rebuild with nothing new to compile compiles nothing; the web
+# app reads the meta at startup (apps/delu-pad/src/buildinfo.rs). SOURCE_DATE_EPOCH makes it reproducible.
 root=$repo
 stamp=$("$root/scripts/version.sh" stamp)
 pre=${stamp%%+*}

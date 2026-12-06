@@ -178,8 +178,9 @@ else
 fi
 
 # One build stamp for the run: the container builds a bind-mounted checkout it does not own, so it
-# cannot ask git itself (scripts/version.sh reads these back).
-stamp=$("$root/scripts/version.sh" stamp)
+# cannot ask git or the clock itself (scripts/version.sh reads these back). The time is taken here,
+# once, and DELU_STAMP carries it into every artefact of the run.
+stamp=$("$root/scripts/version.sh" stamp); export DELU_STAMP="$stamp"
 build_id=$("$root/scripts/version.sh" build-id)
 build_number=$("$root/scripts/version.sh" build-number)
 

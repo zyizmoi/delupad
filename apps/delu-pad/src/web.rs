@@ -245,8 +245,8 @@ fn status(text: &str) {
 pub fn main() {
     crate::startup::mark("web:main");
     gpui_platform::web_init();
-    // The page's build stamp (VERSIONING.md section 3): a local wasm build has no
-    // DELU_BUILD_ID, and About still names the commit the page was served from.
+    // The page's build stamp (VERSIONING.md section 3): the web build passes no DELU_STAMP to
+    // cargo, and About still names the build that served the page.
     if let Some(stamp) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.query_selector("meta[name=delu-version]").ok().flatten())

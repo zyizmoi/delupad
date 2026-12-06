@@ -11,10 +11,10 @@ else echo 'Install ImageMagick to generate the Linux icon.' >&2; exit 1
 fi
 features=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then features=(--features "$DELU_APP_FEATURES"); fi
-# The stamp for the names below, and the commit About shows. scripts/version.sh reads DELU_STAMP,
-# DELU_BUILD_ID and DELU_BUILD_NUMBER back when the caller (scripts/linux-personal.sh) passes them.
+# One stamp for the names, the desktop entry and the binaries: the container host names it, so the
+# time is the host's build time and never a second clock reading here.
+stamp=$(scripts/version.sh stamp); export DELU_STAMP="$stamp"
 DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
-stamp=$(scripts/version.sh stamp)
 personal=()
 if [ "${DELU_PERSONAL:-0}" = 1 ]; then personal=(--personal); fi
 name=$(scripts/version.sh artifact linux --arch "$(uname -m)" --format tar "${personal[@]+"${personal[@]}"}")
