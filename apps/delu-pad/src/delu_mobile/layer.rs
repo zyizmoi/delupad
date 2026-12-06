@@ -36,6 +36,8 @@ pub(crate) struct TouchLayer {
     /// The phone bar's "more" page is open.
     more: bool,
     drag: Option<Edge>,
+    /// A long press lifted a selection; the finger moves the run.
+    lifting: bool,
     /// "Hide keyboard" was pressed: the toolbar stays away until the next tap in the text.
     dismissed: bool,
     /// The on-screen keyboard was up at the last frame. It coming back is the "next tap in the
@@ -98,6 +100,7 @@ impl TouchLayer {
             ed,
             more: false,
             drag: None,
+            lifting: false,
             dismissed: false,
             kbd: false,
             geo: Rc::default(),
@@ -201,6 +204,22 @@ impl TouchLayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.ed.read(cx).text_drag_active() {
+            self.lifting = true;
+            self.more = false;
+            self.dismissed = false;
+            cx.notify();
+            return true;
+        }
+        let lifted = self.ed.update(cx, |e, cx| e.touch_lift_at(p, window, cx));
+        if lifted {
+            self.lifting = true;
+            self.more = false;
+            self.dismissed = false;
+            cx.notify();
+            return true;
+        }
+        self.lifting = false;
         let ok = self
             .ed
             .update(cx, |e, cx| e.touch_select_word_at(p, window, cx));
@@ -400,8 +419,31 @@ impl Render for TouchLayer {
                                 }
                             }
                             TouchPhase::Moved if window.has_long_press_capture(&tt) => {
-                                let (p, ed) = (e.position, tt.read(cx).ed.clone());
-                                ed.update(cx, |ed, cx| ed.touch_extend_to(p, cx));
+                                let (p, ed, lifting) =
+                                    (e.position, tt.read(cx).ed.clone(), tt.read(cx).lifting);
+                                ed.update(cx, |ed, cx| {
+                                    if lifting {
+                                        ed.text_drag_move(p, true, window, cx)
+                                    } else {
+                                        ed.touch_extend_to(p, cx)
+                                    }
+                                });
+                            }
+                            TouchPhase::Ended | TouchPhase::Cancelled
+                                if window.has_long_press_capture(&tt) =>
+                            {
+                                let (p, ed, lifting) =
+                                    (e.position, tt.read(cx).ed.clone(), tt.read(cx).lifting);
+                                tt.update(cx, |l, _| l.lifting = false);
+                                ed.update(cx, |ed, cx| {
+                                    if lifting {
+                                        if e.phase == TouchPhase::Ended {
+                                            ed.drop_text_drag(Some(p), window, cx);
+                                        } else {
+                                            ed.cancel_text_drag(window, cx);
+                                        }
+                                    }
+                                });
                             }
                             _ => {}
                         }
