@@ -9936,3 +9936,113 @@ fn the_phone_footer_keeps_the_file_count_whole_at_390(cx: &mut TestAppContext) {
         "the name is what gives way: {name:?} vs {wide_name:?}"
     );
 }
+
+/// QA 60 F3, the cached-region half: a cached view replays its prepaint and paint, hitboxes included,
+/// with the element offset of the frame it recorded, and a slide's offset is not in its cache key (the
+/// phone bars' bug, 9e402e09). A sidebar on its way in renders inline, so at 1100 x 800 with a finger
+/// its rows answer where they paint through the slide, a tap mid-slide acts on the row under it, and
+/// once the slide lands the row answers at its rest place.
+#[gpui::test]
+fn the_touch_sidebar_answers_where_it_paints_through_its_slide(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let files: Vec<(String, String)> = (0..12)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = false;
+    });
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1100., 800.));
+    draw(cx, &ws, (1100., 800.));
+    assert_eq!(
+        crate::delu_mobile::metrics::current(),
+        crate::delu_mobile::Layout::Docked,
+        "the touch sidebar's width"
+    );
+    assert!(
+        cx.debug_bounds("sb-settings").is_none(),
+        "the sidebar starts hidden"
+    );
+    // the row the tap will take: a note that is not the open one
+    let (id, before) = ws.read_with(cx, |w, _| {
+        (
+            w.entries
+                .iter()
+                .find(|e| Some(&e.id) != w.current.as_ref())
+                .map(|e| e.id.clone())
+                .expect("another note"),
+            w.current.clone(),
+        )
+    });
+    let sel: &'static str = Box::leak(format!("tr-doc-{id}").into_boxed_str());
+    // open it: the first frame of the move, then a frozen moment a fifth of the way in
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    draw(cx, &ws, (1100., 800.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(60)));
+    draw(cx, &ws, (1100., 800.));
+    let slide = crate::delu_mobile::metrics::slide();
+    assert!(slide > 1., "the sidebar is on its way in: {slide}");
+    assert!(
+        ws.read_with(cx, |w, _| w.sidebar_progress.moving()),
+        "the move is in flight"
+    );
+    let mid = cx
+        .debug_bounds(sel)
+        .expect("the row is drawn through the slide");
+    assert!(
+        mid.origin.x < px(0.),
+        "the row is still partly off the left edge: {mid:?}"
+    );
+    // what is drawn is what answers: the row's visible part hits it
+    let on_it = point(px(16.), mid.center().y);
+    assert!(mid.contains(&on_it), "{mid:?} holds {on_it:?}");
+    let hits = cx.update(|window, _| window.debug_hit(on_it));
+    assert!(
+        hits.iter().any(|h| h == &sel),
+        "{sel} answers where it paints mid-slide: {mid:?} hits {hits:?}"
+    );
+    // a point the row will cover once landed (its right part) is not the row yet
+    let later = point(px(230.), mid.center().y);
+    assert!(!mid.contains(&later), "{mid:?} does not hold {later:?} yet");
+    let hits = cx.update(|window, _| window.debug_hit(later));
+    assert!(
+        !hits.iter().any(|h| h == &sel),
+        "{sel} answers at a place it does not paint mid-slide: hits {hits:?}"
+    );
+    // and the tap acts on the row under it, not on whatever used to be there
+    cx.simulate_click(on_it, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1100., 800.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(id.clone()),
+        "the tap opened {sel}, not the page under its old place"
+    );
+    assert_ne!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        before,
+        "a different note than before the tap"
+    );
+    // the landing: the row at rest answers at its rest place, including the point above
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    draw(cx, &ws, (1100., 800.));
+    draw(cx, &ws, (1100., 800.));
+    assert_eq!(crate::delu_mobile::metrics::slide(), 0., "the move landed");
+    assert!(!ws.read_with(cx, |w, _| w.sidebar_progress.moving()));
+    let landed = cx.debug_bounds(sel).expect("the row at rest");
+    assert!(
+        landed.origin.x >= px(0.) && landed.origin.x > mid.origin.x + px(40.),
+        "the row came in with the slide: {mid:?} -> {landed:?}"
+    );
+    for at in [landed.center(), later] {
+        let hits = cx.update(|window, _| window.debug_hit(at));
+        assert!(
+            hits.iter().any(|h| h == &sel),
+            "{sel} answers at its rest place: {landed:?} hits {hits:?}"
+        );
+    }
+    crate::design::motion::freeze(None);
+}
