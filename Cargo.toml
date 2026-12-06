@@ -119,6 +119,12 @@ opt-level = 3
 debug = false
 codegen-units = 16
 
+# `just hot` (scripts/mac-hot.sh): dx 0.7.10 builds a desktop app with an adhoc profile named
+# `desktop-dev` that inherits `dev`. Naming it here gives the queued warm-up build the same
+# profile and target directory, so dx's first build finds the dependency tree already compiled.
+[profile.desktop-dev]
+inherits = "dev"
+
 # Shipped packages (scripts/release.sh and the other packaging scripts) build
 # with `--profile dist` into target/dist: whole-program LTO and no symbol table,
 # a third smaller than `release`. `release` stays the quick everyday build that

@@ -65,7 +65,7 @@ web-release:
 android *args:
     env "$@" scripts/android-dev.sh
 
-# Debug APK only, into target/android (scripts/android-build.sh).
+# Debug APK only (with the Perf HUD), into target/android (scripts/android-build.sh).
 apk *args:
     env "$@" scripts/android-build.sh
 
@@ -77,7 +77,7 @@ apk-personal *args:
 linux-personal *args:
     scripts/linux-personal.sh "$@"
 
-# Android compile check, no APK: the APK's target, profile and features (scripts/android-check.sh).
+# Android compile check, no APK: the APK's target and profile (scripts/android-check.sh; PERF_HUD=1 adds the debug APK's Perf HUD).
 android-check *args:
     env "$@" scripts/android-check.sh
 
@@ -133,7 +133,7 @@ clippy-app:
 fmt *args:
     cargo xtask fmt "$@"
 
-# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, version, size ('just guard brand').
+# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, version, size ('just guard brand').
 guard *args:
     cargo xtask guard "$@"
 
@@ -154,11 +154,17 @@ clean-agents *args:
     scripts/clean-agents.sh "$@"
 
 # Dev recipes. Hot-patching is dev only: see docs/research/research-hot-reload.md.
+# Every dev recipe carries the Perf HUD (feature perf-hud): ⌘⇧P, or ⌘⌥⇧P where the browser keeps
+# it, and the first press also turns developer mode on (docs/development/perf-hud.md).
 
-# Hot-patch the native macOS app on a scratch library (launches the GUI: owner only).
+# Hot-patch the native macOS app on a scratch library (launches the GUI: owner only). Its first full build is queued; dx serve and its patch rebuilds stay outside the queue.
 hot:
     scripts/mac-hot.sh
 
 # Fail if the hotpatch feature can reach a release or CI build.
 check-no-hotpatch:
     cargo xtask guard no-hotpatch
+
+# Fail if the Perf HUD feature can reach a release or CI build.
+check-no-perf-hud:
+    cargo xtask guard no-perf-hud

@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Quick web build of the Delu Pad app (release profile, no wasm-opt), served on 127.0.0.1:${PORT:-8791}.
 # Ctrl-C stops the server. SKIP_BUILD=1 only serves what is already built.
+# The quick build carries the Perf HUD (PERF_HUD=1); the release web build never does.
 # The server (scripts/web-serve.py) sends Cache-Control: no-cache on everything, and the wasm URL
 # carries a content hash (platforms/web/build.sh), so a reload never gets an older build (QA 56 E1).
 #   WATCH=1 scripts/web-dev.sh   rebuild on changes (needs watchexec); an open page reloads when a build lands
@@ -148,7 +149,9 @@ build() {
   drop_dead_staging
   rm -rf "$stage"
   local log="$pool/build-$WEB_DEV_INSTANCE.log" rc
-  FAST=1 "$build_script" "$stage" 2>&1 | tee "$log"
+  # PERF_HUD: every quick web build is a dev build and carries the Perf HUD (platforms/web/build.sh
+  # adds the feature only for FAST builds that ask). CI's FAST build never sets it.
+  FAST=1 PERF_HUD=1 "$build_script" "$stage" 2>&1 | tee "$log"
   rc=${pipestatus[1]}
   if [ "$rc" -eq 0 ] && [ -f "$stage/delu_pad.js" ] && [ -f "$stage/delu_pad_bg.wasm" ]; then
     if [ "${WATCH:-0}" = 1 ]; then inject_reload "$stage"; fi
@@ -179,6 +182,7 @@ fi
 if [ -z "${SKIP_BUILD:-}" ]; then build; elif [ "${WATCH:-0}" = 1 ]; then adopt_out; inject_reload "$out"; fi
 
 echo "serving $out on http://127.0.0.1:$port/"
+echo "performance overlay: ⌘⇧P, or ⌘⌥⇧P where the browser keeps it (first press turns developer mode on)"
 if [ "${WATCH:-0}" = 1 ]; then
   start_server() {
     python3 "$root/scripts/web-serve.py" --directory "$out" --port "$port" --bind 127.0.0.1 &

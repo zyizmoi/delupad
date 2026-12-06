@@ -2939,6 +2939,8 @@ impl Workspace {
     fn developer_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
         let key = crate::shortcuts::hint("workspace::TogglePerfHud", "⌘⇧P");
+        // A browser may keep the first stroke for itself, so dev builds also take ⌥⇧⌘P.
+        let alt = crate::shortcuts::keys("cmd-alt-shift-p");
         div().w_full().flex().flex_col().gap(px(SECTION_GAP))
             .child(group("group-developer", Some(tr("开发", "Developer")), vec![
                 row(tr("开发者模式", "Developer mode"),
@@ -2950,8 +2952,8 @@ impl Workspace {
                             crate::settings::prefs().developer_mode, cx);
                     }))).into_any_element(),
                 row(tr("性能浮层", "Performance overlay"),
-                    Some(tr("帧时间、输入延迟、CPU、内存、唤醒次数和缓存命中率，在窗口右上角。开发者模式打开时，按 {key} 开关它。",
-                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, bottom-left above the status bar or the phone's dock. Drag it anywhere inside the safe area; double-click or its reset control puts it back. Use {key} to toggle it while developer mode is on.").replace("{key}", key).into()),
+                    Some(tr("帧时间、输入延迟、CPU、内存、唤醒次数和缓存命中率，在窗口右上角。按 {key} 开关它，浏览器占用这个键时按 {alt}；开发版第一次按会同时打开开发者模式。",
+                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, bottom-left above the status bar or the phone's dock. Drag it anywhere inside the safe area; double-click or its reset control puts it back. {key} toggles it, or {alt} where a browser keeps the first; the first press in a dev build also turns developer mode on.").replace("{key}", key).replace("{alt}", alt).into()),
                     keycap("perf-hud-key", key, false)).into_any_element(),
             ]))
             .into_any_element()
