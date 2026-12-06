@@ -242,12 +242,19 @@ impl Editor {
         }
     }
 
-    /// Pane size for this frame's layout (last frame's page viewport).
+    /// Pane size for this frame's layout: the width the page is laid out at now
+    /// (`design::measure`, set in prepaint just before this render) with the page viewport's
+    /// height (a frame behind, and unchanged by the sidebar). The page publishes its viewport in
+    /// its own prepaint, after this render — using its width would lay the text column and the
+    /// margin out for the room the last frame had, so the page sat a half-room off on the frame
+    /// the sidebar landed (`design::measure`).
     pub(super) fn pane_size(&self) -> Size<Pixels> {
         let v = self.page.viewport_bounds().size;
+        let w = crate::design::measure::reported_width().map_or(v.width, px);
         if v.width > px(0.) {
-            PANE.with(|p| p.set(v));
-            v
+            let size = size(w, v.height);
+            PANE.with(|p| p.set(size));
+            size
         } else {
             PANE.with(|p| p.get())
         }

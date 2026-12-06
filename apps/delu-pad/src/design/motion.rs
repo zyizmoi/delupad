@@ -48,8 +48,10 @@ pub const NODE_SETTLE: Duration = Duration::from_millis(520);
 pub const SIDEBAR_IN: Duration = Duration::from_millis(200);
 /// The sidebar leaving at Gentle: 140 ms, `ease_in`.
 pub const SIDEBAR_OUT: Duration = Duration::from_millis(140);
-/// The sidebar at Playful: damping ratio 0.70, 4.6 % overshoot, over 300 ms.
-pub const SIDEBAR_SPRING: Duration = Duration::from_millis(300);
+/// The sidebar's room at Playful: 300 ms on `ease_out`. The page, its text column and the margin
+/// cards never pass their place (owner, 6 Dec 2026: a shrink and a grow must read as one smooth
+/// flow, not a bounce); T3's bent edge carries the Playful character instead.
+pub const SIDEBAR_MOVE: Duration = Duration::from_millis(300);
 /// The sidebar edge's bow at its peak, as the cubic's control offset (T3's page turned down): the
 /// curve itself reaches about three quarters of it, so the visible edge bows about 10.5 px.
 pub const BEND: f32 = 14.;
@@ -385,8 +387,6 @@ pub enum Travel {
     By(f32, f32),
     /// From its own height below (a sheet rising from the bottom edge).
     OwnHeight,
-    /// From its own width to the left (a drawer sliding in).
-    OwnWidthLeft,
 }
 
 /// Which curve the travel follows (the spec's table in `docs/plans/motion-v2.md` §3.2). The fade is
@@ -475,7 +475,6 @@ fn small(travel: Travel) -> Travel {
         Travel::None => Travel::None,
         Travel::By(dx, dy) => Travel::By(at_most(dx), at_most(dy)),
         Travel::OwnHeight => Travel::By(0., GENTLE_SHIFT),
-        Travel::OwnWidthLeft => Travel::By(-GENTLE_SHIFT, 0.),
     }
 }
 
@@ -693,6 +692,52 @@ fn release_at(level: Level, from: f32, elapsed: Duration) -> Option<f32> {
     }
 }
 
+/// The phone drawer's flow: how far it is (0 closed, 1 open) `elapsed` after it was let go at
+/// `from` with `v0` (drawer widths a second, positive opening). A critically damped settle: it
+/// may turn once but never passes `to`, so a tapped or released drawer flows into place instead
+/// of bouncing (owner, 6 Dec 2026); None once it has landed. `v0` is clamped so the release speed
+/// cannot carry it past the target, and to [`FLOW_MAX_SPEED`] either way.
+pub fn drawer_flow(from: f32, to: f32, v0: f32, elapsed: Duration, over: Duration) -> Option<f32> {
+    let (from, to) = (from.clamp(0., 1.), to.clamp(0., 1.));
+    if over.is_zero() {
+        return None;
+    }
+    if (from - to).abs() < 1e-4 && v0.abs() < 1e-3 && elapsed.as_secs_f32() > 0. {
+        return None;
+    }
+    if elapsed >= over {
+        return None;
+    }
+    let t = elapsed.as_secs_f32();
+    // eight time constants: at `over` the envelope is under 0.04 % of the distance
+    let w = 8. / over.as_secs_f32();
+    let a = from - to;
+    let v0 = v0.clamp(-FLOW_MAX_SPEED, FLOW_MAX_SPEED);
+    let v0 = if to > from {
+        v0.min(w * (to - from))
+    } else if to < from {
+        v0.max(-w * (from - to))
+    } else {
+        v0
+    };
+    let b = v0 + w * a;
+    let x = to + (a + b * t) * (-w * t).exp();
+    Some(x.clamp(0., 1.))
+}
+
+/// The fastest the drawer is let to be thrown by a finger, in widths a second (a flick over its
+/// own width in a quarter second). The settle turns rather than passes its target beyond this.
+pub const FLOW_MAX_SPEED: f32 = 4.;
+/// The finger's speed (drawer widths a second) at which the dragged edge bows all of [`BEND`].
+pub const DRAG_BEND_FULL: f32 = 2.5;
+
+/// How far the drawer's leading edge bows into the page while a finger drags it at `v` widths a
+/// second: nothing while the finger is still, [`BEND`] at [`DRAG_BEND_FULL`] and beyond. The edge
+/// settles flat as the speed goes (T3's page turned down, following the hand).
+pub fn drag_bend(v: f32) -> f32 {
+    (v.abs() / DRAG_BEND_FULL).clamp(0., 1.) * BEND
+}
+
 /// Wraps a surface so that it arrives: it fades in and, at the Full level, travels into place.
 /// The animation runs once, from the first frame the element (by its id) is drawn, and starts
 /// again only after a frame without it. The child is laid out at its final place from the first
@@ -857,7 +902,8 @@ impl Progress {
     pub fn shown(&self) -> bool {
         self.shown
     }
-    /// How far from `shown`, 0 to 1. A Playful spring goes a little past 1 and comes back.
+    /// How far from `shown`, 0 to 1. The room's curves never pass 1: a shrink or a grow is one
+    /// flow, not a bounce (owner, 6 Dec 2026).
     pub fn p(&self) -> f32 {
         self.p
     }
@@ -903,7 +949,9 @@ impl Progress {
         let (dur, curve) = match level {
             Level::Gentle if target => (SIDEBAR_IN, Curve::Out),
             Level::Gentle => (SIDEBAR_OUT, Curve::In),
-            _ => (SIDEBAR_SPRING, Curve::Spring(0.70)),
+            // Both directions ease out: a room that shrank or grew must not overshoot its place
+            // (the page, its text and the margin cards read as one sheet of paper).
+            _ => (SIDEBAR_MOVE, Curve::Out),
         };
         // a retarget covers less ground than a full toggle: keep roughly the same speed
         let span = (to - self.p).abs().clamp(0.35, 1.);
@@ -1271,7 +1319,6 @@ impl Element for Arrive {
             Travel::None => point(px(0.), px(0.)),
             Travel::By(dx, dy) => point(px(dx * left), px(dy * left)),
             Travel::OwnHeight => point(px(0.), bounds.size.height * left),
-            Travel::OwnWidthLeft => point(-bounds.size.width * left, px(0.)),
         };
         // the opacity is set for prepaint too, as `Div` does: anything the child defers is drawn with it
         let opacity = (self.now.opacity < 1.).then_some(self.now.opacity);
@@ -1545,7 +1592,6 @@ mod tests {
         assert_eq!(small(Travel::By(0., 16.)), Travel::By(0., 8.));
         assert_eq!(small(Travel::By(-16., 0.)), Travel::By(-8., 0.));
         assert_eq!(small(Travel::OwnHeight), Travel::By(0., 8.));
-        assert_eq!(small(Travel::OwnWidthLeft), Travel::By(-8., 0.));
         assert_eq!(small(Travel::None), Travel::None);
     }
 
@@ -1792,21 +1838,86 @@ mod tests {
     }
 
     #[test]
-    fn the_playful_sidebar_springs_past_its_place_and_lands() {
+    fn the_playful_room_never_passes_its_place_and_lands() {
+        // The page, its text column and the margin must never overshoot: a shrink or a grow is
+        // one smooth flow, in either direction (owner, 6 Dec 2026).
         freeze(Some(Duration::ZERO));
         let mut p = Progress::new(false).forced_level(Level::Playful);
         p.step(true);
         assert_eq!((p.p(), p.moving()), (0., true));
-        freeze(Some(Duration::from_millis(75)));
-        p.advance();
-        assert!(p.p() > 0.5 && p.p() < 1., "{}", p.p());
-        freeze(Some(Duration::from_millis(150)));
-        p.advance();
-        assert!(p.p() > 1., "the spring passes its place: {}", p.p());
+        let mut last = 0.;
+        for ms in [25, 75, 150, 225, 299] {
+            freeze(Some(Duration::from_millis(ms)));
+            p.advance();
+            assert!(p.p() >= last, "the room went back at {ms} ms: {}", p.p());
+            assert!(p.p() <= 1., "past its place at {ms} ms: {}", p.p());
+            last = p.p();
+        }
         freeze(Some(Duration::from_millis(300)));
         p.advance();
         assert_eq!((p.shown(), p.p(), p.moving()), (true, 0., false));
+        // and out again, the same way
+        p.step(false);
+        let mut last = 0.;
+        for ms in [25, 75, 150, 225, 299] {
+            freeze(Some(Duration::from_millis(ms)));
+            p.advance();
+            assert!(p.p() >= last && p.p() <= 1., "out at {ms} ms: {}", p.p());
+            last = p.p();
+        }
+        freeze(Some(Duration::from_millis(300)));
+        p.advance();
+        assert_eq!((p.shown(), p.p(), p.moving()), (false, 0., false));
         freeze(None);
+    }
+
+    #[test]
+    fn the_drawer_flow_settles_without_passing_its_place() {
+        let over = Duration::from_millis(360);
+        let at = |from: f32, to: f32, v0: f32, ms: u64| {
+            drawer_flow(from, to, v0, Duration::from_millis(ms), over)
+        };
+        for (from, to) in [(0., 1.), (1., 0.)] {
+            // no release speed, a moderate and a hard flick toward the target, and two away
+            for v0 in [0., 2., 12., -2., -12.] {
+                let mut last = from;
+                for ms in [0, 10, 30, 60, 120, 240, 300, 359] {
+                    let x = at(from, to, v0, ms).expect("still moving");
+                    let (lo, hi) = (from.min(to) - 1e-4, from.max(to) + 1e-4);
+                    assert!(
+                        (lo..=hi).contains(&x),
+                        "{from}->{to} at {ms} ms v0 {v0}: {x}"
+                    );
+                    if v0 * (to - from) >= 0. {
+                        let behind = (x - last) * (to - from) < -1e-6;
+                        assert!(!behind, "{from}->{to} went back at {ms} ms: {last} -> {x}");
+                    }
+                    last = x;
+                }
+                assert_eq!(at(from, to, v0, 360), None, "it lands on time");
+                let late = at(from, to, v0, 359).expect("just before the end");
+                assert!((late - to).abs() < 0.02, "{from}->{to} v0 {v0}: {late}");
+            }
+        }
+        // the finger's speed carries into the settle: a flick toward the target is further along
+        let still = at(0., 1., 0., 40).expect("moving");
+        let flick = at(0., 1., 3., 40).expect("moving");
+        assert!(flick > still, "{still} vs {flick}");
+        // and it can never throw the drawer past its end
+        let hard = at(0., 1., 40., 40).expect("moving");
+        assert!(hard <= 1., "{hard}");
+        // a settle at its target is not a move at all
+        assert_eq!(at(1., 1., 0., 10), None);
+    }
+
+    #[test]
+    fn the_dragged_edge_bows_with_the_finger_and_settles_flat() {
+        assert_eq!(drag_bend(0.), 0.);
+        assert!((drag_bend(DRAG_BEND_FULL) - BEND).abs() < 1e-4);
+        assert_eq!(drag_bend(DRAG_BEND_FULL * 4.), BEND);
+        assert!((drag_bend(DRAG_BEND_FULL / 2.) - BEND / 2.).abs() < 1e-4);
+        // the bow follows the speed either way: dragging the drawer out or pushing it back
+        assert_eq!(drag_bend(-DRAG_BEND_FULL), BEND);
     }
 
     #[test]
