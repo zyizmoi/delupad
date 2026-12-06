@@ -23,8 +23,7 @@ use gpui::{
 
 use crate::app::Workspace;
 pub(crate) use region::{
-    FolderView, MobileLibrary, Palette, PhoneDock, PhoneTopBar, Sidebar, StatusBar, TopBar,
-    TouchSidebar,
+    FolderView, MobileLibrary, Palette, Sidebar, StatusBar, TopBar, TouchSidebar,
 };
 
 /// The region views of a window, made when first drawn.
@@ -37,8 +36,6 @@ pub(crate) struct Views {
     pub(crate) folder: Option<Entity<FolderView>>,
     pub(crate) touch_sidebar: Option<Entity<TouchSidebar>>,
     pub(crate) mobile_library: Option<Entity<MobileLibrary>>,
-    pub(crate) phone_dock: Option<Entity<PhoneDock>>,
-    pub(crate) phone_top_bar: Option<Entity<PhoneTopBar>>,
 }
 
 impl Workspace {
@@ -120,34 +117,6 @@ impl Workspace {
             .clone();
         AnyView::from(v)
             .cached(StyleRefinement::default().size_full())
-            .into_any_element()
-    }
-
-    /// The phone's top bar as a cached view.
-    pub(crate) fn cached_phone_top_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let ws = cx.entity();
-        let v = self
-            .shell_views
-            .phone_top_bar
-            .get_or_insert_with(|| {
-                cx.new(|cx| PhoneTopBar::new(&ws, Workspace::phone_top_bar_view, cx))
-            })
-            .clone();
-        AnyView::from(v)
-            .cached(StyleRefinement::default().w_full().flex_none())
-            .into_any_element()
-    }
-
-    /// The phone's dock as a cached view.
-    pub(crate) fn cached_phone_dock(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let ws = cx.entity();
-        let v = self
-            .shell_views
-            .phone_dock
-            .get_or_insert_with(|| cx.new(|cx| PhoneDock::new(&ws, Workspace::phone_dock, cx)))
-            .clone();
-        AnyView::from(v)
-            .cached(StyleRefinement::default().w_full().flex_none())
             .into_any_element()
     }
 

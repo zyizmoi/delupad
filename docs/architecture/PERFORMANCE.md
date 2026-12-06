@@ -1440,7 +1440,7 @@ snapshot. Each row says whether the pattern is adopted, missing, or not applicab
 
 | Optimisation | State | Where, or why not |
 |---|---|---|
-| Cached regions (`AnyView::cached`) for chrome | Adopted | Sidebar, touch sidebar, top bar, status bar, folder page, palette, reader margin, Graph page and every graph panel (`apps/delu-pad/src/shell/mod.rs:40-160`, `apps/delu-pad/src/delu_graph/ui/page.rs:134-234`, `apps/delu-pad/src/delu_reader/glue.rs:222`), the editor (`apps/delu-pad/src/app.rs:4291`), and now the phone's home library, top bar and dock (`apps/delu-pad/src/shell/region.rs:76-90`). Zed's pane and dock caching is `zed:crates/workspace/src/pane_group.rs:534`, `dock.rs:1352`. Settings and Trash stay inline: they are only on screen when no note is, nothing else notifies during their interactions except the Workspace that owns the values they show, and their own hovers go through `Context<Workspace>` listeners, so a cached copy would replay only on a background notify. Not measurable; left as they are. |
+| Cached regions (`AnyView::cached`) for chrome | Adopted | Sidebar, touch sidebar, top bar, status bar, folder page, palette, reader margin, Graph page and every graph panel (`apps/delu-pad/src/shell/mod.rs:40-160`, `apps/delu-pad/src/delu_graph/ui/page.rs:134-234`, `apps/delu-pad/src/delu_reader/glue.rs:222`), the editor (`apps/delu-pad/src/app.rs:4291`) and the phone's home library (`apps/delu-pad/src/shell/region.rs:76-80`). The phone's top bar and dock stay inline: a cached bar answered at the position it had before the window changed and the page bar slid (render-test regression), because the hitboxes a cached view replays are not invalidated by the slide and layout state it sits in; they are rebuilt with the Workspace render as before. Zed's pane and dock caching is `zed:crates/workspace/src/pane_group.rs:534`, `dock.rs:1352`. Settings and Trash stay inline: they are only on screen when no note is, nothing else notifies during their interactions except the Workspace that owns the values they show, and their own hovers go through `Context<Workspace>` listeners, so a cached copy would replay only on a background notify. Not measurable; left as they are. |
 | Editor lays out only the visible lines | Partial | The page is a GPUI `list` of blocks, so only the blocks in the viewport (+600 pt overdraw) are built, measured and prepainted (`apps/delu-pad/src/editor/render.rs:2918`; `vendor/zed/crates/gpui/src/elements/list.rs:1120-1210` measures and prepaints only that range). Inside one tall block, all its wrapped rows are still shaped and walked. Zed instead keeps a display map and builds `line_layouts` for `visible_display_row_range` only (`zed:crates/editor/src/element.rs:1170`, `:10665`). A row display map is the structural next step; prof-mac-web's probe measured the cost it would remove. |
 | `LineLayoutCache` reuse, `shape_line` vs `shape_text`, wrapped lines, font fallback | Adopted, plus block rows | GPUI swaps previous/current frame caches in `line_layout.rs:669-790`; the app's `Prepared` cache (256 blocks) skips shaping an unchanged block entirely (`apps/delu-pad/src/editor/text.rs:327-386`), and the new `CachedRows` cache reuses a block's visual rows and per-line row tops (same file, `rows_for`/`remember_rows`) instead of walking every line per frame. Font fallback is cached by the platform text system (vendor patches 0003, 0080, 0105). |
 | Glyph atlas: texture size, eviction, subpixel variants, scale | Adopted (parity) | `SUBPIXEL_VARIANTS_X = 4`, Y = 1 (`vendor/zed/crates/gpui/src/text_system.rs:53-56`), and `paint_glyph` snaps each origin to those variants before the atlas key (`window.rs:5723-5733`), exactly as Zed. The Metal atlas starts at 1024² and grows to 16384², with dedicated textures above 512 px and in-flight-frame tile removal (`vendor/zed/crates/gpui_apple/src/metal_atlas.rs:15-80`); wgpu the same. No app-specific limit is needed. |
@@ -1471,7 +1471,6 @@ no release build, so frame times are the owner's gate):
 |---|---:|---:|
 | Row elements built per frame | 205 (every row) | 12 (the rows in view; the first frame also measures the overdraw) |
 | Work in a scroll step | the root rebuilds every row inline | the root is composition; `MobileLibrary` builds the rows in view |
-| Phone top bar and dock on a scroll or blink | rebuilt with the Workspace | replayed (cached regions) |
 
 Test: `app::render_tests::the_phone_library_builds_only_the_rows_in_view` and
 `app::render_tests::region_counts::a_phone_library_scroll_renders_the_library_only` (the latter needs
@@ -1491,7 +1490,7 @@ Measured by the rows-built counter, 24 wrapping paragraphs at 1280 × 800:
 | | Rows built |
 |---|---:|
 | First frame | 166 |
-| Same frame again (scroll, blink) | 166, none built that frame |
+| Same frame again (scroll, blink) | 166; none built that frame when the test runs alone (the test asserts blocks are reused, since a test running in parallel can change the theme or font generation the key includes) |
 | After narrowing the page to 1000 px | 200, 34 more |
 
 Test: `app::render_tests::an_unchanged_frame_reuses_the_blocks_rows`. This removes the row walk and

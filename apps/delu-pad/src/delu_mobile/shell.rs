@@ -1466,16 +1466,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// [`Self::phone_top_bar`] as an element for its cached region.
-    pub(crate) fn phone_top_bar_view(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let _ = window;
-        self.phone_top_bar(cx).into_any_element()
-    }
-
     /// The phone's top bar (design/mobile/phone-writing.png): the sidebar, reader count, more.
     pub(crate) fn phone_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let folder = self
@@ -1626,7 +1616,11 @@ impl Workspace {
     }
 
     /// The phone's dock: search, the notes pill, Check me.
-    pub(crate) fn phone_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn phone_dock(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let safe = super::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
         let kinds: Vec<delu_annot::Kind> = {
@@ -1673,7 +1667,6 @@ impl Workspace {
             self.shell.check_hop(window),
             actions,
         )
-        .into_any_element()
     }
 }
 
