@@ -17,13 +17,6 @@ use crate::delu_theme::{self as delu, Token};
 /// Control height.
 pub(crate) const CONTROL: f32 = 48.;
 
-/// The bar's whole height at `safe_bottom`: the 8 px above the controls, the controls, the room
-/// below them (which covers the gesture inset) and the hairline on top. Overlays that sit above
-/// the bar, such as the Perf HUD, keep clear of this.
-pub(crate) fn height(safe_bottom: f32) -> f32 {
-    8. + CONTROL + (safe_bottom - 2.).max(8.) + 1.
-}
-
 /// The pill's text: "4 notes", "1 note", "No notes", or "reading ¶6" while the reader works.
 pub(crate) fn pill_text(count: usize, reading: Option<usize>, held: bool) -> String {
     if held {
