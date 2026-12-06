@@ -1351,3 +1351,51 @@ instances; if its maximum is near a refresh interval, the present blocked on the
 image count (or a frame timeline) is the lever. At 120 Hz the callback arrives about 4 ms before the
 vsync it is for, so a frame that takes longer than about 12 ms misses a vsync: the misses are a tail,
 and the maximum is the number to watch.
+
+## Android: inside the present step (6 Dec 2026)
+
+0111 showed that a scrolling frame spends more time in `PlatformWindow::draw` than in the frame
+itself. This is what that step is made of, and the per-frame allocation it wasted.
+
+**Method.** Temporary probes (since removed) inside `WgpuRenderer::draw` and `record_frame` timed
+`get_current_texture`, `write_instances`, bind-group preparation, command encoding, `queue.submit`
+and `queue.present`, and logged a one-second average. Emulator-5554, 60 Hz, long scroll note,
+`input swipe` in a loop, 57–60 fps, host load 20–30 (the host's other builds make absolute figures
+noisy; the shape is stable):
+
+| Step | Per frame |
+|---|---:|
+| `get_current_texture` (Mailbox) | 0.45–0.9 ms, occasionally 3–6 ms |
+| `write_instances` (7 batches) | 1.0–1.5 ms |
+| prepare texture bind groups | 6–20 µs |
+| encode (60 quads, ~1,100 glyph sprites) | 15–40 µs |
+| `queue.submit` | 4.3–6.7 ms |
+| `queue.present` | 0.2–0.5 ms |
+
+The scene while scrolling is 60 quads, ~1,100 subpixel glyph sprites, 9 monochrome sprites, no
+paths, shadows or underlines: the text *is* the scene. `submit` is the largest line and the one the
+emulator cannot speak for — llvmpipe executes the command buffer inside the submit call, which is
+the software rasteriser doing what a phone's GPU does on its own. The parts that are ours on any
+GPU are `write_instances` and the bind groups, and the acquire when the compositor holds every
+image.
+
+**Fix (vendor 0112): the instance bind groups are cached.** Each of the seven batches created its
+own bind group every frame — a descriptor-set allocation in the driver, seven a frame. A frame
+writes each batch at the same offset while the scene keeps its shape, so the group is now kept per
+batch label and cleared when the instance buffer or texture is replaced. The binding runs to the
+end of the instance buffer rather than to the batch's own length, because a glyph count changes
+every frame while scrolling and the length must not be part of the group's identity; empty batches
+take a stable offset for the same reason. Measured with a counter (since removed):
+`create_bind_group` calls per frame **7 → 0**. The emulator's `write_instances` time does not move
+(llvmpipe stages every `write_buffer` in software, ~200 µs a call); the descriptor-set allocations
+are what an Android Vulkan driver charges per frame, so the win is the phone's to show.
+
+**What the numbers say about 120 Hz.** The emulator is capped at its 60 Hz panel, so it cannot
+demonstrate 120 fps; what it can say is how much of a frame is ours. Ours is about
+`draw 1.1 + write_instances 1.3 + acquire/encode/present 0.5 ≈ 3 ms` of CPU. A phone frame must fit
+about 6 ms of wall time after the Choreographer callback (~4 ms before the vsync it is for, with
+SF's latch deadline ~2 ms before it). The phone's 3.3 ms draw plus whatever its driver charges for
+`submit` and `present` is what has to fit; the `present` line from 0111 and a perfetto trace of the
+driver's submit on the phone are what decide the next cut. At 120 Hz there is no room to redraw a
+frame twice, so input is still coalesced to one frame per vsync: `input→paint` around 12 ms is one
+period plus the draw, and the way to cut it is a shorter frame, not a second frame.
