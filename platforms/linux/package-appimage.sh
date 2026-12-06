@@ -2,18 +2,23 @@
 # Build on Ubuntu 22.04 (glibc 2.35) for the default release baseline; DELU_GLIBC_MAX raises it
 # for a personal build whose image has a newer glibc (scripts/linux-personal.sh). Graphics drivers
 # remain system-provided.
-# DELU_DIST_DIR (default dist/linux) and DELU_PACKAGE_SUFFIX (e.g. -personal, scripts/linux-personal.sh)
-# change where it goes and what it is called; DELU_APP_FEATURES adds delu-pad features (the CLI
-# never takes them).
+# DELU_DIST_DIR (default dist/linux) changes where it goes, DELU_PERSONAL=1 (scripts/linux-personal.sh)
+# marks it personal, and DELU_APP_FEATURES adds delu-pad features (the CLI never takes them). Every
+# name and metadata value comes from scripts/version.sh (the build stamp).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Build on Linux x86_64.' >&2; exit 1; }
 features=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then features=(--features "$DELU_APP_FEATURES"); fi
+# The stamp for the names below, and the commit About shows (scripts/linux-personal.sh passes it in).
+DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
+stamp=$(scripts/version.sh stamp)
+personal=()
+if [ "${DELU_PERSONAL:-0}" = 1 ]; then personal=(--personal); fi
+out=${DELU_DIST_DIR:-$PWD/dist/linux}
+output_name=$(scripts/version.sh artifact linux --format appimage "${personal[@]+"${personal[@]}"}")
 cargo build --profile dist --locked -p delu-cli
 cargo build --profile dist --locked -p delu-pad ${features[@]+"${features[@]}"}
-version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
-out=${DELU_DIST_DIR:-$PWD/dist/linux}
 mkdir -p "$out"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -33,15 +38,23 @@ for package in libxkbcommon0 libxkbcommon-x11-0 libxau6 libxdmcp6 libxcb-xkb1 li
 done
 convert apps/delu-pad/assets/branding/app-icon.png -resize 512x512 "$stage/app.delu.pad.png"
 export APPIMAGE_EXTRACT_AND_RUN=1
-export OUTPUT="$out/delu-pad-$version${DELU_PACKAGE_SUFFIX:-}-x86_64.AppImage"
-export VERSION="$version"
+export OUTPUT="$out/$output_name"
+# linuxdeploy writes VERSION into the AppImage's metadata (X-AppImage-Version in the desktop entry).
+export VERSION="$stamp"
+# The desktop entry carries the stamp too, so a tool that reads the entry alone still knows the build.
+desktop="$stage/app.delu.pad.desktop"
+awk -v v="$stamp" '/^Terminal=/ { print "X-AppImage-Version=" v } { print }' platforms/linux/app.delu.pad.desktop > "$desktop"
 "$tool" --appdir "$appdir" --executable "${CARGO_TARGET_DIR:-target}/dist/delu-pad" --executable "${CARGO_TARGET_DIR:-target}/dist/delu" \
-  --desktop-file platforms/linux/app.delu.pad.desktop \
+  --desktop-file "$desktop" \
   --icon-file "$stage/app.delu.pad.png" --custom-apprun platforms/linux/AppRun --output appimage
 chmod +x "$OUTPUT"
 # Inspect the packaged payload, not only the original executable.
 (cd "$stage" && "$OUTPUT" --appimage-extract >/dev/null)
 test -x "$stage/squashfs-root/AppRun"
+# The packaged metadata names this build.
+packed_desktop=$(ls "$stage/squashfs-root"/*.desktop | head -1)
+grep -qx "X-AppImage-Version=$stamp" "$packed_desktop" \
+  || { echo "the AppImage metadata lost X-AppImage-Version=$stamp" >&2; exit 1; }
 # The CLI inside, reached through a link named delu and through --cli.
 test -x "$stage/squashfs-root/usr/bin/delu"
 ln -s "$OUTPUT" "$stage/delu"

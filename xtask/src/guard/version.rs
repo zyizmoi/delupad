@@ -1,10 +1,13 @@
 //! `guard version`: every copy of the version equals `[workspace.package].version` of the root
-//! Cargo.toml (docs/spec/VERSIONING.md, section 3). The scripts/version.sh `check` command calls this.
+//! Cargo.toml, and every artefact name and bundle manifest takes the build stamp from
+//! scripts/version.sh (docs/spec/VERSIONING.md section 3, docs/development/versioning.md). The
+//! scripts/version.sh `check` command calls this.
 
 use crate::util::{self, Report};
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 use std::collections::BTreeSet;
+use std::process::Command;
 use toml_edit::DocumentMut;
 
 /// Entry point.
@@ -93,12 +96,270 @@ pub fn run() -> Result<()> {
     if !(gradle.contains("deluVersionName") && gradle.contains("deluVersionCode")) {
         report.bad("platforms/android/app/build.gradle.kts does not read deluVersionName and deluVersionCode");
     }
-    for script in ["scripts/android-build.sh", "scripts/mac-app.sh"] {
+    // Every script that names a build output or writes a bundle's metadata takes it from version.sh;
+    // none types or reads a version of its own (docs/development/versioning.md).
+    for script in [
+        "scripts/android-build.sh",
+        "scripts/mac-app.sh",
+        "scripts/mac-dev.sh",
+        "scripts/release.sh",
+        "scripts/linux-personal.sh",
+        "scripts/linux-personal-container.sh",
+        "platforms/linux/package-linux.sh",
+        "platforms/linux/package-appimage.sh",
+        "platforms/web/build.sh",
+    ] {
         if !util::read(script)?.contains("version.sh") {
             report.bad(format!(
                 "{script} does not take its version from scripts/version.sh"
             ));
         }
     }
-    report.finish(&format!("version {v}: no drift ({} manifests, the lock files, the Windows installer, Gradle and the bundle scripts)", manifests.len() + 1))
+    for script in [
+        "platforms/linux/package-linux.sh",
+        "platforms/linux/package-appimage.sh",
+    ] {
+        if util::read(script)?.contains("Cargo.toml") {
+            report.bad(format!(
+                "{script} reads Cargo.toml for a version; take it from scripts/version.sh"
+            ));
+        }
+    }
+    for (script, old) in [
+        ("scripts/android-build.sh", "name=delu-pad-$variant"),
+        ("scripts/release.sh", "delu-pad-$version-macos"),
+        ("platforms/linux/package-linux.sh", "delu-pad-$version"),
+        ("platforms/linux/package-appimage.sh", "delu-pad-$version"),
+    ] {
+        if util::read(script)?.contains(old) {
+            report.bad(format!(
+                "{script} still names an artefact by hand ({old:?}); use scripts/version.sh artifact"
+            ));
+        }
+    }
+    for script in [
+        "scripts/android-build.sh",
+        "scripts/release.sh",
+        "scripts/linux-personal-container.sh",
+        "platforms/linux/package-linux.sh",
+        "platforms/linux/package-appimage.sh",
+    ] {
+        if !util::read(script)?.contains("artifact") {
+            report.bad(format!(
+                "{script} does not use scripts/version.sh artifact for its file names"
+            ));
+        }
+    }
+    // The bundles' manifests carry the same stamp: CFBundleVersion the build number, DeluVersion the stamp.
+    for (script, version, number) in [
+        (
+            "scripts/mac-app.sh",
+            "<key>CFBundleShortVersionString</key><string>$core</string>",
+            "<key>CFBundleVersion</key><string>$build</string>",
+        ),
+        (
+            "scripts/release.sh",
+            "<key>CFBundleShortVersionString</key><string>$core</string>",
+            "<key>CFBundleVersion</key><string>$build_number</string>",
+        ),
+    ] {
+        let text = util::read(script)?;
+        for needle in [
+            version,
+            number,
+            "<key>DeluVersion</key><string>$stamp</string>",
+        ] {
+            if !text.contains(needle) {
+                report.bad(format!(
+                    "{script} does not write {needle:?} into Info.plist"
+                ));
+            }
+        }
+    }
+
+    // The stamp the artefact names are built from, and the names themselves (docs/development/versioning.md).
+    let stamp = version_sh(&["stamp"], &[])?;
+    let build_id = version_sh(&["build-id"], &[])?;
+    let number = version_sh(&["build-number"], &[])?;
+    let stamp_re = Regex::new(&format!(
+        r"^{}(?:\+[0-9a-f]{{7}}(-dirty)?)?$",
+        regex::escape(&v)
+    ))?;
+    if !stamp_re.is_match(&stamp) {
+        report.bad(format!(
+            "scripts/version.sh stamp is {stamp:?}: {v} at the release tag, else {v}+<sha7>[-dirty]"
+        ));
+    }
+    let metadata = stamp.split_once('+').map_or("", |(_, id)| id);
+    if metadata != build_id {
+        report.bad(format!(
+            "scripts/version.sh build-id is {build_id:?}, not the metadata of the stamp {stamp:?}"
+        ));
+    }
+    if !matches!(number.parse::<u32>(), Ok(n) if n > 0) {
+        report.bad(format!(
+            "scripts/version.sh build-number is {number:?}, not a positive integer"
+        ));
+    }
+    if version_sh(&["stamp"], &[("DELU_STAMP", "0.1.0+befd573")])? != "0.1.0+befd573" {
+        report
+            .bad("scripts/version.sh stamp ignores DELU_STAMP (the Linux container's build name)");
+    }
+    let gradle = version_sh(&["gradle-args"], &[])?;
+    let gradle_want = format!("-PdeluVersionName={stamp} -PdeluVersionCode={number}");
+    if gradle != gradle_want {
+        report.bad(format!(
+            "scripts/version.sh gradle-args prints {gradle:?}, not {gradle_want:?}"
+        ));
+    }
+    let names: Vec<(&[&str], String)> = vec![
+        (
+            &["artifact", "apk", "--abi", "arm64", "--variant", "debug"],
+            format!("delu-pad-{stamp}-arm64-debug.apk"),
+        ),
+        (
+            &[
+                "artifact",
+                "apk",
+                "--personal",
+                "--abi",
+                "arm64-v8a",
+                "--variant",
+                "debug",
+            ],
+            format!("delu-pad-{stamp}-personal-arm64-debug.apk"),
+        ),
+        (
+            &[
+                "artifact",
+                "apk",
+                "--abi",
+                "x86_64",
+                "--variant",
+                "release",
+                "--unsigned",
+            ],
+            format!("delu-pad-{stamp}-x86_64-release-unsigned.apk"),
+        ),
+        (
+            &["artifact", "aab", "--abi", "arm64"],
+            format!("delu-pad-{stamp}-arm64-release.aab"),
+        ),
+        (
+            &["artifact", "linux", "--format", "tar", "--personal"],
+            format!("delu-pad-{stamp}-personal-x86_64.tar.gz"),
+        ),
+        (
+            &["artifact", "linux", "--format", "appimage"],
+            format!("delu-pad-{stamp}-x86_64.AppImage"),
+        ),
+        (
+            &["artifact", "macos", "--arch", "arm64", "--format", "zip"],
+            format!("delu-pad-{stamp}-macos-arm64.zip"),
+        ),
+        (
+            &[
+                "artifact",
+                "macos",
+                "--arch",
+                "x86_64",
+                "--format",
+                "dmg",
+                "--unsigned",
+            ],
+            format!("delu-pad-{stamp}-macos-x86_64-unsigned.dmg"),
+        ),
+        (
+            &["artifact", "macos", "--arch", "arm64", "--format", "dsym"],
+            format!("dSYM-delu-pad-{stamp}-macos-arm64.zip"),
+        ),
+        (
+            &["artifact", "alias", "--format", "apk", "--variant", "debug"],
+            "delu-pad-latest.apk".to_string(),
+        ),
+        (
+            &[
+                "artifact",
+                "alias",
+                "--format",
+                "apk",
+                "--variant",
+                "debug",
+                "--personal",
+            ],
+            "delu-pad-personal-latest.apk".to_string(),
+        ),
+        (
+            &[
+                "artifact",
+                "alias",
+                "--format",
+                "apk",
+                "--variant",
+                "release",
+            ],
+            "delu-pad-release-latest.apk".to_string(),
+        ),
+        (
+            &["artifact", "alias", "--format", "aab"],
+            "delu-pad-release-latest.aab".to_string(),
+        ),
+    ];
+    for (args, want) in &names {
+        let got = version_sh(args, &[])?;
+        if &got != want {
+            report.bad(format!(
+                "`scripts/version.sh {}` prints {got:?}, not {want:?}",
+                args.join(" ")
+            ));
+        }
+    }
+    // The nightly DAG's contract: the pre-release and the build id reach the app, and the versionCode
+    // comes from the nightly code space.
+    let nightly = version_sh(
+        &[
+            "nightly-env",
+            "--date",
+            "20261204",
+            "--sha",
+            "abcdef0",
+            "--run",
+            "7",
+        ],
+        &[],
+    )?;
+    for line in [
+        "DELU_PRERELEASE=nightly.20261204".to_string(),
+        "DELU_BUILD_ID=abcdef0".to_string(),
+        format!("DELU_BUILD_NUMBER={}", (20261204 - 20000000) * 100 + 7),
+        "DELU_NIGHTLY_VERSION=".to_string(),
+    ] {
+        if !nightly.lines().any(|l| l.starts_with(&line)) {
+            report.bad(format!(
+                "scripts/version.sh nightly-env does not print {line:?}"
+            ));
+        }
+    }
+    report.finish(&format!("version {v}: no drift ({} manifests, the lock files, the Windows installer, Gradle, the bundle scripts and the artefact names, stamp {stamp})", manifests.len() + 1))
+}
+
+/// One `scripts/version.sh` command, its stdout trimmed, optionally with environment overrides.
+fn version_sh(args: &[&str], env: &[(&str, &str)]) -> Result<String> {
+    let script = util::root().join("scripts/version.sh");
+    let mut cmd = Command::new("bash");
+    cmd.arg(&script).args(args).current_dir(util::root());
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
+    let out = cmd
+        .output()
+        .with_context(|| format!("running {} {}", script.display(), args.join(" ")))?;
+    if !out.status.success() {
+        bail!(
+            "scripts/version.sh {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
