@@ -1113,6 +1113,20 @@ pub fn paint_shift(dx: f32, dy: f32, opacity: f32, child: impl IntoElement) -> P
         dx,
         dy,
         opacity: opacity.clamp(0., 1.),
+        mute: false,
+    }
+}
+
+/// Draws `child` paint only: layout and paint unchanged, but it registers no hitboxes, so a
+/// surface on its way out takes no clicks, hover or scroll and the place under it keeps them
+/// (`Window::with_muted_hitboxes`). Used for a surface drawn for its exit (the consent sheet).
+pub fn inert(child: impl IntoElement) -> PaintOffset {
+    PaintOffset {
+        child: Some(child.into_any_element()),
+        dx: 0.,
+        dy: 0.,
+        opacity: 1.,
+        mute: true,
     }
 }
 
@@ -1122,6 +1136,8 @@ pub struct PaintOffset {
     dx: f32,
     dy: f32,
     opacity: f32,
+    /// Skip hitboxes for the child: see [`inert`].
+    mute: bool,
 }
 
 impl Element for PaintOffset {
@@ -1159,15 +1175,23 @@ impl Element for PaintOffset {
         cx: &mut App,
     ) {
         let Some(child) = child else { return };
-        if self.dx.abs() < 0.01 && self.dy.abs() < 0.01 && self.opacity >= 1. {
+        if !self.mute && self.dx.abs() < 0.01 && self.dy.abs() < 0.01 && self.opacity >= 1. {
             child.prepaint(window, cx);
             return;
         }
         // the opacity is set for prepaint too, as `Div` does: anything the child defers is drawn with it
         let opacity = (self.opacity < 1.).then_some(self.opacity);
-        window.with_element_offset(point(px(self.dx), px(self.dy)), |window| {
-            window.with_element_opacity(opacity, |window| child.prepaint(window, cx))
-        });
+        let offset = point(px(self.dx), px(self.dy));
+        let mut draw = |window: &mut Window| {
+            window.with_element_offset(offset, |window| {
+                window.with_element_opacity(opacity, |window| child.prepaint(window, cx))
+            })
+        };
+        if self.mute {
+            window.with_muted_hitboxes(draw);
+        } else {
+            draw(window);
+        }
     }
 
     fn paint(
@@ -1182,7 +1206,14 @@ impl Element for PaintOffset {
     ) {
         let Some(child) = child else { return };
         let opacity = (self.opacity < 1.).then_some(self.opacity);
-        window.with_element_opacity(opacity, |window| child.paint(window, cx));
+        let mut draw = |window: &mut Window| {
+            window.with_element_opacity(opacity, |window| child.paint(window, cx))
+        };
+        if self.mute {
+            window.with_muted_hitboxes(draw);
+        } else {
+            draw(window);
+        }
     }
 }
 
