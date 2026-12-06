@@ -3,8 +3,8 @@
 //!
 //! * `__delu.state()` returns a JSON string: open note, reader status, notes with kind, state,
 //!   quote and the screen rectangle of the underline, plus the viewport.
-//! * `__delu.version()` returns the build's version (the page also has `<meta name="delu-version">`
-//!   and `version.json`).
+//! * `__delu.version()` returns the build's stamp, time included (the page also has
+//!   `<meta name="delu-version">` and `version.json`).
 //! * `__delu.startup()` returns the startup marks as JSON: navigation, the wasm fetch, compile and
 //!   instantiate, the library restore (file count), the fonts, the app's init, the first render and
 //!   the first frame, with each mark's page time in ms (src/startup.rs).

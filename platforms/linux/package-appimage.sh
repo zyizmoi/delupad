@@ -25,9 +25,9 @@ esac
 arch_args=(--arch "$(uname -m)")
 features=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then features=(--features "$DELU_APP_FEATURES"); fi
-# The stamp for the names below, and the commit About shows (scripts/linux-personal.sh passes it in).
+# One stamp for the names and the binaries, the host's (scripts/linux-personal.sh passes DELU_STAMP).
+stamp=$(scripts/version.sh stamp); export DELU_STAMP="$stamp"
 DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
-stamp=$(scripts/version.sh stamp)
 personal=()
 if [ "${DELU_PERSONAL:-0}" = 1 ]; then personal=(--personal); fi
 out=${DELU_DIST_DIR:-$PWD/dist/linux}

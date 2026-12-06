@@ -30,6 +30,18 @@ use session::Session;
 /// (skills/delu-pad, installed with `npx skills add`), the one copy.
 pub const GUIDE: &str = include_str!("../../delu-pad/skills/delu-pad/references/guide.md");
 
+/// The whole build stamp (`0.1.0+20261207T0412Z.befd573`), exported by the build scripts before
+/// cargo; a plain `cargo run -p delu-cli` has none and reports the crate version.
+const BUILD_STAMP: Option<&str> = option_env!("DELU_STAMP");
+
+/// `delu <stamp>`: what `delu version` and a bare `delu --version` print.
+fn version_line() -> String {
+    match BUILD_STAMP.filter(|s| !s.is_empty()) {
+        Some(stamp) => format!("delu {stamp}\n"),
+        None => format!("delu {}\n", env!("CARGO_PKG_VERSION")),
+    }
+}
+
 /// `read` prints at most this much unless `--max-chars` says otherwise (0: all).
 const READ_CAP: u64 = 40_000;
 
@@ -507,7 +519,7 @@ pub(crate) fn execute_as(
     let mut a = parse(raw)?;
     if a.pos.is_empty() {
         *out += &if a.has("version") {
-            format!("delu {}\n", env!("CARGO_PKG_VERSION"))
+            version_line()
         } else {
             format!("{}\n", help::HELP)
         };
@@ -537,7 +549,7 @@ pub(crate) fn execute_as(
             return Ok(());
         }
         "version" => {
-            *out += &format!("delu {}\n", env!("CARGO_PKG_VERSION"));
+            *out += &version_line();
             return Ok(());
         }
         _ if a.has("help") => {
