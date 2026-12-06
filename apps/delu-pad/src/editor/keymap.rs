@@ -77,6 +77,8 @@ actions!(
         AlignRight,
         MoveBlockUp,
         MoveBlockDown,
+        MoveSelectionUp,
+        MoveSelectionDown,
         VimCtrlR,
         VimCtrlD,
         VimCtrlU,
@@ -191,6 +193,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-down", MoveBlockDown, c),
         KeyBinding::new("ctrl-shift-up", MoveBlockUp, c),
         KeyBinding::new("ctrl-shift-down", MoveBlockDown, c),
+        KeyBinding::new("cmd-alt-up", MoveSelectionUp, c),
+        KeyBinding::new("cmd-alt-down", MoveSelectionDown, c),
+        KeyBinding::new("ctrl-alt-up", MoveSelectionUp, c),
+        KeyBinding::new("ctrl-alt-down", MoveSelectionDown, c),
     ]);
     // Vim's Ctrl keys, bound so that the window's own (Ctrl+O 打开 off the Mac, Ctrl+[ 后退) don't
     // take them first; `shortcuts::pc_binding` leaves them as written.
