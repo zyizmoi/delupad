@@ -2101,6 +2101,14 @@ fn random_edits_vim_keys() {
 }
 
 #[test]
+fn move_range_seeds_20_and_24_keep_the_model_valid() {
+    // A moved run next to an object replacement or CJK text must not leave a
+    // destination offset inside a multi-byte character.
+    run(20, 300);
+    run(24, 300);
+}
+
+#[test]
 fn random_edits_keep_the_model_valid() {
     // FDL_FUZZ_STEPS=m steps each (under UNDO_STEPS for the undo check); with FDL_FUZZ_SEED and
     // FDL_FUZZ_TRACE set, step by step.
