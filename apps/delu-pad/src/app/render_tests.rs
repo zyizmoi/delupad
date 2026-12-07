@@ -11322,6 +11322,70 @@ fn text_drag_cross_block_gap_opens_on_the_painted_row(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_drag_frame_starved_springs_snap_once(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object.\n\nSomebody else.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (target, _) = blocks[0];
+    let (source, _) = blocks[1];
+    let expected: std::collections::HashSet<usize> = body_text(&ws, cx, target)
+        .char_indices()
+        .map(|(i, _)| i)
+        .collect();
+    select_text(&ws, cx, source, 0, 8);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, 3) + point(px(2.), px(6.));
+    let pointer = caret_point(&ws, cx, target, 90) + point(px(4.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        pointer,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    // No draw during the hold: the tab advances only the executor clock.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(520));
+    cx.run_until_parked();
+    let forced = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_forced_frames_debug()
+    });
+    assert_eq!(forced, 1, "the snap requests exactly one repaint");
+    draw(cx, &ws, (1440., 900.));
+    let forced_after = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_forced_frames_debug()
+    });
+    assert_eq!(forced_after, 1, "nothing repaints at rest");
+    let moving = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.text_drag_moving_debug(), e.text_drag_closing_debug())
+    });
+    assert_eq!(moving, (false, false), "the springs snapped and stopped");
+    let painted = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+    let indices: std::collections::HashSet<_> = painted.iter().map(|(i, _)| *i).collect();
+    assert_eq!(indices, expected, "no glyph is left in a spring hole");
+    for (i, (_, a)) in painted.iter().enumerate() {
+        for (_, b) in &painted[i + 1..] {
+            if (a.top() - b.top()).abs() < px(1.) && a.left() < b.right() && b.left() < a.right() {
+                panic!("painted glyph boxes overlap after the hold: {a:?} {b:?}");
+            }
+        }
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
 fn text_drag_mid_word_gap_keeps_target_glyphs_visible(cx: &mut TestAppContext) {
     for level in [
         crate::design::motion::Level::Off,

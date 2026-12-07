@@ -96,6 +96,10 @@ pub(super) struct TextDrag {
     /// The deadline and epoch of the one settling task for this drag.
     snap_deadline: Option<Instant>,
     snap_epoch: u64,
+    /// One repaint is due after the deadline snaps mid-flight springs.
+    needs_frame: bool,
+    /// Test-visible count of the repaints the deadline forced.
+    forced_frames: u32,
 }
 
 impl TextDrag {
@@ -116,6 +120,8 @@ impl TextDrag {
             snap_task: None,
             snap_deadline: None,
             snap_epoch: 0,
+            needs_frame: false,
+            forced_frames: 0,
         }
     }
 }
@@ -836,6 +842,7 @@ impl Editor {
             return false;
         };
         let mut moving = false;
+        let forced = std::mem::take(&mut d.needs_frame);
         if d.inline {
             if let Some(r) = d.reflow.as_mut() {
                 moving |= r.frame();
@@ -870,7 +877,7 @@ impl Editor {
             self.drag_active = None;
             self.toolbar_hidden = false;
         }
-        moving
+        moving || forced
     }
 
     /// Whether a press at `pos` can take the run under it: a non-empty text
@@ -1067,6 +1074,8 @@ impl Editor {
                         }
                         d.closing_gap = None;
                         if changed {
+                            d.needs_frame = true;
+                            d.forced_frames += 1;
                             cx.notify();
                         }
                         true
@@ -1734,6 +1743,10 @@ impl Editor {
         self.text_drag
             .as_ref()
             .is_some_and(|d| d.closing_gap.is_some())
+    }
+
+    pub(crate) fn text_drag_forced_frames_debug(&self) -> u32 {
+        self.text_drag.as_ref().map_or(0, |d| d.forced_frames)
     }
 }
 
