@@ -279,7 +279,7 @@ fn nearest_row(base: &[Unit], line_height: Pixels, y: Pixels) -> Option<u16> {
 /// A byte offset is a word edge when a space or an end of text is on either
 /// side of it. Painted units can start inside a word at a wrap or a selection
 /// edge, so a unit boundary alone is not enough.
-fn is_word_edge(text: &str, offset: usize) -> bool {
+pub(super) fn is_word_edge(text: &str, offset: usize) -> bool {
     offset <= text.len()
         && (offset == 0
             || offset == text.len()
