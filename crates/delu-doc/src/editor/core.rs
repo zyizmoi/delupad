@@ -1445,17 +1445,25 @@ impl Core {
         self.break_coalescing();
         self.delete_selection_inner();
         let mut mapped = mapped;
-        // The source join is normalized at the source. A target that was a
-        // word edge in the original text must stay that byte: shifting it here
-        // lands the paste one character inside the following word (QA 71 X1).
-        let _source_shift = self.join_seam(s.block, s.offset, source_seam);
+        // A word edge after the source is an offset in the pre-delete text:
+        // the source join can add or remove one byte before it. Rebase only
+        // targets at or after the source; a target before it keeps its byte
+        // (QA 71 X1, QA 75 N34).
+        let source_shift = self.join_seam(s.block, s.offset, source_seam);
         if mapped.block == s.block
+            && mapped.offset >= s.offset
             && let Some(t) = self.text_of(s.block)
         {
-            mapped.offset = mapped.offset.min(t.text.len());
-            while mapped.offset > 0 && !t.text.is_char_boundary(mapped.offset) {
-                mapped.offset -= 1;
+            let text = t.text.as_str();
+            let len = text.len();
+            let mut off = (mapped.offset as isize + source_shift).clamp(0, len as isize) as usize;
+            while off > 0 && !text.is_char_boundary(off) {
+                off -= 1;
             }
+            while off < len && !text.is_char_boundary(off) {
+                off += 1;
+            }
+            mapped.offset = off;
         }
         if self.block(mapped.block).is_none() {
             // The destination block was removed with the run (a child of a
@@ -7453,6 +7461,79 @@ mod tests {
                 .is_some()
         );
         assert_eq!(text(&c, b), "and I built have not worked");
+    }
+
+    /// QA 75 N34: dragging "built" from P2 of *Talent is a rumour* to the word
+    /// edge before "before-and-after" used to land one byte inside the word.
+    #[test]
+    fn qa75_move_later_in_one_paragraph_keeps_the_following_word_whole() {
+        let p2 = "Nobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. Edwards built a whole course on this and the before-and-after portraits in her book are the best argument I know.";
+        let mut c = doc(&format!("<title>T</title><p>{p2}</p>"));
+        let p = id(&c, 1);
+        let run = text(&c, p).find("built").expect("the run");
+        let to = text(&c, p)
+            .find("before-and-after")
+            .expect("QA's word-edge target");
+        assert!(
+            c.move_range((Pos::new(p, run), Pos::new(p, run + 5)), Pos::new(p, to))
+                .is_some()
+        );
+        assert_eq!(
+            text(&c, p),
+            p2.replace("Edwards built a", "Edwards a")
+                .replace("and the before-and-after", "and the built before-and-after")
+        );
+    }
+
+    /// Random same-block whole-word moves to word edges never split a word:
+    /// the word multiset survives whichever side of the source wins and
+    /// whichever way either join shifts the offsets.
+    #[test]
+    fn move_range_same_block_never_splits_a_whole_word() {
+        let words = [
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        ];
+        let before = words.join(" ");
+        let mut sorted_before = words.to_vec();
+        sorted_before.sort_unstable();
+        let mut rng = 0x2545_F491_4F6C_DD1D_u64;
+        for case in 0..256 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let source = ((rng >> 33) as usize) % words.len();
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let target = ((rng >> 33) as usize) % words.len();
+            if source == target {
+                continue;
+            }
+            let starts: Vec<usize> = words
+                .iter()
+                .scan(0, |at, w| {
+                    let start = *at;
+                    *at += w.len() + 1;
+                    Some(start)
+                })
+                .collect();
+            let mut c = doc(&format!("<title>T</title><p>{before}</p>"));
+            let p = id(&c, 1);
+            assert!(
+                c.move_range(
+                    (
+                        Pos::new(p, starts[source]),
+                        Pos::new(p, starts[source] + words[source].len())
+                    ),
+                    Pos::new(p, starts[target])
+                )
+                .is_some()
+            );
+            let now = text(&c, p);
+            let mut after: Vec<&str> = now.split_whitespace().collect();
+            after.sort_unstable();
+            assert_eq!(
+                after, sorted_before,
+                "case {case}: moving {:?} to {:?} split a word: {now:?}",
+                words[source], words[target]
+            );
+        }
     }
 
     #[test]
