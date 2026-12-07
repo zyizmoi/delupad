@@ -4555,7 +4555,14 @@ impl Workspace {
         if shape_changed {
             window.request_animation_frame();
             #[cfg(feature = "debug-api")]
-            frame_probe::note_requested();
+            {
+                frame_probe::note_requested();
+                // The probe reads whether the frame the request asked for actually ran.
+                window.on_next_frame(|_, _| {
+                    #[cfg(feature = "debug-api")]
+                    frame_probe::followup_ran();
+                });
+            }
         }
         // the note's opening fade start, before the editor's element borrows it (one per note)
         let arrive_at = self.editor.is_some().then(|| self.note_arrive_at());
