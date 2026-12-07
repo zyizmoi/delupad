@@ -178,6 +178,13 @@ Paint only: one layout, no second pass, no shaping (`editor/reflow_anim.rs`; the
 - The change's first frame paints the old wrap, never a pile at the paragraph's origin; the
   margin cards follow the same offsets frame by frame, so they land with the text.
 - Nothing runs at rest: the editor asks for a frame only while a glide moves.
+- Cost: the first width change after a load is a full shaped-layout and row-cache miss plus the
+  platform's forced resize frame (`gpui_web`'s ResizeObserver asks for `force_render` so the
+  canvas is never presented stretched). The re-wrap capture is not its driver: at Off, with no
+  capture, the same frame measured as heavy or heavier (35.8 ms against 19.9 ms in one pair),
+  and the frames after it were 2–5 ms with the caches warm. A viewport change asks for one
+  follow-up frame, at every level, so a frame that laid out from the pre-resize width is
+  followed by the right one.
 
 ### Text drag (a carried run)
 

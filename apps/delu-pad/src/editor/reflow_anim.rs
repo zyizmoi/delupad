@@ -59,6 +59,24 @@ pub(crate) fn spring(from: f32, velocity: f32, over: Duration, t: Duration) -> (
     ((from + b * t) * decay, (b - rate * (from + b * t)) * decay)
 }
 
+/// The velocity a new leg may start with: one that carries the painted place onward, never one
+/// that moves it away from the new end first. A retarget takes the previous leg's velocity; when
+/// that velocity points back across the start it is dropped to rest, so the glide is monotonic
+/// from its first frame and a 1–2 px back-step at the seam is gone. Position stays continuous.
+fn toward(from: gpui::Point<Pixels>, vel: gpui::Point<Pixels>) -> gpui::Point<Pixels> {
+    let axis = |f: Pixels, v: Pixels| {
+        let (f, v) = (f32::from(f), f32::from(v));
+        px(if f > 0. {
+            v.min(0.)
+        } else if f < 0. {
+            v.max(0.)
+        } else {
+            0.
+        })
+    };
+    point(axis(from.x, vel.x), axis(from.y, vel.y))
+}
+
 /// One leg of a glide: where it started, with what velocity, and when it began. `at` is set by
 /// the first frame after registration, so the registering frame paints the start exactly.
 #[derive(Clone, Copy, Debug, Default)]
@@ -204,6 +222,9 @@ pub struct ReflowAnim {
     /// re-wraps under it.
     width_leg: Leg,
     blocks: FxHashMap<BlockId, Block>,
+    /// Glide frames this animation asked for (tests: a held drag must ask for none).
+    #[cfg(test)]
+    requests: std::cell::Cell<u32>,
 }
 
 impl ReflowAnim {
@@ -224,6 +245,18 @@ impl ReflowAnim {
         // the column and width legs paint rows/cards too
         by = by.max(f32::from(self.column.value(self.over).x).abs());
         (units, by, shift)
+    }
+
+    /// Tests: one frame was asked for while a re-wrap moved.
+    #[cfg(test)]
+    pub(crate) fn note_request(&self) {
+        self.requests.set(self.requests.get() + 1);
+    }
+
+    /// Tests: take how many glide frames were asked for since the last call.
+    #[cfg(test)]
+    pub(crate) fn take_requests(&self) -> u32 {
+        self.requests.replace(0)
     }
 
     /// Test-only: (active, rows gliding, the width change, the column's x offset, the leg length).
@@ -337,9 +370,10 @@ impl ReflowAnim {
         self.over = over;
         self.change = Some((last, content));
         self.dirty = true;
+        let from = point(px(current + last - content), px(0.));
         self.width_leg = Leg {
-            from: point(px(current + last - content), px(0.)),
-            vel: point(px(velocity), px(0.)),
+            from,
+            vel: toward(from, point(px(velocity), px(0.))),
             at: None,
         };
         true
@@ -365,9 +399,10 @@ impl ReflowAnim {
         self.over = over;
         let current = f32::from(self.column.value(over).x);
         let velocity = f32::from(self.column.velocity(over).x);
+        let from = point(px(current + last - x), px(0.));
         self.column = Leg {
-            from: point(px(current + last - x), px(0.)),
-            vel: point(px(velocity), px(0.)),
+            from,
+            vel: toward(from, point(px(velocity), px(0.))),
             at: None,
         };
     }
@@ -485,27 +520,26 @@ impl ReflowAnim {
             let laid = u.at;
             let (from, vel) = if have_prev {
                 let was = &prev[i];
-                (
-                    was.laid + was.leg.value(over) - laid,
-                    was.leg.velocity(over),
-                )
+                let from = was.laid + was.leg.value(over) - laid;
+                (from, toward(from, was.leg.velocity(over)))
             } else {
                 (
                     old.as_ref().map_or(Point::default(), |o| o[i].at) - laid,
                     Point::default(),
                 )
             };
-            prev[i] = Unit {
-                laid,
-                leg: Leg {
-                    from,
-                    vel,
-                    at: None,
-                },
-            };
+            // A paragraph whose element lays out late (the page reuses a cached row for a
+            // frame) joins the glide already in flight at the change's own start, not at its
+            // own registration frame: otherwise its words start from the old place while the
+            // paragraphs before it are partway across, a visible seam (and the frame walk's
+            // largest offset can rise). A retarget keeps `None`: it carries the painted place
+            // and velocity from here.
+            let at = if have_prev { None } else { self.width_leg.at };
+            let leg = Leg { from, vel, at };
+            prev[i] = Unit { laid, leg };
             table.push(UnitShift {
                 range: u.range.clone(),
-                by: from,
+                by: leg.value(over),
                 opacity: 1.,
             });
         }
@@ -579,9 +613,10 @@ impl ReflowAnim {
         }
         for (id, from, velocity, push) in starts {
             if let Some(b) = self.blocks.get_mut(&id) {
+                let from = point(px(0.), px(from));
                 b.shift = Leg {
-                    from: point(px(0.), px(from)),
-                    vel: point(px(0.), px(velocity)),
+                    from,
+                    vel: toward(from, point(px(0.), px(velocity))),
                     at: None,
                 };
                 b.push = push;
