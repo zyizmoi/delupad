@@ -11,19 +11,32 @@ if [ "${RUSTC_WRAPPER:-}" = sccache ]; then
   export SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-30G}
   # Normalize the checkout paths in rustc's arguments, so a dependency compiled in one worktree has the
   # same cache key in another. Without this, every path under the source/target directory differs and the
-  # 30 GB cache cannot serve a second checkout (docs/development/worktree-warming.md). The main checkout
-  # and every Orca worktree live under these roots on the reference machine; set SCCACHE_BASEDIRS to
-  # override, or restart the server after changing it.
+  # 30 GB cache cannot serve a second checkout (docs/development/worktree-warming.md). sccache reads this
+  # list when its server starts, so include every registered worktree: a list that knows only this checkout
+  # would miss a sibling. Restarting the server is needed after a new worktree appears (do it only when no
+  # cargo or rustc process is running). Set SCCACHE_BASEDIRS to override the computed list.
   delu_basedirs=${SCCACHE_BASEDIRS:-}
-  if [ -z "$delu_basedirs" ]; then
+  # Recompute after a new worktree appears. A value the user set themselves is kept; a value this script
+  # exported on an earlier source (marked below) is refreshed from the current worktree list.
+  if [ -z "$delu_basedirs" ] || [ "${DELU_SCCACHE_BASEDIRS:-}" = "$delu_basedirs" ]; then
+    delu_basedirs=
     delu_main=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null || true)
     delu_top=$(git rev-parse --show-toplevel 2> /dev/null || true)
     delu_basedirs=$HOME/workspaces/delu-pad
     [ -z "$delu_main" ] || delu_basedirs="${delu_basedirs}:$(dirname "$delu_main")"
     [ -z "$delu_top" ] || delu_basedirs="${delu_basedirs}:$delu_top"
+    # Every worktree, not only the one this shell runs in. `git worktree list` also names the main checkout.
+    delu_worktrees=$(git worktree list --porcelain 2> /dev/null | sed -n 's/^worktree //p')
+    while IFS= read -r delu_wt; do
+      [ -n "$delu_wt" ] || continue
+      case ":$delu_basedirs:" in *":$delu_wt:"*) ;; *) delu_basedirs="$delu_basedirs:$delu_wt" ;; esac
+    done <<EOF
+$delu_worktrees
+EOF
   fi
   export SCCACHE_BASEDIRS=$delu_basedirs
-  unset delu_basedirs delu_main delu_top
+  export DELU_SCCACHE_BASEDIRS=$delu_basedirs
+  unset delu_basedirs delu_main delu_top delu_worktrees delu_wt
 fi
 
 # The build queue runs one Rust build at a time, so a single queued build can use more of the 18-core
