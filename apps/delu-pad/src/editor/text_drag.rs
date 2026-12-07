@@ -1221,10 +1221,26 @@ impl Editor {
         };
         let source = (d.source.anchor, d.source.head);
         let text_len = self.core.text_of(g.block).map_or(0, |t| t.text.len());
-        let mut best: Option<(usize, usize)> = None;
-        for slot in 0..=g.units.len() {
+        let valid = |slot: usize| {
             let pos = Pos::new(g.block, text_reflow::offset_at(&g.units, text_len, slot));
-            if self.core.can_move_range(source, pos) {
+            self.core.can_move_range(source, pos)
+        };
+        if valid(preferred) {
+            return preferred;
+        }
+        // A move into this block is refused only inside the carried run, so
+        // its source endpoints bound the valid slots. Do not scan every word.
+        let mut candidates = vec![0, g.units.len()];
+        for p in [d.source.anchor, d.source.head] {
+            if p.block == g.block {
+                candidates.push(text_reflow::insertion(&g.units, p.offset));
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        let mut best: Option<(usize, usize)> = None;
+        for slot in candidates {
+            if valid(slot) {
                 let dist = slot.abs_diff(preferred);
                 if best.is_none_or(|(_, previous)| dist < previous) {
                     best = Some((slot, dist));
@@ -1277,10 +1293,16 @@ impl Editor {
             return;
         }
         let Some(target) = d.target else {
+            if let Some(d) = self.text_drag.as_mut() {
+                d.frame = None;
+            }
             return;
         };
         let (block, gap_rects) = if d.inline {
             let Some(r) = d.reflow.as_ref() else {
+                if let Some(d) = self.text_drag.as_mut() {
+                    d.frame = None;
+                }
                 return;
             };
             (
@@ -1292,6 +1314,9 @@ impl Editor {
             )
         } else {
             let Some(g) = d.gap_reflow.as_ref() else {
+                if let Some(d) = self.text_drag.as_mut() {
+                    d.frame = None;
+                }
                 return;
             };
             (
@@ -1434,42 +1459,18 @@ impl Editor {
                         d.gap_reflow = g;
                     }
                 }
-                let preferred = {
-                    let g = self
-                        .text_drag
-                        .as_ref()
-                        .and_then(|d| d.gap_reflow.as_ref())
-                        .expect("the gap just started");
-                    g.slot_at(at - g.origin).unwrap_or(0)
-                };
-                let slot = {
-                    let g = self
-                        .text_drag
-                        .as_ref()
-                        .and_then(|d| d.gap_reflow.as_ref())
-                        .expect("the gap just started");
-                    self.nearest_valid_slot(g, preferred)
-                };
-                let text_len = self.core.text_of(block).map_or(0, |t| t.text.len());
-                let pos = Pos::new(
-                    block,
-                    text_reflow::offset_at(
-                        &self
-                            .text_drag
-                            .as_ref()
-                            .and_then(|d| d.gap_reflow.as_ref())
-                            .expect("the gap just started")
-                            .units,
-                        text_len,
-                        slot,
-                    ),
-                );
-                if let Some(g) = self.text_drag.as_mut().and_then(|d| d.gap_reflow.as_mut())
-                    && (g.insert != slot || g.gap.is_empty())
-                {
-                    g.retarget(slot);
+                if let Some(g) = self.text_drag.as_ref().and_then(|d| d.gap_reflow.as_ref()) {
+                    let preferred = g.slot_at(at - g.origin).unwrap_or(0);
+                    let slot = self.nearest_valid_slot(g, preferred);
+                    let text_len = self.core.text_of(g.block).map_or(0, |t| t.text.len());
+                    let pos = Pos::new(g.block, text_reflow::offset_at(&g.units, text_len, slot));
+                    if let Some(g) = self.text_drag.as_mut().and_then(|d| d.gap_reflow.as_mut())
+                        && (g.insert != slot || g.gap.is_empty())
+                    {
+                        g.retarget(slot);
+                    }
+                    target = Some(pos);
                 }
-                target = Some(pos);
             } else if let Some(d) = self.text_drag.as_mut()
                 && let Some(mut old) = d.gap_reflow.take()
             {
