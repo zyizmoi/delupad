@@ -1159,33 +1159,22 @@ impl Editor {
         cx.notify();
     }
 
-    /// The carry follows the pointer but stays inside the painted rows of the
-    /// block under it. It wraps to that column instead of a single long line.
-    fn carried_bounds_for(
-        &self,
-        at: Point<Pixels>,
-        block: BlockId,
-        win: Bounds<Pixels>,
-    ) -> Bounds<Pixels> {
+    /// The carry sits at pointer - grab, clamped only to the window. A text
+    /// column is a paint boundary, not a place to pin a run the user moved
+    /// past it (QA 69 F2/X4).
+    fn carried_bounds_for(&self, at: Point<Pixels>, win: Bounds<Pixels>) -> Bounds<Pixels> {
         let Some(d) = self.text_drag.as_ref() else {
             return Bounds::default();
         };
         let Some(c) = d.carried.as_ref() else {
             return Bounds::default();
         };
-        let (left, right) = self
-            .cache
-            .borrow()
-            .get(&block)
-            .map_or((win.left(), win.right()), |l| {
-                (l.bounds.left(), l.bounds.right())
-            });
-        let left = left.max(win.left());
-        let right = right.min(win.right());
-        let w = c.width.min(right - left).max(px(1.));
+        let w = c.width.min(win.size.width).max(px(1.));
         let rows = c.rows.len().max(1) as f32;
         let h = px(crate::editor_theme::body_line() * rows);
-        let x = (at.x - d.grab.x).max(left).min((right - w).max(left));
+        let x = (at.x - d.grab.x)
+            .max(win.left())
+            .min((win.right() - w).max(win.left()));
         let y = (at.y - d.grab.y)
             .max(win.top())
             .min((win.bottom() - h).max(win.top()));
@@ -1242,7 +1231,7 @@ impl Editor {
                     .collect(),
             )
         };
-        let carried_bounds = self.carried_bounds_for(at, block, win);
+        let carried_bounds = self.carried_bounds_for(at, win);
         if let Some(d) = self.text_drag.as_mut() {
             d.frame = Some(DragFrame {
                 pointer: at,

@@ -11582,7 +11582,7 @@ fn text_drag_gap_and_drop_share_one_word_edge(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn text_drag_carried_quad_stays_on_the_pointer_and_column(cx: &mut TestAppContext) {
+fn text_drag_carried_quad_follows_the_pointer_outside_the_column(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
     let (ws, cx) = open_with_text(
         cx,
@@ -11596,45 +11596,34 @@ fn text_drag_carried_quad_stays_on_the_pointer_and_column(cx: &mut TestAppContex
     select_text(&ws, cx, source, 4, 20);
     draw(cx, &ws, (1440., 900.));
     let press = caret_point(&ws, cx, source, 6) + point(px(2.), px(6.));
-    let pointer = point(px(900.), rows[2].2 + px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        pointer,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1440., 900.));
-    let (_, grab, frame_block, _, _, _, _) = drag_frame(&ws, cx).expect("a frame");
-    let quad = cx
-        .debug_bounds("text-drag-carry")
-        .expect("the painted carried quad");
-    assert!(
-        quad.contains(&(pointer - grab)),
-        "the painted run follows the pointer: {quad:?} {pointer:?} {grab:?}"
-    );
-    let column = block_bounds(&ws, cx, frame_block);
-    assert!(
-        quad.left() >= column.left() - px(1.) && quad.right() <= column.right() + px(1.),
-        "the painted run stays in the column: {quad:?} {column:?}"
-    );
+    for pointer in [
+        point(px(1000.), rows[2].2 + px(6.)),
+        point(px(300.), rows[2].2 + px(6.)),
+        point(px(1200.), rows[2].2 + px(6.)),
+    ] {
+        cx.simulate_mouse_move(
+            pointer,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        let (_, grab, _, _, _, _, _) = drag_frame(&ws, cx).expect("a frame");
+        let wanted = pointer - grab;
+        let quad = cx
+            .debug_bounds("text-drag-carry")
+            .expect("the painted carried quad");
+        assert!(
+            (quad.left() - wanted.x).abs() <= px(1.) && (quad.top() - wanted.y).abs() <= px(1.),
+            "the painted run sits at pointer - grab, not at the column edge: {quad:?}, wanted {wanted:?}"
+        );
+        let win = window_bounds(cx);
+        assert!(quad.left() >= win.left() && quad.right() <= win.right());
+    }
     let painted = painted_glyphs_at(&ws, cx, source, (1440., 900.));
     assert!(
         painted.iter().all(|(index, _)| !(4..20).contains(index)),
-        "the source run is still painted at the gap: {painted:?}"
-    );
-    let outside = point(column.left() - px(20.), rows[2].2 + px(6.));
-    cx.simulate_mouse_move(
-        outside,
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1440., 900.));
-    let quad = cx
-        .debug_bounds("text-drag-carry")
-        .expect("the painted carried quad");
-    assert!(
-        quad.left() >= column.left() - px(1.),
-        "the run clears the sidebar: {quad:?} {column:?}"
+        "the source run is hidden while it is carried: {painted:?}"
     );
     crate::design::motion::set_test_level(None);
 }
