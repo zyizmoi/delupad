@@ -813,7 +813,7 @@ pub fn note_arrive(id: impl Into<ElementId>, start: Instant, child: impl IntoEle
 
 /// How opaque a note is `start` after it opened: 1 once the one-shot fade is over, and at every
 /// level Off. Read with the same spec [`note_arrive`] paints.
-#[cfg(test)]
+#[cfg(any(test, feature = "debug-api"))]
 pub fn note_arrive_frame(start: Instant) -> Frame {
     frame(
         Spec {
