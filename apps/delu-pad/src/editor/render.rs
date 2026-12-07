@@ -2509,12 +2509,9 @@ impl Editor {
         if reflow_live && self.reflow.borrow().active() {
             window.request_animation_frame();
             let this = cx.entity();
-            let ws = self.ws.clone();
             window.on_next_frame(move |_, cx| {
-                if let Some(ws) = ws.as_ref() {
-                    // The margin cards are the page's, not this view's: they read the same offsets.
-                    let _ = ws.update(cx, |_, cx| cx.notify());
-                }
+                // The editor's notify dirties its ancestor views, so the page re-renders with it;
+                // the margin is its own cached view and follows through `follow_key`.
                 this.update(cx, |_, cx| cx.notify());
             });
         }

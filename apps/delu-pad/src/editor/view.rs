@@ -266,9 +266,6 @@ pub struct Editor {
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
     /// The animated re-wrap of a width change (`reflow_anim`): the visible rows' per-word glide.
     pub(super) reflow: Rc<RefCell<super::reflow_anim::ReflowAnim>>,
-    /// The workspace, so a moving glide can dirty the page that holds the margin cards as well as
-    /// the editor (the cards read the same offsets); `None` outside the app.
-    pub(crate) ws: Option<gpui::WeakEntity<crate::app::Workspace>>,
     /// A touch long press lifted the selection; the finger moves the run.
     pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
@@ -658,7 +655,6 @@ impl Editor {
             dragging: false,
             text_drag: None,
             reflow: Rc::new(RefCell::new(super::reflow_anim::ReflowAnim::default())),
-            ws: None,
             touch_lift: false,
             marquee: None,
             long_press: false,
