@@ -10299,19 +10299,15 @@ fn painted_glyphs(
 ) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
     gpui::start_glyph_probe();
     draw(cx, ws, (1200., 800.));
-    let mut seen = std::collections::HashSet::new();
-    gpui::take_glyph_probe()
-        .into_iter()
-        .filter(|(tag, _, _, _)| *tag == block.0)
-        .filter(|(_, index, origin, _)| {
-            seen.insert((
-                *index,
-                f32::from(origin.x).to_bits(),
-                f32::from(origin.y).to_bits(),
-            ))
-        })
-        .map(|(_, index, origin, size)| (index, gpui::Bounds::new(origin, size)))
-        .collect()
+    let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
+        std::collections::HashMap::new();
+    for (tag, index, origin, size) in gpui::take_glyph_probe() {
+        if tag != block.0 || index == usize::MAX {
+            continue;
+        }
+        last.insert(index, (index, gpui::Bounds::new(origin, size)));
+    }
+    last.into_values().collect()
 }
 
 fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::design::motion::Level) {
@@ -10750,6 +10746,65 @@ fn text_drag_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext)
     cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert!(body_text(&ws, cx, under).starts_with("one "));
+}
+
+#[gpui::test]
+fn text_drag_gap_does_not_cover_painted_glyphs(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nWhen an adult says no, they report a rumour. Somebody in the class could do horses.\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned. Edwards built a whole course on this.\n\nI could not draw a bicycle.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (b, _) = blocks[1];
+    let (c, _) = blocks[2];
+    select_text(&ws, cx, c, 0, 8);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, c, 3) + point(px(1.), px(1.));
+    let target = caret_point(&ws, cx, b, 90);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    let (_, _, _, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    let target_pos = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_target_debug()
+    });
+    let Some(target_pos) = target_pos else {
+        panic!("a target");
+    };
+    let text = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .text_of(target_pos.block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default()
+    });
+    assert!(
+        target_pos.offset == 0
+            || text[..target_pos.offset]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace),
+        "the gap is at a word edge: {target_pos:?}"
+    );
+    for (index, r) in painted_glyphs(&ws, cx, b) {
+        assert!(
+            !gaps.iter().any(|g| g.contains(&r.center())),
+            "the gap covers painted glyph {index}: {r:?}"
+        );
+    }
 }
 
 #[gpui::test]
