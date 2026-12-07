@@ -219,6 +219,9 @@ pub struct ReflowAnim {
     /// re-wraps under it.
     width_leg: Leg,
     blocks: FxHashMap<BlockId, Block>,
+    /// Glide frames this animation asked for (tests: a held drag must ask for none).
+    #[cfg(test)]
+    requests: std::cell::Cell<u32>,
 }
 
 impl ReflowAnim {
@@ -239,6 +242,18 @@ impl ReflowAnim {
         // the column and width legs paint rows/cards too
         by = by.max(f32::from(self.column.value(self.over).x).abs());
         (units, by, shift)
+    }
+
+    /// Tests: one frame was asked for while a re-wrap moved.
+    #[cfg(test)]
+    pub(crate) fn note_request(&self) {
+        self.requests.set(self.requests.get() + 1);
+    }
+
+    /// Tests: take how many glide frames were asked for since the last call.
+    #[cfg(test)]
+    pub(crate) fn take_requests(&self) -> u32 {
+        self.requests.replace(0)
     }
 
     /// Test-only: (active, rows gliding, the width change, the column's x offset, the leg length).
