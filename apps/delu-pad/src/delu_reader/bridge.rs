@@ -151,7 +151,7 @@ const HISTORY: usize = 256;
 /// The anchors of a note at one text, found again by the text's hash.
 struct Seen {
     text: u64,
-    anchors: Vec<(AnnotationId, usize, usize, State)>,
+    anchors: Vec<(AnnotationId, usize, usize, State, String)>,
 }
 
 /// True when the characters `start..end` of `text` are `quote`.
@@ -398,7 +398,7 @@ impl Bridge {
             .filter(|a| a.state == State::Open)
             .filter_map(|a| {
                 let (s, e) = on_quote(text, a)?;
-                Some((a.id.clone(), s, e, a.state))
+                Some((a.id.clone(), s, e, a.state, a.anchor.exact.clone()))
             })
             .collect();
         (!anchors.is_empty()).then(|| Seen {
@@ -447,14 +447,14 @@ impl Bridge {
         let moved: Vec<_> = then
             .anchors
             .iter()
-            .filter(|(id, s, e, _)| {
+            .filter(|(id, s, e, _, quote)| {
                 now.iter().find(|a| &a.id == id).is_some_and(|a| {
                     (a.state != State::Open || (a.anchor.start, a.anchor.end) != (*s, *e))
                         && matches!(a.state, State::Open | State::Stale | State::Detached)
-                        && holds(text, *s, *e, &a.anchor.exact)
+                        && holds(text, *s, *e, quote)
                 })
             })
-            .map(|(id, s, e, _)| (id.clone(), *s, *e))
+            .map(|(id, s, e, _, _)| (id.clone(), *s, *e))
             .collect();
         for (id, s, e) in moved {
             let _ = drive(self.ws.reattach_annotation(vp, &id, s, e));
@@ -957,6 +957,41 @@ mod tests {
         );
         let t = b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap();
         assert_eq!(delu_md::frontmatter_get(t, "id").unwrap(), id);
+    }
+
+    #[test]
+    fn one_restored_text_restores_the_annotation_anchor() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        let vp = VaultPath::new("Cars.md").unwrap();
+        let original = b.ws.text(&vp).unwrap().to_owned();
+        let before = b.annotations("Cars.md").into_iter().next().unwrap();
+        let expected_anchor = on_quote(&original, &before).expect("the quote is in the text");
+        assert_eq!(before.state, State::Open);
+
+        let moved = original
+            .replace("Everyone hates", "hates")
+            .replace("argument is over now.", "argument is over now. Everyone");
+        assert!(b.sync_note("Cars.md", &moved).unwrap());
+        assert_ne!(
+            b.annotations("Cars.md").into_iter().next().unwrap().state,
+            State::Open,
+            "the edit detached the annotation"
+        );
+        assert_eq!(b.history["Cars.md"].len(), 1, "one edit, one history entry");
+
+        assert!(b.sync_note("Cars.md", &original).unwrap());
+        let after = b.annotations("Cars.md").into_iter().next().unwrap();
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.state, State::Open, "one restore re-anchored it");
+        assert_eq!(
+            on_quote(&original, &after),
+            Some(expected_anchor),
+            "one restore re-anchored the same words"
+        );
     }
 
     #[test]
