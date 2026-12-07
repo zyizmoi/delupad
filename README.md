@@ -136,4 +136,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 MIT. See [LICENSE](LICENSE).
 
-The app in `apps/delu-pad/` is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md), which is MIT licensed. Quiet's license does not cover the Quiet name and icon.
+The app in `apps/delu-pad/` is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md), which is MIT licensed. Its notice is kept verbatim in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Quiet's license does not cover the Quiet name and icon.
