@@ -283,7 +283,7 @@ def md_library(out):
     para_text = "".join(R.choice(["这里是用来测试单个超高文本块的长段落，内容本身没有意义，只负责换行。",
                                   "A single paragraph wraps into hundreds of rows at the page's width, ",
                                   "which is the point: the element should shape and paint only the rows in view. "])
-                        for _ in range(900))
+                        for _ in range(500))
     code_lines = "\n".join(f"let row_{i} = paragraph::line({i}, &layout, width, overdraw);" for i in range(150))
     t = ["# Perf Tall Blocks", "", "一个高块：单个段落没有硬换行，靠页面宽度软换行。", "", para_text, ""]
     t += ["## 代码块（150 行）", "", "```rust", code_lines, "```", ""]
