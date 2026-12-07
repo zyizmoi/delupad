@@ -15889,3 +15889,76 @@ fn a_cold_open_and_first_resize_at_off_stays_inside_one_frame(cx: &mut TestAppCo
     );
     crate::design::motion::set_test_level(None);
 }
+
+/// A block taller than the page paints the rows under the viewport mask only, and the layout
+/// keeps the whole map: the caret, IME, find, Vim and `apply_reveal` still answer an offset
+/// outside the window, which is the invariant the window may not take away. Phase 2 of
+/// `docs/plans/note-page-element.md`.
+#[gpui::test]
+fn a_tall_paragraph_paints_the_viewports_rows_and_keeps_the_whole_map(cx: &mut TestAppContext) {
+    let line = "the page lays its rows out twice a frame when nothing measures them. ";
+    let (ws, cx) = open_with_text(cx, &format!("# Tall\n\n{}\n", line.repeat(400)));
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    // Into the middle of the block: its top is above the viewport, its end below it.
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.page.scroll_by(px(1200.));
+                cx.notify();
+            });
+        }
+    });
+    draw(cx, &ws, (1200., 800.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the paragraph was laid out");
+        let view = e.page.viewport_bounds();
+        let rows = &l.rows;
+        assert!(
+            rows.len() > 80,
+            "the paragraph is tall: {} rows",
+            rows.len()
+        );
+        let win = l.window.expect("the page windows a tall block");
+        assert!(
+            win.count > 0 && win.count < rows.len(),
+            "{win:?} of {}",
+            rows.len()
+        );
+        let first = win.first;
+        let last = (win.first + win.count).min(rows.len());
+        let top = |i: usize| l.bounds.top() + rows[i].y;
+        let bottom = |i: usize| top(i) + rows[i].h;
+        // The rows above the window end at or above the mask; the rows below start at or
+        // under it. Every row the layout paints intersects the mask.
+        assert!(
+            (0..first).all(|i| bottom(i) <= view.top() + px(1.)),
+            "a row above the window was painted"
+        );
+        assert!(
+            (last..rows.len()).all(|i| top(i) >= view.bottom() - px(1.)),
+            "a row below the window was painted"
+        );
+        assert!(bottom(first) > view.top());
+        assert!(top(last - 1) < view.bottom());
+        // The map is whole: offset 0 is still placed above the viewport, not clamped into
+        // the window (`apply_reveal` scrolls from this y).
+        let at = l.position_for(0);
+        assert!(
+            (at.y - (l.bounds.top() + rows[0].y + rows[0].base_dy)).abs() < px(0.05),
+            "off-window position moved: {at:?}"
+        );
+        assert!(at.y < view.top(), "offset 0 was clamped into the window");
+        // A selection over the whole block paints the visible rows only.
+        let rects = l.rects_for(0..len);
+        assert!(!rects.is_empty());
+        assert!(
+            rects
+                .iter()
+                .all(|r| r.bottom() > view.top() - px(1.) && r.top() < view.bottom() + px(1.)),
+            "a selection rect outside the window was painted"
+        );
+    });
+}
