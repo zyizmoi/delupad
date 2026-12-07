@@ -91,6 +91,8 @@ pub(super) struct TextDrag {
     carried: Option<Carried>,
     /// The run's own glyphs carry it (same block); false uses `carried`.
     inline: bool,
+    /// A target that cannot host a speculative gap uses the plain-text path.
+    plain: bool,
     /// One bounded wake at the spring deadline; dropped with the drag.
     snap_task: Option<Task<()>>,
     /// The deadline and epoch of the one settling task for this drag.
@@ -117,6 +119,7 @@ impl TextDrag {
             closing_gap: None,
             carried: None,
             inline: false,
+            plain: false,
             snap_task: None,
             snap_deadline: None,
             snap_epoch: 0,
@@ -1127,6 +1130,7 @@ impl Editor {
             d.carried = carried;
             d.inline = inline;
             d.gap_reflow = None;
+            d.plain = false;
             d.closing_gap = None;
         }
         self.menu = None;
@@ -1211,7 +1215,9 @@ impl Editor {
             }
             return;
         };
-        let (block, gap_rects) = if d.inline {
+        let (block, gap_rects) = if d.plain {
+            (target.block, vec![])
+        } else if d.inline {
             let Some(r) = d.reflow.as_ref() else {
                 if let Some(d) = self.text_drag.as_mut() {
                     d.frame = None;
@@ -1327,6 +1333,7 @@ impl Editor {
         let mut target = None;
         let mut frame_slot = 0;
         let mut frame_offset = 0;
+        let mut plain = false;
         if !inline && self.text_drag.as_ref().is_some_and(|d| d.carried.is_some()) {
             let mut block = hit.filter(|b| {
                 *b != TITLE
@@ -1395,6 +1402,16 @@ impl Editor {
                     target = Some(Pos::new(g_block, byte_offset));
                     frame_slot = slot;
                     frame_offset = byte_offset;
+                } else {
+                    // A hard break (or another ungapable target) has no gap
+                    // preview, but the pointer still names a plain-text drop.
+                    let offset = self
+                        .pos_at_drag(at)
+                        .or_else(|| self.pos_at(at))
+                        .map(|(p, _)| p.offset.min(self.core.len_of(block)));
+                    frame_offset = offset.unwrap_or(0);
+                    target = offset.map(|o| Pos::new(block, o));
+                    plain = target.is_some();
                 }
             } else if let Some(d) = self.text_drag.as_mut()
                 && let Some(mut old) = d.gap_reflow.take()
@@ -1420,6 +1437,9 @@ impl Editor {
                 frame_slot = slot;
                 frame_offset = byte_offset;
             }
+        }
+        if let Some(d) = self.text_drag.as_mut() {
+            d.plain = plain;
         }
 
         if let Some(d) = self.text_drag.as_mut() {

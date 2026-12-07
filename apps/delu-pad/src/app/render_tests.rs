@@ -12539,7 +12539,7 @@ fn text_drag_no_target_clears_the_frame(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn text_drag_hard_break_target_does_not_panic(cx: &mut TestAppContext) {
+fn text_drag_hard_break_target_still_drops(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_files(
         cx,
@@ -12557,20 +12557,44 @@ fn text_drag_hard_break_target_does_not_panic(cx: &mut TestAppContext) {
         body_text(&ws, cx, target).contains('\n'),
         "the target block owns a hard break"
     );
-    let before = text_blocks(&ws, cx);
     select_text(&ws, cx, source, 0, 4);
     draw(cx, &ws, (1200., 800.));
     let press = caret_point(&ws, cx, source, 1) + point(px(1.), px(6.));
-    let at = caret_point(&ws, cx, target, 2);
+    let at = caret_point(&ws, cx, target, 2) + point(px(4.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
     cx.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
+    let target_pos = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .expect("a hard-break target still has a plain-text drop point");
+    assert_eq!(target_pos.block, target);
+    let expected = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let mut core = e.core.clone();
+        core.move_range(
+            (
+                crate::editor::core::Pos::new(source, 0),
+                crate::editor::core::Pos::new(source, 4),
+            ),
+            target_pos,
+        )
+        .expect("the move");
+        core.text_of(target)
+            .map(|t| t.text.clone())
+            .unwrap_or_default()
+    });
     cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert_eq!(
-        text_blocks(&ws, cx),
-        before,
-        "a hard break has no speculative drop"
+        body_text(&ws, cx, target),
+        expected,
+        "the run lands in the broken paragraph"
     );
     crate::design::motion::set_test_level(None);
 }
