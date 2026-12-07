@@ -4142,6 +4142,12 @@ impl Editor {
         f32::from(self.pane_size().width)
     }
 
+    /// Test-only: glide frames the re-wrap asked for since the last call.
+    #[cfg(test)]
+    pub(crate) fn reflow_requests_take(&self) -> u32 {
+        self.reflow.borrow().take_requests()
+    }
+
     /// Test-only: the animated re-wrap's live state.
     #[cfg(test)]
     pub(crate) fn reflow_debug(

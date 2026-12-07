@@ -14880,3 +14880,67 @@ fn a_viewport_change_lays_out_even_with_no_motion(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
     crate::design::motion::set_reflow_for_test(false);
 }
+
+/// A held text drag owns the paint: a width change while the pointer is down re-wraps the words
+/// but asks for no glide frame and applies no word offset, before and after the resize
+/// (web QA 72 N3, QA 70 F2's stand-down).
+#[gpui::test]
+fn a_held_text_drag_never_starts_a_rewrap_glide(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+    );
+    crate::design::motion::set_reflow_for_test(true);
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx), "the run is carried");
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = &w.editor {
+            ed.update(cx, |e, _| e.reflow_requests_take());
+        }
+    });
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    cx.simulate_resize(size(px(1000.), px(800.)));
+    for ms in [0u64, 8, 16, 32, 64, 120] {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        assert!(text_drag_active(&ws, cx), "the run stopped at {ms} ms");
+        let (active, blocks, change, column) = reflow_state(&ws, cx);
+        let (units, by, shift) = reflow_paint(&ws, cx);
+        assert!(
+            !active
+                && blocks == 0
+                && change.is_none()
+                && units == 0
+                && by == 0.
+                && shift == 0.
+                && column == 0.,
+            "the re-wrap moved under the drag at {ms} ms: active {active}, {blocks} rows, {change:?}, {units} units, {by:.1} px, shift {shift:.1}, column {column:?}"
+        );
+    }
+    let requests = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_requests_take())
+            .unwrap_or(0)
+    });
+    assert_eq!(
+        requests, 0,
+        "the re-wrap asked for {requests} glide frames while held"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
