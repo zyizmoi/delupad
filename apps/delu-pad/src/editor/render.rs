@@ -357,6 +357,11 @@ impl R<'_> {
             } else {
                 self.ed.text_reflow_paint(id)
             },
+            reflow_anim: if self.ghost {
+                None
+            } else {
+                Some(self.ed.reflow.clone())
+            },
             hidden: if self.ghost {
                 None
             } else {
@@ -1990,6 +1995,9 @@ impl Editor {
                     return div().into_any_element();
                 };
                 let depth = outer.len();
+                // The animated re-wrap: every visible row carries its height change, so the rows
+                // after a paragraph that re-wrapped glide by it (reflow_anim).
+                self.reflow.borrow_mut().ensure(b.id, ix);
                 // 版本历史 显示改动: this block is new or was rewritten here.
                 if let Some(fill) = self.mark_fill(b.id) {
                     bgs.push((depth, fill))
@@ -2048,7 +2056,13 @@ impl Editor {
                 if self.drag_fx_moving() {
                     window.request_animation_frame();
                 }
-                Shift::wrap(row, shift)
+                match shift {
+                    Some(shift) => Shift::wrap(row, Some(shift)),
+                    None if self.reflow.borrow().active() => {
+                        super::reflow_anim::BlockShift::wrap(row, self.reflow.clone(), b.id)
+                    }
+                    None => row.into_any_element(),
+                }
             }
             Item::Below => div()
                 .id("below")
@@ -2475,9 +2489,31 @@ impl Editor {
             .and_then(|id| self.block_bounds.borrow().get(&id).copied())
             .is_some_and(|b| b.top() < viewport.top() || b.top() + px(26.) > viewport.bottom());
         self.code_rows = code_rows(&self.cache.borrow());
+        // The animated re-wrap: step the glides of a width change, and ask for the next frame
+        // while one moves (nothing runs once they land). Before `update_catalogue` reads the new
+        // width, so a further change retargets the current painted place.
+        if self.reflow.borrow_mut().frame() {
+            window.request_animation_frame();
+        }
         // Sets the margins `sync_items` keys on.
         let _s = crate::devtools::span("editor: outline");
         self.update_catalogue(window);
+        // A moving glide needs a frame every time, and the cached view only re-renders when it
+        // is dirtied: the next-frame callback dirties it (and asks for the frame), and this
+        // render schedules the next one. `frame` clears the state the frame a glide lands, so
+        // the chain ends there and nothing is asked for at rest.
+        if self.reflow.borrow().active() {
+            window.request_animation_frame();
+            let this = cx.entity();
+            let ws = self.ws.clone();
+            window.on_next_frame(move |_, cx| {
+                if let Some(ws) = ws.as_ref() {
+                    // The margin cards are the page's, not this view's: they read the same offsets.
+                    let _ = ws.update(cx, |_, cx| cx.notify());
+                }
+                this.update(cx, |_, cx| cx.notify());
+            });
+        }
         #[allow(
             dropping_copy_types,
             reason = "the span guard is a Copy unit without devtools; with it, drop ends the span"
