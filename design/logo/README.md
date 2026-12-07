@@ -2,7 +2,11 @@
 
 The logo is a dreaming pad: the pear tile the app already uses, fast asleep, with its eyes shut, a small round mouth and one corner turned down.
 
-![Delu Pad logo](png/delu-pad-horizontal-color-1600.png)
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="png/delu-pad-horizontal-on-dark-1600.png">
+  <source media="(prefers-color-scheme: light)" srcset="png/delu-pad-horizontal-color-1600.png">
+  <img src="png/delu-pad-horizontal-color-1600.png" alt="Delu Pad logo">
+</picture></p>
 
 ## 1. The idea
 
@@ -29,6 +33,18 @@ Each version comes in these colourways:
 `png/` holds raster copies. `icons/` holds the app icon, favicon and Android sources. `board/presentation.html` shows the logo in use; its web address and handle are placeholders. `concepts/` keeps the four exploration rounds; round 4 is the face study that added the mouth.
 
 The SVG files are the masters. The name is set in Bricolage Grotesque Bold (SIL OFL, bundled in `app/assets/fonts/delu/`) and converted to outlines, so no file needs the font installed. Do not retype the name.
+
+**Light and dark pages.** A page whose background follows the reader's system theme (a GitHub README, any Markdown file GitHub renders) shows the lockup through a `<picture>`: the `on-dark` file when the reader's system is dark, the `color` file when it is light, and the `color` file again as the `<img>` fallback, with the same `alt` and the same width. `README.md` and this page do that. It is [GitHub's own pattern](https://github.blog/changelog/2022-08-15-specify-theme-context-for-images-in-markdown-ga/), supported in Markdown files since 15 August 2022:
+
+```html
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="png/delu-pad-horizontal-on-dark-1600.png">
+  <source media="(prefers-color-scheme: light)" srcset="png/delu-pad-horizontal-color-1600.png">
+  <img src="png/delu-pad-horizontal-color-1600.png" alt="Delu Pad" width="320">
+</picture>
+```
+
+Frames of both themes: [docs/screenshots/readme-logo/](../../docs/screenshots/readme-logo/).
 
 ## 3. Clear space and size
 
@@ -62,6 +78,7 @@ Approved pairs: `color` on paper or white, `on-dark` on ink or black, `black` on
 | Android adaptive icon | `icons/android-foreground.svg` on `@color/paper` | `app/android/app/src/main/res/mipmap-*/` |
 | Web and installable web app | cut from `app-icon.png` by `app/web/make-icons.py` | `app/web/icons/` |
 | Browser tab | `icons/favicon.svg`, `icons/favicon.ico` | `app/web/icons/`, linked from `app/web/index.html` |
+| Orca's sidebar and tabs for this repo | `icons/app-icon.svg` | `logo.png` at the repository root (256 × 256) |
 
 On a full-bleed icon the pad fills the tile and the space behind the turned corner is paper, as if the next page shows through. On Android the pad sits at 48 dp of 108 on a paper background, so it stays whole under a round mask.
 

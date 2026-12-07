@@ -24,7 +24,8 @@ After a logo change: edit the master SVG, re-export `design/logo/icons/app-icon-
 | `design/mockup-voice.html` (Delu's face in the voice surfaces, one colour) | The header of the listening surface and the card, the filed toast, the microphone sheet, the lock-screen capture | `svg/delu-pad-symbol-small-black.svg`, read at build time | `node design/mockup-voice.build.mjs` |
 | `design/mockup-motion.html` (the live pad and its moments) | The motion prototype | `svg/delu-pad-symbol-color.svg`, `svg/delu-pad-symbol-worried-color.svg` (the wave) | edit by hand (`DELU` in its script) |
 | Rendered frames: `design/desktop-main.png`, `desktop-palette.png`, `desktop-blocks.png`, `settings.png`, `dark.png`, `focus.png`, and the frames in `design/mobile/`, `ideas/`, `navigation/` and `voice/` that show the tile, the mark or the face | Design reference | the mockups | commands in `design/design-notes.md` |
-| `README.md` header | Repo front page | `png/delu-pad-horizontal-color-1600.png` | none (kit file) |
+| `README.md` header and the header of this folder's [README](README.md) | Repo front page and the kit's own page, in both of GitHub's themes through a `<picture>`: `png/delu-pad-horizontal-color-1600.png` for light, `png/delu-pad-horizontal-on-dark-1600.png` for dark (`design/logo/README.md` §2) | kit files | none (kit files) |
+| `logo.png` (256 × 256, repository root) | The icon Orca shows for this repository. For a local repo Orca takes the first file that exists of `favicon`, `logo`, `icon`, `app-icon` and their `public/`, `app/`, `src/`, `assets/`, `static/`, `src-tauri/icons/` variants, with `.png` or `.webp`, at most 256 KiB and sniffed as that image type (Orca's own `detectRepoIcon`, read 7 Dec 2026); only when none is there does it fall back to a `<link rel="icon">` in `index.html`, a `package.json` homepage favicon, then the GitHub avatar | `icons/app-icon.svg` | brand-assets.sh |
 
 ## macOS, Windows, Linux
 
