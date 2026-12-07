@@ -14051,3 +14051,173 @@ fn reflow_frame_cost(cx: &mut TestAppContext, name: &str, text: &str, width: f32
     );
     crate::design::motion::freeze(None);
 }
+
+// ===== QA 70: the re-wrap's cached margin, Esc, Off and its frame cost =====
+
+/// The margin cards are a cached view of their own (`AnyView::cached`): the re-wrap must notify it
+/// on every frame it moves the card column, or the cards freeze at the glide's first paint, over
+/// the text after a load and past the window's right edge at 1280 (web QA 70 F1 and F4).
+#[gpui::test]
+fn a_width_change_moves_the_margin_cards_and_lands_them(cx: &mut TestAppContext) {
+    let text = include_str!(
+        "../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+    );
+    let (ws, cx) = open_with_text(cx, text);
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+    }
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let cards: Vec<String> = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .map(|c| format!("mn-card-{}", c.id))
+            .collect()
+    });
+    assert!(
+        cards.len() >= 2,
+        "a margin note to follow the text: {cards:?}"
+    );
+    // older than the arrival drift (D3): this walk is the re-wrap, not an entrance
+    ws.update(cx, |w, _| {
+        for c in &mut w.reader.cards {
+            c.at -= 10_000;
+        }
+    });
+    crate::design::motion::set_reflow_for_test(true);
+    // One frame at the window's current size, drawing both the editor and the page that holds the
+    // margin; the painted bounds are the frame's.
+    let one = |cx: &mut VisualTestContext| -> (gpui::Bounds<gpui::Pixels>, Vec<gpui::Bounds<gpui::Pixels>>) {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                if let Some(ed) = w.editor.clone() {
+                    ed.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|window, _| {
+            let text = window
+                .debug_bounds("page-text")
+                .expect("the text column is drawn");
+            let cards = cards
+                .iter()
+                .map(|id| window.debug_bounds(id).unwrap_or_else(|| panic!("{id} is drawn")))
+                .collect();
+            (text, cards)
+        })
+    };
+    let (rest_text, rest_cards) = one(cx);
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .reflow_cards_x())
+            .abs()
+            < px(0.5),
+        "the cards are at rest before a change"
+    );
+    for (i, card) in rest_cards.iter().enumerate() {
+        assert!(
+            (card.left() - (rest_text.right() + px(52.))).abs() < px(1.),
+            "card {i} sits in the margin at rest: {card:?} against the text {rest_text:?}"
+        );
+    }
+    // The step: 1440 -> 1280 with the sidebar open. On the change frame every card keeps its
+    // painted place; the frames after it walk the column to the text's new right edge.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    let (change_text, change_cards) = one(cx);
+    assert!(
+        (change_text.right() - rest_text.right()).abs() > px(10.),
+        "the step changed the column: {rest_text:?} -> {change_text:?}"
+    );
+    for (i, (was, now)) in rest_cards.iter().zip(&change_cards).enumerate() {
+        assert!(
+            (was.left() - now.left()).abs() <= px(1.),
+            "card {i} jumped on the change frame: {was:?} -> {now:?}"
+        );
+    }
+    let mut last: Vec<f32> = change_cards.iter().map(|b| f32::from(b.left())).collect();
+    let state = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.as_ref().expect("the note").read(cx);
+            (ed.follow_key(), f32::from(ed.reflow_cards_x()))
+        })
+    };
+    let (mut last_key, mut last_cards_x) = state(cx);
+    let mut moving_frames = 0;
+    for ms in (16..=320).step_by(16) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        let (text, cards) = one(cx);
+        let (key, cards_x) = state(cx);
+        let mut moved = false;
+        for (i, card) in cards.iter().enumerate() {
+            let now = f32::from(card.left());
+            assert!(
+                now <= last[i] + 0.5,
+                "card {i} went back at {ms} ms: {:.1} -> {now:.1}",
+                last[i]
+            );
+            assert!(
+                now >= f32::from(text.right()) - 0.5,
+                "card {i} is over the text at {ms} ms: {card:?} against {text:?}"
+            );
+            moved |= last[i] - now > 0.5;
+            last[i] = now;
+        }
+        if moved {
+            moving_frames += 1;
+            assert_ne!(
+                key, last_key,
+                "the cards moved at {ms} ms but the cached margin's key did not change"
+            );
+        }
+        assert!(
+            cards_x == last_cards_x || key != last_key,
+            "the card column moved at {ms} ms without a notify"
+        );
+        last_key = key;
+        last_cards_x = cards_x;
+    }
+    assert!(
+        moving_frames >= 3,
+        "the cards jumped instead of following the text: {moving_frames} moving frames"
+    );
+    let (end_text, end_cards) = one(cx);
+    for (i, card) in end_cards.iter().enumerate() {
+        assert!(
+            (card.left() - (end_text.right() + px(52.))).abs() < px(1.),
+            "card {i} did not land on the text's new right edge: {card:?} against {end_text:?}"
+        );
+    }
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none(),
+        "the re-wrap never landed: {blocks} rows, {change:?}"
+    );
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .reflow_cards_x())
+            .abs()
+            < px(0.5),
+        "the cards' offset is still nonzero after the landing"
+    );
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
