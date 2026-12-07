@@ -11035,6 +11035,63 @@ fn text_drag_mid_word_gap_keeps_target_glyphs_visible(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_drag_carried_quad_stays_on_the_pointer_and_column(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned. Edwards built a whole course on this.\n\nSomebody else.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (source, _) = blocks[0];
+    let rows = painted_rows(&ws, cx, source);
+    assert!(rows.len() >= 3, "the source wraps: {rows:?}");
+    select_text(&ws, cx, source, 4, 20);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, 6) + point(px(2.), px(6.));
+    let pointer = point(px(900.), rows[2].2 + px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        pointer,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    let (_, grab, frame_block, _, _, _, _) = drag_frame(&ws, cx).expect("a frame");
+    let quad = cx
+        .debug_bounds("text-drag-carry")
+        .expect("the painted carried quad");
+    assert!(
+        quad.contains(&(pointer - grab)),
+        "the painted run follows the pointer: {quad:?} {pointer:?} {grab:?}"
+    );
+    let column = block_bounds(&ws, cx, frame_block);
+    assert!(
+        quad.left() >= column.left() - px(1.) && quad.right() <= column.right() + px(1.),
+        "the painted run stays in the column: {quad:?} {column:?}"
+    );
+    let painted = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+    assert!(
+        painted.iter().all(|(index, _)| !(4..20).contains(index)),
+        "the source run is still painted at the gap: {painted:?}"
+    );
+    let outside = point(column.left() - px(20.), rows[2].2 + px(6.));
+    cx.simulate_mouse_move(
+        outside,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    let quad = cx
+        .debug_bounds("text-drag-carry")
+        .expect("the painted carried quad");
+    assert!(
+        quad.left() >= column.left() - px(1.),
+        "the run clears the sidebar: {quad:?} {column:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}
+#[gpui::test]
 fn text_drag_horizontal_move_does_not_scroll(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
     let (ws, cx) = open_with_text(
