@@ -395,58 +395,50 @@ impl Reflow {
         }
         let dt = (now - self.last).as_secs_f32().min(0.04);
         self.last = now;
-        let lh = f32::from(self.line_height);
-        let k: f32 = 260.;
-        let c = 2. * 0.70 * k.sqrt();
-        let mut moving = false;
-        let mut paint = self.paint.units.borrow_mut();
-        for i in 0..self.units.len() {
-            if self.delay[i] > 0. {
-                self.delay[i] -= dt;
-                moving = true;
-            } else {
-                let ax = -k * (f32::from(self.from[i].x) - f32::from(self.to[i].x))
-                    - c * f32::from(self.vel[i].x);
-                let ay = -k * (f32::from(self.from[i].y) - f32::from(self.to[i].y))
-                    - c * f32::from(self.vel[i].y);
-                self.vel[i].x += px(ax * dt);
-                self.vel[i].y += px(ay * dt);
-                self.from[i].x += self.vel[i].x * dt;
-                self.from[i].y += self.vel[i].y * dt;
-                let near = (f32::from(self.from[i].x) - f32::from(self.to[i].x)).abs() < 0.06
-                    && (f32::from(self.from[i].y) - f32::from(self.to[i].y)).abs() < 0.06
-                    && f32::from(self.vel[i].x).abs() < 0.08
-                    && f32::from(self.vel[i].y).abs() < 0.08;
-                if near {
-                    self.from[i] = self.to[i];
-                    self.vel[i] = Point::default();
-                } else {
-                    moving = true;
-                }
-            }
-            self.opacity[i] = if self.run_unit(i) {
-                0.
-            } else if self.wrap[i] {
-                let d = (f32::from(self.from[i].y) - f32::from(self.to[i].y)).abs();
-                (1. - d / (lh * 1.2)).clamp(0.05, 1.)
-            } else {
-                1.
-            };
-            if let Some(s) = paint.get_mut(i) {
-                s.by = self.from[i];
-                s.opacity = self.opacity[i];
-            }
-        }
-        let ax = -k * (self.shift - self.shift_to) - c * self.shift_vel;
-        self.shift_vel += ax * dt;
-        self.shift += self.shift_vel * dt;
-        if (self.shift - self.shift_to).abs() < 0.06 && self.shift_vel.abs() < 0.08 {
-            self.shift = self.shift_to;
-            self.shift_vel = 0.;
-        } else {
-            moving = true;
-        }
-        self.settled = !moving;
+        let (
+            from,
+            vel,
+            to,
+            delay,
+            opacity,
+            wrap,
+            paint,
+            run,
+            line_height,
+            shift,
+            shift_vel,
+            shift_to,
+            settled,
+        ) = (
+            &mut self.from,
+            &mut self.vel,
+            &self.to,
+            &mut self.delay,
+            &mut self.opacity,
+            &self.wrap,
+            &self.paint,
+            &self.run,
+            self.line_height,
+            &mut self.shift,
+            &mut self.shift_vel,
+            self.shift_to,
+            &mut self.settled,
+        );
+        let mut shifts = paint.units.borrow_mut();
+        let mut moving = step_springs(
+            from,
+            vel,
+            to,
+            delay,
+            opacity,
+            wrap,
+            &mut shifts,
+            dt,
+            line_height,
+            Some(run),
+        );
+        moving |= step_shift(shift, shift_vel, shift_to, dt);
+        *settled = !moving;
         moving
     }
 }
@@ -681,56 +673,48 @@ impl GapReflow {
         }
         let dt = (now - self.last).as_secs_f32().min(0.04);
         self.last = now;
-        let lh = f32::from(self.line_height);
-        let k: f32 = 260.;
-        let c = 2. * 0.70 * k.sqrt();
-        let mut moving = false;
-        let mut paint = self.paint.units.borrow_mut();
-        for i in 0..self.units.len() {
-            if self.delay[i] > 0. {
-                self.delay[i] -= dt;
-                moving = true;
-            } else {
-                let ax = -k * (f32::from(self.from[i].x) - f32::from(self.to[i].x))
-                    - c * f32::from(self.vel[i].x);
-                let ay = -k * (f32::from(self.from[i].y) - f32::from(self.to[i].y))
-                    - c * f32::from(self.vel[i].y);
-                self.vel[i].x += px(ax * dt);
-                self.vel[i].y += px(ay * dt);
-                self.from[i].x += self.vel[i].x * dt;
-                self.from[i].y += self.vel[i].y * dt;
-                let near = (f32::from(self.from[i].x) - f32::from(self.to[i].x)).abs() < 0.06
-                    && (f32::from(self.from[i].y) - f32::from(self.to[i].y)).abs() < 0.06
-                    && f32::from(self.vel[i].x).abs() < 0.08
-                    && f32::from(self.vel[i].y).abs() < 0.08;
-                if near {
-                    self.from[i] = self.to[i];
-                    self.vel[i] = Point::default();
-                } else {
-                    moving = true;
-                }
-            }
-            self.opacity[i] = if self.wrap[i] {
-                let d = (f32::from(self.from[i].y) - f32::from(self.to[i].y)).abs();
-                (1. - d / (lh * 1.2)).clamp(0.05, 1.)
-            } else {
-                1.
-            };
-            if let Some(s) = paint.get_mut(i) {
-                s.by = self.from[i];
-                s.opacity = self.opacity[i];
-            }
-        }
-        let ax = -k * (self.shift - self.shift_to) - c * self.shift_vel;
-        self.shift_vel += ax * dt;
-        self.shift += self.shift_vel * dt;
-        if (self.shift - self.shift_to).abs() < 0.06 && self.shift_vel.abs() < 0.08 {
-            self.shift = self.shift_to;
-            self.shift_vel = 0.;
-        } else {
-            moving = true;
-        }
-        self.settled = !moving;
+        let (
+            from,
+            vel,
+            to,
+            delay,
+            opacity,
+            wrap,
+            paint,
+            line_height,
+            shift,
+            shift_vel,
+            shift_to,
+            settled,
+        ) = (
+            &mut self.from,
+            &mut self.vel,
+            &self.to,
+            &mut self.delay,
+            &mut self.opacity,
+            &self.wrap,
+            &self.paint,
+            self.line_height,
+            &mut self.shift,
+            &mut self.shift_vel,
+            self.shift_to,
+            &mut self.settled,
+        );
+        let mut shifts = paint.units.borrow_mut();
+        let mut moving = step_springs(
+            from,
+            vel,
+            to,
+            delay,
+            opacity,
+            wrap,
+            &mut shifts,
+            dt,
+            line_height,
+            None,
+        );
+        moving |= step_shift(shift, shift_vel, shift_to, dt);
+        *settled = !moving;
         moving
     }
 }
@@ -748,6 +732,78 @@ fn run_rect(units: &[text_reflow::Unit], run: Range<usize>, lh: Pixels) -> Bound
         hi.y = hi.y.max(u.at.y + lh);
     }
     Bounds::from_corners(lo, hi)
+}
+
+const SPRING_K: f32 = 260.;
+
+/// One spring step shared by the source-closed layout and the target gap.
+/// The paint table is output only: nothing here feeds a hit test.
+fn step_springs(
+    from: &mut [Point<Pixels>],
+    vel: &mut [Point<Pixels>],
+    to: &[Point<Pixels>],
+    delay: &mut [f32],
+    opacity: &mut [f32],
+    wrap: &[bool],
+    shifts: &mut [UnitShift],
+    dt: f32,
+    lh: Pixels,
+    hidden_run: Option<&Range<usize>>,
+) -> bool {
+    let damping = 2. * 0.70 * SPRING_K.sqrt();
+    let mut moving = false;
+    for i in 0..from.len() {
+        if delay[i] > 0. {
+            delay[i] -= dt;
+            moving = true;
+        } else {
+            let ax = -SPRING_K * (f32::from(from[i].x) - f32::from(to[i].x))
+                - damping * f32::from(vel[i].x);
+            let ay = -SPRING_K * (f32::from(from[i].y) - f32::from(to[i].y))
+                - damping * f32::from(vel[i].y);
+            vel[i].x += px(ax * dt);
+            vel[i].y += px(ay * dt);
+            from[i].x += vel[i].x * dt;
+            from[i].y += vel[i].y * dt;
+            let near = (f32::from(from[i].x) - f32::from(to[i].x)).abs() < 0.06
+                && (f32::from(from[i].y) - f32::from(to[i].y)).abs() < 0.06
+                && f32::from(vel[i].x).abs() < 0.08
+                && f32::from(vel[i].y).abs() < 0.08;
+            if near {
+                from[i] = to[i];
+                vel[i] = Point::default();
+            } else {
+                moving = true;
+            }
+        }
+        opacity[i] = if hidden_run.is_some_and(|r| r.contains(&i)) {
+            0.
+        } else if wrap[i] {
+            let d = (f32::from(from[i].y) - f32::from(to[i].y)).abs();
+            (1. - d / (f32::from(lh) * 1.2)).clamp(0.05, 1.)
+        } else {
+            1.
+        };
+        if let Some(s) = shifts.get_mut(i) {
+            s.by = from[i];
+            s.opacity = opacity[i];
+        }
+    }
+    moving
+}
+
+fn step_shift(at: &mut f32, vel: &mut f32, to: f32, dt: f32) -> bool {
+    let damping = 2. * 0.70 * SPRING_K.sqrt();
+    let ax = -SPRING_K * (*at - to) - damping * *vel;
+    *vel += ax * dt;
+    *at += *vel * dt;
+    if (*at - to).abs() < 0.06 && vel.abs() < 0.08 {
+        *at = to;
+        *vel = 0.;
+        false
+    } else {
+        true
+    }
 }
 
 impl Editor {
