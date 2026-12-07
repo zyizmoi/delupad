@@ -82,7 +82,7 @@ Both modes run:
 | `token-report` | `delu-evals --usage-out`, then `scripts/token-report.py` against the committed token baseline |
 | `no-dev-keys` | `cargo xtask guard no-dev-keys` |
 | `no-perf-hud` | `cargo xtask guard no-perf-hud`: the Perf HUD is in every dev recipe and in no release or CI graph |
-| `no-dev-proxy-web` | builds the release web-profile wasm (`cargo build --profile web --target wasm32-unknown-unknown -p delu-pad`), then `guard no-dev-keys --no-build --web --web-built`: `app-web` is the positive control (the FAST wasm has the dev-proxy entries) and the web profile must have none |
+| `no-dev-proxy-default` | `cargo metadata --format-version 1 --locked --filter-platform wasm32-unknown-unknown`, then fails if `dev-proxy` is in `delu-pad`'s default feature set: the release web build passes no features (`platforms/web/build.sh` adds them only under `FAST`). About a second, no compile. The built release wasm is scanned in nightly and release-web, on the wasm they already build |
 | `app-web` | `FAST=1 zsh platforms/web/build.sh target/web-ci`, then a `cp -c` clone at `target/ci-web/<short sha>/` with `qa-stamp.txt`: the build QA serves ([ports](../docs/development/ports.md), "QA") |
 | `trim` | `scripts/clean-agents.sh --apply --trim-only --trim-ci`: dead rustc objects, last |
 
@@ -102,7 +102,7 @@ Full mode also runs these; post-gate mode records them as skipped:
 | `app-clippy-wasm-dev` | the same with `--features dev-proxy,dev-seed,debug-api`, the quick web build's features |
 | `app-test` | `cargo test -p delu-pad --locked`, the whole suite |
 
-The release web build and its size gate are not in this DAG; they run on the nightly release web build (`cicd/nightly.yaml`) and in `cicd/release-web.yaml` before a web deploy.
+The release web build, its size gate and the built release wasm's dev-proxy scan are not in this DAG; they run on the nightly release web build (`cicd/nightly.yaml`) and in `cicd/release-web.yaml` before a web deploy, on the wasm those builds already make.
 
 Every step runs under `bash -eo pipefail`, with `PATH=$HOME/.cargo/bin:$PATH` in front of its command. `CARGO_TERM_COLOR=never` keeps the logs free of colour codes.
 
@@ -112,10 +112,11 @@ Every step runs under `bash -eo pipefail`, with `PATH=$HOME/.cargo/bin:$PATH` in
 
 1. `wasm-opt-check` fails unless `wasm-opt` (binaryen) is on PATH. The release build runs `wasm-opt -Oz`, and `platforms/web/build.sh` skips that step silently when the tool is missing, so the check fails here instead. docs/architecture/APP.md describes the tools.
 2. `build` runs `scripts/web-build.sh "$PWD/dist/delu-web"` (the web profile, not FAST).
-3. `size-report` prints the raw and `gzip -9` size of every file in `dist/delu-web`, with totals. `dist/` is gitignored.
-4. `size-gate` runs `scripts/size-gate.py web dist/delu-web` and fails the run when the folder or the first load is over 35 MB, the wasm is over 30 MB (guardrails, about 15 % over the measured size), or the compressed folder is over 16 MB.
+3. `dev-keys-scan` runs `cargo xtask guard no-dev-keys --no-build --debug-api` over the packaged wasm and page: no dev-key reader, baked personal key, dev-proxy entry or debug API in what ships. This is the deploy-tree half of the dev-proxy check; the per-merge CI only resolves the default feature set, so no second wasm build is needed here.
+4. `size-report` prints the raw and `gzip -9` size of every file in `dist/delu-web`, with totals. `dist/` is gitignored.
+5. `size-gate` runs `scripts/size-gate.py web dist/delu-web` and fails the run when the folder or the first load is over 35 MB, the wasm is over 30 MB (guardrails, about 15 % over the measured size), or the compressed folder is over 16 MB.
 
-`cicd/nightly.yaml` runs the same `size-gate-web` (`scripts/size-gate.py web dist/delu-nightly-web`) on its nightly release web build, so the budgets are still checked every night now that the release build is off the per-merge path.
+`cicd/nightly.yaml` runs the same `size-gate-web` (`scripts/size-gate.py web dist/delu-nightly-web`) on its nightly release web build, and `no-dev-proxy-web` scans that build's web-profile wasm with app-web's FAST wasm as the positive control, so both checks still run every night now that the release build is off the per-merge path.
 
 ## What perf.yaml runs
 

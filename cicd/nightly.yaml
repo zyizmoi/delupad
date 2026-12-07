@@ -51,6 +51,14 @@ steps:
       zsh scripts/web-build.sh "$PWD/dist/delu-nightly-web"
       cat dist/delu-nightly-web/version.json
 
+  # The built release wasm check, with its positive control and no extra build: the gates sub-run's app-web left
+  # the FAST wasm (release profile with dev-proxy, which must contain the entries) and the web build above left the
+  # web-profile wasm (which must not). This is where the per-merge CI's no-dev-proxy-web check moved (8 Dec 2026).
+  - name: no-dev-proxy-web
+    description: the nightly release web wasm has no "via dev proxy" providers, and app-web's FAST wasm has them (cargo xtask guard no-dev-keys --no-build --web --web-built)
+    depends: web
+    run: 'scripts/xtask.sh guard no-dev-keys --no-build --web --web-built'
+
   # The release web build and its download budgets moved out of the per-merge CI (owner, 8 Dec 2026). They
   # run on this nightly build, and cicd/release-web.yaml checks them again before a web deploy: no second build.
   - name: size-gate-web
