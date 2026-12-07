@@ -238,7 +238,8 @@
       "graph-entry/*.png",
       "text-drag-v5/*.png",
       "text-drag-v6/*.png",
-      "text-drag-v8/*.png"
+      "text-drag-v8/*.png",
+      "rewrap-v1/*.webp"
     ]
   }
 }
