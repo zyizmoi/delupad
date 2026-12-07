@@ -1657,6 +1657,17 @@ impl Core {
         self.checkpoint(EditKind::Other);
         if keep_break {
             self.delete_selection_keep_break(s, e);
+            // A whole-block source leaves an empty paragraph where the run
+            // was; that band is not a paragraph the writer kept (QA 75 N36).
+            for id in [s.block, e.block] {
+                if id == mapped.block
+                    || !self.text_of(id).is_some_and(|t| t.text.is_empty())
+                    || !self.block(id).is_some_and(|b| b.children.is_empty())
+                {
+                    continue;
+                }
+                self.remove_lift(id);
+            }
         } else {
             self.sel = Selection { anchor: s, head: e };
             self.delete_selection_inner();
