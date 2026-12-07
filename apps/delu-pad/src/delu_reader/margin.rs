@@ -222,6 +222,9 @@ impl Render for MarginView {
                 } else {
                     COLUMN_GAP
                 }
+                // The text column's own x glide (`reflow_anim`): the cards follow it, so a
+                // re-wrap or a resize moves the card column with the prose it anchors.
+                + f32::from(ed.reflow_cards_x())
         } else {
             PANEL_LEFT
         };

@@ -340,6 +340,29 @@ impl Editor {
         self.margin
             .column
             .set((self.layout.ml, self.layout.content));
+        // The text column's width for the animated re-wrap: a change here (the sidebar's room
+        // landing, a window or panel resize, focus mode, the margin appearing) glides the visible
+        // words from their old places to the new ones (reflow_anim).
+        // A text drag owns the paint: the re-wrap stands down for its duration (a width change
+        // during a drag snaps rather than pulls glyphs out from under the pointer).
+        if self.text_drag.is_some() {
+            self.reflow.borrow_mut().cancel();
+        }
+        let animate = self.text_drag.is_none();
+        let width_changed = self
+            .reflow
+            .borrow_mut()
+            .set_width(self.layout.content, animate);
+        // The column's painted place, for a glide when it moves without the sidebar's own slide
+        // (a window or panel resize, the landing's re-centring). The slide owns its frames, but a
+        // frame that changed the text column's width re-centres it: that glide starts here even if
+        // the sidebar's own slide is still running (the landing is that frame).
+        if let Some(left) = crate::design::measure::reported_left() {
+            let settled = !crate::delu_mobile::metrics::sidebar_moving() || width_changed;
+            self.reflow
+                .borrow_mut()
+                .set_column(left + self.layout.ml, settled, animate);
+        }
     }
 
     /// The outline's width with every row whole (semibold, as the current row

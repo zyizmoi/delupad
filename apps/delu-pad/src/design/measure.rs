@@ -26,11 +26,19 @@ use gpui::{
 thread_local! {
     /// The width of the subtree being laid out this frame, while its prepaint runs.
     static WIDTH: Cell<Option<f32>> = const { Cell::new(None) };
+    /// The painted left edge of that subtree this frame (its bounds, so the page's own paint
+    /// offsets are in it), while its prepaint runs.
+    static ORIGIN_X: Cell<Option<f32>> = const { Cell::new(None) };
 }
 
 /// The width the subtree being prepared reports ([`measured`]), if it is inside one.
 pub(crate) fn reported_width() -> Option<f32> {
     WIDTH.with(Cell::get)
+}
+
+/// The painted left edge of the subtree being prepared, if it is inside a [`measured`] wrapper.
+pub(crate) fn reported_left() -> Option<f32> {
+    ORIGIN_X.with(Cell::get)
 }
 
 /// Wraps `child` so its render can read its own laid-out width from [`reported_width`]. Draws
@@ -82,9 +90,12 @@ impl Element for Measured {
     ) {
         let Some(child) = child else { return };
         let width = f32::from(bounds.size.width);
+        let left = f32::from(bounds.origin.x);
         let previous = WIDTH.with(|w| w.replace(Some(width)));
+        let previous_left = ORIGIN_X.with(|o| o.replace(Some(left)));
         child.prepaint(window, cx);
         WIDTH.with(|w| w.set(previous));
+        ORIGIN_X.with(|o| o.set(previous_left));
     }
 
     fn paint(
