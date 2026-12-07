@@ -10316,6 +10316,27 @@ fn painted_glyphs(
     last.into_values().collect()
 }
 
+/// The painted rows of a block, in window coordinates: byte range and top.
+fn painted_rows(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<(usize, usize, gpui::Pixels)> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.cache
+            .borrow()
+            .get(&block)
+            .map(|l| {
+                l.rows
+                    .iter()
+                    .map(|r| (r.range.start, r.range.end, l.bounds.top() + r.y + r.base_dy))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
 fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::design::motion::Level) {
     crate::design::motion::set_test_level(Some(level));
     let (ws, cx) = open_with_text(
@@ -10851,6 +10872,77 @@ fn text_drag_gap_does_not_cover_painted_glyphs(cx: &mut TestAppContext) {
             "the gap covers painted glyph {index}: {r:?}"
         );
     }
+}
+
+#[gpui::test]
+fn text_drag_cross_block_gap_opens_on_the_painted_row(cx: &mut TestAppContext) {
+    for level in [
+        crate::design::motion::Level::Off,
+        crate::design::motion::Level::Playful,
+    ] {
+        crate::design::motion::set_test_level(Some(level));
+        let (ws, cx) = open_with_text(
+            cx,
+            "# N\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned. Edwards built a whole course on this.\n\nSomebody else.\n",
+        );
+        draw(cx, &ws, (1440., 900.));
+        let blocks = text_blocks(&ws, cx);
+        let (target, _) = blocks[0];
+        let (source, _) = blocks[1];
+        let rows = painted_rows(&ws, cx, target);
+        assert!(rows.len() >= 2, "the target paragraph wraps: {rows:?}");
+        let (row_start, row_end, row_top) = rows[1];
+        select_text(&ws, cx, source, 0, 8);
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, source, 3) + point(px(2.), px(6.));
+        let x = caret_point(&ws, cx, target, (row_start + row_end) / 2).x;
+        let pointer = point(x, row_top);
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            pointer,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        let (_, _, frame_block, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+        assert_eq!(frame_block, target, "the panel under the pointer answers");
+        let target_pos = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        });
+        let Some(target_pos) = target_pos else {
+            panic!("a painted gap must always have a drop target at {level:?}");
+        };
+        assert!(
+            (row_start..=row_end).contains(&target_pos.offset),
+            "the drop is on the pointer's row: {target_pos:?} in {rows:?}"
+        );
+        assert!(
+            gaps.iter().any(|g| (g.top() - row_top).abs() < px(2.)),
+            "the gap opens on the painted row 2 at {level:?}: {gaps:?}, row top {row_top:?}"
+        );
+        let expected = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let mut core = e.core.clone();
+            let from = crate::editor::core::Pos::new(source, 0);
+            let to = crate::editor::core::Pos::new(source, 8);
+            core.move_range((from, to), target_pos).expect("the move");
+            core.text_of(target)
+                .map(|t| t.text.clone())
+                .unwrap_or_default()
+        });
+        cx.simulate_mouse_up(pointer, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            body_text(&ws, cx, target),
+            expected,
+            "the run lands where the gap showed at {level:?}"
+        );
+    }
+    crate::design::motion::set_test_level(None);
 }
 
 #[gpui::test]

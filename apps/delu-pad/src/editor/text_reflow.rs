@@ -8,6 +8,7 @@
 //! already wraps differently from this greedy pass is left to the caller to
 //! recognise; it then keeps the plain lift without the live reflow.
 
+use super::text::TextLayout;
 use gpui::{Bounds, LineLayout, Pixels, Point, point, px, size};
 use std::ops::Range;
 
@@ -39,6 +40,60 @@ pub(super) fn units(text: &str, line: &LineLayout, selection: Range<usize>) -> V
             row: 0,
             at: Point::default(),
             break_before: false,
+        })
+        .collect()
+}
+
+/// Units whose rows are the block's painted rows. The drag's speculative gap
+/// must open on the row the glyphs were painted in, not a greedy re-wrap that
+/// breaks at a different word and puts the gap one line high.
+pub(super) fn units_painted(
+    text: &str,
+    line: &LineLayout,
+    layout: &TextLayout,
+    selection: Range<usize>,
+) -> Vec<Unit> {
+    let start_x = |i: usize| line.x_for_index(i.min(text.len()));
+    let mut cuts = vec![
+        0,
+        text.len(),
+        selection.start.min(text.len()),
+        selection.end.min(text.len()),
+    ];
+    for r in ranges(text, selection) {
+        cuts.push(r.start);
+        cuts.push(r.end);
+    }
+    for r in layout.rows.iter() {
+        cuts.push(r.range.start);
+        cuts.push(r.range.end);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.retain(|i| *i <= text.len());
+    cuts.windows(2)
+        .filter(|w| w[0] < w[1])
+        .map(|w| {
+            let range = w[0]..w[1];
+            let advance = start_x(range.end) - start_x(range.start);
+            let row = layout
+                .rows
+                .iter()
+                .position(|r| range.start >= r.range.start && range.start < r.range.end)
+                .unwrap_or(0);
+            let at = layout
+                .rects_for(range.clone())
+                .first()
+                .map_or(Point::default(), |r| {
+                    r.origin - layout.bounds.origin - point(px(0.), layout.rows[row].base_dy)
+                });
+            Unit {
+                range,
+                width: advance,
+                row: row as u16,
+                at,
+                break_before: false,
+            }
         })
         .collect()
 }
@@ -202,12 +257,16 @@ pub(super) fn slot_at(
         v.dedup();
         v
     };
+    // A pointer exactly on a row boundary belongs to the row below: `min_by`
+    // keeps the first row on a tie, which put a cross-block gap one line high.
     let row = *rows
         .iter()
         .min_by(|a, b| {
             let da = (y - (px(**a as f32 * f32::from(line_height)) + line_height / 2.)).abs();
             let db = (y - (px(**b as f32 * f32::from(line_height)) + line_height / 2.)).abs();
-            f32::from(da).total_cmp(&f32::from(db))
+            f32::from(da)
+                .total_cmp(&f32::from(db))
+                .then_with(|| b.cmp(a))
         })
         .unwrap_or(&0);
     let mut at = None;
