@@ -2563,30 +2563,45 @@ fn an_unchanged_frame_reuses_the_blocks_rows(cx: &mut TestAppContext) {
     };
     let (built, _) = counters(cx);
     assert!(built > 0, "the first frames built rows");
-    // A frame with nothing changed reuses the rows the block already has; in isolation it is
-    // every frame (14 rows, and 21 with the editor invalidated by hand). Another test running in
-    // parallel can still make one of these frames re-render the page — a theme, font or zoom
-    // change is a global — and that frame legitimately shapes its blocks again, so the reuse is
-    // looked for over a short run of unchanged frames: none of eight is a regression, one
-    // invalidation in between is a race this test does not own.
-    let mut last = counters(cx);
-    let mut again = last.0;
+    // A frame is evidence only when the page had nothing to change. A frame with nothing changed
+    // reuses the rows the block already has; in isolation every one does (14 rows, and 21 with
+    // the editor invalidated by hand). The layout key includes the theme generation, which covers
+    // theme, font and zoom changes, and those are process-wide: another test running in parallel
+    // applies its own look (`settings::apply` on every setup), so one of our frames legitimately
+    // shapes the blocks again. That frame is not evidence; the next one at the new look is. So a
+    // frame counts only when the generation held still across it and across the frame before it,
+    // a still frame that builds rows is a real miss, and 256 frames without one is a failure.
+    let mut settled: Option<u64> = None;
+    let mut again = built;
     let mut reused = 0;
     let mut frames = 0;
-    for _ in 0..8 {
+    let mut still_frames = 0;
+    for _ in 0..256 {
+        let look = crate::themes::generation();
+        let before = counters(cx);
         draw(cx, &ws, (1280., 800.));
+        let after = counters(cx);
+        let held = crate::themes::generation();
+        let still = held == look;
+        let evidence = still && settled == Some(look);
+        settled = still.then_some(look);
         frames += 1;
-        let now = counters(cx);
-        again = now.0;
-        if now.1 > last.1 {
-            reused = now.1 - last.1;
-            break;
+        again = after.0;
+        if !evidence {
+            still_frames += usize::from(still);
+            continue;
         }
-        last = now;
+        assert_eq!(
+            after.0, before.0,
+            "an unchanged frame built rows again (frame {frames})"
+        );
+        reused = after.1 - before.1;
+        break;
     }
     assert!(
         reused > 0,
-        "{frames} unchanged frames reused no block's rows: {built} built, {again} after"
+        "{frames} frames ({still_frames} at a still look) reused no block's rows: {built} built, \
+         {again} after"
     );
     draw(cx, &ws, (1000., 800.));
     let narrower = counters(cx).0;
@@ -11374,6 +11389,8 @@ fn text_drag_frame_starved_springs_snap_once(cx: &mut TestAppContext) {
         cx,
         "# N\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object.\n\nSomebody else.\n",
     );
+    // QA sets the viewport after load; drag geometry must follow the resize.
+    draw(cx, &ws, (1200., 800.));
     draw(cx, &ws, (1440., 900.));
     let blocks = text_blocks(&ws, cx);
     let (target, _) = blocks[0];
@@ -11582,6 +11599,128 @@ fn text_drag_hits_the_painted_paragraph_after_a_gap_opens(cx: &mut TestAppContex
         body_text(&ws, cx, target).starts_with("Nobody "),
         "the run lands at the start of the last block: {:?}",
         body_text(&ws, cx, target)
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+const QA71_TALENT: &str = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine. Somebody in the class could do horses. Everybody else concluded that drawing was a thing you either had or did not have, and went off to be good at something else.\n\nNobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. [[Edwards — Drawing on the Right Side of the Brain|Edwards]] built a whole course on this and the before-and-after portraits in her book are the best argument I know.\n\nI am my own small experiment. On 1 September I could not draw a mug. Twelve weeks on I can draw a mug, a hand on a bad day, and most of a bicycle. Nothing about my eyes changed. I just looked for longer. The record is in [[Learning to draw at thirty-four]].\n\nCan anyone really learn to draw, or only the people who already see?\n\nI think anyone. But I notice I am arguing against [[Some people just see better|my own note about Ines]], and I have not worked out which of us is right.\n";
+
+#[gpui::test]
+fn qa71_held_gap_is_a_word_edge_after_a_viewport_change(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, QA71_TALENT);
+    // QA loads at the browser's default size, then sets 1440x900 after load.
+    draw(cx, &ws, (1200., 800.));
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    assert!(blocks.len() >= 5, "the QA note has five paragraphs");
+    let (source, _) = blocks[1];
+    let text = body_text(&ws, cx, source);
+    let run = text.find("built").expect("the whole word built");
+    select_text(&ws, cx, source, run, run + 5);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, run + 2) + point(px(2.), px(6.));
+    let pointer = point(px(455.), px(422.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        pointer,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    let target = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .expect("a drop target");
+    let text = body_text(&ws, cx, target.block);
+    let at = target.offset;
+    assert!(
+        at == 0
+            || at == text.len()
+            || text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace)
+            || text[at..].chars().next().is_some_and(char::is_whitespace),
+        "the held slot is a word edge in the painted text: {target:?}, around {:?}",
+        &text[at.saturating_sub(8)..(at + 8).min(text.len())]
+    );
+    let gaps = drag_frame(&ws, cx)
+        .map(|(_, _, _, _, _, gaps, _)| gaps)
+        .unwrap_or_default();
+    assert!(!gaps.is_empty(), "the gap is painted");
+    cx.simulate_mouse_up(pointer, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let dropped = body_text(&ws, cx, target.block);
+    let edge_x = caret_point(&ws, cx, target.block, at).x;
+    assert!(
+        (edge_x - gaps[0].left()).abs() <= px(0.5),
+        "the gap's left edge is the word edge the drop uses: {gaps:?}, {edge_x:?}"
+    );
+    let painted = painted_glyphs_at(&ws, cx, target.block, (1440., 900.));
+    assert!(
+        painted
+            .iter()
+            .any(|(i, b)| *i == at && (b.left() - edge_x).abs() <= px(0.5)),
+        "the insertion word edge is painted: {at}, {edge_x:?}"
+    );
+    assert!(
+        !dropped.contains("built l earned") && !dropped.contains("built h ave"),
+        "the drop does not split a word: {dropped:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn qa71_release_at_p5_start_lands_in_p5(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, QA71_TALENT);
+    draw(cx, &ws, (1440., 1400.));
+    // QA sets the viewport after load: change it again before the drag.
+    draw(cx, &ws, (1200., 800.));
+    draw(cx, &ws, (1440., 1400.));
+    let blocks = text_blocks(&ws, cx);
+    let (source, _) = blocks[1];
+    let (p5, _) = blocks[4];
+    let text = body_text(&ws, cx, source);
+    let run = text.find("built").expect("the whole word built");
+    select_text(&ws, cx, source, run, run + 5);
+    draw(cx, &ws, (1440., 1400.));
+    let press = caret_point(&ws, cx, source, run + 2) + point(px(2.), px(6.));
+    // QA's (350, 687) is the start of P5 in its 1440 layout; this worktree
+    // lays the note out a few rows differently, so take it from painted text.
+    let pointer = caret_point(&ws, cx, p5, 0) + point(px(0.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        pointer,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 1400.));
+    let target = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .expect("a held target");
+    assert_eq!(
+        target.block, p5,
+        "the gap and the target are in paragraph 5"
+    );
+    cx.simulate_mouse_up(pointer, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 1400.));
+    assert!(
+        body_text(&ws, cx, p5).starts_with("built "),
+        "the drop lands at the start of paragraph 5: {:?}",
+        body_text(&ws, cx, p5)
     );
     crate::design::motion::set_test_level(None);
 }
