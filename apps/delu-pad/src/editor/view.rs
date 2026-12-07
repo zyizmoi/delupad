@@ -216,6 +216,9 @@ pub(crate) struct FollowKey {
     /// The margin's base (the text column's left edge and width): the margin is a cached view, and
     /// a layout change that moves the column must re-render it (`margin.column`).
     column: (u32, u32),
+    /// The re-wrap's card-column offset (`reflow_anim`): the margin is cached, so every frame the
+    /// cards move must bust it, or they freeze at the glide's first paint (web QA 70 F1/F4).
+    cards: u32,
 }
 
 pub struct Editor {
@@ -810,6 +813,7 @@ impl Editor {
                 let (ml, content) = self.margin.column.get();
                 (ml.to_bits(), content.to_bits())
             },
+            cards: f32::from(self.reflow.borrow().cards_x()).to_bits(),
         }
     }
 

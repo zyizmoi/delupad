@@ -368,7 +368,7 @@ impl ReflowAnim {
 
     /// The card column's x offset: the column's place and its width, so the cards follow the
     /// text column's right edge while the prose re-wraps under them.
-    pub fn cards_x(&mut self) -> Pixels {
+    pub fn cards_x(&self) -> Pixels {
         self.column.value(self.over).x + self.width_leg.value(self.over).x
     }
 
