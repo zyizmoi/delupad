@@ -1863,6 +1863,9 @@ impl Editor {
     pub(crate) fn text_drag_target_debug(&self) -> Option<Pos> {
         self.text_drag.as_ref().and_then(|d| d.target)
     }
+    pub(crate) fn text_drag_hit_debug(&self, at: Point<Pixels>) -> Option<BlockId> {
+        self.pos_at_drag(at).map(|(p, _)| p.block)
+    }
 
     pub(crate) fn text_drag_grab_debug(&self) -> Option<Point<Pixels>> {
         self.text_drag.as_ref().map(|d| d.grab)
