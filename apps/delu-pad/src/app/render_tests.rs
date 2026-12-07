@@ -10833,6 +10833,22 @@ fn text_drag_multi_block_undo_restores_the_source_break(cx: &mut TestAppContext)
     cx.simulate_keystrokes("cmd-z");
     draw(cx, &ws, (1200., 800.));
     assert_eq!(text_blocks(&ws, cx), before, "one undo restores the blocks");
+    let indices = |text: &str| {
+        text.char_indices()
+            .map(|(i, _)| i)
+            .collect::<std::collections::HashSet<_>>()
+    };
+    for (id, text) in [
+        (a, "one two three"),
+        (b, "Nobody is born seeing better"),
+        (t, "seven eight nine ten"),
+    ] {
+        let painted = painted_glyphs(&ws, cx, id)
+            .into_iter()
+            .map(|(i, _)| i)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(painted, indices(text), "painted glyphs restored the block");
+    }
 }
 
 #[gpui::test]
