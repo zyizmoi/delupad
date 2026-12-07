@@ -13,13 +13,16 @@ if [ "${RUSTC_WRAPPER:-}" = sccache ]; then
   # same cache key in another. Without this, every path under the source/target directory differs and the
   # 30 GB cache cannot serve a second checkout (docs/development/worktree-warming.md). sccache reads this
   # list when its server starts, so include every registered worktree: a list that knows only this checkout
-  # would miss a sibling. Restarting the server is needed after a new worktree appears (do it only when no
-  # cargo or rustc process is running). Set SCCACHE_BASEDIRS to override the computed list.
+  # would miss a sibling. If the running server predates this worktree, restart it once, but only when no
+  # compiler is running (below). Set SCCACHE_BASEDIRS to override the computed list.
   delu_basedirs=${SCCACHE_BASEDIRS:-}
+  delu_top=
+  delu_basedirs_computed=0
   # Recompute after a new worktree appears. A value the user set themselves is kept; a value this script
   # exported on an earlier source (marked below) is refreshed from the current worktree list.
   if [ -z "$delu_basedirs" ] || [ "${DELU_SCCACHE_BASEDIRS:-}" = "$delu_basedirs" ]; then
     delu_basedirs=
+    delu_basedirs_computed=1
     delu_main=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null || true)
     delu_top=$(git rev-parse --show-toplevel 2> /dev/null || true)
     delu_basedirs=$HOME/workspaces/delu-pad
@@ -36,7 +39,39 @@ EOF
   fi
   export SCCACHE_BASEDIRS=$delu_basedirs
   export DELU_SCCACHE_BASEDIRS=$delu_basedirs
-  unset delu_basedirs delu_main delu_top delu_worktrees delu_wt
+  # sccache fixes its base-dir list when the server starts. If this worktree is not in the running
+  # server's list, restart it once, but only when no compiler is running; a build in progress keeps
+  # its server and the next idle invocation restarts. A directory lock stops two shells restarting it
+  # at once. `sccache --show-stats` is a cheap client call.
+  if [ "$delu_basedirs_computed" = 1 ] && [ -n "$delu_top" ]; then
+    delu_server_dirs=$(sccache --show-stats 2> /dev/null | sed -n 's/^Base directories[[:space:]]*//p')
+    if ! printf '%s\n' "$delu_server_dirs" | grep -Fq "$delu_top/"; then
+      if ! pgrep -x cargo > /dev/null 2>&1 && ! pgrep -x rustc > /dev/null 2>&1 \
+        && ! pgrep -x clippy-driver > /dev/null 2>&1; then
+        delu_lock=$HOME/.cache/delu-pad/sccache-restart.lock
+        mkdir -p "${delu_lock%/*}" 2> /dev/null || true
+        if mkdir "$delu_lock" 2> /dev/null; then
+          printf '%s\n' "$$" > "$delu_lock/pid"
+          # Recheck after taking the lock: another shell may have started a build meanwhile.
+          if ! pgrep -x cargo > /dev/null 2>&1 && ! pgrep -x rustc > /dev/null 2>&1 \
+            && ! pgrep -x clippy-driver > /dev/null 2>&1; then
+            sccache --stop-server > /dev/null 2>&1 || true
+            sccache --start-server > /dev/null 2>&1 || true
+          fi
+          rm -rf "$delu_lock"
+        else
+          # A live owner is restarting it; a stale lock from a killed shell is removed for next time.
+          delu_owner=$(cat "$delu_lock/pid" 2> /dev/null || true)
+          case "$delu_owner" in
+            '' | *[!0-9]*) rm -rf "$delu_lock" ;;
+            *) kill -0 "$delu_owner" 2> /dev/null || rm -rf "$delu_lock" ;;
+          esac
+        fi
+      fi
+    fi
+  fi
+  unset delu_basedirs delu_main delu_top delu_worktrees delu_wt delu_basedirs_computed
+  unset delu_server_dirs delu_lock delu_owner
 fi
 
 # The build queue runs one Rust build at a time, so a single queued build can use more of the 18-core
