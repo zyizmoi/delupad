@@ -1,4 +1,8 @@
-<p><img src="design/logo/png/delu-pad-horizontal-color-1600.png" alt="Delu Pad" width="320"></p>
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/logo/png/delu-pad-horizontal-on-dark-1600.png">
+  <source media="(prefers-color-scheme: light)" srcset="design/logo/png/delu-pad-horizontal-color-1600.png">
+  <img src="design/logo/png/delu-pad-horizontal-color-1600.png" alt="Delu Pad" width="320">
+</picture></p>
 
 # Delu Pad
 
