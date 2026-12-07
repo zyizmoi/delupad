@@ -10764,6 +10764,37 @@ fn text_drag_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn text_drag_multi_block_undo_restores_the_source_break(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three\n\nNobody is born seeing better\n\nseven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, a_len) = blocks[0];
+    let (b, _) = blocks[1];
+    let (t, _) = blocks[2];
+    let before = text_blocks(&ws, cx);
+    select_across(&ws, cx, (a, a_len), (b, 2));
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, b, 1);
+    let target = caret_point(&ws, cx, t, 6);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(text_blocks(&ws, cx), before, "one undo restores the blocks");
+}
+
+#[gpui::test]
 fn text_drag_gap_does_not_cover_painted_glyphs(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(
