@@ -1305,7 +1305,7 @@ impl Editor {
             };
             (d.source.anchor.block, d.reflow.is_some(), d.inline)
         };
-        let hit = self.pos_at(at).map(|(p, _)| p.block);
+        let hit = self.pos_at_drag(at).map(|(p, _)| p.block);
         if inline && hit != Some(source_block) {
             inline = false;
         }
@@ -1342,19 +1342,24 @@ impl Editor {
                 let bb = self.block_bounds.borrow();
                 block = bb
                     .iter()
-                    .filter(|(id, b)| {
-                        b.top() <= at.y
+                    .filter_map(|(id, b)| {
+                        let dy = self
+                            .text_reflow_shift(*id)
+                            .map_or(px(0.), |((_, dy), _)| px(dy));
+                        let b = Bounds::new(b.origin + point(px(0.), dy), b.size);
+                        (b.top() <= at.y
                             && at.y <= b.bottom()
-                            && **id != TITLE
-                            && self.core.text_of(**id).is_some()
-                            && !self.core.is_code(**id)
-                            && !self.core.is_in_table(**id)
+                            && *id != TITLE
+                            && self.core.text_of(*id).is_some()
+                            && !self.core.is_code(*id)
+                            && !self.core.is_in_table(*id))
+                        .then_some((*id, b))
                     })
                     .min_by_key(|(_, b)| {
                         let d = at.y - b.center().y;
                         f32::from(d).abs() as i32
                     })
-                    .map(|(id, _)| *id);
+                    .map(|(id, _)| id);
             }
             if let Some(block) = block {
                 let need_start = self

@@ -11397,6 +11397,86 @@ fn text_drag_mid_word_gap_keeps_target_glyphs_visible(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_drag_hits_the_painted_paragraph_after_a_gap_opens(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nI could not draw a bicycle today.\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned. Edwards built a whole course on this.\n\nI am going to start here with a simplest sentence and keep going for a while so this row wraps too.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (source, _) = blocks[2];
+    let (target, _) = blocks[3];
+    select_text(&ws, cx, source, 0, 6);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, 3) + point(px(2.), px(6.));
+    let source_text = body_text(&ws, cx, source);
+    let source_paint = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+    let source_glyph = source_text
+        .find("habits")
+        .expect("a word in the source block");
+    let source_at = source_paint
+        .iter()
+        .find(|(index, _)| *index == source_glyph + 2)
+        .map(|(_, r)| r.origin + point(px(2.), px(6.)))
+        .expect("a painted source glyph");
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        source_at,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(520));
+    cx.run_until_parked();
+    ws.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+
+    // The gap in the source block shifts the last block down; its painted
+    // row is now below the stale cache bounds.
+    let target_paint = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+    let first = target_paint
+        .iter()
+        .min_by_key(|(_, r)| (r.top(), r.left()))
+        .map(|(_, r)| r.origin + point(px(2.), px(6.)))
+        .expect("a painted glyph in the last block");
+    cx.simulate_mouse_move(
+        first,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    let (_, _, frame_block, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    assert_eq!(
+        frame_block, target,
+        "the painted last block answers, not {source:?}"
+    );
+    let target_pos = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .expect("a drop target");
+    assert_eq!(target_pos.block, target);
+    let row = painted_rows(&ws, cx, target)
+        .into_iter()
+        .find(|(_, _, top)| gaps.iter().any(|g| (g.top() - *top).abs() <= px(1.)))
+        .expect("the gap opens on a painted row of the last block");
+    assert!(row.0 <= target_pos.offset && target_pos.offset <= row.1);
+    cx.simulate_mouse_up(first, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        body_text(&ws, cx, target).starts_with("Nobody "),
+        "the run lands at the start of the last block: {:?}",
+        body_text(&ws, cx, target)
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
 fn text_drag_gap_and_drop_share_one_word_edge(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
     let (ws, cx) = open_with_text(

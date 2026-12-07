@@ -5,7 +5,7 @@
 use super::core::{self, Core, Pos, Selection, TITLE};
 use super::keymap as k;
 use super::menus::{self, SlashKind};
-use super::text::{SharedLayoutCache, hit_test};
+use super::text::{SharedLayoutCache, hit_test, hit_test_with_shift};
 use crate::docxml;
 use crate::input::{TextField, TextFieldEvent, clamp_range, from16, live_marked, to16};
 use crate::model::*;
@@ -3449,6 +3449,27 @@ impl Editor {
                 };
             }
         }
+        Some((
+            Pos::new(pos.block, pos.offset.min(self.core.len_of(pos.block))),
+            at_row_end,
+        ))
+    }
+
+    /// The text position under `p` during a drag, read from painted bounds.
+    /// A speculative gap shifts later blocks; their stable cache bounds must
+    /// not resolve a pointer on a shifted row to the previous paragraph.
+    pub(super) fn pos_at_drag(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
+        let ids: Vec<BlockId> = self
+            .core
+            .units()
+            .into_iter()
+            .filter(|u| u.text)
+            .map(|u| u.id)
+            .collect();
+        let (pos, at_row_end) = hit_test_with_shift(&self.cache, p, &ids, |id| {
+            self.text_reflow_shift(id)
+                .map_or(px(0.), |((_, dy), _)| px(dy))
+        })?;
         Some((
             Pos::new(pos.block, pos.offset.min(self.core.len_of(pos.block))),
             at_row_end,

@@ -3232,11 +3232,24 @@ pub fn hit_test(
     p: Point<Pixels>,
     candidates: &[BlockId],
 ) -> Option<(Pos, bool)> {
+    hit_test_with_shift(cache, p, candidates, |_| px(0.))
+}
+
+/// Hit-test painted block bounds. A speculative gap shifts the rows of blocks
+/// after it; their cached bounds are the stable layout and cannot answer a
+/// pointer sitting on a shifted row (QA 69 N13).
+pub fn hit_test_with_shift(
+    cache: &SharedLayoutCache,
+    p: Point<Pixels>,
+    candidates: &[BlockId],
+    shift: impl Fn(BlockId) -> Pixels,
+) -> Option<(Pos, bool)> {
     let cache = cache.borrow();
     let mut best: Option<(f32, f32, BlockId)> = None;
     for id in candidates {
         let Some(l) = cache.get(id) else { continue };
-        let b = l.bounds;
+        let dy_shift = shift(*id);
+        let b = Bounds::new(l.bounds.origin + point(px(0.), dy_shift), l.bounds.size);
         let dy = if p.y < b.top() {
             f32::from(b.top() - p.y)
         } else if p.y > b.bottom() {
@@ -3261,7 +3274,7 @@ pub fn hit_test(
     }
     let (_, _, id) = best?;
     let l = cache.get(&id)?;
-    let (offset, at_row_end) = l.caret_for(p);
+    let (offset, at_row_end) = l.caret_for(p - point(px(0.), shift(id)));
     Some((Pos::new(id, offset), at_row_end))
 }
 
