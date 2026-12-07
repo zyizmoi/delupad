@@ -10,6 +10,7 @@ use crate::delu_theme::{Token, color};
 
 impl Workspace {
     pub(crate) fn sync_start(_cx: &mut Context<Self>) {}
+    pub(crate) fn sync_catch_up_on_focus(&mut self, _now_ms: u64, _cx: &mut Context<Self>) {}
     pub(crate) fn sync_on_quit(&mut self) {}
     pub(crate) fn sync_top_bar(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
         None

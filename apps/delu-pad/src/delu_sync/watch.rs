@@ -2,6 +2,7 @@
 //! the app does with a batch.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use delu_native::{Change, ChangeKind, VaultWatcher, WatchBatch};
@@ -9,10 +10,54 @@ use delu_native::{Change, ChangeKind, VaultWatcher, WatchBatch};
 /// How long a file must be calm before the watcher reports it.
 const DEBOUNCE: Duration = Duration::from_millis(800);
 
+/// One replacement stream per loss, re-armed only by a batch from a working stream.
+///
+/// A loss (`WatchBatch::StreamLost`: a drop flag or a backend error) can be one bad batch or a
+/// dead stream. Every loss rescanning the library is cheap and correct; replacing the stream on
+/// each one would churn `fseventsd` and never stop if replacements are also silent. So: replace
+/// once, then wait for the new stream to prove itself before arming another replacement.
+#[derive(Debug, Default)]
+struct Recovery {
+    armed: bool,
+    restarts: u32,
+}
+
+impl Recovery {
+    /// Arms the first replacement (a fresh watcher has not been tested).
+    fn new() -> Self {
+        Self {
+            armed: true,
+            restarts: 0,
+        }
+    }
+
+    /// True when this loss should replace the stream.
+    fn lost(&mut self) -> bool {
+        if !self.armed {
+            return false;
+        }
+        self.armed = false;
+        self.restarts = self.restarts.saturating_add(1);
+        true
+    }
+
+    /// A delivered batch proves the stream works: the next loss may replace it.
+    fn heard(&mut self) {
+        self.armed = true;
+    }
+}
+
 /// A watcher and the folder it watches.
 pub(crate) struct LibraryWatch {
     pub(crate) root: PathBuf,
     watcher: VaultWatcher,
+    /// How to wake the sync loop when a replacement stream reports a batch.
+    wake: Arc<dyn Fn() + Send + Sync>,
+    recovery: Recovery,
+    /// When a batch last arrived, in the app's clock. At focus this is compared with the previous
+    /// focus: nothing since then may be a calm library or a silent stream, and only a rescan can
+    /// tell (no timer at rest can).
+    last_delivery_ms: u64,
 }
 
 /// What a batch means for the app.
@@ -26,30 +71,73 @@ pub(crate) struct Digest {
     pub(crate) any: bool,
     /// The system lost events: look at everything again.
     pub(crate) rescan: bool,
+    /// The stream itself was lost (a drop flag or a backend error), not merely coalesced: the
+    /// watcher replaces it once. Implies [`rescan`](Self::rescan).
+    pub(crate) lost: bool,
     /// A file whose name says another tool left a conflict copy.
     pub(crate) conflict_copy: bool,
 }
 
 impl LibraryWatch {
-    /// Starts watching `root`.
+    /// Starts watching `root` at `now_ms` (the app's clock).
     /// `wake` runs on the watcher's thread when a batch is ready; it must only signal.
     pub(crate) fn start(
         root: &Path,
-        wake: impl Fn() + Send + 'static,
+        now_ms: u64,
+        wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, delu_native::Error> {
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let watcher = {
+            let wake = Arc::clone(&wake);
+            VaultWatcher::start_notifying(root, DEBOUNCE, move || wake())?
+        };
         Ok(Self {
             root: root.to_path_buf(),
-            watcher: VaultWatcher::start_notifying(root, DEBOUNCE, wake)?,
+            watcher,
+            wake,
+            recovery: Recovery::new(),
+            last_delivery_ms: now_ms,
         })
     }
 
-    /// Everything that arrived since the last call.
-    pub(crate) fn poll(&self) -> Digest {
+    /// Everything that arrived since the last call, replacing the stream once when the OS says
+    /// it dropped events (the paired full scan is the digest's `rescan`; a replacement stream is
+    /// never resumed from a concrete event id without one).
+    pub(crate) fn poll(&mut self, now_ms: u64) -> Digest {
         let mut d = Digest::default();
+        let mut heard = false;
         while let Some(batch) = self.watcher.try_next() {
+            heard = true;
+            if matches!(batch, WatchBatch::Changes(_) | WatchBatch::Rescan) {
+                self.recovery.heard();
+            }
             d.merge(&batch);
         }
+        if heard {
+            self.last_delivery_ms = now_ms;
+        }
+        if d.lost && self.recovery.lost() {
+            crate::logging::write("The library event stream was lost: replacing it once");
+            self.restart();
+            self.last_delivery_ms = now_ms;
+        }
         d
+    }
+
+    /// The app's clock when the last batch arrived. At focus, a value at or before the previous
+    /// focus means the stream has said nothing since: a calm library or a dead stream.
+    pub(crate) fn last_delivery_ms(&self) -> u64 {
+        self.last_delivery_ms
+    }
+
+    /// A fresh `VaultWatcher` on the same root: its first stream starts from now, so it cannot
+    /// resume a stale concrete id. The caller's digest rescan is the paired full read.
+    fn restart(&mut self) {
+        let wake = Arc::clone(&self.wake);
+        match VaultWatcher::start_notifying(&self.root, DEBOUNCE, move || wake()) {
+            Ok(watcher) => self.watcher = watcher,
+            Err(e) => crate::logging::write(&format!("Could not restart the library watcher: {e}")),
+        }
     }
 }
 
@@ -58,6 +146,10 @@ impl Digest {
         self.any = true;
         match batch {
             WatchBatch::Rescan => self.rescan = true,
+            WatchBatch::StreamLost => {
+                self.rescan = true;
+                self.lost = true;
+            }
             WatchBatch::Changes(changes) => changes.iter().for_each(|c| self.add(c)),
             _ => self.rescan = true,
         }
@@ -100,45 +192,29 @@ mod tests {
         d
     }
 
-    /// Blocks on the watcher's wake-up (no sleeping and hoping) until the edit shows up, or the
-    /// deadline passes. A rescan (`FSEvents` coalesced the batch to an ancestor) covers every
-    /// change, so it ends the wait too.
-    fn wait(
-        w: &LibraryWatch,
-        woken: &std::sync::mpsc::Receiver<()>,
-        timeout: Duration,
-    ) -> Option<Digest> {
-        let deadline = std::time::Instant::now() + timeout;
-        let mut all = Digest::default();
-        while all.notes.is_empty() && !all.rescan {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            woken.recv_timeout(left).ok()?;
-            let d = w.poll();
-            all.any |= d.any;
-            all.rescan |= d.rescan;
-            for n in d.notes {
-                if !all.notes.contains(&n) {
-                    all.notes.push(n);
-                }
-            }
-        }
-        Some(all)
+    /// A library watcher fed by hand: no OS stream, no sleep, no deadline.
+    fn scripted(dir: &Path) -> (LibraryWatch, delu_native::ScriptedEvents<WatchBatch>) {
+        use delu_native::WatchEventSource;
+        let (source, events) = WatchEventSource::scripted();
+        let w = LibraryWatch {
+            root: dir.to_path_buf(),
+            watcher: VaultWatcher::from_source(source),
+            wake: Arc::new(|| {}),
+            recovery: Recovery::new(),
+            last_delivery_ms: 0,
+        };
+        (w, events)
     }
 
     #[test]
-    fn an_outside_edit_is_seen_and_reaches_the_reader_with_annotations_re_anchored() {
+    fn an_outside_edit_reaches_the_reader_with_annotations_re_anchored() {
         use crate::delu_reader::bridge::Bridge;
         use delu_annot::Kind;
 
-        let _serial = crate::fs_watch::watcher_test_serial();
         let dir = temp();
         let note = "# Cities\n\nParking mandates raise the price of housing a lot.\n";
         std::fs::write(dir.join("Cities.md"), note).unwrap();
-        let (tx, woken) = std::sync::mpsc::channel();
-        let w = LibraryWatch::start(&dir, move || {
-            let _ = tx.send(());
-        })
-        .unwrap();
+        let (mut w, events) = scripted(&dir);
         let mut bridge = Bridge::open(
             &[("Cities.md".into(), note.into())],
             Some(dir.clone()),
@@ -158,33 +234,20 @@ mod tests {
             .unwrap();
         assert_eq!(bridge.annotations("Cities.md").len(), 1);
 
-        // Another program (Obsidian, say) puts a new paragraph above and edits the line.
+        // Another program (Obsidian, say) puts a new paragraph above and edits the line; the
+        // debounced batch names the note.
         let edited = "# Cities\n\nA new first paragraph.\n\nParking mandates raise the price of housing a lot, by far.\n";
-        // FSEvents can start its stream asynchronously and lose the write made straight after
-        // `LibraryWatch::start`; write again until the watcher reports it (delivery is
-        // eventual). Each attempt waits for the debounce plus the OS's delivery latency.
-        let mut digest = None;
-        for _ in 0..4 {
-            std::fs::write(dir.join("Cities.md"), edited).unwrap();
-            if let Some(d) = wait(&w, &woken, DEBOUNCE + Duration::from_secs(15)) {
-                digest = Some(d);
-                break;
-            }
-        }
-        let digest = digest.expect("the watcher woke us for the edit");
-        assert!(
-            digest.rescan || digest.notes.contains(&"Cities.md".to_owned()),
-            "{digest:?}"
-        );
+        std::fs::write(dir.join("Cities.md"), edited).unwrap();
+        events.send(Ok(WatchBatch::Changes(vec![Change {
+            path: delu_core::VaultPath::new("Cities.md").unwrap(),
+            kind: ChangeKind::Changed,
+        }])));
+        let digest = w.poll(1);
+        assert_eq!(digest.notes, ["Cities.md"], "{digest:?}");
+        assert!(!digest.rescan && !digest.lost);
 
-        // What the app does with the digest: read the file and hand it to the reader. A rescan
-        // stands for every note, so it re-reads the one this test knows.
-        let notes = if digest.rescan {
-            vec!["Cities.md".to_owned()]
-        } else {
-            digest.notes.clone()
-        };
-        for p in &notes {
+        // What the app does with the digest: read the file and hand it to the reader.
+        for p in &digest.notes {
             let text = std::fs::read_to_string(dir.join(p)).unwrap();
             assert!(bridge.sync_note(p, &text).unwrap());
         }
@@ -192,8 +255,44 @@ mod tests {
         assert_eq!(anns.len(), 1);
         assert_eq!(anns[0].id, id);
         assert_eq!(anns[0].anchor.exact, "raise the price");
-        // Stop the OS stream before the folder goes, so no watcher outlives its test.
-        drop(w);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_lost_stream_rescans_and_is_replaced_once_per_episode() {
+        let mut lost = Digest::default();
+        lost.merge(&WatchBatch::StreamLost);
+        assert!(lost.any && lost.rescan && lost.lost, "{lost:?}");
+        // A coalesced batch is a rescan but not a lost stream: the stream is fine.
+        let mut coalesced = Digest::default();
+        coalesced.merge(&WatchBatch::Rescan);
+        assert!(coalesced.rescan && !coalesced.lost, "{coalesced:?}");
+
+        let mut r = Recovery::new();
+        assert!(r.lost(), "the first loss replaces the stream");
+        assert!(
+            !r.lost(),
+            "a second loss waits for the replacement to deliver"
+        );
+        r.heard();
+        assert!(r.lost(), "a delivered batch arms the next replacement");
+        assert_eq!(r.restarts, 2);
+    }
+
+    #[test]
+    fn a_batch_stamps_the_stream_and_a_calm_poll_does_not() {
+        let dir = temp();
+        let (mut w, events) = scripted(&dir);
+        assert!(!w.poll(20).any, "a calm stream reports nothing");
+        assert_eq!(w.last_delivery_ms(), 0);
+        events.send(Ok(WatchBatch::Changes(vec![Change {
+            path: delu_core::VaultPath::new("a.md").unwrap(),
+            kind: ChangeKind::Changed,
+        }])));
+        assert!(w.poll(30).any);
+        assert_eq!(w.last_delivery_ms(), 30);
+        assert!(!w.poll(40).any);
+        assert_eq!(w.last_delivery_ms(), 30, "a calm poll keeps the stamp");
         let _ = std::fs::remove_dir_all(dir);
     }
 
