@@ -1008,12 +1008,13 @@ impl Workspace {
             .child(div().flex_1())
     }
 
-    /// The sidebar header's toggle, or its box while the document's bar owns it during a move of
-    /// a docked sidebar (a drawer keeps its own toggle: the page bar behind it is out of sight).
+    /// The sidebar header's toggle, or its box while the page's bar owns it during a move of a
+    /// docked sidebar (`chrome::bar_owns_toggle`: the bar pins it at the traffic lights' inset on
+    /// every moving frame, so the toggle never slides off with the panel and never enters the
+    /// lights). A drawer keeps its own toggle: the page bar behind it is out of sight.
     pub(crate) fn sidebar_toggle_slot(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mine = !(self.view == View::Doc
-            && crate::delu_mobile::metrics::current().docked()
-            && crate::delu_mobile::metrics::sidebar_moving());
+        let mine = !(crate::delu_mobile::metrics::current().docked()
+            && crate::shell::chrome::bar_owns_toggle());
         if mine {
             crate::shell::chrome::sidebar_toggle(self, crate::shell::chrome::Toggle::Library, cx)
         } else {
@@ -1633,6 +1634,7 @@ impl Workspace {
             );
 
         div()
+            .debug_selector(|| "sidebar-panel".into())
             .w(px(width))
             .flex_none()
             .h_full()
@@ -1685,7 +1687,8 @@ impl Workspace {
         let ink3 = c(Token::Ink3);
         let ids = self.sidebar_model.quick[kind.index()].clone();
         let n = ids.len();
-        let title = crate::shell::chrome::title(kind.title());
+        let title =
+            crate::shell::chrome::title(kind.title()).debug_selector(|| "page-title".into());
         let header = crate::trash::page_header_with(self, title, cx);
         let intro = if n == 1 {
             "1 note".to_string()
@@ -1693,6 +1696,7 @@ impl Workspace {
             format!("{n} notes")
         };
         let heading = div()
+            .debug_selector(|| "quick-heading".into())
             .flex_none()
             .px(px(40.))
             .pt(px(26.))
@@ -1713,22 +1717,27 @@ impl Workspace {
         // the columns' labels: Note, In, Edited (mockup-navigation `.nv-list .lh`)
         // a phone has no room for the folder column beside the title: Note and Edited only
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
-        let cols = div().flex_none().px(px(40.)).pt(px(24.)).child(
-            div()
-                .max_w(px(880.))
-                .h(px(32.))
-                .flex()
-                .items_end()
-                .gap(px(16.))
-                .px(px(8.))
-                .pb(px(8.))
-                .text_size(px(12.5))
-                .font_weight(FontWeight(650.))
-                .text_color(ink3)
-                .child(div().flex_1().child("Note"))
-                .children((!compact).then(|| div().w(px(190.)).child("In")))
-                .child(div().w(px(110.)).child("Edited")),
-        );
+        let cols = div()
+            .debug_selector(|| "quick-cols".into())
+            .flex_none()
+            .px(px(40.))
+            .pt(px(24.))
+            .child(
+                div()
+                    .max_w(px(880.))
+                    .h(px(32.))
+                    .flex()
+                    .items_end()
+                    .gap(px(16.))
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight(650.))
+                    .text_color(ink3)
+                    .child(div().flex_1().child("Note"))
+                    .children((!compact).then(|| div().w(px(190.)).child("In")))
+                    .child(div().w(px(110.)).child("Edited")),
+            );
         let scroll = self.quick_scroll.clone();
         let list: AnyElement = if n == 0 {
             div()
@@ -2215,39 +2224,15 @@ impl Workspace {
                 .line_height(px(10.5))
                 .text_color(color)
         };
-        let show_toggle = !crate::shell::chrome::sidebar_owns_toggle()
-            || crate::delu_mobile::metrics::sidebar_moving();
+        let show_toggle = crate::shell::chrome::bar_owns_toggle();
         // The bar's leading controls glide by the room's own edge (the pane's left edge moves the
         // whole sidebar's width, not the half a centred page glides): the breadcrumb, the pair and
-        // the title land exactly where they sit once the room is in, instead of jumping on the
-        // landing frame (owner, 6 Dec 2026: every element moves in step).
-        let (sb_w, side_p, beside) = (
-            crate::delu_mobile::metrics::sidebar_w(),
-            crate::delu_mobile::metrics::sidebar_p(),
-            crate::delu_mobile::metrics::beside(),
-        );
-        let lead_now = f32::from(crate::shell::chrome::lead());
-        let lead_inset = crate::design::chrome::leading_inset();
-        let toggle_gap = crate::shell::chrome::target() + f32::from(crate::shell::chrome::gap());
-        let origin_now = if beside { sb_w } else { 0. };
-        // Where the pair and the title sat at rest (its bar has the toggle only when the sidebar
-        // is away), where they are laid out during the move (the bar keeps the toggle), and where
-        // they will be at rest on the other side. The first moving frame puts the toggle into the
-        // bar's layout, which shifts the group right by its width: the offset takes that back, so
-        // the close's first frame does not jump either.
-        let start = origin_now + lead_now + if beside { 0. } else { toggle_gap };
-        let laid_out_now = origin_now + lead_now + toggle_gap;
-        let target = (if beside { 0. } else { sb_w })
-            + if beside { lead_inset } else { 20. }
-            + if beside { toggle_gap } else { 0. };
-        let group_dx = if crate::delu_mobile::metrics::sidebar_moving() {
-            side_p * (target - laid_out_now) + (1. - side_p) * (start - laid_out_now)
-        } else {
-            0.
-        };
-        // The toggle is one box at `leading_inset` on every screen: the bar draws it there while
-        // the room moves and hands it to the sidebar's header at the same pixel when it lands.
-        let toggle_dx = lead_inset - (origin_now + lead_now);
+        // the title land exactly where they sit once the room is in, and never enter the traffic
+        // lights, instead of jumping on the landing frame (owner, 6 Dec 2026: every element moves
+        // in step). The toggle is one box at `leading_inset` on every screen: the bar draws it
+        // there while the room moves and hands it to the sidebar's header at the same pixel when
+        // it lands (`chrome::bar_move`).
+        let (toggle_dx, group_dx) = crate::shell::chrome::bar_move(true);
         // what room the bar has beside the title: the left side as it is laid out below, the
         // right-hand controls (More, Check me with its key cap, the cadence, the mic) and the gap
         let arrows_on = !self.focus_mode.on();
@@ -2500,7 +2485,7 @@ impl Workspace {
             .pl(crate::shell::chrome::lead())
             .title_bar()
             .when(show_toggle, |d| {
-                d.child(crate::design::motion::slide_x(
+                d.child(crate::shell::chrome::by(
                     toggle_dx,
                     crate::shell::chrome::sidebar_toggle(
                         self,
@@ -2509,7 +2494,7 @@ impl Workspace {
                     ),
                 ))
             })
-            .child(crate::design::motion::slide_x(
+            .child(crate::shell::chrome::by(
                 group_dx,
                 div()
                     .flex_1()
@@ -2519,7 +2504,7 @@ impl Workspace {
                     // back, so the crumb ends where the status starts on every frame instead of
                     // printing over the words (Web QA 63). The close moves left and keeps the
                     // room. The title ellipsizes as the room is taken.
-                    .mr(px(group_dx.max(0.)))
+                    .mr(px(f32::from(group_dx).max(0.)))
                     .flex()
                     .items_center()
                     .gap(crate::shell::chrome::gap())

@@ -4220,11 +4220,12 @@ impl Workspace {
             });
             let overlay = |p: gpui::Div| div().absolute().top_0().left_0().h_full().child(p);
             if sb_shown && sb_p > 0. {
-                // the room is still in the pane while the sidebar glides over it, either way
-                (
-                    Some(div().w(px(sb_w)).flex_none().h_full()),
-                    part.map(overlay),
-                )
+                // Closing: the panel glides out over the page, and the page's paper runs under it
+                // for the whole move (`page_room` below keeps its content where the room put it).
+                // No empty room is kept beside the panel: the room it frees is paper on every
+                // frame, and the paper meets the panel's edge as it slides away (owner's native
+                // close, 6 Dec 2026: the window's grey stood there while the contents slid off).
+                (None, part.map(overlay))
             } else if !sb_shown && (self.sidebar_open || sb_p > 0.) {
                 // the page has no room for it: it glides in over the page, or back out from one
                 (None, part.map(overlay))
@@ -4234,6 +4235,10 @@ impl Workspace {
                 (None, None)
             }
         };
+        // Closing, the page spans the window under the panel, inset by the room so its content
+        // keeps the layout it had; the paper is what the panel uncovers. At rest, and while the
+        // room opens, the page is laid out for the room it has.
+        let page_room = (sb_shown && sb_p > 0.).then_some(sb_w);
         // a menu over the drawer is modal (`Popover::dismiss`)
         crate::design::set_modal(self.mobile.drawer);
         let row_menu = self.render_row_menu(window, cx);
@@ -4543,11 +4548,13 @@ impl Workspace {
             )
         });
         let note = crate::regions::part(div().id("note"), &self.parts.page, &self.focus)
+            .debug_selector(|| "page".into())
             .relative()
             .flex_1()
             .min_w_0()
             .h_full()
             .pt(px(inset_top))
+            .when_some(page_room, |d, room| d.pl(px(room)))
             .flex()
             .bg(page)
             .shadow(crate::design::shadow::plane())
