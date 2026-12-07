@@ -1,10 +1,19 @@
 # The CI, run with Dagu (see cicd/README.md).
-#   scripts/ci-local.sh   (or scripts/dagu.sh start cicd/ci.yaml)
+#   scripts/ci-local.sh                 the full run: every step below
+#   scripts/ci-local.sh --post-gate     after the pre-merge gate: skips the steps it already ran
+#   scripts/dagu.sh start cicd/ci.yaml  the full run (scripts/dagu.sh passes any argument through)
 # Steps run in the repository root (working_dir below) unless a step sets its own.
 # Each step runs under bash -eo pipefail.
 # The gates are `scripts/xtask.sh <command>` (xtask/), not shell scripts. The xtask-build step builds the binary once; the steps
 # that call it run the built binary (no cargo run, no build-lock race between parallel steps) and print why they failed.
 description: The CI. The cheap gates run first, so the slow builds start only after they pass. At most 3 steps at once, 3 cargo jobs each (docs/development/build-budget.md).
+# Two modes (owner, 8 Dec 2026). `full` is the complete run. `post-gate` is what main runs after the coordinator's
+# pre-merge gate accepted a batch: the gate already ran fmt, brand, links, screenshots, the clippies and the tests on
+# the same tree, so those steps carry a precondition on DELU_CI_MODE and `continue_on: skipped` (the steps below them
+# still run) and are recorded as skipped. Everything else runs in both modes. The release web build, its size gate
+# and the built release wasm's dev-proxy scan are no longer here: they run nightly (cicd/nightly.yaml) and in
+# cicd/release-web.yaml before a web deploy. CI only resolves the default feature set (no-dev-proxy-default).
+params: DELU_CI_MODE=full
 # Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
 log_output: merged
 hist_retention_days: 14
@@ -36,8 +45,13 @@ steps:
     run: 'cargo build -p xtask --locked'
 
   - name: fmt
+    description: rustfmt --check over the tracked .rs files outside vendor/ (cargo xtask fmt --check; rustfmt.toml); skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     depends: xtask-build
-    description: rustfmt --check over the tracked .rs files outside vendor/ (cargo xtask fmt --check; rustfmt.toml)
     run: 'scripts/xtask.sh fmt --check'
 
   - name: version-drift
@@ -52,7 +66,12 @@ steps:
 
   - name: brand
     depends: xtask-build
-    description: no retired brand asset, "d" tile or old name is back, every platform has its logo files (cargo xtask guard brand)
+    description: no retired brand asset, "d" tile or old name is back, every platform has its logo files (cargo xtask guard brand); skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     run: 'scripts/xtask.sh guard brand'
 
   - name: dev-feature-guard
@@ -77,12 +96,22 @@ steps:
 
   - name: check-screenshots
     depends: xtask-build
-    description: every file in docs/screenshots is named by a tracked doc (cargo xtask guard screenshots)
+    description: every file in docs/screenshots is named by a tracked doc (cargo xtask guard screenshots); skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     run: 'scripts/xtask.sh guard screenshots'
 
   - name: check-links
     depends: xtask-build
-    description: every relative link in a tracked Markdown file resolves (cargo xtask links)
+    description: every relative link in a tracked Markdown file resolves (cargo xtask links); skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     run: 'scripts/xtask.sh links'
 
   - name: demo-seed
@@ -98,13 +127,19 @@ steps:
     run: 'cargo deny check bans licenses sources'
 
   # The first compile-heavy step waits for every cheap gate above, so a failing guard costs seconds, not a build.
+  # In post-gate mode the pre-merge gate already ran this, so it is skipped; the steps below still run.
   - name: clippy
-    description: every crate but the GPUI app, clippy with each crate's lint tier and -D warnings
+    description: every crate but the GPUI app, clippy with each crate's lint tier and -D warnings; skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     depends: [fmt, version-drift, brand, dev-feature-guard, check-network, big-files, secrets, check-screenshots, check-links, demo-seed, check-shell, deny]
     run: 'cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings'
 
   # Everything below depends only on the gates. max_active_steps caps how many run at once; the file order is the order
-# they start in, longest chains first (app-build and web-release lead the longest ones).
+# they start in, longest chains first (app-build and app-web lead the longest ones).
   # The app (GPUI) is a member of the one workspace but not a default member: it is named with -p. It is
   # compiled, never launched.
   - name: app-build
@@ -113,16 +148,13 @@ steps:
     timeout_sec: 5400
     run: 'cargo build -p delu-pad --locked'
 
-  # The release web build (web profile, wasm-opt -Oz) checked against the download budgets. Slow: it is the
-  # same build as cicd/release-web.yaml, into target/web-size so it never touches dist/.
-  - name: web-release
-    description: release web build into target/web-size (scripts/web-build.sh)
-    depends: clippy
-    timeout_sec: 5400
-    run: 'zsh scripts/web-build.sh "$PWD/target/web-size"'
-
   - name: test
-    description: every crate's tests but the GPUI app's (the app's are in app-test)
+    description: every crate's tests but the GPUI app's (the app's are in app-test); skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     depends: clippy
     run: 'cargo test --workspace --exclude delu-pad --locked'
 
@@ -141,7 +173,12 @@ steps:
     run: 'scripts/xtask.sh core-wasm build'
 
   - name: wasm32-clippy
-    description: the core crates, clippy for wasm32 with -D warnings
+    description: the core crates, clippy for wasm32 with -D warnings; skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     depends: clippy
     run: 'scripts/xtask.sh core-wasm clippy'
 
@@ -172,17 +209,14 @@ steps:
       cargo run -q -p delu-evals -- --usage-out evals-token-runs.jsonl --price-as claude-haiku-5-5 --out evals-report.json
       python3 scripts/token-report.py evals-token-runs.jsonl --baseline evals/results/token-baseline.json --out evals-token-report.json
 
-  - name: size-gate-web
-    description: release web wasm, first load and folder against the budgets in cicd/budgets.json (scripts/size-gate.py web)
-    depends: web-release
-    run: 'python3 scripts/size-gate.py web target/web-size'
-
-  # Scans the two wasm files the steps above built (app-web: release profile with dev-proxy, which must have the
-  # entries; web-release: the web profile, which must not). The native half of the guard is the no-dev-keys step.
-  - name: no-dev-proxy-web
-    description: the release web wasm has no "via dev proxy" providers (cargo xtask guard no-dev-keys --no-build --web --web-built)
-    depends: [app-web, web-release]
-    run: 'scripts/xtask.sh guard no-dev-keys --no-build --web --web-built'
+  # The release web build passes no features (platforms/web/build.sh adds dev-proxy, dev-seed and debug-api only
+  # under FAST), so the feature set it gets is the default one. This resolves that set for wasm32 (about a second,
+  # no compile) and fails if dev-proxy becomes a default; the built release wasm is scanned in nightly.yaml and
+  # release-web.yaml, where the release build already exists, so no CI run builds a second wasm for it.
+  - name: no-dev-proxy-default
+    description: the default wasm32 feature set the release web build uses excludes dev-proxy (cargo metadata resolve; no build)
+    run: |
+      cargo metadata --format-version 1 --locked --filter-platform wasm32-unknown-unknown | python3 -c 'import json, sys; m = json.load(sys.stdin); p = next(p["id"] for p in m["packages"] if p["name"] == "delu-pad"); f = next(n["features"] for n in m["resolve"]["nodes"] if n["id"] == p); sys.exit("delu-pad: dev-proxy is in the default feature set, so the release web build would carry the dev proxy") if "dev-proxy" in f else print("web release feature set: no dev-proxy")'
 
   # dev-keys is off by default (the default graph is the shipped graph); compile it here so it cannot rot.
   - name: app-build-dev-keys
@@ -202,39 +236,83 @@ steps:
     run: 'zsh scripts/android-check.sh'
 
   # The app's clippy gates: the native lint over every app target, and the wasm32 build of delu-pad (web).
+  # The pre-merge gate runs all three; post-gate mode skips them.
   - name: app-clippy
-    description: app native clippy over every target, -D warnings
+    description: app native clippy over every target, -D warnings; skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     depends: app-build
     run: 'cargo clippy -p delu-pad --locked --all-targets -- -D warnings'
 
   - name: app-clippy-wasm
-    description: app wasm32 clippy of delu-pad, -D warnings
+    description: app wasm32 clippy of delu-pad, -D warnings; skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     depends: clippy
     run: 'cargo clippy --locked --target wasm32-unknown-unknown -p delu-pad --bin delu-pad -- -D warnings'
 
   # The quick web build (platforms/web/build.sh FAST=1) turns on dev features that the plain lint never compiles.
   - name: app-clippy-wasm-dev
-    description: app wasm32 clippy with the quick web build's features (dev-proxy, dev-seed, debug-api), -D warnings
+    description: app wasm32 clippy with the quick web build's features (dev-proxy, dev-seed, debug-api), -D warnings; skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     depends: app-clippy-wasm
     run: 'cargo clippy --locked --target wasm32-unknown-unknown -p delu-pad --bin delu-pad --features dev-proxy,dev-seed,debug-api -- -D warnings'
 
   - name: app-test
-    description: the whole delu-pad suite, every test not only the "delu" ones
+    description: the whole delu-pad suite, every test not only the "delu" ones; skipped in post-gate mode
+    preconditions:
+      - condition: "${DELU_CI_MODE}"
+        expected: "full"
+    continue_on:
+      skipped: true
     depends: app-build
     run: 'cargo test -p delu-pad --locked'
 
+  # The quick web build is also QA's build: FAST (release profile, no wasm-opt, with the same dev-proxy, dev-seed and
+  # debug-api features scripts/web-dev.sh builds; CI must not carry the Perf HUD, guard no-perf-hud) and the demo plus
+  # the FAST-only libraries (?lib=delu-demo, delu-phone, delu-tablet, delu-graph). A copy-on-write clone lands at
+  # target/ci-web/<short sha>/ with a stamp, so QA serves it without a build. The three newest commits are kept; the
+  # serve command and the QA path are in docs/development/ports.md ("QA").
   - name: app-web
-    description: FAST web build into target/web-ci, no wasm-opt
+    description: FAST web build into target/web-ci, cloned (cp -c) to target/ci-web/<short sha>/ for QA, no wasm-opt
     depends: clippy
     timeout_sec: 5400
-    run: 'FAST=1 zsh platforms/web/build.sh target/web-ci'
+    run: |
+      FAST=1 zsh platforms/web/build.sh target/web-ci
+      sha=$(git rev-parse --short=7 HEAD)
+      mkdir -p target/ci-web
+      rm -rf "target/ci-web/.$sha.tmp"
+      mkdir -p "target/ci-web/.$sha.tmp"
+      cp -cR target/web-ci/. "target/ci-web/.$sha.tmp/" || cp -R target/web-ci/. "target/ci-web/.$sha.tmp/"
+      {
+        echo "commit=$(git rev-parse HEAD)"
+        echo "commit_date=$(git log -1 --format=%cs)"
+        echo "version=$(python3 -c 'import json; print(json.load(open("target/web-ci/version.json"))["version"])')"
+        echo "build=FAST=1 release profile, no wasm-opt (dev-proxy, dev-seed, debug-api)"
+        echo "libraries=delu-demo (default), delu, delu-phone, delu-tablet, delu-graph"
+        echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "serve=python3 scripts/web-serve.py --directory target/ci-web/$sha --port <agent port>"
+      } > "target/ci-web/.$sha.tmp/qa-stamp.txt"
+      rm -rf "target/ci-web/$sha"
+      mv "target/ci-web/.$sha.tmp" "target/ci-web/$sha"
+      ls -dt target/ci-web/*/ 2>/dev/null | tail -n +4 | while IFS= read -r old; do rm -rf "$old"; done
 
   # Last: rustc's codegen objects and the incremental caches are dead once a link is done, and this run wrote
   # gigabytes of them (docs/development/disk-usage.md). --trim-only never removes a worktree; every target with a
   # live build is skipped, so other agents are safe. The object sweep covers every worktree of this repo.
   - name: trim
     description: delete the dead rustc objects and incremental caches this run wrote (clean-agents --trim-only)
-    depends: [token-report, size-gate-web, no-dev-proxy-web, app-build-dev-keys, app-check-android, app-clippy, app-clippy-wasm, app-clippy-wasm-dev, app-test, app-web]
+    depends: [token-report, app-build-dev-keys, app-check-android, app-clippy, app-clippy-wasm, app-clippy-wasm-dev, app-test, app-web]
     timeout_sec: 900
     run: 'scripts/clean-agents.sh --apply --trim-only --trim-ci'
 

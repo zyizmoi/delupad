@@ -701,6 +701,17 @@ pub struct Workspace {
     /// The place Settings' exit row named when it opened. The step back moves the history first,
     /// so the row would otherwise be renamed on the first frame of its exit; the ghost keeps it.
     pub(crate) settings_exit_to: Option<String>,
+    /// The window viewport at the last render. A change asks for the frame after it: the editor's
+    /// cached view can lay out from the width its prepaint reported before the resize, and a
+    /// level with no animation would otherwise keep the old narrow page (web QA 72 N5).
+    last_viewport: Option<Size<Pixels>>,
+    /// The margin shape the last frame laid out for: a change must dirty the margin (its cached
+    /// view's own shape is not in the editor's `follow_key`).
+    margin_shape: crate::delu_mobile::metrics::MarginShape,
+    /// The open note's opening fade start, by editor: held here, not in `Arrive`'s element
+    /// state, which a cached editor's replay sweeps; a later resize would start the fade again
+    /// (web QA 72 N1's dimmed first frame).
+    note_arrive: Option<(EntityId, Instant)>,
     /// Counts entering and leaving 专注模式, so the bars that come back fade in each time (0: never yet).
     pub(crate) chrome_epoch: u32,
     /// The traffic lights have been put on the header row's middle after the window showed.
@@ -1320,6 +1331,9 @@ impl Workspace {
             sidebar_seen_toggles: 0,
             settings_fade: crate::design::motion::Fade::new(false),
             settings_exit_to: None,
+            last_viewport: None,
+            margin_shape: crate::delu_mobile::metrics::MarginShape::Column,
+            note_arrive: None,
             font_menu_closing: false,
             theme_menu_last: Default::default(),
             pref_menu_last: Default::default(),
@@ -4399,14 +4413,39 @@ impl Workspace {
         // the page pane: the window less the sidebar's room. During a toggle this is the room the
         // move started from, so the note is not laid out again per frame; it lands with the move.
         let pane_w = crate::delu_mobile::pane_width(layout, vw, sb_shown, self.sidebar_w(window));
+        crate::delu_mobile::metrics::set_pane_w(pane_w);
         // The margin's shape is one value for the frame, from the measured pane: the Connections
         // panel takes the margin's place beside the note, so the 620 measure never shrinks for
         // chrome (B2-12). Computed before the bars and the editor, which both lay out for it.
-        crate::delu_mobile::metrics::set_shape(crate::delu_mobile::metrics::margin_shape(
+        let shape_now = crate::delu_mobile::metrics::margin_shape(
             pane_w,
             // the panel draws only over the note it reads; without one it takes no room
             self.view == View::Doc && self.gx.panel && self.reader.path.is_some(),
-        ));
+        );
+        // A viewport change can be one frame behind in the editor (its cached view may lay out
+        // from the width its prepaint reported before the resize): ask for the frame after it,
+        // at every level, Off included, so a level with no glide still lays out (web QA 72 N5).
+        let viewport_changed = self.last_viewport.replace(vs).is_some_and(|was| was != vs);
+        let shape_changed = shape_now != self.margin_shape;
+        self.margin_shape = shape_now;
+        crate::delu_mobile::metrics::set_shape(shape_now);
+        if shape_changed && let Some(margin) = &self.reader.margin {
+            // The margin is its own cached view and its shape (cards beside the text, the glyph
+            // gutter, the panel) is not in the editor's `follow_key`: a shape change must dirty
+            // it itself, or the cards stay on screen in gutter mode (or the reverse). A notify
+            // during the draw is dropped, so send it after the frame.
+            let margin = margin.clone();
+            cx.spawn(async move |_, cx| {
+                margin.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        if shape_changed {
+            window.request_animation_frame();
+        }
+        if viewport_changed {
+            window.request_animation_frame();
+        }
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
@@ -4478,14 +4517,28 @@ impl Workspace {
                                     .children(self.editor.clone().map(|e| {
                                         // cached: the caret's blink and the keys notify the editor alone
                                         let id = e.entity_id();
+                                        // The opening fade's start lives with the window, not
+                                        // the element: the cached editor replays for long stretches
+                                        // and an element state is swept, which restarted the fade
+                                        // on the next resize (web QA 72 N1).
+                                        let at = match self.note_arrive {
+                                            Some((seen, at)) if seen == id => at,
+                                            _ => {
+                                                let at = crate::design::motion::now();
+                                                self.note_arrive = Some((id, at));
+                                                at
+                                            }
+                                        };
                                         let e = AnyView::from(e)
                                             .cached(StyleRefinement::default().size_full());
                                         // the page lays its columns out from this frame's width, not
                                         // the page's last viewport (design::measure)
                                         crate::design::measure::measured(
-                                            crate::design::motion::arrive(("note-arrive", id), e)
-                                                .over(crate::design::motion::SHORT)
-                                                .seen(0.35),
+                                            crate::design::motion::note_arrive(
+                                                ("note-arrive", id),
+                                                at,
+                                                e,
+                                            ),
                                         )
                                     }))
                                     .children(
