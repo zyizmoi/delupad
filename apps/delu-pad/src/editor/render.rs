@@ -2491,8 +2491,12 @@ impl Editor {
         self.code_rows = code_rows(&self.cache.borrow());
         // The animated re-wrap: step the glides of a width change, and ask for the next frame
         // while one moves (nothing runs once they land). Before `update_catalogue` reads the new
-        // width, so a further change retargets the current painted place.
-        if self.reflow.borrow_mut().frame() {
+        // width, so a further change retargets the current painted place. A text drag owns the
+        // paint: while a run is lifted the re-wrap neither steps nor asks for a frame (its
+        // stand-down cancels it in `update_catalogue`), so its frame loop cannot sit between the
+        // drag and its keys — Esc cancels at every width change (web QA 70 F2).
+        let reflow_live = self.text_drag.is_none();
+        if reflow_live && self.reflow.borrow_mut().frame() {
             window.request_animation_frame();
         }
         // Sets the margins `sync_items` keys on.
@@ -2502,7 +2506,7 @@ impl Editor {
         // is dirtied: the next-frame callback dirties it (and asks for the frame), and this
         // render schedules the next one. `frame` clears the state the frame a glide lands, so
         // the chain ends there and nothing is asked for at rest.
-        if self.reflow.borrow().active() {
+        if reflow_live && self.reflow.borrow().active() {
             window.request_animation_frame();
             let this = cx.entity();
             let ws = self.ws.clone();

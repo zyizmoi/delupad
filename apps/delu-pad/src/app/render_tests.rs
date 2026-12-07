@@ -14221,3 +14221,56 @@ fn a_width_change_moves_the_margin_cards_and_lands_them(cx: &mut TestAppContext)
     crate::design::motion::freeze(None);
     crate::design::motion::set_reflow_for_test(false);
 }
+
+/// QA 70 F2: Esc still cancels a carried run while the re-wrap is in play. The width change a
+/// drag can meet mid-carry makes the re-wrap stand down; Esc must still reach the drag and no
+/// edit may land.
+#[gpui::test]
+fn text_drag_escape_cancels_with_the_rewrap_after_a_width_change(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+    );
+    crate::design::motion::set_reflow_for_test(true);
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx), "the run is carried");
+    // A width change while the pointer is down: the re-wrap stands down and the layout re-wraps.
+    draw(cx, &ws, (1000., 800.));
+    assert!(text_drag_active(&ws, cx), "the run stays carried");
+    cx.simulate_keystrokes("escape");
+    let before = body_text(&ws, cx, block);
+    let mut ended = false;
+    for _ in 0..120 {
+        draw(cx, &ws, (1000., 800.));
+        if !text_drag_active(&ws, cx) {
+            ended = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    assert!(ended, "Escape did not cancel the carried run");
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "Escape left the paragraph as it was"
+    );
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "Escape made no edit"
+    );
+    crate::design::motion::set_reflow_for_test(false);
+}
