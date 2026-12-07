@@ -158,6 +158,15 @@ steps:
     depends: clippy
     run: 'cargo test --workspace --exclude delu-pad --locked'
 
+  # The one real-FSEvents test: two watchers, one stream at a time, on a canary write. A silent or
+  # degraded fseventsd is logged, not a red build (docs/plans/watch-tests-rootcause.md), so this is
+  # evidence only and nothing depends on it.
+  - name: watch-live
+    description: real OS file events for VaultWatcher and PathWatcher, serially; logs latency and drop flags, a silent daemon is a diagnostic not a failure
+    depends: clippy
+    timeout_sec: 600
+    run: 'cargo test -p delu-native --features watch-live --test watch_live --locked -- --test-threads=1 --nocapture'
+
   - name: wasm32
     description: the core crates (workspace.metadata.delu.core) build for wasm32-unknown-unknown
     depends: clippy
