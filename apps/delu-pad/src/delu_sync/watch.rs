@@ -296,6 +296,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The injected source reports a StreamLost, which must bypass the five-minute focus window
+    /// with a full read; a delivered batch does not. No OS watcher is started (the unarmed
+    /// recovery never replaces the scripted stream).
+    #[test]
+    fn a_lost_stream_forces_the_focus_pass_past_the_rate_limit() {
+        use super::super::focus::{CatchUp, EVERY_MS, FocusStamps};
+        use delu_native::WatchEventSource;
+
+        let dir = temp();
+        let (source, events) = WatchEventSource::scripted();
+        let mut w = LibraryWatch {
+            root: dir.clone(),
+            watcher: VaultWatcher::from_source(source),
+            wake: Arc::new(|| {}),
+            recovery: Recovery::default(),
+            last_delivery_ms: 0,
+        };
+        let t = 1_000_000;
+        let mut focus = FocusStamps::default();
+        focus.begin(t);
+        assert_eq!(focus.plan(t + EVERY_MS - 1), CatchUp::Nothing);
+
+        // A change proves the stream works; it is not a loss and does not move the window.
+        events.send(Ok(WatchBatch::Changes(vec![Change {
+            path: delu_core::VaultPath::new("a.md").unwrap(),
+            kind: ChangeKind::Changed,
+        }])));
+        assert!(!w.poll(t + 1).lost);
+        assert_eq!(focus.plan(t + 1), CatchUp::Nothing);
+
+        // The OS drops events: the injected source says so, and the plan reads everything.
+        events.send(Ok(WatchBatch::StreamLost));
+        let lost = w.poll(t + 2);
+        assert!(lost.lost && lost.rescan, "{lost:?}");
+        if lost.lost {
+            focus.lost();
+        }
+        assert_eq!(focus.plan(t + 3), CatchUp::Full);
+
+        // The full read takes the window again.
+        focus.begin(t + 4);
+        assert_eq!(focus.plan(t + 5), CatchUp::Nothing);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn the_apps_own_hidden_folders_are_not_notes() {
         let mut d = Digest::default();

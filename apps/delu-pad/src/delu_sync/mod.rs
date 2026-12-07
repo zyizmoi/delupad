@@ -21,6 +21,8 @@ mod embed;
 #[cfg(not(target_family = "wasm"))]
 mod engine;
 #[cfg(not(target_family = "wasm"))]
+mod focus;
+#[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
 mod scan;
