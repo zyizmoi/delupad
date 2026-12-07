@@ -11364,6 +11364,8 @@ fn text_drag_frame_starved_springs_snap_once(cx: &mut TestAppContext) {
         cx,
         "# N\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object.\n\nSomebody else.\n",
     );
+    // QA sets the viewport after load; drag geometry must follow the resize.
+    draw(cx, &ws, (1200., 800.));
     draw(cx, &ws, (1440., 900.));
     let blocks = text_blocks(&ws, cx);
     let (target, _) = blocks[0];
@@ -11575,6 +11577,8 @@ fn text_drag_hits_the_painted_paragraph_after_a_gap_opens(cx: &mut TestAppContex
     );
     crate::design::motion::set_test_level(None);
 }
+
+const QA71_TALENT: &str = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine. Somebody in the class could do horses. Everybody else concluded that drawing was a thing you either had or did not have, and went off to be good at something else.\n\nNobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. [[Edwards — Drawing on the Right Side of the Brain|Edwards]] built a whole course on this and the before-and-after portraits in her book are the best argument I know.\n\nI am my own small experiment. On 1 September I could not draw a mug. Twelve weeks on I can draw a mug, a hand on a bad day, and most of a bicycle. Nothing about my eyes changed. I just looked for longer. The record is in [[Learning to draw at thirty-four]].\n\nCan anyone really learn to draw, or only the people who already see?\n\nI think anyone. But I notice I am arguing against [[Some people just see better|my own note about Ines]], and I have not worked out which of us is right.\n";
 
 #[gpui::test]
 fn text_drag_gap_and_drop_share_one_word_edge(cx: &mut TestAppContext) {
