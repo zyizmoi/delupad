@@ -125,8 +125,6 @@ struct Reflow {
     gap: Vec<Bounds<Pixels>>,
     /// The run's source bounds, paragraph coordinates.
     source_rect: Bounds<Pixels>,
-    /// Pointer minus the run's top-left at the lift, for following outside.
-    grab: Point<Pixels>,
     /// The rows after the paragraph are drawn moved by this many pixels.
     shift: f32,
     shift_vel: f32,
@@ -140,7 +138,7 @@ impl Reflow {
     /// Build the speculative layout from the block's last shaped line. None
     /// for a paragraph with a hard break, an inline object, another block's
     /// run, or a unit set that cannot be laid out.
-    fn start(ed: &Editor, block: BlockId, source: Selection, at: Point<Pixels>) -> Option<Self> {
+    fn start(ed: &Editor, block: BlockId, source: Selection, _at: Point<Pixels>) -> Option<Self> {
         let (text, line, bounds, lh) = {
             let cache = ed.cache.borrow();
             let l = cache.get(&block)?;
@@ -177,10 +175,6 @@ impl Reflow {
         let base_rows = text_reflow::place(&mut base, width, lh) as u16;
         let source_insert = text_reflow::insertion(&base, units[run.start].range.start);
         let source_rect = run_rect(&units, run.clone(), lh);
-        let grab = point(
-            at.x - bounds.origin.x - source_rect.left(),
-            at.y - bounds.origin.y - source_rect.top(),
-        );
         let paint = Rc::new(ReflowPaint {
             block,
             units: Rc::new(RefCell::new(
@@ -222,7 +216,6 @@ impl Reflow {
             after,
             gap: vec![],
             source_rect,
-            grab,
             shift: 0.,
             shift_vel: 0.,
             shift_to: 0.,
@@ -230,7 +223,7 @@ impl Reflow {
             deadline: Instant::now() + Duration::from_millis(450),
             settled: false,
         };
-        r.retarget(None, Some(at));
+        r.retarget(None, None);
         Some(r)
     }
 
@@ -284,32 +277,25 @@ impl Reflow {
         local.y >= px(-8.) && local.y <= px(self.old_rows as f32 * f32::from(self.line_height) + 8.)
     }
 
-    /// Redirect every unit from where it is now to its place in `target`, or
-    /// to the source-closed base plus the carried run when there is no valid
-    /// target. The run follows `at` while no gap is open. One set of springs;
-    /// nothing queues.
-    fn retarget(&mut self, target: Option<usize>, at: Option<Point<Pixels>>) {
-        let (t, follow) = if let Some(insert) = target {
+    /// Redirect every non-run unit from where it is now to its place in
+    /// `target`, or back to the source-closed base. The lifted run is hidden;
+    /// the overlay is its only anchor. One set of springs, nothing queues.
+    fn retarget(&mut self, target: Option<usize>, _at: Option<Point<Pixels>>) {
+        let t = if let Some(insert) = target {
             self.insert = insert.min(self.base.len());
             let mut t = text_reflow::target(&self.units, self.run.clone(), self.insert);
             self.target_rows = text_reflow::place(&mut t, self.width, self.line_height) as u16;
             self.gap = self.gap_rects(&t);
-            (t, None)
+            t
         } else {
             self.insert = self.source_insert;
             self.target_rows = self.base_rows;
             self.gap.clear();
-            (self.base.clone(), at.map(|p| self.follow(p)))
+            self.base.clone()
         };
         for i in 0..self.units.len() {
             let to = if self.run_unit(i) {
-                if target.is_some() {
-                    t.iter()
-                        .find(|u| u.range == self.units[i].range)
-                        .map_or(Point::default(), |u| u.at - self.units[i].at)
-                } else {
-                    follow.unwrap_or_default()
-                }
+                Point::default()
             } else {
                 t.iter()
                     .find(|u| u.range == self.units[i].range)
@@ -326,7 +312,13 @@ impl Reflow {
                 (i as f32 - self.insert as f32).abs()
             };
             self.delay[i] = (dist * 0.004).min(0.060);
-            self.opacity[i] = if self.wrap[i] { 0.05 } else { 1. };
+            self.opacity[i] = if self.run_unit(i) {
+                0.
+            } else if self.wrap[i] {
+                0.05
+            } else {
+                1.
+            };
         }
         self.shift_to =
             (f32::from(self.target_rows) - f32::from(self.old_rows)) * f32::from(self.line_height);
@@ -337,14 +329,6 @@ impl Reflow {
         } else {
             self.settled = false;
         }
-    }
-
-    /// The translation of the run's top-left when it follows a pointer.
-    fn follow(&self, at: Point<Pixels>) -> Point<Pixels> {
-        point(
-            at.x - self.origin.x - self.grab.x - self.source_rect.left(),
-            at.y - self.origin.y - self.grab.y - self.source_rect.top(),
-        )
     }
 
     /// The gap slots of the run in `target`: one per row it covers.
@@ -383,7 +367,7 @@ impl Reflow {
         for i in 0..self.units.len() {
             self.from[i] = self.to[i];
             self.vel[i] = Point::default();
-            self.opacity[i] = 1.;
+            self.opacity[i] = if self.run_unit(i) { 0. } else { 1. };
         }
         self.shift = self.shift_to;
         self.shift_vel = 0.;
@@ -391,7 +375,7 @@ impl Reflow {
         let mut paint = self.paint.units.borrow_mut();
         for (i, s) in paint.iter_mut().enumerate() {
             s.by = self.from[i];
-            s.opacity = 1.;
+            s.opacity = if self.run_unit(i) { 0. } else { 1. };
         }
     }
 
@@ -440,7 +424,9 @@ impl Reflow {
                     moving = true;
                 }
             }
-            self.opacity[i] = if self.wrap[i] {
+            self.opacity[i] = if self.run_unit(i) {
+                0.
+            } else if self.wrap[i] {
                 let d = (f32::from(self.from[i].y) - f32::from(self.to[i].y)).abs();
                 (1. - d / (lh * 1.2)).clamp(0.05, 1.)
             } else {
@@ -798,13 +784,10 @@ impl Editor {
         }
     }
 
-    /// The source run hidden for the plain-text carried path; the inline path
-    /// paints its own glyphs and hides nothing.
+    /// The lifted run is hidden at its source in every path: the same overlay
+    /// draws it under the pointer, whether or not the target is its block.
     pub(super) fn text_reflow_hidden(&self, id: BlockId) -> Option<Range<usize>> {
         let d = self.text_drag.as_ref()?;
-        if d.inline {
-            return None;
-        }
         d.carried
             .as_ref()?
             .ranges
@@ -1471,20 +1454,25 @@ impl Editor {
     }
 
     /// The carried run's painted window bounds: pointer minus grab, one line,
-    /// clamped only to the window. The margin and the block are not limits
-    /// while held; a run wider than the room to its right may overlap them.
+    /// clamped to the painted text column and the window. The imported block
+    /// drag card uses the same `at - grab - origin` anchor.
     fn carried_window_bounds(&self, win: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         let d = self.text_drag.as_ref()?;
-        if d.phase != Phase::Moving || d.inline {
+        if d.phase != Phase::Moving {
             return None;
         }
         let c = d.carried.as_ref()?;
+        let origin = self.content_origin.get();
+        let col_left = origin.x + px(self.layout.ml);
+        let col_right = col_left + px(self.layout.content);
         let line = px(crate::editor_theme::body_line());
-        let w = c.width.min(win.size.width);
+        let w = c.width.min(col_right - col_left).min(win.size.width);
         let h = line;
         let mut x = d.at.x - d.grab.x;
         let mut y = d.at.y - d.grab.y;
-        x = x.max(win.left()).min((win.right() - w).max(win.left()));
+        let left = col_left.max(win.left());
+        let right = (col_right.min(win.right()) - w).max(left);
+        x = x.max(left).min(right);
         y = y.max(win.top()).min((win.bottom() - h).max(win.top()));
         Some(Bounds::new(point(x, y), size(w, h)))
     }
@@ -1504,6 +1492,7 @@ impl Editor {
             .text_size(px(crate::editor_theme::body_size()))
             .line_height(px(crate::editor_theme::body_line()))
             .whitespace_nowrap()
+            .debug_selector(|| "text-drag-carry".into())
             .text_color(crate::feishu_theme::Theme::text())
             .bg(crate::feishu_theme::Theme::selection().opacity(0.38))
             .child(SharedString::from(c.text.clone()));
