@@ -192,6 +192,25 @@ impl Block {
     }
 }
 
+/// The re-wrap state one drawn frame exposes to the browser's `__delu.rewrap()` probe.
+#[cfg(feature = "debug-api")]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Probe {
+    pub units: u32,
+    pub at_none: u32,
+    pub frames_called: u32,
+    pub frames_moving: u32,
+    pub active: bool,
+    pub blocks: u32,
+    pub change: Option<(f32, f32)>,
+    pub width: f32,
+    pub column_x: f32,
+    pub cards_x: f32,
+    pub column_at: bool,
+    pub width_at: bool,
+    pub over_ms: f32,
+}
+
 /// What a text element offers the animation on a frame whose width changed.
 pub(super) struct Paragraph<'a> {
     pub id: BlockId,
@@ -225,6 +244,11 @@ pub struct ReflowAnim {
     /// Glide frames this animation asked for (tests: a held drag must ask for none).
     #[cfg(test)]
     requests: std::cell::Cell<u32>,
+    /// Probe counters: frame() calls, and how many of them said "moving".
+    #[cfg(feature = "debug-api")]
+    frames_called: u32,
+    #[cfg(feature = "debug-api")]
+    frames_moving: u32,
 }
 
 impl ReflowAnim {
@@ -259,6 +283,40 @@ impl ReflowAnim {
         self.requests.replace(0)
     }
 
+    /// The re-wrap state for the browser's `__delu.rewrap()` probe (`debug-api` builds only).
+    #[cfg(feature = "debug-api")]
+    pub fn probe(&self) -> Probe {
+        let units = self.blocks.values().map(|b| b.units.len() as u32).sum();
+        let mut at_none = 0;
+        if self.column.at.is_none() && self.column.from != Point::default() {
+            at_none += 1;
+        }
+        if self.width_leg.at.is_none() && self.width_leg.from != Point::default() {
+            at_none += 1;
+        }
+        for b in self.blocks.values() {
+            if b.shift.at.is_none() {
+                at_none += 1;
+            }
+            at_none += b.units.iter().filter(|u| u.leg.at.is_none()).count() as u32;
+        }
+        Probe {
+            units,
+            at_none,
+            frames_called: self.frames_called,
+            frames_moving: self.frames_moving,
+            active: self.active(),
+            blocks: self.blocks.len() as u32,
+            change: self.change,
+            width: self.width,
+            column_x: f32::from(self.column_x()),
+            cards_x: f32::from(self.cards_x()),
+            column_at: self.column.at.is_some(),
+            width_at: self.width_leg.at.is_some(),
+            over_ms: self.over.as_secs_f32() * 1000.,
+        }
+    }
+
     /// Test-only: (active, rows gliding, the width change, the column's x offset, the leg length).
     #[cfg(test)]
     pub(crate) fn debug(&self) -> (bool, usize, Option<(f32, f32)>, Pixels, Duration) {
@@ -274,6 +332,19 @@ impl ReflowAnim {
     /// The editor's frame, before its render: starts new legs, steps the moving ones, drops the
     /// tables the frame a glide lands, and says whether another frame is needed.
     pub fn frame(&mut self) -> bool {
+        #[cfg(feature = "debug-api")]
+        {
+            self.frames_called = self.frames_called.wrapping_add(1);
+        }
+        let out = self.frame_inner();
+        #[cfg(feature = "debug-api")]
+        if out {
+            self.frames_moving = self.frames_moving.wrapping_add(1);
+        }
+        out
+    }
+
+    fn frame_inner(&mut self) -> bool {
         // Off (and the test switch): a change can be in flight when the level switches (the page
         // reads `?motion=off` after its first frames, or Settings is switched); Off paints the
         // new wrap at once and leaves no table behind (web QA 70 F3).
