@@ -2553,30 +2553,45 @@ fn an_unchanged_frame_reuses_the_blocks_rows(cx: &mut TestAppContext) {
     };
     let (built, _) = counters(cx);
     assert!(built > 0, "the first frames built rows");
-    // A frame with nothing changed reuses the rows the block already has; in isolation it is
-    // every frame (14 rows, and 21 with the editor invalidated by hand). Another test running in
-    // parallel can still make one of these frames re-render the page — a theme, font or zoom
-    // change is a global — and that frame legitimately shapes its blocks again, so the reuse is
-    // looked for over a short run of unchanged frames: none of eight is a regression, one
-    // invalidation in between is a race this test does not own.
-    let mut last = counters(cx);
-    let mut again = last.0;
+    // A frame is evidence only when the page had nothing to change. A frame with nothing changed
+    // reuses the rows the block already has; in isolation every one does (14 rows, and 21 with
+    // the editor invalidated by hand). The layout key includes the theme generation, which covers
+    // theme, font and zoom changes, and those are process-wide: another test running in parallel
+    // applies its own look (`settings::apply` on every setup), so one of our frames legitimately
+    // shapes the blocks again. That frame is not evidence; the next one at the new look is. So a
+    // frame counts only when the generation held still across it and across the frame before it,
+    // a still frame that builds rows is a real miss, and 256 frames without one is a failure.
+    let mut settled: Option<u64> = None;
+    let mut again = built;
     let mut reused = 0;
     let mut frames = 0;
-    for _ in 0..8 {
+    let mut still_frames = 0;
+    for _ in 0..256 {
+        let look = crate::themes::generation();
+        let before = counters(cx);
         draw(cx, &ws, (1280., 800.));
+        let after = counters(cx);
+        let held = crate::themes::generation();
+        let still = held == look;
+        let evidence = still && settled == Some(look);
+        settled = still.then_some(look);
         frames += 1;
-        let now = counters(cx);
-        again = now.0;
-        if now.1 > last.1 {
-            reused = now.1 - last.1;
-            break;
+        again = after.0;
+        if !evidence {
+            still_frames += usize::from(still);
+            continue;
         }
-        last = now;
+        assert_eq!(
+            after.0, before.0,
+            "an unchanged frame built rows again (frame {frames})"
+        );
+        reused = after.1 - before.1;
+        break;
     }
     assert!(
         reused > 0,
-        "{frames} unchanged frames reused no block's rows: {built} built, {again} after"
+        "{frames} frames ({still_frames} at a still look) reused no block's rows: {built} built, \
+         {again} after"
     );
     draw(cx, &ws, (1000., 800.));
     let narrower = counters(cx).0;

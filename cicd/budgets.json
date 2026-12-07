@@ -239,7 +239,9 @@
       "text-drag-v5/*.png",
       "text-drag-v6/*.png",
       "text-drag-v8/*.png",
-      "rewrap-v1/*.webp"
+      "text-drag-v9/*.png",
+      "rewrap-v1/*.webp",
+      "rewrap-v2/*.webp"
     ]
   }
 }
