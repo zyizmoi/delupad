@@ -166,6 +166,31 @@ pub(super) fn place(units: &mut [Unit], width: Pixels, line_height: Pixels) -> u
     row + 1
 }
 
+/// Lay a run out from the space the opening leaves on its slot's row. The
+/// first row starts at `start_x` and ends at the column's right edge; every
+/// later row starts at the column's left edge. This is the shape the drop
+/// will have, and the shape the carried run takes while held.
+pub(super) fn place_run(
+    units: &mut [Unit],
+    width: Pixels,
+    line_height: Pixels,
+    start_x: Pixels,
+    start_row: u16,
+) -> usize {
+    let mut row = start_row as usize;
+    let mut x = start_x;
+    for u in units {
+        if x > px(0.) && x + u.width > width {
+            row += 1;
+            x = px(0.);
+        }
+        u.row = row as u16;
+        u.at = Point::new(x, px(row as f32 * f32::from(line_height)));
+        x += u.width;
+    }
+    row + 1
+}
+
 /// The target unit sequence: the run removed from its old place and put at
 /// `at` among the remaining units.
 pub(super) fn target(units: &[Unit], run: Range<usize>, at: usize) -> Vec<Unit> {
