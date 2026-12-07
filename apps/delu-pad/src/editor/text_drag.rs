@@ -1567,17 +1567,6 @@ impl Editor {
             (caret.x, row, row_width)
         };
         text_reflow::place_run(&mut run_units, wrap_width, line_height, slot_x, slot_row);
-        let word_units: Vec<_> = run_units
-            .iter()
-            .filter(|u| {
-                carried.text[u.range.clone()]
-                    .chars()
-                    .any(|c| !c.is_whitespace())
-            })
-            .collect();
-        if word_units.is_empty() || word_units.len() > CARRY_WORD_SELECTORS.len() {
-            return None;
-        }
         let first = run_units.first()?.at;
         let mut rows: Vec<(u16, f32, f32)> = Vec::new();
         for u in &run_units {
@@ -1603,15 +1592,54 @@ impl Editor {
             .collect();
         let gap_widths = rows.iter().map(|(_, lo, hi)| px(*hi - *lo)).collect();
         let gap_origin = origin + first;
-        let words: Vec<CarryWord> = word_units
+        // Spaces at a source wrap have no measured advance. Reuse a real
+        // space's width so the carry keeps the word gaps the drop will have.
+        let space_width = run_units
             .iter()
-            .map(|u| CarryWord {
-                at: point(u.at.x - first.x, u.at.y - first.y),
-                width: u.width,
-                range: u.range.clone(),
-                leg: reflow_anim::Leg::default(),
+            .filter(|u| {
+                carried.text[u.range.clone()]
+                    .chars()
+                    .all(char::is_whitespace)
+                    && u.width > px(0.)
             })
-            .collect();
+            .map(|u| u.width)
+            .max()
+            .unwrap_or(px(5.));
+        let mut words: Vec<CarryWord> = Vec::new();
+        let mut i = 0;
+        while i < run_units.len() {
+            let u = &run_units[i];
+            let is_space = carried.text[u.range.clone()]
+                .chars()
+                .all(char::is_whitespace);
+            i += 1;
+            if is_space {
+                continue;
+            }
+            let mut range = u.range.clone();
+            let mut word_width = u.width;
+            while i < run_units.len()
+                && carried.text[run_units[i].range.clone()]
+                    .chars()
+                    .all(char::is_whitespace)
+            {
+                range.end = run_units[i].range.end;
+                word_width += px(f32::from(run_units[i].width).max(f32::from(space_width)));
+                i += 1;
+            }
+            if words.len() >= CARRY_WORD_SELECTORS.len() {
+                return None;
+            }
+            words.push(CarryWord {
+                at: point(u.at.x - first.x, u.at.y - first.y),
+                width: word_width,
+                range,
+                leg: reflow_anim::Leg::default(),
+            });
+        }
+        if words.is_empty() {
+            return None;
+        }
         let grab_word = d.grab_word.min(words.len().saturating_sub(1));
         let base = self.carried_bounds_for(at, win).origin;
         let anchor = words.get(grab_word).map_or(Point::default(), |w| w.at);
@@ -2189,7 +2217,7 @@ impl Editor {
                     .font_family(carry.font.family.clone())
                     .text_size(carry.font_size)
                     .line_height(carry.line_height)
-                    .whitespace_normal()
+                    .whitespace_nowrap()
                     .text_color(crate::feishu_theme::Theme::text())
                     .bg(crate::feishu_theme::Theme::selection().opacity(0.38));
                 if let Some(selector) = CARRY_WORD_SELECTORS.get(i) {
