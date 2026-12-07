@@ -10876,6 +10876,51 @@ fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
     assert_eq!(body_text(&ws, cx, block), "one two three four five");
 }
 
+fn text_drag_escape_settles(cx: &mut TestAppContext, level: crate::design::motion::Level) {
+    crate::design::motion::set_test_level(Some(level));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("escape");
+    for _ in 0..80 {
+        draw(cx, &ws, (1200., 800.));
+        let phase = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_phase_debug()
+        });
+        if phase.0.is_none() {
+            assert_eq!(body_text(&ws, cx, block), "one two three four five");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    panic!("Escape did not settle at {level:?}");
+}
+
+#[gpui::test]
+fn text_drag_escape_settles_at_playful(cx: &mut TestAppContext) {
+    text_drag_escape_settles(cx, crate::design::motion::Level::Playful);
+}
+
+#[gpui::test]
+fn text_drag_escape_settles_at_gentle(cx: &mut TestAppContext) {
+    text_drag_escape_settles(cx, crate::design::motion::Level::Gentle);
+}
+
 #[gpui::test]
 fn text_drag_two_line_mid_word_run_moves_exactly_and_undoes(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(

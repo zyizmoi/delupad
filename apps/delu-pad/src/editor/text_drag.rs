@@ -1475,7 +1475,6 @@ impl Editor {
             self.drag_at = None;
             self.drag_scrolled = None;
             self.drag_active = None;
-            window.request_animation_frame();
             cx.notify();
             return;
         }
