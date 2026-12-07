@@ -699,6 +699,28 @@ impl GapReflow {
     }
 }
 
+/// The plain-text fallback has no gap preview, but its drop still lands on a
+/// word edge rather than splitting the word under the pointer.
+fn nearest_word_edge(text: &str, at: usize) -> usize {
+    if !text.is_char_boundary(at) {
+        return at;
+    }
+    let before = text[..at]
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, _)| i + 1);
+    let after = text[at..]
+        .char_indices()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(text.len(), |(i, _)| at + i);
+    if at - before <= after - at {
+        before
+    } else {
+        after
+    }
+}
+
 const SPRING_K: f32 = 260.;
 
 /// One spring step shared by the source-closed layout and the target gap.
@@ -1408,7 +1430,13 @@ impl Editor {
                     let offset = self
                         .pos_at_drag(at)
                         .or_else(|| self.pos_at(at))
-                        .map(|(p, _)| p.offset.min(self.core.len_of(block)));
+                        .map(|(p, _)| {
+                            let text = self
+                                .core
+                                .text_of(block)
+                                .map_or_else(String::new, |t| t.text.clone());
+                            nearest_word_edge(&text, p.offset.min(text.len()))
+                        });
                     frame_offset = offset.unwrap_or(0);
                     target = offset.map(|o| Pos::new(block, o));
                     plain = target.is_some();
