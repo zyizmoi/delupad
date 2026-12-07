@@ -186,6 +186,19 @@ Paint only: one layout, no second pass, no shaping (`editor/reflow_anim.rs`; the
   follow-up frame, at every level, so a frame that laid out from the pre-resize width is
   followed by the right one.
 
+### Text drag (a carried run)
+
+The run the finger carries is already laid out in the shape it will have when it is dropped. The
+paragraph opens a gap of that exact shape, row for row: the first line is as wide as the room left
+on the slot's row, and the later lines break at the column, at the same words as the drop. The
+grabbed word stays under the finger; the other words reflow around it. Moving the carry onto the
+opening is then a pure translation — releasing changes nothing on screen but the selection fill
+and the lift settling. One would-be layout per slot change feeds both the opening and the carry;
+a pointer move inside a slot only translates it and shapes nothing. On a slot change the words
+glide from their painted places on the same critically damped spring as a re-wrap (160 ms
+Playful, 110 ms Gentle, never overshooting); Off and reduced motion snap. A refused slot keeps
+the last valid shape. No shaping per frame, no work at rest, one bounded word table per drag.
+
 ### Highlights and underlines
 
 | Moment | What moves | Tokens | Reduced |
