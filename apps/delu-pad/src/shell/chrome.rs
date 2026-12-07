@@ -218,21 +218,84 @@ pub(crate) fn slid(child: impl IntoElement) -> impl IntoElement {
     crate::design::motion::slide_x(crate::delu_mobile::metrics::slide(), child)
 }
 
+/// Offsets `child` by `dx` at paint, without a layout pass: [`slid`]'s mechanism for a bar that
+/// glides by its own delta ([`bar_move`]) rather than by the page's.
+pub(crate) fn by(dx: gpui::Pixels, child: impl IntoElement) -> impl IntoElement {
+    crate::design::motion::slide_x(f32::from(dx), child)
+}
+
+/// Whether this frame's bar carries the sidebar toggle: the bar owns it when the sidebar is away,
+/// and while a docked room moves it carries it too, so the toggle holds one box at the lights'
+/// inset for the whole move and the sidebar's own header makes room for it. Zed's title bar keeps
+/// its window controls and its leading items in one row (`crates/platform_title_bar/src/platform_title_bar.rs`,
+/// `PlatformTitleBar::render`, whose left padding maps the window controls; `crates/sidebar/src/sidebar.rs`,
+/// `render_sidebar_header`); `design::chrome` is this repo's port of that rule, and this is its
+/// hand-over during a move (owner, 6 Dec 2026).
+pub(crate) fn bar_owns_toggle() -> bool {
+    !sidebar_owns_toggle() || crate::delu_mobile::metrics::sidebar_moving()
+}
+
+/// Where a bar's toggle and its leading cluster paint while the sidebar's room moves: the toggle's
+/// offset and the offset of the group after it (the pair, the crumb and the title), both paint
+/// only. The bar lays the toggle's box out on every moving frame (`reserve`), so one layout serves
+/// the whole move; the toggle stands still at the traffic lights' inset, and the group starts at
+/// the place it had while the sidebar was open and lands at the place it takes when the sidebar is
+/// gone (or the reverse), so no frame paints it at the window's edge and the landing is no step.
+/// Paint only, and zero when the room is at rest (a bar beside the sidebar draws no toggle then).
+/// Zed's pattern: the leading items start at `TRAFFIC_LIGHT_PADDING`
+/// (`crates/ui/src/utils/constants.rs`) and the title bar maps its row's leading padding
+/// (`crates/platform_title_bar/src/platform_title_bar.rs`); the room comes from `design::chrome`.
+pub(crate) fn bar_move(reserve: bool) -> (gpui::Pixels, gpui::Pixels) {
+    use crate::delu_mobile::metrics;
+    let beside = metrics::beside();
+    let sb_w = metrics::sidebar_w();
+    let lead_now = f32::from(lead());
+    let inset = crate::design::chrome::leading_inset();
+    let slot = target() + f32::from(gap());
+    // Where the bar sits in its page: the pane's left edge while the room is in, the window's while
+    // it is out (the page keeps the width it had for the whole move).
+    let origin = if beside { sb_w } else { 0. };
+    let laid_out = origin + lead_now + if reserve { slot } else { 0. };
+    // The group's place at each rest: beside the sidebar the toggle is not in this bar; alone it is.
+    let beside_place = sb_w + 20.;
+    let alone_place = inset + slot;
+    let (from, to) = if beside {
+        (beside_place, alone_place)
+    } else {
+        (alone_place, beside_place)
+    };
+    let p = metrics::sidebar_p();
+    let group = if metrics::sidebar_moving() {
+        p * (to - laid_out) + (1. - p) * (from - laid_out)
+    } else {
+        0.
+    };
+    (gpui::px(inset - (origin + lead_now)), gpui::px(group))
+}
+
 /// The bar's leading cluster: the toggle (when this bar owns it), the pair and the gap to the title.
-/// `arrows` is false on the phone, which has no Forward.
+/// `arrows` is false on the phone, which has no Forward. The toggle is pinned at the traffic
+/// lights' inset while the room moves ([`bar_move`]), where the sidebar's header hands it over;
+/// `group_dx` is the offset the caller paints the whole cluster by, so the toggle takes only what
+/// is left of its own ([`bar_move`]'s first number).
 pub(crate) fn leading(
     w: &Workspace,
     toggle: Option<Toggle>,
     arrows: bool,
     title_gap: bool,
+    group_dx: gpui::Pixels,
     cx: &mut gpui::Context<Workspace>,
 ) -> Div {
+    let (toggle_dx, _) = bar_move(toggle.is_some());
+    let toggle_dx = toggle_dx - group_dx;
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(gap())
-        .when_some(toggle, |d, t| d.child(sidebar_toggle(w, t, cx)))
+        .when_some(toggle, |d, t| {
+            d.child(by(toggle_dx, sidebar_toggle(w, t, cx)))
+        })
         .when(arrows, |d| {
             d.child(w.nav_arrows(crate::delu_mobile::touch_targets(), cx))
         })
