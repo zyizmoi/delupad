@@ -10,6 +10,7 @@
 //! spring live in this module; no glyph is shaped while the drag animates.
 
 use super::core::{Pos, Selection, TITLE};
+use super::reflow_anim;
 use super::text::{ReflowPaint, UnitShift};
 use super::text_reflow;
 use super::view::Editor;
@@ -38,8 +39,57 @@ pub(super) enum Phase {
     Cancelling,
 }
 
+/// One word of the run in the shape it will have after the drop. `at` is the
+/// target place relative to the run's first glyph; `leg` carries the glide from
+/// the previous shape into this one, using reflow_anim's spring.
+#[derive(Clone, Debug)]
+struct CarryWord {
+    range: Range<usize>,
+    at: Point<Pixels>,
+    width: Pixels,
+    leg: reflow_anim::Leg,
+}
+
+/// The would-be result at one slot: one layout, read by the opening and by
+/// the carried run. Built only when the slot changes.
+#[derive(Clone, Debug)]
+struct CarryShape {
+    key: (BlockId, usize, bool),
+    words: Vec<CarryWord>,
+    /// Block-local gaps, one per row the run will occupy.
+    gap: Vec<Bounds<Pixels>>,
+    gap_widths: Vec<Pixels>,
+    /// Window origin of the run's first glyph in the drop.
     #[allow(dead_code, reason = "read by painted-glyph debug helpers")]
+    gap_origin: Point<Pixels>,
+    /// Window origin of the run's first glyph while carried.
+    origin: Point<Pixels>,
+    /// Target-space place of the grabbed word: the run is anchored here.
+    anchor: Point<Pixels>,
+    font: Font,
+    font_size: Pixels,
+    line_height: Pixels,
+    /// Microseconds the would-be layout took at this slot.
     #[allow(dead_code, reason = "read by the slot-cost test probe")]
+    cost_us: u32,
+}
+
+/// Painted word divs carry fixed debug selectors so a test can read their
+/// window rects frame by frame. Beyond this bound the carry falls back to one
+/// plain run: no unbounded per-word table.
+macro_rules! carry_selectors {
+    ($($n:expr),* $(,)?) => {
+        pub(crate) const CARRY_WORD_SELECTORS: &[&str] = &[
+            $(concat!("text-drag-carry-word-", stringify!($n))),*
+        ];
+    };
+}
+carry_selectors!(
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+    50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
+);
+
 /// The plain-text overlay used when the carried run leaves its paragraph or
 /// spans several blocks. It is not a card: body face, body size, selection
 /// fill, no border or shadow. Its source glyphs and fill are hidden.
@@ -68,10 +118,95 @@ struct DragFrame {
     byte_offset: usize,
     target: Pos,
     gap_rects: Vec<Bounds<Pixels>>,
+    /// Pointer minus grab, clamped to the window: the wrapper the words hang from.
     carried_bounds: Bounds<Pixels>,
+    /// The would-be drop layout: gap, words and their glide, one source of truth.
+    carry: CarryShape,
 }
 
+impl CarryShape {
+    /// No would-be shape yet: the old plain single-line carry.
+    fn empty() -> Self {
+        Self {
+            key: (TITLE, 0, false),
+            words: Vec::new(),
+            gap: Vec::new(),
+            gap_widths: Vec::new(),
+            gap_origin: Point::default(),
+            origin: Point::default(),
+            anchor: Point::default(),
+            font: carry_font(None),
+            font_size: px(crate::editor_theme::body_size()),
+            line_height: px(crate::editor_theme::body_line()),
+            cost_us: 0,
+        }
+    }
+
+    /// A pointer move within the same slot translates the whole run; no leg
+    /// and no word position is recomputed.
+    fn at_pointer(&mut self, base: Point<Pixels>, grab: Point<Pixels>) {
+        self.origin = point(
+            base.x + grab.x - self.anchor.x,
+            base.y + grab.y - self.anchor.y,
+        );
+    }
+
+    /// The painted origin of word `i`, in window coordinates.
+    fn word_at(&self, i: usize) -> Point<Pixels> {
+        let w = &self.words[i];
+        self.origin + w.at + w.leg.value(reflow_anim::glide())
+    }
+
+    /// Retarget from the words' painted places into `next`, carrying velocity.
+    fn retarget(next: CarryShape, old: Option<&CarryShape>, over: Duration) -> CarryShape {
+        let Some(old) = old.filter(|_| over > Duration::ZERO) else {
+            return next;
+        };
+        let mut next = next;
+        for (i, w) in next.words.iter_mut().enumerate() {
+            if let Some(prev) = old.words.get(i) {
+                let painted = old.origin + prev.at + prev.leg.value(over);
+                w.leg = reflow_anim::Leg {
+                    from: painted - (next.origin + w.at),
+                    vel: prev.leg.velocity(over),
+                    at: None,
+                };
+            }
+        }
+        next
+    }
+
+    /// Start the legs on the next frame. Off and reduced motion land at once.
+    fn frame(&mut self) -> bool {
+        let over = reflow_anim::glide();
+        if over.is_zero() {
+            self.snap();
+            return false;
+        }
+        let mut moving = false;
+        for w in &mut self.words {
+            if w.leg.at.is_none() {
+                w.leg.at = Some(motion::now());
+                moving = true;
+            } else if !w.leg.landed(over) {
+                moving = true;
+            }
+        }
         moving
+    }
+
+    fn settled(&self) -> bool {
+        let over = reflow_anim::glide();
+        over.is_zero() || self.words.iter().all(|w| w.leg.landed(over))
+    }
+
+    fn snap(&mut self) {
+        for w in &mut self.words {
+            w.leg = reflow_anim::Leg::default();
+        }
+    }
+}
+
 pub(super) struct TextDrag {
     pub source: Selection,
     pub press: Point<Pixels>,
@@ -92,6 +227,10 @@ pub(super) struct TextDrag {
     closing_gap: Option<GapReflow>,
     /// The plain-text carried run for the cross-block / multi-block path.
     carried: Option<Carried>,
+    /// Which word of the run was under the finger at the lift.
+    pub grab_word: usize,
+    /// Counts would-be layouts: one per slot change, never per pointer move.
+    pub shape_calls: u32,
     /// The run's own glyphs carry it (same block); false uses `carried`.
     inline: bool,
     /// A target that cannot host a speculative gap uses the plain-text path.
@@ -121,6 +260,8 @@ impl TextDrag {
             gap_reflow: None,
             closing_gap: None,
             carried: None,
+            grab_word: 0,
+            shape_calls: 0,
             inline: false,
             plain: false,
             snap_task: None,
@@ -820,6 +961,31 @@ fn step_shift(at: &mut f32, vel: &mut f32, to: f32, dt: f32) -> bool {
     }
 }
 
+/// The face a moved run takes in the target block: headings are the one case
+/// that restyles body text; lists and quotes keep the body face.
+fn carry_font(kind: Option<&BlockKind>) -> Font {
+    let (family, weight) = match kind {
+        Some(BlockKind::Heading { level, .. }) => (
+            crate::editor_theme::heading_font(*level).into(),
+            crate::editor_theme::heading_weight(*level),
+        ),
+        _ => (
+            crate::editor_theme::body_font().into(),
+            crate::theme::prose_weight(),
+        ),
+    };
+    Font {
+        family,
+        features: FontFeatures::default(),
+        fallbacks: Some(FontFallbacks::from_fonts(vec![
+            "PingFang SC".into(),
+            "Apple Color Emoji".into(),
+        ])),
+        weight,
+        style: FontStyle::Normal,
+    }
+}
+
 impl Editor {
     fn reflow_of(&self, id: BlockId) -> Option<&Reflow> {
         self.text_drag
@@ -975,6 +1141,9 @@ impl Editor {
         };
         let mut moving = false;
         let forced = std::mem::take(&mut d.needs_frame);
+        if let Some(f) = d.frame.as_mut() {
+            moving |= f.carry.frame();
+        }
         if d.inline {
             if let Some(r) = d.reflow.as_mut() {
                 moving |= r.frame();
@@ -1204,6 +1373,12 @@ impl Editor {
                             g.snap();
                             changed = true;
                         }
+                        if let Some(f) = d.frame.as_mut()
+                            && !f.carry.settled()
+                        {
+                            f.carry.snap();
+                            changed = true;
+                        }
                         d.closing_gap = None;
                         if changed {
                             d.needs_frame = true;
@@ -1229,7 +1404,7 @@ impl Editor {
     pub(crate) fn lift_text_drag(
         &mut self,
         at: Point<Pixels>,
-        win: Bounds<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self
@@ -1250,6 +1425,17 @@ impl Editor {
         let grab = self
             .selection_bounds()
             .map_or(Point::default(), |b| press - b.origin);
+        let grab_word = self
+            .pos_at_drag(press)
+            .map(|(p, _)| {
+                let start = (d.source.anchor.offset.min(d.source.head.offset)).min(p.offset);
+                let byte = p.offset.saturating_sub(start);
+                carried.as_ref().map_or(0, |c| {
+                    let at = c.text.floor_char_boundary(byte.min(c.text.len()));
+                    c.text[..at].bytes().filter(|b| *b == b' ').count()
+                })
+            })
+            .unwrap_or(0);
         let inline = reflow.is_some() && carried.as_ref().is_none_or(|c| c.rows.len() <= 1);
         if let Some(d) = self.text_drag.as_mut() {
             d.at = at;
@@ -1259,13 +1445,14 @@ impl Editor {
             d.carried = carried;
             d.inline = inline;
             d.gap_reflow = None;
+            d.grab_word = grab_word;
             d.plain = false;
             d.closing_gap = None;
         }
         self.menu = None;
         self.slash = None;
         self.toolbar_hidden = true;
-        self.update_text_drag_target(at, win, cx);
+        self.update_text_drag_target(at, window, cx);
     }
 
     pub(crate) fn text_drag_move(
@@ -1275,7 +1462,6 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let win = window.bounds();
         let Some((press, phase)) = self.text_drag.as_ref().map(|d| (d.press, d.phase)) else {
             return;
         };
@@ -1302,11 +1488,148 @@ impl Editor {
             if f32::from(delta.x).hypot(f32::from(delta.y)) < ARM_PX {
                 return;
             }
-            self.lift_text_drag(at, win, cx);
+            self.lift_text_drag(at, window, cx);
             return;
         }
-        self.update_text_drag_target(at, win, cx);
+        self.update_text_drag_target(at, window, cx);
         cx.notify();
+    }
+
+    /// Shape the paragraph as the drop will leave it, once for this slot. The
+    /// advances come from GPUI's cached shaper; only the byte seam and the
+    /// greedy row breaks are built here. No shaping on a pointer move.
+    fn shape_carry(
+        &self,
+        at: Point<Pixels>,
+        win: Bounds<Pixels>,
+        block: BlockId,
+        offset: usize,
+    ) -> Option<CarryShape> {
+        let d = self.text_drag.as_ref()?;
+        let started = Instant::now();
+        let carried = d.carried.as_ref()?;
+        if carried.text.trim().is_empty() {
+            return None;
+        }
+        let (font_size, width, line_height, kind, origin) = {
+            let cache = self.cache.borrow();
+            let l = cache.get(&block)?;
+            (
+                l.lines
+                    .first()
+                    .map_or(px(crate::editor_theme::body_size()), |(_, line)| {
+                        line.unwrapped_layout.font_size
+                    }),
+                l.bounds.size.width,
+                l.line_height,
+                self.core.kind_of(block).cloned(),
+                l.bounds.origin,
+            )
+        };
+        let source_line = {
+            let cache = self.cache.borrow();
+            let l = cache.get(&d.source.anchor.block)?;
+            l.lines.first()?.1.unwrapped_layout.clone()
+        };
+        let source_font_size = source_line.font_size;
+        let font = carry_font(kind.as_ref());
+        // Advances come from the run's already-shaped line. Shaping the whole
+        // would-be paragraph on each slot change cost hundreds of milliseconds
+        // on a long note; a heading target only scales the face metrics.
+        let mut run_units: Vec<text_reflow::Unit> =
+            text_reflow::units(&carried.text, &source_line, 0..carried.text.len());
+        if run_units.is_empty() {
+            return None;
+        }
+        if source_font_size != font_size {
+            let scale = f32::from(font_size) / f32::from(source_font_size);
+            for u in &mut run_units {
+                u.width = px(f32::from(u.width) * scale);
+            }
+        }
+        let (slot_x, slot_row, wrap_width) = {
+            let cache = self.cache.borrow();
+            let l = cache.get(&block)?;
+            let caret = l.position_for(offset) - l.bounds.origin;
+            let (row, painted) = l
+                .rows
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    f32::from(a.y + a.base_dy - caret.y)
+                        .abs()
+                        .total_cmp(&f32::from(b.y + b.base_dy - caret.y).abs())
+                })
+                .map_or((0, None), |(i, r)| (i as u16, Some(r)));
+            let row_width = painted
+                .filter(|r| r.x1 > r.x0)
+                .map_or(width - px(1.), |r| r.x1 - r.x0 - px(1.));
+            (caret.x, row, row_width)
+        };
+        text_reflow::place_run(&mut run_units, wrap_width, line_height, slot_x, slot_row);
+        let word_units: Vec<_> = run_units
+            .iter()
+            .filter(|u| {
+                carried.text[u.range.clone()]
+                    .chars()
+                    .any(|c| !c.is_whitespace())
+            })
+            .collect();
+        if word_units.is_empty() || word_units.len() > CARRY_WORD_SELECTORS.len() {
+            return None;
+        }
+        let first = run_units.first()?.at;
+        let mut rows: Vec<(u16, f32, f32)> = Vec::new();
+        for u in &run_units {
+            let x = f32::from(u.at.x);
+            let hi = x + f32::from(u.width);
+            match rows.iter_mut().find(|(r, _, _)| *r == u.row) {
+                Some((_, lo, h)) => {
+                    *lo = lo.min(x);
+                    *h = h.max(hi);
+                }
+                None => rows.push((u.row, x, hi)),
+            }
+        }
+        rows.sort_by_key(|(r, _, _)| *r);
+        let gap = rows
+            .iter()
+            .map(|(row, lo, hi)| {
+                Bounds::new(
+                    point(px(*lo), px(f32::from(*row) * f32::from(line_height) + 2.)),
+                    size(px(*hi - *lo), line_height - px(4.)),
+                )
+            })
+            .collect();
+        let gap_widths = rows.iter().map(|(_, lo, hi)| px(*hi - *lo)).collect();
+        let gap_origin = origin + first;
+        let words: Vec<CarryWord> = word_units
+            .iter()
+            .map(|u| CarryWord {
+                at: point(u.at.x - first.x, u.at.y - first.y),
+                width: u.width,
+                range: u.range.clone(),
+                leg: reflow_anim::Leg::default(),
+            })
+            .collect();
+        let grab_word = d.grab_word.min(words.len().saturating_sub(1));
+        let base = self.carried_bounds_for(at, win).origin;
+        let anchor = words.get(grab_word).map_or(Point::default(), |w| w.at);
+        let carry = CarryShape {
+            key: (block, offset, d.plain),
+            words,
+            gap,
+            gap_widths,
+            gap_origin,
+            origin: point(base.x + d.grab.x - anchor.x, base.y + d.grab.y - anchor.y),
+            anchor,
+            font,
+            font_size,
+            line_height,
+            cost_us: started.elapsed().as_micros().min(u32::MAX as u128) as u32,
+        };
+        let old = d.frame.as_ref().map(|f| &f.carry);
+        Some(CarryShape::retarget(carry, old, reflow_anim::glide()))
     }
 
     /// The carry sits at pointer - grab, clamped only to the window. A text
@@ -1339,6 +1662,7 @@ impl Editor {
         win: Bounds<Pixels>,
         slot: usize,
         byte_offset: usize,
+        shape: Option<CarryShape>,
     ) {
         let Some(d) = self.text_drag.as_ref() else {
             return;
@@ -1352,8 +1676,8 @@ impl Editor {
             }
             return;
         };
-        let (block, gap_rects) = if d.plain {
-            (target.block, vec![])
+        let (block, origin) = if d.plain {
+            (target.block, Point::default())
         } else if d.inline {
             let Some(r) = d.reflow.as_ref() else {
                 if let Some(d) = self.text_drag.as_mut() {
@@ -1361,13 +1685,7 @@ impl Editor {
                 }
                 return;
             };
-            (
-                r.block,
-                r.gap
-                    .iter()
-                    .map(|b| Bounds::new(b.origin + r.origin, b.size))
-                    .collect(),
-            )
+            (r.block, r.origin)
         } else {
             let Some(g) = d.gap_reflow.as_ref() else {
                 if let Some(d) = self.text_drag.as_mut() {
@@ -1375,15 +1693,40 @@ impl Editor {
                 }
                 return;
             };
-            (
-                g.block,
-                g.gap
-                    .iter()
-                    .map(|b| Bounds::new(b.origin + g.origin, b.size))
-                    .collect(),
-            )
+            (g.block, g.origin)
         };
         let carried_bounds = self.carried_bounds_for(at, win);
+        let carry = shape.unwrap_or_else(|| {
+            self.text_drag
+                .as_ref()
+                .and_then(|d| d.frame.as_ref())
+                .map(|f| f.carry.clone())
+                .unwrap_or_else(CarryShape::empty)
+        });
+        let fallback = if d.inline {
+            d.reflow
+                .as_ref()
+                .filter(|r| r.block == block)
+                .map(|r| &r.gap)
+        } else {
+            d.gap_reflow
+                .as_ref()
+                .filter(|g| g.block == block)
+                .map(|g| &g.gap)
+        };
+        let gap_source = if carry.gap.is_empty() {
+            fallback.cloned().unwrap_or_default()
+        } else {
+            carry.gap.clone()
+        };
+        let gap_rects = if d.plain {
+            vec![]
+        } else {
+            gap_source
+                .iter()
+                .map(|b| Bounds::new(b.origin + origin, b.size))
+                .collect()
+        };
         if let Some(d) = self.text_drag.as_mut() {
             d.frame = Some(DragFrame {
                 pointer: at,
@@ -1394,6 +1737,7 @@ impl Editor {
                 target,
                 gap_rects,
                 carried_bounds,
+                carry,
             });
         }
     }
@@ -1404,9 +1748,10 @@ impl Editor {
     pub(super) fn update_text_drag_target(
         &mut self,
         at: Point<Pixels>,
-        win: Bounds<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let win = window.bounds();
         // Autoscroll changes only the stable origins, read once per event.
         let origins: Vec<(BlockId, Point<Pixels>)> = {
             let Some(d) = self.text_drag.as_ref() else {
@@ -1598,23 +1943,63 @@ impl Editor {
             }
         }
         let refused = target.is_some_and(|t| {
+            let source = self
+                .text_drag
+                .as_ref()
+                .map(|d| (d.source.anchor, d.source.head));
             source.is_some_and(|s| !self.core.can_move_range(s, t))
         });
-        if refused {
-            if let Some(old) = self.text_drag.as_ref().and_then(|d| d.frame.as_ref()) {
-                target = Some(old.target);
-                frame_slot = old.slot;
-                frame_offset = old.byte_offset;
-                plain = self.text_drag.as_ref().is_some_and(|d| d.plain);
-            } else {
-                target = None;
-            }
+        if refused && let Some(old) = self.text_drag.as_ref().and_then(|d| d.frame.as_ref()) {
+            target = Some(old.target);
+            frame_slot = old.slot;
+            frame_offset = old.byte_offset;
+            plain = old.carry.key.2;
         }
         if let Some(d) = self.text_drag.as_mut() {
             d.plain = plain;
             d.target = target;
         }
-        if let Some(t) = target.filter(|_| !plain) {
+        let mut shape = None;
+        if let Some(t) = target {
+            let old = self.text_drag.as_ref().and_then(|d| d.frame.as_ref());
+            let key = (t.block, frame_offset, plain);
+            if !refused && old.is_none_or(|f| f.carry.key != key) {
+                if let Some(mut s) = self.shape_carry(at, win, t.block, frame_offset) {
+                    if plain {
+                        s.gap.clear();
+                        s.gap_widths.clear();
+                    } else {
+                        // The opening starts at the caret of the word edge in
+                        // the painted layout, not at a wrap-cut unit boundary.
+                        s.gap = self.painted_gap_rects(t.block, t.offset, &s.gap_widths);
+                    }
+                    if !plain && let Some(d) = self.text_drag.as_mut() {
+                        if let Some(r) = d.reflow.as_mut().filter(|r| r.block == t.block) {
+                            r.gap = s.gap.clone();
+                        }
+                        if let Some(g) = d.gap_reflow.as_mut().filter(|g| g.block == t.block) {
+                            if g.gap_rows != s.gap_widths {
+                                g.gap_rows = s.gap_widths.clone();
+                                g.gap.clear();
+                                let slot = g.insert;
+                                g.retarget(slot);
+                            }
+                            g.gap = s.gap.clone();
+                        }
+                        d.shape_calls += 1;
+                    }
+                    shape = Some(s);
+                }
+            } else if let Some(old) = old {
+                let mut s = old.carry.clone();
+                s.at_pointer(self.carried_bounds_for(at, win).origin, old.grab);
+                shape = Some(s);
+            }
+        }
+        // A block with no would-be shape still opens at the painted word edge.
+        if shape.is_none()
+            && let Some(t) = target.filter(|_| !plain)
+        {
             let widths: Vec<Pixels> = self
                 .text_drag
                 .as_ref()
@@ -1642,6 +2027,7 @@ impl Editor {
                 }
             }
         }
+        self.set_drag_frame(at, win, frame_slot, frame_offset, shape);
         self.arm_snap(cx);
         cx.notify();
     }
@@ -1758,27 +2144,63 @@ impl Editor {
             .map(|f| f.carried_bounds)
     }
 
-    /// The carried run when it is not painted by its own paragraph glyphs.
-    /// Body face, body size and selection fill; no border, shadow or card.
-    pub(super) fn text_drag_overlay(&self, window: &Window) -> Option<AnyElement> {
-        let c = self.text_drag.as_ref()?.carried.as_ref()?;
-        let b = self.carried_window_bounds(window.bounds())?;
+    /// The carried run: body face (or the target block's face when the drop
+    /// restyles it), selection fill, no border or shadow. Each word is painted
+    /// at the place the drop will give it, translated by pointer minus grab.
+    pub(super) fn text_drag_overlay(&self, _window: &Window) -> Option<AnyElement> {
+        let d = self.text_drag.as_ref()?;
+        let c = d.carried.as_ref()?;
+        let f = d.frame.as_ref()?;
+        let b = f.carried_bounds;
         let origin = self.content_origin.get();
-        let text = div()
+        let carry = &f.carry;
+        let mut right = b.right();
+        let mut bottom = b.bottom();
+        for i in 0..carry.words.len() {
+            let p = carry.word_at(i);
+            right = right.max(p.x + carry.words[i].width);
+            bottom = bottom.max(p.y + carry.line_height);
+        }
+        let mut layer = div()
             .absolute()
             .left(b.left() - origin.x)
             .top(b.top() - origin.y)
-            .w(b.size.width)
-            .h(b.size.height)
-            .font_family(crate::editor_theme::body_font())
-            .text_size(px(crate::editor_theme::body_size()))
-            .line_height(px(crate::editor_theme::body_line()))
-            .whitespace_normal()
-            .debug_selector(|| "text-drag-carry".into())
-            .text_color(crate::feishu_theme::Theme::text())
-            .bg(crate::feishu_theme::Theme::selection().opacity(0.38))
-            .child(SharedString::from(c.text.clone()));
-        Some(deferred(text).with_priority(4).into_any_element())
+            .w(right - b.left())
+            .h(bottom - b.top())
+            .debug_selector(|| "text-drag-carry".into());
+        if carry.words.is_empty() {
+            layer = layer
+                .font_family(crate::editor_theme::body_font())
+                .text_size(px(crate::editor_theme::body_size()))
+                .line_height(px(crate::editor_theme::body_line()))
+                .whitespace_normal()
+                .text_color(crate::feishu_theme::Theme::text())
+                .bg(crate::feishu_theme::Theme::selection().opacity(0.38))
+                .child(SharedString::from(c.text.clone()));
+        } else {
+            for (i, w) in carry.words.iter().enumerate() {
+                let p = carry.word_at(i);
+                let mut word = div()
+                    .absolute()
+                    .left(p.x - b.left())
+                    .top(p.y - b.top())
+                    .w(w.width)
+                    .h(carry.line_height)
+                    .font_family(carry.font.family.clone())
+                    .text_size(carry.font_size)
+                    .line_height(carry.line_height)
+                    .whitespace_normal()
+                    .text_color(crate::feishu_theme::Theme::text())
+                    .bg(crate::feishu_theme::Theme::selection().opacity(0.38));
+                if let Some(selector) = CARRY_WORD_SELECTORS.get(i) {
+                    let selector = *selector;
+                    word = word.debug_selector(move || selector.into());
+                }
+                let text = c.text.get(w.range.clone()).unwrap_or("");
+                layer = layer.child(word.child(SharedString::from(text.to_owned())));
+            }
+        }
+        Some(deferred(layer).with_priority(4).into_any_element())
     }
 
     /// A window that lost focus cannot animate; drop the drag state at once.
@@ -1866,9 +2288,8 @@ impl Editor {
             .drag_scrolled
             .map_or(0., |t| (now - t).as_secs_f32().min(0.05));
         self.drag_scrolled = Some(now);
-        let win = window.bounds();
         self.page.scroll_by(px(dir * SPEED * dt));
-        self.update_text_drag_target(at, win, cx);
+        self.update_text_drag_target(at, window, cx);
         window.request_animation_frame();
     }
 }
@@ -2004,25 +2425,31 @@ impl Editor {
     }
 
     pub(crate) fn text_drag_gap_debug(&self) -> Option<(BlockId, Vec<Bounds<Pixels>>)> {
+        let f = self.text_drag.as_ref()?.frame.as_ref()?;
+        Some((f.block, f.gap_rects.clone()))
+    }
+
+    /// Test-only: the carry origin, the gap origin the drop will land at, the
+    /// number of would-be layouts shaped so far and the word count.
+    pub(crate) fn text_drag_carry_debug(
+        &self,
+    ) -> Option<(Point<Pixels>, Point<Pixels>, u32, usize)> {
         let d = self.text_drag.as_ref()?;
-        if d.inline {
-            let r = d.reflow.as_ref()?;
-            return Some((
-                r.block,
-                r.gap
-                    .iter()
-                    .map(|b| Bounds::new(b.origin + r.origin, b.size))
-                    .collect(),
-            ));
-        }
-        let g = d.gap_reflow.as_ref()?;
+        let f = d.frame.as_ref()?;
         Some((
-            g.block,
-            g.gap
-                .iter()
-                .map(|b| Bounds::new(b.origin + g.origin, b.size))
-                .collect(),
+            f.carry.origin,
+            f.carry.gap_origin,
+            d.shape_calls,
+            f.carry.words.len(),
         ))
+    }
+
+    /// Test-only: microseconds the last would-be layout took.
+    pub(crate) fn text_drag_shape_cost_debug(&self) -> u32 {
+        self.text_drag
+            .as_ref()
+            .and_then(|d| d.frame.as_ref())
+            .map_or(0, |f| f.carry.cost_us)
     }
 
     pub(crate) fn text_drag_moving_debug(&self) -> bool {
@@ -2032,10 +2459,11 @@ impl Editor {
         let Some(d) = self.text_drag.as_ref() else {
             return false;
         };
+        let carry = d.frame.as_ref().is_some_and(|f| !f.carry.settled());
         let source = d.reflow.as_ref().is_some_and(|r| !r.settled);
         let gap = d.gap_reflow.as_ref().is_some_and(|g| !g.settled);
         let closing = d.closing_gap.as_ref().is_some_and(|g| !g.settled);
-        source || gap || closing
+        carry || source || gap || closing
     }
 
     pub(crate) fn can_arm_debug(&self, at: gpui::Point<gpui::Pixels>) -> (bool, bool) {

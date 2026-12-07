@@ -3703,7 +3703,7 @@ impl Editor {
                 if self.core.selection_holds(pos) && self.can_arm_text_drag(pos) {
                     window.focus(&self.focus, cx);
                     self.arm_text_drag(pos, ev.position, window, cx);
-                    self.lift_text_drag(ev.position, window.bounds(), cx);
+                    self.lift_text_drag(ev.position, window, cx);
                     self.touch_lift = true;
                     self.long_press = false;
                     window.prevent_default();
