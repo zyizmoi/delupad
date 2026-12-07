@@ -14274,3 +14274,135 @@ fn text_drag_escape_cancels_with_the_rewrap_after_a_width_change(cx: &mut TestAp
     );
     crate::design::motion::set_reflow_for_test(false);
 }
+
+/// Motion Off must snap a re-wrap that is already in flight: the level can change while a glide
+/// is pending (the page reads `?motion=off` after its first frames, or Settings is switched), and
+/// Off may never leave a painted offset or a pile-up (QA 70 F3).
+#[gpui::test]
+fn motion_off_drops_a_rewrap_already_in_flight(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_reflow_note(cx, 1440.);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1000., 900.));
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    assert!(
+        active && blocks > 0 && change.is_some(),
+        "the step registered no glide: {blocks} rows, {change:?}"
+    );
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    frame(&ws, cx);
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    let (units, by, shift) = reflow_paint(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none() && units == 0 && by == 0. && shift == 0.,
+        "Off kept a glide alive: {blocks} rows, {change:?}, {units} units, {by:.1} px, shift {shift:.1}"
+    );
+    // The next frame is the still layout, not a resumed glide.
+    frame(&ws, cx);
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "the glide came back after Off");
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// The re-wrap's first frame paints every word at its old place, not at the paragraph's origin:
+/// at frozen age zero the paint table is the old wrap (QA 70 F3's pile-ups). The new wrap is
+/// painted in the following frames and lands exactly on the still layout.
+#[gpui::test]
+fn the_first_frame_of_a_rewrap_paints_the_old_wrap(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (1200., 900.));
+    let (block, _) = text_block(&ws, cx);
+    let old = painted_glyphs_at(&ws, cx, block, (1200., 900.));
+    let old: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        old.into_iter().collect();
+    assert!(old.len() > 20, "the paragraph's glyphs are painted");
+    crate::design::motion::set_reflow_for_test(true);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    gpui::start_glyph_probe();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                ed.update(cx, |_, cx| cx.notify());
+            }
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let mut checked = 0;
+    for (tag, index, origin, _) in gpui::take_glyph_probe() {
+        if tag != block.0 || index == usize::MAX {
+            continue;
+        }
+        let Some(was) = old.get(&index) else {
+            continue;
+        };
+        assert!(
+            (f32::from(origin.x) - f32::from(was.origin.x)).abs() < 1.5
+                && (f32::from(origin.y) - f32::from(was.origin.y)).abs() < 1.5,
+            "glyph {index} jumped on the first frame: {was:?} -> {origin:?}"
+        );
+        checked += 1;
+    }
+    assert!(
+        checked > 20,
+        "the first frame painted the paragraph: {checked}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// With motion Off no re-wrap table exists at all: a width change paints the new wrap on its
+/// first frame, at the same positions the still layout gives (QA 70 F3: Off must snap).
+#[gpui::test]
+fn motion_off_snaps_the_words_to_their_new_places(cx: &mut TestAppContext) {
+    // The still layout at 1000: the reference the snap must match (the re-wrap is off here, the
+    // default); then back to 1200 with Motion Off and the production switch on, and the step.
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let (block, _) = text_block(&ws, cx);
+    let settled = painted_glyphs_at(&ws, cx, block, (1000., 900.));
+    let settled: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        settled.into_iter().collect();
+    draw(cx, &ws, (1200., 900.));
+    crate::design::motion::set_reflow_for_test(true);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    gpui::start_glyph_probe();
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                ed.update(cx, |_, cx| cx.notify());
+            }
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let mut checked = 0;
+    for (tag, index, origin, _) in gpui::take_glyph_probe() {
+        if tag != block.0 || index == usize::MAX {
+            continue;
+        }
+        let Some(want) = settled.get(&index) else {
+            continue;
+        };
+        assert!(
+            (f32::from(origin.x) - f32::from(want.origin.x)).abs() < 1.5
+                && (f32::from(origin.y) - f32::from(want.origin.y)).abs() < 1.5,
+            "Off painted glyph {index} away from its new place: {want:?} -> {origin:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 20, "Off painted the paragraph at once: {checked}");
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none(),
+        "Off registered a glide: {blocks} rows, {change:?}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
