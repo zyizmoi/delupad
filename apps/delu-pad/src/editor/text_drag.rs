@@ -471,6 +471,7 @@ impl Reflow {
 /// the hole and moves the block's words.
 struct GapReflow {
     block: BlockId,
+    text: String,
     units: Vec<text_reflow::Unit>,
     gap_rows: Vec<Pixels>,
     from: Vec<Point<Pixels>>,
@@ -482,6 +483,7 @@ struct GapReflow {
     paint: Rc<ReflowPaint>,
     origin: Point<Pixels>,
     line_height: Pixels,
+    glyph_dy: Pixels,
     width: Pixels,
     old_rows: u16,
     target_rows: u16,
@@ -498,25 +500,27 @@ struct GapReflow {
 
 impl GapReflow {
     fn start(ed: &Editor, block: BlockId, gap_rows: Vec<Pixels>) -> Option<Self> {
-        let (text, units, bounds, lh) = {
+        let (text, units, bounds, lh, glyph_dy) = {
             let cache = ed.cache.borrow();
             let l = cache.get(&block)?;
             if l.lines.len() != 1 {
                 return None;
             }
             let text = ed.core.text_of(block)?.text.clone();
-            let units = text_reflow::units_painted(&text, &l.lines[0].1.unwrapped_layout, l, 0..0);
-            (text, units, l.bounds, l.line_height)
+            let line = &l.lines[0].1.unwrapped_layout;
+            let units = text_reflow::units_painted(&text, line, l, 0..0);
+            let glyph_dy = (l.line_height - line.ascent - line.descent) / 2. + line.ascent;
+            (text, units, l.bounds, l.line_height, glyph_dy)
         };
         if text.contains('\n') || text.contains('\u{fffc}') {
             return None;
         }
         let width = bounds.size.width;
-        let mut units = units;
+        let units = units;
         if units.is_empty() {
             return None;
         }
-        let old_rows = text_reflow::place(&mut units, width, lh) as u16;
+        let old_rows = units.iter().map(|u| u.row).max().map_or(1, |r| r + 1);
         let paint = Rc::new(ReflowPaint {
             block,
             units: Rc::new(RefCell::new(
@@ -537,6 +541,7 @@ impl GapReflow {
         let n = units.len();
         let mut g = GapReflow {
             block,
+            text,
             units,
             gap_rows: if gap_rows.is_empty() {
                 vec![px(48.)]
@@ -551,6 +556,7 @@ impl GapReflow {
             wrap: vec![false; n],
             paint,
             origin: bounds.origin,
+            glyph_dy,
             line_height: lh,
             width,
             old_rows,
@@ -570,8 +576,9 @@ impl GapReflow {
     }
 
     fn slot_at(&self, local: Point<Pixels>) -> Option<usize> {
-        text_reflow::slot_at(
+        text_reflow::slot_at_word_edge(
             &self.units,
+            &self.text,
             self.line_height,
             local.x,
             local.y,
@@ -591,12 +598,23 @@ impl GapReflow {
             return;
         }
         self.insert = insert.min(self.units.len());
-        let mut t = text_reflow::with_gap_rows(&self.units, self.insert, &self.gap_rows);
-        self.target_rows = text_reflow::place(&mut t, self.width, self.line_height) as u16;
+        let t = text_reflow::place_gap(
+            &self.units,
+            self.insert,
+            &self.gap_rows,
+            self.width,
+            self.line_height,
+        );
+        self.target_rows = t.iter().map(|u| u.row).max().map_or(1, |r| r + 1);
         self.gap = t
             .iter()
             .filter(|u| u.range.start == usize::MAX)
-            .map(|u| Bounds::new(point(u.at.x, u.at.y), size(u.width, self.line_height)))
+            .map(|u| {
+                Bounds::new(
+                    point(u.at.x, u.at.y + self.glyph_dy),
+                    size(u.width, self.line_height),
+                )
+            })
             .collect();
         for i in 0..self.units.len() {
             let u = &self.units[i];
@@ -1288,6 +1306,13 @@ impl Editor {
                         let local = at - g.origin;
                         let pos =
                             Pos::new(g.block, text_reflow::offset_at(&g.units, text_len, slot));
+                        // At a column edge the painted caret is the word edge;
+                        // the unit-based slot can land after the first word.
+                        let pos = self
+                            .pos_at(at)
+                            .map(|(p, _)| p)
+                            .filter(|p| p.block == g.block && p.offset == 0)
+                            .unwrap_or(pos);
                         // A gap is already painted: a refused edit falls back
                         // to this row's end, never to a cancel.
                         let end_slot = g.slot_at(point(px(1_000_000.), local.y)).unwrap_or(slot);
@@ -1480,7 +1505,7 @@ impl Editor {
             .line_height(px(crate::editor_theme::body_line()))
             .whitespace_nowrap()
             .text_color(crate::feishu_theme::Theme::text())
-            .bg(crate::feishu_theme::Theme::selection())
+            .bg(crate::feishu_theme::Theme::selection().opacity(0.38))
             .child(SharedString::from(c.text.clone()));
         Some(deferred(text).with_priority(4).into_any_element())
     }
