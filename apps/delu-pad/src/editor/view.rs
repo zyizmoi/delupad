@@ -4301,6 +4301,12 @@ impl Editor {
         self.reflow.borrow().debug()
     }
 
+    /// Tests: (units, legs waiting for a start, frame() calls, calls that said moving).
+    #[cfg(test)]
+    pub(crate) fn reflow_legs_debug(&self) -> (u32, u32, u32, u32) {
+        self.reflow.borrow().debug_legs()
+    }
+
     /// The re-wrap state for the browser's `__delu.rewrap()` probe (`debug-api` builds only).
     #[cfg(feature = "debug-api")]
     pub(crate) fn reflow_probe(&self) -> super::reflow_anim::Probe {

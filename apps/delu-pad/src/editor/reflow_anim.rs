@@ -133,6 +133,14 @@ impl Leg {
     pub(crate) fn landed(&self, over: Duration) -> bool {
         self.at.is_some_and(|at| Leg::age(at) >= over)
     }
+
+    /// This leg has an offset to carry. A leg that never moved (a width leg when a resize only
+    /// moves the column) has nothing to glide and must not keep `frame` saying moving: it would
+    /// never be started, `landed` would answer false on every frame, and the editor would ask
+    /// for a frame every frame at rest (web QA 74's 10 draws a second on an idle page).
+    pub(crate) fn carries(&self) -> bool {
+        self.from.x != px(0.) || self.from.y != px(0.)
+    }
 }
 
 /// One unit's glide: where the last layout put it, and the leg that moves it.
@@ -245,9 +253,9 @@ pub struct ReflowAnim {
     #[cfg(test)]
     requests: std::cell::Cell<u32>,
     /// Probe counters: frame() calls, and how many of them said "moving".
-    #[cfg(feature = "debug-api")]
+    #[cfg(any(test, feature = "debug-api"))]
     frames_called: u32,
-    #[cfg(feature = "debug-api")]
+    #[cfg(any(test, feature = "debug-api"))]
     frames_moving: u32,
 }
 
@@ -332,16 +340,36 @@ impl ReflowAnim {
     /// The editor's frame, before its render: starts new legs, steps the moving ones, drops the
     /// tables the frame a glide lands, and says whether another frame is needed.
     pub fn frame(&mut self) -> bool {
-        #[cfg(feature = "debug-api")]
+        #[cfg(any(test, feature = "debug-api"))]
         {
             self.frames_called = self.frames_called.wrapping_add(1);
         }
         let out = self.frame_inner();
-        #[cfg(feature = "debug-api")]
+        #[cfg(any(test, feature = "debug-api"))]
         if out {
             self.frames_moving = self.frames_moving.wrapping_add(1);
         }
         out
+    }
+
+    /// Tests: (units, legs waiting for a start, frame() calls, calls that said moving).
+    #[cfg(test)]
+    pub(crate) fn debug_legs(&self) -> (u32, u32, u32, u32) {
+        let units = self.blocks.values().map(|b| b.units.len() as u32).sum();
+        let mut at_none = 0;
+        if self.column.at.is_none() && self.column.carries() {
+            at_none += 1;
+        }
+        if self.width_leg.at.is_none() && self.width_leg.carries() {
+            at_none += 1;
+        }
+        for b in self.blocks.values() {
+            if b.shift.at.is_none() {
+                at_none += 1;
+            }
+            at_none += b.units.iter().filter(|u| u.leg.at.is_none()).count() as u32;
+        }
+        (units, at_none, self.frames_called, self.frames_moving)
     }
 
     fn frame_inner(&mut self) -> bool {
@@ -374,16 +402,17 @@ impl ReflowAnim {
         }
         let now = motion::now();
         let mut moving = false;
-        if self.column.at.is_none() && f32::from(self.column.from.x) != 0. {
+        let (column_carries, width_carries) = (self.column.carries(), self.width_leg.carries());
+        if self.column.at.is_none() && column_carries {
             self.column.at = Some(now);
             moving = true;
-        } else if !self.column.landed(over) {
+        } else if column_carries && !self.column.landed(over) {
             moving = true;
         }
-        if self.width_leg.at.is_none() && f32::from(self.width_leg.from.x) != 0. {
+        if self.width_leg.at.is_none() && width_carries {
             self.width_leg.at = Some(now);
             moving = true;
-        } else if !self.width_leg.landed(over) {
+        } else if width_carries && !self.width_leg.landed(over) {
             moving = true;
         }
         for b in self.blocks.values_mut() {

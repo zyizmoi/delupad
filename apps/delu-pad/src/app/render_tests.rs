@@ -15813,6 +15813,77 @@ fn a_first_change_after_a_load_lands_the_new_column_and_keeps_the_note_opaque(
     crate::design::motion::set_reflow_for_test(false);
 }
 
+/// A settled re-wrap asks for nothing: a change that only moves the text column (1440 to 1280
+/// both hold the 620 column, no sidebar) runs on the real clock, lands, and ten idle frames after
+/// it ask for no frame and leave no table behind. A glide leg with nothing to carry (the width
+/// leg, untouched by a column-only move) must not keep `frame` saying moving: the editor would ask
+/// for a frame every frame at rest (web QA 74's follow-up: 10 draws a second on an idle page
+/// after a resize).
+#[gpui::test]
+fn a_settled_rewrap_asks_for_no_frames(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    crate::design::motion::set_reflow_for_test(true);
+    // No sidebar: 1440 and 1280 then share the 620 column and only its place moves.
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    frame(&ws, cx);
+    let (_, _, change, _) = reflow_state(&ws, cx);
+    assert!(
+        change.is_none(),
+        "the walk needs a column move without a width change: {change:?}"
+    );
+    // The glide's frames, on the real clock (the legs age in real time in the app too).
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    frame(&ws, cx);
+    let (active, blocks, change, column) = reflow_state(&ws, cx);
+    let legs = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_legs_debug())
+            .unwrap_or((0, 0, 0, 0))
+    });
+    assert!(
+        !active && blocks == 0 && change.is_none() && column == 0.,
+        "the settled change never cleared: active {active}, {blocks} rows, change {change:?}, column {column:?}, legs (units, waiting, calls, moving) {legs:?}"
+    );
+    // Ten idle frames, nothing else changing. The glide's own requests are taken first: the walk
+    // above is what they were for.
+    ws.read_with(cx, |w, cx| {
+        if let Some(editor) = &w.editor {
+            editor.read(cx).reflow_requests_take();
+        }
+    });
+    let mut requests = 0;
+    for tick in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        requests += ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).reflow_requests_take())
+                .unwrap_or(0)
+        });
+        let (active, blocks, _, column) = reflow_state(&ws, cx);
+        assert!(
+            !active && blocks == 0 && column == 0.,
+            "idle tick {tick} (callbacks {ran}): the settled re-wrap is still moving: active {active}, {blocks} rows, column {column:?}"
+        );
+    }
+    assert_eq!(requests, 0, "a settled re-wrap asked for {requests} frames");
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
 /// At Off a viewport change lands on its own forced frame: cached views are re-rendered, the page
 /// takes the new pane, and no follow-up frame is asked for (web QA 74 N5). The widths share a
 /// margin shape, so the margin has nothing to re-render and the frame asked for is the page's.
