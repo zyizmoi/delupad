@@ -216,6 +216,9 @@ pub(crate) struct FollowKey {
     /// The margin's base (the text column's left edge and width): the margin is a cached view, and
     /// a layout change that moves the column must re-render it (`margin.column`).
     column: (u32, u32),
+    /// The re-wrap's card-column offset (`reflow_anim`): the margin is cached, so every frame the
+    /// cards move must bust it, or they freeze at the glide's first paint (web QA 70 F1/F4).
+    cards: u32,
 }
 
 pub struct Editor {
@@ -263,9 +266,6 @@ pub struct Editor {
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
     /// The animated re-wrap of a width change (`reflow_anim`): the visible rows' per-word glide.
     pub(super) reflow: Rc<RefCell<super::reflow_anim::ReflowAnim>>,
-    /// The workspace, so a moving glide can dirty the page that holds the margin cards as well as
-    /// the editor (the cards read the same offsets); `None` outside the app.
-    pub(crate) ws: Option<gpui::WeakEntity<crate::app::Workspace>>,
     /// A touch long press lifted the selection; the finger moves the run.
     pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
@@ -655,7 +655,6 @@ impl Editor {
             dragging: false,
             text_drag: None,
             reflow: Rc::new(RefCell::new(super::reflow_anim::ReflowAnim::default())),
-            ws: None,
             touch_lift: false,
             marquee: None,
             long_press: false,
@@ -810,6 +809,7 @@ impl Editor {
                 let (ml, content) = self.margin.column.get();
                 (ml.to_bits(), content.to_bits())
             },
+            cards: f32::from(self.reflow.borrow().cards_x()).to_bits(),
         }
     }
 

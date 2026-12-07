@@ -174,7 +174,9 @@ Paint only: one layout, no second pass, no shaping (`editor/reflow_anim.rs`; the
   the rest (about a screen of prose), and at most 240 rows glide at once.
 - The glide is a critically damped spring: 160 ms at Playful, 110 ms at Gentle, no overshoot
   either way; the last frame is the rest layout exactly. Off (and reduced motion) lays the wrap
-  out and paints it at once.
+  out and paints it at once, and drops a glide already in flight when the level changes.
+- The change's first frame paints the old wrap, never a pile at the paragraph's origin; the
+  margin cards follow the same offsets frame by frame, so they land with the text.
 - Nothing runs at rest: the editor asks for a frame only while a glide moves.
 
 ### Highlights and underlines
