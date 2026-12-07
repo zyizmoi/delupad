@@ -5,7 +5,7 @@
 use super::core::{self, Core, Pos, Selection, TITLE};
 use super::keymap as k;
 use super::menus::{self, SlashKind};
-use super::text::{SharedLayoutCache, hit_test, hit_test_with_shift};
+use super::text::{SharedLayoutCache, hit_test};
 use crate::docxml;
 use crate::input::{TextField, TextFieldEvent, clamp_range, from16, live_marked, to16};
 use crate::model::*;
@@ -3456,8 +3456,8 @@ impl Editor {
     }
 
     /// The text position under `p` during a drag, read from painted bounds.
-    /// A speculative gap shifts later blocks; their stable cache bounds must
-    /// not resolve a pointer on a shifted row to the previous paragraph.
+    /// A speculative gap shifts later blocks in paint only; their cached
+    /// origins are stable, so no second shift belongs in the hit test.
     pub(super) fn pos_at_drag(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
         let ids: Vec<BlockId> = self
             .core
@@ -3466,8 +3466,7 @@ impl Editor {
             .filter(|u| u.text)
             .map(|u| u.id)
             .collect();
-        let (pos, at_row_end) =
-            hit_test_with_shift(&self.cache, p, &ids, |id| self.text_reflow_shift_to(id))?;
+        let (pos, at_row_end) = hit_test(&self.cache, p, &ids)?;
         Some((
             Pos::new(pos.block, pos.offset.min(self.core.len_of(pos.block))),
             at_row_end,

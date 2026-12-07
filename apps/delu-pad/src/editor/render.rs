@@ -458,9 +458,18 @@ impl R<'_> {
         matches!(self.ed.core.doc.blocks.as_slice(), [only] if only.id == b.id && b.text.is_empty() && b.children.is_empty())
     }
 
+    /// The parent's `Shift` element moves a block by the live spring value,
+    /// not its settled target. Unbend exactly that value in the layout cache.
+    fn drag_paint_shift(&self, id: BlockId) -> Pixels {
+        self.ed
+            .text_reflow_shift(id)
+            .map_or(px(0.), |((_, dy), _)| px(dy))
+    }
     fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
         if crate::settings::feishu() {
-            return self.spec_for_feishu(b, env);
+            let mut spec = self.spec_for_feishu(b, env);
+            spec.drag_shift = self.drag_paint_shift(b.id);
+            return spec;
         }
 
         let st = theme::style();
@@ -502,6 +511,7 @@ impl R<'_> {
             }
         }
         footnote_def_style(b, &mut spec, Theme::text_caption());
+        spec.drag_shift = self.drag_paint_shift(b.id);
         spec
     }
 
@@ -1169,6 +1179,7 @@ impl R<'_> {
             metrics: None,
             breaks: None,
             shift: Point::default(),
+            drag_shift: px(0.),
             caption_math: false,
         };
         // Line numbers follow the wrapped rows of the last layout.
@@ -3749,6 +3760,7 @@ impl R<'_> {
             metrics: None,
             breaks: None,
             shift: Point::default(),
+            drag_shift: px(0.),
             caption_math: false,
         };
         // Line numbers follow the wrapped rows of the last layout.
