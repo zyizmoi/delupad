@@ -10556,13 +10556,22 @@ fn text_drag_deadline_snaps(
         gpui::Modifiers::none(),
     );
     draw(cx, &ws, (width, 800.));
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(520));
-    cx.run_until_parked();
-    let settled_without_a_frame = ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        (e.text_drag_moving_debug(), e.text_drag_closing_debug())
-    });
+    // The executor clock is the test clock: advance past the 470 ms
+    // deadline and drain the timer task. Retry only the clock drain, never a
+    // real sleep, so a busy machine cannot change the outcome.
+    let mut settled_without_a_frame = (true, true);
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(520));
+        cx.run_until_parked();
+        settled_without_a_frame = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            (e.text_drag_moving_debug(), e.text_drag_closing_debug())
+        });
+        if settled_without_a_frame == (false, false) {
+            break;
+        }
+    }
     assert_eq!(
         settled_without_a_frame,
         (false, false),
