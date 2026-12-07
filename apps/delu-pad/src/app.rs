@@ -708,10 +708,11 @@ pub struct Workspace {
     /// The margin shape the last frame laid out for: a change must dirty the margin (its cached
     /// view's own shape is not in the editor's `follow_key`).
     margin_shape: crate::delu_mobile::metrics::MarginShape,
-    /// The open note's opening fade start, by editor: held here, not in `Arrive`'s element
-    /// state, which a cached editor's replay sweeps; a later resize would start the fade again
-    /// (web QA 72 N1's dimmed first frame).
-    note_arrive: Option<(EntityId, Instant)>,
+    /// The open note's opening fade start, by note id: held here from the moment the note opens,
+    /// not in `Arrive`'s element state (which a cached editor's replay sweeps) and not on the
+    /// first frame that happens to draw the editor (a tab whose first frame lands after a freeze
+    /// restarted the fade, web QA 74 N1).
+    note_arrive: Option<(String, Instant)>,
     /// Counts entering and leaving 专注模式, so the bars that come back fade in each time (0: never yet).
     pub(crate) chrome_epoch: u32,
     /// The traffic lights have been put on the header row's middle after the window showed.
@@ -2401,6 +2402,10 @@ impl Workspace {
         }
         self.editor = Some(editor);
         self.current = Some(id.to_string());
+        // The note's opening fade starts when it opens, not on the first frame that happens to
+        // draw the editor: a tab whose first editor frame lands after a resize (or a pinned
+        // clock) must not fade the note in again (web QA 74 N1).
+        self.note_arrive = Some((id.to_string(), crate::design::motion::now()));
         self.reader_open(window, cx);
         self.graph_open(cx);
         // Pasted images belong to this document's top-level folder, and it has its own look.
@@ -3922,6 +3927,22 @@ mod render_tests;
 #[path = "app/non_utf8.rs"]
 mod non_utf8;
 
+#[cfg(feature = "debug-api")]
+#[path = "app/frame_probe.rs"]
+mod frame_probe;
+
+/// The re-wrap probe's ring as JSON, for `__delu.rewrap()` (`debug-api` builds only).
+#[cfg(feature = "debug-api")]
+pub(crate) fn rewrap_frames() -> String {
+    frame_probe::json()
+}
+
+/// Empties the re-wrap probe's ring (`__delu.rewrap(true)`).
+#[cfg(feature = "debug-api")]
+pub(crate) fn rewrap_frames_clear() {
+    frame_probe::clear();
+}
+
 impl Render for Workspace {
     /// The window root. Goes through `hot::call` so a hot patch reaches the whole frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3960,7 +3981,94 @@ impl Workspace {
         }
     }
 
+    /// One row of the re-wrap probe (`__delu.rewrap()`, `debug-api` builds only): what triggered
+    /// this frame, the widths it laid out for, the last painted text column, the re-wrap's change
+    /// and legs, the note's fade, the level, and the follow-up's request.
+    #[cfg(feature = "debug-api")]
+    fn probe_frame(
+        &self,
+        window: &Window,
+        cx: &App,
+        viewport_changed: bool,
+        shape_changed: bool,
+        pane_w: f32,
+        window_w: f32,
+    ) {
+        use crate::design::motion;
+        let text = window.debug_bounds("page-text");
+        let reflow = self
+            .editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_probe())
+            .unwrap_or_default();
+        let (note_arrival, note_age_ms, fade) = match &self.note_arrive {
+            Some((_, at)) => (
+                true,
+                motion::since(*at).as_secs_f32() * 1000.,
+                motion::note_arrive_frame(*at).opacity,
+            ),
+            None => (false, -1., 1.),
+        };
+        frame_probe::push(frame_probe::Row {
+            trigger: if viewport_changed {
+                "viewport_change"
+            } else if shape_changed {
+                "shape_change"
+            } else {
+                "other_frame"
+            },
+            viewport_changed,
+            shape_changed,
+            window_w,
+            pane_w,
+            reported_w: crate::design::measure::reported_width(),
+            column_x: text.map(|b| f32::from(b.origin.x)),
+            column_w: text.map(|b| f32::from(b.size.width)),
+            change: reflow.change,
+            reflow_width: reflow.width,
+            column_offset: reflow.column_x,
+            cards_x: reflow.cards_x,
+            blocks: reflow.blocks,
+            units: reflow.units,
+            at_none: reflow.at_none,
+            frames_called: reflow.frames_called,
+            frames_moving: reflow.frames_moving,
+            active: reflow.active,
+            column_at: reflow.column_at,
+            width_at: reflow.width_at,
+            over_ms: reflow.over_ms,
+            note_arrival,
+            note_age_ms,
+            fade,
+            level: match motion::level() {
+                motion::Level::Off => "Off",
+                motion::Level::Gentle => "Gentle",
+                _ => "Playful",
+            },
+            ..frame_probe::Row::default()
+        });
+    }
+
+    /// The open note's opening fade start: one per note, created when the note opens (or here,
+    /// for a note that was open before this state existed). Never restarted by a frame.
+    fn note_arrive_at(&mut self) -> Instant {
+        let note = self.current.clone().unwrap_or_default();
+        match &self.note_arrive {
+            Some((seen, at)) if *seen == note => *at,
+            _ => {
+                let at = crate::design::motion::now();
+                self.note_arrive = Some((note, at));
+                at
+            }
+        }
+    }
+
     fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A reported width belongs to the frame that reported it: the measured wrapper sets it in
+        // its prepaint, and the next frame must not lay out from it before that wrapper runs
+        // again. A browser's cached view renders for the pane this frame, not the one before the
+        // resize (web QA 74 N1).
+        crate::design::measure::begin_frame();
         crate::startup::first_render();
         crate::devtools::frame_begin();
         // delu_mobile: size class, input mode, safe areas and keyboard height for this frame
@@ -4426,6 +4534,8 @@ impl Workspace {
         // from the width its prepaint reported before the resize): ask for the frame after it,
         // at every level, Off included, so a level with no glide still lays out (web QA 72 N5).
         let viewport_changed = self.last_viewport.replace(vs).is_some_and(|was| was != vs);
+        #[cfg(not(feature = "debug-api"))]
+        let _ = viewport_changed;
         let shape_changed = shape_now != self.margin_shape;
         self.margin_shape = shape_now;
         crate::delu_mobile::metrics::set_shape(shape_now);
@@ -4440,12 +4550,26 @@ impl Workspace {
             })
             .detach();
         }
+        #[cfg(feature = "debug-api")]
+        self.probe_frame(window, cx, viewport_changed, shape_changed, pane_w, vw);
+        // The margin's shape is its own cached view's key: a change dirties it after the frame.
+        // A viewport change does not: the editor lays out for the pane this frame (the measured
+        // wrapper reports it before its cached view renders), so it needs no frame after this one
+        // (web QA 74 N5). Asking for one kept Off's wide layout waiting on a throttled tab.
         if shape_changed {
             window.request_animation_frame();
+            #[cfg(feature = "debug-api")]
+            {
+                frame_probe::note_requested();
+                // The probe reads whether the frame the request asked for actually ran.
+                window.on_next_frame(|_, _| {
+                    #[cfg(feature = "debug-api")]
+                    frame_probe::followup_ran();
+                });
+            }
         }
-        if viewport_changed {
-            window.request_animation_frame();
-        }
+        // the note's opening fade start, before the editor's element borrows it (one per note)
+        let arrive_at = self.editor.is_some().then(|| self.note_arrive_at());
         // the cached regions are made before the elements that borrow `self` for the bars' fades
         let mut top_cached = (self.view == View::Doc && !self.focus_mode.on() && !compact)
             .then(|| self.cached_top_bar(layout, cx));
@@ -4521,14 +4645,8 @@ impl Workspace {
                                         // the element: the cached editor replays for long stretches
                                         // and an element state is swept, which restarted the fade
                                         // on the next resize (web QA 72 N1).
-                                        let at = match self.note_arrive {
-                                            Some((seen, at)) if seen == id => at,
-                                            _ => {
-                                                let at = crate::design::motion::now();
-                                                self.note_arrive = Some((id, at));
-                                                at
-                                            }
-                                        };
+                                        let at =
+                                            arrive_at.unwrap_or_else(crate::design::motion::now);
                                         let e = AnyView::from(e)
                                             .cached(StyleRefinement::default().size_full());
                                         // the page lays its columns out from this frame's width, not
