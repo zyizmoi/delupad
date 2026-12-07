@@ -379,6 +379,12 @@ fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
     let screens = [
         "note", "graph", "table", "folder", "trash", "settings", "home", "today",
     ];
+    // The toggle's box is read at rest, and a shell move runs on the real animation clock
+    // (`design::motion::since`); a state change is drawn synchronously before the next read, so
+    // waiting on wall time to settle it is a race with the clock, not a wait. Pin every move that
+    // starts from here at its end (500 ms is past `SHEET`, the longest shell move): the drawer is
+    // fully out on the frame that starts it, and the closed page bar's toggle is the same pixel.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     for (w, h) in [(1440., 900.), (1000., 900.), (390., 844.)] {
         // the layout is read from the window's size on the next draw
         draw(cx, &ws, (w, h));
@@ -419,9 +425,8 @@ fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
                     }
                     cx.notify();
                 });
-                // every screen change can start an arrival on the wall clock; under load a 240 ms
-                // transition can still be in flight when the next screen draws, so let it land
-                std::thread::sleep(std::time::Duration::from_millis(300));
+                // the screen change's own frame has run; two more leave a cached region one
+                // frame to catch up where a screen swaps one in
                 draw(cx, &ws, (w, h));
                 draw(cx, &ws, (w, h));
                 let side = format!("{screen} at {w}, sidebar {open}");
@@ -471,6 +476,7 @@ fn the_sidebar_toggle_is_in_one_place_on_every_screen(cx: &mut TestAppContext) {
             }
         }
     }
+    crate::design::motion::freeze(None);
 }
 
 /// The note's crumb and title stay inside the top bar at the QA widths; the title is an
