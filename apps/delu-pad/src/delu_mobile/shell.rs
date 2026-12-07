@@ -1822,6 +1822,7 @@ impl Workspace {
                     Some(crate::shell::chrome::Toggle::Library),
                     false,
                     true,
+                    px(0.),
                     cx,
                 )),
             )

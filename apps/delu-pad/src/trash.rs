@@ -89,8 +89,13 @@ pub(crate) fn page_header_with(
     use crate::shell::chrome::{self, Toggle};
     let phone = crate::delu_mobile::metrics::current().phone();
     // Trash keeps the library sidebar (navigation spec 9.4), so the toggle is the document's.
-    // Beside a docked sidebar the sidebar's own header draws it, at the same window position.
-    let toggle = (!chrome::sidebar_owns_toggle()).then_some(Toggle::Library);
+    // Beside a docked sidebar the sidebar's own header hands it over while the room moves, at the
+    // same window position; at rest it draws the toggle itself when the sidebar is away.
+    // The pair and the title glide by the bar's own delta, not the page's, so they start where
+    // they sat with the sidebar open, land where they sit without it, and never enter the traffic
+    // lights on the way (chrome::bar_move).
+    let toggle = chrome::bar_owns_toggle().then_some(Toggle::Library);
+    let (_, group_dx) = chrome::bar_move(toggle.is_some());
     div()
         .id("page-header")
         .debug_selector(|| "page-header".into())
@@ -103,8 +108,11 @@ pub(crate) fn page_header_with(
         .pl(chrome::lead())
         .pr(chrome::bar_pr())
         .title_bar()
-        .child(chrome::slid(chrome::leading(ws, toggle, !phone, true, cx)))
-        .child(chrome::slid(title))
+        .child(chrome::by(
+            group_dx,
+            chrome::leading(ws, toggle, !phone, true, group_dx, cx),
+        ))
+        .child(chrome::by(group_dx, title))
         .child(div().flex_1())
 }
 
