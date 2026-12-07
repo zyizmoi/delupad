@@ -14472,8 +14472,8 @@ fn a_width_change_moves_the_margin_cards_and_lands_them(cx: &mut TestAppContext)
             "card {i} sits in the margin at rest: {card:?} against the text {rest_text:?}"
         );
     }
-    // The step: 1440 -> 1280 with the sidebar open. On the change frame every card keeps its
-    // painted place; the frames after it walk the column to the text's new right edge.
+    // The step: 1440 -> 1280 with the sidebar open. On the change frame the cards are clamped
+    // to the window; the frames after it walk the column to the text's new right edge.
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_resize(size(px(1280.), px(900.)));
     let (change_text, change_cards) = one(cx);
@@ -14481,10 +14481,12 @@ fn a_width_change_moves_the_margin_cards_and_lands_them(cx: &mut TestAppContext)
         (change_text.right() - rest_text.right()).abs() > px(10.),
         "the step changed the column: {rest_text:?} -> {change_text:?}"
     );
-    for (i, (was, now)) in rest_cards.iter().zip(&change_cards).enumerate() {
+    // The window shrank under the old card column: on the glide's first frame it is clamped to
+    // the pane's right edge rather than running past the window (web QA 72 N4).
+    for (i, card) in change_cards.iter().enumerate() {
         assert!(
-            (was.left() - now.left()).abs() <= px(1.),
-            "card {i} jumped on the change frame: {was:?} -> {now:?}"
+            card.right() <= px(1280.) + px(0.5),
+            "card {i} runs past the window on the glide's first frame: {card:?}"
         );
     }
     let mut last: Vec<f32> = change_cards.iter().map(|b| f32::from(b.left())).collect();
@@ -14511,6 +14513,10 @@ fn a_width_change_moves_the_margin_cards_and_lands_them(cx: &mut TestAppContext)
             assert!(
                 now >= f32::from(text.right()) - 0.5,
                 "card {i} is over the text at {ms} ms: {card:?} against {text:?}"
+            );
+            assert!(
+                card.right() <= px(1280.) + px(0.5),
+                "card {i} runs past the window at {ms} ms: {card:?}"
             );
             moved |= last[i] - now > 0.5;
             last[i] = now;
