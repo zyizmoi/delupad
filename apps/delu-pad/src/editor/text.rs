@@ -2081,7 +2081,10 @@ impl Element for RichTextElement {
             (rows, tops)
         };
         let mut layout = TextLayout {
-            bounds: Bounds::new(text_origin, bounds.size),
+            bounds: Bounds::new(
+                point(text_origin.x, bounds.top() - self.spec.drag_shift),
+                bounds.size,
+            ),
             lines: p.lines.clone(),
             rows,
             tops,
