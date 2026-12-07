@@ -1445,12 +1445,10 @@ impl Core {
         self.break_coalescing();
         self.delete_selection_inner();
         let mut mapped = mapped;
-        // The source join is normalized from the characters actually left
-        // beside each other, not from how the selection cut a word.
-        let shift = self.join_seam(s.block, s.offset, source_seam);
-        if shift != 0 && mapped.block == s.block && mapped.offset >= s.offset {
-            mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
-        }
+        // The source join is normalized at the source. A target that was a
+        // word edge in the original text must stay that byte: shifting it here
+        // lands the paste one character inside the following word (QA 71 X1).
+        let _source_shift = self.join_seam(s.block, s.offset, source_seam);
         if mapped.block == s.block
             && let Some(t) = self.text_of(s.block)
         {
@@ -1617,7 +1615,13 @@ impl Core {
         } else {
             Seam::InsertOne
         };
-        let dest_seam = if dest_mid {
+        // The kept-break path maps the target into the end block. That
+        // mapped offset can look mid-word, but the paste seam must still be
+        // decided by the characters actually adjacent after the paste:
+        // `append_word_text` inserts a space only when they need one.
+        let dest_seam = if keep_break {
+            Seam::InsertOne
+        } else if dest_mid {
             Seam::NoChange
         } else {
             Seam::InsertOne
@@ -7278,6 +7282,21 @@ mod tests {
             before_ids,
             "the paragraph blocks come back"
         );
+    }
+
+    #[test]
+    fn move_range_inline_keeps_a_space_at_the_block_join() {
+        let mut c =
+            doc("<title>T</title><p>one two</p><p>Nobody is born</p><p>thirty-four.I know</p>");
+        let (b, t) = (id(&c, 2), id(&c, 3));
+        let source = (Pos::new(b, 0), Pos::new(t, 0));
+        assert!(c.move_range_inline(source, Pos::new(t, 12)).is_some());
+        let joined = c.text_of(t).map_or_else(String::new, |t| t.text.clone());
+        assert!(
+            joined.starts_with("thirty-four. Nobody is born"),
+            "a block join takes one space: {joined:?}"
+        );
+        assert!(c.undo());
     }
 
     #[test]

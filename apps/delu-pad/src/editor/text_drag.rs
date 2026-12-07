@@ -135,14 +135,17 @@ impl TextDrag {
 /// document is not edited.
 struct Reflow {
     block: BlockId,
-    text: String,
     units: Vec<text_reflow::Unit>,
     base: Vec<text_reflow::Unit>,
+    /// The text the slot is picked in: the run already removed.
+    base_text: String,
     run: Range<usize>,
     /// The insertion index in `units` the gap is currently at.
     insert: usize,
     /// The byte offset the run came from, for a gapless return.
     source_byte: usize,
+    /// The byte end of the run in the original text.
+    source_end: usize,
     from: Vec<Point<Pixels>>,
     vel: Vec<Point<Pixels>>,
     to: Vec<Point<Pixels>>,
@@ -209,6 +212,9 @@ impl Reflow {
         base.drain(run.clone());
         let base_rows = text_reflow::place(&mut base, width, lh) as u16;
         let source_byte = units[run.start].range.start;
+        let hidden = text_reflow::hidden(&units, run.clone());
+        let source_end = hidden.end;
+        let base_text = format!("{}{}", &text[..source_byte], &text[source_end..]);
         let source_insert = text_reflow::insertion(&units, source_byte);
         let paint = Rc::new(ReflowPaint {
             block,
@@ -222,7 +228,7 @@ impl Reflow {
                     })
                     .collect(),
             )),
-            carried: text_reflow::hidden(&units, run.clone()),
+            carried: hidden,
         });
         let us = ed.core.units();
         let at_i = us.iter().position(|u| u.id == block)?;
@@ -230,12 +236,13 @@ impl Reflow {
         let n = units.len();
         let mut r = Reflow {
             block,
-            text: text.clone(),
             units,
+            base_text,
             base,
             run,
             insert: source_insert,
             source_byte,
+            source_end,
             from: vec![Point::default(); n],
             vel: vec![Point::default(); n],
             to: vec![Point::default(); n],
@@ -269,7 +276,24 @@ impl Reflow {
     /// The one word-edge slot under the pointer, from the stable base layout.
     /// The carried run and the gap cannot feed their own positions back into it.
     fn slot_at(&self, local: Point<Pixels>) -> Option<usize> {
-        text_reflow::word_edge_slot(&self.base, &self.text, self.line_height, local.x, local.y)
+        text_reflow::word_edge_slot(
+            &self.base,
+            &self.base_text,
+            self.line_height,
+            local.x,
+            local.y,
+        )
+    }
+
+    /// A slot's byte offset in the source-closed text names a word edge in the
+    /// original text. Past the removed run the offset shifts by its length;
+    /// `Core::move_range` maps a past-the-run target through the deletion too.
+    fn original_offset(&self, base_offset: usize) -> usize {
+        if base_offset <= self.source_byte {
+            base_offset
+        } else {
+            base_offset + self.source_end - self.source_byte
+        }
     }
 
     /// Redirect every non-run unit from where it is now to its place in
@@ -861,6 +885,72 @@ impl Editor {
         (shift.abs() > 0.5).then_some(((0., shift), 0.))
     }
 
+    /// The settled shift a block will have once the rows finish moving. A
+    /// hit test reads this, never the spring's current value: a frame-starved
+    /// tab can leave the spring at zero while the layout has already changed.
+    pub(super) fn text_reflow_shift_to(&self, id: BlockId) -> Pixels {
+        let Some(d) = self.text_drag.as_ref() else {
+            return px(0.);
+        };
+        let mut shift = d
+            .reflow
+            .as_ref()
+            .filter(|r| r.after.contains(&id))
+            .map_or(0., |r| r.shift_to);
+        shift += d
+            .gap_reflow
+            .as_ref()
+            .filter(|g| g.after.contains(&id))
+            .map_or(0., |g| g.shift_to);
+        shift += d
+            .closing_gap
+            .as_ref()
+            .filter(|g| g.after.contains(&id))
+            .map_or(0., |g| g.shift_to);
+        px(shift)
+    }
+
+    /// The gap starts at the caret of the word-edge byte offset in the last
+    /// painted layout, not at a unit boundary a greedy re-wrap happened to
+    /// cut. Later rows of a multi-row run start at the column's left edge.
+    /// Block-local rects: `set_drag_frame` adds the block origin once.
+    fn painted_gap_rects(
+        &self,
+        block: BlockId,
+        offset: usize,
+        widths: &[Pixels],
+    ) -> Vec<Bounds<Pixels>> {
+        let cache = self.cache.borrow();
+        let Some(l) = cache.get(&block) else {
+            return Vec::new();
+        };
+        let caret = l.position_for(offset) - l.bounds.origin;
+        let (row_top, _) = l
+            .rows
+            .iter()
+            .map(|r| (r.y, r.y + r.base_dy))
+            .min_by(|(_, a), (_, b)| {
+                f32::from(*a - caret.y)
+                    .abs()
+                    .total_cmp(&f32::from(*b - caret.y).abs())
+            })
+            .unwrap_or((caret.y, caret.y));
+        let lh = l.line_height;
+        widths
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                Bounds::new(
+                    point(
+                        if i == 0 { caret.x } else { px(0.) },
+                        row_top + px(i as f32 * f32::from(lh)),
+                    ),
+                    size(*w, lh - px(4.)),
+                )
+            })
+            .collect()
+    }
+
     /// Step the reflow once a frame. True while another frame is due.
     pub(super) fn tick_text_reflow(&mut self) -> bool {
         let Some(d) = self.text_drag.as_mut() else {
@@ -1172,12 +1262,20 @@ impl Editor {
         let Some((press, phase)) = self.text_drag.as_ref().map(|d| (d.press, d.phase)) else {
             return;
         };
+        let last_at = self.text_drag.as_ref().map(|d| d.at);
         if let Some(d) = self.text_drag.as_mut() {
             d.at = at;
         }
         self.drag_at = Some(at);
         if !pressed {
             return self.drop_text_drag(Some(at), window, cx);
+        }
+        // A nudge below half a pixel is not a new slot: re-arming the springs
+        // on it kept held words mid-flight forever (QA 71 F4).
+        if phase == Phase::Moving
+            && last_at.is_some_and(|p| f32::from(at.x - p.x).hypot(f32::from(at.y - p.y)) < 0.5)
+        {
+            return;
         }
         if phase == Phase::Cancelling {
             return;
@@ -1370,9 +1468,7 @@ impl Editor {
                 block = bb
                     .iter()
                     .filter_map(|(id, b)| {
-                        let dy = self
-                            .text_reflow_shift(*id)
-                            .map_or(px(0.), |((_, dy), _)| px(dy));
+                        let dy = self.text_reflow_shift_to(*id);
                         let b = Bounds::new(b.origin + point(px(0.), dy), b.size);
                         (b.top() <= at.y
                             && at.y <= b.bottom()
@@ -1452,11 +1548,11 @@ impl Editor {
         {
             let local = at - d.reflow.as_ref().map_or(d.press, |r| r.origin);
             if let Some(r) = d.reflow.as_mut() {
-                let text_len = self.core.text_of(r.block).map_or(0, |t| t.text.len());
                 let slot = r
                     .slot_at(local)
                     .unwrap_or_else(|| text_reflow::insertion(&r.base, r.source_byte));
-                let byte_offset = text_reflow::offset_at(&r.base, text_len, slot);
+                let base_offset = text_reflow::offset_at(&r.base, r.base_text.len(), slot);
+                let byte_offset = r.original_offset(base_offset);
                 let insert = text_reflow::insertion(&r.units, byte_offset);
                 if r.insert != insert || r.gap.is_empty() {
                     r.retarget(Some(insert), Some(at));
@@ -1466,12 +1562,55 @@ impl Editor {
                 frame_offset = byte_offset;
             }
         }
+        // A word edge is the only slot that may reach the document. A wrap-cut
+        // unit boundary is rejected here rather than letting the paste seam
+        // split the neighbouring word (QA 71 X1).
+        let refused = target.is_some_and(|t| {
+            self.core
+                .text_of(t.block)
+                .is_none_or(|text| !text_reflow::is_word_edge(&text.text, t.offset))
+        });
+        if refused {
+            if let Some(old) = self.text_drag.as_ref().and_then(|d| d.frame.as_ref()) {
+                target = Some(old.target);
+                frame_slot = old.slot;
+                frame_offset = old.byte_offset;
+                plain = self.text_drag.as_ref().is_some_and(|d| d.plain);
+            } else {
+                target = None;
+            }
+        }
         if let Some(d) = self.text_drag.as_mut() {
             d.plain = plain;
-        }
-
-        if let Some(d) = self.text_drag.as_mut() {
             d.target = target;
+        }
+        if let Some(t) = target.filter(|_| !plain) {
+            let widths: Vec<Pixels> = self
+                .text_drag
+                .as_ref()
+                .and_then(|d| {
+                    if inline {
+                        d.reflow
+                            .as_ref()
+                            .filter(|r| r.block == t.block)
+                            .map(|r| r.gap.iter().map(|b| b.size.width).collect())
+                    } else {
+                        d.gap_reflow
+                            .as_ref()
+                            .filter(|g| g.block == t.block)
+                            .map(|g| g.gap.iter().map(|b| b.size.width).collect())
+                    }
+                })
+                .unwrap_or_default();
+            let painted = self.painted_gap_rects(t.block, t.offset, &widths);
+            if let Some(d) = self.text_drag.as_mut() {
+                if let Some(r) = d.reflow.as_mut().filter(|r| r.block == t.block) {
+                    r.gap = painted.clone();
+                }
+                if let Some(g) = d.gap_reflow.as_mut().filter(|g| g.block == t.block) {
+                    g.gap = painted;
+                }
+            }
         }
         self.set_drag_frame(at, win, frame_slot, frame_offset);
         self.arm_snap(cx);
