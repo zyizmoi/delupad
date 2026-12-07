@@ -7,7 +7,9 @@
 #   DRY_RUN=1 scripts/mac-dev.sh         print DELU_HOME and what seeding would do; no build, no launch
 #   RELEASE=1 scripts/mac-dev.sh         the release profile (with dev-keys), for true release smoothness; slower to build
 # The default build is the dev profile: Cargo.toml optimises every dependency (GPUI, taffy, font shaping) and our own
-# crates at opt-level 1, so scrolling is smooth without a release build.
+# crates at opt-level 1, so scrolling is smooth without a release build. It builds the same `desktop-dev` profile,
+# host target triple and `target/<host>/desktop-dev` tree as `just hot` and dx 0.7.10, so the two recipes share the
+# dependency compile instead of each paying for its own tree.
 # The library is chosen and seeded by scripts/lib/dev-library.sh, the same helper scripts/mac-hot.sh sources so the two
 # cannot drift. The default is the show-off demo (platforms/web/delu-demo staged by platforms/web/demo_library.py
 # --native: margin notes, tensions, proposals and pins), copied into target/demo-home/Umbrella Notes. A missing or
@@ -25,12 +27,15 @@ app=$root/apps/delu-pad
 # built and the commit (-dirty on a changed tree). One stamp for the build; the app embeds it.
 stamp=$("$root/scripts/version.sh" stamp); export DELU_STAMP="$stamp"
 DELU_BUILD_ID=$("$root/scripts/version.sh" build-id); export DELU_BUILD_ID
+host=$(rustc -vV | sed -n 's/^host: //p')
 if [ "${RELEASE:-0}" = 1 ]; then
   profile_args=(--release)
   built=$root/target/release/delu-pad
 else
-  profile_args=()
-  built=$root/target/debug/delu-pad
+  # The same profile, target triple and config as scripts/mac-hot.sh and dx 0.7.10: one dependency tree
+  # serves both dev recipes, instead of target/debug and target/$host/desktop-dev being built separately.
+  profile_args=(--profile desktop-dev --config 'profile.desktop-dev.strip=false' --target "$host")
+  built=$root/target/$host/desktop-dev/delu-pad
 fi
 # The binary runs from inside a minimal "Delu Pad Dev.app" (scripts/dev-bundle.sh) so macOS names the app
 # "Delu Pad Dev" in the menu bar, Dock and Cmd-Tab. It is launched directly, not with open: the pid and logs stay ours.

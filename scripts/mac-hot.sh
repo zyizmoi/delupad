@@ -30,10 +30,6 @@ export DELU_HOME="$dev_library_home"
 # this `just hot` was started (scripts/version.sh stamp).
 stamp=$("$root/scripts/version.sh" stamp); export DELU_STAMP="$stamp"
 DELU_BUILD_ID=$("$root/scripts/version.sh" build-id); export DELU_BUILD_ID
-# The same "Delu Pad Dev.app" skeleton the plain dev run uses, and apps/delu-pad/Dioxus.toml names the bundle dx
-# builds for itself the same way, so the hot-patched app also shows as "Delu Pad Dev".
-"$root/scripts/dev-bundle.sh" >/dev/null 2>&1 || true
-cd "$root/apps/delu-pad"
 # dx 0.7.10 builds with an adhoc `desktop-dev` profile (inherits `dev`), the host target triple, no
 # default features, and Rust's `--target` layout. Cargo.toml names the profile, and this is the build
 # dx's first serve would do, sent through the pueue queue (one task) so the heavy compile waits its
@@ -46,5 +42,10 @@ echo "hot: queued warm-up build (dx reuses it; DELU_NO_QUEUE=1 skips the queue)"
 cargo build --profile desktop-dev --config 'profile.desktop-dev.strip=false' \
   --target "$host" --no-default-features -p delu-pad --bin delu-pad \
   --features hotpatch,dev-keys,perf-hud
+# The same "Delu Pad Dev.app" skeleton the plain dev run uses, from the shared desktop-dev tree just
+# built; apps/delu-pad/Dioxus.toml names the bundle dx builds for itself the same way, so the
+# hot-patched app also shows as "Delu Pad Dev".
+"$root/scripts/dev-bundle.sh" "$root/target/$host/desktop-dev/delu-pad" >/dev/null 2>&1 || true
 echo "hot: performance overlay with ⌘⇧P (⌘⌥⇧P if a browser or the system takes it)"
+cd "$root/apps/delu-pad"
 exec "$dx" serve --hot-patch --platform macos --renderer native --package delu-pad --bin delu-pad --features hotpatch,dev-keys,perf-hud --open false "$@"
