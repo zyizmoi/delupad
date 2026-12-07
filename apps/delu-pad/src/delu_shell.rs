@@ -1001,12 +1001,28 @@ impl Workspace {
             .pr(px(6.))
             .title_bar()
             .pl(px(crate::design::chrome::leading_inset()))
-            .child(crate::shell::chrome::sidebar_toggle(
-                self,
-                crate::shell::chrome::Toggle::Library,
-                cx,
-            ))
+            // The document's bar keeps the toggle while the room moves, pinned at this same pixel,
+            // and hands it back when the room lands (owner, 6 Dec 2026). A spacer keeps the header
+            // (and the touch sidebar's vault row) laid out alike either way.
+            .child(self.sidebar_toggle_slot(cx))
             .child(div().flex_1())
+    }
+
+    /// The sidebar header's toggle, or its box while the page's bar owns it during a move of a
+    /// docked sidebar (`chrome::bar_owns_toggle`: the bar pins it at the traffic lights' inset on
+    /// every moving frame, so the toggle never slides off with the panel and never enters the
+    /// lights). A drawer keeps its own toggle: the page bar behind it is out of sight.
+    pub(crate) fn sidebar_toggle_slot(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mine = !(crate::delu_mobile::metrics::current().docked()
+            && crate::shell::chrome::bar_owns_toggle());
+        if mine {
+            crate::shell::chrome::sidebar_toggle(self, crate::shell::chrome::Toggle::Library, cx)
+        } else {
+            div()
+                .flex_none()
+                .size(px(crate::shell::chrome::target()))
+                .into_any_element()
+        }
     }
 
     /// What the sidebar needs before it draws: the folders above the open note unfolded, its backlinks, and
@@ -1618,6 +1634,7 @@ impl Workspace {
             );
 
         div()
+            .debug_selector(|| "sidebar-panel".into())
             .w(px(width))
             .flex_none()
             .h_full()
@@ -1670,7 +1687,8 @@ impl Workspace {
         let ink3 = c(Token::Ink3);
         let ids = self.sidebar_model.quick[kind.index()].clone();
         let n = ids.len();
-        let title = crate::shell::chrome::title(kind.title());
+        let title =
+            crate::shell::chrome::title(kind.title()).debug_selector(|| "page-title".into());
         let header = crate::trash::page_header_with(self, title, cx);
         let intro = if n == 1 {
             "1 note".to_string()
@@ -1678,6 +1696,7 @@ impl Workspace {
             format!("{n} notes")
         };
         let heading = div()
+            .debug_selector(|| "quick-heading".into())
             .flex_none()
             .px(px(40.))
             .pt(px(26.))
@@ -1698,22 +1717,27 @@ impl Workspace {
         // the columns' labels: Note, In, Edited (mockup-navigation `.nv-list .lh`)
         // a phone has no room for the folder column beside the title: Note and Edited only
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
-        let cols = div().flex_none().px(px(40.)).pt(px(24.)).child(
-            div()
-                .max_w(px(880.))
-                .h(px(32.))
-                .flex()
-                .items_end()
-                .gap(px(16.))
-                .px(px(8.))
-                .pb(px(8.))
-                .text_size(px(12.5))
-                .font_weight(FontWeight(650.))
-                .text_color(ink3)
-                .child(div().flex_1().child("Note"))
-                .children((!compact).then(|| div().w(px(190.)).child("In")))
-                .child(div().w(px(110.)).child("Edited")),
-        );
+        let cols = div()
+            .debug_selector(|| "quick-cols".into())
+            .flex_none()
+            .px(px(40.))
+            .pt(px(24.))
+            .child(
+                div()
+                    .max_w(px(880.))
+                    .h(px(32.))
+                    .flex()
+                    .items_end()
+                    .gap(px(16.))
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight(650.))
+                    .text_color(ink3)
+                    .child(div().flex_1().child("Note"))
+                    .children((!compact).then(|| div().w(px(190.)).child("In")))
+                    .child(div().w(px(110.)).child("Edited")),
+            );
         let scroll = self.quick_scroll.clone();
         let list: AnyElement = if n == 0 {
             div()
@@ -1859,9 +1883,9 @@ impl Workspace {
     }
 
     /// The cadence dropdown under the top bar's "After each paragraph".
-    pub(crate) fn shell_menus(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn shell_menus(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::design::{MenuItem, Popover};
-        let mut out: Vec<AnyElement> = self.library_menu(cx).into_iter().collect();
+        let mut out: Vec<AnyElement> = self.library_menu(window, cx).into_iter().collect();
         let (true, Some(b)) = (self.shell.cadence_open, self.shell.cadence_bounds.get()) else {
             return out;
         };
@@ -1955,80 +1979,94 @@ impl Workspace {
 
     /// The library menu under the library name: the libraries (top-level folders) with the one in front
     /// checked, then Add folder and Settings.
-    fn library_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn library_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover, menu_w};
-        let (true, Some(b)) = (self.shell.lib_open, self.shell.lib_bounds.get()) else {
-            return None;
-        };
-        let close = |w: &mut Self, cx: &mut Context<Self>| {
-            w.shell.lib_open = false;
-            cx.notify();
-        };
-        let mut menu = Popover::new("library-menu")
-            .menu()
-            .w(px(menu_w::SM))
-            .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
-            .keyboard(crate::docmenu::on_ws(cx, close))
-            .child(MenuLabel::new("Libraries"));
-        let front = self.store.active_top();
-        for (key, name, _, _) in self.store.shown_tops() {
-            let label = if name.is_empty() {
-                "Delu Notes".to_owned()
-            } else {
-                name
-            };
-            let on = front.as_deref() == Some(key.as_str());
-            menu = menu.child(
-                MenuItem::new(SharedString::from(format!("library-{key}")))
-                    .label(label)
-                    .checked(on)
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        w.shell.lib_open = false;
-                        if w.store.set_active_top(&key) {
-                            cx.defer(crate::settings::top_switched);
-                        }
-                        cx.notify();
-                    })),
-            );
+        // stays drawn for its exit (design/motion.md, "Slash menu and menus")
+        let pres = crate::design::motion::presence("library-menu", 0, self.shell.lib_open, window);
+        if self.shell.lib_open {
+            self.library_menu_last.set(true);
         }
-        menu = menu
-            .child(MenuSeparator::new())
-            .child(
-                MenuItem::new("library-add")
-                    .icon("folder-plus")
-                    .label("Add folder\u{2026}")
-                    .shortcut(crate::shortcuts::hint(
-                        "workspace::OpenFolder",
-                        "\u{21e7}\u{2318}O",
-                    ))
-                    .on_click(cx.listener(|w, _, window, cx| {
-                        w.shell.lib_open = false;
-                        w.open_folder_dialog(window, cx);
-                    })),
+        if !pres.shown() {
+            self.library_menu_last.set(false);
+            return None;
+        }
+        // the sidebar is replaced by Settings' column, and leaving Settings takes no ghost along
+        if self.view == View::Settings {
+            return None;
+        }
+        let b = self.shell.lib_bounds.get()?;
+        crate::design::menu::while_leaving(pres.leaving(), || {
+            let close = |w: &mut Self, cx: &mut Context<Self>| {
+                w.shell.lib_open = false;
+                cx.notify();
+            };
+            let mut menu = Popover::new("library-menu")
+                .debug_selector("library-menu")
+                .menu()
+                .w(px(menu_w::SM))
+                .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
+                .keyboard(crate::docmenu::on_ws(cx, close))
+                .child(MenuLabel::new("Libraries"));
+            let front = self.store.active_top();
+            for (key, name, _, _) in self.store.shown_tops() {
+                let label = if name.is_empty() {
+                    "Delu Notes".to_owned()
+                } else {
+                    name
+                };
+                let on = front.as_deref() == Some(key.as_str());
+                menu = menu.child(
+                    MenuItem::new(SharedString::from(format!("library-{key}")))
+                        .label(label)
+                        .checked(on)
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.shell.lib_open = false;
+                            if w.store.set_active_top(&key) {
+                                cx.defer(crate::settings::top_switched);
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            menu = menu
+                .child(MenuSeparator::new())
+                .child(
+                    MenuItem::new("library-add")
+                        .icon("folder-plus")
+                        .label("Add folder\u{2026}")
+                        .shortcut(crate::shortcuts::hint(
+                            "workspace::OpenFolder",
+                            "\u{21e7}\u{2318}O",
+                        ))
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.shell.lib_open = false;
+                            w.open_folder_dialog(window, cx);
+                        })),
+                )
+                .child(
+                    MenuItem::new("library-settings")
+                        .debug_selector(|| "library-settings-row".into())
+                        .icon("sliders")
+                        .label("Settings")
+                        .shortcut("\u{2318},")
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.shell.lib_open = false;
+                            w.show_view(View::Settings, cx);
+                        })),
+                );
+            let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, None);
+            Some(
+                deferred(
+                    anchored()
+                        .anchor(corner)
+                        .position(pos)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(menu.fit(crate::design::room(pos, corner))),
+                )
+                .with_priority(2)
+                .into_any_element(),
             )
-            .child(
-                MenuItem::new("library-settings")
-                    .debug_selector(|| "library-settings-row".into())
-                    .icon("sliders")
-                    .label("Settings")
-                    .shortcut("\u{2318},")
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.shell.lib_open = false;
-                        w.show_view(View::Settings, cx);
-                    })),
-            );
-        let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, None);
-        Some(
-            deferred(
-                anchored()
-                    .anchor(corner)
-                    .position(pos)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(menu.fit(crate::design::room(pos, corner))),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        })
     }
 
     /// The window has no home page: with no note picked it opens the most recently edited one, unless the
@@ -2186,7 +2224,15 @@ impl Workspace {
                 .line_height(px(10.5))
                 .text_color(color)
         };
-        let show_toggle = !crate::shell::chrome::sidebar_owns_toggle();
+        let show_toggle = crate::shell::chrome::bar_owns_toggle();
+        // The bar's leading controls glide by the room's own edge (the pane's left edge moves the
+        // whole sidebar's width, not the half a centred page glides): the breadcrumb, the pair and
+        // the title land exactly where they sit once the room is in, and never enter the traffic
+        // lights, instead of jumping on the landing frame (owner, 6 Dec 2026: every element moves
+        // in step). The toggle is one box at `leading_inset` on every screen: the bar draws it
+        // there while the room moves and hands it to the sidebar's header at the same pixel when
+        // it lands (`chrome::bar_move`).
+        let (toggle_dx, group_dx) = crate::shell::chrome::bar_move(true);
         // what room the bar has beside the title: the left side as it is laid out below, the
         // right-hand controls (More, Check me with its key cap, the cadence, the mic) and the gap
         let arrows_on = !self.focus_mode.on();
@@ -2438,36 +2484,61 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .pl(crate::shell::chrome::lead())
             .title_bar()
-            .child(crate::shell::chrome::slid(crate::shell::chrome::leading(
-                self,
-                show_toggle.then_some(crate::shell::chrome::Toggle::Library),
-                arrows_on,
-                true,
-                cx,
-            )))
-            .child(crate::shell::chrome::slid(
-                // the shared crumb: 13 / 650 with a pointer, 14.5 at touch density, cut with an
-                // ellipsis; it takes what the right side leaves
-                crate::shell::chrome::crumb()
+            .when(show_toggle, |d| {
+                d.child(crate::shell::chrome::by(
+                    toggle_dx,
+                    crate::shell::chrome::sidebar_toggle(
+                        self,
+                        crate::shell::chrome::Toggle::Library,
+                        cx,
+                    ),
+                ))
+            })
+            .child(crate::shell::chrome::by(
+                group_dx,
+                div()
                     .flex_1()
-                    .children(show_folder.then(|| {
-                        crate::shell::chrome::crumb_word(folder.clone())
-                            .id("top-bar-crumb")
-                            .no_drag()
-                            .px(px(4.))
-                            .rounded(px(4.))
-                            .debug_selector(|| "top-bar-crumb".into())
-                            .when_some(folder_page, |d, page| {
-                                d.cursor_pointer().hover(|s| s.text_color(ink)).on_click(
-                                    cx.listener(move |w, _, window, cx| w.open(&page, window, cx)),
-                                )
-                            })
-                    }))
-                    .children(show_folder.then(|| glyph("dl-chev-r", ink3)))
-                    .child(crate::shell::chrome::crumb_title_named(
-                        title,
-                        "top-bar-title",
-                    )),
+                    .min_w_0()
+                    // Opening, the cluster paints right of its laid-out box while the reader
+                    // status stays on the pane's right edge: the right margin gives the travel
+                    // back, so the crumb ends where the status starts on every frame instead of
+                    // printing over the words (Web QA 63). The close moves left and keeps the
+                    // room. The title ellipsizes as the room is taken.
+                    .mr(px(f32::from(group_dx).max(0.)))
+                    .flex()
+                    .items_center()
+                    .gap(crate::shell::chrome::gap())
+                    .when(arrows_on, |d| {
+                        d.child(self.nav_arrows(crate::delu_mobile::touch_targets(), cx))
+                    })
+                    .child(div().flex_none().w(px(crate::shell::chrome::TITLE_GAP)))
+                    // the shared crumb: 13 / 650 with a pointer, 14.5 at touch density, cut with an
+                    // ellipsis; it takes what the right side leaves
+                    .child(
+                        crate::shell::chrome::crumb()
+                            .debug_selector(|| "top-bar-crumb-row".into())
+                            .flex_1()
+                            .children(show_folder.then(|| {
+                                crate::shell::chrome::crumb_word(folder.clone())
+                                    .id("top-bar-crumb")
+                                    .no_drag()
+                                    .px(px(4.))
+                                    .rounded(px(4.))
+                                    .debug_selector(|| "top-bar-crumb".into())
+                                    .when_some(folder_page, |d, page| {
+                                        d.cursor_pointer().hover(|s| s.text_color(ink)).on_click(
+                                            cx.listener(move |w, _, window, cx| {
+                                                w.open(&page, window, cx)
+                                            }),
+                                        )
+                                    })
+                            }))
+                            .children(show_folder.then(|| glyph("dl-chev-r", ink3)))
+                            .child(crate::shell::chrome::crumb_title_named(
+                                title,
+                                "top-bar-title",
+                            )),
+                    ),
             ))
             // 16 px stay between the title and the reader status
             .child(div().flex_none().w(px(BAR_GAP)))
@@ -2475,6 +2546,7 @@ impl Workspace {
                 d.child(
                     div()
                         .id("reader-status")
+                        .debug_selector(|| "reader-status".into())
                         .flex_none()
                         .flex()
                         .items_center()
@@ -2691,6 +2763,20 @@ impl Workspace {
         } else {
             when.to_string()
         };
+        // The path and the saved state sit on the pane's left edge, which moves the whole
+        // sidebar's width as the room opens or closes (the right-hand words and the count stay on
+        // the window's right edge, so they do not move). Glide them by the same room every frame;
+        // the box is widened leftwards so the slide is never clipped, and clipped at its right
+        // end so a long path never draws over the words on the right.
+        let (sb_w, side_p) = (
+            crate::delu_mobile::metrics::sidebar_w(),
+            crate::delu_mobile::metrics::sidebar_p(),
+        );
+        let room_dx = if crate::delu_mobile::metrics::beside() {
+            -sb_w * side_p
+        } else {
+            sb_w * side_p
+        };
         div()
             .relative()
             .h(px(28. + safe_bottom))
@@ -2710,19 +2796,37 @@ impl Workspace {
             .overflow_hidden()
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .text_ellipsis()
-                    .child(path),
+                    .ml(px(-sb_w))
+                    .pl(px(sb_w))
+                    .child(crate::design::motion::slide_x(
+                        room_dx,
+                        div()
+                            .debug_selector(|| "status-path".into())
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(16.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(path),
+                            )
+                            .when(self.current.is_some(), |d| {
+                                d.child(
+                                    div()
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(|| "status-saved".into())
+                                        })
+                                        .child(saved),
+                                )
+                            }),
+                    )),
             )
-            .when(self.current.is_some(), |d| {
-                d.child(
-                    div()
-                        .when(cfg!(test), |d| d.debug_selector(|| "status-saved".into()))
-                        .child(saved),
-                )
-            })
-            .child(div().flex_1())
             .when(reader, |d| {
                 d.child(
                     div()

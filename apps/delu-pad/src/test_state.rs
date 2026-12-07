@@ -8,6 +8,9 @@ use gpui::TestAppContext;
 
 /// Start a test with its own state root, with no preferences or window state from earlier tests.
 pub(crate) fn fresh(cx: &TestAppContext) {
+    // A fresh test starts with the animated re-wrap off: glyph-position tests assume a still
+    // layout between frames; the re-wrap's own frame walks turn it on.
+    crate::design::motion::set_reflow_for_test(false);
     let name = cx.test_function_name().unwrap_or("test");
     let root = delu_doc::app_dirs::reset_test_root(name);
     crate::settings::clear_prefs_for_test();

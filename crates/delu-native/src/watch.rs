@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use delu_core::{Clock, Error as CoreError, IdGen, Vault, VaultPath, Workspace};
@@ -49,6 +49,66 @@ pub enum WatchBatch {
     /// The operating system dropped events (or too many arrived). Treat every file as possibly
     /// changed: [`apply`] re-reads the whole vault.
     Rescan,
+    /// The stream itself is suspect: the OS dropped events or the backend reported an error.
+    /// [`apply`] re-reads the whole vault, and the owner replaces the stream once (a replacement
+    /// stream must never resume from a concrete event id without that full scan; see
+    /// `vendor/notify/src/fsevent.rs`, the resume comment). A coalesced batch is [`Rescan`]:
+    /// the stream is fine, only the paths are coarse.
+    ///
+    /// [`Rescan`]: WatchBatch::Rescan
+    StreamLost,
+}
+
+/// The batches a watcher reports, and the one place it reads them.
+///
+/// [`VaultWatcher::start`] fills it from notify's debouncer; [`scripted`](Self::scripted) fills it
+/// by hand. Both watchers and their tests read through this type, so a test drives the queue, the
+/// empty-batch drop, [`WatchBatch::StreamLost`] and the wake rules the app runs with no OS watcher
+/// and no clock. Zed's worktree tests do the same with `FakeFs` instead of the real filesystem
+/// (`crates/fs/src/fs.rs`); its live watcher stays a separate smoke test
+/// (`crates/fs/src/fs_watcher.rs`).
+#[derive(Debug)]
+pub struct WatchEventSource<B> {
+    events: Receiver<Result<B, notify::Error>>,
+}
+
+impl<B> WatchEventSource<B> {
+    /// A source fed by hand: returns it and the handle that sends batches.
+    ///
+    /// Tests use it to put the pipeline on synthetic events. A batch is taken as queued: the same
+    /// `try_next`/`next_timeout` and `Rescan`/error mapping run as for the OS.
+    #[must_use]
+    pub fn scripted() -> (Self, ScriptedEvents<B>) {
+        let (events, receiver) = mpsc::channel();
+        (Self { events: receiver }, ScriptedEvents { events })
+    }
+
+    /// The next batch if one is ready, without waiting.
+    #[must_use]
+    pub fn try_next(&self) -> Option<Result<B, notify::Error>> {
+        self.events.try_recv().ok()
+    }
+
+    /// The next batch, waiting up to `timeout` for it.
+    #[must_use]
+    pub fn next_timeout(&self, timeout: Duration) -> Option<Result<B, notify::Error>> {
+        self.events.recv_timeout(timeout).ok()
+    }
+}
+
+/// The writing half of a scripted [`WatchEventSource`].
+#[derive(Debug)]
+pub struct ScriptedEvents<B> {
+    events: Sender<Result<B, notify::Error>>,
+}
+
+impl<B> ScriptedEvents<B> {
+    /// Queues a batch for the watcher. A backend error is queued as one too: the watcher maps it
+    /// to [`WatchBatch::StreamLost`].
+    pub fn send(&self, batch: Result<B, notify::Error>) {
+        // The receiver is gone when the watcher is dropped, as in the live handler.
+        let _ = self.events.send(batch);
+    }
 }
 
 /// Watches a vault folder and queues debounced batches of changes.
@@ -67,9 +127,9 @@ pub enum WatchBatch {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct VaultWatcher {
-    // Held so the watcher thread lives as long as this value.
-    _debouncer: Debouncer<RecommendedWatcher>,
-    events: Receiver<Result<WatchBatch, notify::Error>>,
+    // Held so the watcher thread lives as long as this value. None for a scripted source.
+    _debouncer: Option<Debouncer<RecommendedWatcher>>,
+    events: WatchEventSource<WatchBatch>,
 }
 
 impl std::fmt::Debug for VaultWatcher {
@@ -147,6 +207,36 @@ fn batch_of(root: &Path, paths: &[PathBuf]) -> WatchBatch {
     WatchBatch::Changes(changes)
 }
 
+/// Queues one debounced window for the owner: maps the window's paths to vault changes, drops a
+/// window that filtered down to nothing, and wakes the owner only for a batch worth reading.
+/// notify reports dropped events (`MustScanSubDirs`, `UserDropped`, `KernelDropped`) as a
+/// `Flag::Rescan` event, which the debouncer delivers as [`DebouncedEventBatch::Rescan`]; it must
+/// reach the owner as [`WatchBatch::StreamLost`] so everything is read again *and* the stream is
+/// replaced, even though it names no path. A window coalesced to an ancestor directory is the
+/// milder [`WatchBatch::Rescan`] ([`batch_of`]).
+fn queue_batch(
+    root: &Path,
+    res: Result<DebouncedEventBatch, notify::Error>,
+    tx: &mpsc::Sender<Result<WatchBatch, notify::Error>>,
+    wake: &impl Fn(),
+) {
+    let batch = res.map(|batch| match batch {
+        DebouncedEventBatch::Events(events) => {
+            let paths: Vec<PathBuf> = events.iter().map(|e| e.path.clone()).collect();
+            batch_of(root, &paths)
+        }
+        _ => WatchBatch::StreamLost,
+    });
+    if matches!(&batch, Ok(WatchBatch::Changes(c)) if c.is_empty()) {
+        // A calm window (Delu's own `.git` writes, say) is not a batch: nothing to queue or wake.
+        return;
+    }
+    // The receiver is gone when the watcher is being dropped.
+    if tx.send(batch).is_ok() {
+        wake();
+    }
+}
+
 impl VaultWatcher {
     /// Starts watching `root` and everything below it.
     ///
@@ -196,53 +286,42 @@ impl VaultWatcher {
         })?;
         let (tx, events) = mpsc::channel();
         let base = root.clone();
-        let mut debouncer = new_debouncer(
-            debounce,
-            move |res: Result<DebouncedEventBatch, notify::Error>| {
-                let batch = res.map(|batch| match batch {
-                    DebouncedEventBatch::Events(events) => {
-                        let paths: Vec<PathBuf> = events.iter().map(|e| e.path.clone()).collect();
-                        batch_of(&base, &paths)
-                    }
-                    _ => WatchBatch::Rescan,
-                });
-                let worth = !matches!(&batch, Ok(WatchBatch::Changes(c)) if c.is_empty());
-                // The receiver is gone when the watcher is being dropped.
-                if tx.send(batch).is_ok() && worth {
-                    wake();
-                }
-            },
-        )
+        let mut debouncer = new_debouncer(debounce, move |res| {
+            queue_batch(&base, res, &tx, &wake);
+        })
         .map_err(Error::Watch)?;
         debouncer
             .watcher()
             .watch(&root, RecursiveMode::Recursive)
             .map_err(Error::Watch)?;
         Ok(Self {
-            _debouncer: debouncer,
-            events,
+            _debouncer: Some(debouncer),
+            events: WatchEventSource { events },
         })
     }
 
-    fn unwrap_batch(
-        got: Result<Result<WatchBatch, notify::Error>, impl Sized>,
-    ) -> Option<WatchBatch> {
-        match got {
-            Ok(Ok(WatchBatch::Changes(c))) if c.is_empty() => None,
-            Ok(Ok(batch)) => Some(batch),
-            // A backend error means events may have been lost.
-            Ok(Err(_)) => Some(WatchBatch::Rescan),
-            Err(_) => None,
+    /// A watcher whose batches come from `source` rather than the OS.
+    ///
+    /// Tests feed it with [`WatchEventSource::scripted`]. The mapping, filtering, wake and
+    /// [`WatchBatch::StreamLost`] rules are the live ones: only the source differs.
+    #[must_use]
+    pub fn from_source(source: WatchEventSource<WatchBatch>) -> Self {
+        Self {
+            _debouncer: None,
+            events: source,
         }
     }
 
-    /// The next batch if one is ready, without waiting.
+    /// The next batch if one is ready, without waiting. A batch that filtered down to nothing is
+    /// skipped; a backend error is [`WatchBatch::StreamLost`].
     #[must_use]
     pub fn try_next(&self) -> Option<WatchBatch> {
         loop {
-            match self.events.try_recv() {
-                Ok(Ok(WatchBatch::Changes(c))) if c.is_empty() => {}
-                other => return Self::unwrap_batch(other),
+            match self.events.try_next() {
+                Some(Ok(WatchBatch::Changes(c))) if c.is_empty() => {}
+                Some(Err(_)) => return Some(WatchBatch::StreamLost),
+                Some(Ok(batch)) => return Some(batch),
+                None => return None,
             }
         }
     }
@@ -250,9 +329,11 @@ impl VaultWatcher {
     /// The next batch, waiting up to `timeout` for it. `None` if nothing changed in that time.
     #[must_use]
     pub fn next_timeout(&self, timeout: Duration) -> Option<WatchBatch> {
-        match self.events.recv_timeout(timeout) {
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
-            other => Self::unwrap_batch(other),
+        match self.events.next_timeout(timeout) {
+            Some(Ok(WatchBatch::Changes(c))) if c.is_empty() => None,
+            Some(Err(_)) => Some(WatchBatch::StreamLost),
+            Some(Ok(batch)) => Some(batch),
+            None => None,
         }
     }
 }
@@ -294,14 +375,42 @@ pub enum PathBatch {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct PathWatcher {
-    // Held so the watcher thread lives as long as this value.
-    _debouncer: Debouncer<RecommendedWatcher>,
-    events: Receiver<Result<PathBatch, notify::Error>>,
+    // Held so the watcher thread lives as long as this value. None for a scripted source.
+    _debouncer: Option<Debouncer<RecommendedWatcher>>,
+    events: WatchEventSource<PathBatch>,
 }
 
 impl std::fmt::Debug for PathWatcher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PathWatcher").finish_non_exhaustive()
+    }
+}
+
+/// Handles one batch from notify's debouncer: sort and dedupe its paths, drop a batch that has
+/// nothing in it, and otherwise queue it and wake the owner. notify calls it on its own thread.
+struct Batches<W> {
+    events: mpsc::Sender<Result<PathBatch, notify::Error>>,
+    wake: W,
+}
+
+impl<W: Fn()> Batches<W> {
+    fn handle(&self, res: Result<DebouncedEventBatch, notify::Error>) {
+        let batch = res.map(|batch| match batch {
+            DebouncedEventBatch::Events(events) => {
+                let mut paths: Vec<PathBuf> = events.into_iter().map(|e| e.path).collect();
+                paths.sort();
+                paths.dedup();
+                PathBatch::Changed(paths)
+            }
+            _ => PathBatch::Rescan,
+        });
+        // A window that coalesced down to nothing (Delu's own `.git` writes, say) is not a batch
+        // worth reading: skip the queue and the wake.
+        let worth = !matches!(&batch, Ok(PathBatch::Changed(paths)) if paths.is_empty());
+        // The receiver is gone when the watcher is being dropped.
+        if worth && self.events.send(batch).is_ok() {
+            (self.wake)();
+        }
     }
 }
 
@@ -317,27 +426,9 @@ impl PathWatcher {
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, Error> {
         let (tx, events) = mpsc::channel();
-        let mut debouncer = new_debouncer(
-            debounce,
-            move |res: Result<DebouncedEventBatch, notify::Error>| {
-                let batch = res.map(|batch| match batch {
-                    DebouncedEventBatch::Events(events) => {
-                        let mut paths: Vec<std::path::PathBuf> =
-                            events.into_iter().map(|e| e.path).collect();
-                        paths.sort();
-                        paths.dedup();
-                        PathBatch::Changed(paths)
-                    }
-                    _ => PathBatch::Rescan,
-                });
-                let worth = !matches!(&batch, Ok(PathBatch::Changed(paths)) if paths.is_empty());
-                // The receiver is gone when the watcher is being dropped.
-                if tx.send(batch).is_ok() && worth {
-                    wake();
-                }
-            },
-        )
-        .map_err(Error::Watch)?;
+        let batches = Batches { events: tx, wake };
+        let mut debouncer =
+            new_debouncer(debounce, move |res| batches.handle(res)).map_err(Error::Watch)?;
         // One watch per path: a folder that is both a top-level folder (recursive) and another
         // one's parent (not) is watched once, recursively.
         let mut merged: std::collections::BTreeMap<&Path, bool> = std::collections::BTreeMap::new();
@@ -356,9 +447,21 @@ impl PathWatcher {
                 .map_err(Error::Watch)?;
         }
         Ok(Self {
-            _debouncer: debouncer,
-            events,
+            _debouncer: Some(debouncer),
+            events: WatchEventSource { events },
         })
+    }
+
+    /// A watcher whose batches come from `source` rather than the OS.
+    ///
+    /// Tests feed it with [`WatchEventSource::scripted`]. The sorting, deduplication, empty-batch
+    /// drop and [`PathBatch::Rescan`] mapping are the live ones: only the source differs.
+    #[must_use]
+    pub fn from_source(source: WatchEventSource<PathBatch>) -> Self {
+        Self {
+            _debouncer: None,
+            events: source,
+        }
     }
 
     /// The next batch if one is ready, without waiting. A backend error is reported as
@@ -366,11 +469,11 @@ impl PathWatcher {
     #[must_use]
     pub fn try_next(&self) -> Option<PathBatch> {
         loop {
-            match self.events.try_recv() {
-                Ok(Ok(PathBatch::Changed(paths))) if paths.is_empty() => {}
-                Ok(Ok(batch)) => return Some(batch),
-                Ok(Err(_)) => return Some(PathBatch::Rescan),
-                Err(_) => return None,
+            match self.events.try_next() {
+                Some(Ok(PathBatch::Changed(paths))) if paths.is_empty() => {}
+                Some(Ok(batch)) => return Some(batch),
+                Some(Err(_)) => return Some(PathBatch::Rescan),
+                None => return None,
             }
         }
     }
@@ -401,7 +504,7 @@ pub async fn apply<V: Vault, C: Clock, I: IdGen>(
                 updated += usize::from(apply_one(ws, c).await?);
             }
         }
-        WatchBatch::Rescan => {
+        WatchBatch::Rescan | WatchBatch::StreamLost => {
             let listed = ws.vault().list("").await.map_err(CoreError::from)?;
             let gone: Vec<VaultPath> = ws
                 .notes()
@@ -524,49 +627,227 @@ mod tests {
         ));
     }
 
+    /// One debounced window: a change per path (however many raw saves made it), the app's own
+    /// `.git` and temporary files filtered out, an empty window dropped without a wake, and a
+    /// window that named only a directory reported as the milder [`WatchBatch::Rescan`]. This is
+    /// the debounce contract the app reads (notify's window coalesces; this mapping is ours).
+    #[test]
+    fn a_window_maps_to_one_change_per_path_and_wakes_only_when_worth_reading() {
+        use notify_debouncer_mini::{DebouncedEvent, DebouncedEventKind};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = root();
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        fs::create_dir_all(dir.path().join("Essays")).unwrap();
+        let a = dir.path().join("Essays/a.md");
+        fs::write(&a, "x").unwrap();
+        let (tx, batches) = mpsc::channel();
+        let woken = AtomicUsize::new(0);
+        let wake = || {
+            woken.fetch_add(1, Ordering::SeqCst);
+        };
+        // Several quick saves arrive once, and the app's own files are never reported.
+        let save = DebouncedEvent::new(a.clone(), DebouncedEventKind::Any);
+        let git = DebouncedEvent::new(dir.path().join(".git/HEAD"), DebouncedEventKind::Any);
+        queue_batch(
+            dir.path(),
+            Ok(DebouncedEventBatch::Events(vec![save.clone(), save, git])),
+            &tx,
+            &wake,
+        );
+        assert!(
+            matches!(
+                batches.recv_timeout(Duration::from_secs(5)),
+                Ok(Ok(WatchBatch::Changes(changes)))
+                    if changes
+                        == vec![Change {
+                            path: VaultPath::new("Essays/a.md").unwrap(),
+                            kind: ChangeKind::Changed,
+                        }]
+            ),
+            "one change for the saves, and none for .git"
+        );
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        // A calm window (Delu's own `.git` writes, say) queues nothing and wakes nobody.
+        queue_batch(
+            dir.path(),
+            Ok(DebouncedEventBatch::Events(Vec::new())),
+            &tx,
+            &wake,
+        );
+        assert!(batches.try_recv().is_err(), "an empty window is not queued");
+        assert_eq!(woken.load(Ordering::SeqCst), 1, "and wakes nobody");
+        // A window coalesced to an ancestor names no file: everything under it may have changed.
+        let folder = DebouncedEvent::new(dir.path().join("Essays"), DebouncedEventKind::Any);
+        queue_batch(
+            dir.path(),
+            Ok(DebouncedEventBatch::Events(vec![folder])),
+            &tx,
+            &wake,
+        );
+        assert!(
+            matches!(
+                batches.recv_timeout(Duration::from_secs(5)),
+                Ok(Ok(WatchBatch::Rescan))
+            ),
+            "a coalesced window reads the vault, not the stream"
+        );
+        assert_eq!(woken.load(Ordering::SeqCst), 2);
+        // A delete is a Removed change; a missing file is never a directory or an error.
+        let gone = DebouncedEvent::new(dir.path().join("Essays/gone.md"), DebouncedEventKind::Any);
+        queue_batch(
+            dir.path(),
+            Ok(DebouncedEventBatch::Events(vec![gone])),
+            &tx,
+            &wake,
+        );
+        assert!(
+            matches!(
+                batches.recv_timeout(Duration::from_secs(5)),
+                Ok(Ok(WatchBatch::Changes(changes)))
+                    if changes
+                        == vec![Change {
+                            path: VaultPath::new("Essays/gone.md").unwrap(),
+                            kind: ChangeKind::Removed,
+                        }]
+            ),
+            "the delete is a Removed change"
+        );
+        assert_eq!(woken.load(Ordering::SeqCst), 3);
+    }
+
+    /// A dropped batch is not a coalesced one: `notify` flags `MustScanSubDirs`, `UserDropped`
+    /// and `KernelDropped` as `Flag::Rescan`, the debouncer turns that into
+    /// [`DebouncedEventBatch::Rescan`], and it must reach the owner as
+    /// [`WatchBatch::StreamLost`] (a full re-read plus a stream replacement) and wake it.
+    #[test]
+    fn a_notify_drop_flag_reaches_the_owner_as_a_lost_stream() {
+        use notify::event::{EventKind, Flag};
+        let dir = root();
+        let event = notify::Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        assert!(
+            event.need_rescan(),
+            "the flag is what the debouncer keys on"
+        );
+        let (tx, batches) = mpsc::channel();
+        let woken = std::sync::atomic::AtomicUsize::new(0);
+        queue_batch(dir.path(), Ok(DebouncedEventBatch::Rescan), &tx, &|| {
+            woken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        assert!(
+            matches!(
+                batches.recv_timeout(Duration::from_secs(5)),
+                Ok(Ok(WatchBatch::StreamLost))
+            ),
+            "the drop is queued as a lost stream"
+        );
+        assert_eq!(woken.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// The read side, driven through the injected source: no OS watcher, no sleeps, no deadline.
+    /// An empty batch is skipped, a backend error becomes [`WatchBatch::StreamLost`], and a
+    /// dropped watcher stops the source.
+    #[test]
+    fn a_scripted_source_feeds_the_read_side() {
+        let (source, scripted) = WatchEventSource::scripted();
+        let watcher = VaultWatcher::from_source(source);
+        assert_eq!(watcher.try_next(), None, "a calm source reports nothing");
+        scripted.send(Ok(WatchBatch::Changes(Vec::new())));
+        scripted.send(Ok(WatchBatch::Changes(vec![Change {
+            path: VaultPath::new("a.md").unwrap(),
+            kind: ChangeKind::Removed,
+        }])));
+        assert!(
+            matches!(
+                watcher.try_next(),
+                Some(WatchBatch::Changes(c)) if c.len() == 1
+            ),
+            "the empty batch is skipped and the change is delivered"
+        );
+        assert_eq!(watcher.try_next(), None);
+        scripted.send(Err(notify::Error::generic("backend failed")));
+        assert_eq!(watcher.try_next(), Some(WatchBatch::StreamLost));
+        scripted.send(Ok(WatchBatch::Rescan));
+        assert_eq!(
+            watcher.next_timeout(Duration::from_secs(5)),
+            Some(WatchBatch::Rescan)
+        );
+        drop(scripted);
+        assert_eq!(watcher.next_timeout(Duration::from_secs(5)), None);
+    }
+
+    /// The path watcher's read side through the same source: an empty batch is skipped, a backend
+    /// error is a rescan, and a dropped watcher stops.
+    #[test]
+    fn a_scripted_path_source_maps_errors_to_a_rescan() {
+        let (source, scripted) = WatchEventSource::<PathBatch>::scripted();
+        let watcher = PathWatcher::from_source(source);
+        assert_eq!(watcher.try_next(), None);
+        let path = PathBuf::from("/notes/a.md");
+        scripted.send(Ok(PathBatch::Changed(Vec::new())));
+        scripted.send(Ok(PathBatch::Changed(vec![path.clone()])));
+        assert_eq!(watcher.try_next(), Some(PathBatch::Changed(vec![path])));
+        scripted.send(Err(notify::Error::generic("backend failed")));
+        assert_eq!(watcher.try_next(), Some(PathBatch::Rescan));
+        drop(scripted);
+        assert_eq!(watcher.try_next(), None);
+    }
+
+    /// The wake contract, driven at the seam notify calls: the OS may deliver a batch at any time
+    /// (FSEvents has stalled for over a minute on a loaded machine), so a test that creates a real
+    /// folder and waits for the OS to report it is a test of fseventsd's schedule, not of this
+    /// code. The live stream is `tests/watch_live.rs`; the app's watcher tests drive this seam.
     #[test]
     fn a_path_watcher_wakes_for_a_change_and_says_nothing_when_calm() {
+        use notify_debouncer_mini::{DebouncedEvent, DebouncedEventKind};
         use std::sync::mpsc;
         let dir = root();
-        let (tx, woken) = mpsc::channel();
-        let w = PathWatcher::start(
-            &[(dir.path().to_path_buf(), true)],
-            Duration::from_millis(50),
-            move || {
-                let _ = tx.send(());
+        let (tx, batches) = mpsc::channel();
+        let (wake_tx, woken) = mpsc::channel();
+        let queued = Batches {
+            events: tx,
+            wake: move || {
+                let _ = wake_tx.send(());
             },
-        )
-        .unwrap();
-        assert!(w.try_next().is_none(), "a calm folder reports nothing");
-        let new = dir.path().join("New");
-        fs::create_dir(&new).unwrap();
-        woken
-            .recv_timeout(Duration::from_secs(30))
-            .expect("the watcher woke us");
-        // FSEvents coalesces: it may name the new folder, or the watched root that holds it
-        // (with a must-scan-subdirs flag). Either covers the change; the app only needs a path
-        // at or above it, then re-checks everything under that path.
-        let mut covered = false;
-        let mut take = |batch: PathBatch| match batch {
-            PathBatch::Changed(paths) => {
-                covered |= paths.iter().any(|p| new.starts_with(p));
-            }
-            // A rescan stands for every change.
-            _ => covered = true,
         };
-        take(w.try_next().expect("the batch the wake announced"));
-        // One change may arrive as two batches (the folder, then its parent): let the debounce
-        // settle, fold those in, and only then expect silence.
-        std::thread::sleep(Duration::from_millis(150));
-        while let Some(batch) = w.try_next() {
-            take(batch);
-        }
-        assert!(covered, "the batch covers the new folder or an ancestor");
-        while woken.try_recv().is_ok() {}
+        // A calm folder: no debounced batch at all, and a window that expired with no path in it
+        // (an empty batch) is dropped: nothing queued, nobody woken.
+        assert!(woken.try_recv().is_err(), "a calm folder reports nothing");
+        queued.handle(Ok(DebouncedEventBatch::Events(vec![])));
         assert!(
-            woken.recv_timeout(Duration::from_millis(500)).is_err(),
-            "a calm folder reports nothing after the change"
+            batches.try_recv().is_err(),
+            "an empty batch is not queued for reading"
         );
+        assert!(woken.try_recv().is_err(), "an empty batch wakes nobody");
+        // A change: one batch with the path deduplicated and sorted, and exactly one wake.
+        let new = dir.path().join("New");
+        let event = DebouncedEvent::new(new.clone(), DebouncedEventKind::Any);
+        queued.handle(Ok(DebouncedEventBatch::Events(vec![event.clone(), event])));
+        assert!(
+            matches!(
+                batches.recv_timeout(Duration::from_secs(5)),
+                Ok(Ok(PathBatch::Changed(paths))) if paths == vec![new.clone()]
+            ),
+            "the change is queued once"
+        );
+        assert!(woken.try_recv().is_ok(), "the change wakes the owner");
+        assert!(woken.try_recv().is_err(), "one wake per batch");
+        // A rescan is always worth reading: the paths it covers are unknown.
+        queued.handle(Ok(DebouncedEventBatch::Rescan));
+        assert!(
+            matches!(
+                batches.recv_timeout(Duration::from_secs(5)),
+                Ok(Ok(PathBatch::Rescan))
+            ),
+            "the rescan is queued"
+        );
+        assert!(woken.try_recv().is_ok(), "a rescan wakes the owner");
+        // A backend error may have lost events: queued and woken like a rescan.
+        queued.handle(Err(notify::Error::generic("test")));
+        assert!(
+            matches!(batches.recv_timeout(Duration::from_secs(5)), Ok(Err(_))),
+            "the backend error is queued"
+        );
+        assert!(woken.try_recv().is_ok(), "an error wakes the owner");
     }
 
     #[test]

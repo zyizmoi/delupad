@@ -1798,6 +1798,15 @@ fn diff(a: &str, b: &str) -> String {
     )
 }
 
+fn nonspace_chars(c: &Core) -> usize {
+    c.units()
+        .iter()
+        .filter(|u| u.text)
+        .filter_map(|u| c.text_of(u.id))
+        .map(|t| t.text.chars().filter(|c| !c.is_whitespace()).count())
+        .sum()
+}
+
 fn run(seed: u64, steps: usize) {
     let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut c = Core::new(seed_doc(seed));
@@ -1830,6 +1839,27 @@ fn run(seed: u64, steps: usize) {
                 &c,
                 "the document changed without bumping `generation`".into(),
             );
+        }
+        if log[i].starts_with("move_range(") && log[i].ends_with("= true") {
+            let mut undone = c.clone();
+            if !undone.undo() || undone.doc != before {
+                fail(
+                    &log,
+                    &c,
+                    "one undo does not restore the document before move_range".into(),
+                );
+            }
+            let before_chars = nonspace_chars(&Core::new(before.clone()));
+            let after_chars = nonspace_chars(&c);
+            if before_chars != after_chars {
+                fail(
+                    &log,
+                    &c,
+                    format!(
+                        "move_range changed the non-space characters: {before_chars} -> {after_chars}"
+                    ),
+                );
+            }
         }
         // Editor::changed, after every command.
         c.reveal_caret();
@@ -2098,6 +2128,14 @@ fn random_edits_vim_keys() {
     for seed in seeds {
         run_vim(seed, keys);
     }
+}
+
+#[test]
+fn move_range_seeds_20_and_24_keep_the_model_valid() {
+    // A moved run next to an object replacement or CJK text must not leave a
+    // destination offset inside a multi-byte character.
+    run(20, 300);
+    run(24, 300);
 }
 
 #[test]

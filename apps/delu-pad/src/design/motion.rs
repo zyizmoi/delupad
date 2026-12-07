@@ -5,6 +5,8 @@
 //! length, so a window asks for frames only while one runs and for none at rest; state changes
 //! first and motion plays on top, so nothing here delays input.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
@@ -48,8 +50,10 @@ pub const NODE_SETTLE: Duration = Duration::from_millis(520);
 pub const SIDEBAR_IN: Duration = Duration::from_millis(200);
 /// The sidebar leaving at Gentle: 140 ms, `ease_in`.
 pub const SIDEBAR_OUT: Duration = Duration::from_millis(140);
-/// The sidebar at Playful: damping ratio 0.70, 4.6 % overshoot, over 300 ms.
-pub const SIDEBAR_SPRING: Duration = Duration::from_millis(300);
+/// The sidebar's room at Playful: 300 ms on `ease_out`. The page, its text column and the margin
+/// cards never pass their place (owner, 6 Dec 2026: a shrink and a grow must read as one smooth
+/// flow, not a bounce); T3's bent edge carries the Playful character instead.
+pub const SIDEBAR_MOVE: Duration = Duration::from_millis(300);
 /// The sidebar edge's bow at its peak, as the cubic's control offset (T3's page turned down): the
 /// curve itself reaches about three quarters of it, so the visible edge bows about 10.5 px.
 pub const BEND: f32 = 14.;
@@ -328,8 +332,52 @@ pub fn level_of_setting(setting: &str) -> Level {
 fn level_of(os_reduced: bool, pref: Level) -> Level {
     if os_reduced { Level::Off } else { pref }
 }
+#[cfg(test)]
+thread_local! {
+    /// A test's own level, so tests that exercise Off/Gentle/Playful do not
+    /// race each other through the process-wide setting.
+    static TEST_LEVEL: Cell<Option<Level>> = const { Cell::new(None) };
+}
+
+/// Test-only: set this thread's level (`None` follows the real setting).
+#[cfg(test)]
+pub fn set_test_level(level: Option<Level>) {
+    TEST_LEVEL.with(|c| c.set(level));
+}
+
+// Test-only: whether the animated re-wrap runs on this thread. Off by default: the many tests
+// that read painted glyph positions assume a still layout between their frames; the re-wrap's
+// own frame walks turn it on.
+#[cfg(test)]
+thread_local! {
+    static TEST_REFLOW: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Test-only: turn the animated re-wrap on or off for this thread.
+#[cfg(test)]
+pub fn set_reflow_for_test(on: bool) {
+    TEST_REFLOW.with(|c| c.set(on));
+}
+
+/// Whether a width change glides its words. Always true in the app; in tests only when the test
+/// asks (see [`set_reflow_for_test`]).
+pub fn reflow_animates() -> bool {
+    #[cfg(test)]
+    {
+        TEST_REFLOW.with(Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
 /// The level now: Off when the system asks for reduced motion (the hard override), else the setting.
 pub fn level() -> Level {
+    #[cfg(test)]
+    if let Some(level) = TEST_LEVEL.with(Cell::get) {
+        return level;
+    }
     level_of(
         OS_REDUCED.load(Ordering::Relaxed),
         Level::from_code(PREF.load(Ordering::Relaxed)),
@@ -385,8 +433,6 @@ pub enum Travel {
     By(f32, f32),
     /// From its own height below (a sheet rising from the bottom edge).
     OwnHeight,
-    /// From its own width to the left (a drawer sliding in).
-    OwnWidthLeft,
 }
 
 /// Which curve the travel follows (the spec's table in `docs/plans/motion-v2.md` §3.2). The fade is
@@ -475,7 +521,6 @@ fn small(travel: Travel) -> Travel {
         Travel::None => Travel::None,
         Travel::By(dx, dy) => Travel::By(at_most(dx), at_most(dy)),
         Travel::OwnHeight => Travel::By(0., GENTLE_SHIFT),
-        Travel::OwnWidthLeft => Travel::By(-GENTLE_SHIFT, 0.),
     }
 }
 
@@ -693,6 +738,52 @@ fn release_at(level: Level, from: f32, elapsed: Duration) -> Option<f32> {
     }
 }
 
+/// The phone drawer's flow: how far it is (0 closed, 1 open) `elapsed` after it was let go at
+/// `from` with `v0` (drawer widths a second, positive opening). A critically damped settle: it
+/// may turn once but never passes `to`, so a tapped or released drawer flows into place instead
+/// of bouncing (owner, 6 Dec 2026); None once it has landed. `v0` is clamped so the release speed
+/// cannot carry it past the target, and to [`FLOW_MAX_SPEED`] either way.
+pub fn drawer_flow(from: f32, to: f32, v0: f32, elapsed: Duration, over: Duration) -> Option<f32> {
+    let (from, to) = (from.clamp(0., 1.), to.clamp(0., 1.));
+    if over.is_zero() {
+        return None;
+    }
+    if (from - to).abs() < 1e-4 && v0.abs() < 1e-3 && elapsed.as_secs_f32() > 0. {
+        return None;
+    }
+    if elapsed >= over {
+        return None;
+    }
+    let t = elapsed.as_secs_f32();
+    // eight time constants: at `over` the envelope is under 0.04 % of the distance
+    let w = 8. / over.as_secs_f32();
+    let a = from - to;
+    let v0 = v0.clamp(-FLOW_MAX_SPEED, FLOW_MAX_SPEED);
+    let v0 = if to > from {
+        v0.min(w * (to - from))
+    } else if to < from {
+        v0.max(-w * (from - to))
+    } else {
+        v0
+    };
+    let b = v0 + w * a;
+    let x = to + (a + b * t) * (-w * t).exp();
+    Some(x.clamp(0., 1.))
+}
+
+/// The fastest the drawer is let to be thrown by a finger, in widths a second (a flick over its
+/// own width in a quarter second). The settle turns rather than passes its target beyond this.
+pub const FLOW_MAX_SPEED: f32 = 4.;
+/// The finger's speed (drawer widths a second) at which the dragged edge bows all of [`BEND`].
+pub const DRAG_BEND_FULL: f32 = 2.5;
+
+/// How far the drawer's leading edge bows into the page while a finger drags it at `v` widths a
+/// second: nothing while the finger is still, [`BEND`] at [`DRAG_BEND_FULL`] and beyond. The edge
+/// settles flat as the speed goes (T3's page turned down, following the hand).
+pub fn drag_bend(v: f32) -> f32 {
+    (v.abs() / DRAG_BEND_FULL).clamp(0., 1.) * BEND
+}
+
 /// Wraps a surface so that it arrives: it fades in and, at the Full level, travels into place.
 /// The animation runs once, from the first frame the element (by its id) is drawn, and starts
 /// again only after a frame without it. The child is laid out at its final place from the first
@@ -707,10 +798,38 @@ pub struct Arrive {
     moved: Travel,
     /// Set by [`Arrive::leave`]: the surface is on its way out, this far along (0 to 1).
     leaving: Option<f32>,
+    /// An explicit start that outlives the element's state (see [`note_arrive`]).
+    started: Option<Instant>,
     /// Tests: play at this level without touching the process-wide setting.
     #[cfg(test)]
     forced: Option<Level>,
 }
+
+/// A note opening: it fades up from a third seen over [`SHORT`], from an explicit start the
+/// caller keeps (the workspace, not the element state, which a cached editor's replay sweeps).
+pub fn note_arrive(id: impl Into<ElementId>, start: Instant, child: impl IntoElement) -> Arrive {
+    arrive(id, child).over(SHORT).seen(NOTE_SEEN).started(start)
+}
+
+/// How opaque a note is `start` after it opened: 1 once the one-shot fade is over, and at every
+/// level Off. Read with the same spec [`note_arrive`] paints.
+#[cfg(any(test, feature = "debug-api"))]
+pub fn note_arrive_frame(start: Instant) -> Frame {
+    frame(
+        Spec {
+            dur: SHORT,
+            delay: Duration::ZERO,
+            travel: Travel::None,
+            curve: Curve::Out,
+            seen: NOTE_SEEN,
+        },
+        since(start),
+        level(),
+    )
+}
+
+/// Where a note's opening fade begins (design: "a third seen").
+const NOTE_SEEN: f32 = 0.35;
 
 /// `child` arriving with a fade over [`MEDIUM`]; add travel with [`Arrive::from`].
 pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
@@ -731,6 +850,7 @@ pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
         },
         moved: Travel::None,
         leaving: None,
+        started: None,
         #[cfg(test)]
         forced: None,
     }
@@ -757,6 +877,12 @@ impl Arrive {
             Some(p) => self.leave(p),
             None => self,
         }
+    }
+    /// Start from this instant instead of element state: a surface whose view can replay from a
+    /// cache must keep its start with the caller, or a later re-render starts it again.
+    pub fn started(mut self, start: Instant) -> Self {
+        self.started = Some(start);
+        self
     }
     /// The surface is leaving, `progress` of the way (0 to 1, from [`presence`]): it fades out on
     /// `ease_in` and, at the Full level, travels back to where it came from. Hit areas stay where they are.
@@ -857,7 +983,8 @@ impl Progress {
     pub fn shown(&self) -> bool {
         self.shown
     }
-    /// How far from `shown`, 0 to 1. A Playful spring goes a little past 1 and comes back.
+    /// How far from `shown`, 0 to 1. The room's curves never pass 1: a shrink or a grow is one
+    /// flow, not a bounce (owner, 6 Dec 2026).
     pub fn p(&self) -> f32 {
         self.p
     }
@@ -903,7 +1030,9 @@ impl Progress {
         let (dur, curve) = match level {
             Level::Gentle if target => (SIDEBAR_IN, Curve::Out),
             Level::Gentle => (SIDEBAR_OUT, Curve::In),
-            _ => (SIDEBAR_SPRING, Curve::Spring(0.70)),
+            // Both directions ease out: a room that shrank or grew must not overshoot its place
+            // (the page, its text and the margin cards read as one sheet of paper).
+            _ => (SIDEBAR_MOVE, Curve::Out),
         };
         // a retarget covers less ground than a full toggle: keep roughly the same speed
         let span = (to - self.p).abs().clamp(0.35, 1.);
@@ -1085,6 +1214,107 @@ impl Fade {
     }
 }
 
+/// A reversible presence for a popover (a menu, a dropdown, a list under a button): how shown it
+/// is, 0 gone to 1 open. A fresh opening drops [`SHIFT_S`] into place on the menu spring (ζ 0.72
+/// over [`MEDIUM`]); leaving goes back through the same [`SHIFT_S`] while it fades, over [`EXIT`]
+/// on `ease_in` (design/motion.md, "Slash menu and menus"). Either direction turns around from
+/// where it is, so a close mid-open or an open mid-close never jumps (motion.md §3 rule 3).
+/// Gentle drops the spring (its 4 px sits inside the Gentle nudge); Off is the end state. Paint
+/// only.
+#[derive(Debug, Clone, Copy)]
+pub struct MenuShow {
+    p: f32,
+    run: Option<Move>,
+    /// Tests: play at this level without touching the process-wide setting.
+    #[cfg(test)]
+    forced: Option<Level>,
+}
+
+impl MenuShow {
+    /// At `shown` (1) or gone (0), with nothing in flight.
+    pub fn new(shown: bool) -> Self {
+        Self {
+            p: if shown { 1. } else { 0. },
+            run: None,
+            #[cfg(test)]
+            forced: None,
+        }
+    }
+    /// The level this presence plays at: the test override, else the process's.
+    fn level_here(self) -> Level {
+        #[cfg(test)]
+        if let Some(level) = self.forced {
+            return level;
+        }
+        level()
+    }
+    /// Tests: play at `level` without touching the process-wide setting.
+    #[cfg(test)]
+    pub(crate) fn forced_level(mut self, level: Level) -> Self {
+        self.forced = Some(level);
+        self
+    }
+    /// How shown it is, 0 to 1 (a Playful spring may be a hair past 1 in `frame`).
+    pub fn p(&self) -> f32 {
+        self.p.clamp(0., 1.)
+    }
+    /// A leg is in flight: the window must ask for the next frame.
+    pub fn moving(&self) -> bool {
+        self.run.is_some()
+    }
+    /// Here now, with no move (Off, or a first frame that must not animate).
+    pub fn snap(&mut self, shown: bool) {
+        self.p = if shown { 1. } else { 0. };
+        self.run = None;
+    }
+    /// Starts toward `shown` (or turns an earlier move around from where it is). Off snaps.
+    pub fn step(&mut self, shown: bool) {
+        let level = self.level_here();
+        if level == Level::Off {
+            self.snap(shown);
+            return;
+        }
+        let to = if shown { 1. } else { 0. };
+        if self.run.as_ref().is_some_and(|r| r.to == to) {
+            return self.advance();
+        }
+        if to == self.p && self.run.is_none() {
+            return;
+        }
+        // a turn covers less ground than a whole opening: keep roughly the same speed
+        let span = (to - self.p).abs().clamp(0.35, 1.);
+        let (dur, curve) = match (shown, level) {
+            (true, Level::Gentle) => (MEDIUM.min(GENTLE_MAX), Curve::Out),
+            (true, _) => (MEDIUM, Curve::Spring(0.72)),
+            (false, _) => (EXIT, Curve::In),
+        };
+        self.run = Some(Move {
+            from: self.p,
+            to,
+            at: Instant::now(),
+            dur: dur.mul_f32(span),
+            curve,
+        });
+        self.advance();
+    }
+    /// Advances an in-flight move by the animation clock. Lands on the target on its frame.
+    pub fn advance(&mut self) {
+        let Some(run) = self.run else { return };
+        let t = since(run.at).as_secs_f32() / run.dur.as_secs_f32();
+        if t < 1. {
+            self.p = run.from + (run.to - run.from) * run.curve.at(t);
+            return;
+        }
+        self.p = run.to;
+        self.run = None;
+    }
+    /// What to draw: the opacity, and how far above its place it is painted (it drops in from
+    /// [`SHIFT_S`] above and leaves the same way). Paint only.
+    pub fn frame(&self) -> (f32, f32) {
+        (self.p(), -SHIFT_S * (1. - self.p))
+    }
+}
+
 /// How far the sidebar's edge bows at progress `p` (T3, a page turned down): straight at rest, out to
 /// [`BEND`] around a third of the way through, and straight again by 70 %, in either direction.
 pub fn bend(p: f32) -> f32 {
@@ -1121,13 +1351,7 @@ pub fn paint_shift(dx: f32, dy: f32, opacity: f32, child: impl IntoElement) -> P
 /// surface on its way out takes no clicks, hover or scroll and the place under it keeps them
 /// (`Window::with_muted_hitboxes`). Used for a surface drawn for its exit (the consent sheet).
 pub fn inert(child: impl IntoElement) -> PaintOffset {
-    PaintOffset {
-        child: Some(child.into_any_element()),
-        dx: 0.,
-        dy: 0.,
-        opacity: 1.,
-        mute: true,
-    }
+    paint_shift(0., 0., 1., child).muted()
 }
 
 /// A paint-time offset and fade, decided once per frame by the caller.
@@ -1138,6 +1362,15 @@ pub struct PaintOffset {
     opacity: f32,
     /// Skip hitboxes for the child: see [`inert`].
     mute: bool,
+}
+
+impl PaintOffset {
+    /// Skip hitboxes for the child this frame: a surface on its way out is paint only, and the
+    /// place under it keeps the pointer (see [`inert`]).
+    pub fn muted(mut self) -> Self {
+        self.mute = true;
+        self
+    }
 }
 
 impl Element for PaintOffset {
@@ -1240,6 +1473,8 @@ impl Element for Arrive {
         let level = self.level_here();
         if let Some(p) = self.leaving {
             self.now = leave_frame(spec, p, level);
+        } else if let Some(start) = self.started {
+            self.now = frame(spec, since(start), level);
         } else if let Some(gid) = global_id {
             self.now = window.with_element_state(gid, |start: Option<Instant>, _| {
                 let start = start.unwrap_or_else(Instant::now);
@@ -1271,7 +1506,6 @@ impl Element for Arrive {
             Travel::None => point(px(0.), px(0.)),
             Travel::By(dx, dy) => point(px(dx * left), px(dy * left)),
             Travel::OwnHeight => point(px(0.), bounds.size.height * left),
-            Travel::OwnWidthLeft => point(-bounds.size.width * left, px(0.)),
         };
         // the opacity is set for prepaint too, as `Div` does: anything the child defers is drawn with it
         let opacity = (self.now.opacity < 1.).then_some(self.now.opacity);
@@ -1545,7 +1779,6 @@ mod tests {
         assert_eq!(small(Travel::By(0., 16.)), Travel::By(0., 8.));
         assert_eq!(small(Travel::By(-16., 0.)), Travel::By(-8., 0.));
         assert_eq!(small(Travel::OwnHeight), Travel::By(0., 8.));
-        assert_eq!(small(Travel::OwnWidthLeft), Travel::By(-8., 0.));
         assert_eq!(small(Travel::None), Travel::None);
     }
 
@@ -1792,21 +2025,86 @@ mod tests {
     }
 
     #[test]
-    fn the_playful_sidebar_springs_past_its_place_and_lands() {
+    fn the_playful_room_never_passes_its_place_and_lands() {
+        // The page, its text column and the margin must never overshoot: a shrink or a grow is
+        // one smooth flow, in either direction (owner, 6 Dec 2026).
         freeze(Some(Duration::ZERO));
         let mut p = Progress::new(false).forced_level(Level::Playful);
         p.step(true);
         assert_eq!((p.p(), p.moving()), (0., true));
-        freeze(Some(Duration::from_millis(75)));
-        p.advance();
-        assert!(p.p() > 0.5 && p.p() < 1., "{}", p.p());
-        freeze(Some(Duration::from_millis(150)));
-        p.advance();
-        assert!(p.p() > 1., "the spring passes its place: {}", p.p());
+        let mut last = 0.;
+        for ms in [25, 75, 150, 225, 299] {
+            freeze(Some(Duration::from_millis(ms)));
+            p.advance();
+            assert!(p.p() >= last, "the room went back at {ms} ms: {}", p.p());
+            assert!(p.p() <= 1., "past its place at {ms} ms: {}", p.p());
+            last = p.p();
+        }
         freeze(Some(Duration::from_millis(300)));
         p.advance();
         assert_eq!((p.shown(), p.p(), p.moving()), (true, 0., false));
+        // and out again, the same way
+        p.step(false);
+        let mut last = 0.;
+        for ms in [25, 75, 150, 225, 299] {
+            freeze(Some(Duration::from_millis(ms)));
+            p.advance();
+            assert!(p.p() >= last && p.p() <= 1., "out at {ms} ms: {}", p.p());
+            last = p.p();
+        }
+        freeze(Some(Duration::from_millis(300)));
+        p.advance();
+        assert_eq!((p.shown(), p.p(), p.moving()), (false, 0., false));
         freeze(None);
+    }
+
+    #[test]
+    fn the_drawer_flow_settles_without_passing_its_place() {
+        let over = Duration::from_millis(360);
+        let at = |from: f32, to: f32, v0: f32, ms: u64| {
+            drawer_flow(from, to, v0, Duration::from_millis(ms), over)
+        };
+        for (from, to) in [(0., 1.), (1., 0.)] {
+            // no release speed, a moderate and a hard flick toward the target, and two away
+            for v0 in [0., 2., 12., -2., -12.] {
+                let mut last = from;
+                for ms in [0, 10, 30, 60, 120, 240, 300, 359] {
+                    let x = at(from, to, v0, ms).expect("still moving");
+                    let (lo, hi) = (from.min(to) - 1e-4, from.max(to) + 1e-4);
+                    assert!(
+                        (lo..=hi).contains(&x),
+                        "{from}->{to} at {ms} ms v0 {v0}: {x}"
+                    );
+                    if v0 * (to - from) >= 0. {
+                        let behind = (x - last) * (to - from) < -1e-6;
+                        assert!(!behind, "{from}->{to} went back at {ms} ms: {last} -> {x}");
+                    }
+                    last = x;
+                }
+                assert_eq!(at(from, to, v0, 360), None, "it lands on time");
+                let late = at(from, to, v0, 359).expect("just before the end");
+                assert!((late - to).abs() < 0.02, "{from}->{to} v0 {v0}: {late}");
+            }
+        }
+        // the finger's speed carries into the settle: a flick toward the target is further along
+        let still = at(0., 1., 0., 40).expect("moving");
+        let flick = at(0., 1., 3., 40).expect("moving");
+        assert!(flick > still, "{still} vs {flick}");
+        // and it can never throw the drawer past its end
+        let hard = at(0., 1., 40., 40).expect("moving");
+        assert!(hard <= 1., "{hard}");
+        // a settle at its target is not a move at all
+        assert_eq!(at(1., 1., 0., 10), None);
+    }
+
+    #[test]
+    fn the_dragged_edge_bows_with_the_finger_and_settles_flat() {
+        assert_eq!(drag_bend(0.), 0.);
+        assert!((drag_bend(DRAG_BEND_FULL) - BEND).abs() < 1e-4);
+        assert_eq!(drag_bend(DRAG_BEND_FULL * 4.), BEND);
+        assert!((drag_bend(DRAG_BEND_FULL / 2.) - BEND / 2.).abs() < 1e-4);
+        // the bow follows the speed either way: dragging the drawer out or pushing it back
+        assert_eq!(drag_bend(-DRAG_BEND_FULL), BEND);
     }
 
     #[test]
@@ -1931,6 +2229,112 @@ mod tests {
         let mut gentle = Fade::new(false).forced_level(Level::Gentle);
         gentle.step(true);
         assert_eq!(gentle.frame().1, GENTLE_SHIFT, "the nudge is capped");
+        freeze(Some(GENTLE_MAX));
+        gentle.advance();
+        assert_eq!(
+            (gentle.p(), gentle.frame(), gentle.moving()),
+            (1., (1., 0.), false)
+        );
+        freeze(None);
+    }
+
+    /// A menu (design/motion.md, "Slash menu and menus"): it drops 4 px into place on the menu
+    /// spring and leaves back through the same 4 px over `--dur-exit`; Gentle has no spring, and
+    /// Off is the end state at once.
+    #[test]
+    fn the_menu_show_drops_in_on_the_spring_and_leaves_back() {
+        freeze(Some(Duration::ZERO));
+        let mut m = MenuShow::new(false).forced_level(Level::Playful);
+        assert_eq!(
+            m.frame(),
+            (0., -SHIFT_S),
+            "a fresh menu starts above its place"
+        );
+        m.step(true);
+        assert_eq!(m.p(), 0., "the first frame is the start, not a jump");
+        assert!(m.moving());
+        // half way in: fully there, with the menu spring's hair of overshoot just below its place
+        freeze(Some(MEDIUM / 2));
+        m.advance();
+        assert_eq!(m.p(), 1.);
+        let overshoot = m.frame().1;
+        assert!(overshoot > 0. && overshoot < 0.5, "{overshoot}");
+        freeze(Some(MEDIUM));
+        m.advance();
+        assert_eq!((m.p(), m.frame(), m.moving()), (1., (1., 0.), false));
+        // leaving: still where it is on the first frame, then back up through its 4 px as it fades
+        freeze(Some(Duration::ZERO));
+        m.step(false);
+        assert_eq!(m.frame(), (1., 0.));
+        freeze(Some(EXIT / 2));
+        m.advance();
+        assert!(m.p() > 0.85 && m.p() < 1., "{}", m.p());
+        assert!(
+            m.frame().1 < 0. && m.frame().1 > -SHIFT_S,
+            "{:?}",
+            m.frame()
+        );
+        freeze(Some(EXIT));
+        m.advance();
+        assert_eq!((m.p(), m.frame(), m.moving()), (0., (0., -SHIFT_S), false));
+        freeze(None);
+    }
+
+    /// Closing mid-open and opening mid-close both turn around from the value on screen; neither
+    /// starts from an end (motion.md §3 rule 3).
+    #[test]
+    fn the_menu_show_turns_around_without_a_jump() {
+        freeze(Some(Duration::ZERO));
+        let mut m = MenuShow::new(false).forced_level(Level::Playful);
+        m.step(true);
+        freeze(Some(Duration::from_millis(120)));
+        m.advance();
+        let opening = m.frame();
+        // the turn checks the unclamped value: a Playful opening is a hair past 1, where the
+        // clamped opacity no longer tells two frames apart
+        let opening_p = m.p;
+        // closed mid-open: it starts the exit where it is, not from full
+        freeze(Some(Duration::ZERO));
+        m.step(false);
+        assert_eq!(m.frame(), opening, "the turn keeps where it was");
+        assert_eq!(m.p, opening_p);
+        freeze(Some(Duration::from_millis(100)));
+        m.advance();
+        // past the opening's Playful overshoot and back inside 0..1, still on its way out
+        assert!(m.p < opening_p && m.p > 0. && m.p < 1., "{}", m.p);
+        let closing = m.frame();
+        let closing_p = m.p;
+        // opened mid-close: the other way, from the same place
+        freeze(Some(Duration::ZERO));
+        m.step(true);
+        assert_eq!(m.frame(), closing);
+        assert_eq!(m.p, closing_p);
+        freeze(Some(Duration::from_millis(30)));
+        m.advance();
+        assert!(m.p > closing_p, "{}", m.p);
+        freeze(Some(MEDIUM));
+        m.advance();
+        assert_eq!((m.p(), m.moving()), (1., false));
+        freeze(None);
+    }
+
+    /// Off draws the end state on the frame of the change; Gentle fades in without the spring.
+    #[test]
+    fn the_menu_show_is_instant_at_off_and_eases_at_gentle() {
+        let mut off = MenuShow::new(false).forced_level(Level::Off);
+        off.step(true);
+        assert_eq!((off.p(), off.frame(), off.moving()), (1., (1., 0.), false));
+        off.step(false);
+        assert_eq!(
+            (off.p(), off.frame(), off.moving()),
+            (0., (0., -SHIFT_S), false)
+        );
+
+        freeze(Some(Duration::ZERO));
+        let mut gentle = MenuShow::new(false).forced_level(Level::Gentle);
+        gentle.step(true);
+        let first = gentle.frame();
+        assert_eq!(first, (0., -SHIFT_S));
         freeze(Some(GENTLE_MAX));
         gentle.advance();
         assert_eq!(

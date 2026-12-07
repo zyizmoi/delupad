@@ -231,30 +231,33 @@ fn load(keys: &str, like: &KeyBinding) -> Option<KeyBinding> {
 mod tests {
     use super::{migrate_quick_switch, pc_binding, store, stored, unparse};
     use std::collections::BTreeMap;
-    /// The Perf HUD's ⌘⇧P is free on both keymaps: ⌘⇧P on the Mac and Ctrl+Shift+P on a PC (no
-    /// default uses either; the editor's Ctrl+P, Vim's up, is a different key).
+    /// The Perf HUD's keys are free on both keymaps: ⌘⇧P and ⌘⌥⇧P on the Mac, Ctrl+Shift+P and
+    /// Ctrl+Alt+Shift+P on a PC (no default uses either; the editor's Ctrl+P, Vim's up, is a
+    /// different key). The second is there because a browser may keep the first.
     #[cfg(feature = "perf-hud")]
     #[test]
-    fn perf_hud_key_is_shift_p_alone() {
-        let binding = gpui::KeyBinding::new("cmd-shift-p", crate::perf_hud::TogglePerfHud, None);
-        let keys: Vec<String> = if cfg!(target_os = "macos") {
-            binding.keystrokes().iter().map(unparse).collect()
-        } else {
-            pc_binding(binding)
-                .unwrap()
-                .keystrokes()
-                .iter()
-                .map(unparse)
-                .collect()
-        };
-        assert_eq!(
-            keys,
-            [if cfg!(target_os = "macos") {
-                "cmd-shift-p"
+    fn perf_hud_keys_are_p_with_shift_and_alt_shift() {
+        for (key, mac, pc) in [
+            ("cmd-shift-p", "cmd-shift-p", "ctrl-shift-p"),
+            ("cmd-alt-shift-p", "cmd-alt-shift-p", "ctrl-alt-shift-p"),
+        ] {
+            let binding = gpui::KeyBinding::new(key, crate::perf_hud::TogglePerfHud, None);
+            let keys: Vec<String> = if cfg!(target_os = "macos") {
+                binding.keystrokes().iter().map(unparse).collect()
             } else {
-                "ctrl-shift-p"
-            }]
-        );
+                pc_binding(binding)
+                    .unwrap()
+                    .keystrokes()
+                    .iter()
+                    .map(unparse)
+                    .collect()
+            };
+            assert_eq!(
+                keys,
+                [if cfg!(target_os = "macos") { mac } else { pc }],
+                "{key}"
+            );
+        }
     }
 
     #[test]

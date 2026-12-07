@@ -3,8 +3,8 @@
 //!
 //! * `__delu.state()` returns a JSON string: open note, reader status, notes with kind, state,
 //!   quote and the screen rectangle of the underline, plus the viewport.
-//! * `__delu.version()` returns the build's version (the page also has `<meta name="delu-version">`
-//!   and `version.json`).
+//! * `__delu.version()` returns the build's stamp, time included (the page also has
+//!   `<meta name="delu-version">` and `version.json`).
 //! * `__delu.startup()` returns the startup marks as JSON: navigation, the wasm fetch, compile and
 //!   instantiate, the library restore (file count), the fonts, the app's init, the first render and
 //!   the first frame, with each mark's page time in ms (src/startup.rs).
@@ -16,6 +16,8 @@
 //!   the last rendered frame (the frame the next click's hit test uses), as JSON, or `""`.
 //! * `__delu.hit(x, y)` returns the debug selectors under a point in that frame's hit test, nearest
 //!   first, as JSON. Together they show whether a tap reaches what the canvas paints.
+//! * `__delu.drag()` returns the held text drag's slot, word, gap, caret, pointer, drop target
+//!   and hit-test block as JSON (dev builds only, for QA probes).
 
 use std::cell::RefCell;
 
@@ -192,6 +194,19 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     });
     set("hit", hit.as_ref().clone());
     hit.forget();
+    // drag(): the held frame's geometry, for QA's text-drag assertions. The editor owns the
+    // probe; this module and the method are compiled only with the web debug-api feature.
+    let drag = Closure::<dyn Fn() -> String>::new(|| {
+        with_ws(|w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).text_drag_probe_json())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default()
+    });
+    set("drag", drag.as_ref().clone());
+    drag.forget();
     let lp = Closure::<dyn Fn(f64, f64) -> bool>::new(|x: f64, y: f64| {
         let Some((_, cx)) = HANDLE.with(|h| h.borrow().clone()) else {
             return false;
@@ -415,6 +430,19 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     });
     set("perf", perf.as_ref().clone());
     perf.forget();
+    // rewrap(clear?): the last 64 drawn frames' re-wrap state as JSON (the change and its legs, the
+    // window and pane, the text column, the note's fade, the level, the follow-up's request and
+    // run), for QA to assert on the frame that lands instead of a wall-clock wait. `rewrap(true)`
+    // empties it first. Web QA 74.
+    let rewrap = Closure::<dyn Fn(JsValue) -> String>::new(|clear: JsValue| {
+        if clear.as_bool().unwrap_or(false) {
+            crate::app::rewrap_frames_clear();
+            return "cleared".into();
+        }
+        crate::app::rewrap_frames()
+    });
+    set("rewrap", rewrap.as_ref().clone());
+    rewrap.forget();
     let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
     // Focus, blur, visibility and charging events feed the reader's gates.
     super::env::install_web(|| {

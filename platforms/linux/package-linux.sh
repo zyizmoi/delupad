@@ -11,13 +11,13 @@ else echo 'Install ImageMagick to generate the Linux icon.' >&2; exit 1
 fi
 features=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then features=(--features "$DELU_APP_FEATURES"); fi
-# The stamp for the names below, and the commit About shows. scripts/version.sh reads DELU_STAMP,
-# DELU_BUILD_ID and DELU_BUILD_NUMBER back when the caller (scripts/linux-personal.sh) passes them.
+# One stamp for the names, the desktop entry and the binaries: the container host names it, so the
+# time is the host's build time and never a second clock reading here.
+stamp=$(scripts/version.sh stamp); export DELU_STAMP="$stamp"
 DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
-stamp=$(scripts/version.sh stamp)
 personal=()
 if [ "${DELU_PERSONAL:-0}" = 1 ]; then personal=(--personal); fi
-name=$(scripts/version.sh artifact linux --format tar "${personal[@]+"${personal[@]}"}")
+name=$(scripts/version.sh artifact linux --arch "$(uname -m)" --format tar "${personal[@]+"${personal[@]}"}")
 name=${name%.tar.gz}
 out=${DELU_DIST_DIR:-dist/linux}
 cargo build --profile dist --locked -p delu-cli
@@ -36,7 +36,7 @@ awk -v v="$stamp" '/^Terminal=/ { print "X-Delu-Version=" v } { print }' platfor
 chmod 644 "$desktop"
 grep -qx "X-Delu-Version=$stamp" "$desktop" || { echo "the desktop entry lost X-Delu-Version=$stamp" >&2; exit 1; }
 for px in 16 32 48 64 128 256 512; do "$resize" apps/delu-pad/assets/branding/app-icon.png -resize ${px}x${px} "$stage/$name/share/icons/hicolor/${px}x${px}/apps/app.delu.pad.png"; done
-install -m644 LICENSE "$stage/$name/"
+install -m644 LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY.md "$stage/$name/"
 ldd "$stage/$name/bin/delu-pad" > "$stage/$name/runtime-libraries.txt"
 if grep -q 'not found' "$stage/$name/runtime-libraries.txt"; then cat "$stage/$name/runtime-libraries.txt" >&2; exit 1; fi
 tar -C "$stage" -czf "$out/$name.tar.gz" "$name"

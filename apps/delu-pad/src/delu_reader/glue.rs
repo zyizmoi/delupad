@@ -839,11 +839,15 @@ impl Workspace {
         self.reader.margin = Some(cx.new(|cx| {
             // the margin follows the text, the selection and the scroll, not the caret's blink
             let mut last = None;
+            let mut last_bounds = 0;
             cx.observe(&ed, move |_, ed, cx| {
                 let key = ed.read(cx).follow_key();
-                if last.replace(key) != Some(key) {
+                // Rows a held drag shifts move the cards without moving the key.
+                let bounds = super::margin::bounds_signature(ed.read(cx));
+                if last.replace(key) != Some(key) || last_bounds != bounds {
                     cx.notify();
                 }
+                last_bounds = bounds;
             })
             .detach();
             super::margin::MarginView::new(ws, ed.clone())

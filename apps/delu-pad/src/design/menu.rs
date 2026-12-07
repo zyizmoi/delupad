@@ -164,8 +164,11 @@ pub struct Popover {
     first_row: bool,
     /// Takes the focus even from a page or field with the caret (`take_focus`).
     grab: bool,
-    /// How far through its exit it is (`motion::presence`), while the caller still draws it after closing.
+    /// The caller's state says closed but it draws the menu for its exit (`motion::presence`);
+    /// the menu's own presence decides how far along it is.
     leaving: Option<f32>,
+    /// Tests: a name `debug_bounds` can find the menu by.
+    debug: Option<&'static str>,
 }
 element!(Popover, parent);
 
@@ -193,6 +196,32 @@ pub fn while_leaving<R>(progress: Option<f32>, build: impl FnOnce() -> R) -> R {
     out
 }
 
+/// A menu's data while it is open or on its way out: the live one, else the copy kept from its
+/// last open frame, for [`motion::presence`](super::motion::presence)'s exit. `None` once the
+/// exit is over, and the copy dropped. GPUI drops an element on the frame its state says it is
+/// gone, so a menu asks here every frame and draws what it gets; the caller passes the returned
+/// progress to [`while_leaving`] (its menu draws its own exit). Off returns the live data on the
+/// frame it closes and nothing after, as before.
+pub fn show_while_leaving<T: Clone>(
+    last: &std::cell::RefCell<Option<T>>,
+    live: Option<&T>,
+    kind: &'static str,
+    window: &Window,
+) -> (Option<T>, Option<f32>) {
+    let pres = super::motion::presence(kind, 0, live.is_some(), window);
+    if let Some(live) = live {
+        last.replace(Some(live.clone()));
+    }
+    if !pres.shown() {
+        last.take();
+        return (None, None);
+    }
+    (
+        live.cloned().or_else(|| last.borrow().clone()),
+        pres.leaving(),
+    )
+}
+
 impl Popover {
     pub fn new(id: impl Into<ElementId>) -> Self {
         let id = id.into();
@@ -209,12 +238,20 @@ impl Popover {
             first_row: false,
             grab: false,
             leaving: EXITING.get(),
+            debug: None,
         }
     }
-    /// The caller's state says closed but it draws the menu for its exit (`motion::presence`): it fades
-    /// out and moves back 4 px, over `--dur-exit`.
+    /// The caller's state says closed but it draws the menu for its exit (`motion::presence`): it
+    /// fades out and moves back 4 px, over `--dur-exit`. The number only says it is leaving; the
+    /// menu's own presence ([`motion::MenuShow`](super::motion::MenuShow)) carries how far, so a
+    /// close mid-open or an open mid-close turns around from where it is.
     pub fn leaving(mut self, progress: Option<f32>) -> Self {
         self.leaving = progress;
+        self
+    }
+    /// Tests: draw with this [`debug_bounds`](gpui::VisualTestContext) name.
+    pub fn debug_selector(mut self, name: &'static str) -> Self {
+        self.debug = Some(name);
         self
     }
     /// A column of menu rows, `PAD` above and below them (rows keep `PAD` from the sides), `min-w-32`.
@@ -296,6 +333,8 @@ impl Popover {
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (g, menu, padded) = (geo(), self.menu, self.padded);
+        // drawn for its exit: closed, paint only, and it must not keep the keys
+        let leaving = self.leaving.is_some();
         set_viewport(window);
         let fit = self.fit.map(|h| {
             let id = self.id.clone();
@@ -337,7 +376,15 @@ impl RenderOnce for Popover {
                 if self.sub && FOCUS_SUB.with(|f| f.take()) {
                     focus_first_later(&rows, &handle, window);
                 }
-                (Some((handle, close, k)), Some(rows))
+                // The menu is closed: the keys go back on the frame it closes, not when its last
+                // frame disappears (a fading menu must not hold the caret or answer a key).
+                if leaving && handle.is_focused(window) {
+                    let back = k.read(cx).back.clone();
+                    if let Some(back) = back {
+                        window.focus(&back, cx);
+                    }
+                }
+                ((!leaving).then_some((handle, close, k)), Some(rows))
             }
             None => (None, None),
         };
@@ -382,15 +429,36 @@ impl RenderOnce for Popover {
                 }),
             _ => d,
         };
-        // it drops 4 px into place as it fades in, once per opening (design/motion.md, "Slash menu and menus")
-        let arriving = super::motion::arrive(format!("{:?}-arrive", self.id), d)
-            .from(0., -super::motion::SHIFT_S)
-            .spring(0.72)
-            .over(super::motion::MEDIUM)
-            .leave_if(self.leaving);
+        // Its own presence, keyed by the menu: it drops 4 px into place on the menu spring and
+        // leaves back through them, turning around from wherever it is, so a close mid-open or an
+        // open mid-close never jumps (design/motion.md, "Slash menu and menus"). Off is the end
+        // state and asks for no frame.
+        let show = window
+            .use_keyed_state((self.id.clone(), "show"), cx, |_, _| {
+                super::motion::MenuShow::new(false)
+            })
+            .clone();
+        let mut moving = false;
+        let (opacity, dy) = show.update(cx, |s, _| {
+            s.step(self.leaving.is_none());
+            moving = s.moving();
+            s.frame()
+        });
+        if moving {
+            window.request_animation_frame();
+        }
+        let d = d.when_some(self.debug, |d, name| {
+            d.debug_selector(move || name.to_owned())
+        });
+        // on its way out it is paint only: the press that closed it, and any press while it
+        // fades, belong to what is under it (a fading row must not answer for its old place)
+        let mut child = super::motion::fade_shift(dy, opacity, d);
+        if self.leaving.is_some() {
+            child = child.muted();
+        }
         MenuScope {
             id: self.id,
-            child: arriving.into_any_element(),
+            child: child.into_any_element(),
             rows,
         }
     }
@@ -1217,6 +1285,13 @@ impl MenuItem {
         self
     }
     /// Keeps a glyph's room before the label though there is none (`data-inset`).
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(
+            dead_code,
+            reason = "native-only: the 组件库 panel (its only caller) is not compiled in the browser"
+        )
+    )]
     pub fn inset(mut self) -> Self {
         self.inset = true;
         self

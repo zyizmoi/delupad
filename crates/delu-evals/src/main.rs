@@ -53,6 +53,126 @@ mod live;
 #[cfg(not(target_arch = "wasm32"))]
 mod voice_cli;
 
+/// The default eval input folders, resolved at run time.
+#[cfg(not(target_arch = "wasm32"))]
+mod paths {
+    use std::path::{Path, PathBuf};
+
+    /// The repository root: the nearest ancestor of the working directory whose `Cargo.toml`
+    /// declares a `[workspace]`.
+    ///
+    /// Resolved at run time: a worktree warmed from another worktree's `target/` can keep that
+    /// target's `delu-evals` binary, and a build-time `CARGO_MANIFEST_DIR` would then read the
+    /// other checkout's datasets. Falls back to the build-time root when the walk finds nothing
+    /// (the binary run outside the repository), and says so.
+    pub fn root() -> PathBuf {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        if let Some(root) = find_root(&cwd) {
+            return root;
+        }
+        let baked = baked_root();
+        eprintln!(
+            "delu-evals: no Cargo.toml with a [workspace] table above {}; using the build-time root {}",
+            cwd.display(),
+            baked.display()
+        );
+        baked
+    }
+
+    /// `evals/<sub>` under the repository root: the default input of an eval subcommand.
+    pub fn evals(sub: &str) -> PathBuf {
+        root().join("evals").join(sub)
+    }
+
+    /// The nearest directory at or above `start` whose `Cargo.toml` has a `[workspace]` table.
+    ///
+    /// A line scan, not a TOML parse: the workspace table is always written `[workspace]`, and
+    /// delu-evals has no TOML dependency for its binary.
+    fn find_root(start: &Path) -> Option<PathBuf> {
+        start.ancestors().find_map(|dir| {
+            let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+            if manifest
+                .lines()
+                .any(|l| l.trim_start().starts_with("[workspace]"))
+            {
+                Some(dir.to_path_buf())
+            } else {
+                None
+            }
+        })
+    }
+
+    /// The root baked into the binary at build time (`crates/delu-evals` is two levels below it).
+    fn baked_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{evals, find_root};
+        use std::fs;
+        use std::path::{Path, PathBuf};
+
+        fn scratch(name: &str) -> PathBuf {
+            let dir = std::env::temp_dir()
+                .join(format!("delu-evals-paths-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+
+        #[test]
+        fn a_temp_workspace_is_the_root_not_the_build_tree() {
+            let dir = scratch("workspace");
+            fs::write(
+                dir.join("Cargo.toml"),
+                "[workspace]\nresolver = \"2\"\nmembers = [\"crates/a\"]\n",
+            )
+            .unwrap();
+            let nested = dir.join("crates/a/src");
+            fs::create_dir_all(&nested).unwrap();
+            fs::write(
+                dir.join("crates/a/Cargo.toml"),
+                "[package]\nname = \"a\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+            )
+            .unwrap();
+            assert_eq!(find_root(&dir), Some(dir.clone()));
+            assert_eq!(find_root(&nested), Some(dir.clone()));
+            // The bug: a binary built in another checkout answered with its build tree.
+            let built = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .ancestors()
+                .nth(2)
+                .unwrap();
+            assert_ne!(find_root(&nested).as_deref(), Some(built));
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn a_package_manifest_alone_is_skipped() {
+            let dir = scratch("package");
+            fs::write(
+                dir.join("Cargo.toml"),
+                "[package]\nname = \"a\"\nversion = \"0.0.0\"\n",
+            )
+            .unwrap();
+            let nested = dir.join("src");
+            fs::create_dir_all(&nested).unwrap();
+            assert_ne!(find_root(&nested).as_deref(), Some(dir.as_path()));
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn evals_resolve_under_the_workspace_root() {
+            // `cargo test` starts in crates/delu-evals, inside this repository's workspace.
+            assert_eq!(evals("data"), super::root().join("evals/data"));
+            assert!(evals("data").is_dir(), "{}", evals("data").display());
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod cli {
     use std::path::{Path, PathBuf};
@@ -145,7 +265,7 @@ mod cli {
             Self {
                 client: "mock".into(),
                 split: None,
-                data: PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../evals/data")),
+                data: crate::paths::evals("data"),
                 out: None,
                 compare: None,
                 tolerance: 0.02,
@@ -740,6 +860,8 @@ mod cli {
                 (a.client.as_str(), a.split, a.tolerance, a.max_usd),
                 ("mock", None, 0.02, 0.50)
             );
+            // The default dataset is the one under the tree the binary runs in.
+            assert_eq!(a.data, crate::paths::evals("data"));
             let a = args(&[
                 "--split",
                 "held_out",
@@ -753,6 +875,12 @@ mod cli {
             assert_eq!(a.split, Some(Split::HeldOut));
             assert_eq!(a.out, Some(PathBuf::from("x.json")));
             assert_eq!(a.tolerance, 0.1);
+        }
+
+        #[test]
+        fn an_explicit_data_flag_wins() {
+            let a = args(&["--data", "elsewhere"]).unwrap().unwrap();
+            assert_eq!(a.data, PathBuf::from("elsewhere"));
         }
 
         #[test]

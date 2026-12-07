@@ -242,12 +242,31 @@ impl Editor {
         }
     }
 
-    /// Pane size for this frame's layout (last frame's page viewport).
+    /// Pane size for this frame's layout: the width the page is laid out at now
+    /// (`design::measure`, set in prepaint just before this render) with the page viewport's
+    /// height (a frame behind, and unchanged by the sidebar). The page publishes its viewport in
+    /// its own prepaint, after this render — using its width would lay the text column and the
+    /// margin out for the room the last frame had, so the page sat a half-room off on the frame
+    /// the sidebar landed (`design::measure`).
     pub(super) fn pane_size(&self) -> Size<Pixels> {
         let v = self.page.viewport_bounds().size;
+        // The measured pane when the wrapper has reported it this frame; on the frame a viewport
+        // change invalidates the cached view, the editor renders before the wrapper's prepaint,
+        // and the page's own viewport is still the window, not the window less the sidebar. The
+        // workspace records the frame's pane width before any of this, so use that instead: the
+        // full-window fallback laid the column out 100 px right, clipped, for one frame (web QA
+        // 72 N1).
+        let w = crate::design::measure::reported_width()
+            .map(px)
+            .or_else(|| {
+                let pane = crate::delu_mobile::metrics::pane_w();
+                (pane > 0.).then_some(px(pane))
+            })
+            .unwrap_or(v.width);
         if v.width > px(0.) {
-            PANE.with(|p| p.set(v));
-            v
+            let size = size(w, v.height);
+            PANE.with(|p| p.set(size));
+            size
         } else {
             PANE.with(|p| p.get())
         }
@@ -333,6 +352,29 @@ impl Editor {
         self.margin
             .column
             .set((self.layout.ml, self.layout.content));
+        // The text column's width for the animated re-wrap: a change here (the sidebar's room
+        // landing, a window or panel resize, focus mode, the margin appearing) glides the visible
+        // words from their old places to the new ones (reflow_anim).
+        // A text drag owns the paint: the re-wrap stands down for its duration (a width change
+        // during a drag snaps rather than pulls glyphs out from under the pointer).
+        if self.text_drag.is_some() {
+            self.reflow.borrow_mut().cancel();
+        }
+        let animate = self.text_drag.is_none();
+        let width_changed = self
+            .reflow
+            .borrow_mut()
+            .set_width(self.layout.content, animate);
+        // The column's painted place, for a glide when it moves without the sidebar's own slide
+        // (a window or panel resize, the landing's re-centring). The slide owns its frames, but a
+        // frame that changed the text column's width re-centres it: that glide starts here even if
+        // the sidebar's own slide is still running (the landing is that frame).
+        if let Some(left) = crate::design::measure::reported_left() {
+            let settled = !crate::delu_mobile::metrics::sidebar_moving() || width_changed;
+            self.reflow
+                .borrow_mut()
+                .set_column(left + self.layout.ml, settled, animate);
+        }
     }
 
     /// The outline's width with every row whole (semibold, as the current row

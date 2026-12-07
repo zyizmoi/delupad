@@ -26,6 +26,9 @@ profile=${FAST:+release}; profile=${profile:-web}
 # FAST builds also get the "via dev proxy" providers (feature dev-proxy); the release build never does.
 features=(); # window.__delu (src/delu_reader/debug.rs, feature debug-api) is dev only too: it reads note text for any script on the page.
 if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed,debug-api); fi
+# The Perf HUD is a dev overlay: only a quick build that asks for it passes the feature
+# (`PERF_HUD=1`, set by scripts/web-dev.sh). The release build and CI's FAST build ask for nothing.
+if [ -n "$FAST" ] && [ -n "${PERF_HUD:-}" ]; then features+=(--features perf-hud); fi
 cargo build --profile $profile --target wasm32-unknown-unknown -p delu-pad --bin delu-pad "${features[@]}"
 "$wb" --target web --no-typescript --out-name delu_pad --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/delu-pad.wasm"
 if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
@@ -33,9 +36,10 @@ if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
     "$out/delu_pad_bg.wasm" -o "$out/delu_pad_bg.wasm.opt" && mv "$out/delu_pad_bg.wasm.opt" "$out/delu_pad_bg.wasm"
 fi
 # The build stamp (docs/development/versioning.md): version.json and a <meta name="delu-version"> so a
-# bug report from a browser can say which build it is. About 150 bytes. The commit date, not the build
-# time, keeps the output reproducible. The wasm itself learns its commit only from DELU_BUILD_ID (set
-# by the nightly), so a local commit never forces a rebuild; __delu.version() reports the page stamp.
+# bug report from a browser can say which build it is, and which UTC time it was built. About 150 bytes.
+# The stamp is the watcher's own time: each rebuild takes a new one (scripts/web-dev.sh). It is written
+# after cargo and never passed to it, so a rebuild with nothing new to compile compiles nothing; the web
+# app reads the meta at startup (apps/delu-pad/src/buildinfo.rs). SOURCE_DATE_EPOCH makes it reproducible.
 root=$repo
 stamp=$("$root/scripts/version.sh" stamp)
 pre=${stamp%%+*}
@@ -47,6 +51,8 @@ mkdir -p "$out/libraries"
 mkdir -p "$out/icons"
 cp "$here"/icons/* "$out/icons/"
 cp "$here/index.html" "$here/manifest.webmanifest" "$out/"
+# The licence files ship with the download; the page never fetches them.
+cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$repo/THIRD_PARTY.md" "$out/"
 sed "s|name=\"delu-version\" content=\"[^\"]*\"|name=\"delu-version\" content=\"$stamp\"|" "$out/index.html" > "$out/index.html.tmp" && mv "$out/index.html.tmp" "$out/index.html"
 cp "$here/icons/favicon.ico" "$out/favicon.ico"
 # CSP: hash every inline script of the page (they change with the file, so the hashes are computed here), and

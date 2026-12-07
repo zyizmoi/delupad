@@ -1,8 +1,10 @@
 #!/bin/zsh
 # Build the Android APK: the Rust cdylib (cargo-ndk), the demo library, then Gradle.
-# Every output is named from the build stamp (scripts/version.sh stamp, e.g. 0.1.0+befd573): the
-# version, the commit and -dirty when the tree has changes; a release at a tag drops the commit.
+# Every output is named from the build stamp (scripts/version.sh stamp, e.g.
+# 0.1.0+20261207T0412Z.befd573): the version, the UTC build time, the commit and -dirty when the tree
+# has changes; a release at a tag drops the commit, never the time.
 # usage: scripts/android-build.sh                    -> target/android/delu-pad-<stamp>-arm64-debug.apk
+#                                                       (with the Perf HUD; the release variant never has it)
 #                                                       (plus the stable link target/android/delu-pad-latest.apk)
 #        VARIANT=release scripts/android-build.sh    -> target/android/delu-pad-<stamp>-arm64-release.apk,
 #                                                       signed with the release key from the macOS keychain
@@ -137,10 +139,16 @@ if [ "$allow_unsigned" = 1 ] && [ "$variant" != release ]; then echo "ALLOW_UNSI
 if [ "$allow_unsigned" = 1 ] && [ "$format" = apk ]; then apk=app/build/outputs/apk/release/app-release-unsigned.apk; fi
 if (( personal )) && [ "$format" != apk ]; then echo "android-build.sh: --personal builds an APK, not $format" >&2; exit 2; fi
 
-# The personal build's features: the Perf HUD, and the key baked in by build.rs (app Cargo.toml
-# `personal`). It is the debug variant, so Gradle signs with the debug key; a release file never is.
+# The personal build bakes in the key from build.rs (app Cargo.toml `personal`); every debug
+# build, personal or not, has the Perf HUD. It is the debug variant, so Gradle signs with the debug
+# key; a release file never is.
 features=()
 feature_list=()
+# Every debug APK is a dev build and carries the Perf HUD (Ctrl+Shift+P); the release variant
+# never does, and the feature is not a default of the app either.
+if [ "$variant" = debug ]; then
+  feature_list+=(perf-hud) # debug only: a release variant adds no dev features
+fi
 # A profiling build keeps the symbol table so a phone trace or a backtrace names our functions;
 # it costs APK size (about 45 MB) and nothing in memory, since symbols are outside every load
 # segment.
@@ -148,9 +156,10 @@ if (( symbols )); then
   export CARGO_PROFILE_ANDROID_STRIP=none
 fi
 if (( personal )); then
-  feature_list+=(personal perf-hud)
+  feature_list+=(personal)
   # The repo's CPU budget (docs/development/build-budget.md) for a heavy build on the owner's Mac.
-  export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}
+  # Unconditional: scripts/cargo-cache.sh fills an unset CARGO_BUILD_JOBS with the single-build default.
+  export CARGO_BUILD_JOBS=3
 fi
 # `--trace` for a build that can record a phone trace; the personal build has it through perf-hud.
 if (( trace )); then
@@ -211,12 +220,16 @@ cargo ndk -t $abi -o "$host/jniLibs" build --profile $profile -p delu-pad --lib 
 mkdir -p "$host/assets"
 cp apps/delu-pad/demo/demo.qmdb "$host/assets/demo.qmdb"
 rm -f "$host/assets/delu.qmdb"
+# The project licence and the upstream MIT notice travel inside the APK, as in every other package.
+mkdir -p "$host/assets/legal"
+cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$root/THIRD_PARTY.md" "$host/assets/legal/"
 
 cd platforms/android
 [ -x ./gradlew ] || { echo "platforms/android/gradlew is missing (gradle wrapper --gradle-version 8.11.1)" >&2; exit 1; }
-# The version comes from the one stamp above: versionName <version>+<sha7>[-dirty] and versionCode
-# the build number (strictly increasing; docs/development/versioning.md). A nightly (DELU_PRERELEASE
-# set by scripts/version.sh nightly-env) is the separate app app.delu.pad.nightly with its own code space.
+# The version comes from the one stamp above: versionName <version>+<UTC time>[.<sha7>[-dirty]] and
+# versionCode the build number (strictly increasing; docs/development/versioning.md). A nightly
+# (DELU_PRERELEASE set by scripts/version.sh nightly-env) is the separate app app.delu.pad.nightly
+# with its own code space.
 if [ -n "${DELU_PRERELEASE:-}" ]; then
   version_args=(-PdeluVersionName="$stamp" -PdeluVersionCode="$DELU_BUILD_NUMBER" -PdeluNightly=1)
 else

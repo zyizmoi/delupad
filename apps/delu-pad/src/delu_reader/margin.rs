@@ -86,6 +86,19 @@ pub(crate) struct MarginView {
     last_sheet: std::cell::RefCell<Option<Card>>,
 }
 
+/// What the margin places its cards from besides the editor's follow key: the painted top of
+/// every block on screen. A held text drag shifts rows without moving the selection, the scroll or
+/// the column, so the key alone would keep a cached card where the rows used to be (web QA 74 N2).
+pub(crate) fn bounds_signature(ed: &Editor) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = rustc_hash::FxHasher::default();
+    let bounds = ed.block_bounds.borrow();
+    for (id, b) in bounds.iter() {
+        (id.0, f32::from(b.origin.y).to_bits()).hash(&mut h);
+    }
+    h.finish()
+}
+
 impl MarginView {
     pub(crate) fn new(ws: WeakEntity<Workspace>, editor: Entity<Editor>) -> Self {
         Self {
@@ -133,6 +146,9 @@ impl Render for MarginView {
         let ed = self.editor.read(cx);
         let oy = ed.content_origin.get().y;
         let (ml, content) = ed.margin.column.get();
+        // The text column's own x glide (`reflow_anim`): the margin follows the prose it anchors,
+        // cards and glyph gutter alike, so a re-wrap or a resize carries it with the words.
+        let cards_x = ed.reflow_cards_x();
         let bounds = {
             let cur = ed.block_bounds.borrow();
             if cur.is_empty() {
@@ -169,6 +185,13 @@ impl Render for MarginView {
         if crate::delu_mobile::metrics::current_shape()
             == crate::delu_mobile::metrics::MarginShape::Gutter
         {
+            // The gutter draws no in-flow card, so the room an earlier shape asked the editor to
+            // leave under a block is not the page's any more: drop it (and lay the page out).
+            if crate::delu_mobile::metrics::inflow().is_some() {
+                crate::delu_mobile::metrics::set_inflow(None);
+                let editor = self.editor.clone();
+                window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
+            }
             let calm = ws.read(cx).reader.calm;
             return self.gutter_view(
                 &cards,
@@ -176,6 +199,7 @@ impl Render for MarginView {
                 &bounds,
                 f32::from(oy),
                 (ml, content),
+                cards_x,
                 (calm, replying.is_some()),
                 (field, heights, now),
                 window,
@@ -216,12 +240,27 @@ impl Render for MarginView {
         // the card column: just right of the text column, or at the panel's left edge
         let calm = ws.read(cx).reader.calm;
         let base = if composed {
-            ml + content
+            let mut x = ml
+                + content
                 + if calm {
                     super::state::DELU_GAP
                 } else {
                     COLUMN_GAP
                 }
+                + f32::from(cards_x);
+            // While the column glides (a 1440 to 1280 step, the landing) the card column is
+            // still at its old place for a few frames: keep its right edge inside the pane then,
+            // rather than letting the card text run past the window (web QA 72 N4). At rest the
+            // cards fit by construction, and a frame that has not started gliding keeps the
+            // paint it had even where the new window clips it.
+            if cards_x != px(0.) {
+                let pane = crate::delu_mobile::metrics::pane_w();
+                let margin = crate::delu_mobile::metrics::margin_w();
+                if pane > 0. && margin > 1. {
+                    x = x.min((pane - margin).max(0.));
+                }
+            }
+            x
         } else {
             PANEL_LEFT
         };
@@ -476,6 +515,10 @@ impl Render for MarginView {
                         )
                     });
                 div()
+                    .debug_selector({
+                        let id = c.id.clone();
+                        move || format!("mn-card-{id}")
+                    })
                     .absolute()
                     .top(px(top))
                     .left(px(if open && !c.is_own() {
@@ -598,6 +641,7 @@ impl MarginView {
         bounds: &HashMap<BlockId, Bounds<Pixels>>,
         oy: f32,
         (ml, content): (f32, f32),
+        cards_x: Pixels,
         (calm, replying): (bool, bool),
         (field, heights, now): (
             Entity<crate::input::TextField>,
@@ -725,7 +769,7 @@ impl MarginView {
                 div()
                     .absolute()
                     .top_0()
-                    .left(px(text_right + gap))
+                    .left(px(text_right + gap + f32::from(cards_x)))
                     .h_full()
                     .child(glyph_gutter(&items, width, pick)),
             )

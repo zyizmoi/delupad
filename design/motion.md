@@ -99,8 +99,8 @@ The last column is what Gentle plays; Off draws every surface at its end state a
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Sidebar hide and show (⌘\\) | The sidebar's room opens or closes in one layout at the end; until then the page keeps its width, its content glides half the room's delta by a prepaint offset, and the sidebar slides over it locked to the same progress. Reopening mid-move turns it around from where it is. Playful springs it (ζ 0.70, 300 ms) and bends the sidebar's 1 px edge into the page (T3's page turned down, up to 14 px, straight by 70 %); Gentle eases it (200 ms in, 140 ms out) with a straight edge; Off is instant | `SIDEBAR_SPRING` 300 ms / `SIDEBAR_IN` 200, `SIDEBAR_OUT` 140, `BEND` 14 px | The room lands at once, no glide or bend |
-| Drawer (medium) | Scrim fades; the drawer springs in from the left edge by its own width (ζ 0.62, 360 ms). Closing: slides out, scrim fades | `--spring` 360 ms in, `--dur-exit` out | Scrim and drawer ease, 200 ms, 8 px |
+| Sidebar hide and show (⌘\\) | The sidebar's room opens or closes in one layout at the end; until then the page keeps the width it had, so nothing re-wraps during the slide; when the room lands, the new wrap is laid out once and every word glides to its new place (see "Text re-wraps", below): its paper runs under the panel for the whole move, so the room the panel frees is paper on every frame (never the window's grey), and its content glides by a prepaint offset (half the room's delta when it is centred, the whole delta when it is anchored to the pane's left edge). The bar's leading cluster (the pair, the breadcrumb, the title) glides by the bar's own delta, from its place with the sidebar to its place without it, so it lands with no step and never enters the macOS traffic lights; the toggle stands at their inset, handed over between the sidebar's header and the bar at the same pixel. Nothing passes its place: the room never overshoots (owner, 6 Dec 2026). Reopening mid-move turns it around from where it is. Playful glides it over 300 ms and bends the sidebar's 1 px edge into the page (T3's page turned down, up to 14 px, straight by 70 %); Gentle eases it (200 ms in, 140 ms out) with a straight edge; Off is instant | `SIDEBAR_MOVE` 300 ms / `SIDEBAR_IN` 200, `SIDEBAR_OUT` 140, `BEND` 14 px | The room lands at once, no glide or bend |
+| Drawer (medium) | Scrim and drawer move as one flow: the drawer follows a finger 1:1, and a tap settles it in from the left edge by its own width on a critically damped curve (360 ms in, 240 out; 200/140 at Gentle), so it never bounces past its place (owner, 6 Dec 2026). Its leading edge bows into the page while it moves (T3, up to 14 px) and is straight at rest; a drag's speed carries into the settle. Closing by tap, Esc or a swipe: the same flow out | `SHEET` 360 in / `MEDIUM` 240 out, `BEND` 14 px | Off: instant, straight edge. A finger still moves it |
 | Folder open and close | Children fade in 4 px down, staggered; the chevron swaps. Closing is instant | `--dur-short`, `--shift-s`, `--stagger` | Instant |
 | Row hover | Background colour | `--dur-micro` | Same |
 | Press, any button | 1 px down | `--dur-micro`, `--nudge` | Colour only |
@@ -158,6 +158,46 @@ These are the owner-picked ideas from [docs/plans/gpu-ui-ideas.html](../docs/pla
 | A3 The save pulse | A 2 px pear (`--hl`) line along the status hairline, one `--dur-short` breath per write that reaches disk, at most one per 2 s | One breath | Text only | Text only |
 
 **Off** here is the OS's reduced-motion setting, which maps to Off for these effects as for everything else. W3 also has a switch (Appearance › Paragraph fog, or ⌘⇧F); W5 is always on as text, with only its hint governed by the level. Cost: W2 four quads for 90 ms; W3 one quad per visible block outside the paragraph, static after the 240 ms fade; W5 one text run and one quad for 700 ms after a 400 ms wake-up; A3 one quad for 160 ms. No layout pass, no shaping, and no frame at rest.
+
+### Re-wraps (a width change)
+
+Whenever the text column's width or place changes — the sidebar's room landing, a window or panel
+resize, focus mode, the margin appearing, a breakpoint — the layout changes at once and the paint
+follows it: every word is drawn where it was, then glides to its new place, so a re-wrap never
+snaps. Rows after a paragraph whose height changed are painted moved by that change, and the
+margin cards read the same offsets, so they follow their paragraph. A further width change
+mid-glide (a drag of the window's edge) retargets from the painted place, never from the layout.
+Paint only: one layout, no second pass, no shaping (`editor/reflow_anim.rs`; the offsets are
+`text_reflow`'s, the table is the text drag's `ReflowPaint`).
+
+- Only visible paragraphs, and only the words that moved; a paragraph over 480 units snaps with
+  the rest (about a screen of prose), and at most 240 rows glide at once.
+- The glide is a critically damped spring: 160 ms at Playful, 110 ms at Gentle, no overshoot
+  either way; the last frame is the rest layout exactly. Off (and reduced motion) lays the wrap
+  out and paints it at once, and drops a glide already in flight when the level changes.
+- The change's first frame paints the old wrap, never a pile at the paragraph's origin; the
+  margin cards follow the same offsets frame by frame, so they land with the text.
+- Nothing runs at rest: the editor asks for a frame only while a glide moves.
+- Cost: the first width change after a load is a full shaped-layout and row-cache miss plus the
+  platform's forced resize frame (`gpui_web`'s ResizeObserver asks for `force_render` so the
+  canvas is never presented stretched). The re-wrap capture is not its driver: at Off, with no
+  capture, the same frame measured as heavy or heavier (35.8 ms against 19.9 ms in one pair),
+  and the frames after it were 2–5 ms with the caches warm. A viewport change asks for one
+  follow-up frame, at every level, so a frame that laid out from the pre-resize width is
+  followed by the right one.
+
+### Text drag (a carried run)
+
+The run the finger carries is already laid out in the shape it will have when it is dropped. The
+paragraph opens a gap of that exact shape, row for row: the first line is as wide as the room left
+on the slot's row, and the later lines break at the column, at the same words as the drop. The
+grabbed word stays under the finger; the other words reflow around it. Moving the carry onto the
+opening is then a pure translation — releasing changes nothing on screen but the selection fill
+and the lift settling. One would-be layout per slot change feeds both the opening and the carry;
+a pointer move inside a slot only translates it and shapes nothing. On a slot change the words
+glide from their painted places on the same critically damped spring as a re-wrap (160 ms
+Playful, 110 ms Gentle, never overshooting); Off and reduced motion snap. A refused slot keeps
+the last valid shape. No shaping per frame, no work at rest, one bounded word table per drag.
 
 ### Highlights and underlines
 
@@ -497,25 +537,25 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 | First-run hello (wiggle, then a peek) | Built: plays once on the first-run page, which now shows Delu's tile instead of the illustration |
 | Check me press hop | Built on the desktop top bar; the phone dock button does not hop yet |
 | Theme blink (veil and Delu's blink) | Built |
-| Menus, submenus, dropdowns, dialogs | Built, with exits. The editor's menus (block, right-click, link, emoji, cover, button, reminder and the rest of `Menu`) fade out over `--dur-exit` from the state they had (`render_overlays`). A menu that closes because an item was chosen also fades (the menu does not know why it closed); the block still changes on the same frame |
+| Menus, submenus, dropdowns, dialogs | Built, with exits, and reversible. Every `Popover` carries its own presence (`motion::MenuShow`, keyed by the menu): it drops its 4 px on the menu spring and leaves back through them over `--dur-exit`, turning around from where it is if it is opened again mid-fade. The editor's menus (block, right-click, link, emoji, cover, button, reminder and the rest of `Menu`), the history list, the sidebar's row and library menus, 回收站's row and 自动删除 menus, the breadcrumb's menu, and 外观's theme and font lists and 通用's pickers all keep their state (or a copy of it) for the exit; a menu closed by choosing a row also fades, and the block still changes on the same frame. A fading menu registers no hitboxes (`motion::inert`), so the next press belongs to the page under it |
 | Palette and its scrim | Built, with the panel's spring, the exit and the staggered first results (45 ms × 6, once per opening) |
 | Toast arrival | Built (the exit is the fade that was there) |
-| Phone bottom sheet rise, tablet drawer slide and scrim | Built: both spring in (ζ 0.62, 360 ms). Release-after-drag does not spring on native yet (the web build does) |
+| Phone bottom sheet rise, tablet drawer slide and scrim | The sheet: built, it springs in (ζ 0.62, 360 ms); a release after a drag settles on the web build only. The library drawer: built as one flow (`DrawerFlow`), the drawer follows a finger 1:1 and a tap or release settles it on the critically damped `motion::drawer_flow` (360 ms in, 240 out; 200/140 at Gentle) with the leading edge's bow (T3) drawn while it moves and straight at rest |
 | Consent sheet | Built, with its exit: the scrim fades in and the card rises on a phone; both stay for `--dur-exit`, the scrim fading and the card sliding back down (`delu_consent.rs`) |
 | Underline draw-in, highlight sweep | Built |
 | Margin note arrival and card opening | Built, on the card spring (ζ 0.70, 280 ms). Dismiss fades the card out over the strip, and the strip fades out over its last `--dur-exit` before the 8 s undo window ends (one extra callback). Closing an open card fades its surface out. Pin has Delu's reaction but no card exit |
 | Switch thumb pop | Built |
 | Note open fade, settings page arrival | Built. The settings page's fade is reversible (`motion::Fade`): it arrives 16 px up over `--dur-medium`, and on the way out it stays drawn where it is over `--dur-exit` while the place it returns to is drawn under it |
-| Desktop and tablet sidebar, every screen | Built (motion v2 step 3): the room changes in one layout at the end of the move, the page glides by a prepaint offset (Home, Note, Graph, Settings, Trash and a quick page), a second ⌘\\ turns the move around, Playful springs it with T3's bent edge, Gentle eases it straight, Off is instant. The phone drawer stays the drawer of §4 |
+| Desktop and tablet sidebar, every screen | Built (motion v2 step 3): the room changes in one layout at the end of the move, the page glides by a prepaint offset (Home, Note, Graph, Settings, Trash and a quick page), a second ⌘\\ turns the move around, Playful glides it (300 ms, no overshoot) with T3's bent edge, Gentle eases it straight, Off is instant. The breadcrumb, the pair and the status bar's path glide by the pane's own edge and land with the page; the toggle is handed over in place |
 | Focus mode | The desktop top bar fades out as the focus strip fades in; the margin notes fade back on leaving. Not built: the margin notes fading out on entering |
 | Graph empty state, node settle, camera, hover | Built. Nodes settle on their spring (ζ 0.60, 520 ms, 9.5 % overshoot) and the camera eases to a pick, Focus and the zoom buttons (ζ 0.65, 420 ms; a wheel, pinch or one-finger pan cancels it). A finger's pan arrives as GPUI's touch-recognized scroll steps and follows it 1:1 on both axes at once (the canvas opts out of the recognizer's dominant-axis lock, which lists keep), and the platform's fling carries the pan on in the same direction after the finger lifts; a tap is a click. Hovering a note also fades the lines of notes that are not its neighbours with the labels (`--dur-micro`) |
 | Graph confirm | Built: the line is dashed first and drawn solid along its length over `--dur-medium`. Undo is instant, as designed |
 | Slash menu rows stagger | Built |
 | Drag lift | Not built |
-| Navigation (§4): arrows, the history list, leaving Settings, the Graph and Trash | Arrows, the history list and leaving Settings are built: Settings — its section column and its page — stays drawn at the place it had while it fades (`--dur-exit`, `ease_in`), the place underneath drawn at once, and a close mid-open or an open mid-close turns around from where it is (`motion::Fade`). The Graph and Trash exits are not built. Back and Forward use the note open fade. Designed in [mockup-navigation.html](mockup-navigation.html) |
+| Navigation (§4): arrows, the history list, leaving Settings, the Graph and Trash | Arrows, the history list and leaving Settings are built: Settings — its section column and its page — stays drawn at the place it had while it fades (`--dur-exit`, `ease_in`), the place underneath drawn at once, and a close mid-open or an open mid-close turns around from where it is (`motion::Fade`). On a phone the open is the same move backwards: the screen it was opened from (the note's bar and editor, or the library) stays drawn under the sheet while the sheet fades in, paint only, so the first frame is not the bare page (QA 62). The Graph and Trash exits are not built. Back and Forward use the note open fade. Designed in [mockup-navigation.html](mockup-navigation.html) |
 | Voice capture (§4) and Delu while you speak (§5) | The surface moves of §4 are not built. Delu's held poses and the glad hop are (`Held` and `glad_hop` in `delu_face.rs`, in the voice header and the filed toast), with their mouths. Designed in [mockup-voice.html](mockup-voice.html) |
 
-Exits: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. `motion::presence` does that for a surface whose state is open or closed (a menu, a sheet, the consent card). `motion::Fade` does it for a page that replaces the place it was opened from (Settings): it carries the page's own presence, so a second change of state turns the fade around instead of starting it again. Each surface asks every frame and draws the exit it gets.
+Exits: GPUI drops an element the frame its state says it is gone, so an exit needs the owner to keep it alive for `--dur-exit`. `motion::presence` does that for a surface whose state is open or closed (a sheet, the consent card, a menu's data). `motion::Fade` does it for a page that replaces the place it was opened from (Settings), and `motion::MenuShow` for a popover: both carry the surface's own presence, so a second change of state turns the fade around instead of starting it again. A fading surface is paint only (`motion::inert`, `Window::with_muted_hitboxes`): it answers no press, and the page under it keeps the pointer.
 
 ### The caret
 

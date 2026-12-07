@@ -1,0 +1,43 @@
+# Release build image for the Linux artefacts (scripts/linux-build.sh).
+#
+# Ubuntu 22.04 is the release baseline: glibc 2.35, which platforms/linux/package-appimage.sh refuses
+# to go over (DELU_GLIBC_MAX defaults to 2.35). The official Rust images are Debian-based (bookworm
+# is glibc 2.36), so this image copies the pinned 1.100.1 rustup toolchain out of the official image
+# instead of downloading a toolchain: no host added to cicd/network-allowlist.txt, and the same pinned
+# toolchain on both architectures. RUST_IMAGE is passed by scripts/linux-build.sh, which pins the
+# manifest digest for the architecture it builds (amd64 or arm64).
+#
+# The apt set follows Zed's script/linux (fontconfig/freetype, xcb/xkbcommon, Wayland, Vulkan), the
+# packages platforms/linux/package-appimage.sh copies notices from, the AppImage packager's own tools,
+# and Xvfb plus Mesa's software Vulkan (lavapipe) for the headless smoke run (`--smoke`).
+# The pinned toolchain, from the official image (see the header). RUST_IMAGE is the manifest digest
+# for the architecture being built, passed by scripts/linux-build.sh; the default is linux/amd64.
+ARG RUST_IMAGE=rust:1.100.1-bookworm@sha256:544d4010f765adba2f996d292a7c7e17ba6e980e9e55752568d861fa292bd601
+ARG UBUNTU_IMAGE=ubuntu:22.04@sha256:b682e31336cc8e0a73ed91ab32b7a95e32591c5ff09994490a20accf9b3600f9
+FROM ${RUST_IMAGE} AS toolchain
+FROM ${UBUNTU_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    CARGO_HOME=/usr/local/cargo \
+    RUSTUP_HOME=/usr/local/rustup \
+    RUSTUP_TOOLCHAIN=1.100.1 \
+    CARGO_BUILD_JOBS=3 \
+    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# The pinned toolchain, from the official image (see the header). rustup and the 1.100.1 toolchain
+# only; the registry cache is a volume at run time.
+COPY --from=toolchain /usr/local/rustup /usr/local/rustup
+COPY --from=toolchain /usr/local/cargo /usr/local/cargo
+
+RUN apt-get update \
+ && apt-get install --no-install-recommends -y \
+      ca-certificates curl git build-essential clang libclang-dev cmake pkg-config \
+      libfontconfig1-dev libfreetype-dev libxcb1-dev libxcb-xkb-dev \
+      libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
+      libssl-dev libvulkan-dev vulkan-tools \
+      imagemagick file binutils \
+      xvfb mesa-vulkan-drivers fonts-dejavu-core \
+      libxkbcommon0 libxkbcommon-x11-0 libxau6 libxdmcp6 libxcb-xkb1 libbsd0 libmd0 libx11-data \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /work

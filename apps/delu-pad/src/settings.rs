@@ -956,6 +956,7 @@ const THEME_CSS: bool = false;
 
 /// An open dropdown on 通用 (see `Workspace::select`): its choices, which one
 /// is picked and which is highlighted, and what picking one does.
+#[derive(Clone)]
 pub struct PrefMenu {
     id: &'static str,
     labels: Vec<SharedString>,
@@ -1997,80 +1998,93 @@ fn apply_theme(w: &mut Workspace, id: String, cx: &mut Context<Workspace>) {
 
 impl Workspace {
     /// A compact theme list; applying a choice updates the page preview below.
-    pub(crate) fn render_theme_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let focused = self.theme_menu.as_ref()?;
+    pub(crate) fn render_theme_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // stays drawn for its exit (design/motion.md, "Slash menu and menus")
+        let (data, exit) = crate::design::menu::show_while_leaving(
+            &self.theme_menu_last,
+            self.theme_menu.as_ref(),
+            "theme-menu",
+            window,
+        );
+        let focused = data?;
         if self.view != View::Settings || self.settings_page != Page::Appearance {
             return None;
         }
         let b = self.theme_anchor.get()?;
-        let current = prefs().theme_id();
-        let list = themes::themes();
-        let rows: Vec<AnyElement> = list
-            .iter()
-            .map(|t| {
-                let g = SharedString::from(format!("theme-opt-{}", t.id));
-                let (id, hover_id) = (t.id.clone(), t.id.clone());
-                MenuItem::new(g)
-                    .label(t.name().to_string())
-                    .selected(&t.id == focused)
-                    .children(badge(t).map(|b| crate::design::Badge::new(label(b))))
-                    .checked(t.id == current)
-                    .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
-                        if *hovered && w.theme_menu.as_ref() != Some(&hover_id) {
-                            w.theme_menu = Some(hover_id.clone());
-                            cx.notify();
-                        }
-                    }))
-                    .on_click(cx.listener(move |w, _, _, cx| apply_theme(w, id.clone(), cx)))
-                    .into_any_element()
-            })
-            .collect();
-        drop(list);
-        let anchor = self.theme_anchor.clone();
-        let menu = Popover::new("theme-menu")
-            // a press on the button itself: its click closes the menu
-            .dismiss(
-                &[anchor.get()],
-                crate::docmenu::on_ws(cx, |w, cx| {
-                    w.theme_menu = None;
-                    cx.notify();
-                }),
-            )
-            .child({
-                let h = crate::design::scroll::handle("theme-menu-list");
-                crate::design::scroll::make_room(
-                    div()
-                        .debug_selector(|| "theme-menu".into())
-                        .id("theme-menu-list")
-                        .w(px(220.))
-                        .max_h(px(302.))
-                        .overflow_y_scroll()
-                        .track_scroll(&h)
-                        .py(px(menu::PAD))
-                        .flex()
-                        .flex_col(),
-                    "theme-menu-list",
-                    menu::PAD,
+        crate::design::menu::while_leaving(exit, || {
+            let current = prefs().theme_id();
+            let list = themes::themes();
+            let rows: Vec<AnyElement> = list
+                .iter()
+                .map(|t| {
+                    let g = SharedString::from(format!("theme-opt-{}", t.id));
+                    let (id, hover_id) = (t.id.clone(), t.id.clone());
+                    MenuItem::new(g)
+                        .label(t.name().to_string())
+                        .selected(t.id == focused)
+                        .children(badge(t).map(|b| crate::design::Badge::new(label(b))))
+                        .checked(t.id == current)
+                        .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
+                            if *hovered && w.theme_menu.as_ref() != Some(&hover_id) {
+                                w.theme_menu = Some(hover_id.clone());
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |w, _, _, cx| apply_theme(w, id.clone(), cx)))
+                        .into_any_element()
+                })
+                .collect();
+            drop(list);
+            let anchor = self.theme_anchor.clone();
+            let menu = Popover::new("theme-menu")
+                // a press on the button itself: its click closes the menu
+                .dismiss(
+                    &[anchor.get()],
+                    crate::docmenu::on_ws(cx, |w, cx| {
+                        w.theme_menu = None;
+                        cx.notify();
+                    }),
                 )
-                .children(rows)
-                .child(crate::design::scroll::bar(
-                    "theme-menu-list",
-                    &h,
-                    crate::design::geo().menu_r,
-                ))
-            });
-        Some(
-            deferred(
-                {
-                    let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
-                    anchored().anchor(corner).position(pos)
-                }
-                .snap_to_window_with_margin(px(8.))
-                .child(menu),
+                .child({
+                    let h = crate::design::scroll::handle("theme-menu-list");
+                    crate::design::scroll::make_room(
+                        div()
+                            .debug_selector(|| "theme-menu".into())
+                            .id("theme-menu-list")
+                            .w(px(220.))
+                            .max_h(px(302.))
+                            .overflow_y_scroll()
+                            .track_scroll(&h)
+                            .py(px(menu::PAD))
+                            .flex()
+                            .flex_col(),
+                        "theme-menu-list",
+                        menu::PAD,
+                    )
+                    .children(rows)
+                    .child(crate::design::scroll::bar(
+                        "theme-menu-list",
+                        &h,
+                        crate::design::geo().menu_r,
+                    ))
+                });
+            Some(
+                deferred(
+                    {
+                        let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
+                        anchored().anchor(corner).position(pos)
+                    }
+                    .snap_to_window_with_margin(px(8.))
+                    .child(menu),
+                )
+                .with_priority(2)
+                .into_any_element(),
             )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        })
     }
 
     /// A choice as a dropdown button, like 界面语言's: the picked label, a menu of the rest.
@@ -2112,70 +2126,83 @@ impl Workspace {
             }))
     }
 
-    pub(crate) fn render_pref_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let m = self.pref_menu.as_ref()?;
+    pub(crate) fn render_pref_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // stays drawn for its exit (design/motion.md, "Slash menu and menus")
+        let (data, exit) = crate::design::menu::show_while_leaving(
+            &self.pref_menu_last,
+            self.pref_menu.as_ref(),
+            "pref-menu",
+            window,
+        );
+        let m = data?;
         if self.view != View::Settings
             || !matches!(self.settings_page, Page::General | Page::Library)
         {
             return None;
         }
         let b = *self.pref_anchors.borrow().get(m.id)?;
-        let rows = m
-            .labels
-            .iter()
-            .enumerate()
-            .map(|(i, label)| {
-                let g = SharedString::from(format!("{}-opt-{i}", m.id));
-                MenuItem::new(g)
-                    .label(self::label(label))
-                    .selected(i == m.focused)
-                    .checked(i == m.selected)
-                    .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
-                        if *hovered
-                            && let Some(m) = &mut w.pref_menu
-                            && m.focused != i
-                        {
-                            m.focused = i;
-                            cx.notify();
-                        }
-                    }))
-                    .on_click(cx.listener(move |w, _, _, cx| w.pick_pref(i, cx)))
-            })
-            .collect::<Vec<_>>();
-        let anchors = self.pref_anchors.clone();
-        let id = m.id;
-        let menu = Popover::new("pref-menu")
-            .menu()
-            .w(px(crate::design::menu_w::SM))
-            .dismiss(
-                &[anchors.borrow().get(id).copied()],
-                crate::docmenu::on_ws(cx, |w, cx| {
-                    w.pref_menu = None;
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "pref-menu".into())
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .children(rows),
-            );
-        {
-            let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
-            Some(
-                deferred(
-                    anchored()
-                        .anchor(corner)
-                        .position(pos)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(menu.fit(crate::design::room(pos, corner))),
+        crate::design::menu::while_leaving(exit, || {
+            let rows = m
+                .labels
+                .iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    let g = SharedString::from(format!("{}-opt-{i}", m.id));
+                    MenuItem::new(g)
+                        .label(self::label(label))
+                        .selected(i == m.focused)
+                        .checked(i == m.selected)
+                        .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
+                            if *hovered
+                                && let Some(m) = &mut w.pref_menu
+                                && m.focused != i
+                            {
+                                m.focused = i;
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |w, _, _, cx| w.pick_pref(i, cx)))
+                })
+                .collect::<Vec<_>>();
+            let anchors = self.pref_anchors.clone();
+            let id = m.id;
+            let menu = Popover::new("pref-menu")
+                .menu()
+                .w(px(crate::design::menu_w::SM))
+                .dismiss(
+                    &[anchors.borrow().get(id).copied()],
+                    crate::docmenu::on_ws(cx, |w, cx| {
+                        w.pref_menu = None;
+                        cx.notify();
+                    }),
                 )
-                .with_priority(2)
-                .into_any_element(),
-            )
-        }
+                .child(
+                    div()
+                        .debug_selector(|| "pref-menu".into())
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                );
+            {
+                let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
+                Some(
+                    deferred(
+                        anchored()
+                            .anchor(corner)
+                            .position(pos)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(menu.fit(crate::design::room(pos, corner))),
+                    )
+                    .with_priority(2)
+                    .into_any_element(),
+                )
+            }
+        })
     }
 
     fn pick_pref(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -2194,7 +2221,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.font_menu.is_some() {
+        // while it is only fading, a press on its button opens it again rather than closing air
+        if self.font_menu_open() {
             self.close_font_menu(cx);
             window.focus(&self.focus, cx);
             return;
@@ -2252,18 +2280,30 @@ impl Workspace {
             scroll,
             _sub: sub,
         });
+        // opened again while the last one was fading: it is open now
+        self.font_menu_closing = false;
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// Whether the font list is open: it is closed the moment it starts fading, though its state
+    /// is kept for the exit (a trigger opens it again, it does not close air).
+    pub(crate) fn font_menu_open(&self) -> bool {
+        self.font_menu.is_some() && !self.font_menu_closing
     }
 
     /// Closes the font list without picking: a font shown for the moment
     /// gives way to the saved one again.
     pub(crate) fn close_font_menu(&mut self, cx: &mut Context<Self>) {
-        let Some(m) = self.font_menu.take() else {
+        let Some(m) = self.font_menu.as_ref() else {
             return;
         };
-        if m.previewing.is_some() {
-            self.show_font(m.target, None, cx);
+        // the list stays drawn for its exit, so its state is kept until the presence says it is
+        // gone (`render_font_menu` clears it then); only the preview goes back at once
+        let (target, previewing) = (m.target, m.previewing.is_some());
+        self.font_menu_closing = true;
+        if previewing {
+            self.show_font(target, None, cx);
         }
         cx.notify();
     }
@@ -2316,37 +2356,49 @@ impl Workspace {
     /// The font list under its button: a search field, then the rows
     /// (`font_choices`), each font drawing a sample in its own face.
     pub(crate) fn render_font_menu(
-        &self,
+        &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let menu = self.font_menu.as_ref()?;
-        if self.view != View::Settings || self.settings_page != Page::Appearance {
+        // the state is kept for the exit; the list is not open the moment it starts closing
+        let open = self.font_menu_open();
+        let pres = crate::design::motion::presence("font-menu", 0, open, window);
+        if !pres.shown() {
+            self.font_menu = None;
+            self.font_menu_closing = false;
             return None;
         }
+        if self.view != View::Settings || self.settings_page != Page::Appearance {
+            // the page is leaving or changing: its own exit carries the menu away with it
+            self.font_menu = None;
+            self.font_menu_closing = false;
+            return None;
+        }
+        let menu = self.font_menu.as_ref()?;
         let b = *self.font_anchors.borrow().get(menu.target.key())?;
-        let target = menu.target;
-        let current = target.current();
-        let choices = std::rc::Rc::new(font_choices(
-            &menu.field.read(cx).text,
-            target,
-            menu.others,
-            cx,
-        ));
-        let n = choices.len();
-        let focused = menu.focused;
-        let list = if n == 0 {
-            div()
-                .px(px(10.))
-                .py(px(6.))
-                .text_size(px(theme::ui_font_small()))
-                .line_height(px(theme::ui_font_small() + 5.))
-                .text_color(Theme::text_caption())
-                .child(tr("没有匹配的字体", "No matching font"))
-                .into_any_element()
-        } else {
-            // the rows keep the menu's 4 from the side: while the list scrolls, the shared scrollbar's lane beside them
-            crate::design::scroll::make_room(uniform_list("font-list", n, cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+        crate::design::menu::while_leaving(pres.leaving(), || {
+            let target = menu.target;
+            let current = target.current();
+            let choices = std::rc::Rc::new(font_choices(
+                &menu.field.read(cx).text,
+                target,
+                menu.others,
+                cx,
+            ));
+            let n = choices.len();
+            let focused = menu.focused;
+            let list = if n == 0 {
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .text_size(px(theme::ui_font_small()))
+                    .line_height(px(theme::ui_font_small() + 5.))
+                    .text_color(Theme::text_caption())
+                    .child(tr("没有匹配的字体", "No matching font"))
+                    .into_any_element()
+            } else {
+                // the rows keep the menu's 4 from the side: while the list scrolls, the shared scrollbar's lane beside them
+                crate::design::scroll::make_room(uniform_list("font-list", n, cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
                 range.map(|i| {
                     let g = SharedString::from(format!("font-{}-{i}", target.key()));
                     match &choices[i] {
@@ -2372,75 +2424,76 @@ impl Workspace {
             .track_scroll(&menu.scroll)
             .h(px((n as f32 * menu::ROW_H).min(420.))), "font-list", menu::PAD)
             .into_any_element()
-        };
-        let bar_handle = menu.scroll.0.borrow().base_handle.clone();
-        let anchors = self.font_anchors.clone();
-        let key = target.key();
-        // The list's column is 460 wide on a desktop; a phone is narrower than that (390 at the
-        // design's width), and the popover hung from the field's right edge ran off the window
-        // and clipped its samples (QA 58). Keep it inside the window's margins; `hang` and
-        // `snap_to_window_with_margin` then have room to place it.
-        let width =
-            (f32::from(window.viewport_size().width) - 2. * crate::design::menu::EDGE).min(460.);
-        let popup = Popover::new("font-menu")
-            .flex()
-            // a press on the button itself: its click closes the list
-            .dismiss(
-                &[anchors.borrow().get(key).copied()],
-                crate::docmenu::on_ws_in(cx, |w, window, cx| {
-                    w.close_font_menu(cx);
-                    window.focus(&w.focus, cx);
-                }),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "font-menu".into())
-                    .w(px(width))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .debug_selector(|| "font-menu-search".into())
-                            .p(px(menu::PAD))
-                            .child(
-                                Field::new("font-search")
-                                    .sized(FieldSize::Sm)
-                                    .child(crate::design::icon(
-                                        "search",
-                                        14.,
-                                        crate::design::color::muted_foreground(),
+            };
+            let bar_handle = menu.scroll.0.borrow().base_handle.clone();
+            let anchors = self.font_anchors.clone();
+            let key = target.key();
+            // The list's column is 460 wide on a desktop; a phone is narrower than that (390 at the
+            // design's width), and the popover hung from the field's right edge ran off the window
+            // and clipped its samples (QA 58). Keep it inside the window's margins; `hang` and
+            // `snap_to_window_with_margin` then have room to place it.
+            let width = (f32::from(window.viewport_size().width) - 2. * crate::design::menu::EDGE)
+                .min(460.);
+            let popup = Popover::new("font-menu")
+                .flex()
+                // a press on the button itself: its click closes the list
+                .dismiss(
+                    &[anchors.borrow().get(key).copied()],
+                    crate::docmenu::on_ws_in(cx, |w, window, cx| {
+                        w.close_font_menu(cx);
+                        window.focus(&w.focus, cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "font-menu".into())
+                        .w(px(width))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .debug_selector(|| "font-menu-search".into())
+                                .p(px(menu::PAD))
+                                .child(
+                                    Field::new("font-search")
+                                        .sized(FieldSize::Sm)
+                                        .child(crate::design::icon(
+                                            "search",
+                                            14.,
+                                            crate::design::color::muted_foreground(),
+                                        ))
+                                        .child(div().flex_1().min_w_0().child(menu.field.clone())),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .pb(px(menu::PAD))
+                                .child(list)
+                                // its bottom end clear of the popover's corner, which is the menu's padding below it
+                                .when(n > 0, |d| {
+                                    d.child(crate::design::scroll::bar_corners(
+                                        "font-list",
+                                        &bar_handle,
+                                        0.,
+                                        (crate::design::geo().menu_r - menu::PAD).max(0.),
                                     ))
-                                    .child(div().flex_1().min_w_0().child(menu.field.clone())),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .pb(px(menu::PAD))
-                            .child(list)
-                            // its bottom end clear of the popover's corner, which is the menu's padding below it
-                            .when(n > 0, |d| {
-                                d.child(crate::design::scroll::bar_corners(
-                                    "font-list",
-                                    &bar_handle,
-                                    0.,
-                                    (crate::design::geo().menu_r - menu::PAD).max(0.),
-                                ))
-                            }),
-                    ),
-            );
-        Some(
-            deferred(
-                {
-                    let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
-                    anchored().anchor(corner).position(pos)
-                }
-                .snap_to_window_with_margin(px(8.))
-                .child(popup),
+                                }),
+                        ),
+                );
+            Some(
+                deferred(
+                    {
+                        let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
+                        anchored().anchor(corner).position(pos)
+                    }
+                    .snap_to_window_with_margin(px(8.))
+                    .child(popup),
+                )
+                .with_priority(2)
+                .into_any_element(),
             )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        })
     }
 
     /// A row picked (its key): saved, and kept in 最近使用.
@@ -2454,10 +2507,12 @@ impl Workspace {
         if let Some(id) = family.strip_prefix(DOWNLOAD) {
             return self.pick_download(id, window, cx);
         }
+        // the list stays drawn for its exit; the choice and the preview change now
         let previewed = self
             .font_menu
-            .take()
+            .as_ref()
             .is_some_and(|m| m.previewing.is_some());
+        self.font_menu_closing = true;
         window.focus(&self.focus, cx);
         let recent = family.clone();
         self.set_pref(
@@ -2939,6 +2994,8 @@ impl Workspace {
     fn developer_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
         let key = crate::shortcuts::hint("workspace::TogglePerfHud", "⌘⇧P");
+        // A browser may keep the first stroke for itself, so dev builds also take ⌥⇧⌘P.
+        let alt = crate::shortcuts::keys("cmd-alt-shift-p");
         div().w_full().flex().flex_col().gap(px(SECTION_GAP))
             .child(group("group-developer", Some(tr("开发", "Developer")), vec![
                 row(tr("开发者模式", "Developer mode"),
@@ -2950,8 +3007,8 @@ impl Workspace {
                             crate::settings::prefs().developer_mode, cx);
                     }))).into_any_element(),
                 row(tr("性能浮层", "Performance overlay"),
-                    Some(tr("帧时间、输入延迟、CPU、内存、唤醒次数和缓存命中率，在窗口右上角。开发者模式打开时，按 {key} 开关它。",
-                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, bottom-left above the status bar or the phone's dock. Drag it anywhere inside the safe area; double-click or its reset control puts it back. Use {key} to toggle it while developer mode is on.").replace("{key}", key).into()),
+                    Some(tr("帧时间、输入延迟、CPU、内存、唤醒次数和缓存命中率，在窗口右上角。按 {key} 开关它，浏览器占用这个键时按 {alt}；开发版第一次按会同时打开开发者模式。",
+                        "Frame times, input latency, CPU, memory, wake-ups and cache hit rates, bottom-left above the status bar or the phone's dock. Drag it anywhere inside the safe area; double-click or its reset control puts it back. {key} toggles it, or {alt} where a browser keeps the first; the first press in a dev build also turns developer mode on.").replace("{key}", key).replace("{alt}", alt).into()),
                     keycap("perf-hud-key", key, false)).into_any_element(),
             ]))
             .into_any_element()
@@ -3469,10 +3526,17 @@ impl Workspace {
     }
 
     fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let built = crate::buildinfo::built_at();
         div().w_full().flex().flex_col().gap(px(SECTION_GAP)).child(div().w_full().pt(px(24.)).flex().flex_col().items_center().gap(px(10.))
             .child(img(about_icon()).size(px(88.)))
             .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Delu Pad"))
-            .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), crate::buildinfo::display())))
+            .child(div().flex().items_center().gap(px(8.))
+                .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), crate::buildinfo::display())))
+                .child(button("copy-version", tr("复制", "Copy")).on_click(cx.listener(|w, _, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::buildinfo::display()));
+                    w.show_toast(tr("版本号已复制", "Version copied"), cx);
+                }))))
+            .children(built.map(|time| div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("构建于", "Built"), time))))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Delu Pad is a writing app where Delu reads your drafts and asks questions, but never writes a word. Your notes stay plain Markdown files in a folder you own."))))
             // The welcome notes of this version beside the ones there are (an older library's, maybe).
             .child(group("group-guide", None, vec![row(tr("开始指南", "Welcome notes"), desc(tr("把这个版本的开始指南放进一个新文件夹，已有的指南和文档不变。", "Puts this version’s welcome notes in a new folder; your existing notes stay as they are.")),
