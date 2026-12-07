@@ -1,6 +1,6 @@
 # Third-party components and assets
 
-Delu Pad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu (upstream commit 3b1f4a33), used under the MIT license: its text and copyright notice are kept in [LICENSE-UPSTREAM](LICENSE-UPSTREAM). The license does not cover the name "Quiet" or its icon; this fork uses its own name and a placeholder icon. Delu Pad is distributed under the [MIT license](LICENSE). The following third-party code and assets ship with the application.
+Delu Pad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu (upstream commit 3b1f4a33), used under the MIT license: its text and copyright notice are kept in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The license does not cover the name "Quiet" or its icon; this fork uses its own name and a placeholder icon. Delu Pad is distributed under the [MIT license](LICENSE). The following third-party code and assets ship with the application.
 
 ## Fonts (SIL Open Font License 1.1)
 

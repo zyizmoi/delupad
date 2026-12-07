@@ -44,7 +44,7 @@ echo "$linuxdeploy_sha  $tool" | sha256sum -c -
 chmod +x "$tool"
 appdir="$stage/Delu Pad.AppDir"
 mkdir -p "$appdir/usr/share/doc/delu-pad"
-cp LICENSE THIRD_PARTY.md "$appdir/usr/share/doc/delu-pad/"
+cp LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY.md "$appdir/usr/share/doc/delu-pad/"
 mkdir -p "$appdir/usr/share/X11"
 cp -a /usr/share/X11/locale "$appdir/usr/share/X11/"
 # License notices for bundled shared libraries and their Compose data.
