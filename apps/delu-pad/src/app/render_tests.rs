@@ -14201,6 +14201,10 @@ fn a_width_change_moves_the_margin_cards_and_lands_them(cx: &mut TestAppContext)
             (card.left() - (end_text.right() + px(52.))).abs() < px(1.),
             "card {i} did not land on the text's new right edge: {card:?} against {end_text:?}"
         );
+        assert!(
+            card.right() <= px(1280.) + px(0.5),
+            "card {i} runs past the window at 1280: {card:?}"
+        );
     }
     let (active, blocks, change, _) = reflow_state(&ws, cx);
     assert!(
