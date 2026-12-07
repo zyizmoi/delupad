@@ -924,7 +924,6 @@ impl Editor {
             };
             if let Some(l) = self.cache.borrow().get(&u.id) {
                 for rect in l.rects_for(r) {
-                    let rect = Bounds::new(rect.origin + l.bounds.origin, rect.size);
                     out = Some(match out {
                         Some(o) => Bounds::from_corners(
                             point(o.left().min(rect.left()), o.top().min(rect.top())),
@@ -989,16 +988,17 @@ impl Editor {
         {
             return;
         }
-        let source = self.text_drag.as_ref().map(|d| d.source);
-        let reflow = source.and_then(|s| {
-            (s.anchor.block == s.head.block)
-                .then(|| Reflow::start(self, s.anchor.block, s, at))
-                .flatten()
-        });
+        let Some(d) = self.text_drag.as_ref() else {
+            return;
+        };
+        let (source, press) = (d.source, d.press);
+        let reflow = (source.anchor.block == source.head.block)
+            .then(|| Reflow::start(self, source.anchor.block, source, press))
+            .flatten();
         let carried = self.selection_carried();
         let grab = self
             .selection_bounds()
-            .map_or(Point::default(), |b| at - b.origin);
+            .map_or(Point::default(), |b| press - b.origin);
         let inline = reflow.is_some();
         if let Some(d) = self.text_drag.as_mut() {
             d.at = at;
@@ -1402,10 +1402,18 @@ impl Editor {
         let (mut x, mut y) = (d.at.x - d.grab.x, d.at.y - d.grab.y);
         let col = self.page.viewport_bounds();
         w = w.min(col.size.width);
-        let min_x = col.left().max(win.left());
-        let max_x = (col.right() - w).max(min_x);
-        let min_y = win.top().max(col.top());
-        let max_y = (win.bottom() - h).max(min_y);
+        let mut min_x = col.left().max(win.left());
+        let mut max_x = (col.right() - w).max(min_x);
+        let mut min_y = win.top().max(col.top());
+        let mut max_y = (win.bottom() - h).max(min_y);
+        if let Some((g, _)) = gap
+            && let Some(b) = self.cache.borrow().get(&g.block)
+        {
+            min_x = min_x.max(b.bounds.left());
+            max_x = max_x.min((b.bounds.right() - w).max(min_x));
+            min_y = min_y.max(b.bounds.top());
+            max_y = max_y.min((b.bounds.bottom() - h).max(min_y));
+        }
         x = x.max(min_x).min(max_x);
         y = y.max(min_y).min(max_y);
         Some(Bounds::new(point(x, y), size(w, h)))
@@ -1535,6 +1543,14 @@ pub(crate) type DragFrame = (
 
 #[cfg(test)]
 impl Editor {
+    pub(crate) fn text_drag_selection_bounds_debug(&self) -> Option<Bounds<Pixels>> {
+        self.selection_bounds()
+    }
+
+    pub(crate) fn text_drag_grab_debug(&self) -> Option<Point<Pixels>> {
+        self.text_drag.as_ref().map(|d| d.grab)
+    }
+
     pub(crate) fn text_drag_overlay_debug(&self, window: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         self.carried_window_bounds(window)
     }
