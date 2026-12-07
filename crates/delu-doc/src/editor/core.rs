@@ -1445,12 +1445,10 @@ impl Core {
         self.break_coalescing();
         self.delete_selection_inner();
         let mut mapped = mapped;
-        // The source join is normalized from the characters actually left
-        // beside each other, not from how the selection cut a word.
-        let shift = self.join_seam(s.block, s.offset, source_seam);
-        if shift != 0 && mapped.block == s.block && mapped.offset >= s.offset {
-            mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
-        }
+        // The source join is normalized at the source. A target that was a
+        // word edge in the original text must stay that byte: shifting it here
+        // lands the paste one character inside the following word (QA 71 X1).
+        let _source_shift = self.join_seam(s.block, s.offset, source_seam);
         if mapped.block == s.block
             && let Some(t) = self.text_of(s.block)
         {
@@ -1617,7 +1615,13 @@ impl Core {
         } else {
             Seam::InsertOne
         };
-        let dest_seam = if dest_mid {
+        // The kept-break path maps the target into the end block. That
+        // mapped offset can look mid-word, but the paste seam must still be
+        // decided by the characters actually adjacent after the paste:
+        // `append_word_text` inserts a space only when they need one.
+        let dest_seam = if keep_break {
+            Seam::InsertOne
+        } else if dest_mid {
             Seam::NoChange
         } else {
             Seam::InsertOne

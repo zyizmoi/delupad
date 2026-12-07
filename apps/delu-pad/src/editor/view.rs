@@ -3466,10 +3466,8 @@ impl Editor {
             .filter(|u| u.text)
             .map(|u| u.id)
             .collect();
-        let (pos, at_row_end) = hit_test_with_shift(&self.cache, p, &ids, |id| {
-            self.text_reflow_shift(id)
-                .map_or(px(0.), |((_, dy), _)| px(dy))
-        })?;
+        let (pos, at_row_end) =
+            hit_test_with_shift(&self.cache, p, &ids, |id| self.text_reflow_shift_to(id))?;
         Some((
             Pos::new(pos.block, pos.offset.min(self.core.len_of(pos.block))),
             at_row_end,
