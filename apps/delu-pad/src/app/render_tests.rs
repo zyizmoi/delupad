@@ -10329,10 +10329,9 @@ fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::desig
             gpui::Modifiers::none(),
         );
         draw(cx, &ws, (1200., 800.));
-        let (pointer, grab, frame_block, _slot, inline, gaps, carried) =
+        let (pointer, _grab, frame_block, _slot, inline, gaps, carried) =
             drag_frame(&ws, cx).expect("a frame");
         assert_eq!(frame_block, block);
-        let want = pointer - grab;
         let b = block_bounds(&ws, cx, block);
         if inline {
             assert!(!gaps.is_empty(), "the source gap is open");
@@ -10346,8 +10345,8 @@ fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::desig
             assert!(carried.is_some(), "the frame carries the run");
             let c = overlay_bounds(&ws, cx).expect("the carried overlay");
             assert!(
-                c.contains(&want),
-                "the overlay holds pointer-grab: {c:?} {want:?}"
+                c.contains(&pointer),
+                "the overlay holds the pointer: {c:?} {pointer:?}"
             );
             let win = window_bounds(cx);
             assert!(c.left() >= win.left() && c.right() <= win.right());
@@ -10541,6 +10540,57 @@ fn text_drag_hidden_source_run_is_not_painted(cx: &mut TestAppContext) {
         painted.iter().all(|(index, _)| !(0..5).contains(index)),
         "the hidden source run was painted: {painted:?}"
     );
+}
+
+#[gpui::test]
+fn text_drag_grab_is_press_minus_the_painted_run(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, "# N\n\nfirst paragraph one two three\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let (selection, expected) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let range = e
+            .core
+            .range_in(block, &e.core.units())
+            .expect("a selection");
+        let expected = e
+            .cache
+            .borrow()
+            .get(&block)
+            .expect("laid out")
+            .rects_for(range)
+            .into_iter()
+            .reduce(|a, b| {
+                gpui::Bounds::from_corners(
+                    point(a.left().min(b.left()), a.top().min(b.top())),
+                    point(a.right().max(b.right()), a.bottom().max(b.bottom())),
+                )
+            });
+        (e.text_drag_selection_bounds_debug(), expected)
+    });
+    assert_eq!(
+        selection, expected,
+        "selection bounds are the painted rects"
+    );
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, 20);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let grab = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_grab_debug()
+    });
+    assert_eq!(grab, selection.map(|b| press - b.origin));
 }
 
 #[gpui::test]
