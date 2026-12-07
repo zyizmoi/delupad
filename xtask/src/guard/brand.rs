@@ -175,6 +175,8 @@ pub fn run() -> Result<()> {
         ":!design",
         ":!xtask/src/guard/brand.rs",
         ":!vendor/zed/crates/gpui/src/profiler/journal.rs",
+        // CC0's "quiet enjoyment" clause in upstream notify's licence file (vendor/notify).
+        ":!vendor/notify/LICENSE-CC0",
     ]);
     let out = grep.output()?;
     let hits: Vec<String> = String::from_utf8_lossy(&out.stdout)
