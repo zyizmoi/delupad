@@ -117,6 +117,9 @@ pub(crate) struct Native {
     wake: Option<mpsc::Sender<()>>,
     /// The open note when the loop last looked: a different one may be in another library.
     seen_note: Option<String>,
+    /// The app's clock at the previous focus. A library batch after it proves the stream works;
+    /// none means a calm library or a silent stream, and only a rescan can tell.
+    last_focus_ms: u64,
 }
 
 /// How long the timer may sleep: until the next commit is due, or `None` for "until woken".
@@ -252,7 +255,7 @@ impl Workspace {
 
     fn sync_tick(&mut self, cx: &mut Context<Self>) {
         let now_ms = crate::time::now_ms();
-        self.sync_follow_library(cx);
+        self.sync_follow_library(now_ms, cx);
         self.sync_drain(now_ms, cx);
         self.sync_status_refresh(now_ms);
         let n = &self.sync.native;
@@ -267,7 +270,7 @@ impl Workspace {
     }
 
     /// Watches the open library, and looks it over once for conflicts.
-    fn sync_follow_library(&mut self, cx: &mut Context<Self>) {
+    fn sync_follow_library(&mut self, now_ms: u64, cx: &mut Context<Self>) {
         let Some(root) = self.sync_library_root() else {
             return;
         };
@@ -282,7 +285,7 @@ impl Workspace {
             // a task it spawned. Like Zed's tests (FakeFs, no real watcher), the app's own tests
             // never start one; `watch.rs` tests drive `LibraryWatch` without GPUI.
             let started = (!cfg!(test)).then(|| {
-                LibraryWatch::start(&root, move || {
+                LibraryWatch::start(&root, now_ms, move || {
                     if let Some(mut tx) = wake.clone() {
                         let _ = tx.try_send(());
                     }
@@ -320,10 +323,12 @@ impl Workspace {
 
     /// What the watcher saw: reload the open note, tell the reader, count it as an edit.
     fn sync_drain(&mut self, now_ms: u64, cx: &mut Context<Self>) {
-        let Some(watch) = self.sync.native.watch.as_ref() else {
-            return;
+        let (root, digest) = {
+            let Some(watch) = self.sync.native.watch.as_mut() else {
+                return;
+            };
+            (watch.root.clone(), watch.poll(now_ms))
         };
-        let (root, digest) = (watch.root.clone(), watch.poll());
         if !digest.any {
             return;
         }
@@ -382,6 +387,23 @@ impl Workspace {
             || !digest.removed.is_empty()
         {
             cx.notify();
+        }
+    }
+
+    /// Focus is the one moment a silent stream can be caught cheaply: if no library batch arrived
+    /// since the previous focus, a calm library and a dead stream look the same, so the library is
+    /// read again (off the UI thread). No timer polls for this at rest.
+    pub(crate) fn sync_catch_up_on_focus(&mut self, now_ms: u64, cx: &mut Context<Self>) {
+        let silent = self
+            .sync
+            .native
+            .watch
+            .as_ref()
+            .is_some_and(|w| w.last_delivery_ms() <= self.sync.native.last_focus_ms);
+        self.sync.native.last_focus_ms = now_ms;
+        if silent {
+            crate::logging::write("No library event since the last focus: rescanning the library");
+            self.sync_rescan(cx);
         }
     }
 

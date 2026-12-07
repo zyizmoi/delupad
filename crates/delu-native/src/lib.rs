@@ -74,4 +74,7 @@ pub use ids::UlidGen;
 pub use keychain::KeyringSecretStore;
 pub use loopback::{LoopbackRedirect, parse_redirect_request};
 pub use secrets::{FileFallback, NativeSecretStore, SecretBackend};
-pub use watch::{Change, ChangeKind, PathBatch, PathWatcher, VaultWatcher, WatchBatch, apply};
+pub use watch::{
+    Change, ChangeKind, PathBatch, PathWatcher, ScriptedEvents, VaultWatcher, WatchBatch,
+    WatchEventSource, apply,
+};
