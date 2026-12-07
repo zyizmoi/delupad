@@ -115,6 +115,7 @@ impl Leg {
 }
 
 /// One unit's glide: where the last layout put it, and the leg that moves it.
+#[derive(Clone, Copy, Debug)]
 struct Unit {
     /// The place in the paragraph the layout of the last width gave it.
     laid: Point<Pixels>,
@@ -237,6 +238,13 @@ impl ReflowAnim {
     /// The editor's frame, before its render: starts new legs, steps the moving ones, drops the
     /// tables the frame a glide lands, and says whether another frame is needed.
     pub fn frame(&mut self) -> bool {
+        // Off (and the test switch): a change can be in flight when the level switches (the page
+        // reads `?motion=off` after its first frames, or Settings is switched); Off paints the
+        // new wrap at once and leaves no table behind (web QA 70 F3).
+        if glide().is_zero() {
+            self.clear();
+            return false;
+        }
         // Rows not drawn last frame are gone; the visible set is rebuilt by `ensure`.
         self.blocks.retain(|_, b| b.seen);
         for b in self.blocks.values_mut() {
@@ -362,13 +370,13 @@ impl ReflowAnim {
     }
 
     /// The column's painted x offset this frame (0 once its glide lands).
-    pub fn column_x(&mut self) -> Pixels {
+    pub fn column_x(&self) -> Pixels {
         self.column.value(self.over).x
     }
 
     /// The card column's x offset: the column's place and its width, so the cards follow the
     /// text column's right edge while the prose re-wraps under them.
-    pub fn cards_x(&mut self) -> Pixels {
+    pub fn cards_x(&self) -> Pixels {
         self.column.value(self.over).x + self.width_leg.value(self.over).x
     }
 
@@ -387,6 +395,10 @@ impl ReflowAnim {
     /// hard line of wrapped text, at most [`MAX_UNITS`] units, whose wrap or places moved.
     pub(super) fn paragraph(&mut self, p: Paragraph<'_>) -> Option<Rc<ReflowPaint>> {
         let (before, after) = self.change?;
+        // Off (and the test switch): no table at all, so the element paints the new wrap at once.
+        if glide().is_zero() {
+            return None;
+        }
         if p.placeholder || p.text.contains('\n') || p.text.contains('\u{fffc}') {
             return None;
         }
@@ -409,11 +421,32 @@ impl ReflowAnim {
         if units.is_empty() || units.len() > MAX_UNITS {
             return None;
         }
-        let mut old = units.clone();
-        let old_rows = text_reflow::place(&mut old, px(old_w), lh) as u16;
         let new_rows = text_reflow::place(&mut units, px(new_w), lh) as u16;
-        let moved = units.iter().zip(&old).any(|(new, old)| new.at != old.at);
-        if !moved && old_rows == new_rows {
+        // A row already on screen carries the place its paint has reached. A fresh row carries
+        // the wrap it had before the change — placed at the old width from the same shaped line —
+        // so the change's first frame paints every word where it was, never at the paragraph's
+        // origin (web QA 70 F3's pile-up: that first frame is what a throttled tab shows).
+        let mut old = None;
+        let mut old_rows = 0;
+        let (have_prev, unchanged) = match self.blocks.get(&p.id) {
+            Some(b) if b.units.len() == units.len() => (
+                true,
+                b.rows == new_rows
+                    && units
+                        .iter()
+                        .zip(&b.units)
+                        .all(|(new, prev)| new.at == prev.laid),
+            ),
+            _ => {
+                let mut placed = units.clone();
+                old_rows = text_reflow::place(&mut placed, px(old_w), lh) as u16;
+                let same =
+                    old_rows == new_rows && units.iter().zip(&placed).all(|(n, o)| n.at == o.at);
+                old = Some(placed);
+                (false, same)
+            }
+        };
+        if unchanged {
             if let Some(b) = self.blocks.get_mut(&p.id) {
                 b.width = new_w;
                 b.rows = new_rows;
@@ -421,27 +454,7 @@ impl ReflowAnim {
             }
             return None;
         }
-        // The previous painted place and velocity of every unit when this row was already
-        // gliding: the new leg starts where the paint is, never where the last layout was.
         let over = self.over;
-        let (prev_laid, prev_by, prev_vel) = match self.blocks.get(&p.id) {
-            Some(b) if b.units.len() == units.len() => (
-                b.units.iter().map(|u| u.laid).collect::<Vec<_>>(),
-                b.units
-                    .iter()
-                    .map(|u| u.leg.value(over))
-                    .collect::<Vec<_>>(),
-                b.units
-                    .iter()
-                    .map(|u| u.leg.velocity(over))
-                    .collect::<Vec<_>>(),
-            ),
-            _ => (
-                vec![Point::default(); units.len()],
-                vec![Point::default(); units.len()],
-                vec![Point::default(); units.len()],
-            ),
-        };
         let entry = self
             .blocks
             .entry(p.id)
@@ -455,24 +468,45 @@ impl ReflowAnim {
         }
         let mut table = entry.paint.units.borrow_mut();
         table.clear();
-        entry.units.clear();
+        // Reuse the row's unit storage: the old legs are read in place and overwritten, so a
+        // resize in flight allocates nothing per frame (web QA 70 F7's long frame).
+        let mut prev = std::mem::take(&mut entry.units);
+        prev.resize(
+            units.len(),
+            Unit {
+                laid: Point::default(),
+                leg: Leg::default(),
+            },
+        );
         for (i, u) in units.iter().enumerate() {
             let laid = u.at;
-            let from = prev_laid[i] + prev_by[i] - laid;
-            entry.units.push(Unit {
+            let (from, vel) = if have_prev {
+                let was = &prev[i];
+                (
+                    was.laid + was.leg.value(over) - laid,
+                    was.leg.velocity(over),
+                )
+            } else {
+                (
+                    old.as_ref().map_or(Point::default(), |o| o[i].at) - laid,
+                    Point::default(),
+                )
+            };
+            prev[i] = Unit {
                 laid,
                 leg: Leg {
                     from,
-                    vel: prev_vel[i],
+                    vel,
                     at: None,
                 },
-            });
+            };
             table.push(UnitShift {
                 range: u.range.clone(),
                 by: from,
                 opacity: 1.,
             });
         }
+        entry.units = prev;
         Some(entry.paint.clone())
     }
 
