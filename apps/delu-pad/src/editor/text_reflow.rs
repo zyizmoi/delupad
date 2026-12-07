@@ -199,23 +199,62 @@ pub(super) fn hidden(units: &[Unit], run: Range<usize>) -> Range<usize> {
     }
 }
 
-/// Insert a run's rows as gap units at `at`; every row after the first starts
-/// a new line. `widths` are the carried run's own row widths, so a wrapped run
-/// opens a gap of its real extent rather than one wide hole.
-pub(super) fn with_gap_rows(units: &[Unit], at: usize, widths: &[Pixels]) -> Vec<Unit> {
-    let mut out = units.to_vec();
-    let at = at.min(out.len());
-    let mut gaps = Vec::with_capacity(widths.len());
-    for (i, width) in widths.iter().enumerate() {
-        gaps.push(Unit {
-            range: usize::MAX..usize::MAX,
-            width: *width,
-            row: 0,
-            at: Point::default(),
-            break_before: i > 0,
-        });
+/// Place a gap among units already positioned by the painted layout. Unlike
+/// `place`, this never re-wraps the paragraph from zero: base rows and x stay
+/// where the glyphs were painted, and only the words after the gap move (down
+/// a row when the gap pushes them past the column).
+pub(super) fn place_gap(
+    base: &[Unit],
+    insert: usize,
+    gap_rows: &[Pixels],
+    width: Pixels,
+    line_height: Pixels,
+) -> Vec<Unit> {
+    let insert = insert.min(base.len());
+    let widths: &[Pixels] = if gap_rows.is_empty() {
+        &[px(48.)]
+    } else {
+        gap_rows
+    };
+    let insert_row = base
+        .get(insert)
+        .or_else(|| base.last())
+        .map_or(0, |u| u.row as usize);
+    let mut out = Vec::with_capacity(base.len() + widths.len());
+    let mut extra_rows = 0usize;
+    let mut extra_x = px(0.);
+    for i in 0..=base.len() {
+        if i == insert {
+            let x = base.get(insert).map_or(px(0.), |u| u.at.x);
+            for (g, w) in widths.iter().enumerate() {
+                let row = (insert_row + g + extra_rows) as u16;
+                out.push(Unit {
+                    range: usize::MAX..usize::MAX,
+                    width: *w,
+                    row,
+                    at: point(x, px(f32::from(row) * f32::from(line_height))),
+                    break_before: g > 0,
+                });
+            }
+            extra_x = widths[0];
+            extra_rows += widths.len().saturating_sub(1);
+        }
+        let Some(u) = base.get(i) else {
+            break;
+        };
+        let mut row = u.row as usize + extra_rows;
+        let mut x = u.at.x + extra_x;
+        if x > px(0.) && x + u.width > width {
+            row += 1;
+            x = px(0.);
+            extra_rows += 1;
+            extra_x = px(0.);
+        }
+        let mut placed = u.clone();
+        placed.row = row as u16;
+        placed.at = point(x, px(row as f32 * f32::from(line_height)));
+        out.push(placed);
     }
-    out.splice(at..at, gaps);
     out
 }
 
@@ -269,6 +308,8 @@ pub(super) fn slot_at(
                 .then_with(|| b.cmp(a))
         })
         .unwrap_or(&0);
+    // One slot for paint and drop: a word edge that leaves the glyph under
+    // the pointer on the left of the gap, never a caret inside that word.
     let mut at = None;
     let mut last = None;
     for (i, u) in base.iter().enumerate() {
@@ -276,11 +317,43 @@ pub(super) fn slot_at(
             continue;
         }
         last = Some(i);
-        if at.is_none() && x < u.at.x + u.width / 2. {
+        if at.is_some() {
+            continue;
+        }
+        if x <= u.at.x {
             at = Some(i);
+        } else if x < u.at.x + u.width {
+            at = Some(i + 1);
         }
     }
-    at.or_else(|| last.map(|i| i + 1)).or(Some(0))
+    Some(at.or_else(|| last.map(|i| i + 1)).unwrap_or(0))
+}
+
+/// `slot_at` followed by one space unit is still a caret inside a gap; move
+/// past whitespace so the painted gap and the drop share a word edge.
+pub(super) fn slot_at_word_edge(
+    base: &[Unit],
+    text: &str,
+    line_height: Pixels,
+    x: Pixels,
+    y: Pixels,
+    current: Option<usize>,
+    sticky: &[Bounds<Pixels>],
+) -> Option<usize> {
+    if base.first().is_some_and(|u| x <= u.at.x + px(1.)) {
+        return Some(0);
+    }
+    let slot = slot_at(base, line_height, x, y, current, sticky)?;
+    let starts_at = base.get(slot).map_or(text.len(), |u| u.range.start);
+    let space = text
+        .get(starts_at..)
+        .and_then(|s| s.chars().next())
+        .is_some_and(char::is_whitespace);
+    Some(if space && slot > 0 {
+        (slot + 1).min(base.len())
+    } else {
+        slot
+    })
 }
 
 /// The byte offset of insertion slot `at` in `base`, or the end of the text.

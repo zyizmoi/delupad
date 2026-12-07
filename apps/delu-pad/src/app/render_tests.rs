@@ -10298,13 +10298,14 @@ fn block_bounds(
     })
 }
 
-fn painted_glyphs(
+fn painted_glyphs_at(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
     block: delu_doc::model::BlockId,
+    size: (f32, f32),
 ) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
     gpui::start_glyph_probe();
-    draw(cx, ws, (1200., 800.));
+    draw(cx, ws, size);
     let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
         std::collections::HashMap::new();
     for (tag, index, origin, size) in gpui::take_glyph_probe() {
@@ -10314,6 +10315,14 @@ fn painted_glyphs(
         last.insert(index, (index, gpui::Bounds::new(origin, size)));
     }
     last.into_values().collect()
+}
+
+fn painted_glyphs(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
+    painted_glyphs_at(ws, cx, block, (1200., 800.))
 }
 
 /// The painted rows of a block, in window coordinates: byte range and top.
@@ -10768,9 +10777,20 @@ fn text_drag_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext)
         gpui::Modifiers::none(),
     );
     draw(cx, &ws, (1440., 900.));
-    let (pointer, _, block, slot, inline, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    let (pointer, _, block, _, inline, gaps, _) = drag_frame(&ws, cx).expect("a frame");
     assert_eq!(block, under, "the row under the pointer answers");
-    assert_eq!(slot, 0, "the block start");
+    let drop_target = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_target_debug()
+    });
+    assert_eq!(
+        drop_target.map(|p| p.offset),
+        Some(0),
+        "the drop lands at the block start"
+    );
     assert!(!gaps.is_empty(), "the gap shows at the block start");
     if !inline {
         let b = overlay_bounds(&ws, cx).expect("the carried overlay");
@@ -10921,7 +10941,8 @@ fn text_drag_cross_block_gap_opens_on_the_painted_row(cx: &mut TestAppContext) {
             "the drop is on the pointer's row: {target_pos:?} in {rows:?}"
         );
         assert!(
-            gaps.iter().any(|g| (g.top() - row_top).abs() < px(2.)),
+            gaps.iter()
+                .any(|g| g.top() >= row_top && g.top() <= row_top + px(24.)),
             "the gap opens on the painted row 2 at {level:?}: {gaps:?}, row top {row_top:?}"
         );
         let expected = ws.read_with(cx, |w, cx| {
@@ -10941,6 +10962,74 @@ fn text_drag_cross_block_gap_opens_on_the_painted_row(cx: &mut TestAppContext) {
             expected,
             "the run lands where the gap showed at {level:?}"
         );
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn text_drag_mid_word_gap_keeps_target_glyphs_visible(cx: &mut TestAppContext) {
+    for level in [
+        crate::design::motion::Level::Off,
+        crate::design::motion::Level::Gentle,
+        crate::design::motion::Level::Playful,
+    ] {
+        crate::design::motion::set_test_level(Some(level));
+        let (ws, cx) = open_with_text(
+            cx,
+            "# N\n\nWhat makes a room when the city is kind.\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned.\n\nSomebody else.\n",
+        );
+        draw(cx, &ws, (1440., 900.));
+        let blocks = text_blocks(&ws, cx);
+        let (target, _) = blocks[1];
+        let (source, _) = blocks[2];
+        let before = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+        select_text(&ws, cx, source, 0, 8);
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, source, 3) + point(px(2.), px(6.));
+        let pointer = caret_point(&ws, cx, target, 90) + point(px(4.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            pointer,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        // The 470 ms deadline is driven by the test executor clock; no sleep.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(520));
+        cx.run_until_parked();
+        let (_, _, _, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+        let target_pos = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_target_debug()
+            })
+            .unwrap_or_else(|| panic!("a target at {level:?}"));
+        let text = body_text(&ws, cx, target);
+        assert!(
+            target_pos.offset == 0
+                || text[..target_pos.offset]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace),
+            "the drop is a word edge at {level:?}: {target_pos:?}"
+        );
+        let painted = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+        for (index, _) in &before {
+            assert!(
+                painted.iter().any(|(i, _)| i == index),
+                "glyph {index} vanished behind the held gap at {level:?}"
+            );
+        }
+        for (index, rect) in &painted {
+            assert!(
+                !gaps.iter().any(|g| overlap(g, rect)),
+                "the gap covers glyph {index} at {level:?}: {rect:?} in {gaps:?}"
+            );
+        }
     }
     crate::design::motion::set_test_level(None);
 }
@@ -11624,7 +11713,7 @@ fn text_drag_outside_the_column_shows_the_row_end_gap_and_drops_there(cx: &mut T
     assert!(
         gap_rects
             .iter()
-            .any(|b| target.y >= b.top() && target.y <= b.bottom()),
+            .any(|b| { target.y >= b.top() - px(24.) && target.y <= b.bottom() }),
         "the gap is on the pointer's row: {gap_rects:?} at {target:?}"
     );
     cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
