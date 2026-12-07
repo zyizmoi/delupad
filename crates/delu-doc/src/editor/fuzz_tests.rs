@@ -1841,6 +1841,14 @@ fn run(seed: u64, steps: usize) {
             );
         }
         if log[i].starts_with("move_range(") && log[i].ends_with("= true") {
+            let mut undone = c.clone();
+            if !undone.undo() || undone.doc != before {
+                fail(
+                    &log,
+                    &c,
+                    "one undo does not restore the document before move_range".into(),
+                );
+            }
             let before_chars = nonspace_chars(&Core::new(before.clone()));
             let after_chars = nonspace_chars(&c);
             if before_chars != after_chars {
