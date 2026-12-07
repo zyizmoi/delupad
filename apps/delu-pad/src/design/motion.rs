@@ -798,10 +798,38 @@ pub struct Arrive {
     moved: Travel,
     /// Set by [`Arrive::leave`]: the surface is on its way out, this far along (0 to 1).
     leaving: Option<f32>,
+    /// An explicit start that outlives the element's state (see [`note_arrive`]).
+    started: Option<Instant>,
     /// Tests: play at this level without touching the process-wide setting.
     #[cfg(test)]
     forced: Option<Level>,
 }
+
+/// A note opening: it fades up from a third seen over [`SHORT`], from an explicit start the
+/// caller keeps (the workspace, not the element state, which a cached editor's replay sweeps).
+pub fn note_arrive(id: impl Into<ElementId>, start: Instant, child: impl IntoElement) -> Arrive {
+    arrive(id, child).over(SHORT).seen(NOTE_SEEN).started(start)
+}
+
+/// How opaque a note is `start` after it opened: 1 once the one-shot fade is over, and at every
+/// level Off. Read with the same spec [`note_arrive`] paints.
+#[cfg(test)]
+pub fn note_arrive_frame(start: Instant) -> Frame {
+    frame(
+        Spec {
+            dur: SHORT,
+            delay: Duration::ZERO,
+            travel: Travel::None,
+            curve: Curve::Out,
+            seen: NOTE_SEEN,
+        },
+        since(start),
+        level(),
+    )
+}
+
+/// Where a note's opening fade begins (design: "a third seen").
+const NOTE_SEEN: f32 = 0.35;
 
 /// `child` arriving with a fade over [`MEDIUM`]; add travel with [`Arrive::from`].
 pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
@@ -822,6 +850,7 @@ pub fn arrive(id: impl Into<ElementId>, child: impl IntoElement) -> Arrive {
         },
         moved: Travel::None,
         leaving: None,
+        started: None,
         #[cfg(test)]
         forced: None,
     }
@@ -848,6 +877,12 @@ impl Arrive {
             Some(p) => self.leave(p),
             None => self,
         }
+    }
+    /// Start from this instant instead of element state: a surface whose view can replay from a
+    /// cache must keep its start with the caller, or a later re-render starts it again.
+    pub fn started(mut self, start: Instant) -> Self {
+        self.started = Some(start);
+        self
     }
     /// The surface is leaving, `progress` of the way (0 to 1, from [`presence`]): it fades out on
     /// `ease_in` and, at the Full level, travels back to where it came from. Hit areas stay where they are.
@@ -1438,6 +1473,8 @@ impl Element for Arrive {
         let level = self.level_here();
         if let Some(p) = self.leaving {
             self.now = leave_frame(spec, p, level);
+        } else if let Some(start) = self.started {
+            self.now = frame(spec, since(start), level);
         } else if let Some(gid) = global_id {
             self.now = window.with_element_state(gid, |start: Option<Instant>, _| {
                 let start = start.unwrap_or_else(Instant::now);

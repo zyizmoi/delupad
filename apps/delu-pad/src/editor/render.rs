@@ -2497,6 +2497,8 @@ impl Editor {
         // drag and its keys — Esc cancels at every width change (web QA 70 F2).
         let reflow_live = self.text_drag.is_none();
         if reflow_live && self.reflow.borrow_mut().frame() {
+            #[cfg(test)]
+            self.reflow.borrow().note_request();
             window.request_animation_frame();
         }
         // Sets the margins `sync_items` keys on.
@@ -2507,6 +2509,8 @@ impl Editor {
         // render schedules the next one. `frame` clears the state the frame a glide lands, so
         // the chain ends there and nothing is asked for at rest.
         if reflow_live && self.reflow.borrow().active() {
+            #[cfg(test)]
+            self.reflow.borrow().note_request();
             window.request_animation_frame();
             let this = cx.entity();
             window.on_next_frame(move |_, cx| {

@@ -4134,6 +4134,18 @@ impl Editor {
         self.reflow.borrow_mut().cards_x()
     }
 
+    /// Test-only: the pane width this frame's layout is built for.
+    #[cfg(test)]
+    pub(crate) fn debug_pane_width(&self) -> f32 {
+        f32::from(self.pane_size().width)
+    }
+
+    /// Test-only: glide frames the re-wrap asked for since the last call.
+    #[cfg(test)]
+    pub(crate) fn reflow_requests_take(&self) -> u32 {
+        self.reflow.borrow().take_requests()
+    }
+
     /// Test-only: the animated re-wrap's live state.
     #[cfg(test)]
     pub(crate) fn reflow_debug(
