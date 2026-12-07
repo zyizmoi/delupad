@@ -1275,6 +1275,34 @@ impl Core {
         }
     }
 
+    /// Delete a run that spans blocks without joining the end block's tail to
+    /// the start block. A drag moves characters, not the paragraph break
+    /// between two source blocks (QA 69 X5).
+    fn delete_selection_keep_break(&mut self, s: Pos, e: Pos) -> Pos {
+        let us = self.units();
+        let si = self.unit_index(&us, s.block).unwrap_or(0);
+        let ei = self.unit_index(&us, e.block).unwrap_or(0);
+        let middle: Vec<BlockId> = us[si + 1..ei].iter().map(|u| u.id).collect();
+        let start = if let Some(t) = self.text_mut(s.block) {
+            let at = s.offset.min(t.len());
+            t.replace(at..t.len(), &RichText::default());
+            at
+        } else {
+            s.offset
+        };
+        if let Some(t) = self.text_mut(e.block) {
+            let end = e.offset.min(t.len());
+            t.replace(0..end, &RichText::default());
+        }
+        for id in middle.iter().rev() {
+            self.remove_lift(*id);
+        }
+        self.normalize();
+        let start = Pos::new(s.block, start);
+        self.sel = Selection::caret(start);
+        start
+    }
+
     /// Remove an atomic block, putting the caret on a neighbor (or a fresh paragraph).
     fn delete_atomic(&mut self, id: BlockId) -> Pos {
         let us = self.units();
@@ -1558,10 +1586,15 @@ impl Core {
         if !before && !after {
             return None;
         }
-        // The destination end block's tail joins the start block after the
-        // delete; map the slot there first.
+        // The destination end block's tail stays in that block when the move
+        // keeps the source break; the old path joined it into the start block.
+        let keep_break = s.block != e.block;
         let mut mapped = if ti == ei && to.offset > e.offset {
-            Pos::new(s.block, s.offset + (to.offset - e.offset))
+            if keep_break {
+                Pos::new(e.block, to.offset - e.offset)
+            } else {
+                Pos::new(s.block, s.offset + (to.offset - e.offset))
+            }
         } else {
             to
         };
@@ -1590,12 +1623,19 @@ impl Core {
             Seam::InsertOne
         };
         self.checkpoint(EditKind::Other);
-        self.sel = Selection { anchor: s, head: e };
-        self.delete_selection_inner();
-        // The source join is normalized from the characters actually left
-        // beside each other, not from how the selection cut a word.
-        let shift = self.join_seam(s.block, s.offset, source_seam);
-        if mapped.block == s.block && mapped.offset >= s.offset {
+        if keep_break {
+            self.delete_selection_keep_break(s, e);
+        } else {
+            self.sel = Selection { anchor: s, head: e };
+            self.delete_selection_inner();
+        }
+        // With separate source blocks there is no source join to normalize.
+        let shift = if keep_break {
+            0
+        } else {
+            self.join_seam(s.block, s.offset, source_seam)
+        };
+        if !keep_break && mapped.block == s.block && mapped.offset >= s.offset {
             mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
         }
 
@@ -7196,10 +7236,29 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one five six", "seven two three", "four eight nine"]
+            ["one ", " five six", "seven two three", "four eight nine"]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_keeps_the_source_paragraph_break() {
+        let mut c =
+            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let source = (Pos::new(a, 4), Pos::new(b, 4));
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one ", " five six", "seven two three", "four eight nine"],
+            "the source blocks stay separate after a multi-block move"
+        );
+        assert!(c.undo());
+        assert_eq!(
+            text_blocks(&c),
+            ["one two three", "four five six", "seven eight nine"]
+        );
     }
 
     #[test]
@@ -7231,7 +7290,7 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 16)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one five six", "seven eight nine two three", "four"]
+            ["one ", " five six", "seven eight nine two three", "four"]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -7247,7 +7306,7 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one twur five six", "seven o three", "fo eight nine"]
+            ["one tw", "ur five six", "seven o three", "fo eight nine"]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -7264,7 +7323,13 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 11)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one seven", "eight nine two three", "four five", "six ten"]
+            [
+                "one ",
+                " seven",
+                "eight nine two three",
+                "four five",
+                "six ten"
+            ]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -7281,7 +7346,13 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one seven", "eight two three", "four five", "six nine ten"]
+            [
+                "one ",
+                " seven",
+                "eight two three",
+                "four five",
+                "six nine ten"
+            ]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -7298,7 +7369,13 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 14)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one seven", "eight nine ten two three", "four five", "six"]
+            [
+                "one ",
+                " seven",
+                "eight nine ten two three",
+                "four five",
+                "six"
+            ]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);

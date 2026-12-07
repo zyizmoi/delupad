@@ -9,7 +9,7 @@
 //! recognise; it then keeps the plain lift without the live reflow.
 
 use super::text::TextLayout;
-use gpui::{Bounds, LineLayout, Pixels, Point, point, px, size};
+use gpui::{LineLayout, Pixels, Point, point, px};
 use std::ops::Range;
 
 /// One paint unit: a word and the spaces after it, or the spaces alone. A
@@ -222,7 +222,10 @@ pub(super) fn place_gap(
     let mut extra_x = px(0.);
     for i in 0..=base.len() {
         if i == insert {
-            let x = base.get(insert).map_or(px(0.), |u| u.at.x);
+            let x = base.get(insert).map_or_else(
+                || base.last().map_or(px(0.), |u| u.at.x + u.width),
+                |u| u.at.x,
+            );
             for (g, w) in widths.iter().enumerate() {
                 let row = (insert_row + g + extra_rows) as u16;
                 out.push(Unit {
@@ -255,102 +258,65 @@ pub(super) fn place_gap(
     out
 }
 
-/// The insertion slot under a pointer, read from the stable source-closed
-/// `base` layout (the run is already removed and the gap is not in it).
-/// `sticky` holds the currently open gap slots; a pointer inside one keeps
-/// `current`, so a gap that moves words under the pointer cannot feed back
-/// into its own position. Past the last word on a row the slot is that row's
-/// end, never the row's start.
-pub(super) fn slot_at(
-    base: &[Unit],
-    line_height: Pixels,
-    x: Pixels,
-    y: Pixels,
-    current: Option<usize>,
-    sticky: &[Bounds<Pixels>],
-) -> Option<usize> {
-    if base.is_empty() {
-        return Some(0);
-    }
-    if let Some(at) = current {
-        let p = point(x, y);
-        let pad = px(2.);
-        if sticky.iter().any(|b| {
-            Bounds::new(
-                b.origin - point(pad, pad),
-                b.size + size(pad * 2., pad * 2.),
-            )
-            .contains(&p)
-        }) {
-            return Some(at.min(base.len()));
-        }
-    }
-    // The nearest row wins; a point above or below the paragraph still maps
-    // to the nearest row instead of the first row's start.
-    let rows: Vec<u16> = {
+/// The row under `y`, from the stable painted layout. A point exactly on a
+/// row boundary belongs to the lower row.
+fn nearest_row(base: &[Unit], line_height: Pixels, y: Pixels) -> Option<u16> {
+    let rows = {
         let mut v: Vec<u16> = base.iter().map(|u| u.row).collect();
         v.sort_unstable();
         v.dedup();
         v
     };
-    // A pointer exactly on a row boundary belongs to the row below: `min_by`
-    // keeps the first row on a tie, which put a cross-block gap one line high.
-    let row = *rows
-        .iter()
-        .min_by(|a, b| {
-            let da = (y - (px(**a as f32 * f32::from(line_height)) + line_height / 2.)).abs();
-            let db = (y - (px(**b as f32 * f32::from(line_height)) + line_height / 2.)).abs();
-            f32::from(da)
-                .total_cmp(&f32::from(db))
-                .then_with(|| b.cmp(a))
-        })
-        .unwrap_or(&0);
-    // One slot for paint and drop: a word edge that leaves the glyph under
-    // the pointer on the left of the gap, never a caret inside that word.
-    let mut at = None;
-    let mut last = None;
-    for (i, u) in base.iter().enumerate() {
-        if u.row != row {
-            continue;
-        }
-        last = Some(i);
-        if at.is_some() {
-            continue;
-        }
-        if x <= u.at.x {
-            at = Some(i);
-        } else if x < u.at.x + u.width {
-            at = Some(i + 1);
-        }
-    }
-    Some(at.or_else(|| last.map(|i| i + 1)).unwrap_or(0))
+    rows.into_iter().min_by(|a, b| {
+        let da = (y - (px(*a as f32 * f32::from(line_height)) + line_height / 2.)).abs();
+        let db = (y - (px(*b as f32 * f32::from(line_height)) + line_height / 2.)).abs();
+        f32::from(da)
+            .total_cmp(&f32::from(db))
+            .then_with(|| b.cmp(a))
+    })
 }
 
-/// `slot_at` followed by one space unit is still a caret inside a gap; move
-/// past whitespace so the painted gap and the drop share a word edge.
-pub(super) fn slot_at_word_edge(
+/// A byte offset is a word edge when a space or an end of text is on either
+/// side of it. Painted units can start inside a word at a wrap or a selection
+/// edge, so a unit boundary alone is not enough.
+fn is_word_edge(text: &str, offset: usize) -> bool {
+    offset <= text.len()
+        && (offset == 0
+            || offset == text.len()
+            || text[..offset]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace)
+            || text[offset..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace))
+}
+
+/// The one insertion slot for a drag: the word edge nearest the pointer on
+/// its painted row. The gap, the carried run and the drop all read this slot;
+/// no sticky gap or candidate scan can move it after the fact.
+pub(super) fn word_edge_slot(
     base: &[Unit],
     text: &str,
     line_height: Pixels,
     x: Pixels,
     y: Pixels,
-    current: Option<usize>,
-    sticky: &[Bounds<Pixels>],
 ) -> Option<usize> {
-    if base.first().is_some_and(|u| x <= u.at.x + px(1.)) {
-        return Some(0);
+    let row = nearest_row(base, line_height, y)?;
+    let mut best: Option<(usize, f32)> = None;
+    for (i, u) in base.iter().enumerate().filter(|(_, u)| u.row == row) {
+        for (slot, at_x) in [(i, u.at.x), (i + 1, u.at.x + u.width)] {
+            if slot > base.len() || !is_word_edge(text, offset_at(base, text.len(), slot)) {
+                continue;
+            }
+            let dist = (f32::from(x) - f32::from(at_x)).abs();
+            if best.is_none_or(|(_, previous)| dist < previous) {
+                best = Some((slot, dist));
+            }
+        }
     }
-    let slot = slot_at(base, line_height, x, y, current, sticky)?;
-    let starts_at = base.get(slot).map_or(text.len(), |u| u.range.start);
-    let space = text
-        .get(starts_at..)
-        .and_then(|s| s.chars().next())
-        .is_some_and(char::is_whitespace);
-    Some(if space && slot > 0 {
-        (slot + 1).min(base.len())
-    } else {
-        slot
-    })
+    best.map(|(slot, _)| slot)
 }
 
 /// The byte offset of insertion slot `at` in `base`, or the end of the text.
@@ -414,6 +380,31 @@ mod tests {
 
     #[test]
     fn a_sweep_across_a_row_is_monotonic_and_past_the_end_is_the_end() {
+        let text = "one two three four";
+        let mut u = vec![
+            unit(0..3, 20.),
+            unit(4..7, 20.),
+            unit(10..15, 20.),
+            unit(16..19, 20.),
+        ];
+        place(&mut u, px(200.), px(20.));
+        let mut last = 0;
+        for x in (-20..140).step_by(2) {
+            let slot = word_edge_slot(&u, text, px(20.), px(x as f32), px(5.)).unwrap();
+            let at = offset_at(&u, text.len(), slot);
+            assert!(at >= last, "slot went backwards at x={x}: {last} -> {at}");
+            last = at;
+        }
+        assert_eq!(
+            word_edge_slot(&u, text, px(20.), px(500.), px(5.)),
+            Some(4),
+            "past the row end maps to the row end, not its start"
+        );
+        assert_eq!(word_edge_slot(&u, text, px(20.), px(-10.), px(5.)), Some(0));
+    }
+
+    #[test]
+    fn the_drag_slot_is_always_a_word_edge() {
         let mut u = vec![
             unit(0..4, 20.),
             unit(4..8, 20.),
@@ -421,33 +412,14 @@ mod tests {
             unit(12..16, 20.),
         ];
         place(&mut u, px(200.), px(20.));
-        let mut last = 0;
-        for x in (-20..140).step_by(2) {
-            let at = slot_at(&u, px(20.), px(x as f32), px(5.), None, &[]).unwrap();
-            assert!(at >= last, "slot went backwards at x={x}: {last} -> {at}");
-            last = at;
+        let text = "one two three four";
+        for x in [-20., 0., 19., 20., 39., 50., 79., 100., 500.] {
+            let slot = word_edge_slot(&u, text, px(20.), px(x), px(5.)).expect("a slot");
+            let offset = offset_at(&u, text.len(), slot);
+            assert!(
+                is_word_edge(text, offset),
+                "x={x} resolved to the inside of a word: {offset}"
+            );
         }
-        assert_eq!(
-            slot_at(&u, px(20.), px(500.), px(5.), None, &[]),
-            Some(4),
-            "past the row end maps to the row end, not its start"
-        );
-        assert_eq!(slot_at(&u, px(20.), px(-10.), px(5.), None, &[]), Some(0));
-    }
-
-    #[test]
-    fn a_pointer_inside_the_open_gap_keeps_the_current_slot() {
-        let u: Vec<Unit> = (0..4).map(|i| unit(i * 4..i * 4 + 4, 20.)).collect();
-        let gap = Bounds::new(point(px(40.), px(0.)), size(px(40.), px(20.)));
-        assert_eq!(
-            slot_at(&u, px(20.), px(50.), px(5.), Some(2), &[gap]),
-            Some(2),
-            "the pointer inside the gap sticks to its slot"
-        );
-        assert_eq!(
-            slot_at(&u, px(20.), px(100.), px(5.), Some(2), &[gap]),
-            Some(4),
-            "past the gap and row end moves on"
-        );
     }
 }
