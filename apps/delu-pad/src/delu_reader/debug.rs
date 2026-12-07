@@ -415,6 +415,19 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     });
     set("perf", perf.as_ref().clone());
     perf.forget();
+    // rewrap(clear?): the last 64 drawn frames' re-wrap state as JSON (the change and its legs, the
+    // window and pane, the text column, the note's fade, the level, the follow-up's request and
+    // run), for QA to assert on the frame that lands instead of a wall-clock wait. `rewrap(true)`
+    // empties it first. Web QA 74.
+    let rewrap = Closure::<dyn Fn(JsValue) -> String>::new(|clear: JsValue| {
+        if clear.as_bool().unwrap_or(false) {
+            crate::app::rewrap_frames_clear();
+            return "cleared".into();
+        }
+        crate::app::rewrap_frames()
+    });
+    set("rewrap", rewrap.as_ref().clone());
+    rewrap.forget();
     let _ = js_sys::Reflect::set(&win, &"__delu".into(), &obj);
     // Focus, blur, visibility and charging events feed the reader's gates.
     super::env::install_web(|| {
