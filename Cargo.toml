@@ -8,7 +8,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask", "vendor/xim-ctext"]
-exclude = ["vendor/zed", "vendor/pele-rs"]
+exclude = ["vendor/zed", "vendor/pele-rs", "vendor/notify"]
 # GPUI is not built by a bare cargo build, test or clippy. CI and the owner name the app with -p delu-pad.
 default-members = ["crates/*", "apps/delu-cli", "xtask"]
 
@@ -90,6 +90,10 @@ zeroize = { version = "1", default-features = false, features = ["alloc", "serde
 # (vendor/xim-ctext/README.md).
 [patch.crates-io]
 xim-ctext = { path = "vendor/xim-ctext" }
+# notify 9.0.0 starts its first FSEvents stream from a concrete event id, which makes macOS slow to
+# report the first changes and can leave the stream silent (notify-rs/notify#1120, merged as
+# ba202f05 after 9.0.0). vendor/notify carries that change; see vendor/notify/PATCHES.md.
+notify = { path = "vendor/notify" }
 
 # Dev profile, after Zed's Cargo.toml (zed-industries/zed, [profile.dev] and [profile.dev.package]): Zed keeps
 # incremental builds, 16 codegen units and limited debuginfo, and compiles the hot dependencies (taffy, resvg,

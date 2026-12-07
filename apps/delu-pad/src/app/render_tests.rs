@@ -1684,6 +1684,42 @@ fn refreshing_the_open_note_inside_an_update_does_not_re_enter(cx: &mut TestAppC
     });
 }
 
+/// A window coming forward catches up with an external edit even when the OS event stream missed
+/// it; the stat stamp keeps an unchanged note from being read again on every focus.
+#[gpui::test]
+fn a_focus_refresh_reads_the_open_note_only_when_its_stamp_moves(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let (path, blocks_before) = ws.read_with(cx, |w, cx| {
+        let id = w.current.clone().expect("the note is open");
+        let path = w.store.file_path(&id).expect("the note's file");
+        let blocks = w
+            .editor
+            .as_ref()
+            .expect("the editor")
+            .read(cx)
+            .core
+            .doc
+            .blocks
+            .len();
+        (path, blocks)
+    });
+    // The first focus records the stamp; a second one, with the file untouched, reads nothing.
+    assert!(ws.update(cx, |w, cx| w.refresh_external_on_focus(None, cx)));
+    assert!(ws.update(cx, |w, cx| w.refresh_external_on_focus(None, cx)));
+    // Another program edits the file while the watcher is silent: the next focus takes it in.
+    let mut edited = std::fs::read_to_string(&path).expect("the note");
+    edited.push_str("\nAn outside paragraph.\n");
+    std::fs::write(&path, edited).expect("written by another program");
+    assert!(ws.update(cx, |w, cx| w.refresh_external_on_focus(None, cx)));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.core.doc.blocks.len() > blocks_before,
+            "the editor shows the outside paragraph"
+        );
+    });
+}
+
 const WORDS: &str =
     "Cities keep copying the same parking quota from each other and nobody checks the numbers.";
 
