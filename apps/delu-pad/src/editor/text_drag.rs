@@ -1082,9 +1082,7 @@ impl Editor {
     /// A hit test follows the painted words once the spring has landed, and
     /// the settled target when frames stop mid-flight (QA 71 N13).
     pub(super) fn text_reflow_shift_for_hit(&self, id: BlockId) -> Pixels {
-        let animated = self
-            .text_reflow_shift(id)
-            .map_or(0., |((_, dy), _)| f32::from(dy));
+        let animated = self.text_reflow_shift(id).map_or(0., |((_, dy), _)| dy);
         let settled = f32::from(self.text_reflow_shift_to(id));
         if (animated - settled).abs() <= 1. {
             px(animated)
