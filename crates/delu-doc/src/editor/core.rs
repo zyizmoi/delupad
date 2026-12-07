@@ -7285,6 +7285,21 @@ mod tests {
     }
 
     #[test]
+    fn move_range_inline_keeps_a_space_at_the_block_join() {
+        let mut c =
+            doc("<title>T</title><p>one two</p><p>Nobody is born</p><p>thirty-four.I know</p>");
+        let (b, t) = (id(&c, 2), id(&c, 3));
+        let source = (Pos::new(b, 0), Pos::new(t, 0));
+        assert!(c.move_range_inline(source, Pos::new(t, 12)).is_some());
+        let joined = c.text_of(t).map_or_else(String::new, |t| t.text.clone());
+        assert!(
+            joined.starts_with("thirty-four. Nobody is born"),
+            "a block join takes one space: {joined:?}"
+        );
+        assert!(c.undo());
+    }
+
+    #[test]
     fn move_range_inline_two_blocks_at_the_end() {
         let mut c =
             doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
