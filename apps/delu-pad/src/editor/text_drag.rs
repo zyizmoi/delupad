@@ -2346,6 +2346,58 @@ pub(crate) type DebugDragFrame = (
     Option<Bounds<Pixels>>,
 );
 
+#[cfg(all(target_family = "wasm", feature = "debug-api"))]
+impl Editor {
+    /// The held frame's geometry as JSON for the browser's `__delu.drag()`.
+    /// Dev-only: this module is absent from release wasm builds.
+    pub(crate) fn text_drag_probe_json(&self) -> String {
+        let Some(d) = self.text_drag.as_ref() else {
+            return "{}".into();
+        };
+        let Some(f) = d.frame.as_ref() else {
+            return "{}".into();
+        };
+        let text = self
+            .core
+            .text_of(f.target.block)
+            .map(|t| t.text.as_str())
+            .unwrap_or("");
+        let at = f.byte_offset.min(text.len());
+        let start = text[..at].rfind(' ').map_or(0, |i| i + 1);
+        let end = text[at..].find(' ').map_or(text.len(), |i| at + i);
+        let caret = self
+            .cache
+            .borrow()
+            .get(&f.target.block)
+            .map(|l| l.position_for(at));
+        let gap = f.gap_rects.first().map(|g| g.origin);
+        let hit = self.pos_at_drag(f.pointer).map(|(p, _)| p);
+        serde_json::json!({
+            "slot": f.slot,
+            "byteOffset": f.byte_offset,
+            "word": {
+                "start": start,
+                "end": end,
+                "text": &text[start..end],
+                "prevEdge": start,
+                "nextEdge": end,
+                "isWordEdge": text_reflow::is_word_edge(text, at),
+                "offset": at,
+            },
+            "gapX": gap.map(|p| f32::from(p.x)),
+            "gapY": gap.map(|p| f32::from(p.y)),
+            "caretX": caret.map(|p| f32::from(p.x)),
+            "caretY": caret.map(|p| f32::from(p.y)),
+            "pointer": {"x": f32::from(f.pointer.x), "y": f32::from(f.pointer.y)},
+            "target": {"block": f.target.block.0, "offset": f.target.offset},
+            "hitDrag": hit.map(|p| serde_json::json!({
+                "block": p.block.0,
+                "offset": p.offset,
+            })),
+        })
+        .to_string()
+    }
+}
 #[cfg(test)]
 impl Editor {
     pub(crate) fn text_drag_selection_bounds_debug(&self) -> Option<Bounds<Pixels>> {
