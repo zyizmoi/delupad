@@ -250,7 +250,19 @@ impl Editor {
     /// the sidebar landed (`design::measure`).
     pub(super) fn pane_size(&self) -> Size<Pixels> {
         let v = self.page.viewport_bounds().size;
-        let w = crate::design::measure::reported_width().map_or(v.width, px);
+        // The measured pane when the wrapper has reported it this frame; on the frame a viewport
+        // change invalidates the cached view, the editor renders before the wrapper's prepaint,
+        // and the page's own viewport is still the window, not the window less the sidebar. The
+        // workspace records the frame's pane width before any of this, so use that instead: the
+        // full-window fallback laid the column out 100 px right, clipped, for one frame (web QA
+        // 72 N1).
+        let w = crate::design::measure::reported_width()
+            .map(px)
+            .or_else(|| {
+                let pane = crate::delu_mobile::metrics::pane_w();
+                (pane > 0.).then_some(px(pane))
+            })
+            .unwrap_or(v.width);
         if v.width > px(0.) {
             let size = size(w, v.height);
             PANE.with(|p| p.set(size));
