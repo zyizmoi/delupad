@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Personal Linux x86_64 build for the owner: Delu Pad with the Perf HUD and the opencode-go key
 # baked in, packed as a tarball and an AppImage. Never published; the artifacts contain the key.
+# It builds no library: a fresh Linux first launch unpacks the demo into Documents/Demo, as every build does.
 #
 #   scripts/linux-personal.sh                 build into target/dist/linux
 #   scripts/linux-personal.sh --preflight     image, free space, key and cargo check; no package
@@ -189,8 +190,9 @@ else
   echo "linux-personal: target: volume $target_volume ($why)"
 fi
 
-# One build stamp for the run: the container does not own the checkout, so it cannot ask git itself.
-stamp=$("$root/scripts/version.sh" stamp)
+# One build stamp for the run: the container does not own the checkout, so it cannot ask git or the
+# clock itself. The time is taken here, once; DELU_STAMP carries it into every artefact.
+stamp=$("$root/scripts/version.sh" stamp); export DELU_STAMP="$stamp"
 build_id=$("$root/scripts/version.sh" build-id)
 build_number=$("$root/scripts/version.sh" build-number)
 key=$("$root/scripts/keys.sh" --service "$personal_service" get "$provider")

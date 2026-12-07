@@ -1,3 +1,6 @@
+Delu Pad is a fork of [Quiet.md](https://github.com/s1dashu/quiet-md). Its
+upstream MIT licence follows, kept verbatim.
+
 MIT License
 
 Copyright (c) 2026 s1dashu

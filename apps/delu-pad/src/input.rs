@@ -902,6 +902,7 @@ impl Render for TextField {
             marked: self.marked8(),
             cache: self.cache.clone(),
             reflow: None,
+            reflow_anim: None,
             hidden: None,
             show_caret: focused && !self.hide_caret && self.sel.is_empty(),
             block_caret: false,

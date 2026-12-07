@@ -164,7 +164,7 @@ pub fn run() -> Result<()> {
     // 5. The old name. -I skips binary files. The needle is built, so this file does not hold it.
     let needle = ["qui", "et"].concat();
     let mut grep = Command::new("git");
-    grep.current_dir(&root).args([
+    grep.current_dir(root).args([
         "grep",
         "-nIi",
         &needle,
@@ -173,9 +173,10 @@ pub fn run() -> Result<()> {
         ":!*.md",
         ":!docs",
         ":!design",
-        ":!LICENSE-UPSTREAM",
         ":!xtask/src/guard/brand.rs",
         ":!vendor/zed/crates/gpui/src/profiler/journal.rs",
+        // CC0's "quiet enjoyment" clause in upstream notify's licence file (vendor/notify).
+        ":!vendor/notify/LICENSE-CC0",
     ]);
     let out = grep.output()?;
     let hits: Vec<String> = String::from_utf8_lossy(&out.stdout)

@@ -1,6 +1,6 @@
 # Delu Pad dev commands: 'just' or 'just --list' shows them all.
 # Each recipe runs one script in scripts/ (or the one command it needs). NAME=VALUE arguments after
-# the recipe become environment variables for that script: 'just web PORT=8840', 'just dev LIB=~/scratch'.
+# the recipe become environment variables for that script: 'just web PORT=8840', 'just dev LIB=target/dev-library'.
 
 set positional-arguments
 
@@ -65,7 +65,7 @@ web-release:
 android *args:
     env "$@" scripts/android-dev.sh
 
-# Debug APK only, into target/android (scripts/android-build.sh).
+# Debug APK only (with the Perf HUD), into target/android (scripts/android-build.sh).
 apk *args:
     env "$@" scripts/android-build.sh
 
@@ -73,11 +73,15 @@ apk *args:
 apk-personal *args:
     scripts/android-build.sh --personal "$@"
 
+# Linux release build (tarball + AppImage) in a container (scripts/linux-build.sh): x86_64 by default, 'just linux --arch aarch64' for arm64, --smoke for a headless run.
+linux *args:
+    scripts/linux-build.sh "$@"
+
 # Personal Linux x86_64 build (tarball + AppImage) in a linux/amd64 container (scripts/linux-personal.sh; --preflight for the dry run).
 linux-personal *args:
     scripts/linux-personal.sh "$@"
 
-# Android compile check, no APK: the APK's target, profile and features (scripts/android-check.sh).
+# Android compile check, no APK: the APK's target and profile (scripts/android-check.sh; PERF_HUD=1 adds the debug APK's Perf HUD).
 android-check *args:
     env "$@" scripts/android-check.sh
 
@@ -105,6 +109,10 @@ version *args:
 ci:
     scripts/ci-local.sh
 
+# Main CI after the pre-merge gate: the same DAG, skipping the steps the gate already ran (scripts/ci-local.sh --post-gate).
+ci-post-gate:
+    scripts/ci-local.sh --post-gate
+
 # Dagu's web UI for the cicd DAGs on http://127.0.0.1:8099 (cicd/README.md).
 ci-ui:
     scripts/dagu.sh server --host 127.0.0.1 --port "$(scripts/port-check.sh 8099 dagu)" --dags cicd
@@ -113,7 +121,7 @@ ci-ui:
 test *args:
     cargo test "$@"
 
-# The build queue's regression check: nested calls stay direct, two commands serialise (scripts/test-queue.sh).
+# The build queue's regression check: nested calls stay direct, a full group serialises, a missing group gets two slots (scripts/test-queue.sh).
 test-queue:
     scripts/test-queue.sh
 
@@ -133,7 +141,7 @@ clippy-app:
 fmt *args:
     cargo xtask fmt "$@"
 
-# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, version, size ('just guard brand').
+# A repo guard: brand, network, no-dev-keys [--web], no-hotpatch, no-perf-hud, version, size ('just guard brand').
 guard *args:
     cargo xtask guard "$@"
 
@@ -149,16 +157,24 @@ core-wasm *args:
 evals *args:
     cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
 
-# Free disk: finished agent worktrees (`.claude/worktrees` and $HOME/workspaces/delu-pad) and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts (scripts/clean-agents.sh).
+# Free disk: finished agent worktrees (`.claude/worktrees` and $HOME/workspaces/delu-pad) and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts; 'just clean-agents --auto --apply' is the safe 15-minute sweep (scripts/clean-agents.sh).
 clean-agents *args:
     scripts/clean-agents.sh "$@"
 
 # Dev recipes. Hot-patching is dev only: see docs/research/research-hot-reload.md.
+# Every dev recipe carries the Perf HUD (feature perf-hud): ⌘⇧P, or ⌘⌥⇧P where the browser keeps
+# it, and the first press also turns developer mode on (docs/development/perf-hud.md).
 
-# Hot-patch the native macOS app on a scratch library (launches the GUI: owner only).
-hot:
-    scripts/mac-hot.sh
+# Hot-patch the native macOS app on the demo library, the same one `just dev` opens (launches the GUI: owner only).
+# LIB=target/dev-library opens the old scratch library, RESET=1 copies the demo again, DRY_RUN=1 prints DELU_HOME only.
+# Its first full build is queued; dx serve and its patch rebuilds stay outside the queue.
+hot *args:
+    env "$@" scripts/mac-hot.sh
 
 # Fail if the hotpatch feature can reach a release or CI build.
 check-no-hotpatch:
     cargo xtask guard no-hotpatch
+
+# Fail if the Perf HUD feature can reach a release or CI build.
+check-no-perf-hud:
+    cargo xtask guard no-perf-hud

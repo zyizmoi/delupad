@@ -213,6 +213,12 @@ pub(crate) struct FollowKey {
     sel: (u64, usize, u64, usize),
     scroll: (usize, u32),
     extent: u32,
+    /// The margin's base (the text column's left edge and width): the margin is a cached view, and
+    /// a layout change that moves the column must re-render it (`margin.column`).
+    column: (u32, u32),
+    /// The re-wrap's card-column offset (`reflow_anim`): the margin is cached, so every frame the
+    /// cards move must bust it, or they freeze at the glide's first paint (web QA 70 F1/F4).
+    cards: u32,
 }
 
 pub struct Editor {
@@ -258,6 +264,8 @@ pub struct Editor {
     pub dragging: bool,
     /// A run lifted by a pointer press inside the selection (`text_drag`).
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
+    /// The animated re-wrap of a width change (`reflow_anim`): the visible rows' per-word glide.
+    pub(super) reflow: Rc<RefCell<super::reflow_anim::ReflowAnim>>,
     /// A touch long press lifted the selection; the finger moves the run.
     pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
@@ -646,6 +654,7 @@ impl Editor {
             marked: None,
             dragging: false,
             text_drag: None,
+            reflow: Rc::new(RefCell::new(super::reflow_anim::ReflowAnim::default())),
             touch_lift: false,
             marquee: None,
             long_press: false,
@@ -796,6 +805,11 @@ impl Editor {
             ),
             scroll: (top.item_ix, f32::from(top.offset_in_item).to_bits()),
             extent: f32::from(max.y).to_bits(),
+            column: {
+                let (ml, content) = self.margin.column.get();
+                (ml.to_bits(), content.to_bits())
+            },
+            cards: f32::from(self.reflow.borrow().cards_x()).to_bits(),
         }
     }
 
@@ -3441,6 +3455,24 @@ impl Editor {
         ))
     }
 
+    /// The text position under `p` during a drag, read from painted bounds.
+    /// A speculative gap shifts later blocks in paint only; their cached
+    /// origins are stable, so no second shift belongs in the hit test.
+    pub(super) fn pos_at_drag(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
+        let ids: Vec<BlockId> = self
+            .core
+            .units()
+            .into_iter()
+            .filter(|u| u.text)
+            .map(|u| u.id)
+            .collect();
+        let (pos, at_row_end) = hit_test(&self.cache, p, &ids)?;
+        Some((
+            Pos::new(pos.block, pos.offset.min(self.core.len_of(pos.block))),
+            at_row_end,
+        ))
+    }
+
     pub fn on_mouse_down(
         &mut self,
         ev: &MouseDownEvent,
@@ -3670,7 +3702,7 @@ impl Editor {
                 if self.core.selection_holds(pos) && self.can_arm_text_drag(pos) {
                     window.focus(&self.focus, cx);
                     self.arm_text_drag(pos, ev.position, window, cx);
-                    self.lift_text_drag(ev.position, cx);
+                    self.lift_text_drag(ev.position, window, cx);
                     self.touch_lift = true;
                     self.long_press = false;
                     window.prevent_default();
@@ -4093,6 +4125,44 @@ impl Editor {
     pub(crate) fn relayout(&mut self, cx: &mut Context<Self>) {
         self.page.remeasure();
         cx.notify();
+    }
+
+    /// The margin cards' x offset this frame: the text column's place and width glide
+    /// (`reflow_anim`), so the cards follow the prose they anchor.
+    pub(crate) fn reflow_cards_x(&self) -> Pixels {
+        self.reflow.borrow_mut().cards_x()
+    }
+
+    /// Test-only: the pane width this frame's layout is built for.
+    #[cfg(test)]
+    pub(crate) fn debug_pane_width(&self) -> f32 {
+        f32::from(self.pane_size().width)
+    }
+
+    /// Test-only: glide frames the re-wrap asked for since the last call.
+    #[cfg(test)]
+    pub(crate) fn reflow_requests_take(&self) -> u32 {
+        self.reflow.borrow().take_requests()
+    }
+
+    /// Test-only: the animated re-wrap's live state.
+    #[cfg(test)]
+    pub(crate) fn reflow_debug(
+        &self,
+    ) -> (bool, usize, Option<(f32, f32)>, Pixels, std::time::Duration) {
+        self.reflow.borrow().debug()
+    }
+
+    /// The re-wrap state for the browser's `__delu.rewrap()` probe (`debug-api` builds only).
+    #[cfg(feature = "debug-api")]
+    pub(crate) fn reflow_probe(&self) -> super::reflow_anim::Probe {
+        self.reflow.borrow().probe()
+    }
+
+    /// Test-only: (units gliding, the largest painted offset, the largest row shift).
+    #[cfg(test)]
+    pub(crate) fn reflow_paint_debug(&self) -> (usize, f32, f32) {
+        self.reflow.borrow().debug_paint()
     }
 
     /// Scrolls the document to `y` logical px from the top (the page's `?scroll=`); true once it stands there.

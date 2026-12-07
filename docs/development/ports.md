@@ -30,3 +30,22 @@ just fake-llm --port 8846       # and the fake LLM
 ```
 
 Watch mode is unaffected: the check runs once at start, not on each rebuild. Scripts that bind port 0 (`tools/harness`) cannot clash and are not guarded.
+
+## QA: serve the CI web build
+
+Main CI's `app-web` step leaves a quick web build for QA in the main-ci worktree (the main checkout's
+`internal-worktrees/main-ci`) at `target/ci-web/<short sha>/`, with `qa-stamp.txt` naming the commit, the
+flags and the build time. It is the build `scripts/web-dev.sh` makes: FAST (release profile, no wasm-opt,
+`dev-proxy,dev-seed,debug-api`), the demo library by default and the FAST-only `?lib=delu-phone`,
+`?lib=delu-tablet` and `?lib=delu-graph`. CI must not carry the Perf HUD (`guard no-perf-hud`), so the
+overlay is the one difference from `just web`. The directory is a copy-on-write clone (`cp -c`) of
+`target/web-ci`, so it costs no extra disk, and the three newest commits are kept.
+
+```sh
+cd /path/to/main-checkout/internal-worktrees/main-ci
+python3 scripts/web-serve.py --directory target/ci-web/<short sha> --port <agent port>
+```
+
+Read `qa-stamp.txt` and `version.json` in that directory and name the commit in the QA entry. Use a port
+from the agent range (8840 and up), never 8791 (the owner's watch build). If the commit's directory is not
+there yet, the post-gate run has not reached `app-web`; do not build a second copy on main.

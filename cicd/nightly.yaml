@@ -1,12 +1,13 @@
-# A nightly build of main: version X.Y.Z-nightly.YYYYMMDD+sha, own bundle id and Android app id, so it installs and
-# keeps its data beside stable. docs/spec/VERSIONING.md, sections 3 and 7. It runs on an event or by hand, never on a
+# A nightly build of main: version X.Y.Z-nightly.YYYYMMDD+YYYYMMDDTHHMMZ.sha, with the UTC build time
+# of the run in the metadata, its own bundle id and Android app id, so it installs and keeps its data
+# beside stable. docs/spec/VERSIONING.md, sections 3 and 7. It runs on an event or by hand, never on a
 # polling timer on a laptop (power budget).
 #   scripts/dagu.sh start cicd/nightly.yaml
 # Builds the web app and the macOS bundle with the nightly version. It does not tag, upload or move anything:
 # TODO (owner): publish them (move the rolling "nightly" tag, upload to a pre-release, deploy the nightly web
 # subdomain) once hosting exists, and skip the run when HEAD equals the last nightly's commit.
 # Not run yet with Dagu: validate on first use.
-description: Gates, then the web build and macOS bundle with the nightly version stamped in. Publishes nothing.
+description: Gates, then the release web build with the nightly stamp and its download budgets, and the macOS bundle. Publishes nothing.
 # Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
 log_output: merged
 hist_retention_days: 14
@@ -21,9 +22,12 @@ env:
 
 steps:
   - name: version
-    description: the nightly version, and the variables the build scripts read
+    description: the nightly version and the variables the build scripts read, with the UTC build time taken once for the whole run
     output: NIGHTLY
-    run: 'scripts/version.sh nightly-env | sed -n "s/^DELU_NIGHTLY_VERSION=//p"'
+    run: |
+      mkdir -p target
+      scripts/version.sh nightly-env > target/nightly-env
+      sed -n 's/^DELU_NIGHTLY_VERSION=//p' target/nightly-env
 
   - name: advisories
     description: RustSec advisories of every dependency. Vulnerabilities, unsound and yanked crates fail; the unmaintained ones are reasoned waivers in deny.toml (cargo deny check advisories; needs the network)
@@ -39,18 +43,33 @@ steps:
     call: ci
 
   - name: web
-    description: release web build with the nightly stamp (version.json, the meta tag, __delu.version())
+    description: release web build (web profile, wasm-opt -Oz) with the nightly stamp (version.json, the meta tag, __delu.version())
     depends: [gates, advisories]
     timeout_sec: 5400
     run: |
-      set -a; eval "$(scripts/version.sh nightly-env)"; set +a
+      set -a; . target/nightly-env; set +a
       zsh scripts/web-build.sh "$PWD/dist/delu-nightly-web"
       cat dist/delu-nightly-web/version.json
+
+  # The built release wasm check, with its positive control and no extra build: the gates sub-run's app-web left
+  # the FAST wasm (release profile with dev-proxy, which must contain the entries) and the web build above left the
+  # web-profile wasm (which must not). This is where the per-merge CI's no-dev-proxy-web check moved (8 Dec 2026).
+  - name: no-dev-proxy-web
+    description: the nightly release web wasm has no "via dev proxy" providers, and app-web's FAST wasm has them (cargo xtask guard no-dev-keys --no-build --web --web-built)
+    depends: web
+    run: 'scripts/xtask.sh guard no-dev-keys --no-build --web --web-built'
+
+  # The release web build and its download budgets moved out of the per-merge CI (owner, 8 Dec 2026). They
+  # run on this nightly build, and cicd/release-web.yaml checks them again before a web deploy: no second build.
+  - name: size-gate-web
+    description: the nightly release web build against the download budgets in cicd/budgets.json (scripts/size-gate.py web)
+    depends: web
+    run: 'python3 scripts/size-gate.py web dist/delu-nightly-web --json dist/size-web-nightly.json'
 
   - name: macos-bundle
     description: ad-hoc signed Delu Pad Nightly.app (bundle id app.delu.pad.nightly)
     depends: [gates, advisories]
     timeout_sec: 5400
     run: |
-      set -a; eval "$(scripts/version.sh nightly-env)"; set +a
+      set -a; . target/nightly-env; set +a
       OPEN=0 zsh scripts/mac-app.sh

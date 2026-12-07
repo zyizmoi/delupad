@@ -1275,6 +1275,34 @@ impl Core {
         }
     }
 
+    /// Delete a run that spans blocks without joining the end block's tail to
+    /// the start block. A drag moves characters, not the paragraph break
+    /// between two source blocks (QA 69 X5).
+    fn delete_selection_keep_break(&mut self, s: Pos, e: Pos) -> Pos {
+        let us = self.units();
+        let si = self.unit_index(&us, s.block).unwrap_or(0);
+        let ei = self.unit_index(&us, e.block).unwrap_or(0);
+        let middle: Vec<BlockId> = us[si + 1..ei].iter().map(|u| u.id).collect();
+        let start = if let Some(t) = self.text_mut(s.block) {
+            let at = s.offset.min(t.len());
+            t.replace(at..t.len(), &RichText::default());
+            at
+        } else {
+            s.offset
+        };
+        if let Some(t) = self.text_mut(e.block) {
+            let end = e.offset.min(t.len());
+            t.replace(0..end, &RichText::default());
+        }
+        for id in middle.iter().rev() {
+            self.remove_lift(*id);
+        }
+        self.normalize();
+        let start = Pos::new(s.block, start);
+        self.sel = Selection::caret(start);
+        start
+    }
+
     /// Remove an atomic block, putting the caret on a neighbor (or a fresh paragraph).
     fn delete_atomic(&mut self, id: BlockId) -> Pos {
         let us = self.units();
@@ -1391,26 +1419,21 @@ impl Core {
     /// Returns the moved run's selection, or `None` when the move was refused.
     pub fn move_range(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
         let (s, e, mapped) = self.plan_move(source, to)?;
-        // Word joins: a word run that kept no spaces is separated again at the
-        // destination. A selection inside a word is not split by a new space.
-        let same_block = s.block == e.block;
-        let (mid_lead, mid_trail) = if same_block {
-            let t = self
-                .text_of(s.block)
-                .map(|t| t.text.clone())
-                .unwrap_or_default();
-            let a = s.offset.min(t.len());
-            let b = e.offset.min(t.len()).max(a);
-            let first = t[a..b].chars().next();
-            let last = t[a..b].chars().next_back();
-            let prev = t[..a].chars().next_back();
-            let next = t[b..].chars().next();
-            (
-                prev.is_some_and(|p| first.is_some_and(|f| word_char(p) && word_char(f))),
-                next.is_some_and(|n| last.is_some_and(|l| word_char(l) && word_char(n))),
-            )
+        let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
+        let dest_mid = self.mid_word_at(to.block, to.offset);
+        let source_space = self.char_at(s.block, s.offset) == Some(' ')
+            || self.char_before(e.block, e.offset) == Some(' ');
+        let source_seam = if source_space {
+            Seam::RestoreOne
+        } else if source_mid {
+            Seam::NoChange
         } else {
-            (false, false)
+            Seam::InsertOne
+        };
+        let dest_seam = if dest_mid {
+            Seam::NoChange
+        } else {
+            Seam::InsertOne
         };
         // Extract from the selection (selected_blocks_content reads `sel`).
         self.sel = Selection { anchor: s, head: e };
@@ -1418,55 +1441,29 @@ impl Core {
         if blocks.is_empty() {
             return None;
         }
-        let plain_head = blocks
-            .first()
-            .is_some_and(|b| matches!(b.kind, BlockKind::Text) && b.children.is_empty());
-        let run_first = blocks.first().and_then(first_text_char);
-        let run_last = blocks.last().and_then(last_text_char);
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
         self.delete_selection_inner();
         let mut mapped = mapped;
-        // The source join: one space between whole words now side by side, no
-        // doubled space when the run's own spaces stayed, and no space when
-        // the selection cut through a word.
-        if let Some(t) = self.text_of(s.block).map(|t| t.text.clone()) {
-            let at = s.offset.min(t.len());
-            let before = t[..at].chars().next_back();
-            let here = t[at..].chars().next();
-            let shift = match (before, here) {
-                (Some(' '), Some(' ')) => {
-                    self.text_mut(s.block)
-                        .unwrap()
-                        .replace(at..at + 1, &RichText::default());
-                    -1
-                }
-                (None, Some(' ')) if at == 0 => {
-                    self.text_mut(s.block)
-                        .unwrap()
-                        .replace(0..1, &RichText::default());
-                    -1
-                }
-                (Some(' '), None) => {
-                    self.text_mut(s.block)
-                        .unwrap()
-                        .replace(at - 1..at, &RichText::default());
-                    -1
-                }
-                (Some(b), Some(h)) if !mid_lead && !mid_trail && word_char(b) && word_char(h) => {
-                    let marks = self.text_of(s.block).map(|t| t.marks_at(at));
-                    self.text_mut(s.block).unwrap().insert_plain(
-                        at,
-                        " ",
-                        marks.unwrap_or_default(),
-                    );
-                    1
-                }
-                _ => 0,
-            };
-            if shift != 0 && mapped.block == s.block {
-                mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
+        // A word edge after the source is an offset in the pre-delete text:
+        // the source join can add or remove one byte before it. Rebase only
+        // targets at or after the source; a target before it keeps its byte
+        // (QA 71 X1, QA 75 N34).
+        let source_shift = self.join_seam(s.block, s.offset, source_seam);
+        if mapped.block == s.block
+            && mapped.offset >= s.offset
+            && let Some(t) = self.text_of(s.block)
+        {
+            let text = t.text.as_str();
+            let len = text.len();
+            let mut off = (mapped.offset as isize + source_shift).clamp(0, len as isize) as usize;
+            while off > 0 && !text.is_char_boundary(off) {
+                off -= 1;
             }
+            while off < len && !text.is_char_boundary(off) {
+                off += 1;
+            }
+            mapped.offset = off;
         }
         if self.block(mapped.block).is_none() {
             // The destination block was removed with the run (a child of a
@@ -1476,39 +1473,38 @@ impl Core {
             self.sel = Selection::caret(mapped);
         }
         let (mut start, mut end) = self.paste_blocks_now(blocks)?;
-        // The destination joins. The leading space goes before the selection;
-        // the trailing one after it, outside the moved run.
-        if plain_head && !mid_lead && run_first.is_some_and(word_char) {
-            let t = self
+        // The destination joins are decided by the characters actually
+        // adjacent to the run after the paste.
+        let shift = self.join_seam(start.block, start.offset, dest_seam);
+        if shift != 0 {
+            // A removed or added space moves the run's offsets too: rebasing
+            // only an added space cuts the following word (QA 73 X1).
+            let text = self
                 .text_of(start.block)
-                .map(|t| t.text.clone())
-                .unwrap_or_default();
-            let at = start.offset.min(t.len());
-            if t[..at].chars().next_back().is_some_and(word_char) {
-                let marks = self.text_of(start.block).map(|t| t.marks_at(at));
-                self.text_mut(start.block).unwrap().insert_plain(
-                    at,
-                    " ",
-                    marks.unwrap_or_default(),
-                );
-                start.offset += 1;
-                if end.block == start.block && end.offset >= at {
-                    end.offset += 1;
+                .map(|t| t.text.as_str())
+                .unwrap_or("");
+            let len = text.len();
+            let rebase = |off: usize| {
+                let mut off = (off as isize + shift).clamp(0, len as isize) as usize;
+                if shift > 0 {
+                    while off < len && !text.is_char_boundary(off) {
+                        off += 1;
+                    }
+                } else {
+                    while off > 0 && !text.is_char_boundary(off) {
+                        off -= 1;
+                    }
                 }
+                off
+            };
+            start.offset = rebase(start.offset);
+            if end.block == start.block && end.offset >= start.offset {
+                end.offset = rebase(end.offset);
             }
         }
-        if !mid_trail && run_last.is_some_and(word_char) {
-            let t = self
-                .text_of(end.block)
-                .map(|t| t.text.clone())
-                .unwrap_or_default();
-            let at = end.offset.min(t.len());
-            if t[at..].chars().next().is_some_and(word_char) {
-                let marks = self.text_of(end.block).map(|t| t.marks_at(at));
-                self.text_mut(end.block)
-                    .unwrap()
-                    .insert_plain(at, " ", marks.unwrap_or_default());
-            }
+        let trail = self.join_seam(end.block, end.offset, dest_seam);
+        if trail < 0 && end.offset > 0 {
+            end.offset -= 1;
         }
         self.sel = Selection {
             anchor: start,
@@ -1516,6 +1512,214 @@ impl Core {
         };
         // A pasted container or a folded block at an edge is not a caret unit;
         // put the selection on the nearest text unit before returning it.
+        self.fix_selection();
+        Some((self.sel.anchor, self.sel.head))
+    }
+
+    fn char_at(&self, id: BlockId, at: usize) -> Option<char> {
+        let t = self.text_of(id)?;
+        t.text.get(at..)?.chars().next()
+    }
+
+    fn char_before(&self, id: BlockId, at: usize) -> Option<char> {
+        let t = self.text_of(id)?;
+        t.text.get(..at.min(t.text.len()))?.chars().next_back()
+    }
+
+    /// Whether `at` sits inside a word: both neighbours are alphanumeric.
+    fn mid_word_at(&self, id: BlockId, at: usize) -> bool {
+        let Some(t) = self.text_of(id) else {
+            return false;
+        };
+        let at = at.min(t.text.len());
+        let before = t.text[..at].chars().next_back();
+        let after = t.text[at..].chars().next();
+        before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric)
+    }
+
+    /// Normalize the seam at `at` in `id`: collapse a double space, remove a
+    /// block-edge space, or add the one space the adjacent characters need.
+    /// Returns the byte shift.
+    fn join_seam(&mut self, id: BlockId, at: usize, seam: Seam) -> isize {
+        let Some(t) = self.text_of(id).map(|t| t.text.clone()) else {
+            return 0;
+        };
+        let at = at.min(t.len());
+        let before = t[..at].chars().next_back();
+        let after = t[at..].chars().next();
+        if seam == Seam::NoChange {
+            return 0;
+        }
+        match (before, after) {
+            (Some(' '), Some(' ')) => {
+                self.text_mut(id)
+                    .unwrap()
+                    .replace(at..at + 1, &RichText::default());
+                -1
+            }
+            (None, Some(' ')) if at == 0 => {
+                self.text_mut(id)
+                    .unwrap()
+                    .replace(0..1, &RichText::default());
+                -1
+            }
+            (Some(' '), None) => {
+                self.text_mut(id)
+                    .unwrap()
+                    .replace(at - 1..at, &RichText::default());
+                -1
+            }
+            (Some(b), Some(a)) if seam == Seam::RestoreOne || seam_space(b, a) => {
+                let marks = self.text_of(id).map(|t| t.marks_at(at));
+                self.text_mut(id)
+                    .unwrap()
+                    .insert_plain(at, " ", marks.unwrap_or_default());
+                1
+            }
+            _ => 0,
+        }
+    }
+
+    /// Move a selection that spans blocks into the target block inline: the
+    /// target splits at `to`, the first carried block's text takes the slot,
+    /// middle carried blocks follow as blocks, and the last carried block's
+    /// text merges with the target's tail. One undo step. Single-block runs
+    /// use [`Self::move_range`] unchanged.
+    pub fn move_range_inline(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
+        let us = self.units();
+        let (s, e) = self.ordered_points(source.0, source.1, &us);
+        if s == e || s.block == e.block {
+            return self.move_range(source, to);
+        }
+        if s.block == TITLE || e.block == TITLE {
+            return None;
+        }
+        let si = self.unit_index(&us, s.block)?;
+        let ei = self.unit_index(&us, e.block)?;
+        let ti = self.unit_index(&us, to.block)?;
+        if us[si].scope.is_some()
+            || us[si].scope != us[ei].scope
+            || us[si..=ei].iter().any(|u| !u.text || self.is_code(u.id))
+            || [s.block, e.block, to.block]
+                .iter()
+                .any(|id| self.is_code(*id) || self.is_in_table(*id) || *id == TITLE)
+        {
+            return None;
+        }
+        self.text_of(to.block)?;
+        let before = ti < si || (ti == si && to.offset < s.offset);
+        let after = ti > ei || (ti == ei && to.offset > e.offset);
+        if !before && !after {
+            return None;
+        }
+        // The destination end block's tail stays in that block when the move
+        // keeps the source break; the old path joined it into the start block.
+        let keep_break = s.block != e.block;
+        let mut mapped = if ti == ei && to.offset > e.offset {
+            if keep_break {
+                Pos::new(e.block, to.offset - e.offset)
+            } else {
+                Pos::new(s.block, s.offset + (to.offset - e.offset))
+            }
+        } else {
+            to
+        };
+        let old_sel = self.sel;
+        self.sel = Selection { anchor: s, head: e };
+        let carried = self.selected_blocks_content();
+        self.sel = old_sel;
+        if carried.len() < 2 || carried.iter().any(|b| !b.children.is_empty()) {
+            return None;
+        }
+
+        let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
+        let dest_mid = self.mid_word_at(mapped.block, mapped.offset);
+        let source_space = self.char_at(s.block, s.offset) == Some(' ')
+            || self.char_before(e.block, e.offset) == Some(' ');
+        let source_seam = if source_space {
+            Seam::RestoreOne
+        } else if source_mid {
+            Seam::NoChange
+        } else {
+            Seam::InsertOne
+        };
+        // The kept-break path maps the target into the end block. That
+        // mapped offset can look mid-word, but the paste seam must still be
+        // decided by the characters actually adjacent after the paste:
+        // `append_word_text` inserts a space only when they need one.
+        let dest_seam = if keep_break {
+            Seam::InsertOne
+        } else if dest_mid {
+            Seam::NoChange
+        } else {
+            Seam::InsertOne
+        };
+        self.checkpoint(EditKind::Other);
+        if keep_break {
+            self.delete_selection_keep_break(s, e);
+            // A whole-block source leaves an empty paragraph where the run
+            // was; that band is not a paragraph the writer kept (QA 75 N36).
+            for id in [s.block, e.block] {
+                if id == mapped.block
+                    || !self.text_of(id).is_some_and(|t| t.text.is_empty())
+                    || !self.block(id).is_some_and(|b| b.children.is_empty())
+                {
+                    continue;
+                }
+                self.remove_lift(id);
+            }
+        } else {
+            self.sel = Selection { anchor: s, head: e };
+            self.delete_selection_inner();
+        }
+        // With separate source blocks there is no source join to normalize.
+        let shift = if keep_break {
+            0
+        } else {
+            self.join_seam(s.block, s.offset, source_seam)
+        };
+        if !keep_break && mapped.block == s.block && mapped.offset >= s.offset {
+            mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
+        }
+
+        let target = self.block(mapped.block)?;
+        let kind = target.kind.clone();
+        let t = target.text.clone();
+        let off = mapped.offset.min(t.len());
+        let head = t.slice(0..off);
+        let tail = t.slice(off..t.len());
+        let first = carried.first()?.text.clone();
+        let last = carried.last()?.text.clone();
+        let middle: Vec<Block> = carried[1..carried.len() - 1].to_vec();
+
+        let mut new_target = head.clone();
+        append_word_text(&mut new_target, &first, dest_seam);
+        self.text_mut(mapped.block)
+            .unwrap()
+            .replace(0..t.len(), &new_target);
+        let start = Pos::new(mapped.block, head.len());
+
+        let mut after = middle;
+        let last_middle = after.last().map(|b| b.id);
+        let mut tail_block = None;
+        if !last.is_empty() || !tail.is_empty() {
+            let mut merged = last.clone();
+            append_word_text(&mut merged, &tail, dest_seam);
+            let b = Block::new(kind, merged);
+            tail_block = Some((b.id, last.len()));
+            after.push(b);
+        }
+        self.insert_all_after(mapped.block, after);
+        self.normalize();
+
+        let end = tail_block
+            .map(|(id, len)| Pos::new(id, len))
+            .or_else(|| last_middle.map(|id| Pos::new(id, self.len_of(id))))
+            .unwrap_or(start);
+        self.sel = Selection {
+            anchor: start,
+            head: end,
+        };
         self.fix_selection();
         Some((self.sel.anchor, self.sel.head))
     }
@@ -4783,31 +4987,50 @@ fn opens_quote(c: Option<char>) -> bool {
 }
 
 /// A character that a space belongs between when a moved word has to be
-/// separated again. CJK scripts do not use spaces between words, so Han, kana
-/// and Hangul are not word characters here even though Unicode calls them
-/// alphanumeric.
-fn word_char(c: char) -> bool {
-    c.is_alphanumeric()
-        && !crate::spacing::is_han(c)
-        && !matches!(c as u32, 0x3040..=0x30FF | 0xAC00..=0xD7AF | 0xFF66..=0xFF9F)
+/// CJK scripts do not use spaces between words, so Han, kana and Hangul
+/// take no space at a move seam even though Unicode calls them alphanumeric.
+fn is_cjk(c: char) -> bool {
+    crate::spacing::is_han(c)
+        || matches!(c as u32, 0x3040..=0x30FF | 0xAC00..=0xD7AF | 0xFF66..=0xFF9F)
 }
 
-/// The first character a moved block shows, descending into containers.
-fn first_text_char(b: &Block) -> Option<char> {
-    b.text
-        .text
-        .chars()
-        .next()
-        .or_else(|| b.children.iter().find_map(first_text_char))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seam {
+    NoChange,
+    InsertOne,
+    RestoreOne,
 }
 
-/// The last character a moved block shows, descending into containers.
-fn last_text_char(b: &Block) -> Option<char> {
-    b.children
-        .iter()
-        .rev()
-        .find_map(last_text_char)
-        .or_else(|| b.text.text.chars().next_back())
+/// Whether a seam between two non-space characters takes one space. This is
+/// decided by the characters actually adjacent after the move, not by how the
+/// source selection cut a word. Closing punctuation sticks to the text before
+/// it; opening punctuation sticks to the text after it; CJK takes no space.
+fn seam_space(before: char, after: char) -> bool {
+    if before.is_whitespace() || after.is_whitespace() || is_cjk(before) || is_cjk(after) {
+        return false;
+    }
+    if matches!(after, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}') {
+        return false;
+    }
+    if matches!(before, '(' | '[' | '{' | '<' | '“' | '‘') {
+        return false;
+    }
+    true
+}
+
+fn append_word_text(dst: &mut RichText, src: &RichText, seam: Seam) {
+    if src.is_empty() {
+        return;
+    }
+    if let (Some(b), Some(a)) = (
+        dst.plain_text().chars().next_back(),
+        src.plain_text().chars().next(),
+    ) && seam != Seam::NoChange
+        && (seam == Seam::RestoreOne || seam_space(b, a))
+    {
+        dst.push(" ", Marks::default());
+    }
+    dst.append(src);
 }
 
 /// Whether `src` reads as a formula rather than a sentence: a command (`\alpha`), a script or
@@ -7036,6 +7259,392 @@ mod tests {
         assert!(c.undo());
         assert_eq!(text(&c, a), "beta alpha gamma");
         assert_eq!(text(&c, b), "three four");
+    }
+
+    fn text_blocks(c: &Core) -> Vec<String> {
+        c.units()
+            .iter()
+            .filter(|u| u.text && u.id != TITLE)
+            .map(|u| c.text_of(u.id).unwrap().text.clone())
+            .collect()
+    }
+
+    #[test]
+    fn move_range_inline_two_blocks_mid_paragraph() {
+        let mut c =
+            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let source = (Pos::new(a, 4), Pos::new(b, 4));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one ", " five six", "seven two three", "four eight nine"]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_keeps_the_source_paragraph_break() {
+        let mut c =
+            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let source = (Pos::new(a, 4), Pos::new(b, 4));
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one ", " five six", "seven two three", "four eight nine"],
+            "the source blocks stay separate after a multi-block move"
+        );
+        assert!(c.undo());
+        assert_eq!(
+            text_blocks(&c),
+            ["one two three", "four five six", "seven eight nine"]
+        );
+    }
+
+    #[test]
+    fn move_range_inline_undo_restores_a_paragraph_break() {
+        let mut c = doc(
+            "<title>T</title><p>one two three</p><p>Nobody is born seeing better</p><p>seven eight nine</p>",
+        );
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let before = text_blocks(&c);
+        let before_ids: Vec<_> = c.units().iter().map(|u| u.id).collect();
+        let source = (Pos::new(a, 13), Pos::new(b, 2));
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+        assert_eq!(
+            c.units().iter().map(|u| u.id).collect::<Vec<_>>(),
+            before_ids,
+            "the paragraph blocks come back"
+        );
+    }
+
+    #[test]
+    fn move_range_inline_keeps_a_space_at_the_block_join() {
+        let mut c =
+            doc("<title>T</title><p>one two</p><p>Nobody is born</p><p>thirty-four.I know</p>");
+        let (b, t) = (id(&c, 2), id(&c, 3));
+        let source = (Pos::new(b, 0), Pos::new(t, 0));
+        assert!(c.move_range_inline(source, Pos::new(t, 12)).is_some());
+        let joined = c.text_of(t).map_or_else(String::new, |t| t.text.clone());
+        assert!(
+            joined.starts_with("thirty-four. Nobody is born"),
+            "a block join takes one space: {joined:?}"
+        );
+        assert!(c.undo());
+    }
+
+    #[test]
+    fn move_range_inline_two_blocks_at_the_end() {
+        let mut c =
+            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let source = (Pos::new(a, 4), Pos::new(b, 4));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 16)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one ", " five six", "seven eight nine two three", "four"]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_two_blocks_mid_word() {
+        let mut c =
+            doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let source = (Pos::new(a, 6), Pos::new(b, 2));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            ["one tw", "ur five six", "seven o three", "fo eight nine"]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_three_blocks_mid_paragraph() {
+        let mut c = doc(
+            "<title>T</title><p>one two three</p><p>four five</p><p>six seven</p><p>eight nine ten</p>",
+        );
+        let (a, _b, cc, t) = (id(&c, 1), id(&c, 2), id(&c, 3), id(&c, 4));
+        let source = (Pos::new(a, 4), Pos::new(cc, 3));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 11)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            [
+                "one ",
+                " seven",
+                "eight nine two three",
+                "four five",
+                "six ten"
+            ]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_three_blocks_mid_word_edge() {
+        let mut c = doc(
+            "<title>T</title><p>one two three</p><p>four five</p><p>six seven</p><p>eight nine ten</p>",
+        );
+        let (a, _b, cc, t) = (id(&c, 1), id(&c, 2), id(&c, 3), id(&c, 4));
+        let source = (Pos::new(a, 4), Pos::new(cc, 3));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            [
+                "one ",
+                " seven",
+                "eight two three",
+                "four five",
+                "six nine ten"
+            ]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_inline_three_blocks_at_the_end() {
+        let mut c = doc(
+            "<title>T</title><p>one two three</p><p>four five</p><p>six seven</p><p>eight nine ten</p>",
+        );
+        let (a, _b, cc, t) = (id(&c, 1), id(&c, 2), id(&c, 3), id(&c, 4));
+        let source = (Pos::new(a, 4), Pos::new(cc, 3));
+        let before = text_blocks(&c);
+        assert!(c.move_range_inline(source, Pos::new(t, 14)).is_some());
+        assert_eq!(
+            text_blocks(&c),
+            [
+                "one ",
+                " seven",
+                "eight nine ten two three",
+                "four five",
+                "six"
+            ]
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_keeps_the_space_before_a_mid_word_cut() {
+        let mut c = doc("<title>T</title><p>one autumn and</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 4), Pos::new(a, 8)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "one mn and");
+
+        let mut c = doc("<title>T</title><p>allowed to do</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 4), Pos::new(a, 10)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "allo do");
+    }
+
+    #[test]
+    fn qa73_move_whole_word_with_both_spaces_keeps_the_destination_word() {
+        let mut c =
+            doc("<title>T</title><p>Edwards built a whole course.</p><p>and I have not worked</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        let run = text(&c, a)
+            .find(" built ")
+            .expect("the run has both spaces");
+        let at = text(&c, b).find("have").expect("the destination word");
+        assert!(
+            c.move_range((Pos::new(a, run), Pos::new(a, run + 7)), Pos::new(b, at))
+                .is_some()
+        );
+        assert_eq!(text(&c, b), "and I built have not worked");
+    }
+
+    /// QA 75 N34: dragging "built" from P2 of *Talent is a rumour* to the word
+    /// edge before "before-and-after" used to land one byte inside the word.
+    #[test]
+    fn qa75_move_later_in_one_paragraph_keeps_the_following_word_whole() {
+        let p2 = "Nobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. Edwards built a whole course on this and the before-and-after portraits in her book are the best argument I know.";
+        let mut c = doc(&format!("<title>T</title><p>{p2}</p>"));
+        let p = id(&c, 1);
+        let run = text(&c, p).find("built").expect("the run");
+        let to = text(&c, p)
+            .find("before-and-after")
+            .expect("QA's word-edge target");
+        assert!(
+            c.move_range((Pos::new(p, run), Pos::new(p, run + 5)), Pos::new(p, to))
+                .is_some()
+        );
+        assert_eq!(
+            text(&c, p),
+            p2.replace("Edwards built a", "Edwards a")
+                .replace("and the before-and-after", "and the built before-and-after")
+        );
+    }
+
+    /// Random same-block whole-word moves to word edges never split a word:
+    /// the word multiset survives whichever side of the source wins and
+    /// whichever way either join shifts the offsets.
+    #[test]
+    fn move_range_same_block_never_splits_a_whole_word() {
+        let words = [
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        ];
+        let before = words.join(" ");
+        let mut sorted_before = words.to_vec();
+        sorted_before.sort_unstable();
+        let mut rng = 0x2545_F491_4F6C_DD1D_u64;
+        for case in 0..256 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let source = ((rng >> 33) as usize) % words.len();
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let target = ((rng >> 33) as usize) % words.len();
+            if source == target {
+                continue;
+            }
+            let starts: Vec<usize> = words
+                .iter()
+                .scan(0, |at, w| {
+                    let start = *at;
+                    *at += w.len() + 1;
+                    Some(start)
+                })
+                .collect();
+            let mut c = doc(&format!("<title>T</title><p>{before}</p>"));
+            let p = id(&c, 1);
+            assert!(
+                c.move_range(
+                    (
+                        Pos::new(p, starts[source]),
+                        Pos::new(p, starts[source] + words[source].len())
+                    ),
+                    Pos::new(p, starts[target])
+                )
+                .is_some()
+            );
+            let now = text(&c, p);
+            let mut after: Vec<&str> = now.split_whitespace().collect();
+            after.sort_unstable();
+            assert_eq!(
+                after, sorted_before,
+                "case {case}: moving {:?} to {:?} split a word: {now:?}",
+                words[source], words[target]
+            );
+        }
+    }
+
+    #[test]
+    fn move_range_restores_a_space_the_selection_consumed() {
+        let mut c = doc("<title>T</title><p>one autumn and</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 3), Pos::new(a, 8)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "one mn and");
+
+        let mut c = doc("<title>T</title><p>allowed to do</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 4), Pos::new(a, 11)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "allo do");
+    }
+
+    #[test]
+    fn move_range_inline_keeps_the_space_before_a_mid_word_cut() {
+        let mut c = doc("<title>T</title><p>one autumn and</p><p>target</p><p>end</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range_inline((Pos::new(a, 4), Pos::new(a, 8)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "one mn and");
+        assert_eq!(text(&c, b), "autu target");
+    }
+
+    #[test]
+    fn move_range_does_not_split_a_mid_word_source() {
+        let mut c = doc("<title>T</title><p>door</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 1), Pos::new(a, 3)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "dr");
+        assert_eq!(text(&c, b), "oo target");
+
+        let mut c = doc("<title>T</title><p>good</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 1), Pos::new(a, 4)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "g");
+        assert_eq!(text(&c, b), "ood target");
+    }
+
+    #[test]
+    fn move_range_does_not_space_a_mid_word_destination() {
+        let mut c = doc("<title>T</title><p>measuring one</p><p>thread</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 1), Pos::new(a, 11)), Pos::new(b, 3))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "mne");
+        assert_eq!(text(&c, b), "threasuring oead");
+    }
+
+    #[test]
+    fn move_range_spaces_at_the_destination() {
+        // A run ending in punctuation still gets one space before the next word.
+        let mut c = doc("<title>T</title><p>walk to the ferry.</p><p>new st</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection {
+            anchor: Pos::new(a, 12),
+            head: Pos::new(a, 18),
+        };
+        assert!(
+            c.move_range((Pos::new(a, 12), Pos::new(a, 18)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "walk to the");
+        assert_eq!(text(&c, b), "ferry. new st");
+
+        // Punctuation before the run gets one space too.
+        let mut c = doc("<title>T</title><p>end.</p><p>new</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(b, 0), Pos::new(b, 3)), Pos::new(a, 4))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "end. new");
+        assert_eq!(text(&c, b), "");
+
+        // CJK stays unspaced.
+        let mut c = doc("<title>T</title><p>中文 字</p><p>词</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(b, 0), Pos::new(b, 3)), Pos::new(a, 10))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "中文 字词");
     }
 
     #[test]

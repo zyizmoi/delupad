@@ -2,6 +2,7 @@
 # Live AI in the web build, development only: the dev proxy (scripts/dev-proxy, 127.0.0.1:${PROXY_PORT:-8830}) and the
 # quick web dev build (scripts/web-dev.sh, built with the dev-proxy feature, ${PORT:-8791}) together.
 # Prints the page address with ?debug&ai=proxy, which preselects "OpenCode Go via dev proxy". It never opens a browser.
+# The page is web-dev.sh's build, so its default library is the demo (libraries/delu-demo, unless ?lib= says otherwise).
 # A delu-dev-proxy that already listens on the port is reused and left running. One this script started stops with it.
 #   WATCH=0 scripts/web-ai.sh   serve once, no rebuild on change (default: watch when watchexec is installed)
 set -euo pipefail
@@ -57,6 +58,7 @@ if [ -z "${WATCH:-}" ]; then
   if command -v watchexec > /dev/null 2>&1; then WATCH=1; else WATCH=0; fi
 fi
 echo "page: http://127.0.0.1:$port/?debug&ai=proxy   (after the build below finishes; Ctrl-C stops everything)"
+echo "performance overlay: ⌘⇧P, or ⌘⌥⇧P where the browser keeps it (first press turns developer mode on)"
 # Not exec: this shell must outlive web-dev.sh to stop the proxy.
 WATCH=$WATCH PORT=$port scripts/web-dev.sh &
 web=$!

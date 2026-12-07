@@ -1,6 +1,6 @@
 # Delu Pad constitution
 
-The non-negotiable engineering principles of Delu Pad. Last amended 6 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
+The non-negotiable engineering principles of Delu Pad. Last amended 8 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
 
 ## Preamble
 
@@ -43,7 +43,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `docs/architecture/fork-history.md`): at the limit, no headroom |
 | Memory, 50k notes | < 300 MB | stated | BRIEF §7. Graph at 20k notes: petgraph +32 MB native, +22.6 MB wasm; relate +440 MB, rejected for this reason |
 | Vector table, 50k chunks | about 13 MB | stated | BRIEF §3 stack table, flat int8 table |
-| Web download (folder and first load) | <= 35 MB (guardrail) | measured | BRIEF §7 said under 30 MB; the owner relaxed it on 4 Dec 2026 to a guardrail against dramatic growth. Measured 4 Dec 2026: 30.7 MB folder, 28.3 MB first load. Gate: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
+| Web download (folder and first load) | <= 35 MB (guardrail) | measured | BRIEF §7 said under 30 MB; the owner relaxed it on 4 Dec 2026 to a guardrail against dramatic growth. Measured 4 Dec 2026: 30.7 MB folder, 28.3 MB first load. Gate: `size-gate-web` in `cicd/nightly.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
 | Web wasm | <= 30 MB (guardrail; 26.2 MB measured) | measured | 26,177,032 bytes after `wasm-opt -Oz` on 4 Dec 2026 (was 24.1 MB in `docs/architecture/APP.md`; the graph runtime, phone shell, versioning and logo added about 2 MB, with no single accidental cause). Same gate |
 | Compressed web download | 9 to 16 MB | stated | BRIEF §3.3. Measured 9.3 MB brotli for the folder. Same gate checks the 16 MB ceiling |
 | Desktop installer (.dmg) | < 30 MB | proposed | Same ceiling as web; Quiet ships 18 MB. Not measured on this tree yet (needs the dist build). Gate: `size-gate-macos` in `cicd/release-native.yaml` (`scripts/size-gate.py macos`), on the .dmg |
@@ -57,7 +57,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 **How to measure.**
 
 - Desktop idle footprint: `cicd/perf.yaml` (`idle` step: `tools/perf/idle_probe.py` on scratch libraries of 2,000 and 15,000 notes, macOS physical footprint) judged against `cicd/budgets.json`. Run on demand and nightly by Dagu's schedule; not in the default CI. Growth over cycles: `tools/perf/mem_probe.py`, manual.
-- Sizes: `scripts/size-gate.py` fails the build over a size budget. Web: `size-gate-web` in `cicd/ci.yaml` and `size-gate` in `cicd/release-web.yaml` (after the `size-report` table). Android and macOS: `size-gate-apk` and `size-gate-macos` in `cicd/release-native.yaml`, on demand.
+- Sizes: `scripts/size-gate.py` fails the build over a size budget. Web: `size-gate-web` in `cicd/nightly.yaml` (on the nightly release web build) and `size-gate` in `cicd/release-web.yaml` (after the `size-report` table). Android and macOS: `size-gate-apk` and `size-gate-macos` in `cicd/release-native.yaml`, on demand.
 - Binary and RSS cost of a dependency: build it in a probe and compare, as the harness spike (`docs/research/research-harness-spike.md`) and the graph spike (`docs/research/research-graph-engine-spike.md`) did. Manual.
 - Graph memory: `cargo bench -p delu-graph` (benches `budgets` and `incremental`); the perf DAG runs it and records the result.
 

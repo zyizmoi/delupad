@@ -45,7 +45,7 @@ struct Paths {
 
 /// Entry point of `cargo xtask vendor <command>`: `args` are the words after `vendor`.
 pub fn run(args: &[String]) -> Result<()> {
-    let root = repo_root()?;
+    let root = crate::util::root().to_path_buf();
     let vendor = root.join("vendor/zed");
     let cache = std::env::var_os("DELU_ZED_DIR")
         .map(PathBuf::from)
@@ -135,22 +135,6 @@ fn dirs_home() -> PathBuf {
             .or_else(|| std::env::var_os("USERPROFILE"))
             .unwrap_or_default(),
     )
-}
-
-fn repo_root() -> Result<PathBuf> {
-    // Look upward from the working directory for the folder that holds
-    // vendor/zed/upstream.toml first.
-    let mut dir = std::env::current_dir()?;
-    loop {
-        if dir.join("vendor/zed/upstream.toml").exists() {
-            return Ok(dir);
-        }
-        if !dir.pop() {
-            break;
-        }
-    }
-    let out = git_out(Path::new("."), &["rev-parse", "--show-toplevel"])?;
-    Ok(PathBuf::from(out.trim()))
 }
 
 fn read_config(path: &Path) -> Result<Config> {

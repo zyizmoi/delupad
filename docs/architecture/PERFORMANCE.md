@@ -769,11 +769,25 @@ Developer mode shows the panel; the key hides and shows it while the mode is on.
 | `PERF · 60 Hz · n frames` | the display's refresh interval and the samples in the rolling window | `Window::refresh_interval`, GPUI's frame ring |
 | `fps … · frame avg … ms` | frames per second from the interval between presented frames, and the mean draw time | present intervals on each `FrameSample` |
 | `min · max · p95 · p99 ms` | the draw time (root layout through paint) over the last 240 frames | `render_counts::FrameSample` |
+| `present … · max … ms` | the newest frame's platform draw: the scene walk, the GPU submission and the compositor hand-off; the max catches a present that blocked on a swapchain | `FrameSample.present_ns` |
 | `over budget x of n (16.7 ms)` | frames whose draw passed one refresh interval (never under 8.33 ms; 16.7 ms when the display is unknown) | the same ring and budget rule as GPUI's profiler |
 | `layout · prepaint · paint ms` | the split of the newest frame | three timers in `Window::draw_roots` |
 | `input→paint … ms · p95 …` | from the start of an input dispatch that caused a frame to that frame's last paint | `Window::dispatch_event` and `frame_painted` |
 | `cpu … · rss … MiB · wake …/s` | process CPU (one core is 100 %), physical footprint and wake-ups | macOS `rusage_info_v4` (`proc_pid_rusage`: package-idle and interrupt wake-ups); Linux and Android `/proc/self/stat` and `/proc/self/status` (context switches are the kernel's wake-ups); the browser reads no process |
 | `atlas … · lines …` | glyph-atlas and shaped-line cache hit rates since the overlay was turned on | atlas lookups in `AtlasState::get_or_insert_with` (glyph tiles only) and line-cache lookups in `layout_line` and `layout_wrapped_line` |
+
+**Present is not the app's draw.** `frame avg` is `Window::draw_roots` (layout through paint);
+`present` is the platform's draw after it — the scene walk, the GPU submission and the wait for a
+compositor drawable — and `fps` comes from the intervals between presents, not from the draw ring.
+On a 120 Hz display the sidebar's 300 ms close read fps 73.9, present 15.3 ms (max 43) and frame
+avg 1.1 ms (owner, 7 Dec 2026, a `just hot` debug build). One 120 Hz interval is 8.33 ms, so
+presents landed about 1.6 intervals apart while the app's own frame used an eighth of one. The wait
+is in `surface.get_current_texture()` (`vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs`): on
+macOS 14 and later a `CADisplayLink` only paces the window, and the renderer acquires a drawable and
+presents at once (`vendor/zed/crates/gpui_apple/src/display_link.rs`), so a frame that arrives close
+to a vsync waits for the next free drawable. That is compositor pacing, not app work: the
+hot-patch build does not change it (only `delu-pad` is unoptimised; the GPU crates are
+`opt-level = 3`), and a release build presents through the same path.
 
 **Cost.** With the feature off, none of the code is compiled. With it on and a build that never
 turns developer mode on, `render_counts::set_frame_recording(false)` leaves each hook as one
@@ -939,8 +953,9 @@ render tests and the existing native idle gate.
 
 **Screenshots.** `docs/screenshots/motion/sidebar-mid-1440.png` is the move frozen at 50 ms (the
 page glided right, the sidebar half in, its edge bowed), and
-`sidebar-drawer-mid-820.png` is the tablet drawer at 60 ms of its own spring, the behaviour at
-that width.
+`sidebar-drawer-mid-820.png` is the tablet drawer at 60 ms of its own move, the behaviour at
+that width (recorded before the drawer's flow: the drawer no longer overshoots, and its leading
+edge carries the same bow).
 
 ## Web startup (6 Dec 2026)
 

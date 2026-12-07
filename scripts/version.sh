@@ -6,31 +6,38 @@
 #   scripts/version.sh print            the version, e.g. 0.1.0 or 0.2.0-beta.1
 #   scripts/version.sh core             X.Y.Z without any pre-release part
 #   scripts/version.sh stamp            the build stamp every artefact name and bundle carries:
-#                                       0.1.0+befd573, 0.1.0+befd573-dirty on a changed tree, and just
-#                                       0.1.0 for a clean checkout at the tag v0.1.0 (a release)
-#   scripts/version.sh build-id         the metadata after '+' of the stamp; empty at a release tag
+#                                       0.1.0+20261207T0412Z.befd573, with -dirty on a changed tree, and
+#                                       0.1.0+20261207T0412Z for a clean checkout at the tag v0.1.0 (a
+#                                       release): the version, the UTC build time and the commit
+#   scripts/version.sh build-time       the UTC build time of the stamp: 20261207T0412Z
+#   scripts/version.sh build-id         the commit of the stamp, with -dirty; empty at a release tag
 #   scripts/version.sh build-number     the Android versionCode and macOS CFBundleVersion
 #   scripts/version.sh artifact KIND [options]
 #                                       the file name of a build output, without its directory:
 #                                       apk --abi arm64|x86_64 --variant debug|release [--personal] [--unsigned]
 #                                       aab --abi ...
-#                                       linux --format tar|appimage [--personal]
+#                                       linux --format tar|appimage [--arch arm64|x86_64] [--personal]
 #                                       macos --arch arm64|x86_64 --format zip|dmg|dsym [--unsigned]
 #                                       alias --format apk|aab --variant debug|release [--personal] [--unsigned]
 #   scripts/version.sh validate V       refuse a version a release cannot take
 #   scripts/version.sh set X.Y.Z[-beta.N]   rewrite every copy of the version, then run check
 #   scripts/version.sh check            fail if any copy differs from the source (cargo xtask guard version, the CI drift check)
 #   scripts/version.sh nightly [--date YYYYMMDD] [--sha SHA] [--run N]
-#                                       print the nightly version, e.g. 0.1.0-nightly.20261204+3f2a1bc
+#                                       print the nightly version, e.g. 0.1.0-nightly.20261204+20261207T0412Z.3f2a1bc
 #   scripts/version.sh nightly-env [same options]
-#                                       print DELU_PRERELEASE=, DELU_BUILD_ID=, DELU_BUILD_NUMBER= and
-#                                       DELU_NIGHTLY_VERSION= lines (eval them, as cicd/nightly.yaml does)
+#                                       print DELU_PRERELEASE=, DELU_BUILD_ID=, DELU_BUILD_TIME=,
+#                                       DELU_BUILD_NUMBER=, DELU_STAMP= and DELU_NIGHTLY_VERSION= lines
+#                                       (eval them once, as cicd/nightly.yaml does)
 #   scripts/version.sh gradle-args      the -P arguments scripts/android-build.sh gives Gradle
 #
-# Build stamp: the version plus the commit and worktree state, one string for every artefact name and
-# every bundle's metadata (docs/development/versioning.md). A clean checkout at the tag v<version> is
-# a release and is just <version>, with no commit and no -dirty; every other build is <version>+<sha7>,
-# with -dirty when tracked files have changes (untracked files do not count). DELU_STAMP,
+# Build stamp: the version, the UTC build time and the commit, one string for every artefact name and
+# every bundle's metadata (docs/development/versioning.md):
+#   <version>+<YYYYMMDD>T<HHMM>Z[.<sha7>[-dirty]]
+# A clean checkout at the tag v<version> is a release: no commit and no -dirty, but the time stays, so
+# two release builds of one tag are still told apart. The time is taken once per build: the time in
+# DELU_STAMP when a caller names the whole stamp (the Linux container gets it from the host), else
+# DELU_BUILD_TIME, else SOURCE_DATE_EPOCH, else this host's UTC clock. Export DELU_STAMP once a build
+# has taken it, so every artefact and every later version.sh call carry the same stamp. DELU_STAMP,
 # DELU_BUILD_ID and DELU_BUILD_NUMBER name the build instead of the git state when they are set: the
 # Linux container builds from a bind-mounted checkout it does not own, so scripts/linux-personal.sh
 # passes them in.
@@ -98,6 +105,47 @@ dirty_suffix() {
   if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then printf -- '-dirty'; fi
 }
 
+# The UTC build time in every stamp: YYYYMMDDTHHMMZ, minutes and no colons, so it is SemVer build
+# metadata and sorts as text. The ranges are checked so a typo in an override fails instead of naming
+# a build 2026-13-40.
+BUILD_TIME_RE='^[0-9]{4}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3])[0-5][0-9]Z$'
+
+# The time a stamp's metadata starts with, when it has one (build_time reads DELU_STAMP back with it).
+stamp_time() {
+  local meta
+  case ${1:-} in *+*) meta=${1#*+} ;; *) return 1 ;; esac
+  meta=${meta%%.*}
+  [[ $meta =~ $BUILD_TIME_RE ]] || return 1
+  printf '%s\n' "$meta"
+}
+
+# Unix seconds as a UTC build time, on GNU date (the Linux container) and on BSD/macOS date.
+utc_time() {
+  local epoch=$1 out
+  [[ $epoch =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH must be whole seconds, got '$epoch'"
+  if out=$(date -u -d "@$epoch" +%Y%m%dT%H%MZ 2>/dev/null); then printf '%s\n' "$out"
+  else date -u -r "$epoch" +%Y%m%dT%H%MZ; fi
+}
+
+# The one UTC build time for this build: the time in DELU_STAMP when a caller names the whole stamp
+# (the Linux container gets it from the host), else DELU_BUILD_TIME, else SOURCE_DATE_EPOCH
+# (reproducible builds), else this host's clock. Take it once and export DELU_STAMP (or
+# DELU_BUILD_TIME), never per artefact: the stamp names the build, so all of its outputs must agree.
+build_time() {
+  local t
+  if [ -n "${DELU_STAMP:-}" ] && t=$(stamp_time "$DELU_STAMP"); then
+    :
+  elif [ -n "${DELU_BUILD_TIME:-}" ]; then
+    t=$DELU_BUILD_TIME
+  elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+    t=$(utc_time "$SOURCE_DATE_EPOCH")
+  else
+    t=$(date -u +%Y%m%dT%H%MZ)
+  fi
+  [[ $t =~ $BUILD_TIME_RE ]] || die "build time '$t' is not YYYYMMDDTHHMMZ (UTC)"
+  printf '%s\n' "$t"
+}
+
 # Whether this checkout is the release the version names: no pre-release, no tracked change, HEAD at
 # v<version>. Untracked files do not stop a release (the same rule as dirty_suffix).
 at_release_tag() {
@@ -117,20 +165,27 @@ build_version() {
   printf '%s\n' "$v"
 }
 
-# <version>+<sha7>[-dirty]; just <version> on a release checkout; DELU_STAMP when a caller names it.
+# <version>+<YYYYMMDD>T<HHMM>Z[.<sha7>[-dirty]]; DELU_STAMP when a caller names the whole stamp.
 build_stamp() {
   if [ -n "${DELU_STAMP:-}" ]; then printf '%s\n' "$DELU_STAMP"; return 0; fi
-  local v sha
+  local v t sha
   v=$(build_version)
-  if at_release_tag; then printf '%s\n' "$v"; return 0; fi
+  t=$(build_time)
+  if at_release_tag; then printf '%s+%s\n' "$v" "$t"; return 0; fi
   sha=${DELU_BUILD_ID:-$(short_sha)}
-  printf '%s+%s%s\n' "$v" "${sha:0:7}" "$(dirty_suffix)"
+  printf '%s+%s.%s%s\n' "$v" "$t" "${sha:0:7}" "$(dirty_suffix)"
 }
 
-# The metadata after the '+' of the stamp: the commit, with -dirty; empty at a release tag.
+# The commit of the stamp, with -dirty; empty at a release tag. A caller's DELU_STAMP in the older
+# <version>+<sha7> form is read as the commit alone, so a container never loses it.
 build_id() {
-  local stamp; stamp=$(build_stamp)
-  case $stamp in *+*) printf '%s\n' "${stamp#*+}" ;; *) printf '\n' ;; esac
+  local stamp meta
+  stamp=$(build_stamp)
+  case $stamp in *+*) meta=${stamp#*+} ;; *) printf '\n'; return 0 ;; esac
+  case $meta in
+    *.*) printf '%s\n' "${meta#*.}" ;;
+    *) if stamp_time "$stamp" >/dev/null; then printf '\n'; else printf '%s\n' "$meta"; fi ;;
+  esac
 }
 
 # The Android versionCode and the macOS CFBundleVersion: strictly increasing with every commit, and
@@ -177,9 +232,15 @@ artifact() {
       (( personal || unsigned )) && die "aab: a release bundle is never personal or unsigned"
       printf 'delu-pad-%s-%s-release.aab\n' "$stamp" "$abi" ;;
     linux)
+      # The target architecture: x86_64 unless named (scripts/linux-build.sh builds both).
+      case $arch in
+        '' | x86_64) arch=x86_64 ;;
+        arm64 | aarch64) arch=aarch64 ;;
+        *) die "linux: --arch arm64 (or aarch64) or x86_64, got '$arch'" ;;
+      esac
       case $format in
-        tar) printf 'delu-pad-%s-%sx86_64.tar.gz\n' "$stamp" "$marker" ;;
-        appimage) printf 'delu-pad-%s-%sx86_64.AppImage\n' "$stamp" "$marker" ;;
+        tar) printf 'delu-pad-%s-%s%s.tar.gz\n' "$stamp" "$marker" "$arch" ;;
+        appimage) printf 'delu-pad-%s-%s%s.AppImage\n' "$stamp" "$marker" "$arch" ;;
         *) die "linux: --format tar or appimage, got '${format:-}'" ;;
       esac ;;
     macos)
@@ -324,10 +385,13 @@ do_check() {
 do_show() {
   local v; v=$(source_version)
   validate "$v"
+  # One stamp for every row, even if the minute turns while the script runs.
+  DELU_STAMP=$(build_stamp); export DELU_STAMP
   printf '%-22s %s\n' "version" "$v"
   printf '%-22s %s\n' "core" "$(core_of "$v")"
-  printf '%-22s %s\n' "build stamp" "$(build_stamp)"
-  printf '%-22s %s\n' "android versionName" "$(build_stamp)"
+  printf '%-22s %s\n' "build time" "$(build_time)"
+  printf '%-22s %s\n' "build stamp" "$DELU_STAMP"
+  printf '%-22s %s\n' "android versionName" "$DELU_STAMP"
   printf '%-22s %s\n' "android versionCode" "$(build_number)"
   printf '%-22s %s\n' "macOS short version" "$(core_of "$v")"
   printf '%-22s %s\n' "macOS CFBundleVersion" "$(build_number)"
@@ -343,6 +407,7 @@ case $cmd in
   print) source_version ;;
   core) core_of "$(source_version)" ;;
   stamp) build_stamp ;;
+  build-time) build_time ;;
   build-id) build_id ;;
   build-number) build_number ;;
   artifact) artifact "$@" ;;
@@ -350,14 +415,18 @@ case $cmd in
   gradle-args) echo "-PdeluVersionName=$(build_stamp) -PdeluVersionCode=$(build_number)" ;;
   set) [[ $# -eq 1 ]] || die "usage: version.sh set X.Y.Z[-beta.N]"; do_set "$1" ;;
   check) do_check ;;
-  nightly) nightly_args "$@"; echo "$(nightly_base)-nightly.$NIGHTLY_DATE+$NIGHTLY_SHA" ;;
+  nightly) nightly_args "$@"; echo "$(nightly_base)-nightly.$NIGHTLY_DATE+$(build_time).$NIGHTLY_SHA" ;;
   nightly-env)
     nightly_args "$@"
+    t=$(build_time)
+    stamp="$(nightly_base)-nightly.$NIGHTLY_DATE+$t.$NIGHTLY_SHA"
     echo "DELU_PRERELEASE=nightly.$NIGHTLY_DATE"
     echo "DELU_BUILD_ID=$NIGHTLY_SHA"
+    echo "DELU_BUILD_TIME=$t"
     echo "DELU_BUILD_NUMBER=$(nightly_code)"
-    echo "DELU_NIGHTLY_VERSION=$(nightly_base)-nightly.$NIGHTLY_DATE+$NIGHTLY_SHA"
+    echo "DELU_STAMP=$stamp"
+    echo "DELU_NIGHTLY_VERSION=$stamp"
     ;;
-  -h|--help|help) sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,/^set -euo pipefail$/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$cmd' (try: scripts/version.sh help)" ;;
 esac

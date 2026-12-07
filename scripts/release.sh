@@ -26,14 +26,14 @@ case "$target" in
   x86_64-apple-darwin) arch=x86_64 ;;
   *) echo "Unsupported macOS target: $target" >&2; exit 1 ;;
 esac
-# One build stamp for the names and the bundle metadata (docs/development/versioning.md); About
-# shows its commit through DELU_BUILD_ID. A release at the tag v<version> gets the bare version.
-stamp=$(scripts/version.sh stamp)
+# One build stamp for the names and the bundle metadata (docs/development/versioning.md): the version,
+# the UTC build time and the commit; About and the delu tool show it through DELU_STAMP, which the
+# child builds inherit too. A release at the tag v<version> drops the commit, never the time.
+stamp=$(scripts/version.sh stamp); export DELU_STAMP="$stamp"
 core=$(scripts/version.sh core)
 build_number=$(scripts/version.sh build-number)
 DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
-# The same stamp for the child builds (scripts/android-build.sh) and every later version.sh call.
-export DELU_STAMP="$stamp" DELU_BUILD_NUMBER="$build_number"
+export DELU_BUILD_NUMBER="$build_number"
 # The dist profile (root Cargo.toml): LTO, no symbols, line tables in a dSYM.
 binary="${CARGO_TARGET_DIR:-target}/dist/delu-pad"
 if [ -n "${MACOS_TARGET:-}" ]; then
@@ -53,7 +53,7 @@ cp "$binary" "$cli" "$app/Contents/MacOS/"
 # Kept beside the package, not in it: resolves the addresses a panic logs
 # (`atos -o <dSYM> -l <base> <addresses>`) and crash reports, matched by UUID.
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$binary.dSYM/" "$out/$(scripts/version.sh artifact macos --arch "$arch" --format dsym)"
-cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
+cp LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY.md "$app/Contents/Resources/"
 # Apple's container migration: the old folders.json and settings move into the sandbox container once.
 cp platforms/macos/container-migration.plist "$app/Contents/Resources/container-migration.plist"
 plutil -lint "$app/Contents/Resources/container-migration.plist"

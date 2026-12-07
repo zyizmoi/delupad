@@ -6,17 +6,17 @@ Four [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` is the CI, the 
 
 | Path | What it is |
 | --- | --- |
-| `cicd/ci.yaml` | The CI: gates first (fmt, clippy), then root tests, the wasm32 build, and the app's native build, tests and FAST web build. |
+| `cicd/ci.yaml` | The CI: gates first (fmt, clippy), then root tests, the wasm32 build, the app's native build, tests and FAST web build. `--post-gate` skips the steps the pre-merge gate already ran. The release web build and its size gate are not here. |
 | `cicd/release-web.yaml` | Release web build through `scripts/web-build.sh` into `dist/delu-web`, then a size report (raw and gzip -9 bytes per file). |
 | `cicd/release-prepare.yaml` | Version, every gate, budgets, notes draft and the release commit. Publishes nothing. |
 | `cicd/release-publish.yaml` | Checks the release commit, tags `vX.Y.Z`, pushes the tag; owner only. Nothing else runs on GitHub: a GitHub release, if one is made, is a manual `gh` step (docs/spec/VERSIONING.md, section 9.2). |
-| `cicd/nightly.yaml` | Gates, then the web build and macOS bundle with the nightly version. Publishes nothing. |
+| `cicd/nightly.yaml` | Gates, then the release web build with the nightly version and its download budgets, and the macOS bundle. Publishes nothing. |
 | `cicd/release-native.yaml` | Android release APK, unsigned for the size checks (`VARIANT=release ALLOW_UNSIGNED=1 scripts/android-build.sh`; a published build is signed from the keychain: `scripts/android-keystore.sh setup`) and macOS .app and .dmg (`scripts/release.sh`, ad-hoc signed, never launched), each checked by `scripts/size-gate.py`. On demand. |
 | `cicd/perf.yaml` | Not in the default CI. Release and devtools builds, then `tools/perf/perf_run.py`: idle CPU and footprint on scratch libraries of 2,000 and 15,000 notes, typing, scroll, open-a-note and search frames, delu-graph benches when the crate exists, the token report, and web typing recorded as manual. Writes `perf-results/<run>/report.json` and `diff.txt` and fails when a budget is over. On demand, and nightly at 03:00 when `dagu scheduler` runs. |
 | `cicd/budgets.json` | The numbers the gates read, each with its status (stated, measured, proposed). |
 | `scripts/size-gate.py`, `scripts/token-report.py` | The size gate (web, apk, macos) and the token report (cache hit rate, tokens and cost per run, median and p95, regression check). |
 | `scripts/dagu.sh` | `dagu` with this repository's settings: `DAGU_HOME` is the main checkout's `cicd/.dagu` from any worktree, `DAGU_DAGS_DIR` is this checkout's `cicd/`, the shared compile cache is on. Use it for every DAG: `scripts/dagu.sh start cicd/perf.yaml`. |
-| `scripts/ci-local.sh` | Runs `ci.yaml` through `scripts/dagu.sh` and exits non-zero when a step fails. |
+| `scripts/ci-local.sh` | Runs `ci.yaml` through `scripts/dagu.sh` and exits non-zero when a step fails. `--post-gate` skips the steps the pre-merge gate already ran on the same tree. |
 | `cicd/.dagu/` | Dagu's home for these DAGs: run history, logs, base config. Created on the first run, gitignored. |
 
 ## Run
@@ -24,7 +24,8 @@ Four [Dagu](https://dagu.sh) DAGs run on this machine: `ci.yaml` is the CI, the 
 From the repository root:
 
 ```sh
-scripts/ci-local.sh                 # the CI DAG; exit status 0 only if every step passed
+scripts/ci-local.sh                 # the full CI DAG; exit status 0 only if every step passed
+scripts/ci-local.sh --post-gate     # what main runs after the pre-merge gate: skips the steps it already ran
 ```
 
 or any DAG, through the wrapper:
@@ -40,8 +41,9 @@ The DAG name is the file name (`ci`, `release-web`). `dagu start` runs in the fo
 
 A CLI run is one task in the build queue ([build queue](../docs/development/build-queue.md)):
 `scripts/ci-local.sh` and `scripts/dagu.sh start <dag>` queue the whole run, which keeps Dagu's own
-`max_active_steps` x `CARGO_BUILD_JOBS` budget inside one queue slot while another Rust build waits.
-A run started from the web UI below is not queued.
+`max_active_steps` x `CARGO_BUILD_JOBS` budget inside one queue task; the group's second slot is the most
+another Rust build can take beside it (owner decision, 8 Dec 2026). A run started from the web UI below is
+not queued.
 
 A DAG file cannot set `DAGU_HOME`, because Dagu reads it from its own environment. Without it, Dagu uses your global folders (`~/Library/Application Support/dagu` and `~/.config/dagu/base.yaml`), so use the wrapper (`scripts/dagu.sh`), which sets it to the main checkout's `cicd/.dagu` also when you run from a git worktree. A bare `dagu start` from a worktree with `DAGU_HOME=$PWD/cicd/.dagu` would write to that worktree's own copy and the dashboard would not show the run.
 
@@ -53,42 +55,68 @@ just ci-ui   # scripts/dagu.sh server --host 127.0.0.1 --port 8099 --dags cicd
 
 Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back to its built-in auth, which may ask for a local admin account on the first visit; any account is stored in `cicd/.dagu/`. The server listens on 127.0.0.1 only. Stop it with Ctrl-C.
 
-## What ci.yaml runs
+## What ci.yaml runs, and its two modes
 
 `depends` sets the order. Steps with no dependency between them run in parallel, at most `max_active_steps` (3) at once, each cargo with `CARGO_BUILD_JOBS=3`: see [the build budget](../docs/development/build-budget.md).
 
+The DAG has a `DELU_CI_MODE` parameter, default `full`; `scripts/ci-local.sh --post-gate` passes `post-gate`. **Post-gate** skips the steps the coordinator's pre-merge gate already ran on the same tree: `fmt`, `brand`, `check-screenshots`, `check-links`, `clippy`, `test`, `wasm32-clippy`, `app-clippy`, `app-clippy-wasm`, `app-clippy-wasm-dev` and `app-test`. They are recorded as skipped in the run, and `continue_on: skipped` lets the steps below them run. Main runs the DAG in post-gate mode after a batch of merges; the plain run is everything.
+
+Both modes run:
+
 | Step | Runs |
 | --- | --- |
-| `fmt` | `cargo xtask fmt --check` |
-| `clippy` (after fmt) | `cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic` |
-| `test` (after clippy) | `cargo test --workspace` |
-| `wasm32` (after clippy) | `cargo build --workspace --target wasm32-unknown-unknown` |
-| `wasm32-clippy` (after clippy) | `cargo clippy --workspace --target wasm32-unknown-unknown -- -D warnings` |
-| `evals` (after clippy) | `cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02` |
+| `xtask-build` | `cargo build -p xtask --locked`: the guard binary the other steps call |
+| `version-drift` / `version-stamp` | `cargo xtask guard version`, then `scripts/test-version.sh` |
+| `dev-feature-guard` | `cargo xtask guard no-hotpatch` |
 | `check-network` | `cargo xtask guard network` |
-| `no-dev-keys` (after clippy) | `cargo xtask guard no-dev-keys` |
-| `no-dev-proxy-web` (after app-web, in the root) | `cargo xtask guard no-dev-keys --web` |
-| `app-build` (after clippy, in `app/`) | `cargo build --locked`: compiles the app, never launches it |
-| `app-clippy` (after app-build, in `app/`) | `cargo clippy --locked --workspace --all-targets -- -D warnings` |
-| `app-clippy-wasm` (after clippy, in `app/`) | `cargo clippy --locked --target wasm32-unknown-unknown --bin delu-pad -- -D warnings` |
-| `app-clippy-wasm-dev` (after `app-clippy-wasm`) | the same with `--features dev-proxy,dev-seed,debug-api`, the quick web build's features |
-| `app-check-android` (after clippy) | `zsh scripts/android-check.sh`: `cargo check` for `aarch64-linux-android` with the APK build's target, profile and features, so a target-only cfg break fails CI; prints a notice and passes where the NDK, cargo-ndk or the target is missing |
-| `app-test-fdl` (after app-build, in `app/`) | `cargo test -p delu-doc --locked` |
-| `app-test` (after app-build, in `app/`) | `cargo test -p delu-pad --locked`: the whole suite |
-| `token-report` (after evals) | `delu-evals --usage-out`, then `scripts/token-report.py` against `evals/results/token-baseline.json`: fails when tokens or cost per run (median or p95) rise by more than 5 % or the cache hit rate falls |
-| `web-release` and `size-gate-web` (after clippy) | The release web build into `target/web-size`, then `scripts/size-gate.py web`: fails over the web download budgets. Slow (a profile-changing build is about 4.5 minutes of compile and more cold) |
-| `app-web` (after clippy, in `app/`) | `FAST=1 zsh platforms/web/build.sh target/web-ci`, which writes `target/web-ci` |
+| `big-files` | `cargo xtask guard size` |
+| `secrets` | `cargo xtask guard secrets` |
+| `demo-seed` | `python3 platforms/web/demo_bundle.py --verify apps/delu-pad/demo/demo.qmdb` |
+| `check-shell` | `scripts/check-shell.sh` |
+| `deny` | `cargo deny check bans licenses sources` |
+| `app-build` | `cargo build -p delu-pad --locked`: compiles the app, never launches it |
+| `app-build-dev-keys` | the same with `--features dev-keys`, the graph `just dev` builds |
+| `app-check-android` | `zsh scripts/android-check.sh`: the app for `aarch64-linux-android`; prints a notice and passes where the NDK, cargo-ndk or the target is missing |
+| `wasm32` | `scripts/xtask.sh core-wasm build`: the core crates for wasm32-unknown-unknown |
+| `evals` / `evals-graph` | the `delu-evals` mock and graph runs against the committed baselines |
+| `token-report` | `delu-evals --usage-out`, then `scripts/token-report.py` against the committed token baseline |
+| `no-dev-keys` | `cargo xtask guard no-dev-keys` |
+| `no-perf-hud` | `cargo xtask guard no-perf-hud`: the Perf HUD is in every dev recipe and in no release or CI graph |
+| `no-dev-proxy-default` | `cargo metadata --format-version 1 --locked --filter-platform wasm32-unknown-unknown`, then fails if `dev-proxy` is in `delu-pad`'s default feature set: the release web build passes no features (`platforms/web/build.sh` adds them only under `FAST`). About a second, no compile. The built release wasm is scanned in nightly and release-web, on the wasm they already build |
+| `app-web` | `FAST=1 zsh platforms/web/build.sh target/web-ci`, then a `cp -c` clone at `target/ci-web/<short sha>/` with `qa-stamp.txt`: the build QA serves ([ports](../docs/development/ports.md), "QA") |
+| `trim` | `scripts/clean-agents.sh --apply --trim-only --trim-ci`: dead rustc objects, last |
+
+Full mode also runs these; post-gate mode records them as skipped:
+
+| Step | Runs |
+| --- | --- |
+| `fmt` | `scripts/xtask.sh fmt --check` |
+| `brand` | `cargo xtask guard brand` |
+| `check-screenshots` | `cargo xtask guard screenshots` |
+| `check-links` | `cargo xtask links` |
+| `clippy` | `cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings` |
+| `test` | `cargo test --workspace --exclude delu-pad --locked` |
+| `wasm32-clippy` | `scripts/xtask.sh core-wasm clippy` |
+| `app-clippy` | `cargo clippy -p delu-pad --locked --all-targets -- -D warnings` |
+| `app-clippy-wasm` | the same for wasm32 with `--bin delu-pad` |
+| `app-clippy-wasm-dev` | the same with `--features dev-proxy,dev-seed,debug-api`, the quick web build's features |
+| `app-test` | `cargo test -p delu-pad --locked`, the whole suite |
+
+The release web build, its size gate and the built release wasm's dev-proxy scan are not in this DAG; they run on the nightly release web build (`cicd/nightly.yaml`) and in `cicd/release-web.yaml` before a web deploy, on the wasm those builds already make.
 
 Every step runs under `bash -eo pipefail`, with `PATH=$HOME/.cargo/bin:$PATH` in front of its command. `CARGO_TERM_COLOR=never` keeps the logs free of colour codes.
 
-**Fail fast.** fmt and clippy run first, so the slow app builds never start after a fmt or clippy failure. Once a step fails, Dagu starts no new step, marks the steps that depend on it `aborted`, and runs the failure handler, which prints where to look. Steps that are already running are not killed, so a run ends when they finish.
+**Fail fast.** In full mode, fmt and clippy run first, so the slow app builds never start after a fmt or clippy failure. Once a step fails, Dagu starts no new step, marks the steps that depend on it `aborted`, and runs the failure handler, which prints where to look. Steps that are already running are not killed, so a run ends when they finish.
 
 ## What release-web.yaml runs
 
 1. `wasm-opt-check` fails unless `wasm-opt` (binaryen) is on PATH. The release build runs `wasm-opt -Oz`, and `platforms/web/build.sh` skips that step silently when the tool is missing, so the check fails here instead. docs/architecture/APP.md describes the tools.
 2. `build` runs `scripts/web-build.sh "$PWD/dist/delu-web"` (the web profile, not FAST).
-3. `size-report` prints the raw and `gzip -9` size of every file in `dist/delu-web`, with totals. `dist/` is gitignored.
-4. `size-gate` runs `scripts/size-gate.py web dist/delu-web` and fails the run when the folder or the first load is over 35 MB, the wasm is over 30 MB (guardrails, about 15 % over the measured size), or the compressed folder is over 16 MB.
+3. `dev-keys-scan` runs `cargo xtask guard no-dev-keys --no-build --debug-api` over the packaged wasm and page: no dev-key reader, baked personal key, dev-proxy entry or debug API in what ships. This is the deploy-tree half of the dev-proxy check; the per-merge CI only resolves the default feature set, so no second wasm build is needed here.
+4. `size-report` prints the raw and `gzip -9` size of every file in `dist/delu-web`, with totals. `dist/` is gitignored.
+5. `size-gate` runs `scripts/size-gate.py web dist/delu-web` and fails the run when the folder or the first load is over 35 MB, the wasm is over 30 MB (guardrails, about 15 % over the measured size), or the compressed folder is over 16 MB.
+
+`cicd/nightly.yaml` runs the same `size-gate-web` (`scripts/size-gate.py web dist/delu-nightly-web`) on its nightly release web build, and `no-dev-proxy-web` scans that build's web-profile wasm with app-web's FAST wasm as the positive control, so both checks still run every night now that the release build is off the per-merge path.
 
 ## What perf.yaml runs
 

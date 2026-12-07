@@ -1,6 +1,7 @@
 //! The native wiring: a timer that follows the library, the watcher, the commit debounce, the
 //! sync run, the conflict scan and the embedding model. All of the app's calls into sync start here.
 
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +14,7 @@ use gpui::Context;
 
 use super::embed::{self, HttpFetch, MODEL_FILES};
 use super::engine::{self, Target};
+use super::focus::{CatchUp, FocusStamps, Stamps};
 use super::model::{Item, ItemKind, Status, notices_from};
 use super::prefs;
 use super::watch::LibraryWatch;
@@ -117,6 +119,11 @@ pub(crate) struct Native {
     wake: Option<mpsc::Sender<()>>,
     /// The open note when the loop last looked: a different one may be in another library.
     seen_note: Option<String>,
+    /// The app's clock at the previous focus. A library batch after it proves the stream works;
+    /// none means a calm library or a silent stream, and only a rescan can tell.
+    last_focus_ms: u64,
+    /// The note stamps the last scan held, and the focus pass's five-minute window.
+    focus: FocusStamps,
 }
 
 /// How long the timer may sleep: until the next commit is due, or `None` for "until woken".
@@ -144,6 +151,31 @@ fn now_secs() -> u64 {
     web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// The notes a stamp pass reads: the changed ones, plus the conflict copies beside a note that
+/// changed or appeared, so both halves of an item are re-formed from the same read.
+fn read_set(stamps: &Stamps, changed: &[String]) -> Vec<String> {
+    let set: HashSet<&str> = changed.iter().map(String::as_str).collect();
+    let mut read: BTreeSet<String> = changed.iter().cloned().collect();
+    for path in stamps.keys() {
+        if let Some(c) = delu_sync::detect_conflict_copy(path)
+            && set.contains(c.original.as_str())
+        {
+            read.insert(path.clone());
+        }
+    }
+    read.into_iter().collect()
+}
+
+/// Whether a scan of `changed` may have changed this item: it is the note itself, or the
+/// conflict copy the item names.
+fn mentions(item: &Item, changed: &HashSet<&str>) -> bool {
+    changed.contains(item.path.as_str())
+        || match &item.kind {
+            ItemKind::Copy { copy } | ItemKind::NotUtf8 { copy } => changed.contains(copy.as_str()),
+            _ => false,
+        }
 }
 
 impl Workspace {
@@ -252,7 +284,7 @@ impl Workspace {
 
     fn sync_tick(&mut self, cx: &mut Context<Self>) {
         let now_ms = crate::time::now_ms();
-        self.sync_follow_library(cx);
+        self.sync_follow_library(now_ms, cx);
         self.sync_drain(now_ms, cx);
         self.sync_status_refresh(now_ms);
         let n = &self.sync.native;
@@ -267,7 +299,7 @@ impl Workspace {
     }
 
     /// Watches the open library, and looks it over once for conflicts.
-    fn sync_follow_library(&mut self, cx: &mut Context<Self>) {
+    fn sync_follow_library(&mut self, now_ms: u64, cx: &mut Context<Self>) {
         let Some(root) = self.sync_library_root() else {
             return;
         };
@@ -282,7 +314,7 @@ impl Workspace {
             // a task it spawned. Like Zed's tests (FakeFs, no real watcher), the app's own tests
             // never start one; `watch.rs` tests drive `LibraryWatch` without GPUI.
             let started = (!cfg!(test)).then(|| {
-                LibraryWatch::start(&root, move || {
+                LibraryWatch::start(&root, now_ms, move || {
                     if let Some(mut tx) = wake.clone() {
                         let _ = tx.try_send(());
                     }
@@ -293,6 +325,8 @@ impl Workspace {
                 Some(Ok(w)) => {
                     n.watch = Some(w);
                     n.watch_failed = None;
+                    // Another library's stamps are not this one's.
+                    n.focus.reset();
                 }
                 Some(Err(e)) => {
                     crate::logging::write(&format!("Could not watch the library: {e}"));
@@ -302,7 +336,8 @@ impl Workspace {
             }
         }
         if self.sync.native.scanned_for.as_ref() != Some(&root) {
-            self.sync.native.scanned_for = Some(root.clone());
+            // `sync_rescan` records the root once it starts; a scan still running for another
+            // root leaves this unset, so the next tick tries again.
             self.sync_rescan(cx);
         }
         // Sync on open: one look at the remote when the app starts on the synced library.
@@ -320,12 +355,17 @@ impl Workspace {
 
     /// What the watcher saw: reload the open note, tell the reader, count it as an edit.
     fn sync_drain(&mut self, now_ms: u64, cx: &mut Context<Self>) {
-        let Some(watch) = self.sync.native.watch.as_ref() else {
-            return;
+        let (root, digest) = {
+            let Some(watch) = self.sync.native.watch.as_mut() else {
+                return;
+            };
+            (watch.root.clone(), watch.poll(now_ms))
         };
-        let (root, digest) = (watch.root.clone(), watch.poll());
         if !digest.any {
             return;
+        }
+        if digest.lost {
+            self.sync.native.focus.lost();
         }
         if now_ms >= self.sync.native.calm_until_ms && self.sync_root().as_ref() == Some(&root) {
             self.sync.native.debounce.edited(now_ms);
@@ -385,6 +425,97 @@ impl Workspace {
         }
     }
 
+    /// Focus is the one moment a silent stream can be caught cheaply: if no library batch arrived
+    /// since the previous focus, a calm library and a dead stream look the same. One pass every
+    /// five minutes stats every note and reads only the ones whose stamp moved; a lost stream
+    /// reads the whole library. No timer polls for this at rest.
+    pub(crate) fn sync_catch_up_on_focus(&mut self, now_ms: u64, cx: &mut Context<Self>) {
+        let silent = self
+            .sync
+            .native
+            .watch
+            .as_ref()
+            .is_some_and(|w| w.last_delivery_ms() <= self.sync.native.last_focus_ms);
+        self.sync.native.last_focus_ms = now_ms;
+        if !silent || self.sync.native.scanning {
+            return;
+        }
+        match self.sync.native.focus.plan(now_ms) {
+            CatchUp::Nothing => {}
+            CatchUp::Full => {
+                crate::logging::write(
+                    "No library event since the last focus: a lost stream, rescanning the library",
+                );
+                self.sync_rescan(cx);
+            }
+            CatchUp::Stamps => {
+                crate::logging::write(
+                    "No library event since the last focus: checking the notes' stamps",
+                );
+                self.sync_stamp_pass(now_ms, cx);
+            }
+        }
+    }
+
+    /// Stats every note and reads only those whose stamp moved (or appeared or went), off the UI
+    /// thread. A lost stream takes [`sync_rescan`](Self::sync_rescan) instead; this pass never
+    /// reads a calm library.
+    fn sync_stamp_pass(&mut self, now_ms: u64, cx: &mut Context<Self>) {
+        let Some(root) = self.sync_library_root() else {
+            return;
+        };
+        let old = self.sync.native.focus.take();
+        self.sync.native.focus.begin(now_ms);
+        self.sync.native.scanning = true;
+        cx.spawn(async move |this, cx| {
+            let task_root = root.clone();
+            let (stamps, changed, fresh) = cx
+                .background_executor()
+                .spawn(async move {
+                    let stamps = super::focus::notes(&task_root);
+                    let changed = super::focus::changed(&old, &stamps);
+                    let fresh = if changed.is_empty() {
+                        Vec::new()
+                    } else {
+                        super::scan::scan_paths(&task_root, &read_set(&stamps, &changed))
+                    };
+                    (stamps, changed, fresh)
+                })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                w.sync.native.scanning = false;
+                if w.sync_library_root().as_ref() != Some(&root) {
+                    return;
+                }
+                w.sync.native.focus.stamped(stamps);
+                // A loss arrived while this pass ran: the full read it owes was held back by
+                // `scanning`, so start it now.
+                let now = crate::time::now_ms();
+                if w.sync.native.focus.plan(now) == CatchUp::Full {
+                    w.sync_rescan(cx);
+                    return;
+                }
+                if changed.is_empty() {
+                    return;
+                }
+                let before = w.sync.items.clone();
+                let changed: HashSet<&str> = changed.iter().map(String::as_str).collect();
+                w.sync.items.retain(|i| !mentions(i, &changed));
+                w.sync.items.extend(fresh);
+                w.sync.items.sort_by(|a, b| a.path.cmp(&b.path));
+                w.sync.items.dedup();
+                if w.sync.items != before {
+                    w.sync.banner_hidden = false;
+                    if let Some(m) = w.sync.merge.take() {
+                        w.sync.merge = w.sync_open_at(m.pos.saturating_sub(1));
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn sync_refresh_open(&mut self, cx: &mut Context<Self>) {
         // Same as the folder watcher's look, but now: a clean editor takes the new text, an unsaved one saves first.
         self.refresh_external(None, cx);
@@ -399,13 +530,19 @@ impl Workspace {
             return;
         }
         self.sync.native.scanning = true;
+        self.sync.native.scanned_for = Some(root.clone());
         cx.spawn(async move |this, cx| {
-            let found = cx
+            let task_root = root.clone();
+            let (found, stamps) = cx
                 .background_executor()
-                .spawn(async move { super::scan::scan(&root) })
+                .spawn(async move { super::scan::scan(&task_root) })
                 .await;
             let _ = this.update(cx, |w, cx| {
                 w.sync.native.scanning = false;
+                if w.sync_library_root().as_ref() != Some(&root) {
+                    return;
+                }
+                w.sync.native.focus.scanned(crate::time::now_ms(), stamps);
                 if w.sync.items != found {
                     w.sync.items = found;
                     w.sync.banner_hidden = false;

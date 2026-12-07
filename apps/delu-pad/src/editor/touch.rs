@@ -37,7 +37,7 @@ impl Editor {
         }
         window.focus(&self.focus, cx);
         self.arm_text_drag(pos, p, window, cx);
-        self.lift_text_drag(p, cx);
+        self.lift_text_drag(p, window, cx);
         self.touch_lift = true;
         true
     }
