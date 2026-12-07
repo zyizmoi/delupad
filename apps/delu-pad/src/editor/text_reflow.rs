@@ -276,33 +276,6 @@ fn nearest_row(base: &[Unit], line_height: Pixels, y: Pixels) -> Option<u16> {
     })
 }
 
-/// The insertion slot under a pointer, read from a stable layout with no
-/// moving words and no sticky gap. Past a row's end the slot is that row's
-/// end, never its start.
-pub(super) fn slot_at(base: &[Unit], line_height: Pixels, x: Pixels, y: Pixels) -> Option<usize> {
-    if base.is_empty() {
-        return Some(0);
-    }
-    let row = nearest_row(base, line_height, y)?;
-    let mut at = None;
-    let mut last = None;
-    for (i, u) in base.iter().enumerate() {
-        if u.row != row {
-            continue;
-        }
-        last = Some(i);
-        if at.is_some() {
-            continue;
-        }
-        if x <= u.at.x {
-            at = Some(i);
-        } else if x < u.at.x + u.width {
-            at = Some(i + 1);
-        }
-    }
-    Some(at.or_else(|| last.map(|i| i + 1)).unwrap_or(0))
-}
-
 /// A byte offset is a word edge when a space or an end of text is on either
 /// side of it. Painted units can start inside a word at a wrap or a selection
 /// edge, so a unit boundary alone is not enough.
@@ -407,25 +380,27 @@ mod tests {
 
     #[test]
     fn a_sweep_across_a_row_is_monotonic_and_past_the_end_is_the_end() {
+        let text = "one two three four";
         let mut u = vec![
-            unit(0..4, 20.),
-            unit(4..8, 20.),
-            unit(8..12, 20.),
-            unit(12..16, 20.),
+            unit(0..3, 20.),
+            unit(4..7, 20.),
+            unit(10..15, 20.),
+            unit(16..19, 20.),
         ];
         place(&mut u, px(200.), px(20.));
         let mut last = 0;
         for x in (-20..140).step_by(2) {
-            let at = slot_at(&u, px(20.), px(x as f32), px(5.)).unwrap();
+            let slot = word_edge_slot(&u, text, px(20.), px(x as f32), px(5.)).unwrap();
+            let at = offset_at(&u, text.len(), slot);
             assert!(at >= last, "slot went backwards at x={x}: {last} -> {at}");
             last = at;
         }
         assert_eq!(
-            slot_at(&u, px(20.), px(500.), px(5.)),
+            word_edge_slot(&u, text, px(20.), px(500.), px(5.)),
             Some(4),
             "past the row end maps to the row end, not its start"
         );
-        assert_eq!(slot_at(&u, px(20.), px(-10.), px(5.)), Some(0));
+        assert_eq!(word_edge_slot(&u, text, px(20.), px(-10.), px(5.)), Some(0));
     }
 
     #[test]

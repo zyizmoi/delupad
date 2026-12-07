@@ -12574,6 +12574,20 @@ fn text_drag_hard_break_target_still_drops(cx: &mut TestAppContext) {
         })
         .expect("a hard-break target still has a plain-text drop point");
     assert_eq!(target_pos.block, target);
+    let broken = body_text(&ws, cx, target);
+    assert!(
+        target_pos.offset == 0
+            || target_pos.offset == broken.len()
+            || broken[..target_pos.offset]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace)
+            || broken[target_pos.offset..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace),
+        "the plain-text drop still snaps to a word edge: {target_pos:?}"
+    );
     let expected = ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the note").read(cx);
         let mut core = e.core.clone();
