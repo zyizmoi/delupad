@@ -36,7 +36,7 @@ const MAX_UNITS: usize = 480;
 const MAX_BLOCKS: usize = 240;
 
 /// The glide's length at each level. Off has none; Gentle is shorter and still has no overshoot.
-fn glide() -> Duration {
+pub(crate) fn glide() -> Duration {
     if !motion::reflow_animates() {
         return Duration::ZERO;
     }
@@ -50,7 +50,7 @@ fn glide() -> Duration {
 /// A critically damped response from `from` at `velocity`, `t` into a move that lasts `over`:
 /// `x(t) = (from + (velocity + rate·from)·t)·e^(-rate·t)`, `rate = 6.6 / over`. It starts at
 /// `velocity`, never overshoots its end (0), and is within a pixel of it when `t = over`.
-fn spring(from: f32, velocity: f32, over: Duration, t: Duration) -> (f32, f32) {
+pub(crate) fn spring(from: f32, velocity: f32, over: Duration, t: Duration) -> (f32, f32) {
     let over_s = over.as_secs_f32().max(1e-4);
     let rate = 6.6 / over_s;
     let t = t.as_secs_f32().clamp(0., over_s);
@@ -62,10 +62,13 @@ fn spring(from: f32, velocity: f32, over: Duration, t: Duration) -> (f32, f32) {
 /// One leg of a glide: where it started, with what velocity, and when it began. `at` is set by
 /// the first frame after registration, so the registering frame paints the start exactly.
 #[derive(Clone, Copy, Debug, Default)]
-struct Leg {
-    from: Point<Pixels>,
-    vel: Point<Pixels>,
-    at: Option<Instant>,
+pub(crate) struct Leg {
+    /// Where this leg started, relative to its target place.
+    pub(crate) from: Point<Pixels>,
+    /// The velocity it carried into this leg.
+    pub(crate) vel: Point<Pixels>,
+    /// Set by the first frame after registration, so that frame paints the start exactly.
+    pub(crate) at: Option<Instant>,
 }
 
 impl Leg {
@@ -81,7 +84,7 @@ impl Leg {
         }
     }
 
-    fn value(&self, over: Duration) -> Point<Pixels> {
+    pub(crate) fn value(&self, over: Duration) -> Point<Pixels> {
         let Some(at) = self.at else {
             return self.from;
         };
@@ -95,7 +98,7 @@ impl Leg {
         )
     }
 
-    fn velocity(&self, over: Duration) -> Point<Pixels> {
+    pub(crate) fn velocity(&self, over: Duration) -> Point<Pixels> {
         let Some(at) = self.at else {
             return self.vel;
         };
@@ -109,7 +112,7 @@ impl Leg {
         )
     }
 
-    fn landed(&self, over: Duration) -> bool {
+    pub(crate) fn landed(&self, over: Duration) -> bool {
         self.at.is_some_and(|at| Leg::age(at) >= over)
     }
 }

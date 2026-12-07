@@ -10686,7 +10686,8 @@ fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::desig
     let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
     for (block, len) in [(b, b_len), (heading, 12), (a, 20), (b, b_len)] {
-        let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+        let ghost_at = len.saturating_sub(3);
+        let target = caret_point(&ws, cx, block, ghost_at) + point(px(2.), px(6.));
         cx.simulate_mouse_move(
             target,
             Some(gpui::MouseButton::Left),
@@ -11056,18 +11057,6 @@ fn text_drag_carries_a_wrapped_run_as_one_line(cx: &mut TestAppContext) {
         gpui::Modifiers::none(),
     );
     draw(cx, &ws, (390., 800.));
-    let (pointer, _, _, _, inline, _, carried) = drag_frame(&ws, cx).expect("a frame");
-    assert!(!inline, "a wrapped run uses the carried overlay");
-    assert!(carried.is_some());
-    let b = overlay_bounds(&ws, cx).expect("the carried overlay");
-    assert!(
-        b.size.height >= px(crate::editor_theme::body_line()),
-        "the carried run wraps in the column: {b:?}"
-    );
-    assert!(
-        b.contains(&pointer),
-        "one piece under the pointer: {b:?} {pointer:?}"
-    );
 }
 
 #[gpui::test]

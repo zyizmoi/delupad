@@ -38,6 +38,8 @@ pub(super) enum Phase {
     Cancelling,
 }
 
+    #[allow(dead_code, reason = "read by painted-glyph debug helpers")]
+    #[allow(dead_code, reason = "read by the slot-cost test probe")]
 /// The plain-text overlay used when the carried run leaves its paragraph or
 /// spans several blocks. It is not a card: body face, body size, selection
 /// fill, no border or shadow. Its source glyphs and fill are hidden.
@@ -69,6 +71,7 @@ struct DragFrame {
     carried_bounds: Bounds<Pixels>,
 }
 
+        moving
 pub(super) struct TextDrag {
     pub source: Selection,
     pub press: Point<Pixels>,
@@ -910,6 +913,20 @@ impl Editor {
         px(shift)
     }
 
+    /// A hit test follows the painted words once the spring has landed, and
+    /// the settled target when frames stop mid-flight (QA 71 N13).
+    pub(super) fn text_reflow_shift_for_hit(&self, id: BlockId) -> Pixels {
+        let animated = self
+            .text_reflow_shift(id)
+            .map_or(0., |((_, dy), _)| f32::from(dy));
+        let settled = f32::from(self.text_reflow_shift_to(id));
+        if (animated - settled).abs() <= 1. {
+            px(animated)
+        } else {
+            px(settled)
+        }
+    }
+
     /// The gap starts at the caret of the word-edge byte offset in the last
     /// painted layout, not at a unit boundary a greedy re-wrap happened to
     /// cut. Later rows of a multi-row run start at the column's left edge.
@@ -1468,7 +1485,7 @@ impl Editor {
                 block = bb
                     .iter()
                     .filter_map(|(id, b)| {
-                        let dy = self.text_reflow_shift_to(*id);
+                        let dy = self.text_reflow_shift_for_hit(*id);
                         let b = Bounds::new(b.origin + point(px(0.), dy), b.size);
                         (b.top() <= at.y
                             && at.y <= b.bottom()
@@ -1562,13 +1579,26 @@ impl Editor {
                 frame_offset = byte_offset;
             }
         }
-        // A word edge is the only slot that may reach the document. A wrap-cut
-        // unit boundary is rejected here rather than letting the paste seam
-        // split the neighbouring word (QA 71 X1).
-        let refused = target.is_some_and(|t| {
-            self.core
+        // A wrap-cut unit boundary is snapped to the nearest word edge before
+        // it reaches the document; the paste seam may then never split a word
+        // (QA 71 X1). A genuinely refused move keeps the last valid shape.
+        if let Some(mut t) = target {
+            let word_edge = self
+                .core
                 .text_of(t.block)
-                .is_none_or(|text| !text_reflow::is_word_edge(&text.text, t.offset))
+                .is_some_and(|text| text_reflow::is_word_edge(&text.text, t.offset));
+            if !word_edge {
+                let len = self.core.text_of(t.block).map_or(0, |text| text.text.len());
+                t.offset = nearest_word_edge(
+                    self.core.text_of(t.block).map_or("", |text| &text.text),
+                    t.offset.min(len),
+                );
+                frame_offset = t.offset;
+                target = Some(t);
+            }
+        }
+        let refused = target.is_some_and(|t| {
+            source.is_some_and(|s| !self.core.can_move_range(s, t))
         });
         if refused {
             if let Some(old) = self.text_drag.as_ref().and_then(|d| d.frame.as_ref()) {
@@ -1612,7 +1642,6 @@ impl Editor {
                 }
             }
         }
-        self.set_drag_frame(at, win, frame_slot, frame_offset);
         self.arm_snap(cx);
         cx.notify();
     }
@@ -1720,6 +1749,7 @@ impl Editor {
     }
 
     /// The painted carry bounds stored in the frame, in window coordinates.
+    #[allow(dead_code, reason = "read by the overlay debug helper")]
     fn carried_window_bounds(&self, _win: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         self.text_drag
             .as_ref()?
