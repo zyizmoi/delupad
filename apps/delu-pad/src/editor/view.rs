@@ -4154,6 +4154,12 @@ impl Editor {
         self.reflow.borrow().debug()
     }
 
+    /// The re-wrap state for the browser's `__delu.rewrap()` probe (`debug-api` builds only).
+    #[cfg(feature = "debug-api")]
+    pub(crate) fn reflow_probe(&self) -> super::reflow_anim::Probe {
+        self.reflow.borrow().probe()
+    }
+
     /// Test-only: (units gliding, the largest painted offset, the largest row shift).
     #[cfg(test)]
     pub(crate) fn reflow_paint_debug(&self) -> (usize, f32, f32) {

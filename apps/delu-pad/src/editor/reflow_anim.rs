@@ -192,6 +192,21 @@ impl Block {
     }
 }
 
+/// The re-wrap state one drawn frame exposes to the browser's `__delu.rewrap()` probe.
+#[cfg(feature = "debug-api")]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Probe {
+    pub active: bool,
+    pub blocks: u32,
+    pub change: Option<(f32, f32)>,
+    pub width: f32,
+    pub column_x: f32,
+    pub cards_x: f32,
+    pub column_at: bool,
+    pub width_at: bool,
+    pub over_ms: f32,
+}
+
 /// What a text element offers the animation on a frame whose width changed.
 pub(super) struct Paragraph<'a> {
     pub id: BlockId,
@@ -257,6 +272,22 @@ impl ReflowAnim {
     #[cfg(test)]
     pub(crate) fn take_requests(&self) -> u32 {
         self.requests.replace(0)
+    }
+
+    /// The re-wrap state for the browser's `__delu.rewrap()` probe (`debug-api` builds only).
+    #[cfg(feature = "debug-api")]
+    pub fn probe(&self) -> Probe {
+        Probe {
+            active: self.active(),
+            blocks: self.blocks.len() as u32,
+            change: self.change,
+            width: self.width,
+            column_x: f32::from(self.column_x()),
+            cards_x: f32::from(self.cards_x()),
+            column_at: self.column.at.is_some(),
+            width_at: self.width_leg.at.is_some(),
+            over_ms: self.over.as_secs_f32() * 1000.,
+        }
     }
 
     /// Test-only: (active, rows gliding, the width change, the column's x offset, the leg length).

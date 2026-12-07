@@ -15246,7 +15246,7 @@ fn a_viewport_change_paints_its_first_frame_where_the_last_one_was(cx: &mut Test
     assert!(old.len() > 20, "the paragraph's glyphs are painted");
     let old_box = cx.update(|window, _| window.debug_bounds("page-text").expect("page text"));
     let arrive_start = ws
-        .read_with(cx, |w, _| w.note_arrive.map(|(_, at)| at))
+        .read_with(cx, |w, _| w.note_arrive.as_ref().map(|(_, at)| *at))
         .expect("the note's opening fade has a start");
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     cx.simulate_resize(size(px(1000.), px(900.)));
@@ -15277,7 +15277,7 @@ fn a_viewport_change_paints_its_first_frame_where_the_last_one_was(cx: &mut Test
     );
     // The opening fade kept the start it had: it is settled, not a 0.35 first frame.
     let start_now = ws
-        .read_with(cx, |w, _| w.note_arrive.map(|(_, at)| at))
+        .read_with(cx, |w, _| w.note_arrive.as_ref().map(|(_, at)| *at))
         .expect("the note's opening fade has a start");
     assert_eq!(
         start_now, arrive_start,
@@ -15408,4 +15408,157 @@ fn a_held_text_drag_never_starts_a_rewrap_glide(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
     crate::design::motion::freeze(None);
     crate::design::motion::set_reflow_for_test(false);
+}
+
+// ===== QA 74: the first change after a load, Off's forced frame, the cold frame, a held drag =====
+//
+// The web's ResizeObserver asks for one frame with cached views re-rendered
+// (`force_render`, vendor/zed/crates/gpui_web/src/window.rs), and a tab the compositor is not
+// driving sends no other: QA 74 measured 0 frames in 6 s without a driver. These walk that one
+// forced frame, without delivering the next-frame callbacks a test's loop would.
+
+/// The window's new size, then the one forced frame the browser draws for it: cached views
+/// re-rendered and nothing else. No next-frame callback runs.
+fn forced_frame(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) -> f64 {
+    cx.simulate_resize(size(px(w), px(h)));
+    cx.update(|window, cx| {
+        window.refresh();
+        ws.update(cx, |_, cx| cx.notify());
+        let t = std::time::Instant::now();
+        window.draw(cx).clear(cx);
+        t.elapsed().as_secs_f64() * 1000.
+    })
+}
+
+/// The page's text column this frame, and the note's opening fade as it stands.
+fn column_and_fade(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (gpui::Bounds<gpui::Pixels>, f32) {
+    let text = cx
+        .update(|window, _| window.debug_bounds("page-text"))
+        .expect("the text column is drawn");
+    let opacity = ws
+        .read_with(cx, |w, _| w.note_arrive.as_ref().map(|(_, at)| *at))
+        .map(|at| crate::design::motion::note_arrive_frame(at).opacity)
+        .unwrap_or(0.);
+    (text, opacity)
+}
+
+/// The first change after a load lands on the new layout and the note keeps its fade: the page
+/// lays out for the pane on the frame the resize draws, and the words reach their new places on
+/// the frames a frame loop delivers (web QA 74 N1). Nothing restarts the opening fade.
+#[gpui::test]
+fn a_first_change_after_a_load_lands_the_new_column_and_keeps_the_note_opaque(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    crate::design::motion::set_reflow_for_test(true);
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    // The note opened before the clock was pinned: its fade is done by the change.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    forced_frame(cx, &ws, (1440., 900.));
+    let (wide, _) = column_and_fade(&ws, cx);
+    forced_frame(cx, &ws, (1000., 900.));
+    let (landed, opacity) = column_and_fade(&ws, cx);
+    assert_ne!(
+        wide.origin.x, landed.origin.x,
+        "the walk needs a column that moves"
+    );
+    assert_eq!(
+        landed.origin.x,
+        px(314.),
+        "the change frame kept the wide pane: {landed:?}"
+    );
+    assert!(
+        landed.origin.x + landed.size.width <= px(1000.),
+        "the change frame lays the column out inside the window: {landed:?}"
+    );
+    assert!(
+        (opacity - 1.).abs() < 0.01,
+        "the first frame after the load restarted the note's fade: {opacity}"
+    );
+    // The frames a browser's loop delivers walk the words to the new places and land them.
+    let mut landed_frames = 0;
+    for ms in (0..=200).step_by(16) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        draw(cx, &ws, (1000., 900.));
+        let (active, blocks, change, column) = reflow_state(&ws, cx);
+        let _ = active;
+        let _ = blocks;
+        if change.is_none() && column == 0. {
+            landed_frames += 1;
+            break;
+        }
+    }
+    assert!(
+        landed_frames > 0,
+        "the re-wrap never landed after the change"
+    );
+    let (_, landed_opacity) = column_and_fade(&ws, cx);
+    assert!(
+        (landed_opacity - 1.).abs() < 0.01,
+        "the note dimmed under the landed change: {landed_opacity}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
+/// At Off a viewport change lands on its own forced frame: cached views are re-rendered, the page
+/// takes the new pane, and no follow-up frame is asked for (web QA 74 N5). The widths share a
+/// margin shape, so the margin has nothing to re-render and the frame asked for is the page's.
+#[gpui::test]
+fn a_viewport_change_at_off_lands_on_its_forced_frame_with_no_follow_up(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let wide = cx
+        .update(|window, _| window.debug_bounds("page-text"))
+        .expect("the text column is drawn");
+    forced_frame(cx, &ws, (1280., 900.));
+    let landed = cx
+        .update(|window, _| window.debug_bounds("page-text"))
+        .expect("the text column is drawn");
+    assert_ne!(
+        landed.origin.x, wide.origin.x,
+        "the page kept the wide pane"
+    );
+    assert!(
+        landed.origin.x + landed.size.width <= px(1280.),
+        "the forced frame did not lay out for the new window: {landed:?}"
+    );
+    let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert_eq!(
+        ran, 0,
+        "the resize frame asked for {ran} follow-up frame(s)"
+    );
+    // A second frame paints the same layout: the forced frame was the landed frame.
+    draw(cx, &ws, (1280., 900.));
+    let settled = cx
+        .update(|window, _| window.debug_bounds("page-text"))
+        .expect("the text column is drawn");
+    assert_eq!(
+        settled.origin.x, landed.origin.x,
+        "the layout moved after the forced frame"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// The cold frame: a page opened, then its first resize at Off. It lays out and shapes only what
+/// is on screen, inside one frame's budget (web QA 74 N6).
+#[gpui::test]
+fn a_cold_open_and_first_resize_at_off_stays_inside_one_frame(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE.repeat(6).as_str());
+    let _load = forced_frame(cx, &ws, (1440., 900.));
+    let cold = forced_frame(cx, &ws, (1000., 900.));
+    println!("cold forced frame at Off: {cold:.2} ms");
+    assert!(
+        cold < 8.0,
+        "the cold forced frame took {cold:.2} ms, over a 120 Hz frame"
+    );
+    crate::design::motion::set_test_level(None);
 }
