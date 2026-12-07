@@ -44,6 +44,10 @@ pub(crate) struct Row {
     pub column_offset: f32,
     pub cards_x: f32,
     pub blocks: u32,
+    pub units: u32,
+    pub at_none: u32,
+    pub frames_called: u32,
+    pub frames_moving: u32,
     pub active: bool,
     /// Both legs have a start: the frame painted them.
     pub column_at: bool,
@@ -77,6 +81,10 @@ impl Default for Row {
             column_offset: 0.,
             cards_x: 0.,
             blocks: 0,
+            units: 0,
+            at_none: 0,
+            frames_called: 0,
+            frames_moving: 0,
             active: false,
             column_at: false,
             width_at: false,
@@ -111,11 +119,6 @@ pub(crate) fn now_ms() -> f64 {
     START.elapsed().as_secs_f64() * 1000.
 }
 
-/// A frame's follow-up was asked for: the next frame to draw is the one that runs it.
-pub(crate) fn followup_requested() {
-    RING.with(|r| r.borrow_mut().requested_at = Some(now_ms()));
-}
-
 /// The follow-up a request asked for runs now (its notify delivered by the frame loop).
 pub(crate) fn followup_ran() {
     RING.with(|r| r.borrow_mut().ran_at = Some(now_ms()));
@@ -140,10 +143,12 @@ pub(crate) fn push(mut row: Row) {
     });
 }
 
-/// The frame just recorded asked for a follow-up: its row says so.
+/// The frame just recorded asked for a follow-up: its row says so, and the run is timed from here.
 pub(crate) fn note_requested() {
     RING.with(|r| {
-        if let Some(last) = r.borrow_mut().frames.back_mut() {
+        let mut ring = r.borrow_mut();
+        ring.requested_at = Some(now_ms());
+        if let Some(last) = ring.frames.back_mut() {
             last.followup_requested = true;
         }
     });
@@ -190,6 +195,10 @@ fn row_json(f: &Row) -> serde_json::Value {
         "reflow": {
             "active": f.active,
             "blocks": f.blocks,
+            "units": f.units,
+            "at_none": f.at_none,
+            "frames_called": f.frames_called,
+            "frames_moving": f.frames_moving,
             "change": f.change.map(|(a, b)| [a, b]),
             "width": f.reflow_width,
             "column_x": f.column_offset,
