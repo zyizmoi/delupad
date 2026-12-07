@@ -8,11 +8,27 @@ It lives in [`platforms/web/delu-demo/`](../../platforms/web/delu-demo). `platfo
 folder, checks every wikilink, heading and margin-note quote, and stages it with the annotation and graph sidecars.
 `platforms/web/build.sh` then packs the staged folder as `libraries/delu-demo.qmdb` for every web build, and it is
 the page's default library (no `?lib=` in the address); `scripts/web-demo.sh` serves it on 8792 and the Mac dev recipes
-(`just dev`, `just mac`, `just dev-demo`) copy it into `target/demo-home` for the native app. `?lib=delu-demo` opens it
-explicitly, and `just web-demo` / `just dev-demo` work as before. It is also the first-launch library of the desktop and
-Android builds (`apps/delu-pad/demo/demo.qmdb`, packed by `platforms/web/demo_bundle.py`; see Wiring below).
+(`just dev`, `just mac`, `just dev-release`, `just hot` and `just dev-demo`) copy it into `target/demo-home` for the
+native app. `?lib=delu-demo` opens it explicitly, and `just web-demo` / `just dev-demo` work as before. It is also the
+first-launch library of the desktop and Android builds (`apps/delu-pad/demo/demo.qmdb`, packed by
+`platforms/web/demo_bundle.py`; see Wiring below).
 
-Last update: 6 December 2026.
+Last update: 7 December 2026.
+
+## Which dev command opens which library
+
+Every dev entry point opens this seed. The one scratch path is `LIB=target/dev-library` for the native dev scripts:
+
+| Entry point | Library it opens |
+|---|---|
+| `just dev`, `just mac`, `just dev-release` (`scripts/mac-dev.sh`) | The demo, seeded into `target/demo-home/Umbrella Notes` when missing or empty, kept as you left it otherwise. `LIB=target/dev-library` opens the scratch filler (`platforms/web/delu-library` plus `demo_filler.py`), `RESET=1` copies the demo again, `DRY_RUN=1` prints `DELU_HOME` only |
+| `just hot` (`scripts/mac-hot.sh`) | The same demo, with the same `LIB`, `RESET` and `DRY_RUN` handling, through the shared `scripts/lib/dev-library.sh` |
+| `just dev-demo` (`scripts/mac-demo.sh`) | The demo with its own `RUN_NAME` (pid file and log): an alias for a `LIB`-less `mac-dev.sh` run |
+| `just web`, `just web-ai`, `just web-release` (`scripts/web-dev.sh` → `platforms/web/build.sh`) | The page's default `libraries/delu-demo.qmdb` (no `?lib=`); `?lib=delu` opens the 412-note mockup filler. The browser keeps its own copy of the library after the first visit |
+| `just web-demo` (`scripts/web-demo.sh`) | `delu-demo`, set as `window.DELU_LIBRARY`; `LIB=<name>` picks another bundle and `/reset` drops the browser's copy |
+| `just android` (`scripts/android-dev.sh`) | The APK's first launch unpacks `assets/demo.qmdb` into `files/Demo` (`src/android.rs`); later launches keep its edits |
+| `just linux`, `just linux-personal` (builds only) | No library at build time. A fresh Linux first launch unpacks the demo into `Documents/Demo` |
+| `just app` (`scripts/mac-app.sh`) | The installed app's own library: it sets no `DELU_HOME` |
 
 ## Inventory
 
