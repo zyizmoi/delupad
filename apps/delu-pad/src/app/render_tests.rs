@@ -12126,15 +12126,22 @@ fn text_drag_carry_glides_on_a_slot_change_and_snaps_at_off(cx: &mut TestAppCont
         );
     }
 
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(60)));
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
     crate::design::motion::set_reflow_for_test(true);
     cx.simulate_mouse_move(at_b, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
-    std::thread::sleep(std::time::Duration::from_millis(60));
+    // reflow_anim ignores a same-frame age; give the leg one real frame before
+    // reading the frozen 60 ms position.
+    std::thread::sleep(std::time::Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let mid = carried_word_rects(cx);
-    std::thread::sleep(std::time::Duration::from_millis(220));
-    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(None);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(520));
+    cx.run_until_parked();
+    ws.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
     let settled = carried_word_rects(cx);
     let gliding = mid.iter().zip(&settled).zip(&old).any(|((m, s), o)| {
         (m.origin.x - s.origin.x).abs() > px(1.) && (m.origin.x - o.origin.x).abs() > px(1.)
