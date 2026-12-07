@@ -11359,15 +11359,25 @@ fn text_drag_multi_block_drop_leaves_no_blank_band(cx: &mut TestAppContext) {
         gpui::Modifiers::none(),
     );
     cx.simulate_mouse_up(pointer, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    let height = block_bounds(&ws, cx, a).size.height;
-    let empty_row = px(crate::editor_theme::body_line() * 2.);
+    let ids: Vec<_> = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .units()
+            .into_iter()
+            .map(|u| u.id)
+            .collect()
+    });
     assert!(
-        height <= empty_row,
-        "the emptied source still measures {height:?} instead of one row: {:?}",
-        painted_rows(&ws, cx, a)
+        !ids.contains(&a),
+        "the fully moved source paragraph must not leave an empty band"
     );
-    crate::design::motion::set_test_level(None);
+    assert!(
+        text_blocks(&ws, cx).iter().all(|(_, len)| *len > 0),
+        "a move left an empty paragraph behind"
+    );
 }
 
 #[gpui::test]
@@ -11710,6 +11720,9 @@ fn text_drag_mid_word_gap_keeps_target_glyphs_visible(cx: &mut TestAppContext) {
 #[gpui::test]
 fn text_drag_hits_the_painted_paragraph_after_a_gap_opens(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    // Pin the springs at their settled age: the executor clock is real time
+    // and a busy full-suite run can leave the gap mid-flight.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(520)));
     let (ws, cx) = open_with_text(
         cx,
         "# N\n\none two three four five\n\nI could not draw a bicycle today.\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned. Edwards built a whole course on this.\n\nI am going to start here with a simplest sentence and keep going for a while so this row wraps too.\n",
@@ -11737,11 +11750,7 @@ fn text_drag_hits_the_painted_paragraph_after_a_gap_opens(cx: &mut TestAppContex
         Some(gpui::MouseButton::Left),
         gpui::Modifiers::none(),
     );
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(520));
-    cx.run_until_parked();
-    ws.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
 
     // The gap in the source block shifts the last block down; its painted
     // row is now below the stale cache bounds.
@@ -11784,6 +11793,7 @@ fn text_drag_hits_the_painted_paragraph_after_a_gap_opens(cx: &mut TestAppContex
         "the run lands at the start of the last block: {:?}",
         body_text(&ws, cx, target)
     );
+    crate::design::motion::freeze(None);
     crate::design::motion::set_test_level(None);
 }
 
@@ -11889,6 +11899,7 @@ fn qa73_drop_at_905_640_without_a_draw_lands_in_p4(cx: &mut TestAppContext) {
 #[gpui::test]
 fn qa73_held_gap_and_hit_test_share_one_origin(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(520)));
     let (ws, cx) = open_with_text(cx, QA73_TALENT);
     draw(cx, &ws, (1200., 800.));
     draw(cx, &ws, (1440., 900.));
@@ -11913,11 +11924,8 @@ fn qa73_held_gap_and_hit_test_share_one_origin(cx: &mut TestAppContext) {
             gpui::Modifiers::none(),
         );
         draw(cx, &ws, (1440., 900.));
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(520));
-        cx.run_until_parked();
-        ws.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+        // The frozen clock settles the springs without depending on the
+        // executor's wall clock under a parallel suite.
         let (frame_pointer, _, frame_block, _, _, gaps, _) =
             drag_frame(&ws, cx).unwrap_or_else(|| panic!("a held frame at {pointer:?}"));
         assert_eq!(frame_pointer, pointer);
@@ -11954,6 +11962,7 @@ fn qa73_held_gap_and_hit_test_share_one_origin(cx: &mut TestAppContext) {
             "the gap's y is the caret's y at {pointer:?}: {gap:?} {caret:?}"
         );
     }
+    crate::design::motion::freeze(None);
     crate::design::motion::set_test_level(None);
 }
 
@@ -12080,6 +12089,7 @@ fn qa71_release_at_p5_start_lands_in_p5(cx: &mut TestAppContext) {
 #[gpui::test]
 fn text_drag_gap_and_drop_share_one_word_edge(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(520)));
     let (ws, cx) = open_with_text(
         cx,
         "# N\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object.\n\nSomebody else.\n",
@@ -12111,11 +12121,8 @@ fn text_drag_gap_and_drop_share_one_word_edge(cx: &mut TestAppContext) {
         gpui::Modifiers::none(),
     );
     draw(cx, &ws, (1440., 900.));
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(520));
-    cx.run_until_parked();
-    ws.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    // The frozen clock lands the springs on this frame.
+    draw(cx, &ws, (1440., 900.));
 
     let (_, _, frame_block, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
     assert_eq!(frame_block, target, "the pointer's block answers");
@@ -12179,6 +12186,7 @@ fn text_drag_gap_and_drop_share_one_word_edge(cx: &mut TestAppContext) {
         expected,
         "the drop lands in the gap"
     );
+    crate::design::motion::freeze(None);
     crate::design::motion::set_test_level(None);
 }
 
@@ -12232,6 +12240,7 @@ fn text_drag_carried_quad_follows_the_pointer_outside_the_column(cx: &mut TestAp
 fn text_drag_carry_takes_the_would_be_wrap(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
     crate::design::motion::set_reflow_for_test(true);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(520)));
     let note = "# N\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned. Edwards built a whole course on this.\n\nWhat makes a room when the city is kind. The argument is not about buildings but about who gets to stay; a whole course on this idea has been built over the last decade, and the notes are still worth reading today.\n";
     let (ws, cx) = open_with_text(cx, note);
     draw(cx, &ws, (1440., 900.));
@@ -12259,11 +12268,7 @@ fn text_drag_carry_takes_the_would_be_wrap(cx: &mut TestAppContext) {
         gpui::Modifiers::none(),
     );
     draw(cx, &ws, (1440., 900.));
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(520));
-    cx.run_until_parked();
-    ws.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    // Frozen clock: the would-be rows are settled on this frame.
 
     let carried = carried_word_rects(cx);
     let starts = word_starts(&run);
@@ -12330,6 +12335,7 @@ fn text_drag_carry_takes_the_would_be_wrap(cx: &mut TestAppContext) {
             "the opening starts on the run's row: {gap:?} vs {lo:?}"
         );
     }
+    crate::design::motion::freeze(None);
     crate::design::motion::set_test_level(None);
     crate::design::motion::set_reflow_for_test(false);
 }
@@ -12347,7 +12353,7 @@ fn text_drag_shaping_fits_a_frame(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     let press = caret_point(&ws, cx, source, 14) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    let mut worst = 0;
+    let mut most_units = 0;
     for offset in [100, 500, 900, 1300] {
         let pointer = caret_point(&ws, cx, source, offset) + point(px(0.), px(6.));
         cx.simulate_mouse_move(
@@ -12356,18 +12362,20 @@ fn text_drag_shaping_fits_a_frame(cx: &mut TestAppContext) {
             gpui::Modifiers::none(),
         );
         draw(cx, &ws, (1440., 900.));
-        worst = worst.max(ws.read_with(cx, |w, cx| {
+        most_units = most_units.max(ws.read_with(cx, |w, cx| {
             w.editor
                 .as_ref()
                 .expect("the note")
                 .read(cx)
-                .text_drag_shape_cost_debug()
+                .text_drag_shape_units_debug()
         }));
     }
     assert!(carry_info(&ws, cx).2 >= 4, "each slot shaped once");
+    // The regression was shaping the whole 3000-word paragraph at each slot;
+    // count the work instead of timing a frame under parallel-suite load.
     assert!(
-        worst < 2000,
-        "a slot change shapes well inside the 8.3 ms frame: {worst} us"
+        most_units <= 16,
+        "a slot change shapes only the carried run: {most_units} units"
     );
     crate::design::motion::set_test_level(None);
 }

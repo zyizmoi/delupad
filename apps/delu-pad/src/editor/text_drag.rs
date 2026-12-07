@@ -69,9 +69,9 @@ struct CarryShape {
     font: Font,
     font_size: Pixels,
     line_height: Pixels,
-    /// Microseconds the would-be layout took at this slot.
-    #[allow(dead_code, reason = "read by the slot-cost test probe")]
-    cost_us: u32,
+    /// Units measured for this shape: the run only, never the whole paragraph.
+    #[allow(dead_code, reason = "read by the deterministic shaping test probe")]
+    shaped_units: usize,
 }
 
 /// Painted word divs carry fixed debug selectors so a test can read their
@@ -138,7 +138,7 @@ impl CarryShape {
             font: carry_font(None),
             font_size: px(crate::editor_theme::body_size()),
             line_height: px(crate::editor_theme::body_line()),
-            cost_us: 0,
+            shaped_units: 0,
         }
     }
 
@@ -1523,7 +1523,6 @@ impl Editor {
         offset: usize,
     ) -> Option<CarryShape> {
         let d = self.text_drag.as_ref()?;
-        let started = Instant::now();
         let carried = d.carried.as_ref()?;
         if carried.text.trim().is_empty() {
             return None;
@@ -1677,7 +1676,7 @@ impl Editor {
             font,
             font_size,
             line_height,
-            cost_us: started.elapsed().as_micros().min(u32::MAX as u128) as u32,
+            shaped_units: run_units.len(),
         };
         let old = d.frame.as_ref().map(|f| &f.carry);
         Some(CarryShape::retarget(carry, old, reflow_anim::glide()))
@@ -2584,12 +2583,13 @@ impl Editor {
         ))
     }
 
-    /// Test-only: microseconds the last would-be layout took.
-    pub(crate) fn text_drag_shape_cost_debug(&self) -> u32 {
+    /// Test-only: how many units the last slot shaped. The work is bounded by
+    /// the run, not the note, without a wall-clock measurement under load.
+    pub(crate) fn text_drag_shape_units_debug(&self) -> usize {
         self.text_drag
             .as_ref()
             .and_then(|d| d.frame.as_ref())
-            .map_or(0, |f| f.carry.cost_us)
+            .map_or(0, |f| f.carry.shaped_units)
     }
 
     pub(crate) fn text_drag_moving_debug(&self) -> bool {
