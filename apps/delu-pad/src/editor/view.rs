@@ -4136,6 +4136,12 @@ impl Editor {
         self.reflow.borrow_mut().cards_x()
     }
 
+    /// Test-only: the pane width this frame's layout is built for.
+    #[cfg(test)]
+    pub(crate) fn debug_pane_width(&self) -> f32 {
+        f32::from(self.pane_size().width)
+    }
+
     /// Test-only: the animated re-wrap's live state.
     #[cfg(test)]
     pub(crate) fn reflow_debug(
