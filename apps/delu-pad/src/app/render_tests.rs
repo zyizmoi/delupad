@@ -10996,7 +10996,7 @@ fn text_drag_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext)
     draw(cx, &ws, (1440., 900.));
     let blocks = text_blocks(&ws, cx);
     let (a, _) = blocks[0];
-    let (under, under_bounds) = blocks
+    let (under, _) = blocks
         .iter()
         .map(|(id, _)| (*id, block_bounds(&ws, cx, *id)))
         .min_by(|(_, a), (_, b)| {
@@ -11007,6 +11007,8 @@ fn text_drag_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext)
         .expect("a paragraph near y 687");
     select_text(&ws, cx, a, 0, 3);
     draw(cx, &ws, (1440., 900.));
+    // Bounds after the selection's own layout pass: the page may have scrolled under the test.
+    let under_bounds = block_bounds(&ws, cx, under);
     let press = caret_point(&ws, cx, a, 1) + point(px(1.), px(1.));
     let target = point(px(350.), under_bounds.top() + px(8.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
