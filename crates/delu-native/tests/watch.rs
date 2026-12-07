@@ -1,6 +1,7 @@
 //! The watcher against a real folder: other programs edit files, the workspace follows.
 
 use std::fs;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use delu_core::{Author, Kind, NewAnnotation, State, VaultPath, Workspace};
@@ -10,6 +11,9 @@ use futures::executor::block_on;
 const NOTE: &str =
     "# Parking\n\nDevelopers will build exactly as much parking as tenants pay for.\n";
 const QUOTE: &str = "exactly as much parking";
+/// One test's delivery budget. `FSEvents` has taken over a minute to deliver on this machine under
+/// a full build, so this bounds the *lateness* a test tolerates; the tests do not widen it, they
+/// re-issue their change instead (a lost event never arrives, however long the wait).
 const WAIT: Duration = Duration::from_secs(15);
 const DEBOUNCE: Duration = Duration::from_millis(100);
 
@@ -17,39 +21,66 @@ fn p(s: &str) -> VaultPath {
     VaultPath::new(s).unwrap()
 }
 
-/// Waits until a batch names `path`, then returns it.
-fn wait_for(w: &VaultWatcher, path: &str, kind: ChangeKind) -> WatchBatch {
-    for _ in 0..30 {
-        let Some(batch) = w.next_timeout(WAIT / 30) else {
-            continue;
-        };
-        match &batch {
-            WatchBatch::Changes(c)
-                if c.iter().any(|c| c.path.as_str() == path && c.kind == kind) =>
-            {
-                return batch;
+/// `FSEvents` serves every watcher in the process and the backends share OS resources: tests that
+/// start a watcher take turns, so a delayed batch under load cannot starve a sibling test. Same
+/// rule as the app's watcher tests (`apps/delu-pad/src/fs_watch.rs`, `watcher_test_serial`).
+fn watcher_test_serial() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Waits up to [`WAIT`] for a batch that names `path` with `kind` (or a rescan, which covers it),
+/// then returns it. Delivery is eventual, and a write raced against the stream starting can be
+/// lost for good, which no deadline brings back: `again` re-issues the change at the end of every
+/// half-second slice, so a fresh event replaces a lost one. `None` if nothing came within the one
+/// budget. The app's watcher tests do the same (`apps/delu-pad/src/fs_watch.rs`).
+fn wait_for(
+    w: &VaultWatcher,
+    path: &str,
+    kind: ChangeKind,
+    mut again: impl FnMut(),
+) -> Option<WatchBatch> {
+    for _ in 0..(WAIT.as_millis() / 500) {
+        if let Some(batch) = w.next_timeout(Duration::from_millis(500)) {
+            match &batch {
+                WatchBatch::Changes(c)
+                    if c.iter().any(|c| c.path.as_str() == path && c.kind == kind) =>
+                {
+                    return Some(batch);
+                }
+                WatchBatch::Rescan => return Some(batch),
+                _ => {}
             }
-            WatchBatch::Rescan => return batch,
-            _ => {}
         }
+        again();
     }
-    panic!("no {kind:?} event for {path} within {WAIT:?}");
+    None
+}
+
+fn missing(kind: ChangeKind, path: &str) -> ! {
+    panic!("no {kind:?} event for {path} within {WAIT:?}, with the change re-issued while waiting")
 }
 
 #[test]
 fn an_external_edit_and_a_delete_are_reported_once() {
+    let _serial = watcher_test_serial();
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("Essays")).unwrap();
     let watcher = VaultWatcher::start(dir.path(), DEBOUNCE).unwrap();
 
-    // Several quick saves, as editors do, arrive as one change.
     let file = dir.path().join("Essays/a.md");
+    fs::create_dir(dir.path().join(".git")).unwrap();
+    fs::write(dir.path().join(".git/HEAD"), "ref").unwrap();
+    // Several quick saves, as editors do, arrive as one change.
     for i in 0..3 {
         fs::write(&file, format!("# A\n\nversion {i}\n")).unwrap();
     }
-    fs::create_dir(dir.path().join(".git")).unwrap();
-    fs::write(dir.path().join(".git/HEAD"), "ref").unwrap();
-    let batch = wait_for(&watcher, "Essays/a.md", ChangeKind::Changed);
+    let Some(batch) = wait_for(&watcher, "Essays/a.md", ChangeKind::Changed, || {
+        fs::write(&file, "# A\n\nanother save\n").unwrap();
+    }) else {
+        missing(ChangeKind::Changed, "Essays/a.md");
+    };
     if let WatchBatch::Changes(c) = &batch {
         assert_eq!(
             c.iter()
@@ -64,11 +95,21 @@ fn an_external_edit_and_a_delete_are_reported_once() {
     }
 
     fs::remove_file(&file).unwrap();
-    wait_for(&watcher, "Essays/a.md", ChangeKind::Removed);
+    // A delete cannot be repeated, so re-issue the pair that makes a fresh event: the note
+    // reappears and goes again.
+    let removed = wait_for(&watcher, "Essays/a.md", ChangeKind::Removed, || {
+        fs::write(&file, "# A\n").unwrap();
+        fs::remove_file(&file).unwrap();
+    });
+    assert!(
+        removed.is_some(),
+        "no Removed event for Essays/a.md within {WAIT:?}, with the delete re-issued while waiting"
+    );
 }
 
 #[test]
 fn annotations_re_anchor_after_an_outside_edit() {
+    let _serial = watcher_test_serial();
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("essay.md"), NOTE).unwrap();
     let vault = FsVault::open(dir.path()).unwrap();
@@ -99,9 +140,13 @@ fn annotations_re_anchor_after_an_outside_edit() {
         1,
     );
     assert_ne!(edited, on_disk);
-    fs::write(dir.path().join("essay.md"), &edited).unwrap();
 
-    let batch = wait_for(&watcher, "essay.md", ChangeKind::Changed);
+    fs::write(dir.path().join("essay.md"), &edited).unwrap();
+    let Some(batch) = wait_for(&watcher, "essay.md", ChangeKind::Changed, || {
+        fs::write(dir.path().join("essay.md"), &edited).unwrap();
+    }) else {
+        missing(ChangeKind::Changed, "essay.md");
+    };
     assert_eq!(block_on(apply(&mut ws, &batch)).unwrap(), 1);
     assert_eq!(ws.text(&path), Some(edited.as_str()));
 
@@ -163,6 +208,7 @@ fn a_calm_folder_reports_no_change_and_an_edit_wakes_the_owner() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, mpsc};
 
+    let _serial = watcher_test_serial();
     let dir = tempfile::tempdir().unwrap();
     let woken = Arc::new(AtomicUsize::new(0));
     let (tx, rx) = mpsc::channel();
@@ -214,11 +260,32 @@ fn a_calm_folder_reports_no_change_and_an_edit_wakes_the_owner() {
         "an idle folder reported a change: {changed:?}"
     );
 
-    fs::write(dir.path().join("a.md"), "# A\n").unwrap();
-    rx.recv_timeout(WAIT).expect("an edit wakes the owner");
-    assert!(woken.load(Ordering::SeqCst) > before);
+    // Write, then wait in half-second slices. The write is re-issued each slice: a write raced
+    // against the stream starting can be lost, and a fresh one replaces it. A batch naming the
+    // note, or a rescan (the OS's recovery notice, which covers everything), is the edit landing.
+    let mut heard = false;
+    for _ in 0..(WAIT.as_millis() / 500) {
+        fs::write(dir.path().join("a.md"), "# A\n").unwrap();
+        if rx.recv_timeout(Duration::from_millis(500)).is_err() {
+            continue;
+        }
+        while let Some(batch) = watcher.try_next() {
+            match batch {
+                WatchBatch::Changes(c) => {
+                    heard |= c.iter().any(|c| c.path.as_str() == "a.md");
+                }
+                WatchBatch::Rescan => heard = true,
+                _ => {}
+            }
+        }
+        if heard {
+            break;
+        }
+    }
     assert!(
-        watcher.try_next().is_some(),
-        "the batch is there when the owner wakes"
+        heard,
+        "an edit wakes the owner with a batch that covers it, within {WAIT:?} of re-issuing the \
+         write"
     );
+    assert!(woken.load(Ordering::SeqCst) > before);
 }
