@@ -51,6 +51,8 @@ mkdir -p "$out/libraries"
 mkdir -p "$out/icons"
 cp "$here"/icons/* "$out/icons/"
 cp "$here/index.html" "$here/manifest.webmanifest" "$out/"
+# The licence files ship with the download; the page never fetches them.
+cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$repo/THIRD_PARTY.md" "$out/"
 sed "s|name=\"delu-version\" content=\"[^\"]*\"|name=\"delu-version\" content=\"$stamp\"|" "$out/index.html" > "$out/index.html.tmp" && mv "$out/index.html.tmp" "$out/index.html"
 cp "$here/icons/favicon.ico" "$out/favicon.ico"
 # CSP: hash every inline script of the page (they change with the file, so the hashes are computed here), and

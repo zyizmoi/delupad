@@ -173,7 +173,6 @@ pub fn run() -> Result<()> {
         ":!*.md",
         ":!docs",
         ":!design",
-        ":!LICENSE-UPSTREAM",
         ":!xtask/src/guard/brand.rs",
         ":!vendor/zed/crates/gpui/src/profiler/journal.rs",
     ]);

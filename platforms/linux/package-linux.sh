@@ -36,7 +36,7 @@ awk -v v="$stamp" '/^Terminal=/ { print "X-Delu-Version=" v } { print }' platfor
 chmod 644 "$desktop"
 grep -qx "X-Delu-Version=$stamp" "$desktop" || { echo "the desktop entry lost X-Delu-Version=$stamp" >&2; exit 1; }
 for px in 16 32 48 64 128 256 512; do "$resize" apps/delu-pad/assets/branding/app-icon.png -resize ${px}x${px} "$stage/$name/share/icons/hicolor/${px}x${px}/apps/app.delu.pad.png"; done
-install -m644 LICENSE "$stage/$name/"
+install -m644 LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY.md "$stage/$name/"
 ldd "$stage/$name/bin/delu-pad" > "$stage/$name/runtime-libraries.txt"
 if grep -q 'not found' "$stage/$name/runtime-libraries.txt"; then cat "$stage/$name/runtime-libraries.txt" >&2; exit 1; fi
 tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
