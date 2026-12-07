@@ -1709,6 +1709,11 @@ impl Workspace {
         // phone page keeps the design's named "‹ Settings" back (DESIGN.md 10b).
         let toggle = (!chrome::sidebar_owns_toggle() && !(phone && !list))
             .then_some(Toggle::SettingsSections);
+        // The bar's pair and title glide by the bar's own delta while the section column moves,
+        // so no frame paints them at the window's edge or inside the traffic lights, and they
+        // land where they sit once the column is gone (`chrome::bar_move`). The column's own
+        // header keeps the toggle: it is drawn inside the panel, at the panel's inset.
+        let (_, group_dx) = chrome::bar_move(toggle.is_some());
         let leading = if phone && !list {
             let name = "Settings".to_string();
             div()
@@ -1767,7 +1772,7 @@ impl Workspace {
                 .child(div().flex_none().w(px(chrome::TITLE_GAP)))
                 .into_any_element()
         } else {
-            chrome::leading(self, toggle, !phone, true, cx).into_any_element()
+            chrome::leading(self, toggle, !phone, true, group_dx, cx).into_any_element()
         };
         let title = if phone && !list {
             div().flex_1()
@@ -1795,8 +1800,8 @@ impl Workspace {
                     .items_center()
                     .gap(chrome::gap())
                     .title_bar()
-                    .child(chrome::slid(leading))
-                    .child(chrome::slid(title))
+                    .child(chrome::by(group_dx, leading))
+                    .child(chrome::by(group_dx, title))
                     .child(div().flex_1())
                     .child(chrome::close(self, "settings-close", cx)),
             )
