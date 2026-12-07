@@ -69,6 +69,8 @@ pub(super) struct TextDrag {
     carried: Option<Carried>,
     /// The run's own glyphs carry it (same block); false uses `carried`.
     inline: bool,
+    /// One bounded wake at the spring deadline; dropped with the drag.
+    snap_task: Option<Task<()>>,
 }
 
 impl TextDrag {
@@ -85,6 +87,7 @@ impl TextDrag {
             closing_gap: None,
             carried: None,
             inline: false,
+            snap_task: None,
         }
     }
 }
@@ -993,6 +996,51 @@ impl Editor {
         })
     }
 
+    /// One timer at the spring deadline: a browser that stops delivering
+    /// frames at rest still lands the reflow, then stops.
+    fn schedule_snap(&mut self, cx: &mut Context<Self>) {
+        if motion::level() == motion::Level::Off {
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(470))
+                .await;
+            let _ = this.update(cx, |e, cx| {
+                let Some(d) = e.text_drag.as_mut() else {
+                    return;
+                };
+                d.snap_task = None;
+                let mut changed = false;
+                if let Some(r) = d.reflow.as_mut()
+                    && !r.settled
+                {
+                    r.snap();
+                    changed = true;
+                }
+                if let Some(g) = d.gap_reflow.as_mut()
+                    && !g.settled
+                {
+                    g.snap();
+                    changed = true;
+                }
+                if let Some(g) = d.closing_gap.as_mut()
+                    && !g.settled
+                {
+                    g.snap();
+                    changed = true;
+                }
+                d.closing_gap = None;
+                if changed {
+                    cx.notify();
+                }
+            });
+        });
+        if let Some(d) = self.text_drag.as_mut() {
+            d.snap_task = Some(task);
+        }
+    }
+
     /// Lift an armed run now: the pointer threshold (or a touch long press)
     /// has been passed. Starts the speculative reflow; the run's own glyphs
     /// close the source and follow the pointer, so no card is created.
@@ -1015,7 +1063,7 @@ impl Editor {
         let grab = self
             .selection_bounds()
             .map_or(Point::default(), |b| press - b.origin);
-        let inline = reflow.is_some();
+        let inline = reflow.is_some() && carried.as_ref().is_none_or(|c| c.rows.len() <= 1);
         if let Some(d) = self.text_drag.as_mut() {
             d.at = at;
             d.grab = grab;
@@ -1030,6 +1078,7 @@ impl Editor {
         self.slash = None;
         self.toolbar_hidden = true;
         self.update_text_drag_target(at, cx);
+        self.schedule_snap(cx);
     }
 
     pub(crate) fn text_drag_move(
@@ -1061,6 +1110,7 @@ impl Editor {
             return;
         }
         self.update_text_drag_target(at, cx);
+        self.schedule_snap(cx);
         cx.notify();
     }
 
@@ -1306,6 +1356,7 @@ impl Editor {
                 }
             }
         }
+        self.schedule_snap(cx);
         cx.notify();
     }
 
@@ -1396,9 +1447,9 @@ impl Editor {
         cx.notify();
     }
 
-    /// The carried run's painted window bounds: the open gap's window rect
-    /// (stable block origin + local gap row), else pointer minus grab. Clamped
-    /// to the text column and the window.
+    /// The carried run's painted window bounds: pointer minus grab, one line,
+    /// clamped only to the window. The margin and the block are not limits
+    /// while held; a run wider than the room to its right may overlap them.
     fn carried_window_bounds(&self, win: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         let d = self.text_drag.as_ref()?;
         if d.phase != Phase::Moving || d.inline {
@@ -1406,32 +1457,12 @@ impl Editor {
         }
         let c = d.carried.as_ref()?;
         let line = px(crate::editor_theme::body_line());
-        let h = line * c.rows.len().max(1) as f32;
-        let gap = d
-            .gap_reflow
-            .as_ref()
-            .and_then(|g| g.gap.first().map(|b| (g, b)));
-        let mut w = c.width;
-        if let Some((g, _)) = gap {
-            w = w.min(g.width);
-        }
-        let (mut x, mut y) = (d.at.x - d.grab.x, d.at.y - d.grab.y);
-        let col = self.page.viewport_bounds();
-        w = w.min(col.size.width);
-        let mut min_x = col.left().max(win.left());
-        let mut max_x = (col.right() - w).max(min_x);
-        let mut min_y = win.top().max(col.top());
-        let mut max_y = (win.bottom() - h).max(min_y);
-        if let Some((g, _)) = gap
-            && let Some(b) = self.cache.borrow().get(&g.block)
-        {
-            min_x = min_x.max(b.bounds.left());
-            max_x = max_x.min((b.bounds.right() - w).max(min_x));
-            min_y = min_y.max(b.bounds.top());
-            max_y = max_y.min((b.bounds.bottom() - h).max(min_y));
-        }
-        x = x.max(min_x).min(max_x);
-        y = y.max(min_y).min(max_y);
+        let w = c.width.min(win.size.width);
+        let h = line;
+        let mut x = d.at.x - d.grab.x;
+        let mut y = d.at.y - d.grab.y;
+        x = x.max(win.left()).min((win.right() - w).max(win.left()));
+        y = y.max(win.top()).min((win.bottom() - h).max(win.top()));
         Some(Bounds::new(point(x, y), size(w, h)))
     }
 
@@ -1449,6 +1480,7 @@ impl Editor {
             .font_family(crate::editor_theme::body_font())
             .text_size(px(crate::editor_theme::body_size()))
             .line_height(px(crate::editor_theme::body_line()))
+            .whitespace_nowrap()
             .text_color(crate::feishu_theme::Theme::text())
             .bg(crate::feishu_theme::Theme::selection())
             .child(SharedString::from(c.text.clone()));
@@ -1542,6 +1574,7 @@ impl Editor {
         self.drag_scrolled = Some(now);
         self.page.scroll_by(px(dir * SPEED * dt));
         self.update_text_drag_target(at, cx);
+        self.schedule_snap(cx);
         window.request_animation_frame();
     }
 }

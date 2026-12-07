@@ -10299,9 +10299,17 @@ fn painted_glyphs(
 ) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
     gpui::start_glyph_probe();
     draw(cx, ws, (1200., 800.));
+    let mut seen = std::collections::HashSet::new();
     gpui::take_glyph_probe()
         .into_iter()
         .filter(|(tag, _, _, _)| *tag == block.0)
+        .filter(|(_, index, origin, _)| {
+            seen.insert((
+                *index,
+                f32::from(origin.x).to_bits(),
+                f32::from(origin.y).to_bits(),
+            ))
+        })
         .map(|(_, index, origin, size)| (index, gpui::Bounds::new(origin, size)))
         .collect()
 }
@@ -10332,7 +10340,6 @@ fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::desig
         let (pointer, _grab, frame_block, _slot, inline, gaps, carried) =
             drag_frame(&ws, cx).expect("a frame");
         assert_eq!(frame_block, block);
-        let b = block_bounds(&ws, cx, block);
         if inline {
             assert!(!gaps.is_empty(), "the source gap is open");
             assert!(
@@ -10351,20 +10358,6 @@ fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::desig
             let win = window_bounds(cx);
             assert!(c.left() >= win.left() && c.right() <= win.right());
             assert!(c.top() >= win.top() && c.bottom() <= win.bottom());
-            assert!(c.left() >= b.left() - px(1.) && c.right() <= b.right() + px(1.));
-            let title = ws.read_with(cx, |w, cx| {
-                let e = w.editor.as_ref().expect("the note").read(cx);
-                e.cache
-                    .borrow()
-                    .get(&crate::editor::core::TITLE)
-                    .map(|l| l.bounds)
-            });
-            if let Some(title) = title {
-                assert!(
-                    c.bottom() <= title.top() || c.top() >= title.bottom(),
-                    "the run never sits over the title strip: {c:?} {title:?}"
-                );
-            }
         }
     }
     crate::design::motion::set_test_level(None);
@@ -10567,7 +10560,18 @@ fn text_drag_deadline_snaps(
         gpui::Modifiers::none(),
     );
     draw(cx, &ws, (width, 800.));
-    std::thread::sleep(std::time::Duration::from_millis(520));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(520));
+    cx.run_until_parked();
+    let settled_without_a_frame = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.text_drag_moving_debug(), e.text_drag_closing_debug())
+    });
+    assert_eq!(
+        settled_without_a_frame,
+        (false, false),
+        "the deadline timer snapped without a frame at {level:?}"
+    );
     let source = painted_glyphs(&ws, cx, a);
     let target = painted_glyphs(&ws, cx, b);
     assert!(!source.is_empty() && !target.is_empty());
@@ -10663,6 +10667,89 @@ fn text_drag_grab_is_press_minus_the_painted_run(cx: &mut TestAppContext) {
             .text_drag_grab_debug()
     });
     assert_eq!(grab, selection.map(|b| press - b.origin));
+}
+
+#[gpui::test]
+fn text_drag_carries_a_wrapped_run_as_one_line(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nfirst paragraph one two three four five six seven eight nine ten eleven twelve\n\nsecond paragraph target\n",
+    );
+    draw(cx, &ws, (390., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, _) = blocks[1];
+    select_text(&ws, cx, a, 4, 45);
+    draw(cx, &ws, (390., 800.));
+    let press = caret_point(&ws, cx, a, 8) + point(px(1.), px(1.));
+    let target = caret_point(&ws, cx, b, 2);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 800.));
+    let (pointer, _, _, _, inline, _, carried) = drag_frame(&ws, cx).expect("a frame");
+    assert!(!inline, "a wrapped run uses the carried overlay");
+    assert!(carried.is_some());
+    let b = overlay_bounds(&ws, cx).expect("the carried overlay");
+    assert_eq!(
+        b.size.height,
+        px(crate::editor_theme::body_line()),
+        "the carried run is one line"
+    );
+    assert!(
+        b.contains(&pointer),
+        "one piece under the pointer: {b:?} {pointer:?}"
+    );
+}
+
+#[gpui::test]
+fn text_drag_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix\n\nseven\n\neight\n\nnine\n\nten\n\neleven\n\ntwelve\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (under, under_bounds) = blocks
+        .iter()
+        .map(|(id, _)| (*id, block_bounds(&ws, cx, *id)))
+        .min_by(|(_, a), (_, b)| {
+            let da = (a.center().y - px(687.)).abs();
+            let db = (b.center().y - px(687.)).abs();
+            f32::from(da).total_cmp(&f32::from(db))
+        })
+        .expect("a paragraph near y 687");
+    select_text(&ws, cx, a, 0, 3);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, a, 1) + point(px(1.), px(1.));
+    let target = point(px(350.), under_bounds.top() + px(8.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    let (pointer, _, block, slot, inline, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    assert_eq!(block, under, "the row under the pointer answers");
+    assert_eq!(slot, 0, "the block start");
+    assert!(!gaps.is_empty(), "the gap shows at the block start");
+    if !inline {
+        let b = overlay_bounds(&ws, cx).expect("the carried overlay");
+        assert!(
+            b.contains(&pointer),
+            "the run stays under the pointer: {b:?} {pointer:?}"
+        );
+    }
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(body_text(&ws, cx, under).starts_with("one "));
 }
 
 #[gpui::test]
