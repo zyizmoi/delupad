@@ -19,6 +19,7 @@ use gpui::*;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Duration;
 use web_time::Instant;
 
 /// How far the pointer moves before a press inside a selection becomes a drag.
@@ -128,6 +129,7 @@ struct Reflow {
     shift_vel: f32,
     shift_to: f32,
     last: Instant,
+    deadline: Instant,
     settled: bool,
 }
 
@@ -222,6 +224,7 @@ impl Reflow {
             shift_vel: 0.,
             shift_to: 0.,
             last: Instant::now(),
+            deadline: Instant::now() + Duration::from_millis(450),
             settled: false,
         };
         r.retarget(None, Some(at));
@@ -325,6 +328,7 @@ impl Reflow {
         self.shift_to =
             (f32::from(self.target_rows) - f32::from(self.old_rows)) * f32::from(self.line_height);
         self.last = Instant::now();
+        self.deadline = Instant::now() + Duration::from_millis(450);
         if motion::level() == motion::Level::Off {
             self.snap();
         } else {
@@ -398,6 +402,10 @@ impl Reflow {
             return false;
         }
         let now = Instant::now();
+        if now >= self.deadline {
+            self.snap();
+            return false;
+        }
         let dt = (now - self.last).as_secs_f32().min(0.04);
         self.last = now;
         let lh = f32::from(self.line_height);
@@ -481,6 +489,7 @@ struct GapReflow {
     shift_vel: f32,
     shift_to: f32,
     last: Instant,
+    deadline: Instant,
     settled: bool,
 }
 
@@ -553,6 +562,7 @@ impl GapReflow {
             shift_vel: 0.,
             shift_to: 0.,
             last: Instant::now(),
+            deadline: Instant::now() + Duration::from_millis(450),
             settled: true,
         };
         g.retarget(0);
@@ -606,6 +616,7 @@ impl GapReflow {
         self.shift_to =
             (f32::from(self.target_rows) - f32::from(self.old_rows)) * f32::from(self.line_height);
         self.last = Instant::now();
+        self.deadline = Instant::now() + Duration::from_millis(450);
         if motion::level() == motion::Level::Off {
             self.snap();
         } else {
@@ -627,6 +638,7 @@ impl GapReflow {
         }
         self.shift_to = 0.;
         self.last = Instant::now();
+        self.deadline = Instant::now() + Duration::from_millis(450);
         if motion::level() == motion::Level::Off {
             self.snap();
         } else {
@@ -659,6 +671,10 @@ impl GapReflow {
             return false;
         }
         let now = Instant::now();
+        if now >= self.deadline {
+            self.snap();
+            return false;
+        }
         let dt = (now - self.last).as_secs_f32().min(0.04);
         self.last = now;
         let lh = f32::from(self.line_height);

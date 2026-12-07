@@ -10542,6 +10542,78 @@ fn text_drag_hidden_source_run_is_not_painted(cx: &mut TestAppContext) {
     );
 }
 
+fn text_drag_deadline_snaps(
+    cx: &mut TestAppContext,
+    level: crate::design::motion::Level,
+    width: f32,
+) {
+    crate::design::motion::set_test_level(Some(level));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nfirst paragraph one two three four five six seven eight nine ten\n\nsecond paragraph eleven twelve thirteen fourteen fifteen sixteen\n\nthird paragraph seventeen eighteen nineteen twenty\n",
+    );
+    draw(cx, &ws, (width, 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, _) = blocks[1];
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (width, 800.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, b, 8);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (width, 800.));
+    std::thread::sleep(std::time::Duration::from_millis(520));
+    let source = painted_glyphs(&ws, cx, a);
+    let target = painted_glyphs(&ws, cx, b);
+    assert!(!source.is_empty() && !target.is_empty());
+    let heavy = |a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>| {
+        let w = (a.right().min(b.right()) - a.left().max(b.left())).max(px(0.));
+        let same_row = (a.top() - b.top()).abs() < px(1.);
+        same_row && w > px(6.)
+    };
+    for (i, (_, a)) in source.iter().enumerate() {
+        for (_, b) in &source[i + 1..] {
+            assert!(
+                !heavy(a, b),
+                "source overlap after the deadline: {a:?} {b:?}"
+            );
+        }
+    }
+    for (i, (_, a)) in target.iter().enumerate() {
+        for (_, b) in &target[i + 1..] {
+            assert!(
+                !heavy(a, b),
+                "target overlap after the deadline: {a:?} {b:?}"
+            );
+        }
+    }
+    let moving = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.text_drag_moving_debug(), e.text_drag_closing_debug())
+    });
+    assert_eq!(moving, (false, false), "the deadline snapped at {level:?}");
+}
+
+#[gpui::test]
+fn text_drag_deadline_snaps_at_off(cx: &mut TestAppContext) {
+    text_drag_deadline_snaps(cx, crate::design::motion::Level::Off, 1200.);
+}
+
+#[gpui::test]
+fn text_drag_deadline_snaps_at_gentle(cx: &mut TestAppContext) {
+    text_drag_deadline_snaps(cx, crate::design::motion::Level::Gentle, 1200.);
+}
+
+#[gpui::test]
+fn text_drag_deadline_snaps_at_playful_on_a_wrap(cx: &mut TestAppContext) {
+    text_drag_deadline_snaps(cx, crate::design::motion::Level::Playful, 390.);
+}
+
 #[gpui::test]
 fn text_drag_grab_is_press_minus_the_painted_run(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
