@@ -4727,6 +4727,275 @@ fn the_bar_glides_with_the_pane_and_hands_the_toggle_over_in_place(cx: &mut Test
     crate::design::motion::freeze(None);
 }
 
+/// One frame of the sidebar's move, from what the window painted: the panel (its background is
+/// the panel's own box), the page's paper, the bar's leading items and the page's content.
+#[derive(Clone, Debug)]
+struct SideMoveFrame {
+    panel: Option<gpui::Bounds<gpui::Pixels>>,
+    page: Option<gpui::Bounds<gpui::Pixels>>,
+    /// The bar's controls and the page's content, by selector (the toggle has its own field).
+    /// The flag says the item sits in the top bar, where the traffic lights are.
+    items: Vec<(&'static str, gpui::Bounds<gpui::Pixels>, bool)>,
+    toggle: Option<gpui::Bounds<gpui::Pixels>>,
+    /// The bar's title, for the landing check.
+    title: Option<gpui::Bounds<gpui::Pixels>>,
+    p: f32,
+    sb_w: f32,
+    beside: bool,
+    moving: bool,
+}
+
+/// The owner's native close (6 Dec 2026): the sidebar's grey room stayed at full width while its
+/// contents slid off and were clipped, the page's title and table printed on that grey, and the
+/// page's bar (the pair and the title) slid into the traffic lights. Frame by frame at 1440 and
+/// 1000, on the Today page and on a note, opening and closing in 16 ms steps:
+/// - the panel's painted right edge is the drawer's edge: it moves with the move's progress, and
+///   the panel's background is that box (not a surface left behind);
+/// - the page's paper starts at or left of that edge and ends at the window's right (the freed
+///   room is paper, never the window's grey);
+/// - no item of the bar or the page paints left of the panel's edge, and every one of them stays
+///   at or right of the traffic lights' inset, at rest collapsed too;
+/// - the toggle sits at the lights' inset on every frame;
+/// - the bar's title lands where it already painted: no step on the landing frame.
+#[gpui::test]
+fn the_sidebar_panel_and_the_page_move_as_one_surface(cx: &mut TestAppContext) {
+    for width in [1440., 1000.] {
+        for quick in [true, false] {
+            sidebar_frames_keep_their_edge(cx, width, quick);
+        }
+    }
+}
+
+/// [`the_sidebar_panel_and_the_page_move_as_one_surface`] at one width: the Today page (`quick`)
+/// or a note, the sidebar open then closed then opened, the dev clock stepped 16 ms at a time.
+fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, quick: bool) {
+    let (ws, cx) = open_with_two_notes(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = true;
+        if quick {
+            w.show_view(View::List(crate::delu_shell::Quick::Today), cx);
+        }
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (width, 900.));
+    let at = (width, 900.);
+    // (selector, in the bar where the traffic lights are)
+    let selectors: &[(&'static str, bool)] = if quick {
+        &[
+            ("quick-heading", false),
+            ("quick-cols", false),
+            ("page-title", true),
+            ("nav-back", true),
+            ("nav-fwd", true),
+        ]
+    } else {
+        &[
+            ("page-text", false),
+            ("top-bar-title", true),
+            ("top-bar-crumb-row", true),
+            ("reader-status", true),
+            ("nav-back", true),
+            ("nav-fwd", true),
+        ]
+    };
+    let title_selector = if quick { "page-title" } else { "top-bar-title" };
+    let one = |cx: &mut VisualTestContext| -> SideMoveFrame {
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        let (p, sb_w, beside, moving) = (
+            crate::delu_mobile::metrics::sidebar_p(),
+            crate::delu_mobile::metrics::sidebar_w(),
+            crate::delu_mobile::metrics::beside(),
+            crate::delu_mobile::metrics::sidebar_moving(),
+        );
+        let get = |cx: &mut VisualTestContext, name: &str| {
+            cx.update(|window, _| window.debug_bounds(name))
+        };
+        let items = selectors
+            .iter()
+            .filter_map(|(name, bar)| get(cx, name).map(|b| (*name, b, *bar)))
+            .collect();
+        SideMoveFrame {
+            panel: get(cx, "sidebar-panel"),
+            page: get(cx, "page"),
+            items,
+            toggle: get(cx, "sidebar-toggle"),
+            title: get(cx, title_selector),
+            p,
+            sb_w,
+            beside,
+            moving,
+        }
+    };
+    let label = |what: &str| format!("{width} {what} ({})", if quick { "Today" } else { "note" });
+    let check = |f: &SideMoveFrame, what: &str| {
+        let inset = f32::from(crate::design::chrome::leading_inset());
+        if let Some(panel) = f.panel {
+            assert!(
+                (f32::from(panel.size.width) - f.sb_w).abs() <= 1.5,
+                "{}: the panel is not its width: {panel:?} vs {}",
+                label(what),
+                f.sb_w
+            );
+            // The drawer's edge: the panel's own background moves with the move's progress.
+            let edge = if f.beside {
+                f.sb_w * (1. - f.p)
+            } else {
+                f.sb_w * f.p
+            };
+            assert!(
+                (f32::from(panel.right()) - edge).abs() <= 1.5,
+                "{}: the panel's background is not the drawer's edge: {panel:?} against {edge:.1} (p {:.3}, beside {})",
+                label(what),
+                f.p,
+                f.beside
+            );
+        }
+        let page = f
+            .page
+            .unwrap_or_else(|| panic!("{}: the page", label(what)));
+        assert!(
+            (f32::from(page.right()) - width).abs() <= 1.5,
+            "{}: the page ends at {page:?}, the window at {width}",
+            label(what)
+        );
+        if let Some(panel) = f.panel {
+            assert!(
+                page.left() <= panel.right() + px(1.),
+                "{}: the window's grey shows between the panel and the page: panel {panel:?}, page {page:?}",
+                label(what)
+            );
+        }
+        for (name, b, bar) in &f.items {
+            if *bar {
+                assert!(
+                    f32::from(b.left()) >= inset - 0.5,
+                    "{}: {name} is in the traffic lights: {b:?}, inset {inset}",
+                    label(what)
+                );
+            }
+            if let Some(panel) = f.panel {
+                assert!(
+                    b.left() >= panel.right() - px(0.5),
+                    "{}: {name} paints over the sidebar: {b:?}, panel {panel:?}",
+                    label(what)
+                );
+            }
+        }
+        if let Some(toggle) = f.toggle {
+            assert!(
+                (f32::from(toggle.left()) - inset).abs() <= 1.,
+                "{}: the toggle left the lights' inset: {toggle:?} vs {inset}",
+                label(what)
+            );
+        }
+    };
+    let walk = |cx: &mut VisualTestContext, what: &str, out: bool| {
+        let mut frames: Vec<SideMoveFrame> = Vec::new();
+        for ms in (0..=304).step_by(16) {
+            crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+            let f = one(cx);
+            check(&f, &format!("{what} {ms}"));
+            if let (Some(last), Some(now)) = (frames.last(), f.title) {
+                if let Some(before) = last.title {
+                    if out {
+                        assert!(
+                            now.left() <= before.left() + px(0.01),
+                            "{}: the title went back at {ms} ms: {before:?} -> {now:?}",
+                            label(what)
+                        );
+                    } else {
+                        assert!(
+                            now.left() >= before.left() - px(0.01),
+                            "{}: the title went back at {ms} ms: {before:?} -> {now:?}",
+                            label(what)
+                        );
+                    }
+                }
+            }
+            frames.push(f);
+        }
+        frames
+    };
+    // At rest, open: the panel is the sidebar, the page starts at its edge.
+    let open_rest = one(cx);
+    check(&open_rest, "open rest");
+    assert!(
+        open_rest.panel.is_some(),
+        "the open sidebar is drawn: {:?}",
+        open_rest.panel
+    );
+    // Closing, then the landing.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let closing = walk(cx, "close", true);
+    crate::design::motion::freeze(None);
+    draw(cx, &ws, at);
+    let closed_rest = one(cx);
+    check(&closed_rest, "closed rest");
+    assert_eq!(closed_rest.panel, None, "the sidebar is gone at rest");
+    assert_eq!(
+        closing[0].title,
+        open_rest.title,
+        "{}: the close moved the bar on its first frame",
+        label("close 0")
+    );
+    let landed = closing
+        .iter()
+        .rev()
+        .find(|f| f.moving)
+        .expect("a moving frame");
+    assert!(
+        (landed.title.unwrap().left() - closed_rest.title.unwrap().left()).abs() <= px(1.),
+        "{}: the bar's title stepped on the landing frame: {:?} -> {:?}",
+        label("close"),
+        landed.title,
+        closed_rest.title
+    );
+    // Opening: the same, backwards, from where the close landed.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let opening = walk(cx, "open", false);
+    crate::design::motion::freeze(None);
+    draw(cx, &ws, at);
+    let open_again = one(cx);
+    check(&open_again, "open rest again");
+    assert_eq!(
+        opening[0].title,
+        closed_rest.title,
+        "{}: the open moved the bar on its first frame",
+        label("open 0")
+    );
+    let landed = opening
+        .iter()
+        .rev()
+        .find(|f| f.moving)
+        .expect("a moving frame");
+    assert!(
+        (landed.title.unwrap().left() - open_again.title.unwrap().left()).abs() <= px(1.),
+        "{}: the bar's title stepped on the landing frame: {:?} -> {:?}",
+        label("open"),
+        landed.title,
+        open_again.title
+    );
+    assert_eq!(
+        open_again.title,
+        open_rest.title,
+        "{}: opened is where it started",
+        label("open")
+    );
+    assert_eq!(
+        open_again.panel.map(|p| p.size),
+        open_rest.panel.map(|p| p.size),
+        "{}: the panel is back at its place and size",
+        label("open")
+    );
+}
+
 /// The owner's phone complaint: the drawer bounced in. It now flows: no overshoot in either
 /// direction at any level (the settle is critically damped), a plain end at Off, and the liquid
 /// edge is drawn while it moves and gone at rest. The drawer's offset follows the same number, so
