@@ -7203,6 +7203,25 @@ mod tests {
     }
 
     #[test]
+    fn move_range_inline_undo_restores_a_paragraph_break() {
+        let mut c = doc(
+            "<title>T</title><p>one two three</p><p>Nobody is born seeing better</p><p>seven eight nine</p>",
+        );
+        let (a, b, t) = (id(&c, 1), id(&c, 2), id(&c, 3));
+        let before = text_blocks(&c);
+        let before_ids: Vec<_> = c.units().iter().map(|u| u.id).collect();
+        let source = (Pos::new(a, 13), Pos::new(b, 2));
+        assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+        assert_eq!(
+            c.units().iter().map(|u| u.id).collect::<Vec<_>>(),
+            before_ids,
+            "the paragraph blocks come back"
+        );
+    }
+
+    #[test]
     fn move_range_inline_two_blocks_at_the_end() {
         let mut c =
             doc("<title>T</title><p>one two three</p><p>four five six</p><p>seven eight nine</p>");

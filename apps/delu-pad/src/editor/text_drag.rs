@@ -1311,6 +1311,13 @@ impl Editor {
                     );
                     if self.core.can_move_range((source.anchor, source.head), pos) {
                         target = Some(pos);
+                        if let Some(g) = self.text_drag.as_mut().and_then(|d| d.gap_reflow.as_mut())
+                        {
+                            let insert = text_reflow::insertion(&g.units, pos.offset);
+                            if g.insert != insert {
+                                g.retarget(insert);
+                            }
+                        }
                     }
                 }
             } else if let Some(d) = self.text_drag.as_mut()
