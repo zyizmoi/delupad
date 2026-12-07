@@ -37,6 +37,47 @@ pub struct Row {
     pub align_dx: Pixels,
 }
 
+/// The rows of a block paint walks this frame: the ones the content mask shows.
+///
+/// The note page opts every block into it ([`RichTextElement::window_rows`]); the element
+/// resolves the range from the mask in `prepaint`, because only it has the block's row heights
+/// for the frame. Every other caller paints its whole block, as before, and a block whose rows
+/// all fit in view is a window of all its rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowWindow {
+    /// First row of the block (0 = its first).
+    pub first: usize,
+    /// Rows built and painted.
+    pub count: usize,
+}
+
+/// [`TextLayout::painted_lines`]: walks the window's rows, emitting one group per hard line.
+struct PaintedLines<'a> {
+    rows: &'a [Row],
+    i: usize,
+    end: usize,
+}
+
+impl Iterator for PaintedLines<'_> {
+    type Item = (usize, usize, usize);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.i >= self.end {
+            return None;
+        }
+        let hi = self.rows[self.i].hard;
+        let mut next = self.i + 1;
+        while next < self.end && self.rows[next].hard == hi {
+            next += 1;
+        }
+        // Rows are grouped by hard line, so the line's first row is a bisect away.
+        let first = self.rows.partition_point(|r| r.hard < hi);
+        let item = (hi, self.i - first, next - self.i);
+        self.i = next;
+        Some(item)
+    }
+}
+
 pub struct TextLayout {
     pub bounds: Bounds<Pixels>,
     pub lines: Rc<Vec<(usize, WrappedLine)>>,
@@ -54,9 +95,33 @@ pub struct TextLayout {
     pub eqs: Vec<(usize, Bounds<Pixels>)>,
     /// 按钮: byte offset and window bounds of the button box.
     pub buttons: Vec<(usize, Bounds<Pixels>)>,
+    /// What this frame painted: the mask's rows. `None` for a whole-block caller.
+    pub window: Option<RowWindow>,
 }
 
 impl TextLayout {
+    /// The rows this layout covers: the window's, or all when it was not windowed.
+    pub fn window_range(&self) -> Range<usize> {
+        match self.window {
+            Some(w) => {
+                w.first.min(self.rows.len())..w.first.saturating_add(w.count).min(self.rows.len())
+            }
+            None => 0..self.rows.len(),
+        }
+    }
+
+    /// The hard lines the window paints, as `(line, first row of the line in the window,
+    /// rows painted)`. A whole-block layout reports every line whole. Lazy: painting is on
+    /// the hot path and a block has a handful of lines.
+    fn painted_lines(&self) -> PaintedLines<'_> {
+        let win = self.window_range();
+        PaintedLines {
+            rows: &self.rows,
+            i: win.start,
+            end: win.end,
+        }
+    }
+
     /// Wrapped rows per hard line.
     pub fn rows_per_line(&self) -> Vec<usize> {
         let mut v = vec![0; self.rows.last().map_or(0, |r| r.hard + 1)];
@@ -67,16 +132,16 @@ impl TextLayout {
     }
 
     fn row_for(&self, index: usize) -> usize {
-        // Prefer the row that starts at `index` (caret after a wrap goes down).
-        for (i, r) in self.rows.iter().enumerate() {
-            let last_of_hard = self.rows.get(i + 1).is_none_or(|n| n.hard != r.hard);
-            if index >= r.range.start
-                && (index < r.range.end || (last_of_hard && index == r.range.end))
-            {
-                return i;
-            }
+        if self.rows.is_empty() {
+            return 0;
         }
-        self.rows.len().saturating_sub(1)
+        // Rows are ordered by their start; the caret at a wrap boundary belongs to the row
+        // that starts there (the caret after a wrap goes down).
+        let ri = self
+            .rows
+            .partition_point(|r| r.range.start <= index)
+            .saturating_sub(1);
+        ri.min(self.rows.len() - 1)
     }
 
     /// Caret position (top-left of the caret) relative to window.
@@ -212,10 +277,12 @@ impl TextLayout {
         (ix, self.row_wraps(ri) && ix == r.range.end)
     }
 
-    /// Rectangles covering `range` (window coords), one per row.
+    /// Rectangles covering `range` (window coords), one per row the layout paints: a windowed
+    /// layout paints the mask's rows only, and those are the rows this frame shows.
     pub fn rects_for(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
         let mut out = vec![];
-        for (ri, r) in self.rows.iter().enumerate() {
+        for ri in self.window_range() {
+            let r = &self.rows[ri];
             let a = range.start.max(r.range.start);
             let b = range.end.min(r.range.end);
             let last_of_hard = self.rows.get(ri + 1).is_none_or(|n| n.hard != r.hard);
@@ -613,6 +680,10 @@ pub struct RichTextElement {
     /// Unwrapped text as wide as its longest line (at least the parent), for
     /// a scroller around it: a code block that doesn't wrap (#161).
     pub fit_content: bool,
+    /// Paint only the rows the content mask shows: the note page passes `true`, and the
+    /// element publishes the resolved range on [`TextLayout::window`]. Every other caller
+    /// keeps `false`, the whole-block path.
+    pub window_rows: bool,
 }
 
 #[derive(Clone)]
@@ -2080,6 +2151,22 @@ impl Element for RichTextElement {
             );
             (rows, tops)
         };
+        // The note page paints only the rows its mask shows; every other caller paints its
+        // whole block. The published row map stays whole: the caret, IME, find and Vim read
+        // it off the window, and the window only bounds what paint walks.
+        let paint_window = self.window_rows.then(|| {
+            let mask = window.content_mask().bounds;
+            let (top, bottom) = (
+                f32::from(mask.top() - bounds.top()),
+                f32::from(mask.bottom() - bounds.top()),
+            );
+            let first = rows.partition_point(|r| f32::from(r.y + r.h) <= top);
+            let count = rows[first..].partition_point(|r| f32::from(r.y) < bottom);
+            RowWindow {
+                first: first.min(rows.len()),
+                count,
+            }
+        });
         let mut layout = TextLayout {
             bounds: Bounds::new(
                 point(text_origin.x, bounds.top() - self.spec.drag_shift),
@@ -2092,6 +2179,7 @@ impl Element for RichTextElement {
             mono: self.spec.mono,
             eqs: vec![],
             buttons: vec![],
+            window: paint_window,
         };
         let mut placed = vec![];
         for e in p.eqs {
@@ -2152,6 +2240,8 @@ impl Element for RichTextElement {
         };
         let lh = layout.line_height;
         let reflow = self.reflow.as_ref().filter(|r| r.block == self.id);
+        // The hard lines this frame paints: a windowed layout walks the mask's rows only.
+        let windowed = layout.window.is_some();
         // Per hard line: one that reads right to left sits against the right
         // edge (see `prepaint`).
         let gpui_align = |line: &WrappedLine| match self.align {
@@ -2247,17 +2337,33 @@ impl Element for RichTextElement {
         let sx = prepaint.sx;
         let o = point(bounds.left() + dx - sx, bounds.top());
         if reflow.is_none() {
-            for (hi, (_, line)) in layout.lines.iter().enumerate() {
+            for (hi, first, count) in layout.painted_lines() {
+                let line = &layout.lines[hi].1;
                 let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
-                let _ = line.paint_background_rows(
-                    o,
-                    lh,
-                    tops,
-                    gpui_align(line),
-                    Some(bounds),
-                    window,
-                    cx,
-                );
+                let first = first.min(tops.len());
+                let count = count.min(tops.len() - first);
+                let _ = if windowed {
+                    line.paint_background_rows_window(
+                        o,
+                        lh,
+                        first,
+                        &tops[first..first + count],
+                        gpui_align(line),
+                        Some(bounds),
+                        window,
+                        cx,
+                    )
+                } else {
+                    line.paint_background_rows(
+                        o,
+                        lh,
+                        tops,
+                        gpui_align(line),
+                        Some(bounds),
+                        window,
+                        cx,
+                    )
+                };
             }
         }
         // The author's highlights: pear fill behind the glyphs, below the selection.
@@ -2290,8 +2396,7 @@ impl Element for RichTextElement {
                     if self.text.is_empty() {
                         vec![Bounds::new(bounds.origin, size(bounds.size.width, lh))]
                     } else {
-                        layout
-                            .rows
+                        layout.rows[layout.window_range()]
                             .iter()
                             .filter(|r| {
                                 r.range.start <= sel.end
@@ -2397,8 +2502,12 @@ impl Element for RichTextElement {
                 window.paint_quad(fill(eq.view, bg).corner_radii(px(4.)));
             }
         }
-        for (hi, (start, line)) in layout.lines.iter().enumerate() {
+        for (hi, first, count) in layout.painted_lines() {
+            let (start, line) = &layout.lines[hi];
             let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
+            let first = first.min(tops.len());
+            let count = count.min(tops.len() - first);
+            let rows = &tops[first..first + count];
             if let Some(reflow) = reflow {
                 let units = reflow.units.borrow();
                 let base = *start;
@@ -2418,19 +2527,47 @@ impl Element for RichTextElement {
                         .filter(|u| u.range.contains(&abs))
                         .map_or(1., |u| u.opacity)
                 };
-                let _ = line.paint_rows_with_offsets_and_fade(
-                    o,
-                    lh,
-                    tops,
-                    gpui_align(line),
-                    Some(bounds),
-                    &by,
-                    &opacity,
-                    window,
-                    cx,
-                );
+                let _ = if windowed {
+                    line.paint_rows_with_offsets_and_fade_window(
+                        o,
+                        lh,
+                        first,
+                        rows,
+                        gpui_align(line),
+                        Some(bounds),
+                        &by,
+                        &opacity,
+                        window,
+                        cx,
+                    )
+                } else {
+                    line.paint_rows_with_offsets_and_fade(
+                        o,
+                        lh,
+                        tops,
+                        gpui_align(line),
+                        Some(bounds),
+                        &by,
+                        &opacity,
+                        window,
+                        cx,
+                    )
+                };
             } else {
-                let _ = line.paint_rows(o, lh, tops, gpui_align(line), Some(bounds), window, cx);
+                let _ = if windowed {
+                    line.paint_rows_window(
+                        o,
+                        lh,
+                        first,
+                        rows,
+                        gpui_align(line),
+                        Some(bounds),
+                        window,
+                        cx,
+                    )
+                } else {
+                    line.paint_rows(o, lh, tops, gpui_align(line), Some(bounds), window, cx)
+                };
             }
         }
         for eq in prepaint.placed.iter() {

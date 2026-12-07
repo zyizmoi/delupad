@@ -396,6 +396,9 @@ impl R<'_> {
             },
             scroll: None,
             fit_content: false,
+            // The note page paints under its viewport mask; a block taller than the page
+            // walks only the rows that mask shows.
+            window_rows: true,
         }
     }
 
