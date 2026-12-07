@@ -1,6 +1,8 @@
 #!/bin/zsh
 # Quick web build of the Delu Pad app (release profile, no wasm-opt), served on 127.0.0.1:${PORT:-8791}.
 # Ctrl-C stops the server. SKIP_BUILD=1 only serves what is already built.
+# The page opens the demo library by default (libraries/delu-demo.qmdb, packed by platforms/web/build.sh); ?lib=<name>
+# picks another bundle the build carries (delu, delu-phone, delu-tablet, delu-graph).
 # The quick build carries the Perf HUD (PERF_HUD=1); the release web build never does.
 # The server (scripts/web-serve.py) sends Cache-Control: no-cache on everything, and the wasm URL
 # carries a content hash (platforms/web/build.sh), so a reload never gets an older build (QA 56 E1).

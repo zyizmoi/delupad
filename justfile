@@ -1,6 +1,6 @@
 # Delu Pad dev commands: 'just' or 'just --list' shows them all.
 # Each recipe runs one script in scripts/ (or the one command it needs). NAME=VALUE arguments after
-# the recipe become environment variables for that script: 'just web PORT=8840', 'just dev LIB=~/scratch'.
+# the recipe become environment variables for that script: 'just web PORT=8840', 'just dev LIB=target/dev-library'.
 
 set positional-arguments
 
@@ -153,7 +153,7 @@ core-wasm *args:
 evals *args:
     cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
 
-# Free disk: finished agent worktrees (`.claude/worktrees` and $HOME/workspaces/delu-pad) and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts (scripts/clean-agents.sh).
+# Free disk: finished agent worktrees (`.claude/worktrees` and $HOME/workspaces/delu-pad) and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts; 'just clean-agents --auto --apply' is the safe 15-minute sweep (scripts/clean-agents.sh).
 clean-agents *args:
     scripts/clean-agents.sh "$@"
 
@@ -161,9 +161,11 @@ clean-agents *args:
 # Every dev recipe carries the Perf HUD (feature perf-hud): ⌘⇧P, or ⌘⌥⇧P where the browser keeps
 # it, and the first press also turns developer mode on (docs/development/perf-hud.md).
 
-# Hot-patch the native macOS app on a scratch library (launches the GUI: owner only). Its first full build is queued; dx serve and its patch rebuilds stay outside the queue.
-hot:
-    scripts/mac-hot.sh
+# Hot-patch the native macOS app on the demo library, the same one `just dev` opens (launches the GUI: owner only).
+# LIB=target/dev-library opens the old scratch library, RESET=1 copies the demo again, DRY_RUN=1 prints DELU_HOME only.
+# Its first full build is queued; dx serve and its patch rebuilds stay outside the queue.
+hot *args:
+    env "$@" scripts/mac-hot.sh
 
 # Fail if the hotpatch feature can reach a release or CI build.
 check-no-hotpatch:
