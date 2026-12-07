@@ -198,9 +198,13 @@ impl Workspace {
         let layout_class = crate::delu_mobile::metrics::current();
         if !wide_bar {
             let phone = layout_class.phone();
-            let toggle = (!crate::shell::chrome::sidebar_owns_toggle())
+            // The bar carries the toggle while a docked sidebar's room moves, at the lights'
+            // inset, and glides its pair and title by the bar's own delta, never into the lights
+            // (`chrome::bar_move`).
+            let toggle = crate::shell::chrome::bar_owns_toggle()
                 .then_some(crate::shell::chrome::Toggle::Library);
-            let leading = crate::shell::chrome::leading(self, toggle, !phone, true, cx);
+            let (_, group_dx) = crate::shell::chrome::bar_move(toggle.is_some());
+            let leading = crate::shell::chrome::leading(self, toggle, !phone, true, group_dx, cx);
             // the phone's view switch lives in its filter sheet, so its bar keeps the title
             // and its empty strip drags the window (owner's chrome rule); a tablet keeps the tabs
             let tabs = div()
@@ -243,8 +247,8 @@ impl Workspace {
                 .border_b_1()
                 .border_color(c(Token::Rule))
                 .title_bar()
-                .child(crate::shell::chrome::slid(leading))
-                .child(crate::shell::chrome::slid(crumb_touch(mode, cx)))
+                .child(crate::shell::chrome::by(group_dx, leading))
+                .child(crate::shell::chrome::by(group_dx, crumb_touch(mode, cx)))
                 .child(div().flex_1())
                 // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
                 // in its filter sheet (design/ideas/phone-graph-filters.png)
@@ -427,9 +431,10 @@ impl Workspace {
                 .child(icon("dl-chev-r", 16., c(Token::Ink3)))
                 .child(div().font_weight(FontWeight(650.)).child("Proposed")),
         };
-        let toggle = (!crate::shell::chrome::sidebar_owns_toggle())
+        let toggle = crate::shell::chrome::bar_owns_toggle()
             .then_some(crate::shell::chrome::Toggle::Library);
-        let leading = crate::shell::chrome::leading(self, toggle, true, true, cx);
+        let (_, group_dx) = crate::shell::chrome::bar_move(toggle.is_some());
+        let leading = crate::shell::chrome::leading(self, toggle, true, true, group_dx, cx);
         div()
             .id("gx-top")
             .debug_selector(|| "gx-top".into())
@@ -444,8 +449,8 @@ impl Workspace {
             .border_b_1()
             .border_color(c(Token::Rule))
             .title_bar()
-            .child(crate::shell::chrome::slid(leading))
-            .child(crate::shell::chrome::slid(crumb))
+            .child(crate::shell::chrome::by(group_dx, leading))
+            .child(crate::shell::chrome::by(group_dx, crumb))
             // The phone puts the scope in its filter sheet (design/ideas/phone-graph-filters.png);
             // the tablet and the desktop keep it here, as the tablet frame does.
             .when(!self.gx_touch_phone(), |d| d.child(scope))
