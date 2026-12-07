@@ -5,7 +5,9 @@
 #
 #   scripts/linux-build.sh                     x86_64 tarball and AppImage (the release download)
 #   scripts/linux-build.sh --arch aarch64      the same for arm64 Linux (native on this Mac)
+#   scripts/linux-build.sh --profile test      fast no-LTO build; artefacts carry -test, never release
 #   scripts/linux-build.sh --preflight         image, free space and a cargo check; no artefacts
+#   scripts/linux-build.sh --distro-matrix      after packaging, run the pinned cross-distro smoke matrix
 #   scripts/linux-build.sh --smoke             build, then run the app headless under Xvfb and lavapipe
 #   scripts/linux-build.sh --clean             remove the build state (targets, images, logs); keep artefacts
 #   scripts/linux-build.sh --rebuild-image     after a Dockerfile or toolchain change
@@ -43,6 +45,8 @@ smoke=0
 clean=0
 rebuild=0
 host_target=0
+profile=dist
+matrix=0
 while (( $# )); do
   case $1 in
     --arch)
@@ -51,7 +55,13 @@ while (( $# )); do
       shift
       ;;
     --preflight) preflight=1 ;;
+    --profile)
+      [ -n "${2:-}" ] || { echo "--profile needs a value (dist or test)" >&2; exit 2; }
+      profile=$2
+      shift
+      ;;
     --smoke) smoke=1 ;;
+    --distro-matrix) matrix=1 ;;
     --clean) clean=1 ;;
     --rebuild-image) rebuild=1 ;;
     --host-target) host_target=1 ;;
@@ -74,10 +84,16 @@ case $arch in
   *) echo "--arch: aarch64 or x86_64, got '$arch'" >&2; exit 2 ;;
 esac
 
+case $profile in
+  dist) cargo_profile=dist ;;
+  test) cargo_profile=linux-test ;;
+  *) echo "--profile: dist or test, got '$profile'" >&2; exit 2 ;;
+esac
+
 cargo_volume=delu-pad-linux-release-cargo
 target_volume="delu-pad-linux-release-$arch-target"
 host_target_dir=$root/target/linux-release/$arch/target
-log=$root/target/linux-release-$arch.log
+log=$root/target/linux-release-$arch-$profile.log
 image_log=$root/target/linux-release-image-$arch.log
 out=$root/target/dist/linux
 
@@ -130,7 +146,7 @@ fi
 
 mkdir -p "$root/target" "$out"
 
-echo "linux-build: image $image ($platform, $arch)"
+echo "linux-build: image $image ($platform, $arch, profile $profile / cargo $cargo_profile)"
 if (( rebuild )) || ! docker image inspect "$image" >/dev/null 2>&1; then
   docker build --platform "$platform" \
     --build-arg "RUST_IMAGE=rust:$channel-bookworm@$rust_digest" \
@@ -198,6 +214,8 @@ docker run --rm --platform "$platform" \
   -e RUSTUP_TOOLCHAIN="$channel" \
   -e DELU_DIST_DIR=/out \
   -e DELU_GLIBC_MAX=2.35 \
+  -e DELU_BUILD_PROFILE="$cargo_profile" \
+  -e DELU_PROFILE_NAME="$profile" \
   -e DELU_STAMP="$stamp" \
   -e DELU_BUILD_ID="$build_id" \
   -e DELU_BUILD_NUMBER="$build_number" \
@@ -210,10 +228,18 @@ if (( smoke )); then
   set +e
   docker run --rm --platform "$platform" \
     -v "$root:/work:ro" -v "$out:/out" -e DELU_DIST_DIR=/out -e DELU_STAMP="$stamp" \
+    -e DELU_BUILD_PROFILE="$cargo_profile" -e DELU_PROFILE_NAME="$profile" \
     "$image" /work/scripts/linux-release-container.sh smoke 2>&1 | tee -a "$log"
   smoke_status=${PIPESTATUS[0]}
   set -e
   (( smoke_status == 0 )) || die "the smoke run failed (exit $smoke_status); its log is $log"
+fi
+
+if (( matrix )); then
+  (( preflight )) && die "--distro-matrix needs artefacts; run without --preflight"
+  echo "linux-build: distro matrix on $arch $profile artefacts"
+  "$root/scripts/linux-distro-matrix.sh" --arch "$arch" --profile "$profile" \
+    || die "the distro matrix failed; see $root/target/distro-matrix-$arch-$profile.txt"
 fi
 
 elapsed=$(( $(date +%s) - started ))
