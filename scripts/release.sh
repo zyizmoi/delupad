@@ -53,7 +53,7 @@ cp "$binary" "$cli" "$app/Contents/MacOS/"
 # Kept beside the package, not in it: resolves the addresses a panic logs
 # (`atos -o <dSYM> -l <base> <addresses>`) and crash reports, matched by UUID.
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$binary.dSYM/" "$out/$(scripts/version.sh artifact macos --arch "$arch" --format dsym)"
-cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
+cp LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY.md "$app/Contents/Resources/"
 # Apple's container migration: the old folders.json and settings move into the sandbox container once.
 cp platforms/macos/container-migration.plist "$app/Contents/Resources/container-migration.plist"
 plutil -lint "$app/Contents/Resources/container-migration.plist"

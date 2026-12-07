@@ -62,6 +62,7 @@ Source: "{#AppSource}\delu-pad.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#AppSource}\delu.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#AppSource}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"
+Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"
 Source: "..\..\THIRD_PARTY.md"; DestDir: "{app}"
 
 ; The shortcuts were named Delu Pad before 0.2.1.
