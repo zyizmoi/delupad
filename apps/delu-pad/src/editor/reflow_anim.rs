@@ -840,6 +840,23 @@ mod tests {
     }
 
     #[test]
+    fn a_leg_that_never_glided_carries_nothing() {
+        assert!(
+            !Leg::default().carries(),
+            "an untouched leg has nothing to glide"
+        );
+        let moved = Leg {
+            from: point(px(12.), px(0.)),
+            ..Leg::default()
+        };
+        assert!(moved.carries(), "a leg with an offset glides");
+        assert!(
+            !moved.landed(glide_over()),
+            "and it has not landed before it starts"
+        );
+    }
+
+    #[test]
     fn a_spring_never_overshoots_with_a_carried_velocity() {
         let over = glide_over();
         for v in [-400., -100., 0., 100., 400.] {
