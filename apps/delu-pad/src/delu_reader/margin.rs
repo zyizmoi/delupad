@@ -133,6 +133,9 @@ impl Render for MarginView {
         let ed = self.editor.read(cx);
         let oy = ed.content_origin.get().y;
         let (ml, content) = ed.margin.column.get();
+        // The text column's own x glide (`reflow_anim`): the margin follows the prose it anchors,
+        // cards and glyph gutter alike, so a re-wrap or a resize carries it with the words.
+        let cards_x = ed.reflow_cards_x();
         let bounds = {
             let cur = ed.block_bounds.borrow();
             if cur.is_empty() {
@@ -176,6 +179,7 @@ impl Render for MarginView {
                 &bounds,
                 f32::from(oy),
                 (ml, content),
+                cards_x,
                 (calm, replying.is_some()),
                 (field, heights, now),
                 window,
@@ -216,15 +220,27 @@ impl Render for MarginView {
         // the card column: just right of the text column, or at the panel's left edge
         let calm = ws.read(cx).reader.calm;
         let base = if composed {
-            ml + content
+            let mut x = ml
+                + content
                 + if calm {
                     super::state::DELU_GAP
                 } else {
                     COLUMN_GAP
                 }
-                // The text column's own x glide (`reflow_anim`): the cards follow it, so a
-                // re-wrap or a resize moves the card column with the prose it anchors.
-                + f32::from(ed.reflow_cards_x())
+                + f32::from(cards_x);
+            // While the column glides (a 1440 to 1280 step, the landing) the card column is
+            // still at its old place for a few frames: keep its right edge inside the pane then,
+            // rather than letting the card text run past the window (web QA 72 N4). At rest the
+            // cards fit by construction, and a frame that has not started gliding keeps the
+            // paint it had even where the new window clips it.
+            if cards_x != px(0.) {
+                let pane = crate::delu_mobile::metrics::pane_w();
+                let margin = crate::delu_mobile::metrics::margin_w();
+                if pane > 0. && margin > 1. {
+                    x = x.min((pane - margin).max(0.));
+                }
+            }
+            x
         } else {
             PANEL_LEFT
         };
@@ -605,6 +621,7 @@ impl MarginView {
         bounds: &HashMap<BlockId, Bounds<Pixels>>,
         oy: f32,
         (ml, content): (f32, f32),
+        cards_x: Pixels,
         (calm, replying): (bool, bool),
         (field, heights, now): (
             Entity<crate::input::TextField>,
@@ -732,7 +749,7 @@ impl MarginView {
                 div()
                     .absolute()
                     .top_0()
-                    .left(px(text_right + gap))
+                    .left(px(text_right + gap + f32::from(cards_x)))
                     .h_full()
                     .child(glyph_gutter(&items, width, pick)),
             )
