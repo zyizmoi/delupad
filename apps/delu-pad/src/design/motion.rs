@@ -345,6 +345,33 @@ pub fn set_test_level(level: Option<Level>) {
     TEST_LEVEL.with(|c| c.set(level));
 }
 
+// Test-only: whether the animated re-wrap runs on this thread. Off by default: the many tests
+// that read painted glyph positions assume a still layout between their frames; the re-wrap's
+// own frame walks turn it on.
+#[cfg(test)]
+thread_local! {
+    static TEST_REFLOW: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Test-only: turn the animated re-wrap on or off for this thread.
+#[cfg(test)]
+pub fn set_reflow_for_test(on: bool) {
+    TEST_REFLOW.with(|c| c.set(on));
+}
+
+/// Whether a width change glides its words. Always true in the app; in tests only when the test
+/// asks (see [`set_reflow_for_test`]).
+pub fn reflow_animates() -> bool {
+    #[cfg(test)]
+    {
+        TEST_REFLOW.with(Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
 /// The level now: Off when the system asks for reduced motion (the hard override), else the setting.
 pub fn level() -> Level {
     #[cfg(test)]

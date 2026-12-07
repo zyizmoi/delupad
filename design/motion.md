@@ -99,7 +99,7 @@ The last column is what Gentle plays; Off draws every surface at its end state a
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
-| Sidebar hide and show (⌘\\) | The sidebar's room opens or closes in one layout at the end; until then the page keeps the width it had, so nothing re-wraps: its paper runs under the panel for the whole move, so the room the panel frees is paper on every frame (never the window's grey), and its content glides by a prepaint offset (half the room's delta when it is centred, the whole delta when it is anchored to the pane's left edge). The bar's leading cluster (the pair, the breadcrumb, the title) glides by the bar's own delta, from its place with the sidebar to its place without it, so it lands with no step and never enters the macOS traffic lights; the toggle stands at their inset, handed over between the sidebar's header and the bar at the same pixel. Nothing passes its place: the room never overshoots (owner, 6 Dec 2026). Reopening mid-move turns it around from where it is. Playful glides it over 300 ms and bends the sidebar's 1 px edge into the page (T3's page turned down, up to 14 px, straight by 70 %); Gentle eases it (200 ms in, 140 ms out) with a straight edge; Off is instant | `SIDEBAR_MOVE` 300 ms / `SIDEBAR_IN` 200, `SIDEBAR_OUT` 140, `BEND` 14 px | The room lands at once, no glide or bend |
+| Sidebar hide and show (⌘\\) | The sidebar's room opens or closes in one layout at the end; until then the page keeps the width it had, so nothing re-wraps during the slide; when the room lands, the new wrap is laid out once and every word glides to its new place (see "Text re-wraps", below): its paper runs under the panel for the whole move, so the room the panel frees is paper on every frame (never the window's grey), and its content glides by a prepaint offset (half the room's delta when it is centred, the whole delta when it is anchored to the pane's left edge). The bar's leading cluster (the pair, the breadcrumb, the title) glides by the bar's own delta, from its place with the sidebar to its place without it, so it lands with no step and never enters the macOS traffic lights; the toggle stands at their inset, handed over between the sidebar's header and the bar at the same pixel. Nothing passes its place: the room never overshoots (owner, 6 Dec 2026). Reopening mid-move turns it around from where it is. Playful glides it over 300 ms and bends the sidebar's 1 px edge into the page (T3's page turned down, up to 14 px, straight by 70 %); Gentle eases it (200 ms in, 140 ms out) with a straight edge; Off is instant | `SIDEBAR_MOVE` 300 ms / `SIDEBAR_IN` 200, `SIDEBAR_OUT` 140, `BEND` 14 px | The room lands at once, no glide or bend |
 | Drawer (medium) | Scrim and drawer move as one flow: the drawer follows a finger 1:1, and a tap settles it in from the left edge by its own width on a critically damped curve (360 ms in, 240 out; 200/140 at Gentle), so it never bounces past its place (owner, 6 Dec 2026). Its leading edge bows into the page while it moves (T3, up to 14 px) and is straight at rest; a drag's speed carries into the settle. Closing by tap, Esc or a swipe: the same flow out | `SHEET` 360 in / `MEDIUM` 240 out, `BEND` 14 px | Off: instant, straight edge. A finger still moves it |
 | Folder open and close | Children fade in 4 px down, staggered; the chevron swaps. Closing is instant | `--dur-short`, `--shift-s`, `--stagger` | Instant |
 | Row hover | Background colour | `--dur-micro` | Same |
@@ -158,6 +158,24 @@ These are the owner-picked ideas from [docs/plans/gpu-ui-ideas.html](../docs/pla
 | A3 The save pulse | A 2 px pear (`--hl`) line along the status hairline, one `--dur-short` breath per write that reaches disk, at most one per 2 s | One breath | Text only | Text only |
 
 **Off** here is the OS's reduced-motion setting, which maps to Off for these effects as for everything else. W3 also has a switch (Appearance › Paragraph fog, or ⌘⇧F); W5 is always on as text, with only its hint governed by the level. Cost: W2 four quads for 90 ms; W3 one quad per visible block outside the paragraph, static after the 240 ms fade; W5 one text run and one quad for 700 ms after a 400 ms wake-up; A3 one quad for 160 ms. No layout pass, no shaping, and no frame at rest.
+
+### Re-wraps (a width change)
+
+Whenever the text column's width or place changes — the sidebar's room landing, a window or panel
+resize, focus mode, the margin appearing, a breakpoint — the layout changes at once and the paint
+follows it: every word is drawn where it was, then glides to its new place, so a re-wrap never
+snaps. Rows after a paragraph whose height changed are painted moved by that change, and the
+margin cards read the same offsets, so they follow their paragraph. A further width change
+mid-glide (a drag of the window's edge) retargets from the painted place, never from the layout.
+Paint only: one layout, no second pass, no shaping (`editor/reflow_anim.rs`; the offsets are
+`text_reflow`'s, the table is the text drag's `ReflowPaint`).
+
+- Only visible paragraphs, and only the words that moved; a paragraph over 480 units snaps with
+  the rest (about a screen of prose), and at most 240 rows glide at once.
+- The glide is a critically damped spring: 160 ms at Playful, 110 ms at Gentle, no overshoot
+  either way; the last frame is the rest layout exactly. Off (and reduced motion) lays the wrap
+  out and paints it at once.
+- Nothing runs at rest: the editor asks for a frame only while a glide moves.
 
 ### Highlights and underlines
 
