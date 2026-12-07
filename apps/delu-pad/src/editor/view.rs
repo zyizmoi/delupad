@@ -261,6 +261,11 @@ pub struct Editor {
     pub dragging: bool,
     /// A run lifted by a pointer press inside the selection (`text_drag`).
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
+    /// The animated re-wrap of a width change (`reflow_anim`): the visible rows' per-word glide.
+    pub(super) reflow: Rc<RefCell<super::reflow_anim::ReflowAnim>>,
+    /// The workspace, so a moving glide can dirty the page that holds the margin cards as well as
+    /// the editor (the cards read the same offsets); `None` outside the app.
+    pub(crate) ws: Option<gpui::WeakEntity<crate::app::Workspace>>,
     /// A touch long press lifted the selection; the finger moves the run.
     pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
@@ -649,6 +654,8 @@ impl Editor {
             marked: None,
             dragging: false,
             text_drag: None,
+            reflow: Rc::new(RefCell::new(super::reflow_anim::ReflowAnim::default())),
+            ws: None,
             touch_lift: false,
             marquee: None,
             long_press: false,
@@ -4100,6 +4107,26 @@ impl Editor {
     pub(crate) fn relayout(&mut self, cx: &mut Context<Self>) {
         self.page.remeasure();
         cx.notify();
+    }
+
+    /// The margin cards' x offset this frame: the text column's place and width glide
+    /// (`reflow_anim`), so the cards follow the prose they anchor.
+    pub(crate) fn reflow_cards_x(&self) -> Pixels {
+        self.reflow.borrow_mut().cards_x()
+    }
+
+    /// Test-only: the animated re-wrap's live state.
+    #[cfg(test)]
+    pub(crate) fn reflow_debug(
+        &self,
+    ) -> (bool, usize, Option<(f32, f32)>, Pixels, std::time::Duration) {
+        self.reflow.borrow().debug()
+    }
+
+    /// Test-only: (units gliding, the largest painted offset, the largest row shift).
+    #[cfg(test)]
+    pub(crate) fn reflow_paint_debug(&self) -> (usize, f32, f32) {
+        self.reflow.borrow().debug_paint()
     }
 
     /// Scrolls the document to `y` logical px from the top (the page's `?scroll=`); true once it stands there.

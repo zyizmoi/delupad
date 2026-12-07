@@ -4190,6 +4190,10 @@ fn the_sidebar_glides_the_page_without_relaying_it_out(cx: &mut TestAppContext) 
         "{closed:?}"
     );
     // the user's toggle, frozen on its first frame
+    eprintln!(
+        "switch before toggle: {}",
+        crate::design::motion::reflow_animates()
+    );
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
     draw(cx, &ws, (1440., 900.));
@@ -13735,6 +13739,315 @@ fn the_phone_settings_open_keeps_the_page_under_the_sheet(cx: &mut TestAppContex
         cx.debug_bounds("page-text"),
         None,
         "the note is not kept under a settled Settings"
+    );
+    crate::design::motion::freeze(None);
+}
+
+// ===== Animated re-wrap (reflow_anim) =====
+//
+// When the text column's width or place changes, the new wrap is laid out at once and every word
+// is painted where it was, then glides to its new place; the rows after a paragraph whose height
+// changed move by that change, and the margin cards read the same offsets. These walk the frames
+// on the animation's own paint table and the page's reflow state: the painted table is the text
+// drag's, and what these check is that a real width change (the sidebar landing, a window step, a
+// drag of the window's edge) registers the words, steps the legs with the move, lands exactly and
+// asks for no frame at rest.
+
+const REFLOW_NOTE: &str = "# Talent is a rumour\n\nWhen an adult says another adult is really good at something, we might think that's just talk. But that person is really reacting to something they saw in the other person's face: a rumour they heard about themselves, or a version of themselves they'd like to believe in.\n\nNobody is born seeing better than anybody else.\n";
+
+/// One frame of the page: the editor and the shell re-render, nothing else changes (the motion
+/// clock is whatever the test set).
+fn frame(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(editor) = w.editor.clone() {
+                editor.update(cx, |_, cx| cx.notify());
+            }
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+}
+
+/// (active, rows gliding, the width change this frame, the column's x offset).
+fn reflow_state(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (bool, usize, Option<(f32, f32)>, f32) {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| {
+                let (active, blocks, change, column, _) = e.read(cx).reflow_debug();
+                (active, blocks, change, f32::from(column))
+            })
+            .unwrap_or((false, 0, None, 0.))
+    })
+}
+
+/// (units gliding, the largest painted offset, the largest row shift).
+fn reflow_paint(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (usize, f32, f32) {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_paint_debug())
+            .unwrap_or((0, 0., 0.))
+    })
+}
+
+/// A note with the owner's re-wrapping paragraph, the sidebar open at 480 (460 at 1000), the
+/// margin reserved as the reader cards reserve it: the text column is 552 wide beside the
+/// sidebar and 620 alone at 1440, so the landing and a resize both re-wrap it.
+fn open_reflow_note(
+    cx: &mut TestAppContext,
+    width: f32,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    // `open_with_text` resets the thread's switches; turn the re-wrap on for this walk.
+    crate::design::motion::set_reflow_for_test(true);
+    ws.update(cx, |w, _cx| {
+        // 800 at 1440 (the widest the room allows) leaves a 640 pane, so the text column is 508
+        // beside the sidebar and 620 alone: the owner's wrap changes. At 1000 the width clamps
+        // to 460 and the pane to 540. No margin reserve: the reader glue owns that cell.
+        w.sidebar_width = 800.;
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        w.sidebar_user = true;
+    });
+    draw(cx, &ws, (width, 900.));
+    draw(cx, &ws, (width, 900.));
+    settle_open(&ws, cx);
+    (ws, cx)
+}
+
+/// The note opens with a short entrance; the frame walk steps the motion clock itself, so let it
+/// land and leave the clock just past it (the same age steps the sidebar and the re-wrap).
+fn settle_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
+    for _ in 0..4 {
+        frame(ws, cx);
+    }
+}
+
+/// The owner's sidebar landing: the slide runs as before, and when the room lands the text's new
+/// wrap is registered and every word glides from its old place to the new one over several
+/// frames, never in one; the state is gone the frame it lands.
+#[gpui::test]
+fn the_sidebar_landing_reflows_the_words(cx: &mut TestAppContext) {
+    for width in [1440., 1000.] {
+        sidebar_landing_at(cx, width);
+    }
+}
+
+fn sidebar_landing_at(cx: &mut TestAppContext, width: f32) {
+    let (ws, cx) = open_reflow_note(cx, width);
+    eprintln!(
+        "landing start {width}: switch {}",
+        crate::design::motion::reflow_animates()
+    );
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+    let mut landed = false;
+    for ms in (0..=336).step_by(8) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        if !crate::delu_mobile::metrics::sidebar_moving() {
+            landed = true;
+            break;
+        }
+    }
+    assert!(landed, "{width}: the sidebar did not land");
+    let (_, blocks, change, _) = reflow_state(&ws, cx);
+    let (units, by, _) = reflow_paint(&ws, cx);
+    assert!(
+        change.is_some() && blocks > 0 && units > 0 && by > 1.,
+        "{width}: the landing registered no word glide: change {change:?}, rows {blocks}, units {units}, offset {by:.1} px"
+    );
+    // The frame the width changed paints its start; the frames after it step the legs.
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    let mut last = by;
+    let mut moved_frames = 0;
+    for ms in (0..=256).step_by(8) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let (active, _, _, _) = reflow_state(&ws, cx);
+        let (_, now, _) = reflow_paint(&ws, cx);
+        if now > 0.5 {
+            moved_frames += 1;
+        }
+        assert!(
+            now <= last + 0.5,
+            "{width}: the glide went back at {ms} ms: {last:.1} px -> {now:.1} px"
+        );
+        last = now;
+        if !active {
+            break;
+        }
+    }
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0,
+        "{width}: the glide never landed: {blocks} rows kept"
+    );
+    assert!(
+        moved_frames >= 3,
+        "{width}: the glide took {moved_frames} frames"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// A window width step: the column's place and width change at once; the words keep their painted
+/// place on that frame and glide to the new layout, ending exactly at it (at 1440 and 1000).
+#[gpui::test]
+fn a_window_width_step_glides_the_rewrap(cx: &mut TestAppContext) {
+    for (from, to) in [(1440., 1000.), (1000., 1440.)] {
+        window_width_step(cx, from, to);
+    }
+}
+
+fn window_width_step(cx: &mut TestAppContext, from: f32, to: f32) {
+    let (ws, cx) = open_reflow_note(cx, from);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (to, 900.));
+    let (_, blocks, change, _) = reflow_state(&ws, cx);
+    let (units, by, _) = reflow_paint(&ws, cx);
+    assert!(
+        change.is_some() && blocks > 0 && units > 0 && by > 1.,
+        "{from}->{to}: the step registered no word glide: change {change:?}, rows {blocks}, units {units}, offset {by:.1} px"
+    );
+    let mut last = by;
+    let mut moved_frames = 0;
+    for ms in (0..=256).step_by(8) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let (_, now, _) = reflow_paint(&ws, cx);
+        if now > 0.5 {
+            moved_frames += 1;
+        }
+        assert!(
+            now <= last + 0.5,
+            "{from}->{to}: the glide went back at {ms} ms: {last:.1} px -> {now:.1} px"
+        );
+        last = now;
+    }
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0,
+        "{from}->{to}: the glide never landed"
+    );
+    assert!(
+        moved_frames >= 3,
+        "{from}->{to}: the glide took {moved_frames} frames"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// A drag of the window's edge in steps: each new width retargets the glide to keep the painted
+/// place, and once the drag stops the words settle within the spring's time and ask for nothing.
+#[gpui::test]
+fn a_continuous_resize_chases_the_new_wrap(cx: &mut TestAppContext) {
+    let (ws, cx) = open_reflow_note(cx, 1440.);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    for (step, width) in [1380., 1300., 1200., 1100., 1000.].into_iter().enumerate() {
+        draw(cx, &ws, (width, 900.));
+        let (units, by, _) = reflow_paint(&ws, cx);
+        // The first step re-wraps the text (508 -> 448); the later ones only move the column's
+        // place (the pane is 540 from 1300 on, the text 408), which the column leg carries.
+        assert!(
+            by > 1. && (step > 0 || units > 0),
+            "the step to {width} lost the painted place: {units} units, {by:.1} px"
+        );
+    }
+    let mut last = reflow_paint(&ws, cx).1;
+    let mut moved_frames = 0;
+    for ms in (0..=256).step_by(8) {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        let (_, now, _) = reflow_paint(&ws, cx);
+        if now > 0.5 {
+            moved_frames += 1;
+        }
+        assert!(
+            now <= last + 0.5,
+            "the glide went back at {ms} ms: {last:.1} px -> {now:.1} px"
+        );
+        last = now;
+    }
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "the drag's glide never landed");
+    assert!(moved_frames >= 3, "the glide took {moved_frames} frames");
+    crate::design::motion::freeze(None);
+}
+
+/// Motion off (and reduced motion): the new wrap is laid out and painted at once, with no glide
+/// and no frame asked for.
+#[gpui::test]
+fn a_reflow_snaps_with_motion_off(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_reflow_note(cx, 1440.);
+    draw(cx, &ws, (1000., 900.));
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    let (units, by, _) = reflow_paint(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none() && units == 0 && by == 0.,
+        "Off animated the re-wrap: {change:?}, {units} units, {by:.1} px"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+}
+
+fn open_reflow_note_with_text<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+    width: f32,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, text);
+    crate::design::motion::set_reflow_for_test(true);
+    ws.update(cx, |w, _cx| {
+        w.sidebar_width = 800.;
+        w.sidebar_open = true;
+        w.sidebar_user = true;
+    });
+    draw(cx, &ws, (width, 900.));
+    draw(cx, &ws, (width, 900.));
+    settle_open(&ws, cx);
+    (ws, cx)
+}
+
+/// The re-wrap's own frame cost, measured (not asserted here: this is a debug build; the budget
+/// is the release frame). Run with
+/// `cargo test -p delu-pad --bin delu-pad frame_cost_of_a_reflow -- --ignored --nocapture`.
+#[gpui::test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn frame_cost_of_a_reflow(cx: &mut TestAppContext) {
+    let long = REFLOW_NOTE.repeat(12);
+    for (name, text) in [("this note", REFLOW_NOTE), ("a long note", long.as_str())] {
+        for width in [1440., 1000.] {
+            reflow_frame_cost(cx, name, text, width);
+        }
+    }
+}
+
+fn reflow_frame_cost(cx: &mut TestAppContext, name: &str, text: &str, width: f32) {
+    let (ws, cx) = open_reflow_note_with_text(cx, text, width);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    let mut draws = Vec::new();
+    // The layout frame that re-wraps, then the glides after it.
+    let t = std::time::Instant::now();
+    draw(cx, &ws, (if width == 1440. { 1000. } else { 1440. }, 900.));
+    let layout_ms = t.elapsed().as_secs_f64() * 1000.;
+    for step in 0..32u64 {
+        crate::design::motion::freeze(Some(std::time::Duration::from_millis(step * 8)));
+        let t = std::time::Instant::now();
+        frame(&ws, cx);
+        draws.push(t.elapsed().as_secs_f64() * 1000.);
+    }
+    draws.sort_by(|a, b| a.total_cmp(b));
+    let p95 = draws[(draws.len() * 95 / 100).min(draws.len() - 1)];
+    println!(
+        "{name} at {width}: re-wrap layout frame(s) {layout_ms:.2} ms; glide frames median {:.2} ms, p95 {p95:.2} ms, max {:.2} ms",
+        draws[draws.len() / 2],
+        draws[draws.len() - 1]
     );
     crate::design::motion::freeze(None);
 }

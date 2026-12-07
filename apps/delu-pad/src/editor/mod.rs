@@ -33,6 +33,7 @@ mod subpages;
 pub mod table;
 pub mod vim;
 pub use delu_doc::editor::table_ops;
+mod reflow_anim;
 pub mod text;
 mod text_drag;
 mod text_reflow;

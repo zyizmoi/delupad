@@ -581,6 +581,9 @@ pub struct RichTextElement {
     /// A text drag is moving this block's words: paint each glyph at its
     /// interpolated offset and hide the lifted run.
     pub reflow: Option<Rc<ReflowPaint>>,
+    /// The animated re-wrap of a width change (`reflow_anim`): registered in the measured layout,
+    /// painted with the same per-unit table the drag uses.
+    pub reflow_anim: Option<Rc<RefCell<super::reflow_anim::ReflowAnim>>>,
     pub hidden: Option<Range<usize>>,
     /// Vim outside Insert: the caret covers the character under it.
     pub block_caret: bool,
@@ -618,6 +621,13 @@ pub struct Prepared {
     /// The longest line, the width of a `fit_content` element.
     width: Pixels,
     eqs: Vec<Rc<EqGeom>>,
+}
+
+/// What `request_layout` hands to `prepaint`: the shaped layout measured for this frame, and the
+/// re-wrap paint table the measured closure registered when the text column's width changed.
+pub struct LayoutState {
+    prepared: Rc<RefCell<Option<Prepared>>>,
+    reflow: Rc<RefCell<Option<Rc<ReflowPaint>>>>,
 }
 
 /// The equation box is `vertical-align: middle`: its centre sits this
@@ -1570,7 +1580,7 @@ pub fn build_runs(
 }
 
 impl Element for RichTextElement {
-    type RequestLayoutState = Rc<RefCell<Option<Prepared>>>;
+    type RequestLayoutState = LayoutState;
     type PrepaintState = Prepaint;
 
     fn id(&self) -> Option<ElementId> {
@@ -1588,7 +1598,10 @@ impl Element for RichTextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let state: Rc<RefCell<Option<Prepared>>> = Rc::new(RefCell::new(None));
+        let state = LayoutState {
+            prepared: Rc::new(RefCell::new(None)),
+            reflow: Rc::new(RefCell::new(None)),
+        };
         // The web build's Arabic and Hebrew faces are registered on the first block that shows
         // one (script_fonts); this redraw lets blocks shaped earlier pick them up.
         if crate::script_fonts::ensure(&self.text.text, cx) {
@@ -1716,7 +1729,11 @@ impl Element for RichTextElement {
         } else {
             style.size.width = relative(1.).into()
         }
-        let st = state.clone();
+        let st = state.prepared.clone();
+        let anim = self.reflow_anim.clone();
+        let reflow_id = self.id;
+        let reflow_placeholder = self.placeholder.is_some() && self.text.is_empty();
+        let paint_slot = state.reflow.clone();
         // A shaped line and its row heights only depend on the block's text, its look and the
         // width. Anything with eq/board-specific layout has geometry from closures we cannot
         // key, so it takes the old path. The theme generation covers font and zoom changes.
@@ -1759,6 +1776,22 @@ impl Element for RichTextElement {
                 if let Some(key) = key
                     && let Some(p) = cache.borrow().prepared(key)
                 {
+                    // A width that was shaped before (the landing's closed width often was, in
+                    // the frames before the sidebar opened) hits this cache: the re-wrap must
+                    // register here too, or the frame that changed the width paints unglided.
+                    if let (true, Some(anim), [line]) =
+                        (cacheable, anim.as_ref(), p.lines.as_slice())
+                    {
+                        let paint = anim.borrow_mut().paragraph(super::reflow_anim::Paragraph {
+                            id: reflow_id,
+                            text: text.as_ref(),
+                            line: &line.1.unwrapped_layout,
+                            line_height: p.line_height,
+                            wrap_width: p.wrap_width,
+                            placeholder: reflow_placeholder,
+                        });
+                        *paint_slot.borrow_mut() = paint;
+                    }
                     let w = if fit { p.width } else { px(0.) };
                     *st.borrow_mut() = Some(p.clone());
                     return size(known.width.unwrap_or(w), p.height);
@@ -1893,6 +1926,23 @@ impl Element for RichTextElement {
                 if let Some(key) = key {
                     cache.borrow_mut().remember(key, &prepared);
                 }
+                // The animated re-wrap: this width change's table for the row's words, if the
+                // column moved and the paragraph can glide (one plain hard line, laid out the
+                // same way by `text_reflow`). Registered here, before prepaint, so the rows after
+                // it know their height change on the same frame.
+                if let (true, Some(anim), [line]) =
+                    (cacheable, anim.as_ref(), prepared.lines.as_slice())
+                {
+                    let paint = anim.borrow_mut().paragraph(super::reflow_anim::Paragraph {
+                        id: reflow_id,
+                        text: text.as_ref(),
+                        line: &line.1.unwrapped_layout,
+                        line_height: prepared.line_height,
+                        wrap_width: prepared.wrap_width,
+                        placeholder: reflow_placeholder,
+                    });
+                    *paint_slot.borrow_mut() = paint;
+                }
                 *st.borrow_mut() = Some(prepared);
                 size(width, h)
             });
@@ -1909,12 +1959,21 @@ impl Element for RichTextElement {
         _cx: &mut App,
     ) -> Self::PrepaintState {
         let bounds = self.spec.shifted(bounds);
-        let Some(p) = state.borrow_mut().take() else {
+        let Some(p) = state.prepared.borrow_mut().take() else {
             return Prepaint {
                 placed: vec![],
                 sx: px(0.),
             };
         };
+        // This frame's re-wrap table (registered in the measured layout), or the moving row's
+        // current one: the glyphs paint at the glide's offsets. A text drag's table wins.
+        if self.reflow.is_none() {
+            self.reflow = state.reflow.borrow().clone().or_else(|| {
+                self.reflow_anim
+                    .as_ref()
+                    .and_then(|a| a.borrow().paint(self.id))
+            });
+        }
         // Single-line fields scroll horizontally; wrapped ones never do.
         let sx = match &self.scroll {
             Some(cell) if !self.spec.wrap && p.lines.len() == 1 => {
