@@ -158,7 +158,8 @@ fi
 if (( personal )); then
   feature_list+=(personal)
   # The repo's CPU budget (docs/development/build-budget.md) for a heavy build on the owner's Mac.
-  export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}
+  # Unconditional: scripts/cargo-cache.sh fills an unset CARGO_BUILD_JOBS with the single-build default.
+  export CARGO_BUILD_JOBS=3
 fi
 # `--trace` for a build that can record a phone trace; the personal build has it through perf-hud.
 if (( trace )); then
