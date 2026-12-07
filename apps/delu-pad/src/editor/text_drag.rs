@@ -1753,6 +1753,21 @@ impl Editor {
                 .map(|b| Bounds::new(b.origin + origin, b.size))
                 .collect()
         };
+        debug_assert!(
+            self.pos_at_drag(at).is_none_or(|(p, _)| p.block == block),
+            "the slot's block and the hit test must agree"
+        );
+        {
+            let cache = self.cache.borrow();
+            if let (Some(l), Some(gap)) = (cache.get(&target.block), gap_rects.first()) {
+                let caret = l.position_for(byte_offset);
+                debug_assert!(
+                    (gap.top() - caret.y).abs() <= px(0.5)
+                        && (gap.left() - caret.x).abs() <= px(0.5),
+                    "the gap and the caret must share one origin"
+                );
+            }
+        }
         if let Some(d) = self.text_drag.as_mut() {
             d.frame = Some(DragFrame {
                 pointer: at,
