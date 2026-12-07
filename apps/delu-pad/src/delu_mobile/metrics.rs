@@ -289,6 +289,18 @@ thread_local! {
     static SIDEBAR_W: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     static SIDEBAR_P: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     static SIDEBAR_MOVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PANE: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+}
+
+/// Records the page pane's width this frame (the window less the sidebar's room): the space a
+/// margin drawn beside the text has, for keeping its cards inside the window during a glide.
+pub(crate) fn set_pane_w(w: f32) {
+    PANE.with(|c| c.set(w));
+}
+
+/// The page pane's width this frame.
+pub(crate) fn pane_w() -> f32 {
+    PANE.with(std::cell::Cell::get)
 }
 
 /// Records the page's x offset this frame: the sidebar's room moving, in px (motion-v2 step 3).
