@@ -107,12 +107,9 @@ codegen-units = 16
 
 # The app crate is rebuilt on nearly every edit and is mostly GPUI glue (the heavy generic code is in the optimised
 # dependencies), so it stays at opt-level 0: an incremental rebuild of it took 48 s at opt-level 1 and 10 s at 0.
+# This package override also reaches the `cargo test` binary: its rustc invocation carries no opt-level flag
+# (measured with `cargo test -p delu-pad --no-run -v`), so it is already 0 and needs no test-profile entry.
 [profile.dev.package.delu-pad]
-opt-level = 0
-
-# `cargo test` builds the final test executable with the test profile, not the dev profile, so the override
-# above does not reach the app's test binary. Keep it at the same opt-level as the dev build.
-[profile.test.package.delu-pad]
 opt-level = 0
 
 [profile.dev.package."*"]
