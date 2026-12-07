@@ -497,6 +497,10 @@ pub struct TextSpec {
     /// Drawn this far from where layout puts it: less than a device pixel,
     /// which layout rounds positions to (board text: where the board's is).
     pub shift: Point<Pixels>,
+    /// Settled y offset the parent paints this block at during a text drag.
+    /// The cached layout keeps the unshifted origin so paint, hit tests, gaps
+    /// and drops all answer in one coordinate space (QA 73 N13).
+    pub drag_shift: Pixels,
     /// Inline formulas sized to the text (`FONT_PX` × size / body size) and
     /// kept inside the line box (captions: their field shows the source while
     /// typed in, so a row grown for a formula would jump on leaving it).
@@ -535,6 +539,7 @@ impl TextSpec {
             metrics: None,
             breaks: None,
             shift: Point::default(),
+            drag_shift: px(0.),
             caption_math: false,
         }
     }
@@ -3226,30 +3231,19 @@ pub(crate) fn wrap_spaced(
     out
 }
 
-/// Pos helper for callers that hit-test across blocks.
+/// Pos helper for callers that hit-test across blocks. The cache holds the
+/// stable origin during a text drag; a speculative gap's paint shift must not
+/// be added again here (QA 73 N13).
 pub fn hit_test(
     cache: &SharedLayoutCache,
     p: Point<Pixels>,
     candidates: &[BlockId],
 ) -> Option<(Pos, bool)> {
-    hit_test_with_shift(cache, p, candidates, |_| px(0.))
-}
-
-/// Hit-test painted block bounds. A speculative gap shifts the rows of blocks
-/// after it; their cached bounds are the stable layout and cannot answer a
-/// pointer sitting on a shifted row (QA 69 N13).
-pub fn hit_test_with_shift(
-    cache: &SharedLayoutCache,
-    p: Point<Pixels>,
-    candidates: &[BlockId],
-    shift: impl Fn(BlockId) -> Pixels,
-) -> Option<(Pos, bool)> {
     let cache = cache.borrow();
     let mut best: Option<(f32, f32, BlockId)> = None;
     for id in candidates {
         let Some(l) = cache.get(id) else { continue };
-        let dy_shift = shift(*id);
-        let b = Bounds::new(l.bounds.origin + point(px(0.), dy_shift), l.bounds.size);
+        let b = l.bounds;
         let dy = if p.y < b.top() {
             f32::from(b.top() - p.y)
         } else if p.y > b.bottom() {
@@ -3274,7 +3268,7 @@ pub fn hit_test_with_shift(
     }
     let (_, _, id) = best?;
     let l = cache.get(&id)?;
-    let (offset, at_row_end) = l.caret_for(p - point(px(0.), shift(id)));
+    let (offset, at_row_end) = l.caret_for(p);
     Some((Pos::new(id, offset), at_row_end))
 }
 

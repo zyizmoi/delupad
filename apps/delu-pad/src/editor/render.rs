@@ -460,7 +460,9 @@ impl R<'_> {
 
     fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
         if crate::settings::feishu() {
-            return self.spec_for_feishu(b, env);
+            let mut spec = self.spec_for_feishu(b, env);
+            spec.drag_shift = self.ed.text_reflow_shift_to(b.id);
+            return spec;
         }
 
         let st = theme::style();
@@ -502,6 +504,7 @@ impl R<'_> {
             }
         }
         footnote_def_style(b, &mut spec, Theme::text_caption());
+        spec.drag_shift = self.ed.text_reflow_shift_to(b.id);
         spec
     }
 
@@ -1169,6 +1172,7 @@ impl R<'_> {
             metrics: None,
             breaks: None,
             shift: Point::default(),
+            drag_shift: px(0.),
             caption_math: false,
         };
         // Line numbers follow the wrapped rows of the last layout.
@@ -3749,6 +3753,7 @@ impl R<'_> {
             metrics: None,
             breaks: None,
             shift: Point::default(),
+            drag_shift: px(0.),
             caption_math: false,
         };
         // Line numbers follow the wrapped rows of the last layout.

@@ -1468,10 +1468,30 @@ impl Core {
         // The destination joins are decided by the characters actually
         // adjacent to the run after the paste.
         let shift = self.join_seam(start.block, start.offset, dest_seam);
-        if shift > 0 {
-            start.offset += 1;
+        if shift != 0 {
+            // A removed or added space moves the run's offsets too: rebasing
+            // only an added space cuts the following word (QA 73 X1).
+            let text = self
+                .text_of(start.block)
+                .map(|t| t.text.as_str())
+                .unwrap_or("");
+            let len = text.len();
+            let rebase = |off: usize| {
+                let mut off = (off as isize + shift).clamp(0, len as isize) as usize;
+                if shift > 0 {
+                    while off < len && !text.is_char_boundary(off) {
+                        off += 1;
+                    }
+                } else {
+                    while off > 0 && !text.is_char_boundary(off) {
+                        off -= 1;
+                    }
+                }
+                off
+            };
+            start.offset = rebase(start.offset);
             if end.block == start.block && end.offset >= start.offset {
-                end.offset += 1;
+                end.offset = rebase(end.offset);
             }
         }
         let trail = self.join_seam(end.block, end.offset, dest_seam);
