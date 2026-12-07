@@ -4833,7 +4833,7 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, quick: bo
     };
     let label = |what: &str| format!("{width} {what} ({})", if quick { "Today" } else { "note" });
     let check = |f: &SideMoveFrame, what: &str| {
-        let inset = f32::from(crate::design::chrome::leading_inset());
+        let inset = crate::design::chrome::leading_inset();
         if let Some(panel) = f.panel {
             assert!(
                 (f32::from(panel.size.width) - f.sb_w).abs() <= 1.5,
@@ -4900,21 +4900,21 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, quick: bo
             crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
             let f = one(cx);
             check(&f, &format!("{what} {ms}"));
-            if let (Some(last), Some(now)) = (frames.last(), f.title) {
-                if let Some(before) = last.title {
-                    if out {
-                        assert!(
-                            now.left() <= before.left() + px(0.01),
-                            "{}: the title went back at {ms} ms: {before:?} -> {now:?}",
-                            label(what)
-                        );
-                    } else {
-                        assert!(
-                            now.left() >= before.left() - px(0.01),
-                            "{}: the title went back at {ms} ms: {before:?} -> {now:?}",
-                            label(what)
-                        );
-                    }
+            if let Some(now) = f.title
+                && let Some(before) = frames.last().and_then(|last| last.title)
+            {
+                if out {
+                    assert!(
+                        now.left() <= before.left() + px(0.01),
+                        "{}: the title went back at {ms} ms: {before:?} -> {now:?}",
+                        label(what)
+                    );
+                } else {
+                    assert!(
+                        now.left() >= before.left() - px(0.01),
+                        "{}: the title went back at {ms} ms: {before:?} -> {now:?}",
+                        label(what)
+                    );
                 }
             }
             frames.push(f);
@@ -11025,7 +11025,7 @@ fn text_drag_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext)
     draw(cx, &ws, (1440., 900.));
     let blocks = text_blocks(&ws, cx);
     let (a, _) = blocks[0];
-    let (under, under_bounds) = blocks
+    let (under, _) = blocks
         .iter()
         .map(|(id, _)| (*id, block_bounds(&ws, cx, *id)))
         .min_by(|(_, a), (_, b)| {
@@ -11036,6 +11036,8 @@ fn text_drag_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext)
         .expect("a paragraph near y 687");
     select_text(&ws, cx, a, 0, 3);
     draw(cx, &ws, (1440., 900.));
+    // Bounds after the selection's own layout pass: the page may have scrolled under the test.
+    let under_bounds = block_bounds(&ws, cx, under);
     let press = caret_point(&ws, cx, a, 1) + point(px(1.), px(1.));
     let target = point(px(350.), under_bounds.top() + px(8.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());

@@ -235,7 +235,9 @@
       "responsive-before-*.png",
       "responsive-after-*.png",
       "responsive-android-*.png",
-      "graph-entry/*.png"
+      "graph-entry/*.png",
+      "text-drag-v5/*.png",
+      "text-drag-v6/*.png"
     ]
   }
 }
