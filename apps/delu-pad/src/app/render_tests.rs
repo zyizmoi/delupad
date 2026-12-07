@@ -14840,3 +14840,37 @@ fn a_frame_without_a_measured_width_lays_out_for_the_pane(cx: &mut TestAppContex
     });
     assert_eq!(width, 640., "the page viewport stood in for the pane");
 }
+
+/// A viewport change at a level with no glide still asks for the frame after it, so a frame
+/// that laid out from the pre-resize width cannot keep the old narrow page (web QA 72 N5's
+/// stale Off load).
+#[gpui::test]
+fn a_viewport_change_lays_out_even_with_no_motion(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    draw(cx, &ws, (1000., 900.));
+    let narrow = cx.update(|window, _| window.debug_bounds("page-text").expect("page text"));
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    frame(&ws, cx);
+    // The resize frame asks for the one after it, at every level; the browser's loop delivers
+    // it, and this test does the same. Off must not stay on the narrow layout (web QA 72 N5).
+    let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert!(ran >= 1, "the resize frame asked for no follow-up");
+    cx.update(|window, cx| {
+        ws.update(cx, |_, cx| cx.notify());
+        window.draw(cx).clear(cx);
+    });
+    let wide = cx.update(|window, _| window.debug_bounds("page-text").expect("page text"));
+    assert!(
+        (wide.origin.x - (narrow.origin.x + px(32.))).abs() < px(0.5),
+        "the follow-up frame did not lay out at 1440: {narrow:?} -> {wide:?}"
+    );
+    let (active, blocks, change, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && blocks == 0 && change.is_none(),
+        "Off animated the resize: {blocks} rows, {change:?}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::set_reflow_for_test(false);
+}

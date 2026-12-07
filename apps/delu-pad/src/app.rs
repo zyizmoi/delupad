@@ -4422,6 +4422,7 @@ impl Workspace {
         // A viewport change can be one frame behind in the editor (its cached view may lay out
         // from the width its prepaint reported before the resize): ask for the frame after it,
         // at every level, Off included, so a level with no glide still lays out (web QA 72 N5).
+        let viewport_changed = self.last_viewport.replace(vs).is_some_and(|was| was != vs);
         let shape_changed = shape_now != self.margin_shape;
         self.margin_shape = shape_now;
         crate::delu_mobile::metrics::set_shape(shape_now);
@@ -4437,6 +4438,9 @@ impl Workspace {
             .detach();
         }
         if shape_changed {
+            window.request_animation_frame();
+        }
+        if viewport_changed {
             window.request_animation_frame();
         }
         // the cached regions are made before the elements that borrow `self` for the bars' fades
