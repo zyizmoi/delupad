@@ -26,6 +26,12 @@ if [ "${RUSTC_WRAPPER:-}" = sccache ]; then
   unset delu_basedirs delu_main delu_top
 fi
 
+# The build queue runs one Rust build at a time, so a single queued build can use more of the 18-core
+# reference Mac than CI's three jobs per Dagu step (docs/development/build-budget.md). CI's explicit
+# CARGO_BUILD_JOBS=3, the Android personal build's 3 and the Linux images' 3 all keep their values;
+# this only fills an unset one. The Android debug APK is a single queued dev build, so 6 is in budget.
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}
+
 # Low priority, so the owner's interactive apps always win over a build (docs/development/build-budget.md).
 # Raises this shell's niceness to DELU_NICE (default 10; 0 turns it off). Every cargo, rustc, wasm-opt and test
 # process started from here inherits it. rustc runs inside the sccache server when sccache is the wrapper, and a
