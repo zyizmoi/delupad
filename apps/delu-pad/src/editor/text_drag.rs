@@ -498,24 +498,21 @@ struct GapReflow {
 
 impl GapReflow {
     fn start(ed: &Editor, block: BlockId, gap_rows: Vec<Pixels>) -> Option<Self> {
-        let (text, line, bounds, lh) = {
+        let (text, units, bounds, lh) = {
             let cache = ed.cache.borrow();
             let l = cache.get(&block)?;
             if l.lines.len() != 1 {
                 return None;
             }
-            (
-                ed.core.text_of(block)?.text.clone(),
-                l.lines[0].1.clone(),
-                l.bounds,
-                l.line_height,
-            )
+            let text = ed.core.text_of(block)?.text.clone();
+            let units = text_reflow::units_painted(&text, &l.lines[0].1.unwrapped_layout, l, 0..0);
+            (text, units, l.bounds, l.line_height)
         };
         if text.contains('\n') || text.contains('\u{fffc}') {
             return None;
         }
         let width = bounds.size.width;
-        let mut units = text_reflow::units(&text, &line.unwrapped_layout, 0..0);
+        let mut units = units;
         if units.is_empty() {
             return None;
         }
@@ -850,18 +847,6 @@ impl Editor {
         }
         if closing_settled {
             d.closing_gap = None;
-        }
-        if let Some(block) = d.gap_reflow.as_ref().map(|g| g.block) {
-            let origin = self.cache.borrow().get(&block).map(|l| l.bounds.origin);
-            if let (Some(origin), Some(g)) = (origin, d.gap_reflow.as_mut()) {
-                g.origin = origin;
-            }
-        }
-        if let Some(block) = d.closing_gap.as_ref().map(|g| g.block) {
-            let origin = self.cache.borrow().get(&block).map(|l| l.bounds.origin);
-            if let (Some(origin), Some(g)) = (origin, d.closing_gap.as_mut()) {
-                g.origin = origin;
-            }
         }
         let done = !moving && d.phase == Phase::Cancelling;
         if done {
@@ -1294,29 +1279,35 @@ impl Editor {
                     };
                 if let Some(slot) = slot {
                     let text_len = self.core.text_of(block).map_or(0, |t| t.text.len());
-                    let pos = Pos::new(
-                        block,
-                        text_reflow::offset_at(
-                            &self
-                                .text_drag
-                                .as_ref()
-                                .unwrap()
-                                .gap_reflow
-                                .as_ref()
-                                .unwrap()
-                                .units,
-                            text_len,
-                            slot,
-                        ),
-                    );
-                    if self.core.can_move_range((source.anchor, source.head), pos) {
-                        target = Some(pos);
-                        if let Some(g) = self.text_drag.as_mut().and_then(|d| d.gap_reflow.as_mut())
-                        {
-                            let insert = text_reflow::insertion(&g.units, pos.offset);
-                            if g.insert != insert {
-                                g.retarget(insert);
-                            }
+                    let (pos, end_pos) = {
+                        let g = self
+                            .text_drag
+                            .as_ref()
+                            .and_then(|d| d.gap_reflow.as_ref())
+                            .expect("the gap just retargeted");
+                        let local = at - g.origin;
+                        let pos =
+                            Pos::new(g.block, text_reflow::offset_at(&g.units, text_len, slot));
+                        // A gap is already painted: a refused edit falls back
+                        // to this row's end, never to a cancel.
+                        let end_slot = g.slot_at(point(px(1_000_000.), local.y)).unwrap_or(slot);
+                        let end_pos = Pos::new(
+                            g.block,
+                            text_reflow::offset_at(&g.units, text_len, end_slot),
+                        );
+                        (pos, end_pos)
+                    };
+                    let target_pos = if self.core.can_move_range((source.anchor, source.head), pos)
+                    {
+                        pos
+                    } else {
+                        end_pos
+                    };
+                    target = Some(target_pos);
+                    if let Some(g) = self.text_drag.as_mut().and_then(|d| d.gap_reflow.as_mut()) {
+                        let insert = text_reflow::insertion(&g.units, target_pos.offset);
+                        if g.insert != insert {
+                            g.retarget(insert);
                         }
                     }
                 }
