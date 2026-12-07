@@ -1911,7 +1911,12 @@ impl Editor {
                 }
                 if let Some(g) = self.text_drag.as_ref().and_then(|d| d.gap_reflow.as_ref()) {
                     let local = at - g.origin;
-                    let slot = g.slot_at(local).unwrap_or(0);
+                    let mut slot = g.slot_at(local).unwrap_or(0);
+                    // The first few pixels are the column's left padding, not
+                    // the interior of a one-letter word (QA 73 P5 start).
+                    if local.x <= px(6.) && local.y < g.line_height {
+                        slot = 0;
+                    }
                     let g_block = g.block;
                     let text_len = self.core.text_of(g_block).map_or(0, |t| t.text.len());
                     let byte_offset = text_reflow::offset_at(&g.units, text_len, slot);
@@ -2394,6 +2399,11 @@ impl Editor {
                 "block": p.block.0,
                 "offset": p.offset,
             })),
+            "targetOriginY": self.cache.borrow().get(&f.target.block).map(|l| f32::from(l.bounds.origin.y)),
+            "hitOriginY": hit.and_then(|p| self.cache.borrow().get(&p.block).map(|l| f32::from(l.bounds.origin.y))),
+            "targetShift": f32::from(self.text_reflow_shift_to(f.target.block)),
+            "hitShift": hit.map(|p| f32::from(self.text_reflow_shift_to(p.block))),
+            "gapOriginY": f32::from(f.carry.gap_origin.y),
         })
         .to_string()
     }
