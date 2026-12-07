@@ -1,6 +1,8 @@
 #!/bin/zsh
 # Debug build on an Android emulator: build the APK (scripts/android-build.sh), boot the AVD if no device
 # is attached, wait for it to boot, install the APK over the old one, launch the app and follow its logcat.
+# The app's first launch unpacks the demo library (assets/demo.qmdb) into files/Demo, as the packaged app does;
+# later launches keep its edits.
 #   scripts/android-dev.sh                       all of it; logcat runs until Ctrl-C
 #   AVD=delu_tablet scripts/android-dev.sh       another AVD (default delu_phone)
 #   ATTACH_ORCA=1 scripts/android-dev.sh         also runs 'orca emulator attach <avd>'
