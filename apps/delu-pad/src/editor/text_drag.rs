@@ -9,7 +9,7 @@
 //! The speculative paragraph layout, the exact-width gap and the per-word
 //! spring live in this module; no glyph is shaped while the drag animates.
 
-use super::core::{Pos, Selection, TITLE};
+use super::core::{Pos, Selection, TITLE, word_at};
 use super::reflow_anim;
 use super::text::{ReflowPaint, UnitShift};
 use super::text_reflow;
@@ -69,9 +69,9 @@ struct CarryShape {
     font: Font,
     font_size: Pixels,
     line_height: Pixels,
-    /// Microseconds the would-be layout took at this slot.
-    #[allow(dead_code, reason = "read by the slot-cost test probe")]
-    cost_us: u32,
+    /// Units measured for this shape: the run only, never the whole paragraph.
+    #[allow(dead_code, reason = "read by the deterministic shaping test probe")]
+    shaped_units: usize,
 }
 
 /// Painted word divs carry fixed debug selectors so a test can read their
@@ -138,7 +138,7 @@ impl CarryShape {
             font: carry_font(None),
             font_size: px(crate::editor_theme::body_size()),
             line_height: px(crate::editor_theme::body_line()),
-            cost_us: 0,
+            shaped_units: 0,
         }
     }
 
@@ -218,6 +218,9 @@ pub(super) struct TextDrag {
     frame: Option<DragFrame>,
     /// Pointer minus the run's top-left at the lift (window coordinates).
     pub grab: Point<Pixels>,
+    /// Horizontal distance from the grabbed word's left edge to the press:
+    /// the overlay keeps that point under the pointer (QA 75 N41).
+    grab_in_word: Pixels,
     /// The live reflow of the run's paragraph while it is Moving or returning.
     reflow: Option<Reflow>,
     /// The gap opened in the block under the pointer when the run is not
@@ -260,6 +263,7 @@ impl TextDrag {
             gap_reflow: None,
             closing_gap: None,
             carried: None,
+            grab_in_word: px(0.),
             grab_word: 0,
             shape_calls: 0,
             inline: false,
@@ -1423,17 +1427,31 @@ impl Editor {
         let grab = self
             .selection_bounds()
             .map_or(Point::default(), |b| press - b.origin);
-        let grab_word = self
+        let (grab_word, grab_in_word) = self
             .pos_at_drag(press)
             .map(|(p, _)| {
                 let start = (d.source.anchor.offset.min(d.source.head.offset)).min(p.offset);
                 let byte = p.offset.saturating_sub(start);
-                carried.as_ref().map_or(0, |c| {
+                let word = carried.as_ref().map_or(0, |c| {
                     let at = c.text.floor_char_boundary(byte.min(c.text.len()));
                     c.text[..at].bytes().filter(|b| *b == b' ').count()
-                })
+                });
+                // The press need not be on the word's left edge: keep its
+                // horizontal place in the run while it follows the pointer.
+                let in_word = self
+                    .core
+                    .text_of(p.block)
+                    .and_then(|t| {
+                        let text = t.text.as_str();
+                        let begin = word_at(text, p.offset.min(text.len())).start;
+                        self.cache.borrow().get(&p.block).map(|l| {
+                            (press.x - l.position_for(begin).x).clamp(px(0.), l.bounds.size.width)
+                        })
+                    })
+                    .unwrap_or(px(0.));
+                (word, in_word)
             })
-            .unwrap_or(0);
+            .unwrap_or((0, px(0.)));
         let inline = reflow.is_some() && carried.as_ref().is_none_or(|c| c.rows.len() <= 1);
         if let Some(d) = self.text_drag.as_mut() {
             d.at = at;
@@ -1444,6 +1462,7 @@ impl Editor {
             d.inline = inline;
             d.gap_reflow = None;
             d.grab_word = grab_word;
+            d.grab_in_word = grab_in_word;
             d.plain = false;
             d.closing_gap = None;
         }
@@ -1504,7 +1523,6 @@ impl Editor {
         offset: usize,
     ) -> Option<CarryShape> {
         let d = self.text_drag.as_ref()?;
-        let started = Instant::now();
         let carried = d.carried.as_ref()?;
         if carried.text.trim().is_empty() {
             return None;
@@ -1641,18 +1659,24 @@ impl Editor {
         let grab_word = d.grab_word.min(words.len().saturating_sub(1));
         let base = self.carried_bounds_for(at, win).origin;
         let anchor = words.get(grab_word).map_or(Point::default(), |w| w.at);
+        // `base` is pointer minus the whole run's press offset; the grabbed
+        // word then starts `in_word` left of the pointer.
+        let carry_grab = point(d.grab.x - d.grab_in_word, d.grab.y);
         let carry = CarryShape {
             key: (block, offset, d.plain),
             words,
             gap,
             gap_widths,
             gap_origin,
-            origin: point(base.x + d.grab.x - anchor.x, base.y + d.grab.y - anchor.y),
+            origin: point(
+                base.x + carry_grab.x - anchor.x,
+                base.y + carry_grab.y - anchor.y,
+            ),
             anchor,
             font,
             font_size,
             line_height,
-            cost_us: started.elapsed().as_micros().min(u32::MAX as u128) as u32,
+            shaped_units: run_units.len(),
         };
         let old = d.frame.as_ref().map(|f| &f.carry);
         Some(CarryShape::retarget(carry, old, reflow_anim::glide()))
@@ -2038,7 +2062,11 @@ impl Editor {
                 }
             } else if let Some(old) = old {
                 let mut s = old.carry.clone();
-                s.at_pointer(self.carried_bounds_for(at, win).origin, old.grab);
+                let in_word = self.text_drag.as_ref().map_or(px(0.), |d| d.grab_in_word);
+                s.at_pointer(
+                    self.carried_bounds_for(at, win).origin,
+                    point(old.grab.x - in_word, old.grab.y),
+                );
                 shape = Some(s);
             }
         }
@@ -2167,6 +2195,11 @@ impl Editor {
                     };
                     if moved.is_some() {
                         self.changed_preserving_viewport(window, cx);
+                        // The edit replaces the rows the press put focus in.
+                        // Restore it to the editor as Zed does after a drop
+                        // (vendor/zed/crates/gpui/src/window.rs:3012, focus):
+                        // the very next cmd-Z belongs to this note (QA 75 N35).
+                        window.focus(&self.focus, cx);
                     } else {
                         cx.notify();
                     }
@@ -2550,12 +2583,13 @@ impl Editor {
         ))
     }
 
-    /// Test-only: microseconds the last would-be layout took.
-    pub(crate) fn text_drag_shape_cost_debug(&self) -> u32 {
+    /// Test-only: how many units the last slot shaped. The work is bounded by
+    /// the run, not the note, without a wall-clock measurement under load.
+    pub(crate) fn text_drag_shape_units_debug(&self) -> usize {
         self.text_drag
             .as_ref()
             .and_then(|d| d.frame.as_ref())
-            .map_or(0, |f| f.carry.cost_us)
+            .map_or(0, |f| f.carry.shaped_units)
     }
 
     pub(crate) fn text_drag_moving_debug(&self) -> bool {
