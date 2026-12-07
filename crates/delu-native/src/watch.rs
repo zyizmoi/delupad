@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use delu_core::{Clock, Error as CoreError, IdGen, Vault, VaultPath, Workspace};
@@ -92,10 +92,7 @@ impl<B> WatchEventSource<B> {
     /// The next batch, waiting up to `timeout` for it.
     #[must_use]
     pub fn next_timeout(&self, timeout: Duration) -> Option<Result<B, notify::Error>> {
-        match self.events.recv_timeout(timeout) {
-            Ok(batch) => Some(batch),
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
-        }
+        self.events.recv_timeout(timeout).ok()
     }
 }
 

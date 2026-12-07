@@ -14,6 +14,12 @@
 //! ```
 
 #![cfg(feature = "watch-live")]
+// Reason: a native-only smoke test that really waits on the OS; it is not core logic and never
+// runs on wasm.
+#![allow(clippy::disallowed_methods)]
+// Reason: one canary, restart and rescan sequence; splitting it would hide the order the smoke
+// test asserts.
+#![allow(clippy::too_many_lines)]
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -118,14 +124,14 @@ fn stats(mut lat: Vec<Duration>) -> String {
         return "none".to_owned();
     }
     lat.sort();
-    let last = lat.len() - 1;
-    let at = |percent: usize| lat[(lat.len() * percent / 100).min(last)];
+    let end = lat.len() - 1;
+    let at = |percent: usize| lat[(lat.len() * percent / 100).min(end)];
     format!(
         "min {:?} / median {:?} / p90 {:?} / max {:?} ({} writes)",
         lat[0],
         at(50),
         at(90),
-        lat[last],
+        lat[end],
         lat.len()
     )
 }
