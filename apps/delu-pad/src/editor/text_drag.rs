@@ -494,7 +494,6 @@ impl GapReflow {
             return None;
         }
         let width = bounds.size.width;
-        let units = units;
         if units.is_empty() {
             return None;
         }
