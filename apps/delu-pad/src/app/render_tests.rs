@@ -10329,10 +10329,9 @@ fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::desig
             gpui::Modifiers::none(),
         );
         draw(cx, &ws, (1200., 800.));
-        let (pointer, grab, frame_block, _slot, inline, gaps, carried) =
+        let (pointer, _grab, frame_block, _slot, inline, gaps, carried) =
             drag_frame(&ws, cx).expect("a frame");
         assert_eq!(frame_block, block);
-        let want = pointer - grab;
         let b = block_bounds(&ws, cx, block);
         if inline {
             assert!(!gaps.is_empty(), "the source gap is open");
@@ -10346,8 +10345,8 @@ fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::desig
             assert!(carried.is_some(), "the frame carries the run");
             let c = overlay_bounds(&ws, cx).expect("the carried overlay");
             assert!(
-                c.contains(&want),
-                "the overlay holds pointer-grab: {c:?} {want:?}"
+                c.contains(&pointer),
+                "the overlay holds the pointer: {c:?} {pointer:?}"
             );
             let win = window_bounds(cx);
             assert!(c.left() >= win.left() && c.right() <= win.right());
@@ -10541,6 +10540,129 @@ fn text_drag_hidden_source_run_is_not_painted(cx: &mut TestAppContext) {
         painted.iter().all(|(index, _)| !(0..5).contains(index)),
         "the hidden source run was painted: {painted:?}"
     );
+}
+
+fn text_drag_deadline_snaps(
+    cx: &mut TestAppContext,
+    level: crate::design::motion::Level,
+    width: f32,
+) {
+    crate::design::motion::set_test_level(Some(level));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nfirst paragraph one two three four five six seven eight nine ten\n\nsecond paragraph eleven twelve thirteen fourteen fifteen sixteen\n\nthird paragraph seventeen eighteen nineteen twenty\n",
+    );
+    draw(cx, &ws, (width, 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, _) = blocks[1];
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (width, 800.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, b, 8);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (width, 800.));
+    std::thread::sleep(std::time::Duration::from_millis(520));
+    let source = painted_glyphs(&ws, cx, a);
+    let target = painted_glyphs(&ws, cx, b);
+    assert!(!source.is_empty() && !target.is_empty());
+    let heavy = |a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>| {
+        let w = (a.right().min(b.right()) - a.left().max(b.left())).max(px(0.));
+        let same_row = (a.top() - b.top()).abs() < px(1.);
+        same_row && w > px(6.)
+    };
+    for (i, (_, a)) in source.iter().enumerate() {
+        for (_, b) in &source[i + 1..] {
+            assert!(
+                !heavy(a, b),
+                "source overlap after the deadline: {a:?} {b:?}"
+            );
+        }
+    }
+    for (i, (_, a)) in target.iter().enumerate() {
+        for (_, b) in &target[i + 1..] {
+            assert!(
+                !heavy(a, b),
+                "target overlap after the deadline: {a:?} {b:?}"
+            );
+        }
+    }
+    let moving = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.text_drag_moving_debug(), e.text_drag_closing_debug())
+    });
+    assert_eq!(moving, (false, false), "the deadline snapped at {level:?}");
+}
+
+#[gpui::test]
+fn text_drag_deadline_snaps_at_off(cx: &mut TestAppContext) {
+    text_drag_deadline_snaps(cx, crate::design::motion::Level::Off, 1200.);
+}
+
+#[gpui::test]
+fn text_drag_deadline_snaps_at_gentle(cx: &mut TestAppContext) {
+    text_drag_deadline_snaps(cx, crate::design::motion::Level::Gentle, 1200.);
+}
+
+#[gpui::test]
+fn text_drag_deadline_snaps_at_playful_on_a_wrap(cx: &mut TestAppContext) {
+    text_drag_deadline_snaps(cx, crate::design::motion::Level::Playful, 390.);
+}
+
+#[gpui::test]
+fn text_drag_grab_is_press_minus_the_painted_run(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, "# N\n\nfirst paragraph one two three\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let (selection, expected) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let range = e
+            .core
+            .range_in(block, &e.core.units())
+            .expect("a selection");
+        let expected = e
+            .cache
+            .borrow()
+            .get(&block)
+            .expect("laid out")
+            .rects_for(range)
+            .into_iter()
+            .reduce(|a, b| {
+                gpui::Bounds::from_corners(
+                    point(a.left().min(b.left()), a.top().min(b.top())),
+                    point(a.right().max(b.right()), a.bottom().max(b.bottom())),
+                )
+            });
+        (e.text_drag_selection_bounds_debug(), expected)
+    });
+    assert_eq!(
+        selection, expected,
+        "selection bounds are the painted rects"
+    );
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, 20);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let grab = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_grab_debug()
+    });
+    assert_eq!(grab, selection.map(|b| press - b.origin));
 }
 
 #[gpui::test]
@@ -10874,6 +10996,51 @@ fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
         "Escape starts the return: {phase:?}"
     );
     assert_eq!(body_text(&ws, cx, block), "one two three four five");
+}
+
+fn text_drag_escape_settles(cx: &mut TestAppContext, level: crate::design::motion::Level) {
+    crate::design::motion::set_test_level(Some(level));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("escape");
+    for _ in 0..80 {
+        draw(cx, &ws, (1200., 800.));
+        let phase = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_phase_debug()
+        });
+        if phase.0.is_none() {
+            assert_eq!(body_text(&ws, cx, block), "one two three four five");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    panic!("Escape did not settle at {level:?}");
+}
+
+#[gpui::test]
+fn text_drag_escape_settles_at_playful(cx: &mut TestAppContext) {
+    text_drag_escape_settles(cx, crate::design::motion::Level::Playful);
+}
+
+#[gpui::test]
+fn text_drag_escape_settles_at_gentle(cx: &mut TestAppContext) {
+    text_drag_escape_settles(cx, crate::design::motion::Level::Gentle);
 }
 
 #[gpui::test]

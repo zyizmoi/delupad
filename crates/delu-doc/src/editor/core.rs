@@ -1393,6 +1393,20 @@ impl Core {
         let (s, e, mapped) = self.plan_move(source, to)?;
         let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
         let dest_mid = self.mid_word_at(to.block, to.offset);
+        let source_space = self.char_at(s.block, s.offset) == Some(' ')
+            || self.char_before(e.block, e.offset) == Some(' ');
+        let source_seam = if source_space {
+            Seam::RestoreOne
+        } else if source_mid {
+            Seam::NoChange
+        } else {
+            Seam::InsertOne
+        };
+        let dest_seam = if dest_mid {
+            Seam::NoChange
+        } else {
+            Seam::InsertOne
+        };
         // Extract from the selection (selected_blocks_content reads `sel`).
         self.sel = Selection { anchor: s, head: e };
         let blocks = self.selected_blocks_content();
@@ -1405,7 +1419,7 @@ impl Core {
         let mut mapped = mapped;
         // The source join is normalized from the characters actually left
         // beside each other, not from how the selection cut a word.
-        let shift = self.join_seam(s.block, s.offset, !source_mid);
+        let shift = self.join_seam(s.block, s.offset, source_seam);
         if shift != 0 && mapped.block == s.block && mapped.offset >= s.offset {
             mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
         }
@@ -1427,14 +1441,14 @@ impl Core {
         let (mut start, mut end) = self.paste_blocks_now(blocks)?;
         // The destination joins are decided by the characters actually
         // adjacent to the run after the paste.
-        let shift = self.join_seam(start.block, start.offset, !dest_mid);
+        let shift = self.join_seam(start.block, start.offset, dest_seam);
         if shift > 0 {
             start.offset += 1;
             if end.block == start.block && end.offset >= start.offset {
                 end.offset += 1;
             }
         }
-        let trail = self.join_seam(end.block, end.offset, !dest_mid);
+        let trail = self.join_seam(end.block, end.offset, dest_seam);
         if trail < 0 && end.offset > 0 {
             end.offset -= 1;
         }
@@ -1446,6 +1460,16 @@ impl Core {
         // put the selection on the nearest text unit before returning it.
         self.fix_selection();
         Some((self.sel.anchor, self.sel.head))
+    }
+
+    fn char_at(&self, id: BlockId, at: usize) -> Option<char> {
+        let t = self.text_of(id)?;
+        t.text.get(at..)?.chars().next()
+    }
+
+    fn char_before(&self, id: BlockId, at: usize) -> Option<char> {
+        let t = self.text_of(id)?;
+        t.text.get(..at.min(t.text.len()))?.chars().next_back()
     }
 
     /// Whether `at` sits inside a word: both neighbours are alphanumeric.
@@ -1462,13 +1486,16 @@ impl Core {
     /// Normalize the seam at `at` in `id`: collapse a double space, remove a
     /// block-edge space, or add the one space the adjacent characters need.
     /// Returns the byte shift.
-    fn join_seam(&mut self, id: BlockId, at: usize, insert: bool) -> isize {
+    fn join_seam(&mut self, id: BlockId, at: usize, seam: Seam) -> isize {
         let Some(t) = self.text_of(id).map(|t| t.text.clone()) else {
             return 0;
         };
         let at = at.min(t.len());
         let before = t[..at].chars().next_back();
         let after = t[at..].chars().next();
+        if seam == Seam::NoChange {
+            return 0;
+        }
         match (before, after) {
             (Some(' '), Some(' ')) => {
                 self.text_mut(id)
@@ -1488,7 +1515,7 @@ impl Core {
                     .replace(at - 1..at, &RichText::default());
                 -1
             }
-            (Some(b), Some(a)) if insert && seam_space(b, a) => {
+            (Some(b), Some(a)) if seam == Seam::RestoreOne || seam_space(b, a) => {
                 let marks = self.text_of(id).map(|t| t.marks_at(at));
                 self.text_mut(id)
                     .unwrap()
@@ -1548,12 +1575,26 @@ impl Core {
 
         let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
         let dest_mid = self.mid_word_at(mapped.block, mapped.offset);
+        let source_space = self.char_at(s.block, s.offset) == Some(' ')
+            || self.char_before(e.block, e.offset) == Some(' ');
+        let source_seam = if source_space {
+            Seam::RestoreOne
+        } else if source_mid {
+            Seam::NoChange
+        } else {
+            Seam::InsertOne
+        };
+        let dest_seam = if dest_mid {
+            Seam::NoChange
+        } else {
+            Seam::InsertOne
+        };
         self.checkpoint(EditKind::Other);
         self.sel = Selection { anchor: s, head: e };
         self.delete_selection_inner();
         // The source join is normalized from the characters actually left
         // beside each other, not from how the selection cut a word.
-        let shift = self.join_seam(s.block, s.offset, !source_mid);
+        let shift = self.join_seam(s.block, s.offset, source_seam);
         if mapped.block == s.block && mapped.offset >= s.offset {
             mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
         }
@@ -1569,7 +1610,7 @@ impl Core {
         let middle: Vec<Block> = carried[1..carried.len() - 1].to_vec();
 
         let mut new_target = head.clone();
-        append_word_text(&mut new_target, &first, !dest_mid);
+        append_word_text(&mut new_target, &first, dest_seam);
         self.text_mut(mapped.block)
             .unwrap()
             .replace(0..t.len(), &new_target);
@@ -1580,7 +1621,7 @@ impl Core {
         let mut tail_block = None;
         if !last.is_empty() || !tail.is_empty() {
             let mut merged = last.clone();
-            append_word_text(&mut merged, &tail, !dest_mid);
+            append_word_text(&mut merged, &tail, dest_seam);
             let b = Block::new(kind, merged);
             tail_block = Some((b.id, last.len()));
             after.push(b);
@@ -4870,6 +4911,13 @@ fn is_cjk(c: char) -> bool {
         || matches!(c as u32, 0x3040..=0x30FF | 0xAC00..=0xD7AF | 0xFF66..=0xFF9F)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seam {
+    NoChange,
+    InsertOne,
+    RestoreOne,
+}
+
 /// Whether a seam between two non-space characters takes one space. This is
 /// decided by the characters actually adjacent after the move, not by how the
 /// source selection cut a word. Closing punctuation sticks to the text before
@@ -4887,15 +4935,15 @@ fn seam_space(before: char, after: char) -> bool {
     true
 }
 
-fn append_word_text(dst: &mut RichText, src: &RichText, insert: bool) {
+fn append_word_text(dst: &mut RichText, src: &RichText, seam: Seam) {
     if src.is_empty() {
         return;
     }
     if let (Some(b), Some(a)) = (
         dst.plain_text().chars().next_back(),
         src.plain_text().chars().next(),
-    ) && insert
-        && seam_space(b, a)
+    ) && seam != Seam::NoChange
+        && (seam == Seam::RestoreOne || seam_space(b, a))
     {
         dst.push(" ", Marks::default());
     }
@@ -7235,6 +7283,56 @@ mod tests {
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
+    }
+
+    #[test]
+    fn move_range_keeps_the_space_before_a_mid_word_cut() {
+        let mut c = doc("<title>T</title><p>one autumn and</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 4), Pos::new(a, 8)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "one mn and");
+
+        let mut c = doc("<title>T</title><p>allowed to do</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 4), Pos::new(a, 10)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "allo do");
+    }
+
+    #[test]
+    fn move_range_restores_a_space_the_selection_consumed() {
+        let mut c = doc("<title>T</title><p>one autumn and</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 3), Pos::new(a, 8)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "one mn and");
+
+        let mut c = doc("<title>T</title><p>allowed to do</p><p>target</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range((Pos::new(a, 4), Pos::new(a, 11)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "allo do");
+    }
+
+    #[test]
+    fn move_range_inline_keeps_the_space_before_a_mid_word_cut() {
+        let mut c = doc("<title>T</title><p>one autumn and</p><p>target</p><p>end</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        assert!(
+            c.move_range_inline((Pos::new(a, 4), Pos::new(a, 8)), Pos::new(b, 0))
+                .is_some()
+        );
+        assert_eq!(text(&c, a), "one mn and");
+        assert_eq!(text(&c, b), "autu target");
     }
 
     #[test]
