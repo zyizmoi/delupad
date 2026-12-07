@@ -141,10 +141,7 @@ pub(super) fn run(units: &[Unit], selection: Range<usize>) -> Range<usize> {
 /// Where the insertion at `offset` goes among the units without the run:
 /// before the unit that contains or follows the offset.
 pub(super) fn insertion(units: &[Unit], offset: usize) -> usize {
-    units
-        .iter()
-        .position(|u| u.range.end > offset)
-        .unwrap_or(units.len())
+    units.partition_point(|u| u.range.end <= offset)
 }
 
 /// Greedy break of `units` at `width`, in place, returning the row count.
