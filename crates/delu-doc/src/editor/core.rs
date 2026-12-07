@@ -1468,10 +1468,30 @@ impl Core {
         // The destination joins are decided by the characters actually
         // adjacent to the run after the paste.
         let shift = self.join_seam(start.block, start.offset, dest_seam);
-        if shift > 0 {
-            start.offset += 1;
+        if shift != 0 {
+            // A removed or added space moves the run's offsets too: rebasing
+            // only an added space cuts the following word (QA 73 X1).
+            let text = self
+                .text_of(start.block)
+                .map(|t| t.text.as_str())
+                .unwrap_or("");
+            let len = text.len();
+            let rebase = |off: usize| {
+                let mut off = (off as isize + shift).clamp(0, len as isize) as usize;
+                if shift > 0 {
+                    while off < len && !text.is_char_boundary(off) {
+                        off += 1;
+                    }
+                } else {
+                    while off > 0 && !text.is_char_boundary(off) {
+                        off -= 1;
+                    }
+                }
+                off
+            };
+            start.offset = rebase(start.offset);
             if end.block == start.block && end.offset >= start.offset {
-                end.offset += 1;
+                end.offset = rebase(end.offset);
             }
         }
         let trail = self.join_seam(end.block, end.offset, dest_seam);
@@ -7417,6 +7437,22 @@ mod tests {
                 .is_some()
         );
         assert_eq!(text(&c, a), "allo do");
+    }
+
+    #[test]
+    fn qa73_move_whole_word_with_both_spaces_keeps_the_destination_word() {
+        let mut c =
+            doc("<title>T</title><p>Edwards built a whole course.</p><p>and I have not worked</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        let run = text(&c, a)
+            .find(" built ")
+            .expect("the run has both spaces");
+        let at = text(&c, b).find("have").expect("the destination word");
+        assert!(
+            c.move_range((Pos::new(a, run), Pos::new(a, run + 7)), Pos::new(b, at))
+                .is_some()
+        );
+        assert_eq!(text(&c, b), "and I built have not worked");
     }
 
     #[test]

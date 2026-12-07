@@ -11659,6 +11659,174 @@ fn text_drag_hits_the_painted_paragraph_after_a_gap_opens(cx: &mut TestAppContex
 }
 
 const QA71_TALENT: &str = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine. Somebody in the class could do horses. Everybody else concluded that drawing was a thing you either had or did not have, and went off to be good at something else.\n\nNobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. [[Edwards — Drawing on the Right Side of the Brain|Edwards]] built a whole course on this and the before-and-after portraits in her book are the best argument I know.\n\nI am my own small experiment. On 1 September I could not draw a mug. Twelve weeks on I can draw a mug, a hand on a bad day, and most of a bicycle. Nothing about my eyes changed. I just looked for longer. The record is in [[Learning to draw at thirty-four]].\n\nCan anyone really learn to draw, or only the people who already see?\n\nI think anyone. But I notice I am arguing against [[Some people just see better|my own note about Ines]], and I have not worked out which of us is right.\n";
+/// A shorter version of QA 73's note: the native test text system wraps wider
+/// than the web build, so these rows put P3/P4/P5 at QA's y 531/640/687.
+const QA73_TALENT: &str = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine.\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. Edwards built a course on this and the before-and-after portraits in her book are the best argument I know.\n\nI could not draw a mug. Twelve weeks on I can draw a mug and most of a bicycle. I just looked for longer. The record is here.\n\nCan anyone really learn to draw?\n\nI think anyone, but I notice I am arguing with myself and have not worked out which of us is right.\n";
+#[gpui::test]
+fn qa73_drop_at_350_687_without_a_draw_lands_in_p5(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, QA73_TALENT);
+    // QA loads at the browser's default size, then sets 1440x900 after load.
+    draw(cx, &ws, (1200., 800.));
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (source, _) = blocks[1];
+    let (p5, _) = blocks[4];
+    let text = body_text(&ws, cx, source);
+    let run = text.find("built").expect("the word built");
+    select_text(&ws, cx, source, run, run + 5);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, run + 2) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        point(px(600.), px(560.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    // No draw between the events: the cached rows still hold the first gap.
+    let pointer = point(px(350.), px(687.));
+    cx.simulate_mouse_move(
+        pointer,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let target = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .expect("a held target");
+    assert_eq!(target.block, p5, "QA's (350, 687) is P5 in the held layout");
+    cx.simulate_mouse_up(pointer, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        body_text(&ws, cx, p5).starts_with("built "),
+        "the run lands at P5's start: {:?}",
+        body_text(&ws, cx, p5)
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn qa73_drop_at_905_640_without_a_draw_lands_in_p4(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, QA73_TALENT);
+    draw(cx, &ws, (1200., 800.));
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (source, _) = blocks[1];
+    let (p4, _) = blocks[3];
+    let text = body_text(&ws, cx, source);
+    let run = text.find("built").expect("the word built");
+    select_text(&ws, cx, source, run, run + 5);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, run + 2) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        point(px(700.), px(560.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    // No draw between the events: the cached rows still hold the first gap.
+    let pointer = point(px(905.), px(640.));
+    cx.simulate_mouse_move(
+        pointer,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let target = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .expect("a held target");
+    assert_eq!(target.block, p4, "QA's (905, 640) is P4 in the held layout");
+    cx.simulate_mouse_up(pointer, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        body_text(&ws, cx, p4).ends_with(" built"),
+        "the run lands at P4's end: {:?}",
+        body_text(&ws, cx, p4)
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn qa73_held_gap_and_hit_test_share_one_origin(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(cx, QA73_TALENT);
+    draw(cx, &ws, (1200., 800.));
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (source, _) = blocks[1];
+    let text = body_text(&ws, cx, source);
+    let run = text.find("built").expect("the word built");
+    select_text(&ws, cx, source, run, run + 5);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, run + 2) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // QA's four held frames, in order, after its post-load resize.
+    for pointer in [
+        point(px(400.), px(531.)),
+        point(px(560.), px(531.)),
+        point(px(900.), px(561.)),
+        point(px(600.), px(688.)),
+    ] {
+        cx.simulate_mouse_move(
+            pointer,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(520));
+        cx.run_until_parked();
+        ws.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let (frame_pointer, _, frame_block, _, _, gaps, _) =
+            drag_frame(&ws, cx).unwrap_or_else(|| panic!("a held frame at {pointer:?}"));
+        assert_eq!(frame_pointer, pointer);
+        let hit = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_hit_debug(pointer)
+            })
+            .expect("a hit block");
+        let target = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_target_debug()
+            })
+            .expect("a held target");
+        assert_eq!(
+            frame_block, hit,
+            "the slot and the hit test answer the same block at {pointer:?}"
+        );
+        let caret = caret_point(&ws, cx, target.block, target.offset);
+        let gap = gaps.first().expect("a painted gap");
+        assert!(
+            (gap.left() - caret.x).abs() <= px(0.5),
+            "the gap's x is the caret's x at {pointer:?}: {gap:?} {caret:?}"
+        );
+        assert!(
+            (gap.top() - caret.y).abs() <= px(0.5),
+            "the gap's y is the caret's y at {pointer:?}: {gap:?} {caret:?}"
+        );
+    }
+    crate::design::motion::set_test_level(None);
+}
 
 #[gpui::test]
 fn qa71_held_gap_is_a_word_edge_after_a_viewport_change(cx: &mut TestAppContext) {
