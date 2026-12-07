@@ -1629,7 +1629,7 @@ fn open_files_with<'a>(
     std::fs::create_dir_all(&dir).expect("temp library");
     for (name, text) in files {
         // a name that starts with a dot is a library file as it is (`.delu/folder-order`)
-        let path = if name.starts_with('.') {
+        let path = if name.starts_with('.') || name.ends_with(".xml") {
             dir.join(name)
         } else {
             dir.join(format!("{name}.md"))
@@ -11383,12 +11383,24 @@ fn text_drag_mid_word_gap_keeps_target_glyphs_visible(cx: &mut TestAppContext) {
                     .is_some_and(char::is_whitespace),
             "the drop is a word edge at {level:?}: {target_pos:?}"
         );
+        // A settled frame may reuse cached glyph layers; force one full
+        // repaint before asking the paint probe for every visible glyph.
+        ws.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
         let painted = painted_glyphs_at(&ws, cx, target, (1440., 900.));
         for (index, _) in &before {
             assert!(
                 painted.iter().any(|(i, _)| i == index),
                 "glyph {index} vanished behind the held gap at {level:?}"
             );
+        }
+        for (index, rect) in &painted {
+            if *index >= target_pos.offset {
+                assert!(
+                    !gaps.iter().any(|g| g.contains(&rect.center())),
+                    "the thin gap covers glyph {index} at {level:?}: {rect:?} in {gaps:?}"
+                );
+            }
         }
     }
     crate::design::motion::set_test_level(None);
@@ -12228,6 +12240,81 @@ fn text_drag_release_outside_the_page_still_ends(cx: &mut TestAppContext) {
         !text_drag_active(&ws, cx),
         "a release outside the page ends the drag"
     );
+}
+
+#[gpui::test]
+fn text_drag_no_target_clears_the_frame(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three\n\nfour five six seven\n");
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, _) = blocks[1];
+    let before = text_blocks(&ws, cx);
+    select_text(&ws, cx, a, 0, 7);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 2) + point(px(1.), px(6.));
+    let valid = caret_point(&ws, cx, b, 4);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        valid,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(drag_frame(&ws, cx).is_some(), "a valid target has a frame");
+    let outside = point(px(1300.), px(5.));
+    cx.simulate_mouse_move(
+        outside,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        drag_frame(&ws, cx).is_none(),
+        "no target clears the previous frame"
+    );
+    cx.simulate_mouse_up(outside, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(text_blocks(&ws, cx), before, "a stale frame cannot drop");
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn text_drag_hard_break_target_does_not_panic(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            "hard.xml".to_owned(),
+            "<title>Hard</title>\n<p>five six seven</p>\n<p>one two<br/>three four</p>\n"
+                .to_owned(),
+        )],
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (source, _) = blocks[0];
+    let (target, _) = blocks[1];
+    assert!(
+        body_text(&ws, cx, target).contains('\n'),
+        "the target block owns a hard break"
+    );
+    let before = text_blocks(&ws, cx);
+    select_text(&ws, cx, source, 0, 4);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, source, 1) + point(px(1.), px(6.));
+    let at = caret_point(&ws, cx, target, 2);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        text_blocks(&ws, cx),
+        before,
+        "a hard break has no speculative drop"
+    );
+    crate::design::motion::set_test_level(None);
 }
 
 #[gpui::test]
