@@ -89,7 +89,7 @@ if [ -f "$marker" ]; then
 fi
 
 # One daemon call for reachability and the group list; a missing group is created once with the
-# same parallelism the setup uses (one Rust job at a time, docs/development/build-queue.md).
+# same parallelism the setup uses (two Rust builds at a time, docs/development/build-queue.md).
 if ! groups=$(pueue --color never group 2> /dev/null); then
   echo "queue: pueued is not reachable; running directly (no queue)" >&2
   run_direct "$@"
@@ -97,7 +97,7 @@ fi
 case $groups in
   *"Group \"$group\""*) ;;
   *)
-    if ! pueue group add "$group" --parallel 1 > /dev/null 2>&1; then
+    if ! pueue group add "$group" --parallel 2 > /dev/null 2>&1; then
       # Something else may have created it between the two calls.
       groups=$(pueue --color never group 2> /dev/null || true)
       case $groups in
