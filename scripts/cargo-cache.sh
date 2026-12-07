@@ -6,7 +6,24 @@
 # Set RUSTC_WRAPPER yourself (even to empty) to override.
 if [ -z "${RUSTC_WRAPPER+x}" ] && command -v sccache > /dev/null 2>&1; then
   export RUSTC_WRAPPER=sccache
+fi
+if [ "${RUSTC_WRAPPER:-}" = sccache ]; then
   export SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-30G}
+  # Normalize the checkout paths in rustc's arguments, so a dependency compiled in one worktree has the
+  # same cache key in another. Without this, every path under the source/target directory differs and the
+  # 30 GB cache cannot serve a second checkout (docs/development/worktree-warming.md). The main checkout
+  # and every Orca worktree live under these roots on the reference machine; set SCCACHE_BASEDIRS to
+  # override, or restart the server after changing it.
+  delu_basedirs=${SCCACHE_BASEDIRS:-}
+  if [ -z "$delu_basedirs" ]; then
+    delu_main=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null || true)
+    delu_top=$(git rev-parse --show-toplevel 2> /dev/null || true)
+    delu_basedirs=$HOME/workspaces/delu-pad
+    [ -z "$delu_main" ] || delu_basedirs="${delu_basedirs}:$(dirname "$delu_main")"
+    [ -z "$delu_top" ] || delu_basedirs="${delu_basedirs}:$delu_top"
+  fi
+  export SCCACHE_BASEDIRS=$delu_basedirs
+  unset delu_basedirs delu_main delu_top
 fi
 
 # Low priority, so the owner's interactive apps always win over a build (docs/development/build-budget.md).
