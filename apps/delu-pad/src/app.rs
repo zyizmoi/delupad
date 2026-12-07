@@ -3280,6 +3280,9 @@ impl Workspace {
         on_stack: Option<gpui::WindowId>,
         cx: &mut Context<Self>,
     ) -> bool {
+        // The library first: a silent stream and a calm library look the same here, and a focus
+        // is the only cheap moment to tell them apart (no timer runs at rest).
+        self.sync_catch_up_on_focus(crate::time::now_ms(), cx);
         let Some(id) = self.current.clone() else {
             return true;
         };
