@@ -7,7 +7,7 @@
 # TODO (owner): publish them (move the rolling "nightly" tag, upload to a pre-release, deploy the nightly web
 # subdomain) once hosting exists, and skip the run when HEAD equals the last nightly's commit.
 # Not run yet with Dagu: validate on first use.
-description: Gates, then the web build and macOS bundle with the nightly version stamped in. Publishes nothing.
+description: Gates, then the release web build with the nightly stamp and its download budgets, and the macOS bundle. Publishes nothing.
 # Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
 log_output: merged
 hist_retention_days: 14
@@ -43,13 +43,20 @@ steps:
     call: ci
 
   - name: web
-    description: release web build with the nightly stamp (version.json, the meta tag, __delu.version())
+    description: release web build (web profile, wasm-opt -Oz) with the nightly stamp (version.json, the meta tag, __delu.version())
     depends: [gates, advisories]
     timeout_sec: 5400
     run: |
       set -a; . target/nightly-env; set +a
       zsh scripts/web-build.sh "$PWD/dist/delu-nightly-web"
       cat dist/delu-nightly-web/version.json
+
+  # The release web build and its download budgets moved out of the per-merge CI (owner, 8 Dec 2026). They
+  # run on this nightly build, and cicd/release-web.yaml checks them again before a web deploy: no second build.
+  - name: size-gate-web
+    description: the nightly release web build against the download budgets in cicd/budgets.json (scripts/size-gate.py web)
+    depends: web
+    run: 'python3 scripts/size-gate.py web dist/delu-nightly-web --json dist/size-web-nightly.json'
 
   - name: macos-bundle
     description: ad-hoc signed Delu Pad Nightly.app (bundle id app.delu.pad.nightly)
