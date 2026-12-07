@@ -10,6 +10,7 @@ Vendoring the selected crates avoids fetching the entire Zed repository for a co
 |---|---|---|---|
 | `vendor/xim-ctext` | https://github.com/Riey/xim-rs, `xim-ctext` 0.3.0 | commit `65f77e44524ba487285a63aac4080faf2c05b4ed`; crate SHA-256 `2ac61a7062c40f3c37b6e82eeeef835d5cc7824b632a72784a89b3963c33284c` | Decoder rewritten (its README lists the changes). Re-sync cadence: whenever a GPUI sync changes `zed-xim`, and at least every six months |
 | `vendor/pele-rs` | see `vendor/pele-rs/upstream.json` | commits recorded there | |
+| `vendor/notify` | [notify-rs/notify](https://github.com/notify-rs/notify), crates.io `notify` 9.0.0 | 9.0.0 + #1120, merged as `ba202f05` | Port of the first-stream `SinceNow` fix (`vendor/notify/PATCHES.md`); drop it when a released notify contains it |
 
 ## Layout
 

@@ -10,10 +10,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use delu_core::{Clock, Error as CoreError, IdGen, Vault, VaultPath, Workspace};
-use notify::{PollWatcher, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_mini::{
-    Config as DebounceConfig, DebouncedEventBatch, Debouncer, new_debouncer, new_debouncer_opt,
-};
+use notify::{RecommendedWatcher, RecursiveMode};
+use notify_debouncer_mini::{DebouncedEventBatch, Debouncer, new_debouncer};
 
 use crate::atomic::TEMP_PREFIX;
 use crate::error::Error;
@@ -53,31 +51,11 @@ pub enum WatchBatch {
     Rescan,
 }
 
-/// The watcher thread feeding the debouncer: the operating system's event backend, or the poll
-/// fallback [`VaultWatcher::start_polling`] uses where that backend delivers nothing.
-enum DebouncerKind {
-    Os(Debouncer<RecommendedWatcher>),
-    Poll(Debouncer<PollWatcher>),
-}
-
-impl DebouncerKind {
-    fn watcher(&mut self) -> &mut dyn notify::Watcher {
-        match self {
-            Self::Os(debouncer) => debouncer.watcher(),
-            Self::Poll(debouncer) => debouncer.watcher(),
-        }
-    }
-}
-
 /// Watches a vault folder and queues debounced batches of changes.
 ///
 /// Edits that arrive within the debounce window are reported once. Files under `.git` and
 /// temporary files from [`FsVault`](crate::FsVault) writes are never reported. Dropping the
 /// watcher stops it.
-///
-/// [`start`](Self::start) uses the operating system's event service (FSEvents on macOS). For a
-/// machine where that service delivers nothing at all, [`start_polling`](Self::start_polling) is
-/// the documented fallback: it scans the folder instead, at a stated cost in wake-ups.
 ///
 /// ```
 /// use std::time::Duration;
@@ -90,7 +68,7 @@ impl DebouncerKind {
 /// ```
 pub struct VaultWatcher {
     // Held so the watcher thread lives as long as this value.
-    _debouncer: DebouncerKind,
+    _debouncer: Debouncer<RecommendedWatcher>,
     events: Receiver<Result<WatchBatch, notify::Error>>,
 }
 
@@ -169,6 +147,31 @@ fn batch_of(root: &Path, paths: &[PathBuf]) -> WatchBatch {
     WatchBatch::Changes(changes)
 }
 
+/// Queues one debounced window for the owner: maps the window's paths to vault changes, drops a
+/// window that filtered down to nothing, and wakes the owner only for a batch worth reading.
+/// notify reports dropped events (`MustScanSubDirs`) as a `Flag::Rescan` event, which the
+/// debouncer delivers as [`DebouncedEventBatch::Rescan`]; it must reach the owner as
+/// [`WatchBatch::Rescan`] so everything is read again, even though it names no path.
+fn queue_batch(
+    root: &Path,
+    res: Result<DebouncedEventBatch, notify::Error>,
+    tx: &mpsc::Sender<Result<WatchBatch, notify::Error>>,
+    wake: &impl Fn(),
+) {
+    let batch = res.map(|batch| match batch {
+        DebouncedEventBatch::Events(events) => {
+            let paths: Vec<PathBuf> = events.iter().map(|e| e.path.clone()).collect();
+            batch_of(root, &paths)
+        }
+        _ => WatchBatch::Rescan,
+    });
+    let worth = !matches!(&batch, Ok(WatchBatch::Changes(c)) if c.is_empty());
+    // The receiver is gone when the watcher is being dropped.
+    if tx.send(batch).is_ok() && worth {
+        wake();
+    }
+}
+
 impl VaultWatcher {
     /// Starts watching `root` and everything below it.
     ///
@@ -211,37 +214,6 @@ impl VaultWatcher {
         debounce: Duration,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, Error> {
-        Self::start_with(root, debounce, wake, None)
-    }
-
-    /// Starts watching `root` with notify's polling backend instead of the operating system's
-    /// event service, waking `wake` after every batch worth reading.
-    ///
-    /// This is the documented fallback for a machine whose OS event service delivers nothing: on
-    /// macOS `fseventsd` can be saturated by heavy file change churn and then hand a fresh stream
-    /// no events at all, for far longer than any waiting budget. Polling scans the folder every
-    /// `interval`, so it wakes the CPU while nothing changes and is not for the app; tests use it
-    /// only after a raw watcher shows the OS is not delivering, so they check the debounce and the
-    /// vault mapping rather than the OS's schedule.
-    ///
-    /// # Errors
-    /// As [`start`](Self::start).
-    #[doc(hidden)]
-    pub fn start_polling(
-        root: impl AsRef<Path>,
-        debounce: Duration,
-        interval: Duration,
-        wake: impl Fn() + Send + 'static,
-    ) -> Result<Self, Error> {
-        Self::start_with(root, debounce, wake, Some(interval))
-    }
-
-    fn start_with(
-        root: impl AsRef<Path>,
-        debounce: Duration,
-        wake: impl Fn() + Send + 'static,
-        poll_interval: Option<Duration>,
-    ) -> Result<Self, Error> {
         let given = root.as_ref();
         let root: PathBuf = fs::canonicalize(given).map_err(|source| Error::Open {
             path: given.to_path_buf(),
@@ -249,31 +221,10 @@ impl VaultWatcher {
         })?;
         let (tx, events) = mpsc::channel();
         let base = root.clone();
-        let handler = move |res: Result<DebouncedEventBatch, notify::Error>| {
-            let batch = res.map(|batch| match batch {
-                DebouncedEventBatch::Events(events) => {
-                    let paths: Vec<PathBuf> = events.iter().map(|e| e.path.clone()).collect();
-                    batch_of(&base, &paths)
-                }
-                _ => WatchBatch::Rescan,
-            });
-            let worth = !matches!(&batch, Ok(WatchBatch::Changes(c)) if c.is_empty());
-            // The receiver is gone when the watcher is being dropped.
-            if tx.send(batch).is_ok() && worth {
-                wake();
-            }
-        };
-        let mut debouncer = match poll_interval {
-            None => DebouncerKind::Os(new_debouncer(debounce, handler).map_err(Error::Watch)?),
-            Some(interval) => {
-                let config = DebounceConfig::default()
-                    .with_timeout(debounce)
-                    .with_notify_config(notify::Config::default().with_poll_interval(interval));
-                DebouncerKind::Poll(
-                    new_debouncer_opt::<_, PollWatcher>(config, handler).map_err(Error::Watch)?,
-                )
-            }
-        };
+        let mut debouncer = new_debouncer(debounce, move |res| {
+            queue_batch(&base, res, &tx, &wake);
+        })
+        .map_err(Error::Watch)?;
         debouncer
             .watcher()
             .watch(&root, RecursiveMode::Recursive)
@@ -594,39 +545,32 @@ mod tests {
         ));
     }
 
-    /// The poll fallback runs the same debounce and vault mapping as the OS backend, so a machine
-    /// whose OS event service delivers nothing can still check them: a written file is reported,
-    /// and a calm folder stays silent. `tests/watch.rs` takes this path when its raw canary hears
-    /// nothing.
+    /// notify reports dropped events as `Flag::Rescan`; the debouncer turns that into
+    /// [`DebouncedEventBatch::Rescan`], and it must reach the owner as [`WatchBatch::Rescan`]
+    /// (which [`apply`] follows with a full re-read of the vault) and wake it, even though the
+    /// batch names no path.
     #[test]
-    fn a_poll_watcher_reports_a_change_and_stays_calm() {
+    fn a_notify_rescan_reaches_the_owner_as_a_rescan_batch() {
+        use notify::event::{EventKind, Flag};
         let dir = root();
-        let watcher = VaultWatcher::start_polling(
-            dir.path(),
-            Duration::from_millis(50),
-            Duration::from_millis(20),
-            || {},
-        )
-        .unwrap();
+        let event = notify::Event::new(EventKind::Other).set_flag(Flag::Rescan);
         assert!(
-            watcher.try_next().is_none(),
-            "a calm folder reports nothing"
+            event.need_rescan(),
+            "the flag is what the debouncer keys on"
         );
-        let file = dir.path().join("a.md");
-        let mut heard = false;
-        for _ in 0..50 {
-            fs::write(&file, "x").unwrap();
-            match watcher.next_timeout(Duration::from_millis(100)) {
-                Some(WatchBatch::Changes(changes))
-                    if changes.iter().any(|c| c.path.as_str() == "a.md") =>
-                {
-                    heard = true;
-                    break;
-                }
-                _ => {}
-            }
-        }
-        assert!(heard, "the poll watcher reports the written file");
+        let (tx, batches) = mpsc::channel();
+        let woken = std::sync::atomic::AtomicUsize::new(0);
+        queue_batch(dir.path(), Ok(DebouncedEventBatch::Rescan), &tx, &|| {
+            woken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        assert!(
+            matches!(
+                batches.recv_timeout(Duration::from_secs(1)),
+                Ok(Ok(WatchBatch::Rescan))
+            ),
+            "the rescan is queued as a rescan"
+        );
+        assert_eq!(woken.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     /// The wake contract, driven at the seam notify calls: the OS may deliver a batch at any time

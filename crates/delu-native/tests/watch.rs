@@ -1,19 +1,7 @@
 //! The watcher against a real folder: other programs edit files, the workspace follows.
-//!
-//! These tests check the debounce, the vault mapping and `apply`, so they run the watcher on
-//! notify's poll backend (a documented backend, [`VaultWatcher::start_polling`]). The OS event
-//! service is not a trustworthy input on this machine: macOS 27 `fseventsd` is saturated on this
-//! agent-heavy Mac (weeks of uptime, `scan_old: bailing out` for every new stream), and `notify` 9
-//! starts every `FSEvents` stream from a concrete event id, which can leave it silent after the
-//! first batch (`notify-rs/notify#1120` restores `kFSEventStreamEventIdSinceNow` for a first
-//! stream; the pin predates it). A raw-notify canary and the watcher's own probe both heard a
-//! write and then lost the next one, so a per-test fallback cannot tell a wedged OS stream from a
-//! slow one. The app keeps the event-driven backend; switch `start_watcher` back to
-//! [`VaultWatcher::start`] once the pinned notify contains #1120.
 
 use std::fs;
-use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use delu_core::{Author, Kind, NewAnnotation, State, VaultPath, Workspace};
@@ -23,35 +11,30 @@ use futures::executor::block_on;
 const NOTE: &str =
     "# Parking\n\nDevelopers will build exactly as much parking as tenants pay for.\n";
 const QUOTE: &str = "exactly as much parking";
-/// One test's delivery budget. Poll scans every [`POLL`], so this is generous; a write raced
-/// against the first scan is lost for good, so the tests re-issue their change instead of widening
-/// the deadline.
+/// One test's delivery budget. `FSEvents` has taken over a minute to deliver on this machine under
+/// a full build, so this bounds the *lateness* a test tolerates; the tests do not widen it, they
+/// re-issue their change instead (a lost event never arrives, however long the wait).
 const WAIT: Duration = Duration::from_secs(15);
 const DEBOUNCE: Duration = Duration::from_millis(100);
-/// How often the poll backend scans the folder. Short because the tests wait on it; the app never
-/// polls at rest.
-const POLL: Duration = Duration::from_millis(50);
 
 fn p(s: &str) -> VaultPath {
     VaultPath::new(s).unwrap()
 }
 
-/// The watcher under test, on notify's poll backend. [`VaultWatcher::start_polling`] is the
-/// documented fallback for a machine whose OS event service delivers nothing; the polling cost is
-/// test-only (the app sleeps between events).
-fn start_watcher(dir: &Path) -> VaultWatcher {
-    start_watcher_with(dir, || {})
-}
-
-/// [`start_watcher`], forwarding the wake callback (the calm test waits on it).
-fn start_watcher_with(dir: &Path, wake: impl Fn() + Send + 'static) -> VaultWatcher {
-    VaultWatcher::start_polling(dir, DEBOUNCE, POLL, wake).unwrap()
+/// `FSEvents` serves every watcher in the process and the backends share OS resources: tests that
+/// start a watcher take turns, so a delayed batch under load cannot starve a sibling test. Same
+/// rule as the app's watcher tests (`apps/delu-pad/src/fs_watch.rs`, `watcher_test_serial`).
+fn watcher_test_serial() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Waits up to [`WAIT`] for a batch that names `path` with `kind` (or a rescan, which covers it),
-/// then returns it. Delivery is eventual, and a write raced against the first scan is lost for
-/// good: `again` re-issues the change at the end of every half-second slice, so a fresh change
-/// replaces a lost one. `None` if nothing came within the one budget.
+/// then returns it. Delivery is eventual, and a write raced against the stream starting can be
+/// lost for good, which no deadline brings back: `again` re-issues the change at the end of every
+/// half-second slice, so a fresh event replaces a lost one. `None` if nothing came within the one
+/// budget. The app's watcher tests do the same (`apps/delu-pad/src/fs_watch.rs`).
 fn wait_for(
     w: &VaultWatcher,
     path: &str,
@@ -81,9 +64,10 @@ fn missing(kind: ChangeKind, path: &str) -> ! {
 
 #[test]
 fn an_external_edit_and_a_delete_are_reported_once() {
+    let _serial = watcher_test_serial();
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("Essays")).unwrap();
-    let watcher = start_watcher(dir.path());
+    let watcher = VaultWatcher::start(dir.path(), DEBOUNCE).unwrap();
 
     let file = dir.path().join("Essays/a.md");
     fs::create_dir(dir.path().join(".git")).unwrap();
@@ -125,6 +109,7 @@ fn an_external_edit_and_a_delete_are_reported_once() {
 
 #[test]
 fn annotations_re_anchor_after_an_outside_edit() {
+    let _serial = watcher_test_serial();
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("essay.md"), NOTE).unwrap();
     let vault = FsVault::open(dir.path()).unwrap();
@@ -146,7 +131,7 @@ fn annotations_re_anchor_after_an_outside_edit() {
     let on_disk = fs::read_to_string(dir.path().join("essay.md")).unwrap();
     assert!(on_disk.contains("id:"), "{on_disk}");
 
-    let watcher = start_watcher(dir.path());
+    let watcher = VaultWatcher::start(dir.path(), DEBOUNCE).unwrap();
 
     // Obsidian inserts a paragraph above the annotated one.
     let edited = on_disk.replacen(
@@ -220,17 +205,19 @@ fn a_file_removed_before_it_is_read_leaves_the_index() {
 /// the OS's recovery notice, not an edit: it is drained, and the owner looks once.
 #[test]
 fn a_calm_folder_reports_no_change_and_an_edit_wakes_the_owner() {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, mpsc};
 
+    let _serial = watcher_test_serial();
     let dir = tempfile::tempdir().unwrap();
     let woken = Arc::new(AtomicUsize::new(0));
     let (tx, rx) = mpsc::channel();
     let count = Arc::clone(&woken);
-    let watcher = start_watcher_with(dir.path(), move || {
+    let watcher = VaultWatcher::start_notifying(dir.path(), DEBOUNCE, move || {
         count.fetch_add(1, Ordering::SeqCst);
         let _ = tx.send(());
-    });
+    })
+    .unwrap();
 
     // Let any start-up noise from creating the folder settle, then drain it. FSEvents can
     // deliver that first batch late on a loaded machine, so wait in 50 ms ticks until the

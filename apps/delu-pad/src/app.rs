@@ -626,6 +626,9 @@ pub struct Workspace {
     /// folder's theme files into play, so the watcher re-points.
     #[cfg(not(target_family = "wasm"))]
     watch_seen_note: Option<String>,
+    /// The open note's (modified, len) at its last focus check: coming forward re-reads the note
+    /// only when the stamp moved, so catching up after a silent OS event stream costs one stat.
+    external_stamp: Option<(String, web_time::SystemTime, u64)>,
     /// 版本历史: snapshots kept per document (1–30), cached for the settings page.
     pub history_limit: u32,
     /// 外观's theme dropdown while open: the theme its preview shows.
@@ -1160,7 +1163,10 @@ impl Workspace {
                             .map(|(k, _)| k)
                             .collect();
                         this.relist(keys, cx);
-                        this.refresh_external(Some(window.window_handle().window_id()), cx);
+                        this.refresh_external_on_focus(
+                            Some(window.window_handle().window_id()),
+                            cx,
+                        );
                     }
                     // An attachment another program wrote meanwhile: its card says so.
                     if let Some(ed) = this.editor.clone() {
@@ -1285,6 +1291,7 @@ impl Workspace {
             library_wake: None,
             #[cfg(not(target_family = "wasm"))]
             watch_seen_note: None,
+            external_stamp: None,
             history_limit,
             theme_menu: None,
             theme_anchor: Default::default(),
@@ -3250,6 +3257,38 @@ impl Workspace {
             })
             .filter(|peer| peer.entity_id() != me)
             .collect()
+    }
+
+    /// A window coming forward after the app was away: another program may have changed the open
+    /// note while the OS event stream was silent (a saturated macOS `fseventsd` can stall a
+    /// stream, and a missed batch never arrives). One stat of the note decides; its file is read
+    /// only when the (modified, len) stamp moved. Focus is the only trigger: no work at rest.
+    fn refresh_external_on_focus(
+        &mut self,
+        on_stack: Option<gpui::WindowId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(id) = self.current.clone() else {
+            return true;
+        };
+        let stamp = self
+            .store
+            .file_path(&id)
+            .and_then(|p| delu_doc::vfs::metadata(&p).ok())
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        if let Some((seen, seen_modified, seen_len)) = &self.external_stamp
+            && seen == &id
+            && stamp
+                .as_ref()
+                .is_some_and(|(modified, len)| modified == seen_modified && len == seen_len)
+        {
+            return true;
+        }
+        let settled = self.refresh_external(on_stack, cx);
+        if settled {
+            self.external_stamp = stamp.map(|(modified, len)| (id, modified, len));
+        }
+        settled
     }
 
     /// `on_stack`: the window being updated, if any (it can't be read now; it is this one).
