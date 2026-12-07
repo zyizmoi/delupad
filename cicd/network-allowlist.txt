@@ -44,3 +44,10 @@ schemas.android.com
 # Example addresses in sample data, never fetched
 example.com
 *.example.com
+
+# Build-time only: snapshot.ubuntu.com pins apt packages in the Linux release image;
+# registry-1.docker.io and auth.docker.io pull the pinned distro-matrix images. No product
+# code fetches them, and no note text or user identifier is sent. Owner-approved 7 Dec 2026.
+snapshot.ubuntu.com
+registry-1.docker.io
+auth.docker.io

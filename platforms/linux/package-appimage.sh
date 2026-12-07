@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Build on Ubuntu 22.04 (glibc 2.35) for the default release baseline; DELU_GLIBC_MAX raises it
-# for a personal build whose image has a newer glibc (scripts/linux-personal.sh). Graphics drivers
-# remain system-provided.
+# for a personal build whose image has a newer glibc. Graphics drivers stay system-provided.
 # Builds x86_64 and aarch64: the linuxdeploy release is picked by the host architecture.
 # DELU_DIST_DIR (default dist/linux) changes where it goes, DELU_PERSONAL=1 (scripts/linux-personal.sh)
-# marks it personal, and DELU_APP_FEATURES adds delu-pad features (the CLI never takes them). Every
-# name and metadata value comes from scripts/version.sh (the build stamp).
+# marks it personal, and DELU_APP_FEATURES adds delu-pad features (the CLI never takes them).
+# DELU_BUILD_PROFILE names the Cargo profile (dist by default, linux-test for --profile test) and
+# DELU_PROFILE_NAME puts test- in names and desktop metadata so a test build is unmistakable.
+# Every name and metadata value comes from scripts/version.sh (the build stamp).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(uname -s) == Linux ]] || { echo 'Build on Linux.' >&2; exit 1; }
@@ -25,15 +26,19 @@ esac
 arch_args=(--arch "$(uname -m)")
 features=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then features=(--features "$DELU_APP_FEATURES"); fi
+profile=${DELU_BUILD_PROFILE:-dist}
+profile_name=${DELU_PROFILE_NAME:-dist}
+case $profile in dist | linux-test) ;; *) echo "unknown build profile: $profile" >&2; exit 2 ;; esac
+target_dir="${CARGO_TARGET_DIR:-target}/$profile"
 # One stamp for the names and the binaries, the host's (scripts/linux-personal.sh passes DELU_STAMP).
 stamp=$(scripts/version.sh stamp); export DELU_STAMP="$stamp"
 DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
 personal=()
 if [ "${DELU_PERSONAL:-0}" = 1 ]; then personal=(--personal); fi
 out=${DELU_DIST_DIR:-$PWD/dist/linux}
-output_name=$(scripts/version.sh artifact linux "${arch_args[@]+"${arch_args[@]}"}" --format appimage "${personal[@]+"${personal[@]}"}")
-cargo build --profile dist --locked -p delu-cli
-cargo build --profile dist --locked -p delu-pad ${features[@]+"${features[@]}"}
+output_name=$(scripts/version.sh artifact linux "${arch_args[@]+"${arch_args[@]}"}" --format appimage --profile "$profile_name" "${personal[@]+"${personal[@]}"}")
+cargo build --profile "$profile" --locked -p delu-cli
+cargo build --profile "$profile" --locked -p delu-pad ${features[@]+"${features[@]}"}
 mkdir -p "$out"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -58,26 +63,46 @@ export OUTPUT="$out/$output_name"
 export VERSION="$stamp"
 # The desktop entry carries the stamp too, so a tool that reads the entry alone still knows the build.
 desktop="$stage/app.delu.pad.desktop"
-awk -v v="$stamp" '/^Terminal=/ { print "X-AppImage-Version=" v } { print }' platforms/linux/app.delu.pad.desktop > "$desktop"
-"$tool" --appdir "$appdir" --executable "${CARGO_TARGET_DIR:-target}/dist/delu-pad" --executable "${CARGO_TARGET_DIR:-target}/dist/delu" \
+awk -v v="$stamp" -v p="$profile_name" '/^Terminal=/ { print "X-AppImage-Version=" v; print "X-Delu-Build-Profile=" p } { print }' platforms/linux/app.delu.pad.desktop > "$desktop"
+"$tool" --appdir "$appdir" --executable "$target_dir/delu-pad" --executable "$target_dir/delu" \
+  --exclude-library 'libssl.so*' --exclude-library 'libcrypto.so*' \
   --desktop-file "$desktop" \
   --icon-file "$stage/app.delu.pad.png" --custom-apprun platforms/linux/AppRun --output appimage
 chmod +x "$OUTPUT"
 # Inspect the packaged payload, not only the original executable.
 (cd "$stage" && "$OUTPUT" --appimage-extract >/dev/null)
 test -x "$stage/squashfs-root/AppRun"
+# OpenSSL gets security updates from the distro, so no frozen copy may ride inside the AppImage.
+# linuxdeploy excludes by file name; check the extracted payload itself, not just the build log.
+if [ -n "$(find "$stage/squashfs-root" -type f \( -name 'libssl.so*' -o -name 'libcrypto.so*' \) -print -quit)" ]; then
+  echo 'OpenSSL was packaged into the AppImage despite --exclude-library' >&2
+  exit 1
+fi
 # The packaged metadata names this build.
 packed_desktop=$(ls "$stage/squashfs-root"/*.desktop | head -1)
 grep -qx "X-AppImage-Version=$stamp" "$packed_desktop" \
   || { echo "the AppImage metadata lost X-AppImage-Version=$stamp" >&2; exit 1; }
+grep -qx "X-Delu-Build-Profile=$profile_name" "$packed_desktop" \
+  || { echo "the AppImage metadata lost X-Delu-Build-Profile=$profile_name" >&2; exit 1; }
 # The CLI inside, reached through a link named delu and through --cli.
 test -x "$stage/squashfs-root/usr/bin/delu"
 ln -s "$OUTPUT" "$stage/delu"
 DELU_NO_TELEMETRY=1 "$stage/delu" version | grep -q '^delu '
 DELU_NO_TELEMETRY=1 "$OUTPUT" --cli version | grep -q '^delu '
 payload="$stage/squashfs-root/usr/bin/delu-pad"
+case $(uname -m) in
+  aarch64) expected_machine='AArch64' ;;
+  x86_64) expected_machine='X86-64' ;;
+  *) echo "No architecture check for $(uname -m)." >&2; exit 1 ;;
+esac
+readelf -h "$payload" | grep -q "$expected_machine" \
+  || { echo "the AppImage payload is not a $(uname -m) binary" >&2; exit 1; }
 LD_LIBRARY_PATH="$stage/squashfs-root/usr/lib" ldd "$payload" > "$OUTPUT.libraries.txt"
 if grep -q 'not found' "$OUTPUT.libraries.txt"; then cat "$OUTPUT.libraries.txt" >&2; exit 1; fi
+if grep -q 'squashfs-root/usr/lib/lib\(ssl\|crypto\)\.so' "$OUTPUT.libraries.txt"; then
+  echo 'the AppImage payload still resolves OpenSSL from its own lib folder' >&2
+  exit 1
+fi
 objdump -T "$payload" | sed -n 's/.*(GLIBC_\([0-9.]*\)).*/\1/p' | sort -Vu > "$OUTPUT.glibc.txt"
 max_glibc=$(tail -1 "$OUTPUT.glibc.txt")
 baseline=${DELU_GLIBC_MAX:-2.35}
