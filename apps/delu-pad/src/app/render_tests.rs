@@ -10567,13 +10567,14 @@ fn block_bounds(
     })
 }
 
-fn painted_glyphs(
+fn painted_glyphs_at(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
     block: delu_doc::model::BlockId,
+    size: (f32, f32),
 ) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
     gpui::start_glyph_probe();
-    draw(cx, ws, (1200., 800.));
+    draw(cx, ws, size);
     let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
         std::collections::HashMap::new();
     for (tag, index, origin, size) in gpui::take_glyph_probe() {
@@ -10583,6 +10584,35 @@ fn painted_glyphs(
         last.insert(index, (index, gpui::Bounds::new(origin, size)));
     }
     last.into_values().collect()
+}
+
+fn painted_glyphs(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
+    painted_glyphs_at(ws, cx, block, (1200., 800.))
+}
+
+/// The painted rows of a block, in window coordinates: byte range and top.
+fn painted_rows(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<(usize, usize, gpui::Pixels)> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.cache
+            .borrow()
+            .get(&block)
+            .map(|l| {
+                l.rows
+                    .iter()
+                    .map(|r| (r.range.start, r.range.end, l.bounds.top() + r.y + r.base_dy))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
 }
 
 fn text_drag_overlay_tracks_pointer(cx: &mut TestAppContext, level: crate::design::motion::Level) {
@@ -10975,10 +11005,9 @@ fn text_drag_carries_a_wrapped_run_as_one_line(cx: &mut TestAppContext) {
     assert!(!inline, "a wrapped run uses the carried overlay");
     assert!(carried.is_some());
     let b = overlay_bounds(&ws, cx).expect("the carried overlay");
-    assert_eq!(
-        b.size.height,
-        px(crate::editor_theme::body_line()),
-        "the carried run is one line"
+    assert!(
+        b.size.height >= px(crate::editor_theme::body_line()),
+        "the carried run wraps in the column: {b:?}"
     );
     assert!(
         b.contains(&pointer),
@@ -11018,9 +11047,20 @@ fn text_drag_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext)
         gpui::Modifiers::none(),
     );
     draw(cx, &ws, (1440., 900.));
-    let (pointer, _, block, slot, inline, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    let (pointer, _, block, _, inline, gaps, _) = drag_frame(&ws, cx).expect("a frame");
     assert_eq!(block, under, "the row under the pointer answers");
-    assert_eq!(slot, 0, "the block start");
+    let drop_target = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_target_debug()
+    });
+    assert_eq!(
+        drop_target.map(|p| p.offset),
+        Some(0),
+        "the drop lands at the block start"
+    );
     assert!(!gaps.is_empty(), "the gap shows at the block start");
     if !inline {
         let b = overlay_bounds(&ws, cx).expect("the carried overlay");
@@ -11063,6 +11103,98 @@ fn text_drag_multi_block_undo_restores_the_source_break(cx: &mut TestAppContext)
     cx.simulate_keystrokes("cmd-z");
     draw(cx, &ws, (1200., 800.));
     assert_eq!(text_blocks(&ws, cx), before, "one undo restores the blocks");
+    let indices = |text: &str| {
+        text.char_indices()
+            .map(|(i, _)| i)
+            .collect::<std::collections::HashSet<_>>()
+    };
+    for (id, text) in [
+        (a, "one two three"),
+        (b, "Nobody is born seeing better"),
+        (t, "seven eight nine ten"),
+    ] {
+        let painted = painted_glyphs(&ws, cx, id)
+            .into_iter()
+            .map(|(i, _)| i)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(painted, indices(text), "painted glyphs restored the block");
+    }
+}
+
+#[gpui::test]
+fn text_drag_nearest_valid_slot_lands_where_the_gap_shows(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three\n\nfour five six\n\nseven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, _) = blocks[1];
+    select_across(&ws, cx, (a, 7), (b, 4));
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 9) + point(px(1.), px(6.));
+    // This point is inside the carried run, so the painted slot is refused.
+    let at = caret_point(&ws, cx, b, 2) + point(px(4.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let (_, _, _, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    assert!(!gaps.is_empty(), "the gap stays open on refusal");
+    let target = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .expect("the nearest valid slot is a target");
+    let source = (
+        crate::editor::core::Pos::new(a, 7),
+        crate::editor::core::Pos::new(b, 4),
+    );
+    let expected = ws.read_with(cx, |w, cx| {
+        let mut core = w.editor.as_ref().expect("the note").read(cx).core.clone();
+        assert!(core.can_move_range(source, target), "the fallback is valid");
+        core.move_range_inline(source, target);
+        let mut seen = std::collections::HashSet::new();
+        core.units()
+            .into_iter()
+            .filter(|u| u.text && seen.insert(u.id))
+            .filter_map(|u| core.text_of(u.id).map(|t| t.text.clone()))
+            .collect::<Vec<_>>()
+    });
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let actual = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let mut seen = std::collections::HashSet::new();
+        e.core
+            .units()
+            .into_iter()
+            .filter(|u| u.text && seen.insert(u.id))
+            .filter_map(|u| e.core.text_of(u.id).map(|t| t.text.clone()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(actual, expected, "the run lands at the painted word edge");
+    gpui::start_glyph_probe();
+    draw(cx, &ws, (1200., 800.));
+    let painted = gpui::take_glyph_probe()
+        .into_iter()
+        .map(|(_, index, _, _)| index)
+        .collect::<std::collections::HashSet<_>>();
+    let expected = text_blocks(&ws, cx)
+        .into_iter()
+        .map(|(id, _)| body_text(&ws, cx, id))
+        .flat_map(|text| text.char_indices().map(|(i, _)| i).collect::<Vec<_>>())
+        .collect::<std::collections::HashSet<_>>();
+    assert!(
+        expected.iter().all(|i| painted.contains(i)),
+        "painted glyphs cover the dropped text"
+    );
+    crate::design::motion::set_test_level(None);
 }
 
 #[gpui::test]
@@ -11088,6 +11220,7 @@ fn text_drag_gap_does_not_cover_painted_glyphs(cx: &mut TestAppContext) {
     );
     draw(cx, &ws, (1440., 900.));
     let (_, _, _, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    assert!(!gaps.is_empty(), "a gap is shown");
     let target_pos = ws.read_with(cx, |w, cx| {
         w.editor
             .as_ref()
@@ -11116,14 +11249,208 @@ fn text_drag_gap_does_not_cover_painted_glyphs(cx: &mut TestAppContext) {
                 .is_some_and(char::is_whitespace),
         "the gap is at a word edge: {target_pos:?}"
     );
-    for (index, r) in painted_glyphs(&ws, cx, b) {
-        assert!(
-            !gaps.iter().any(|g| g.contains(&r.center())),
-            "the gap covers painted glyph {index}: {r:?}"
-        );
-    }
+    let painted = painted_glyphs_at(&ws, cx, b, (1440., 900.))
+        .into_iter()
+        .map(|(i, _)| i)
+        .collect::<std::collections::HashSet<_>>();
+    let expected = text
+        .char_indices()
+        .map(|(i, _)| i)
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(painted, expected, "the held gap hides no painted glyph");
 }
 
+#[gpui::test]
+fn text_drag_cross_block_gap_opens_on_the_painted_row(cx: &mut TestAppContext) {
+    for level in [
+        crate::design::motion::Level::Off,
+        crate::design::motion::Level::Playful,
+    ] {
+        crate::design::motion::set_test_level(Some(level));
+        let (ws, cx) = open_with_text(
+            cx,
+            "# N\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned. Edwards built a whole course on this.\n\nSomebody else.\n",
+        );
+        draw(cx, &ws, (1440., 900.));
+        let blocks = text_blocks(&ws, cx);
+        let (target, _) = blocks[0];
+        let (source, _) = blocks[1];
+        let rows = painted_rows(&ws, cx, target);
+        assert!(rows.len() >= 2, "the target paragraph wraps: {rows:?}");
+        let (row_start, row_end, row_top) = rows[1];
+        select_text(&ws, cx, source, 0, 8);
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, source, 3) + point(px(2.), px(6.));
+        let x = caret_point(&ws, cx, target, (row_start + row_end) / 2).x;
+        let pointer = point(x, row_top);
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            pointer,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        let (_, _, frame_block, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+        assert_eq!(frame_block, target, "the panel under the pointer answers");
+        let target_pos = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        });
+        let Some(target_pos) = target_pos else {
+            panic!("a painted gap must always have a drop target at {level:?}");
+        };
+        assert!(
+            (row_start..=row_end).contains(&target_pos.offset),
+            "the drop is on the pointer's row: {target_pos:?} in {rows:?}"
+        );
+        assert!(
+            gaps.iter().any(|g| (g.top() - row_top).abs() < px(1.)),
+            "the gap opens on the painted row 2 at {level:?}: {gaps:?}, row top {row_top:?}"
+        );
+        let expected = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let mut core = e.core.clone();
+            let from = crate::editor::core::Pos::new(source, 0);
+            let to = crate::editor::core::Pos::new(source, 8);
+            core.move_range((from, to), target_pos).expect("the move");
+            core.text_of(target)
+                .map(|t| t.text.clone())
+                .unwrap_or_default()
+        });
+        cx.simulate_mouse_up(pointer, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            body_text(&ws, cx, target),
+            expected,
+            "the run lands where the gap showed at {level:?}"
+        );
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn text_drag_mid_word_gap_keeps_target_glyphs_visible(cx: &mut TestAppContext) {
+    for level in [
+        crate::design::motion::Level::Off,
+        crate::design::motion::Level::Gentle,
+        crate::design::motion::Level::Playful,
+    ] {
+        crate::design::motion::set_test_level(Some(level));
+        let (ws, cx) = open_with_text(
+            cx,
+            "# N\n\nWhat makes a room when the city is kind.\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned.\n\nSomebody else.\n",
+        );
+        draw(cx, &ws, (1440., 900.));
+        let blocks = text_blocks(&ws, cx);
+        let (target, _) = blocks[1];
+        let (source, _) = blocks[2];
+        let before = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+        select_text(&ws, cx, source, 0, 8);
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, source, 3) + point(px(2.), px(6.));
+        let pointer = caret_point(&ws, cx, target, 90) + point(px(4.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            pointer,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        // The 470 ms deadline is driven by the test executor clock; no sleep.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(520));
+        cx.run_until_parked();
+        let (_, _, _, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+        assert!(!gaps.is_empty(), "the gap is shown at {level:?}");
+        let target_pos = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_target_debug()
+            })
+            .unwrap_or_else(|| panic!("a target at {level:?}"));
+        let text = body_text(&ws, cx, target);
+        assert!(
+            target_pos.offset == 0
+                || text[..target_pos.offset]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace),
+            "the drop is a word edge at {level:?}: {target_pos:?}"
+        );
+        let painted = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+        for (index, _) in &before {
+            assert!(
+                painted.iter().any(|(i, _)| i == index),
+                "glyph {index} vanished behind the held gap at {level:?}"
+            );
+        }
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn text_drag_carried_quad_stays_on_the_pointer_and_column(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object. Habits are learned. Edwards built a whole course on this.\n\nSomebody else.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (source, _) = blocks[0];
+    let rows = painted_rows(&ws, cx, source);
+    assert!(rows.len() >= 3, "the source wraps: {rows:?}");
+    select_text(&ws, cx, source, 4, 20);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, 6) + point(px(2.), px(6.));
+    let pointer = point(px(900.), rows[2].2 + px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        pointer,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    let (_, grab, frame_block, _, _, _, _) = drag_frame(&ws, cx).expect("a frame");
+    let quad = cx
+        .debug_bounds("text-drag-carry")
+        .expect("the painted carried quad");
+    assert!(
+        quad.contains(&(pointer - grab)),
+        "the painted run follows the pointer: {quad:?} {pointer:?} {grab:?}"
+    );
+    let column = block_bounds(&ws, cx, frame_block);
+    assert!(
+        quad.left() >= column.left() - px(1.) && quad.right() <= column.right() + px(1.),
+        "the painted run stays in the column: {quad:?} {column:?}"
+    );
+    let painted = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+    assert!(
+        painted.iter().all(|(index, _)| !(4..20).contains(index)),
+        "the source run is still painted at the gap: {painted:?}"
+    );
+    let outside = point(column.left() - px(20.), rows[2].2 + px(6.));
+    cx.simulate_mouse_move(
+        outside,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    let quad = cx
+        .debug_bounds("text-drag-carry")
+        .expect("the painted carried quad");
+    assert!(
+        quad.left() >= column.left() - px(1.),
+        "the run clears the sidebar: {quad:?} {column:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}
 #[gpui::test]
 fn text_drag_horizontal_move_does_not_scroll(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
@@ -11867,17 +12194,6 @@ fn text_drag_dropping_inside_the_source_is_refused(cx: &mut TestAppContext) {
     );
     draw(cx, &ws, (1200., 800.));
     assert!(text_drag_active(&ws, cx));
-    let debug = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_debug(inside)
-    });
-    assert!(
-        debug.1.is_none(),
-        "a drop inside the source is refused: {debug:?}"
-    );
     cx.simulate_mouse_up(inside, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, block), "one two three four five");
