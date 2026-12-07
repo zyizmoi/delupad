@@ -86,6 +86,19 @@ pub(crate) struct MarginView {
     last_sheet: std::cell::RefCell<Option<Card>>,
 }
 
+/// What the margin places its cards from besides the editor's follow key: the painted top of
+/// every block on screen. A held text drag shifts rows without moving the selection, the scroll or
+/// the column, so the key alone would keep a cached card where the rows used to be (web QA 74 N2).
+pub(crate) fn bounds_signature(ed: &Editor) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = rustc_hash::FxHasher::default();
+    let bounds = ed.block_bounds.borrow();
+    for (id, b) in bounds.iter() {
+        (id.0, f32::from(b.origin.y).to_bits()).hash(&mut h);
+    }
+    h.finish()
+}
+
 impl MarginView {
     pub(crate) fn new(ws: WeakEntity<Workspace>, editor: Entity<Editor>) -> Self {
         Self {
@@ -172,6 +185,13 @@ impl Render for MarginView {
         if crate::delu_mobile::metrics::current_shape()
             == crate::delu_mobile::metrics::MarginShape::Gutter
         {
+            // The gutter draws no in-flow card, so the room an earlier shape asked the editor to
+            // leave under a block is not the page's any more: drop it (and lay the page out).
+            if crate::delu_mobile::metrics::inflow().is_some() {
+                crate::delu_mobile::metrics::set_inflow(None);
+                let editor = self.editor.clone();
+                window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
+            }
             let calm = ws.read(cx).reader.calm;
             return self.gutter_view(
                 &cards,

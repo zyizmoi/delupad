@@ -31,6 +31,15 @@ thread_local! {
     static ORIGIN_X: Cell<Option<f32>> = const { Cell::new(None) };
 }
 
+/// A frame begins: a width reported by the last frame's prepaint is not this frame's. The
+/// workspace calls this before it renders anything, so a cached view that renders for a resize
+/// lays out from the pane the workspace records now, never from the one before the resize
+/// (web QA 74 N1).
+pub(crate) fn begin_frame() {
+    WIDTH.with(|c| c.set(None));
+    ORIGIN_X.with(|c| c.set(None));
+}
+
 /// The width the subtree being prepared reports ([`measured`]), if it is inside one.
 pub(crate) fn reported_width() -> Option<f32> {
     WIDTH.with(Cell::get)
