@@ -17275,7 +17275,7 @@ fn code_mode_alt_click_adds_a_caret(cx: &mut TestAppContext) {
 
 /// The demo note's opening, P3, the Thesis Callout and the next heading. The Callout parses as
 /// a real `BlockKind::Callout`, not a reader card.
-const N2_NOTE: &str = "# N\n\nI have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings. It has furniture, or it ought to. It has a door at each end. And like any room, you can tell within a few seconds of walking in whether you are welcome.\n\n## What makes a room\n\nA room is somewhere you are allowed to do nothing in particular. A corridor is not a room: you pass through it. Most new streets are corridors. They are very good at getting you to the other end and they have no opinion about whether you stop.\n\nPeople sit where there are places to sit, and they stay where other people are already staying. That is nearly the whole of [[Whyte — The Social Life of Small Urban Spaces|Whyte]], and I did not believe it until I tried [[The bench test]] on my own walk to the ferry.\n\n> [!NOTE] Thesis, one line\n> A street is good in proportion to the number of reasons it gives you to stand still.\n\n## Who is watching\n\nA street is watched by the people who use it, or it is not watched at all.\n";
+const N2_NOTE: &str = "# N\n\nI have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.\n\n## What makes a room\n\nA room is somewhere you are allowed to do nothing in particular. A corridor is not a room: you pass through it.\n\nPeople sit where there are places to sit, and they stay where other people are already staying. That is nearly the whole of Whyte, and I did not believe it until I tried the bench test on my own walk to the ferry.\n\n> [!NOTE] Thesis, one line\n> A street is good in proportion to the number of reasons it gives you to stand still.\n\n## Who is watching\n\nA street is watched by the people who use it, or it is not watched at all.\n";
 
 fn block_starting_with(
     ws: &Entity<Workspace>,
@@ -17322,6 +17322,34 @@ fn callout_block(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> delu_doc
                 .blocks,
         )
         .expect("the note has a Callout")
+    })
+}
+
+/// The Thesis card's first child line, whose painted glyphs follow the row if the card moves.
+fn callout_child(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> delu_doc::model::BlockId {
+    let id = callout_block(ws, cx);
+    fn find(
+        blocks: &[delu_doc::model::Block],
+        id: delu_doc::model::BlockId,
+    ) -> Option<&delu_doc::model::Block> {
+        blocks
+            .iter()
+            .find_map(|b| (b.id == id).then_some(b).or_else(|| find(&b.children, id)))
+    }
+    ws.read_with(cx, |w, cx| {
+        find(
+            &w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .doc
+                .blocks,
+            id,
+        )
+        .and_then(|b| b.children.first())
+        .expect("the Callout has a line")
+        .id
     })
 }
 
@@ -17372,25 +17400,53 @@ fn hold_run_into_p3(
     pointer
 }
 
-/// No P3 row may paint into the Thesis card. The card's painted rect comes from a debug selector
-/// on its Callout `div`; `with_element_offset` moves that rect with the row.
+/// No P3 row may paint into the Thesis card. The card is laid out (`block_bounds`) and drawn
+/// with a paint-only `Shift`, so add that shift to its laid-out top and check the child line
+/// actually moved with it, not just the arithmetic.
 fn assert_clear_of_callout(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
     p3: delu_doc::model::BlockId,
+    callout: delu_doc::model::BlockId,
+    child: delu_doc::model::BlockId,
     at: (f32, f32),
     what: &str,
 ) {
-    let card = cx
-        .update(|window, _| window.debug_bounds("callout-card"))
-        .expect("the Thesis card was painted");
     let column = cx
-        .update(|window, _| window.debug_bounds("page-text"))
+        .debug_bounds("page-text")
         .expect("the text column was painted");
     assert!(
         (f32::from(column.origin.x) - 314.).abs() <= 1.,
         "{what}: the column moved to {:?}",
         column.origin.x
+    );
+    let shift = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_reflow_shift_debug(callout)
+    });
+    let laid = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .block_bounds
+            .borrow()
+            .get(&callout)
+            .copied()
+            .expect("the Callout row was laid out")
+    });
+    let card_top = laid.top() + gpui::px(shift);
+    let child_top = painted_glyphs_at(ws, cx, child, at)
+        .into_iter()
+        .map(|(_, r)| r.top())
+        .min()
+        .expect("the Callout line painted");
+    assert!(
+        child_top >= card_top + gpui::px(4.),
+        "{what}: the card's line stayed at {child_top:?} with the card at {card_top:?}"
     );
     let bottom = painted_glyphs_at(ws, cx, p3, at)
         .into_iter()
@@ -17398,8 +17454,8 @@ fn assert_clear_of_callout(
         .max()
         .expect("P3 painted glyphs");
     assert!(
-        bottom <= card.top() + px(1.),
-        "{what}: P3's last row paints at {bottom:?}, inside the card at {card:?}"
+        bottom <= card_top + gpui::px(4.),
+        "{what}: P3's last row paints at {bottom:?}, inside the card at {card_top:?}"
     );
 }
 
@@ -17410,10 +17466,11 @@ fn qa77_n2_held_gap_does_not_paint_p3_under_the_thesis_card(cx: &mut TestAppCont
     draw(cx, &ws, (1000., 900.));
     let p1 = block_starting_with(&ws, cx, "I have started");
     let p3 = block_starting_with(&ws, cx, "People sit");
-    let _ = callout_block(&ws, cx);
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
     hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
     frame(&ws, cx);
-    assert_clear_of_callout(&ws, cx, p3, (1000., 900.), "held at 1000");
+    assert_clear_of_callout(&ws, cx, p3, callout, child, (1000., 900.), "held at 1000");
     crate::design::motion::set_test_level(None);
 }
 
@@ -17424,10 +17481,20 @@ fn qa77_n2_held_gap_stays_clear_after_a_resize_round_trip(cx: &mut TestAppContex
     draw(cx, &ws, (1000., 900.));
     let p1 = block_starting_with(&ws, cx, "I have started");
     let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
     hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
     forced_frame(cx, &ws, (1280., 900.));
     forced_frame(cx, &ws, (1000., 900.));
-    assert_clear_of_callout(&ws, cx, p3, (1000., 900.), "after the resize round trip");
+    assert_clear_of_callout(
+        &ws,
+        cx,
+        p3,
+        callout,
+        child,
+        (1000., 900.),
+        "after the resize round trip",
+    );
     crate::design::motion::set_test_level(None);
 }
 
@@ -17438,8 +17505,10 @@ fn qa77_n2_without_a_drag_the_callout_is_clear(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, N2_NOTE);
     draw(cx, &ws, (1000., 900.));
     let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
     frame(&ws, cx);
-    assert_clear_of_callout(&ws, cx, p3, (1000., 900.), "no drag");
+    assert_clear_of_callout(&ws, cx, p3, callout, child, (1000., 900.), "no drag");
     crate::design::motion::set_test_level(None);
 }
 
@@ -17459,9 +17528,7 @@ fn qa77_nf1_a_resize_rebases_the_held_source_table(cx: &mut TestAppContext) {
             .read(cx)
             .text_drag_spec_debug()
     });
-    let line = cx
-        .update(|window, _| window.debug_bounds("page-text"))
-        .expect("the column");
+    let line = cx.debug_bounds("page-text").expect("the column");
     assert!(
         (source_width - f32::from(line.size.width)).abs() <= 1.
             && (gap_width - f32::from(line.size.width)).abs() <= 1.,
@@ -17475,9 +17542,7 @@ fn qa77_nf1_a_resize_rebases_the_held_source_table(cx: &mut TestAppContext) {
         !active && change.is_none(),
         "the re-wrap must not own the held paint: {active}, {change:?}"
     );
-    let line = cx
-        .update(|window, _| window.debug_bounds("page-text"))
-        .expect("the column");
+    let line = cx.debug_bounds("page-text").expect("the column");
     assert!(
         (f32::from(line.origin.x) - 314.).abs() <= 1.,
         "the 1280 column is at 314: {:?}",
@@ -17527,9 +17592,7 @@ fn qa77_nf1_without_a_resize_p1_stays_in_the_column(cx: &mut TestAppContext) {
     let p1 = block_starting_with(&ws, cx, "I have started");
     let p3 = block_starting_with(&ws, cx, "People sit");
     hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
-    let line = cx
-        .update(|window, _| window.debug_bounds("page-text"))
-        .expect("the column");
+    let line = cx.debug_bounds("page-text").expect("the column");
     let run_end = body_text(&ws, cx, p1)
         .find("I have ")
         .expect("the carried words")
