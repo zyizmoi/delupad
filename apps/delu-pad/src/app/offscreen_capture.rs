@@ -429,7 +429,7 @@ fn note_page_offscreen() {
     }
 
     if std::env::var("NPE_DRAG").is_ok() {
-        // A held text drag: select a run, press inside it, move into the next block.
+        // A held text drag: select a run, press inside it, move along its row.
         let points = cx.update(|app| {
             let ws = ws.read(app);
             let e = ws.editor.as_ref()?.read(app);
@@ -441,15 +441,12 @@ fn note_page_offscreen() {
                 .filter(|u| u.text && u.id != crate::editor::core::TITLE)
                 .collect();
             let a = units.first()?;
-            let b = units.get(1).unwrap_or(a);
             let la = cache.get(&a.id)?;
-            let lb = cache.get(&b.id)?;
             let text_a = e
                 .core
                 .text_of(a.id)
                 .map(|t| t.text.clone())
                 .unwrap_or_default();
-            let lb_len = e.core.text_of(b.id).map_or(0, |t| t.text.len());
             let snap = |mut i: usize| {
                 i = i.min(text_a.len());
                 while i > 0 && !text_a.is_char_boundary(i) {
@@ -460,7 +457,9 @@ fn note_page_offscreen() {
             let from = snap(4);
             let to = snap(13).max(from);
             let press = la.position_for(snap(6)) + point(px(2.), px(6.));
-            let target = lb.position_for(lb_len.saturating_sub(3)) + point(px(2.), px(6.));
+            // Stay inside the viewport on every width: a target row below the fold starts the
+            // page's autoscroll, whose frame count is a race, not a rendering difference.
+            let target = press + point(px(60.), px(0.));
             Some((a.id, from, to, press, target))
         });
         if let Some((id, from, to, press, target)) = points {
@@ -523,8 +522,14 @@ fn note_page_offscreen() {
         }
     }
     // The blink's timer never runs on the test dispatcher, so the caret stays on and the frame is
-    // the same every run.
-    std::thread::sleep(Duration::from_millis(300));
+    // the same every run. A held drag snap-lands 470 ms after the pointer rests (on the real
+    // clock): a drag shot is taken at once, so it is the opening state, not a race with the snap.
+    let settle = if std::env::var("NPE_DRAG").is_ok() {
+        0
+    } else {
+        300
+    };
+    std::thread::sleep(Duration::from_millis(settle));
     frame(&mut cx);
     frame(&mut cx);
     frame(&mut cx);
