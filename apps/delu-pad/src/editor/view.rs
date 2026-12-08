@@ -4442,6 +4442,16 @@ impl Editor {
         self.reflow.borrow().probe()
     }
 
+    /// Test-only: a moving block's words, their painted offset and ink, and the rows the ink
+    /// fades between (`reflow_anim::debug_units`).
+    #[cfg(test)]
+    pub(crate) fn reflow_units_debug(
+        &self,
+        id: BlockId,
+    ) -> Vec<(Range<usize>, Point<Pixels>, f32, f32, f32, f32, f32)> {
+        self.reflow.borrow().debug_units(id)
+    }
+
     /// Test-only: (units gliding, the largest painted offset, the largest row shift).
     #[cfg(test)]
     pub(crate) fn reflow_paint_debug(&self) -> (usize, f32, f32) {

@@ -400,7 +400,7 @@ impl Editor {
             let mut spec = self.spec_for_feishu(b, env);
             spec.drag_shift = px(env.row_shift);
             #[cfg(test)]
-            SPEC_SHIFTS.with(|m| m.borrow_mut().insert(b.id, env.row_shift));
+            SPEC_SHIFTS.with(|m| m.borrow_mut().insert(b.id, f32::from(spec.drag_shift)));
             return spec;
         }
 
@@ -445,7 +445,7 @@ impl Editor {
         footnote_def_style(b, &mut spec, Theme::text_caption());
         spec.drag_shift = px(env.row_shift);
         #[cfg(test)]
-        SPEC_SHIFTS.with(|m| m.borrow_mut().insert(b.id, env.row_shift));
+        SPEC_SHIFTS.with(|m| m.borrow_mut().insert(b.id, f32::from(spec.drag_shift)));
         spec
     }
     pub(super) fn spec_for_feishu(&self, b: &Block, env: Env) -> TextSpec {

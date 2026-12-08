@@ -19238,3 +19238,293 @@ fn a_held_drag_moves_nested_rows_with_their_page_row(cx: &mut TestAppContext) {
     motion::freeze(None);
     motion::set_test_level(None);
 }
+
+// ===== Whole words with a line-change fade (glyph cascade v2, candidate B) =====
+//
+// A word moves as one paint unit on the re-wrap's spring, and a word that changes line fades by
+// position: full ink on its old or its new row, at most 0.05 once a quarter row from both. The
+// re-wrap and the text drag call the same `motion::ink_fade`, and those are walked on the paint
+// tables at fixed motion times (glyph cascade v2 §7).
+
+/// The fade law itself: full on either row, gone between them, never rising away from a row.
+#[test]
+fn an_ink_fade_is_full_on_its_rows_and_gone_between_them() {
+    use crate::design::motion::ink_fade;
+    let row = 31.;
+    assert_eq!(ink_fade(0., 0., 31., row), 1., "full on the old row");
+    assert_eq!(ink_fade(31., 0., 31., row), 1., "full on the new row");
+    assert_eq!(ink_fade(0., 0., 0., row), 1., "a word that keeps its row");
+    let mid = ink_fade(15.5, 0., 31., row);
+    assert!(mid <= 0.05, "halfway between two rows: {mid}");
+    assert!(
+        [8., 12., 15.5, 18., 23.]
+            .into_iter()
+            .map(|y| ink_fade(y, 0., 31., row))
+            .collect::<Vec<_>>()
+            .windows(2)
+            .all(|w| w[0] >= w[1]),
+        "the ink only falls as a word leaves a row"
+    );
+    let quarter = ink_fade(7.75, 0., 31., row);
+    assert!(
+        quarter >= 0.04 && quarter <= 0.06,
+        "a quarter row: {quarter}"
+    );
+}
+
+/// Every word's fade on the re-wrap's paint table at a fixed motion time, checked against the
+/// shared law, plus the two limits §7 puts on whole words: full ink on the rows it is between and
+/// at most 0.05 anywhere else.
+fn assert_rewrap_fades(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at_ms: u64) {
+    use crate::design::motion::ink_fade;
+    let blocks: Vec<delu_doc::model::BlockId> =
+        text_blocks(ws, cx).into_iter().map(|(id, _)| id).collect();
+    let mut seen = 0;
+    for id in blocks {
+        let units = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .reflow_units_debug(id)
+        });
+        for (range, by, opacity, y_old, y_new, lh, laid) in units {
+            seen += 1;
+            let y = laid + f32::from(by.y);
+            let want = ink_fade(y, y_old, y_new, lh);
+            assert!(
+                (opacity - want).abs() < 1e-4,
+                "{at_ms} ms: {range:?} paints ink {opacity} but the shared fade says {want} \
+                 (y {y}, rows {y_old} and {y_new}, laid {laid}, by {:?}, lh {lh})",
+                by.y
+            );
+            let off = (y - y_old).abs().min((y - y_new).abs());
+            if off > 0.35 * lh {
+                assert!(
+                    opacity <= 0.05,
+                    "{at_ms} ms: {range:?} is {off} px off both rows at ink {opacity} \
+                     (y {y}, rows {y_old} and {y_new}, laid {laid}, lh {lh})"
+                );
+            }
+            if (y - y_old).abs() < 0.01 || (y - y_new).abs() < 0.01 {
+                assert!(
+                    opacity >= 0.99,
+                    "{at_ms} ms: {range:?} is on a row at ink {opacity}"
+                );
+            }
+        }
+    }
+    assert!(seen > 0, "{at_ms} ms: the glide painted no words");
+}
+
+#[gpui::test]
+fn a_rewrap_fades_line_changing_words_by_position(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    let (ws, cx) = open_reflow_note(cx, 1440.);
+    motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1000., 900.));
+    for ms in [0u64, 16, 32, 48, 80, 120, 152] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        assert_rewrap_fades(&ws, cx, ms);
+    }
+    // The glides land on time on the table: nothing left, no ink under one.
+    motion::freeze(Some(std::time::Duration::from_millis(168)));
+    frame(&ws, cx);
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "the fade table outlived its 160 ms");
+    // Off draws the new wrap at once: no table, so no ink under 1.
+    motion::set_test_level(Some(motion::Level::Off));
+    draw(cx, &ws, (1440., 900.));
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "Off kept a fade table");
+    motion::set_test_level(None);
+    motion::freeze(None);
+}
+
+/// A held drag's words, faded by the same law: at every fixed time the table's ink is the shared
+/// function of the painted place, and §7's row limits hold.
+fn assert_drag_fades(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at_ms: u64) -> usize {
+    use crate::design::motion::ink_fade;
+    let blocks: Vec<delu_doc::model::BlockId> =
+        text_blocks(ws, cx).into_iter().map(|(id, _)| id).collect();
+    let mut seen = 0;
+    for id in blocks {
+        let units = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_units_debug(id)
+        });
+        for (range, by, opacity, base, to, lh) in units {
+            if opacity <= 0.001 {
+                // The lifted run is hidden at its source; it carries no ink to fade.
+                continue;
+            }
+            seen += 1;
+            let y = base + f32::from(by.y);
+            let want = ink_fade(y, base, to, lh);
+            assert!(
+                (opacity - want).abs() < 1e-4,
+                "{at_ms} ms: {range:?} paints ink {opacity}, the shared fade says {want} \
+                 (y {y}, rows {base} and {to})"
+            );
+            let off = (y - base).abs().min((y - to).abs());
+            if off > 0.35 * lh {
+                assert!(
+                    opacity <= 0.05,
+                    "{at_ms} ms: {range:?} is {off} px off both rows at ink {opacity} \
+                     (y {y}, rows {base} and {to}, lh {lh})"
+                );
+            }
+            if (y - base).abs() < 0.01 || (y - to).abs() < 0.01 {
+                assert!(
+                    opacity >= 0.99,
+                    "{at_ms} ms: {range:?} is on a row at ink {opacity}"
+                );
+            }
+        }
+    }
+    seen
+}
+
+#[gpui::test]
+fn a_drag_fades_line_changing_words_by_position(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let (ws, cx) = open_with_text(cx, BACKGROUND_NOTE);
+    draw(cx, &ws, (1200., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (b, b_len) = blocks[1];
+    let (d, _) = blocks[3];
+    select_text(&ws, cx, d, 0, 6);
+    draw(cx, &ws, (1200., 900.));
+    let press = caret_point(&ws, cx, d, 2) + point(px(1.), px(1.));
+    let target = caret_point(&ws, cx, b, (b_len / 2).min(40));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    for ms in [0u64, 16, 32, 48, 80, 120, 152] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        draw(cx, &ws, (1200., 900.));
+        assert!(
+            assert_drag_fades(&ws, cx, ms) > 0,
+            "{ms} ms: no words painted"
+        );
+    }
+    // The 450 ms deadline still lands the drag, and its table goes with it.
+    motion::freeze(Some(std::time::Duration::from_millis(450)));
+    draw(cx, &ws, (1200., 900.));
+    assert!(
+        !ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_moving_debug()),
+        "the 450 ms deadline snapped the drag"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    // Off is the static end state: the drop lands at once, no table.
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::set_test_level(None);
+    motion::freeze(None);
+}
+
+/// A retarget mid-glide carries the ink on from the painted value: the words keep their place and
+/// their fade across the seam instead of flashing back to full ink.
+#[gpui::test]
+fn a_drag_retarget_keeps_the_ink_continuous(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let (ws, cx) = open_with_text(cx, BACKGROUND_NOTE);
+    draw(cx, &ws, (1200., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (b, b_len) = blocks[1];
+    let (d, _) = blocks[3];
+    select_text(&ws, cx, d, 0, 6);
+    draw(cx, &ws, (1200., 900.));
+    let press = caret_point(&ws, cx, d, 2) + point(px(1.), px(1.));
+    let target = caret_point(&ws, cx, b, (b_len / 2).min(40));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    // Walk the clock frame by frame, as the fade test does: the springs step by the frozen
+    // delta, so a jump of 40 ms in one frame would only spend the distance delays.
+    for ms in [0u64, 8, 16, 24, 32, 40] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        draw(cx, &ws, (1200., 900.));
+    }
+    let ink = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        let mut out: Vec<(u64, std::ops::Range<usize>, f32, f32)> = vec![];
+        let ids: Vec<delu_doc::model::BlockId> =
+            text_blocks(ws, cx).into_iter().map(|(id, _)| id).collect();
+        for id in ids {
+            for (range, by, opacity, base, _to, _lh) in ws.read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_units_debug(id)
+            }) {
+                if opacity <= 0.001 {
+                    continue;
+                }
+                out.push((id.0, range, base + f32::from(by.y), opacity));
+            }
+        }
+        out
+    };
+    let before = ink(&ws, cx);
+    assert!(!before.is_empty(), "the held drag paints words");
+    assert!(
+        before.iter().any(|(_, _, _, ink)| *ink < 0.9),
+        "the seam is crossed by a fading word: {:?}",
+        before.iter().map(|(_, _, _, ink)| *ink).collect::<Vec<_>>()
+    );
+    // One word further: a new slot, the same clock. The next frame's ink is the shared law of
+    // the painted place again, and a word that did not move keeps its ink (no flash to full).
+    cx.simulate_mouse_move(
+        target + point(px(70.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    motion::freeze(Some(std::time::Duration::from_millis(48)));
+    draw(cx, &ws, (1200., 900.));
+    assert_drag_fades(&ws, cx, 48);
+    let after = ink(&ws, cx);
+    let mut kept = 0;
+    let mut steady = 0;
+    for (block, range, y, opacity) in &before {
+        let Some((_, _, ny, nink)) = after.iter().find(|(b, r, _, _)| b == block && r == range)
+        else {
+            continue;
+        };
+        kept += 1;
+        if (ny - y).abs() <= 0.25 {
+            steady += 1;
+            assert!(
+                (nink - opacity).abs() <= 0.05,
+                "{block:?} {range:?} flashed ink {opacity} -> {nink} without moving"
+            );
+        }
+    }
+    assert!(kept >= 4, "the retarget kept {kept} words");
+    assert!(steady >= 4, "the retarget held {steady} words still");
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
