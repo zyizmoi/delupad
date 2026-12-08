@@ -3052,7 +3052,7 @@ impl Workspace {
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
                 row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the document: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
                     switch("pref-vim", p.vim).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim = !p.vim, cx)))).into_any_element(),
-                row(tr("快捷键", "Shortcuts"), Some(tr("使用代码编辑器的按键：⌥↑/↓ 移动行、⇧⌥↑/↓ 复制行、⌘⇧K 删除行、⌘↵ 插入行、⌘L 选中整行、⌃J 合并行、⌘[ / ⌘] 缩进。关闭时沿用 Delu 的标准按键。", "Code editor keys: ⌥↑/↓ move lines, ⇧⌥↑/↓ duplicate, ⌘⇧K deletes, ⌘↵ inserts, ⌘L selects the line, ⌃J joins, ⌘[ / ⌘] indent. Off keeps Delu's standard shortcuts.").into()),
+                row(tr("快捷键", "Shortcuts"), Some(tr("使用代码编辑器的按键：⌥↑/↓ 移动行、⇧⌥↑/↓ 复制行、⌘⇧K 删除行、⌘↵ 插入行、⌘L 选中整行、⌃J 合并行、⌘[ / ⌘] 缩进、⌘D 选择匹配、⌘⌥↑/↓ 加光标、⌃⇧→/← 扩大/缩小选择。关闭时沿用 Delu 的标准按键。", "Code editor keys: ⌥↑/↓ move lines, ⇧⌥↑/↓ duplicate, ⌘⇧K deletes, ⌘↵ inserts, ⌘L selects the line, ⌃J joins, ⌘[ / ⌘] indent, ⌘D selects matches, ⌘⌥↑/↓ adds cursors, ⌃⇧→/← expands the selection. Off keeps Delu's standard shortcuts.").into()),
                     self.select("code-keys", vec![tr("标准", "Standard"), tr("代码编辑器（VS Code、Zed）", "Code editor (VS Code, Zed)")], if p.code_keys { 1 } else { 0 },
                         |w, i, cx| w.set_pref(|p| p.code_keys = i == 1, cx), cx)).into_any_element(),
             ].into_iter().chain((p.vim && !cfg!(target_os = "linux")).then(|| {

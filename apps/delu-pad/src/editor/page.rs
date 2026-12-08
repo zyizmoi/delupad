@@ -405,6 +405,9 @@ impl PageInner {
 pub struct NotePageElement {
     state: PageState,
     render_item: Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static>,
+    /// Phase 4: decorations the page hosts itself at a row's origin (fold buttons, and the
+    /// rest of the row-anchored set as they move here), as `(offset, size, element)`.
+    decorations: Box<dyn FnMut(usize, &mut Window, &mut App) -> Vec<Decoration> + 'static>,
     style: StyleRefinement,
 }
 
@@ -412,16 +415,37 @@ pub struct NotePageElement {
 pub struct PagePrepaint {
     hitbox: Hitbox,
     items: Vec<AnyElement>,
+    decorations: Vec<AnyElement>,
+}
+
+/// A decoration the page element hosts itself at a row (phase 4).
+pub enum Decoration {
+    /// At the row's origin plus `offset`, laid out with a definite `size`.
+    At {
+        offset: Point<Pixels>,
+        size: Size<Pixels>,
+        el: AnyElement,
+    },
+    /// A list mark: its natural size, centred on the block's first line, at the row's left
+    /// edge (the right edge for a right-to-left line). The row keeps an invisible copy so the
+    /// text starts at the same place.
+    LineMark {
+        rtl: bool,
+        line_height: Pixels,
+        el: AnyElement,
+    },
 }
 
 /// Builds the note page element.
 pub fn note_page(
     state: PageState,
     render_item: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    decorations: impl FnMut(usize, &mut Window, &mut App) -> Vec<Decoration> + 'static,
 ) -> NotePageElement {
     NotePageElement {
         state,
         render_item: Box::new(render_item),
+        decorations: Box::new(decorations),
         style: StyleRefinement::default(),
     }
 }
@@ -489,6 +513,7 @@ impl Element for NotePageElement {
             return PagePrepaint {
                 hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
                 items: vec![],
+                decorations: vec![],
             };
         }
 
@@ -577,15 +602,60 @@ impl Element for NotePageElement {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let mask = ContentMask { bounds };
         let mut at = origin;
+        let mut decorations = Vec::new();
         for (el, ix) in items.iter_mut().zip(top.item_ix..) {
             window.with_content_mask(Some(mask), |window| {
                 el.prepaint_at(at, window, cx);
             });
+            for dec in (self.decorations)(ix, window, cx) {
+                match dec {
+                    Decoration::At {
+                        offset,
+                        size,
+                        mut el,
+                    } => {
+                        el.layout_as_root(
+                            gpui::size(
+                                AvailableSpace::Definite(size.width),
+                                AvailableSpace::Definite(size.height),
+                            ),
+                            window,
+                            cx,
+                        );
+                        window.with_content_mask(Some(mask), |window| {
+                            el.prepaint_at(at + offset, window, cx);
+                        });
+                        decorations.push(el);
+                    }
+                    Decoration::LineMark {
+                        rtl,
+                        line_height,
+                        mut el,
+                    } => {
+                        let measured = el.layout_as_root(
+                            gpui::size(AvailableSpace::MinContent, AvailableSpace::MinContent),
+                            window,
+                            cx,
+                        );
+                        let x = if rtl {
+                            (width - measured.width).max(px(0.))
+                        } else {
+                            px(0.)
+                        };
+                        let y = ((line_height - measured.height) / 2.).max(px(0.));
+                        window.with_content_mask(Some(mask), |window| {
+                            el.prepaint_at(at + point(x, y), window, cx);
+                        });
+                        decorations.push(el);
+                    }
+                }
+            }
             at.y += state.0.borrow().heights[ix];
         }
         PagePrepaint {
             hitbox,
             items: items.into_iter().collect(),
+            decorations,
         }
     }
 
@@ -621,6 +691,11 @@ impl Element for NotePageElement {
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for el in &mut prepaint.items {
+                el.paint(window, cx);
+            }
+            // Above the rows: the fold handler sits left of the text but its tooltip and
+            // hover state layer with the page's children.
+            for el in &mut prepaint.decorations {
                 el.paint(window, cx);
             }
         });
