@@ -24,6 +24,19 @@ use std::rc::Rc;
 use std::time::Duration;
 use web_time::Instant;
 
+#[cfg(test)]
+thread_local! {
+    /// Page-row lookups (`row_of_block`) since the last take: a held drag resolves a row once
+    /// per page row drawn, never once per block or table cell.
+    static ROW_LOOKUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: how many times the page was walked for a block's row since the last call.
+#[cfg(test)]
+pub(crate) fn take_row_lookups() -> u32 {
+    ROW_LOOKUPS.with(|n| n.replace(0))
+}
+
 /// How far the pointer moves before a press inside a selection becomes a drag.
 const ARM_PX: f32 = 3.;
 /// The edge zone and speed of the page's autoscroll while dragging.
@@ -330,7 +343,6 @@ struct Reflow {
     to: Vec<Point<Pixels>>,
     delay: Vec<f32>,
     opacity: Vec<f32>,
-    wrap: Vec<bool>,
     paint: Rc<ReflowPaint>,
     origin: Point<Pixels>,
     line_height: Pixels,
@@ -408,7 +420,6 @@ impl Reflow {
                     })
                     .collect(),
             )),
-            carried: hidden,
         });
         let n = units.len();
         let mut r = Reflow {
@@ -425,7 +436,6 @@ impl Reflow {
             to: vec![Point::default(); n],
             delay: vec![0.; n],
             opacity: vec![1.; n],
-            wrap: vec![false; n],
             paint,
             origin: bounds.origin,
             line_height: lh,
@@ -497,23 +507,13 @@ impl Reflow {
                     .map_or(Point::default(), |u| u.at - self.units[i].at)
             };
             self.to[i] = to;
-            self.wrap[i] = !self.run_unit(i)
-                && t.iter()
-                    .find(|u| u.range == self.units[i].range)
-                    .is_some_and(|u| u.row != self.units[i].row);
             let dist = if self.run_unit(i) {
                 0.
             } else {
                 (i as f32 - self.insert as f32).abs()
             };
             self.delay[i] = (dist * 0.004).min(0.060);
-            self.opacity[i] = if self.run_unit(i) {
-                0.
-            } else if self.wrap[i] {
-                0.05
-            } else {
-                1.
-            };
+            self.opacity[i] = if self.run_unit(i) { 0. } else { 1. };
         }
         self.shift_to =
             (f32::from(self.target_rows) - f32::from(self.old_rows)) * f32::from(self.line_height);
@@ -596,7 +596,6 @@ impl Reflow {
             to,
             delay,
             opacity,
-            wrap,
             paint,
             run,
             line_height,
@@ -610,7 +609,6 @@ impl Reflow {
             &self.to,
             &mut self.delay,
             &mut self.opacity,
-            &self.wrap,
             &self.paint,
             &self.run,
             self.line_height,
@@ -626,7 +624,7 @@ impl Reflow {
             to,
             delay,
             opacity,
-            wrap,
+            &self.units,
             &mut shifts,
             dt,
             line_height,
@@ -652,7 +650,6 @@ struct GapReflow {
     to: Vec<Point<Pixels>>,
     delay: Vec<f32>,
     opacity: Vec<f32>,
-    wrap: Vec<bool>,
     paint: Rc<ReflowPaint>,
     origin: Point<Pixels>,
     line_height: Pixels,
@@ -707,7 +704,6 @@ impl GapReflow {
                     })
                     .collect(),
             )),
-            carried: 0..0,
         });
         let n = units.len();
         let mut g = GapReflow {
@@ -724,7 +720,6 @@ impl GapReflow {
             to: vec![Point::default(); n],
             delay: vec![0.; n],
             opacity: vec![1.; n],
-            wrap: vec![false; n],
             paint,
             origin: bounds.origin,
             glyph_dy,
@@ -779,13 +774,9 @@ impl GapReflow {
                 .find(|t| t.range == u.range)
                 .map_or(Point::default(), |t| t.at - u.at);
             self.to[i] = to;
-            self.wrap[i] = t
-                .iter()
-                .find(|t| t.range == u.range)
-                .is_some_and(|t| t.row != u.row);
             let dist = (i as f32 - self.insert as f32).abs();
             self.delay[i] = (dist * 0.004).min(0.060);
-            self.opacity[i] = if self.wrap[i] { 0.05 } else { 1. };
+            self.opacity[i] = 1.;
         }
         self.shift_to =
             (f32::from(self.target_rows) - f32::from(self.old_rows)) * f32::from(self.line_height);
@@ -808,7 +799,6 @@ impl GapReflow {
         self.target_rows = self.old_rows;
         for i in 0..self.units.len() {
             self.to[i] = Point::default();
-            self.wrap[i] = false;
         }
         self.shift_to = 0.;
         self.started = motion::now();
@@ -857,7 +847,6 @@ impl GapReflow {
             to,
             delay,
             opacity,
-            wrap,
             paint,
             line_height,
             shift,
@@ -870,7 +859,6 @@ impl GapReflow {
             &self.to,
             &mut self.delay,
             &mut self.opacity,
-            &self.wrap,
             &self.paint,
             self.line_height,
             &mut self.shift,
@@ -885,7 +873,7 @@ impl GapReflow {
             to,
             delay,
             opacity,
-            wrap,
+            &self.units,
             &mut shifts,
             dt,
             line_height,
@@ -923,13 +911,14 @@ const SPRING_K: f32 = 260.;
 
 /// One spring step shared by the source-closed layout and the target gap.
 /// The paint table is output only: nothing here feeds a hit test.
+#[allow(clippy::too_many_arguments)]
 fn step_springs(
     from: &mut [Point<Pixels>],
     vel: &mut [Point<Pixels>],
     to: &[Point<Pixels>],
     delay: &mut [f32],
     opacity: &mut [f32],
-    wrap: &[bool],
+    base: &[text_reflow::Unit],
     shifts: &mut [UnitShift],
     dt: f32,
     lh: Pixels,
@@ -963,11 +952,17 @@ fn step_springs(
         }
         opacity[i] = if hidden_run.is_some_and(|r| r.contains(&i)) {
             0.
-        } else if wrap[i] {
-            let d = (f32::from(from[i].y) - f32::from(to[i].y)).abs();
-            (1. - d / (f32::from(lh) * 1.2)).clamp(0.05, 1.)
         } else {
-            1.
+            // The same fade as a re-wrap: full on the word's old or new row, at most 0.05 away
+            // from both. A word that keeps its row is full for the whole glide.
+            let base_y = base.get(i).map_or(px(0.), |u| u.at.y);
+            let y = f32::from(base_y) + f32::from(from[i].y);
+            motion::ink_fade(
+                y,
+                f32::from(base_y),
+                f32::from(base_y + to[i].y),
+                f32::from(lh),
+            )
         };
         if let Some(s) = shifts.get_mut(i) {
             s.by = from[i];
@@ -1025,6 +1020,66 @@ impl Editor {
             .filter(|r| r.block == id)
     }
 
+    /// Test-only: the drag's word table for a block, as the paint uses it: (range, painted
+    /// offset from the laid place, ink, the source row's y, the target row's y, line height).
+    #[cfg(test)]
+    pub(crate) fn text_drag_units_debug(
+        &self,
+        id: BlockId,
+    ) -> Vec<(Range<usize>, Point<Pixels>, f32, f32, f32, f32)> {
+        let Some(d) = self.text_drag.as_ref() else {
+            return vec![];
+        };
+        let paint = self.text_reflow_paint(id);
+        let Some(paint) = paint else {
+            return vec![];
+        };
+        let units = paint.units.borrow();
+        units
+            .iter()
+            .enumerate()
+            .map(|(i, u)| {
+                let (base, to) = if d.inline {
+                    d.reflow
+                        .as_ref()
+                        .filter(|r| r.block == id)
+                        .map_or((px(0.), px(0.)), |r| {
+                            (
+                                r.units.get(i).map_or(px(0.), |s| s.at.y),
+                                r.to.get(i).map_or(px(0.), |t| t.y),
+                            )
+                        })
+                } else if let Some(g) = d.gap_reflow.as_ref().filter(|g| g.block == id) {
+                    (
+                        g.units.get(i).map_or(px(0.), |s| s.at.y),
+                        g.to.get(i).map_or(px(0.), |t| t.y),
+                    )
+                } else {
+                    (px(0.), px(0.))
+                };
+                let lh = if d.inline {
+                    d.reflow
+                        .as_ref()
+                        .filter(|r| r.block == id)
+                        .map_or(px(0.), |r| r.line_height)
+                } else {
+                    d.gap_reflow
+                        .as_ref()
+                        .filter(|g| g.block == id)
+                        .map_or(px(0.), |g| g.line_height)
+                };
+                (
+                    u.range.clone(),
+                    u.by,
+                    u.opacity,
+                    f32::from(base),
+                    f32::from(base + to),
+                    f32::from(lh),
+                )
+            })
+            .collect()
+    }
+
     /// The live reflow of `id` for this frame, when the drag moves its words.
     pub(super) fn text_reflow_paint(&self, id: BlockId) -> Option<Rc<ReflowPaint>> {
         let d = self.text_drag.as_ref()?;
@@ -1063,7 +1118,9 @@ impl Editor {
     }
 
     /// The page row of a block, including a container whose children are drawn inside it.
-    pub(super) fn row_of_block(&self, id: BlockId) -> usize {
+    pub(crate) fn row_of_block(&self, id: BlockId) -> usize {
+        #[cfg(test)]
+        ROW_LOOKUPS.with(|n| n.set(n.get() + 1));
         self.items
             .iter()
             .position(|item| match item {
@@ -1084,23 +1141,50 @@ impl Editor {
             .unwrap_or(usize::MAX)
     }
 
+    /// Page rows of the drag's three re-flow blocks, resolved once per frame: `row_of_block`
+    /// walks the page, and a table draws dozens of cells in one row.
+    pub(crate) fn gap_rows(&self) -> [usize; 3] {
+        let Some(d) = self.text_drag.as_ref() else {
+            return [usize::MAX; 3];
+        };
+        [
+            d.reflow.as_ref().map(|r| r.block),
+            d.gap_reflow.as_ref().map(|g| g.block),
+            d.closing_gap.as_ref().map(|g| g.block),
+        ]
+        .map(|b| b.map_or(usize::MAX, |b| self.row_of_block(b)))
+    }
+
     /// How far a page row after the held gap is drawn moved, on the same spring as the words.
     /// Positional, not per-block-id: `core.units()` skips containers, so a Callout and its
     /// children would otherwise stay behind while the rows around them move (web QA 77 N2).
     pub(super) fn text_reflow_shift(&self, ix: usize) -> Option<((f32, f32), f32)> {
+        self.text_reflow_shift_at(ix, self.gap_rows())
+    }
+
+    /// [`Self::text_reflow_shift`] with the gap rows the frame already resolved: one read per
+    /// page row for the whole paint, never one per block or table cell.
+    pub(super) fn text_reflow_shift_at(
+        &self,
+        ix: usize,
+        rows: [usize; 3],
+    ) -> Option<((f32, f32), f32)> {
         let d = self.text_drag.as_ref()?;
         let mut shift = 0.;
-        for (block, at) in [
-            d.reflow.as_ref().map(|r| (r.block, r.shift)),
-            d.gap_reflow.as_ref().map(|g| (g.block, g.shift)),
-            d.closing_gap.as_ref().map(|g| (g.block, g.shift)),
-        ]
-        .into_iter()
-        .flatten()
+        if let Some(r) = &d.reflow
+            && ix > rows[0]
         {
-            if ix > self.row_of_block(block) {
-                shift += at;
-            }
+            shift += r.shift;
+        }
+        if let Some(g) = &d.gap_reflow
+            && ix > rows[1]
+        {
+            shift += g.shift;
+        }
+        if let Some(g) = &d.closing_gap
+            && ix > rows[2]
+        {
+            shift += g.shift;
         }
         (shift.abs() > 0.5).then_some(((0., shift), 0.))
     }

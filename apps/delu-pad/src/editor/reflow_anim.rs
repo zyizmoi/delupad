@@ -149,6 +149,10 @@ struct Unit {
     /// The place in the paragraph the layout of the last width gave it.
     laid: Point<Pixels>,
     leg: Leg,
+    /// The rows the word is leaving and arriving on (paragraph coordinates): the ink fade reads
+    /// the painted y against both, and a retarget keeps them so the ink never jumps.
+    y_old: f32,
+    y_new: f32,
 }
 
 /// One paragraph (or one row) that moves while the wrap changes.
@@ -180,7 +184,6 @@ impl Block {
             paint: Rc::new(ReflowPaint {
                 block: id,
                 units: Rc::new(RefCell::new(Vec::new())),
-                carried: 0..0,
             }),
             units: Vec::new(),
             width: 0.,
@@ -352,6 +355,43 @@ impl ReflowAnim {
         out
     }
 
+    /// Tests: one entry per moving word: (range, painted offset, ink, the row it leaves, the row
+    /// it arrives on, the row height).
+    #[cfg(test)]
+    pub(crate) fn debug_units(
+        &self,
+        id: BlockId,
+    ) -> Vec<(
+        std::ops::Range<usize>,
+        Point<Pixels>,
+        f32,
+        f32,
+        f32,
+        f32,
+        f32,
+    )> {
+        let Some(b) = self.blocks.get(&id) else {
+            return vec![];
+        };
+        let over = self.over;
+        b.units
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| {
+                let s = b.paint.units.borrow().get(i).cloned()?;
+                Some((
+                    s.range.clone(),
+                    u.leg.value(over),
+                    s.opacity,
+                    u.y_old,
+                    u.y_new,
+                    b.line_height,
+                    f32::from(u.laid.y),
+                ))
+            })
+            .collect()
+    }
+
     /// Tests: (units, legs waiting for a start, frame() calls, calls that said moving).
     #[cfg(test)]
     pub(crate) fn debug_legs(&self) -> (u32, u32, u32, u32) {
@@ -431,8 +471,10 @@ impl ReflowAnim {
                     moving = true;
                 }
                 if let Some(s) = table.get_mut(i) {
-                    s.by = u.leg.value(over);
-                    s.opacity = 1.;
+                    let by = u.leg.value(over);
+                    s.by = by;
+                    let y = f32::from(u.laid.y) + f32::from(by.y);
+                    s.opacity = motion::ink_fade(y, u.y_old, u.y_new, b.line_height);
                 }
             }
         }
@@ -614,6 +656,8 @@ impl ReflowAnim {
             Unit {
                 laid: Point::default(),
                 leg: Leg::default(),
+                y_old: 0.,
+                y_new: 0.,
             },
         );
         for (i, u) in units.iter().enumerate() {
@@ -636,7 +680,23 @@ impl ReflowAnim {
             // and velocity from here.
             let at = if have_prev { None } else { self.width_leg.at };
             let leg = Leg { from, vel, at };
-            prev[i] = Unit { laid, leg };
+            // The fade's anchors are the row the word leaves and the row it arrives on. A
+            // retarget keeps the ones the glide already had, so the ink it painted carries on
+            // from the same value instead of flashing back to full.
+            let (y_old, y_new) = if have_prev {
+                (prev[i].y_old, prev[i].y_new)
+            } else {
+                (
+                    f32::from(old.as_ref().map_or(laid, |o| o[i].at).y),
+                    f32::from(laid.y),
+                )
+            };
+            prev[i] = Unit {
+                laid,
+                leg,
+                y_old,
+                y_new,
+            };
             table.push(UnitShift {
                 range: u.range.clone(),
                 by: leg.value(over),

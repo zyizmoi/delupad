@@ -16187,10 +16187,10 @@ fn a_table_draw_without_a_text_drag_looks_up_no_page_rows(cx: &mut TestAppContex
         }),
         "the table's cells were drawn"
     );
-    let _ = crate::editor::npe_rows::take();
+    let _ = crate::editor::take_row_lookups();
     draw(cx, &ws, (1200., 800.));
     draw(cx, &ws, (1200., 800.));
-    let lookups = crate::editor::npe_rows::take();
+    let lookups = crate::editor::take_row_lookups();
     assert_eq!(
         lookups, 0,
         "with no text drag the drag paint shift must not resolve a page row"
@@ -18996,4 +18996,599 @@ fn code_mode_smart_punctuation_reaches_every_caret(cx: &mut TestAppContext) {
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, a), "alpha");
     assert_eq!(body_text(&ws, cx, b), "beta");
+}
+
+// ===== Backgrounds follow their glyphs (text drag and re-wrap) =====
+
+/// What one frame painted as backgrounds, marks and strikes, and the last place each glyph was
+/// painted: a frame's fills and its glyphs, never a mix of two frames.
+#[allow(clippy::type_complexity)]
+fn painted_frame(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (
+    Vec<(
+        u64,
+        &'static str,
+        std::ops::Range<usize>,
+        gpui::Bounds<gpui::Pixels>,
+        f32,
+    )>,
+    Vec<(u64, usize, gpui::Bounds<gpui::Pixels>)>,
+) {
+    // One frame, after the page has settled: every fill and glyph in the probes comes from the
+    // same paint, so two blocks' places can be compared. A frame replayed from the cached view
+    // would walk no rows at all, hence the editor's own notify.
+    ws.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    gpui::start_glyph_probe();
+    crate::editor::text::deco_probe::start();
+    cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    let mut fills: std::collections::HashMap<
+        (u64, &'static str, std::ops::Range<usize>),
+        gpui::Bounds<gpui::Pixels>,
+    > = std::collections::HashMap::new();
+    let mut inks: std::collections::HashMap<(u64, &'static str, std::ops::Range<usize>), f32> =
+        std::collections::HashMap::new();
+    for (block, kind, range, at, ink) in crate::editor::text::deco_probe::take() {
+        fills.insert((block, kind, range.clone()), at);
+        inks.insert((block, kind, range), ink);
+    }
+    let painted = fills
+        .into_iter()
+        .filter_map(|(key, at)| inks.get(&key).map(|ink| (key.0, key.1, key.2, at, *ink)))
+        .collect();
+    let mut last: std::collections::HashMap<
+        (u64, usize),
+        (u64, usize, gpui::Bounds<gpui::Pixels>),
+    > = std::collections::HashMap::new();
+    for (tag, index, origin, size) in gpui::take_glyph_probe() {
+        if index == usize::MAX {
+            continue;
+        }
+        last.insert((tag, index), (tag, index, gpui::Bounds::new(origin, size)));
+    }
+    (painted, last.into_values().collect())
+}
+
+/// A fill, mark or strike sits on a glyph: the glyph's origin (its ink's left, top) lies within
+/// the rect horizontally, and its row is the rect's row (a fill left a line behind is 31 px off,
+/// the glyph's own box is about 18 px below it).
+fn glyph_sits_in(at: &gpui::Bounds<gpui::Pixels>, g: &gpui::Bounds<gpui::Pixels>) -> bool {
+    let x = f32::from(g.left());
+    let y = f32::from(g.top()) + 10.;
+    let mid = f32::from(at.top()) + f32::from(at.size.height) / 2.;
+    f32::from(at.left()) - 0.51 <= x && x <= f32::from(at.right()) + 0.51 && (y - mid).abs() <= 24.
+}
+
+/// Every painted background, mark and strike sits on the glyphs of its own byte range: it covers
+/// at least one of them, every glyph centre lies inside it, and its middle is on their row (a
+/// fill left behind by a moving row is a whole line away, ~31 px). Returns how many were checked.
+fn assert_backgrounds_on_glyphs(
+    painted: &[(
+        u64,
+        &'static str,
+        std::ops::Range<usize>,
+        gpui::Bounds<gpui::Pixels>,
+        f32,
+    )],
+    glyphs: &[(u64, usize, gpui::Bounds<gpui::Pixels>)],
+    what: &str,
+) -> usize {
+    let mut checked = 0;
+    for (block, kind, range, at, ink) in painted {
+        if *ink <= 0.02 {
+            continue;
+        }
+        let here: Vec<(usize, &gpui::Bounds<gpui::Pixels>)> = glyphs
+            .iter()
+            .filter(|(b, i, _)| b == block && *i >= range.start && *i < range.end)
+            .map(|(_, i, g)| (*i, g))
+            .collect();
+        assert!(
+            !here.is_empty(),
+            "{what}: a {kind} fill at {at:?} covers no glyph of {block:?} {range:?}"
+        );
+        for (i, g) in &here {
+            assert!(
+                glyph_sits_in(at, g),
+                "{what}: {kind} {range:?} at {at:?} does not sit behind its glyph {i} at {:?}",
+                g.origin
+            );
+        }
+        checked += 1;
+    }
+    checked
+}
+
+/// Every glyph a wiki link carries has one of the block's wiki fills behind it: a chip that is
+/// missing (the old `reflow.is_none()` gate) leaves its words bare.
+fn assert_chips_cover_their_glyphs(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    painted: &[(
+        u64,
+        &'static str,
+        std::ops::Range<usize>,
+        gpui::Bounds<gpui::Pixels>,
+        f32,
+    )],
+    glyphs: &[(u64, usize, gpui::Bounds<gpui::Pixels>)],
+    what: &str,
+) {
+    let spans: Vec<(u64, std::ops::Range<usize>)> = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .filter_map(|u| e.core.text_of(u.id).map(|t| (u.id, t)))
+            .flat_map(|(id, t)| {
+                t.spans()
+                    .filter(|(_, m)| {
+                        m.link
+                            .as_deref()
+                            .is_some_and(|l| l.starts_with("delu-wiki:"))
+                    })
+                    .map(|(r, _)| (id.0, r))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    });
+    assert!(!spans.is_empty(), "{what}: the note has wiki links");
+    for (block, span) in spans {
+        for (b, i, g) in glyphs {
+            if *b != block || *i < span.start || *i >= span.end {
+                continue;
+            }
+            assert!(
+                painted.iter().any(|(pb, kind, range, at, _)| {
+                    *kind == "wiki"
+                        && *pb == block
+                        && *i >= range.start
+                        && *i < range.end
+                        && glyph_sits_in(at, g)
+                }),
+                "{what}: the wiki glyph at {i} of {block:?} has no chip behind it at {:?}",
+                g.center()
+            );
+        }
+    }
+}
+
+/// A note with a paragraph above the gap, the gap's paragraph, one below it, and the run's source,
+/// each carrying a note-link chip where asked.
+const BACKGROUND_NOTE: &str = "# N\n\nAbove paragraph with [[An above chip]] and enough words to fill the line out fully.\n\nNobody is born seeing better than anybody else. See [[Learning to draw at thirty-four]] and then some more words here to fill the line.\n\nMiddle paragraph carrying [[A middle chip]] and enough words to wrap the line twice.\n\nI could not draw a bicycle at all this year, not once.\n";
+
+#[gpui::test]
+fn a_held_drag_keeps_every_background_behind_its_glyphs(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let (ws, cx) = open_with_text(cx, BACKGROUND_NOTE);
+    draw(cx, &ws, (1200., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (b, b_len) = blocks[1];
+    let (d, _) = blocks[3];
+    // At rest: every chip behind its words.
+    let (painted, glyphs) = painted_frame(&ws, cx);
+    let n = assert_backgrounds_on_glyphs(&painted, &glyphs, "at rest");
+    assert!(n >= 3, "the note's three chips are painted at rest: {n}");
+    assert_chips_cover_their_glyphs(&ws, cx, &painted, &glyphs, "at rest");
+    // Lift a run from the last paragraph into the second, and hold it.
+    select_text(&ws, cx, d, 0, 6);
+    draw(cx, &ws, (1200., 900.));
+    let press = caret_point(&ws, cx, d, 2) + point(px(1.), px(1.));
+    let target = caret_point(&ws, cx, b, (b_len / 2).min(40));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 900.));
+    // Mid-glide: every word is partway across, and the rows below the gap move.
+    motion::freeze(Some(std::time::Duration::from_millis(40)));
+    draw(cx, &ws, (1200., 900.));
+    let (painted, glyphs) = painted_frame(&ws, cx);
+    let n = assert_backgrounds_on_glyphs(&painted, &glyphs, "mid-glide");
+    assert!(n >= 3, "every chip is still painted mid-glide: {n}");
+    assert_chips_cover_their_glyphs(&ws, cx, &painted, &glyphs, "mid-glide");
+    // Held and settled: nothing runs, everything rests on its words.
+    motion::freeze(Some(std::time::Duration::from_secs(2)));
+    draw(cx, &ws, (1200., 900.));
+    let (painted, glyphs) = painted_frame(&ws, cx);
+    assert_backgrounds_on_glyphs(&painted, &glyphs, "held and settled");
+    assert_chips_cover_their_glyphs(&ws, cx, &painted, &glyphs, "held and settled");
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn a_held_drag_moves_nested_rows_with_their_page_row(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use crate::editor::{take_row_lookups, take_spec_shifts};
+    motion::set_test_level(Some(motion::Level::Playful));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let note = "# N\n\n| Above | [[A table chip]] |\n| --- | --- |\n| one | two |\n\n> A quote above.\n\n- a list item above\n  - nested above\n\n> [!note] Callout above\n> callout words above\n\nNobody is born seeing better than anybody else, and this line has enough words in it to wrap onto a second row.\n\n| Below | [[A table chip below]] |\n| --- | --- |\n| three | four |\n\n> A quote below.\n\n- a list item below\n  - nested below\n\n> [!note] Callout below\n> callout words below\n\nI could not draw a bicycle at all this year, not once.\n";
+    let (ws, cx) = open_with_text(cx, note);
+    draw(cx, &ws, (1200., 1500.));
+    let texts: Vec<(delu_doc::model::BlockId, String)> = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .filter(|u| u.text)
+            .filter_map(|u| e.core.text_of(u.id).map(|t| (u.id, t.text.clone())))
+            .collect()
+    });
+    let find = |start: &str| {
+        texts
+            .iter()
+            .find(|(_, t)| t.starts_with(start))
+            .map(|(id, _)| *id)
+            .unwrap_or_else(|| panic!("no block starts with {start:?}"))
+    };
+    let target_block = find("Nobody is born");
+    let source = find("I could not draw");
+    let target_len = texts
+        .iter()
+        .find(|(id, _)| *id == target_block)
+        .map_or(0, |(_, t)| t.len());
+    select_text(&ws, cx, source, 0, 6);
+    draw(cx, &ws, (1200., 1500.));
+    let press = caret_point(&ws, cx, source, 2) + point(px(1.), px(1.));
+    let target = caret_point(&ws, cx, target_block, target_len / 2);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 1500.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    motion::freeze(Some(std::time::Duration::from_secs(2)));
+    // A cached row replays its last frame without walking its cells: notify so the frame that
+    // records the shifts paints every row.
+    for _ in 0..3 {
+        draw(cx, &ws, (1200., 1500.));
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = &w.editor {
+                ed.update(cx, |_, cx| cx.notify());
+            }
+        });
+    }
+    draw(cx, &ws, (1200., 1500.));
+    // The shift each block's text and backgrounds are painted with: its page row's, handed down
+    // to table cells, quotes, list items and callouts. Above the gap it is 0; below it moves.
+    let shifts = take_spec_shifts();
+    let mut above = 0;
+    let mut below = 0;
+    for (id, text) in &texts {
+        let Some(shift) = shifts.get(id) else {
+            continue;
+        };
+        if text.contains("above") {
+            assert_eq!(
+                *shift, 0.,
+                "a nested block above the gap stays still: {id:?} {text:?} shifts {shift}"
+            );
+            above += 1;
+        } else if text.contains("below") {
+            assert!(
+                *shift > 1.,
+                "a nested block below the gap moves with its row: {id:?} {text:?} shifts {shift}"
+            );
+            below += 1;
+        }
+    }
+    assert!(
+        above >= 4 && below >= 4,
+        "a table, a quote, a list item and a callout each side: {above} above, {below} below"
+    );
+    // One row, one lookup: the paint resolves each page row's shift once, not once per cell.
+    take_row_lookups();
+    draw(cx, &ws, (1200., 1500.));
+    let lookups = take_row_lookups();
+    assert!(
+        lookups <= 6,
+        "a held drag over nested rows walks the page {lookups} times in one frame (one resolve          of the gap's rows is 3; nothing per block or table cell)"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 1500.));
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+// ===== Whole words with a line-change fade (glyph cascade v2, candidate B) =====
+//
+// A word moves as one paint unit on the re-wrap's spring, and a word that changes line fades by
+// position: full ink on its old or its new row, at most 0.05 once a quarter row from both. The
+// re-wrap and the text drag call the same `motion::ink_fade`, and those are walked on the paint
+// tables at fixed motion times (glyph cascade v2 §7).
+
+/// The fade law itself: full on either row, gone between them, never rising away from a row.
+#[test]
+fn an_ink_fade_is_full_on_its_rows_and_gone_between_them() {
+    use crate::design::motion::ink_fade;
+    let row = 31.;
+    assert_eq!(ink_fade(0., 0., 31., row), 1., "full on the old row");
+    assert_eq!(ink_fade(31., 0., 31., row), 1., "full on the new row");
+    assert_eq!(ink_fade(0., 0., 0., row), 1., "a word that keeps its row");
+    let mid = ink_fade(15.5, 0., 31., row);
+    assert!(mid <= 0.05, "halfway between two rows: {mid}");
+    assert!(
+        [8., 12., 15.5, 18., 23.]
+            .into_iter()
+            .map(|y| ink_fade(y, 0., 31., row))
+            .collect::<Vec<_>>()
+            .windows(2)
+            .all(|w| w[0] >= w[1]),
+        "the ink only falls as a word leaves a row"
+    );
+    let quarter = ink_fade(7.75, 0., 31., row);
+    assert!((0.04..=0.06).contains(&quarter), "a quarter row: {quarter}");
+}
+
+/// Every word's fade on the re-wrap's paint table at a fixed motion time, checked against the
+/// shared law, plus the two limits §7 puts on whole words: full ink on the rows it is between and
+/// at most 0.05 anywhere else.
+fn assert_rewrap_fades(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at_ms: u64) {
+    use crate::design::motion::ink_fade;
+    let blocks: Vec<delu_doc::model::BlockId> =
+        text_blocks(ws, cx).into_iter().map(|(id, _)| id).collect();
+    let mut seen = 0;
+    for id in blocks {
+        let units = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .reflow_units_debug(id)
+        });
+        for (range, by, opacity, y_old, y_new, lh, laid) in units {
+            seen += 1;
+            let y = laid + f32::from(by.y);
+            let want = ink_fade(y, y_old, y_new, lh);
+            assert!(
+                (opacity - want).abs() < 1e-4,
+                "{at_ms} ms: {range:?} paints ink {opacity} but the shared fade says {want} \
+                 (y {y}, rows {y_old} and {y_new}, laid {laid}, by {:?}, lh {lh})",
+                by.y
+            );
+            let off = (y - y_old).abs().min((y - y_new).abs());
+            if off > 0.35 * lh {
+                assert!(
+                    opacity <= 0.05,
+                    "{at_ms} ms: {range:?} is {off} px off both rows at ink {opacity} \
+                     (y {y}, rows {y_old} and {y_new}, laid {laid}, lh {lh})"
+                );
+            }
+            if (y - y_old).abs() < 0.01 || (y - y_new).abs() < 0.01 {
+                assert!(
+                    opacity >= 0.99,
+                    "{at_ms} ms: {range:?} is on a row at ink {opacity}"
+                );
+            }
+        }
+    }
+    assert!(seen > 0, "{at_ms} ms: the glide painted no words");
+}
+
+#[gpui::test]
+fn a_rewrap_fades_line_changing_words_by_position(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    let (ws, cx) = open_reflow_note(cx, 1440.);
+    motion::freeze(Some(std::time::Duration::ZERO));
+    draw(cx, &ws, (1000., 900.));
+    for ms in [0u64, 16, 32, 48, 80, 120, 152] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        frame(&ws, cx);
+        assert_rewrap_fades(&ws, cx, ms);
+    }
+    // The glides land on time on the table: nothing left, no ink under one.
+    motion::freeze(Some(std::time::Duration::from_millis(168)));
+    frame(&ws, cx);
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "the fade table outlived its 160 ms");
+    // Off draws the new wrap at once: no table, so no ink under 1.
+    motion::set_test_level(Some(motion::Level::Off));
+    draw(cx, &ws, (1440., 900.));
+    let (active, blocks, _, _) = reflow_state(&ws, cx);
+    assert!(!active && blocks == 0, "Off kept a fade table");
+    motion::set_test_level(None);
+    motion::freeze(None);
+}
+
+/// A held drag's words, faded by the same law: at every fixed time the table's ink is the shared
+/// function of the painted place, and §7's row limits hold.
+fn assert_drag_fades(ws: &Entity<Workspace>, cx: &mut VisualTestContext, at_ms: u64) -> usize {
+    use crate::design::motion::ink_fade;
+    let blocks: Vec<delu_doc::model::BlockId> =
+        text_blocks(ws, cx).into_iter().map(|(id, _)| id).collect();
+    let mut seen = 0;
+    for id in blocks {
+        let units = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_units_debug(id)
+        });
+        for (range, by, opacity, base, to, lh) in units {
+            if opacity <= 0.001 {
+                // The lifted run is hidden at its source; it carries no ink to fade.
+                continue;
+            }
+            seen += 1;
+            let y = base + f32::from(by.y);
+            let want = ink_fade(y, base, to, lh);
+            assert!(
+                (opacity - want).abs() < 1e-4,
+                "{at_ms} ms: {range:?} paints ink {opacity}, the shared fade says {want} \
+                 (y {y}, rows {base} and {to})"
+            );
+            let off = (y - base).abs().min((y - to).abs());
+            if off > 0.35 * lh {
+                assert!(
+                    opacity <= 0.05,
+                    "{at_ms} ms: {range:?} is {off} px off both rows at ink {opacity} \
+                     (y {y}, rows {base} and {to}, lh {lh})"
+                );
+            }
+            if (y - base).abs() < 0.01 || (y - to).abs() < 0.01 {
+                assert!(
+                    opacity >= 0.99,
+                    "{at_ms} ms: {range:?} is on a row at ink {opacity}"
+                );
+            }
+        }
+    }
+    seen
+}
+
+#[gpui::test]
+fn a_drag_fades_line_changing_words_by_position(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let (ws, cx) = open_with_text(cx, BACKGROUND_NOTE);
+    draw(cx, &ws, (1200., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (b, b_len) = blocks[1];
+    let (d, _) = blocks[3];
+    select_text(&ws, cx, d, 0, 6);
+    draw(cx, &ws, (1200., 900.));
+    let press = caret_point(&ws, cx, d, 2) + point(px(1.), px(1.));
+    let target = caret_point(&ws, cx, b, (b_len / 2).min(40));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    for ms in [0u64, 16, 32, 48, 80, 120, 152] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        draw(cx, &ws, (1200., 900.));
+        assert!(
+            assert_drag_fades(&ws, cx, ms) > 0,
+            "{ms} ms: no words painted"
+        );
+    }
+    // The 450 ms deadline still lands the drag, and its table goes with it.
+    motion::freeze(Some(std::time::Duration::from_millis(450)));
+    draw(cx, &ws, (1200., 900.));
+    assert!(
+        !ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_moving_debug()),
+        "the 450 ms deadline snapped the drag"
+    );
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    // Off is the static end state: the drop lands at once, no table.
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::set_test_level(None);
+    motion::freeze(None);
+}
+
+/// A retarget mid-glide carries the ink on from the painted value: the words keep their place and
+/// their fade across the seam instead of flashing back to full ink.
+#[gpui::test]
+fn a_drag_retarget_keeps_the_ink_continuous(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let (ws, cx) = open_with_text(cx, BACKGROUND_NOTE);
+    draw(cx, &ws, (1200., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (b, b_len) = blocks[1];
+    let (d, _) = blocks[3];
+    select_text(&ws, cx, d, 0, 6);
+    draw(cx, &ws, (1200., 900.));
+    let press = caret_point(&ws, cx, d, 2) + point(px(1.), px(1.));
+    let target = caret_point(&ws, cx, b, (b_len / 2).min(40));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    // Walk the clock frame by frame, as the fade test does: the springs step by the frozen
+    // delta, so a jump of 40 ms in one frame would only spend the distance delays.
+    for ms in [0u64, 8, 16, 24, 32, 40] {
+        motion::freeze(Some(std::time::Duration::from_millis(ms)));
+        draw(cx, &ws, (1200., 900.));
+    }
+    let ink = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        let mut out: Vec<(u64, std::ops::Range<usize>, f32, f32)> = vec![];
+        let ids: Vec<delu_doc::model::BlockId> =
+            text_blocks(ws, cx).into_iter().map(|(id, _)| id).collect();
+        for id in ids {
+            for (range, by, opacity, base, _to, _lh) in ws.read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_units_debug(id)
+            }) {
+                if opacity <= 0.001 {
+                    continue;
+                }
+                out.push((id.0, range, base + f32::from(by.y), opacity));
+            }
+        }
+        out
+    };
+    let before = ink(&ws, cx);
+    assert!(!before.is_empty(), "the held drag paints words");
+    assert!(
+        before.iter().any(|(_, _, _, ink)| *ink < 0.9),
+        "the seam is crossed by a fading word: {:?}",
+        before.iter().map(|(_, _, _, ink)| *ink).collect::<Vec<_>>()
+    );
+    // One word further: a new slot, the same clock. The next frame's ink is the shared law of
+    // the painted place again, and a word that did not move keeps its ink (no flash to full).
+    cx.simulate_mouse_move(
+        target + point(px(70.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    motion::freeze(Some(std::time::Duration::from_millis(48)));
+    draw(cx, &ws, (1200., 900.));
+    assert_drag_fades(&ws, cx, 48);
+    let after = ink(&ws, cx);
+    let mut kept = 0;
+    let mut steady = 0;
+    for (block, range, y, opacity) in &before {
+        let Some((_, _, ny, nink)) = after.iter().find(|(b, r, _, _)| b == block && r == range)
+        else {
+            continue;
+        };
+        kept += 1;
+        if (ny - y).abs() <= 0.25 {
+            steady += 1;
+            assert!(
+                (nink - opacity).abs() <= 0.05,
+                "{block:?} {range:?} flashed ink {opacity} -> {nink} without moving"
+            );
+        }
+    }
+    assert!(kept >= 4, "the retarget kept {kept} words");
+    assert!(steady >= 4, "the retarget held {steady} words still");
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 900.));
+    motion::freeze(None);
+    motion::set_test_level(None);
 }
