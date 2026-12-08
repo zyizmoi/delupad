@@ -236,7 +236,7 @@ impl TouchLayer {
             return;
         }
         if let Some(ws) = self.ws.upgrade() {
-            let _ = ws.update(cx, |_, cx| cx.notify());
+            ws.update(cx, |_, cx| cx.notify());
         }
         cx.notify();
     }
@@ -505,6 +505,8 @@ pub(crate) fn bar_items(
 
 impl Render for TouchLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // a hidden toolbar must not keep last frame's key box: the canvas below sets it when drawn
+        self.check.toolbar.set(None);
         let env: Env = super::env(cx);
         let touch = env.input.mode() == InputMode::Touch;
         let this = cx.entity();
@@ -773,6 +775,8 @@ impl Workspace {
         let ed = self.editor.clone()?;
         let id = ed.entity_id();
         if self.mobile.layer.as_ref().is_none_or(|(i, _)| *i != id) {
+            // a finger that was on the old layer's check is gone with it
+            self.mobile.check_press.set(None);
             let ws = cx.entity().downgrade();
             let check = self.mobile.check_wiring();
             let layer = cx.new(|cx| TouchLayer::new(ws, ed, check, cx));

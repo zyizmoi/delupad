@@ -9816,7 +9816,34 @@ fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut Test
         cx.debug_bounds("tb-check-thinking").is_none(),
         "the thinking face is gone once the read is over"
     );
+    // hiding the keyboard takes the key away: its last box must not run a check from the text
+    // under it (the layer clears the box when the toolbar is not drawn)
+    let old = cx
+        .debug_bounds("tb-check")
+        .expect("the key is drawn")
+        .center();
     crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("tb-check").is_none(),
+        "the key is gone with the keyboard"
+    );
+    assert!(
+        !finger(cx, gpui::TouchPhase::Started, old, old),
+        "a touch on the text under the key is not the check's"
+    );
+    finger(cx, gpui::TouchPhase::Ended, old, old);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        // the first tap's hop stamp is beside the point; a second check would be Reading again
+        assert_eq!(
+            w.reader.status,
+            Status::Idle,
+            "no check runs from the key's last box"
+        );
+        assert_eq!(w.reader.error.as_deref(), Some("stopped"));
+    });
 }
 
 /// QA 59: a composition the IME finishes without a text edit is committed text, and the smart
