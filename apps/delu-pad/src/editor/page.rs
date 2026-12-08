@@ -436,6 +436,8 @@ pub enum Decoration {
     At {
         offset: Point<Pixels>,
         size: Size<Pixels>,
+        /// The row's own paint shift (a held text drag moves the rows after its gap).
+        shift: Pixels,
         el: AnyElement,
     },
     /// A list mark: its natural size, centred on the block's first line, at the row's left
@@ -447,6 +449,8 @@ pub enum Decoration {
         /// The mark's flex margin on the text side: the row's spacer is this wider than the
         /// mark's measured box, so the text starts at the same place without a margin.
         trailing: Pixels,
+        /// The row's own paint shift (see [`Decoration::At`]).
+        shift: Pixels,
         el: AnyElement,
     },
 }
@@ -577,6 +581,7 @@ impl Element for NotePageElement {
                         Decoration::At {
                             offset,
                             size,
+                            shift,
                             mut el,
                         } => {
                             el.layout_as_root(
@@ -587,12 +592,13 @@ impl Element for NotePageElement {
                                 window,
                                 cx,
                             );
-                            decs.push((el, offset));
+                            decs.push((el, point(offset.x, offset.y + shift)));
                         }
                         Decoration::LineMark {
                             rtl,
                             line_height,
                             trailing,
+                            shift,
                             mut el,
                         } => {
                             let measured = el.layout_as_root(
@@ -607,7 +613,7 @@ impl Element for NotePageElement {
                                 px(0.)
                             };
                             let y = ((line_height - measured.height) / 2.).max(px(0.));
-                            decs.push((el, point(x, y)));
+                            decs.push((el, point(x, y + shift)));
                         }
                     }
                 }
@@ -652,6 +658,7 @@ impl Element for NotePageElement {
                         Decoration::At {
                             offset,
                             size,
+                            shift,
                             mut el,
                         } => {
                             el.layout_as_root(
@@ -662,12 +669,13 @@ impl Element for NotePageElement {
                                 window,
                                 cx,
                             );
-                            decs.push((el, offset));
+                            decs.push((el, point(offset.x, offset.y + shift)));
                         }
                         Decoration::LineMark {
                             rtl,
                             line_height,
                             trailing,
+                            shift,
                             mut el,
                         } => {
                             let measured = el.layout_as_root(
@@ -682,7 +690,7 @@ impl Element for NotePageElement {
                                 px(0.)
                             };
                             let y = ((line_height - measured.height) / 2.).max(px(0.));
-                            decs.push((el, point(x, y)));
+                            decs.push((el, point(x, y + shift)));
                         }
                     }
                 }
