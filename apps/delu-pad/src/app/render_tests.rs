@@ -11552,7 +11552,8 @@ fn text_drag_deadline_snaps_at_playful_on_a_wrap(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn text_drag_grab_is_press_minus_the_painted_run(cx: &mut TestAppContext) {
-    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Gentle));
+    crate::design::motion::set_reflow_for_test(true);
     let (ws, cx) = open_with_text(cx, "# N\n\nfirst paragraph one two three\n");
     draw(cx, &ws, (1200., 800.));
     let (block, _) = text_block(&ws, cx);
@@ -11586,6 +11587,10 @@ fn text_drag_grab_is_press_minus_the_painted_run(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, 20);
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // A resize between the press and the move repaints the run at a shifted
+    // place. The grab must still be the press-time one.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(80)));
+    draw(cx, &ws, (1000., 800.));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -11599,8 +11604,10 @@ fn text_drag_grab_is_press_minus_the_painted_run(cx: &mut TestAppContext) {
             .text_drag_grab_debug()
     });
     assert_eq!(grab, selection.map(|b| press - b.origin));
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+    crate::design::motion::set_test_level(None);
 }
-
 #[gpui::test]
 fn text_drag_carries_a_wrapped_run_in_the_opening_shape(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
