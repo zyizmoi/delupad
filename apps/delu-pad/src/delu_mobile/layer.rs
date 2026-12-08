@@ -529,6 +529,7 @@ impl Render for TouchLayer {
                             .into_any_element(),
                         div()
                             .id(id)
+                            .debug_selector(|| id.to_owned())
                             .absolute()
                             .left(px(c.0 - selection::HANDLE_HIT / 2.))
                             .top(px(c.1 - selection::HANDLE_HIT / 2.))
