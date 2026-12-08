@@ -390,8 +390,11 @@ pub enum DropPlace {
 
 pub fn word_at(s: &str, offset: usize) -> Range<usize> {
     for (i, w) in s.split_word_bound_indices() {
-        if offset >= i && offset < i + w.len() {
-            return i..i + w.len();
+        let end = i + w.len();
+        // The last pixel of a word is still on that word; a caret at its right
+        // edge must not select the following space (or nothing at all).
+        if (offset >= i && offset < end) || (offset == end && !w.trim().is_empty()) {
+            return i..end;
         }
     }
     offset..offset
@@ -7235,6 +7238,16 @@ fn roman(mut n: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_at_takes_the_word_to_the_left_at_its_end() {
+        let s = "alpha beta gamma delta";
+        assert_eq!(word_at(s, 7), 6..10, "inside a word");
+        assert_eq!(word_at(s, 10), 6..10, "the word's right edge");
+        assert_eq!(word_at(s, 11), 11..16, "the next word's left edge");
+        assert_eq!(word_at(s, 5), 0..5, "a word's right edge takes that word");
+        assert_eq!(word_at(s, s.len()), 17..22, "the last word's right edge");
+    }
 
     fn doc(xml: &str) -> Core {
         Core::new(crate::docxml::parse(xml).unwrap())

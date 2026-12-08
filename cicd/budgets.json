@@ -245,7 +245,8 @@
       "text-drag-v12/*.png",
       "rewrap-v1/*.webp",
       "rewrap-v2/*.webp",
-      "rewrap-v3/*.webp"
+      "rewrap-v3/*.webp",
+      "rewrap-v4/*.webp"
     ]
   }
 }

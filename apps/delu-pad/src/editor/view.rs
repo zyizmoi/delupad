@@ -4000,7 +4000,7 @@ impl Editor {
             TouchPhase::Moved if self.touch_lift => {
                 self.text_drag_move(ev.position, true, window, cx)
             }
-            TouchPhase::Moved if self.long_press => self.drag_to(ev.position, cx),
+            TouchPhase::Moved if self.long_press => self.touch_extend_to(ev.position, cx),
             TouchPhase::Ended if self.touch_lift => {
                 self.touch_lift = false;
                 self.drop_text_drag(Some(ev.position), window, cx);
@@ -4414,6 +4414,12 @@ impl Editor {
         &self,
     ) -> (bool, usize, Option<(f32, f32)>, Pixels, std::time::Duration) {
         self.reflow.borrow().debug()
+    }
+
+    /// Tests: (units, legs waiting for a start, frame() calls, calls that said moving).
+    #[cfg(test)]
+    pub(crate) fn reflow_legs_debug(&self) -> (u32, u32, u32, u32) {
+        self.reflow.borrow().debug_legs()
     }
 
     /// The re-wrap state for the browser's `__delu.rewrap()` probe (`debug-api` builds only).

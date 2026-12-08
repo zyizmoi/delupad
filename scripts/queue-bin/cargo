@@ -2,7 +2,8 @@
 # The `cargo` on PATH inside this checkout (prepended by scripts/cargo-cache.sh).
 #
 # `cargo build|check|clippy|test` and `cargo xtask core-wasm …` become one pueue task through
-# scripts/queue.sh, so two worktrees never build at the same time (docs/development/build-queue.md).
+# scripts/queue.sh, so worker worktrees never build at the same time, and the coordinator's gate and main
+# CI checkout has its own slot (docs/development/build-queue.md).
 # Everything else runs the real cargo directly: fmt, doc, deny, run, guards, and anything already
 # inside a queued task (DELU_QUEUED=1) or bypassed with DELU_NO_QUEUE=1.
 
