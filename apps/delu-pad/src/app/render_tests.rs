@@ -14971,6 +14971,64 @@ fn dragging_the_page_thumb_lands_the_page_where_the_thumb_goes(cx: &mut TestAppC
     );
 }
 
+/// The page shapes the row entering the overdraw next while it scrolls, so a fast scroll's
+/// rows are shaped before the frame that paints them; a frame at rest shapes nothing.
+#[gpui::test]
+fn a_scrolling_page_shapes_the_next_row_before_it_paints(cx: &mut TestAppContext) {
+    let mut text = String::from("# N\n\n");
+    for i in 0..200 {
+        text.push_str(&format!(
+            "paragraph {i} has enough words to wrap across the page's column and take a couple \
+             of rows, so the page scrolls and its rows enter the view one after another.\n\n"
+        ));
+    }
+    let (ws, cx) = open_with_text(cx, &text);
+    draw(cx, &ws, (1000., 700.));
+    let warms = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).page.warms()
+        })
+    };
+    draw(cx, &ws, (1000., 700.));
+    let before = warms(cx);
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.page.scroll_by(px(180.));
+                cx.notify();
+            });
+        }
+    });
+    draw(cx, &ws, (1000., 700.));
+    assert_eq!(
+        warms(cx),
+        before + 1,
+        "a downward scroll shapes one row ahead"
+    );
+    let warmed = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .page
+            .last_warm()
+    });
+    let top = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .page
+            .logical_scroll_top()
+    });
+    assert!(
+        warmed.is_some_and(|w| w > top.item_ix + 1),
+        "the prefetch is the row entering the overdraw, beyond the drawn band: {warmed:?} at {top:?}"
+    );
+    draw(cx, &ws, (1000., 700.));
+    assert_eq!(warms(cx), before + 1, "a frame at rest does not prefetch");
+}
+
 /// A wheel or trackpad step over the phone's chrome: GPUI's delta for a wheel down is negative
 /// (the web negates the DOM's), so `dy` here is a step *down* the list.
 fn wheel_at(cx: &mut VisualTestContext, (x, y): (f32, f32), dy: f32) {
