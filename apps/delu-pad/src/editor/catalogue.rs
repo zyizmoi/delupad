@@ -375,6 +375,16 @@ impl Editor {
                 .borrow_mut()
                 .set_column(left + self.layout.ml, settled, animate);
         }
+        // A held drag's speculative layout is only valid at the width it was built at. Drop it
+        // here, inside the resize frame, rather than painting old deltas over the new wrap
+        // (web QA 77 NF1). The re-wrap itself stays cancelled for the drag's duration.
+        if self
+            .text_drag
+            .as_ref()
+            .is_some_and(|d| (self.layout.content - d.layout_width).abs() > 0.5)
+        {
+            self.drop_stale_text_drag_tables(self.layout.content);
+        }
     }
 
     /// The outline's width with every row whole (semibold, as the current row
