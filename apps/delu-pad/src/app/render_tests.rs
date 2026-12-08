@@ -11119,8 +11119,10 @@ fn painted_rows(
             .borrow()
             .get(&block)
             .map(|l| {
-                l.rows
-                    .iter()
+                // The rows this frame painted: the built map includes the page's overdraw,
+                // which shows nothing and is not a row the tests may point at.
+                l.window_range()
+                    .filter_map(|ri| l.rows.get(ri.checked_sub(l.first_row)?))
                     .map(|r| (r.range.start, r.range.end, l.bounds.top() + r.y + r.base_dy))
                     .collect()
             })
@@ -11995,9 +11997,23 @@ fn text_drag_cross_block_gap_opens_on_the_painted_row(cx: &mut TestAppContext) {
         let Some(target_pos) = target_pos else {
             panic!("a painted gap must always have a drop target at {level:?}");
         };
+        let info = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&target).expect("target layout");
+            let local = pointer.y - l.bounds.top();
+            format!(
+                "pointer {pointer:?} bounds_top {:?} local {local:?} first {} built {} total {} rows0 {:?}",
+                l.bounds.top(),
+                l.first_row,
+                l.rows.len(),
+                l.total_rows,
+                l.rows.first().map(|r| (r.y, r.h))
+            )
+        });
         assert!(
             (row_start..=row_end).contains(&target_pos.offset),
-            "the drop is on the pointer's row: {target_pos:?} in {rows:?}"
+            "the drop is on the pointer's row: {target_pos:?} in {rows:?} ({info})"
         );
         assert!(
             gaps.iter().any(|g| (g.top() - row_top).abs() < px(1.)),
@@ -16793,40 +16809,59 @@ fn a_tall_paragraph_paints_the_viewports_rows_and_keeps_the_whole_map(cx: &mut T
         let view = e.page.viewport_bounds();
         let rows = &l.rows;
         assert!(
-            rows.len() > 80,
+            l.total_rows > 80,
             "the paragraph is tall: {} rows",
-            rows.len()
+            l.total_rows
         );
         let win = l.window.expect("the page windows a tall block");
         assert!(
-            win.count > 0 && win.count < rows.len(),
+            win.count > 0 && win.count < l.total_rows,
             "{win:?} of {}",
-            rows.len()
+            l.total_rows
         );
-        let first = win.first;
-        let last = (win.first + win.count).min(rows.len());
-        let top = |i: usize| l.bounds.top() + rows[i].y;
-        let bottom = |i: usize| top(i) + rows[i].h;
-        // The rows above the window end at or above the mask; the rows below start at or
-        // under it. Every row the layout paints intersects the mask.
+        // Phase 2b: the built map is the window's rows plus the page's overdraw; the painted
+        // range is the mask's rows inside them.
+        assert!(l.rows.len() >= win.count, "the built rows cover the window");
         assert!(
-            (0..first).all(|i| bottom(i) <= view.top() + px(1.)),
-            "a row above the window was painted"
+            l.rows.len() < l.total_rows,
+            "the map is a slice, not the block"
+        );
+        assert_eq!(l.window_range(), win.first..win.first + win.count);
+        assert!(win.first > 0, "the top of the block is above the window");
+        // The painted range is the mask's rows; the built range may start above it (the
+        // page's overdraw) and end below it.
+        let paint_start = win.first - l.first_row;
+        let paint_end = paint_start + win.count;
+        assert!(
+            l.bounds.top() + rows[paint_start].y + rows[paint_start].h > view.top(),
+            "the first painted row shows"
         );
         assert!(
-            (last..rows.len()).all(|i| top(i) >= view.bottom() - px(1.)),
-            "a row below the window was painted"
+            l.bounds.top() + rows[paint_end - 1].y < view.bottom(),
+            "the last painted row shows"
         );
-        assert!(bottom(first) > view.top());
-        assert!(top(last - 1) < view.bottom());
-        // The map is whole: offset 0 is still placed above the viewport, not clamped into
-        // the window (`apply_reveal` scrolls from this y).
+        // Off the window the row is virtual; a plain paragraph's rows are exact: offset 0 is
+        // the block's first row, above the viewport, not clamped into the window
+        // (`apply_reveal` scrolls from this y).
         let at = l.position_for(0);
         assert!(
-            (at.y - (l.bounds.top() + rows[0].y + rows[0].base_dy)).abs() < px(0.05),
-            "off-window position moved: {at:?}"
+            (at.y - l.bounds.top()).abs() < px(0.05),
+            "off-window position moved: {at:?} vs {:?}",
+            l.bounds.top()
         );
         assert!(at.y < view.top(), "offset 0 was clamped into the window");
+        // The row lookup and the built rows agree: every window row's start maps to it.
+        for r in rows.iter() {
+            for offset in [r.range.start, r.range.end.saturating_sub(1)] {
+                let at = l.position_for(offset);
+                assert!(
+                    (at.y - (l.bounds.top() + r.y + r.base_dy)).abs() < px(0.05),
+                    "offset {offset} drew at {at:?}, row {} at {:?}",
+                    r.hard,
+                    l.bounds.top() + r.y
+                );
+            }
+        }
         // A selection over the whole block paints the visible rows only.
         let rects = l.rects_for(0..len);
         assert!(!rects.is_empty());
