@@ -421,6 +421,9 @@ pub(crate) struct DeluReader {
     /// The consent sheet is running the request it held: automatic work waits, so a due read
     /// cannot take that send's place (a reply and a due read never share a note's line).
     pub(crate) defer_auto: bool,
+    /// This App's liveness, shared with the checks it leaves behind. It turns false when this
+    /// reader (the window's Workspace) is dropped: only then may the next App resume them.
+    pub(crate) app_alive: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) selected: Option<String>,
     pub(crate) hover: Option<String>,
     /// The note whose reply field is open.
@@ -519,6 +522,7 @@ impl DeluReader {
             runs: HashMap::new(),
             replies: HashMap::new(),
             defer_auto: false,
+            app_alive: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             selected: None,
             hover: None,
             replying: None,
@@ -787,6 +791,16 @@ impl DeluReader {
     /// The annotation highlighted in the text: the selected note, else the hovered one.
     pub(crate) fn active(&self) -> Option<String> {
         self.selected.clone().or_else(|| self.hover.clone())
+    }
+}
+
+impl Drop for DeluReader {
+    fn drop(&mut self) {
+        // The App is gone. A check it left in flight may be resumed by the next App in this
+        // process (Android destroys the Activity and keeps the process); until this line, an
+        // App alive elsewhere never resumes it.
+        self.app_alive
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

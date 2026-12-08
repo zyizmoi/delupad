@@ -61,20 +61,31 @@ const MOCK_STEP: Duration = Duration::from_millis(250);
 /// piece once held "Reading the whole note…" for 50 s; the mock answers within this, whatever the size.
 const MOCK_PACE_BUDGET: Duration = Duration::from_millis(1_500);
 
-/// The manual Check me that was in flight when the last App in this process went away. Android
-/// keeps a process after its Activity is destroyed and builds the next App in it; the run itself
-/// cannot outlive the old App (its network task is aborted with it), so the new App resumes it
-/// once, for the same note and soon after (`reader_resume_interrupted`). Process-wide on purpose:
-/// the old App and the new one run on different threads, and only a process-wide cell survives.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Which check a resume marker is for: its library folder and the note's own id. A path will not
+/// do: the same name exists in two folders, a rename changes it, and another note can take it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CheckKey {
+    /// The top-level library folder (None for a note with no folder).
+    top: Option<String>,
+    /// The note's app id, which a rename does not change.
+    note: String,
+}
+
+/// A manual Check me that an App left in flight. Android keeps a process after its Activity is
+/// destroyed and builds the next App in it; the run itself cannot outlive the old App (its tasks
+/// are aborted with it), so the next App may resume it once, for the same note and soon after.
+#[derive(Debug)]
 struct Interrupted {
-    /// The note the check was reading (the reader's path).
+    /// The note the check was reading when it started, for the log.
     path: String,
     /// When it started, ms on the app clock.
     at_ms: u64,
     /// How many times it has been resumed: one, so a phone left switching apps cannot spend on
     /// the same check at every return.
     resumes: u8,
+    /// The App that started it: true while that App's Workspace lives. Only a marker whose App
+    /// is gone may be resumed, so a second window never sends a check the first window is running.
+    app: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Interrupted {
@@ -83,51 +94,119 @@ impl Interrupted {
     /// At most one resumed send per user's check.
     const MAX_RESUMES: u8 = 1;
 
-    /// Whether the open note is this check's, recent enough, and still allowed its resume.
-    fn resumes(&self, path: &str, now_ms: u64) -> bool {
-        self.path == path
-            && self.resumes < Self::MAX_RESUMES
-            && now_ms.saturating_sub(self.at_ms) <= Self::WINDOW_MS
+    /// Recent enough and not already resumed.
+    fn due(&self, now_ms: u64) -> bool {
+        self.resumes < Self::MAX_RESUMES && now_ms.saturating_sub(self.at_ms) <= Self::WINDOW_MS
     }
 }
 
-/// The manual checks that were in flight when this process's last App went away, by the reader's
-/// path. One path's check is resumed once; another note's check cannot spend or erase it.
+/// The checks App instances left in flight, by library and note. Process-wide in the product:
+/// the old App and the new one run on different threads, and only a process-wide cell survives.
+/// Tests keep it per thread, like the look statics, so one test's opens can never spend another
+/// test's marker.
+#[cfg(not(test))]
 static INTERRUPTED: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, Interrupted>>,
+    std::sync::Mutex<std::collections::HashMap<CheckKey, Interrupted>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
-/// The marker's lock; a panicking test or task does not lose the marker for the next caller.
-fn interrupted() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, Interrupted>> {
-    INTERRUPTED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+#[cfg(test)]
+thread_local! {
+    static INTERRUPTED: std::cell::RefCell<Option<std::collections::HashMap<CheckKey, Interrupted>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` over the markers: the process-wide map, or this test thread's own.
+fn with_interrupted<R>(
+    f: impl FnOnce(&mut std::collections::HashMap<CheckKey, Interrupted>) -> R,
+) -> R {
+    #[cfg(test)]
+    {
+        INTERRUPTED.with(|cell| {
+            let mut cell = cell.borrow_mut();
+            let marks = cell.get_or_insert_with(std::collections::HashMap::new);
+            f(marks)
+        })
+    }
+    #[cfg(not(test))]
+    {
+        let mut marks = INTERRUPTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f(&mut marks)
+    }
 }
 
 /// A manual check is on its way: remember it, so an App torn down before it lands is resumed by
-/// the next App in this process.
-fn remember_interrupted(path: &str, at_ms: u64, resumes: u8) {
-    interrupted().insert(
-        path.to_owned(),
-        Interrupted {
-            path: path.to_owned(),
-            at_ms,
-            resumes,
-        },
-    );
+/// the next App in this process. `app` is the starting App's liveness; it must still be true.
+fn remember_interrupted(
+    key: CheckKey,
+    path: &str,
+    at_ms: u64,
+    resumes: u8,
+    app: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    with_interrupted(|marks| {
+        marks.retain(|_, m| m.due_expiry(at_ms));
+        marks.insert(
+            key,
+            Interrupted {
+                path: path.to_owned(),
+                at_ms,
+                resumes,
+                app,
+            },
+        );
+    });
+}
+
+impl Interrupted {
+    /// Whether a marker is still within its window (an expired one is dropped on the next write).
+    fn due_expiry(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.at_ms) <= Self::WINDOW_MS
+    }
 }
 
 /// One note's check landed, failed or was stopped: there is nothing left to resume for it.
-fn forget_interrupted_path(path: &str) {
-    interrupted().remove(path);
+fn forget_interrupted(key: &CheckKey) {
+    with_interrupted(|marks| {
+        marks.remove(key);
+    });
+}
+
+/// Spends a key's one resume and returns the marker's path to log: only when that note's marker
+/// is recent, unspent, and the App that started it is gone. A live App's marker is left untouched.
+fn take_resume(key: &CheckKey, now_ms: u64) -> Option<String> {
+    with_interrupted(|marks| {
+        let check = marks.get(key)?;
+        if check.app.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        if !check.due(now_ms) {
+            marks.remove(key);
+            return None;
+        }
+        let check = marks.get_mut(key)?;
+        check.resumes += 1;
+        check.at_ms = now_ms;
+        Some(check.path.clone())
+    })
 }
 
 /// The notes with a check left for a resume (tests: one note's blocked send leaves the others).
 #[cfg(test)]
 pub(crate) fn interrupted_paths() -> Vec<String> {
-    let mut paths: Vec<String> = interrupted().keys().cloned().collect();
+    let mut paths: Vec<String> =
+        with_interrupted(|marks| marks.values().map(|c| c.path.clone()).collect());
     paths.sort();
     paths
+}
+
+/// Whether opening a note may resume a check its App left behind. Android keeps the process
+/// when its Activity is destroyed, so the next Activity can resume it. Desktop and the web
+/// start a fresh process (no marker survives one), and a closed window is not an Activity the
+/// system will rebuild: their trigger is inert. Tests run the Android path.
+fn resume_on_open() -> bool {
+    cfg!(any(target_os = "android", test))
 }
 
 /// The pause before the mock's next piece, given what was already spent on this run.
@@ -1188,10 +1267,21 @@ impl Workspace {
                 self.reader.set_line_at(&key, None);
                 // The App can be torn down before the reply lands (Android destroys the Activity
                 // and the next App runs in the same process); the next App resumes it once.
-                if !self.reader.consent_held
+                if resume_on_open()
+                    && !self.reader.consent_held
                     && let Some(path) = self.reader.path.as_deref()
                 {
-                    remember_interrupted(path, super::clock::now_ms(), resumes);
+                    let check = CheckKey {
+                        top: self.reader.top.clone(),
+                        note: key.clone(),
+                    };
+                    remember_interrupted(
+                        check,
+                        path,
+                        super::clock::now_ms(),
+                        resumes,
+                        self.reader.app_alive.clone(),
+                    );
                 }
                 self.reader_start(run, cx)
             }
@@ -1209,11 +1299,15 @@ impl Workspace {
     }
 
     /// After the app starts again in the same process (Android destroyed the Activity and kept
-    /// the process), or when a note with a check left by the last App is opened again: send that
-    /// note's Check me once more, when it is recent and not already resumed. Opening another note
-    /// leaves this note's marker alone, and a note already reading is not resumed.
+    /// the process), or when a note with a check left by a dead App is opened again: send that
+    /// note's Check me once more, when it is recent, not already resumed, and the App that started
+    /// it is gone. Opening another note leaves this note's marker alone, and a note already reading
+    /// is not resumed. Desktop and the web never resume on open (see `resume_on_open`).
     pub(crate) fn reader_resume_interrupted(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.reader.path.clone() else {
+        if !resume_on_open() {
+            return;
+        }
+        let Some(note) = self.reader.note_key().map(str::to_owned) else {
             return;
         };
         // The run is here and being watched: nothing to resume, and the marker stays for an App
@@ -1221,26 +1315,14 @@ impl Workspace {
         if self.reader.reading() {
             return;
         }
-        let now = super::clock::now_ms();
-        let resume = {
-            let mut marks = interrupted();
-            match marks.get_mut(&path) {
-                Some(check) if check.resumes(&path, now) => {
-                    // The one resume is spent on this send, whatever becomes of it.
-                    check.resumes += 1;
-                    check.at_ms = now;
-                    true
-                }
-                Some(_) => {
-                    marks.remove(&path);
-                    false
-                }
-                None => false,
-            }
+        let key = CheckKey {
+            top: self.reader.top.clone(),
+            note,
         };
-        if !resume {
+        let now = super::clock::now_ms();
+        let Some(path) = take_resume(&key, now) else {
             return;
-        }
+        };
         log::info!("reader: resumed the check the last app left for {path:?}");
         self.reader_check_me_from(Interrupted::MAX_RESUMES, cx);
     }
@@ -1248,19 +1330,23 @@ impl Workspace {
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
     /// call waits on a background thread (the first real call also starts the JS engine).
     pub(crate) fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+        let key = self.reader_key_for(run.path().as_str());
+        let top = self.reader.top.clone();
+        let check = CheckKey {
+            top: top.clone(),
+            note: key.clone(),
+        };
         // The one path that sends a reader run: none may start while the consent sheet is open.
         if self.reader.consent_held {
-            forget_interrupted_path(run.path().as_str());
+            forget_interrupted(&check);
             return;
         }
         if run.plan().manual {
             self.reader_start_streaming(run, cx);
             return;
         }
-        let key = self.reader_key_for(run.path().as_str());
-        let top = self.reader.top.clone();
         let Some(client) = self.reader.bridge_for(top.as_deref()).map(|b| b.client()) else {
-            forget_interrupted_path(run.path().as_str());
+            forget_interrupted(&check);
             return;
         };
         if !self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS {
@@ -1552,17 +1638,17 @@ impl Workspace {
 
     /// The author stopped a streaming run: its notes so far stay, nothing more is asked.
     fn reader_stopped(&mut self, key: &str, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
-        let path = run.path().as_str().to_owned();
-        forget_interrupted_path(&path);
         let open = self.note_is_open(key);
         let run_ui = self.reader.runs.remove(key);
         if let Some(reserved) = run_ui.as_ref().map(|r| r.reserved) {
             self.reader.spend.borrow_mut().release_auto(reserved);
         }
-        let top = run_ui
-            .as_ref()
-            .and_then(|r| r.top.clone())
-            .or_else(|| self.reader.top.clone());
+        let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
+        forget_interrupted(&CheckKey {
+            top: run_top.clone(),
+            note: key.to_owned(),
+        });
+        let top = run_top.or_else(|| self.reader.top.clone());
         if let Some(b) = self.reader.bridge_for(top.as_deref()) {
             let _ = b.finish(
                 run,
@@ -1591,7 +1677,6 @@ impl Workspace {
         let path = run.path().as_str().to_owned();
         let manual = run.plan().manual;
         let open = self.note_is_open(key);
-        forget_interrupted_path(&path);
         // A streamed run showed its notes (and Delu peeked) as they came: count them before the
         // progress is dropped, so a check that landed one does not end by saying "nothing to add".
         let run_ui = self.reader.runs.remove(key);
@@ -1601,6 +1686,10 @@ impl Workspace {
             .map_or(0, |p| p.cards);
         let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
         let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
+        forget_interrupted(&CheckKey {
+            top: run_top.clone(),
+            note: key.to_owned(),
+        });
         if let Some(reserved) = run_ui.map(|r| r.reserved) {
             self.reader.spend.borrow_mut().release_auto(reserved);
         }
@@ -2942,39 +3031,81 @@ mod sample_tests {
 
 #[cfg(test)]
 mod interrupted_tests {
-    use super::Interrupted;
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    fn check(at_ms: u64, resumes: u8) -> Interrupted {
-        Interrupted {
-            path: "Essays/Parking.md".into(),
-            at_ms,
-            resumes,
+    fn k(top: &str, note: &str) -> CheckKey {
+        CheckKey {
+            top: Some(top.to_owned()),
+            note: note.to_owned(),
         }
     }
 
-    /// The new App resumes only the same note's check, within the window, and only while the one
-    /// resume is unspent; a clock that stepped back does not age it out.
+    fn app() -> Arc<AtomicBool> {
+        Arc::new(AtomicBool::new(true))
+    }
+
+    /// A marker is resumed only when the App that started it is gone, only within its window, and
+    /// only once; a live App's marker is left for a later App (not spent).
     #[test]
-    fn only_the_same_recent_unresumed_check_resumes() {
-        let c = check(10_000, 0);
-        assert!(c.resumes("Essays/Parking.md", 10_000 + Interrupted::WINDOW_MS));
-        assert!(c.resumes("Essays/Parking.md", 10_500));
+    fn a_marker_waits_for_its_app_and_spends_one_resume() {
+        let marker = k("lib-one", "a");
+        let alive = app();
+        remember_interrupted(marker.clone(), "A.md", 10_000, 0, alive.clone());
         assert!(
-            !c.resumes("Essays/Other.md", 10_500),
-            "another note's check stays dead"
+            take_resume(&marker, 10_500).is_none(),
+            "its App still lives"
         );
+        alive.store(false, Ordering::Relaxed);
+        assert_eq!(take_resume(&marker, 10_500).as_deref(), Some("A.md"));
         assert!(
-            !c.resumes("Essays/Parking.md", 10_001 + Interrupted::WINDOW_MS),
-            "a check from minutes ago is not resumed"
-        );
-        assert!(
-            !check(10_000, Interrupted::MAX_RESUMES).resumes("Essays/Parking.md", 10_500),
+            take_resume(&marker, 10_600).is_none(),
             "the one resume is spent"
         );
+
+        let spent = k("lib-one", "b");
+        let dead = app();
+        dead.store(false, Ordering::Relaxed);
+        remember_interrupted(spent.clone(), "B.md", 20_000, 1, dead.clone());
         assert!(
-            c.resumes("Essays/Parking.md", 9_000),
-            "a clock that stepped back does not age it out"
+            take_resume(&spent, 20_500).is_none(),
+            "a check already resumed does not go again"
         );
+        let old = k("lib-one", "c");
+        remember_interrupted(old.clone(), "C.md", 30_000, 0, dead);
+        assert!(
+            take_resume(&old, 30_001 + Interrupted::WINDOW_MS).is_none(),
+            "a check from minutes ago is not resumed"
+        );
+    }
+
+    /// The library and the note are the marker's identity: the same file name in two libraries,
+    /// and another note under an old name, are other markers.
+    #[test]
+    fn another_library_or_note_never_matches() {
+        let mine = k("lib-a", "note");
+        let other_library = k("lib-b", "note");
+        let other_note = k("lib-a", "old name");
+        let dead = app();
+        dead.store(false, Ordering::Relaxed);
+        remember_interrupted(mine.clone(), "Note.md", 0, 0, dead);
+        assert!(take_resume(&other_library, 1).is_none());
+        assert!(take_resume(&other_note, 1).is_none());
+        assert!(take_resume(&mine, 1).is_some(), "the marker's own note");
+    }
+
+    /// Two notes one App left in flight become resumable together when that App goes.
+    #[test]
+    fn two_notes_from_one_app_wait_together() {
+        let (a, b) = (k("lib-two", "a"), k("lib-two", "b"));
+        let app = app();
+        remember_interrupted(a.clone(), "A.md", 0, 0, app.clone());
+        remember_interrupted(b.clone(), "B.md", 0, 0, app.clone());
+        assert!(take_resume(&a, 1).is_none() && take_resume(&b, 1).is_none());
+        app.store(false, Ordering::Relaxed);
+        assert!(take_resume(&a, 2).is_some());
+        assert!(take_resume(&b, 2).is_some());
     }
 }
 
