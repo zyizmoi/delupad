@@ -135,6 +135,41 @@ const VIM: &[Option<(&str, &str, &str)>] = &[
     )),
 ];
 
+/// 代码编辑器快捷键's keys (shown while it is on): (中文, English, keys); `None`
+/// separates groups. Phase 2's occurrences and multi-cursor rows join here with
+/// their commands.
+const CODE: &[Option<(&str, &str, &str)>] = &[
+    Some(("上移行 / 下移行", "Move line up / down", "⌥↑ / ⌥↓")),
+    Some(("向上 / 向下复制行", "Duplicate line up / down", "⇧⌥↑ / ⇧⌥↓")),
+    Some(("删除行", "Delete line", "⌘⇧K")),
+    Some((
+        "在下方 / 上方插入行",
+        "Insert line below / above",
+        "⌘↵ / ⌘⇧↵",
+    )),
+    Some((
+        "选中整行（再按向下扩展）",
+        "Select line (again extends)",
+        "⌘L",
+    )),
+    Some(("合并行", "Join lines", "⌃J")),
+    Some(("增加 / 减少缩进", "Indent / outdent", "⌘] / ⌘[")),
+    Some(("切换大小写", "Toggle case", "⌘⇧U")),
+];
+
+fn code_rows() -> Vec<AnyElement> {
+    CODE.iter()
+        .map(|r| match r {
+            None => div().h(px(12.)).into_any_element(),
+            Some((zh, en, keys)) => row(
+                crate::settings::tr(zh, en),
+                None,
+                seq(crate::shortcuts::keys(keys)),
+            ),
+        })
+        .collect()
+}
+
 fn vim_rows() -> Vec<AnyElement> {
     VIM.iter()
         .map(|r| match r {
@@ -462,6 +497,7 @@ impl Workspace {
                         )
                         .children(rows(MARKDOWN))
                         .when(crate::settings::vim(), |d| d.child(crate::design::Separator::new().my(px(16.))).child(section(crate::settings::tr("Vim 编辑模式", "Vim mode"))).children(vim_rows()))
+                        .when(crate::settings::code_keys(), |d| d.child(crate::design::Separator::new().my(px(16.))).child(section(crate::settings::tr("代码编辑器", "Code editor"))).children(code_rows()))
                         // the shared scrollbar, down to the window's corner (the rows keep 16 from the side: room enough)
                         .child(crate::design::scroll::bar_corners("shortcuts-body", &crate::design::scroll::handle("shortcuts-body"), 0., crate::design::scroll::WINDOW_R)),
                 )

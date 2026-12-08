@@ -79,6 +79,18 @@ actions!(
         MoveBlockDown,
         MoveSelectionUp,
         MoveSelectionDown,
+        MoveLinesUp,
+        MoveLinesDown,
+        DuplicateLinesUp,
+        DuplicateLinesDown,
+        DeleteLine,
+        InsertLineBelow,
+        InsertLineAbove,
+        SelectLine,
+        JoinLines,
+        IndentLines,
+        OutdentLines,
+        ToggleCase,
         VimCtrlR,
         VimCtrlD,
         VimCtrlU,
@@ -197,6 +209,27 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-alt-down", MoveSelectionDown, c),
         KeyBinding::new("ctrl-alt-up", MoveSelectionUp, c),
         KeyBinding::new("ctrl-alt-down", MoveSelectionDown, c),
+    ]);
+    // 代码编辑器快捷键 (docs/plans/code-editor-keys.md §3.1): the editor's root
+    // context is "Editor EditorCode" while the setting is on, so the standard
+    // table still matches through "Editor" and these, bound after it at the same
+    // depth, take the shared strokes. Zed's keys are the source of truth.
+    let code = Some("EditorCode");
+    cx.bind_keys([
+        KeyBinding::new("alt-up", MoveLinesUp, code),
+        KeyBinding::new("alt-down", MoveLinesDown, code),
+        KeyBinding::new("shift-alt-up", DuplicateLinesUp, code),
+        KeyBinding::new("shift-alt-down", DuplicateLinesDown, code),
+        KeyBinding::new("cmd-shift-k", DeleteLine, code),
+        KeyBinding::new("cmd-enter", InsertLineBelow, code),
+        KeyBinding::new("cmd-shift-enter", InsertLineAbove, code),
+        KeyBinding::new("cmd-l", SelectLine, code),
+        KeyBinding::new("ctrl-j", JoinLines, code),
+        KeyBinding::new("cmd-]", IndentLines, code),
+        KeyBinding::new("cmd-[", OutdentLines, code),
+        // No Zed default; free in both keymaps, VS Code's transformToUppercase
+        // family is Cmd+Shift+U on the Mac.
+        KeyBinding::new("cmd-shift-u", ToggleCase, code),
     ]);
     // Vim's Ctrl keys, bound so that the window's own (Ctrl+O 打开 off the Mac, Ctrl+[ 后退) don't
     // take them first; `shortcuts::pc_binding` leaves them as written.
