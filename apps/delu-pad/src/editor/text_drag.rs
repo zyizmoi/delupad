@@ -54,7 +54,11 @@ struct CarryWord {
 /// the carried run. Built only when the slot changes.
 #[derive(Clone, Debug)]
 struct CarryShape {
-    key: (BlockId, usize, bool, Pixels),
+    /// `(block, offset, plain, pinned, target origin y)`: a shape is rebuilt
+    /// when the drop slot, the ungapable-target path, the inline opening, or
+    /// the target block's place changes. `pinned` means the words are painted
+    /// at the opening's own place, not at the pointer.
+    key: (BlockId, usize, bool, bool, Pixels),
     words: Vec<CarryWord>,
     /// Block-local gaps, one per row the run will occupy.
     gap: Vec<Bounds<Pixels>>,
@@ -128,7 +132,7 @@ impl CarryShape {
     /// No would-be shape yet: the old plain single-line carry.
     fn empty() -> Self {
         Self {
-            key: (TITLE, 0, false, px(0.)),
+            key: (TITLE, 0, false, false, px(0.)),
             words: Vec::new(),
             gap: Vec::new(),
             gap_widths: Vec::new(),
@@ -1108,8 +1112,10 @@ impl Editor {
 
     /// The gap starts at the caret of the word-edge byte offset in the last
     /// painted layout, not at a unit boundary a greedy re-wrap happened to
-    /// cut. Later rows of a multi-row run start at the column's left edge.
-    /// Block-local rects: `set_drag_frame` adds the block origin once.
+    /// cut. A slot at a wrap boundary is at the row's end (`position_for`
+    /// would move it to the next row's start). Later rows of a multi-row run
+    /// start at the column's left edge. Block-local rects: `set_drag_frame`
+    /// adds the block origin once.
     fn painted_gap_rects(
         &self,
         block: BlockId,
@@ -1120,7 +1126,7 @@ impl Editor {
         let Some(l) = cache.get(&block) else {
             return Vec::new();
         };
-        let caret = l.position_for(offset) - l.bounds.origin;
+        let caret = l.position_at_row_end(offset) - l.bounds.origin;
         let (row_top, _) = l
             .rows
             .iter()
@@ -1593,10 +1599,14 @@ impl Editor {
                 u.width = px(f32::from(u.width) * scale);
             }
         }
-        let (slot_x, slot_row, wrap_width) = {
+        let (slot_x, slot_row, row_width, inside) = {
             let cache = self.cache.borrow();
             let l = cache.get(&block)?;
-            let caret = l.position_for(offset) - l.bounds.origin;
+            // A slot at the end of a wrapped row is painted after that row's
+            // last glyph, not at the next row's start: `position_for` resolves
+            // a wrap boundary to the lower row, while the drop (`place`) keeps
+            // the run on the slot's row.
+            let caret = l.position_at_row_end(offset) - l.bounds.origin;
             let (row, painted) = l
                 .rows
                 .iter()
@@ -1610,8 +1620,13 @@ impl Editor {
             let row_width = painted
                 .filter(|r| r.x1 > r.x0)
                 .map_or(width - px(1.), |r| r.x1 - r.x0 - px(1.));
-            (caret.x, row, row_width)
+            let inside = at.x >= l.bounds.left() && at.x <= l.bounds.right();
+            (caret.x, row, row_width, inside)
         };
+        // A same-block drop wraps the paragraph at the column, so the run
+        // wraps there too. The cross-block preview keeps the caret row's
+        // width: its drop is the editor's own wrapper, not `place`.
+        let wrap_width = if d.inline { width } else { row_width };
         text_reflow::place_run(&mut run_units, wrap_width, line_height, slot_x, slot_row);
         let first = run_units.first()?.at;
         let mut rows: Vec<(u16, f32, f32)> = Vec::new();
@@ -1692,16 +1707,28 @@ impl Editor {
         // `base` is pointer minus the whole run's press offset; the grabbed
         // word then starts `in_word` left of the pointer.
         let carry_grab = point(d.grab.x - d.grab_in_word, d.grab.y);
+        // Outside the column the run follows the pointer (QA 69 F2/X4); inside
+        // it, a same-block run sits in the opening.
+        let pinned = d.inline && !d.plain && inside;
         let carry = CarryShape {
-            key: (block, offset, d.plain, origin.y),
+            key: (block, offset, d.plain, pinned, origin.y),
             words,
             gap,
             gap_widths,
             gap_origin,
-            origin: point(
-                base.x + carry_grab.x - anchor.x,
-                base.y + carry_grab.y - anchor.y,
-            ),
+            origin: if pinned {
+                // Same block: the words *are* the opening. A pointer anchor
+                // puts the box a row below the slot whenever the pointer is
+                // not on the grabbed word's drop place, and the paragraph's
+                // tail (laid out by `place`) then cannot follow the painted
+                // last line.
+                gap_origin
+            } else {
+                point(
+                    base.x + carry_grab.x - anchor.x,
+                    base.y + carry_grab.y - anchor.y,
+                )
+            },
             anchor,
             font,
             font_size,
@@ -1775,7 +1802,6 @@ impl Editor {
             };
             (g.block, g.origin)
         };
-        let carried_bounds = self.carried_bounds_for(at, win);
         let carry = shape.unwrap_or_else(|| {
             self.text_drag
                 .as_ref()
@@ -1783,6 +1809,24 @@ impl Editor {
                 .map(|f| f.carry.clone())
                 .unwrap_or_else(CarryShape::empty)
         });
+        // A pinned same-block carry paints in the opening; its layer is the
+        // words' own bounds, not pointer - grab.
+        let carried_bounds = if carry.key.3 && !carry.words.is_empty() {
+            let mut b: Option<Bounds<Pixels>> = None;
+            for i in 0..carry.words.len() {
+                let p = carry.word_at(i);
+                let r = Bounds::new(p, size(carry.words[i].width, carry.line_height));
+                b = Some(b.map_or(r, |b| {
+                    Bounds::from_corners(
+                        point(b.left().min(r.left()), b.top().min(r.top())),
+                        point(b.right().max(r.right()), b.bottom().max(r.bottom())),
+                    )
+                }));
+            }
+            b.unwrap_or_else(|| self.carried_bounds_for(at, win))
+        } else {
+            self.carried_bounds_for(at, win)
+        };
         let fallback = if d.inline {
             d.reflow
                 .as_ref()
@@ -1824,12 +1868,15 @@ impl Editor {
         if settled_pointer {
             let cache = self.cache.borrow();
             if let (Some(l), Some(gap)) = (cache.get(&target.block), gap_rects.first()) {
-                let ri = l.row_index_for_caret(byte_offset, false);
+                let ri = l.row_index_for_caret(byte_offset, true);
                 if l.window_range().contains(&ri) {
-                    let caret = l.position_for(byte_offset);
+                    let caret = l.position_at_row_end(byte_offset);
+                    let dy = gap.top() - caret.y;
+                    let at_caret = (gap.left() - caret.x).abs() <= px(0.5);
+                    let at_column = (gap.left() - l.bounds.left()).abs() <= px(0.5);
                     debug_assert!(
-                        (gap.top() - caret.y).abs() <= px(0.5)
-                            && (gap.left() - caret.x).abs() <= px(0.5),
+                        (at_caret || at_column)
+                            && (dy.abs() <= px(2.5) || (dy - l.line_height).abs() <= px(2.5)),
                         "the gap and the caret must share one origin: gap {gap:?} caret {caret:?}"
                     );
                 }
@@ -2080,17 +2127,33 @@ impl Editor {
                 .borrow()
                 .get(&t.block)
                 .map_or(px(0.), |l| l.bounds.origin.y);
-            let key = (t.block, frame_offset, plain, origin_y);
+            let inside = self
+                .cache
+                .borrow()
+                .get(&t.block)
+                .is_some_and(|l| at.x >= l.bounds.left() && at.x <= l.bounds.right());
+            let key = (
+                t.block,
+                frame_offset,
+                plain,
+                inline && !plain && inside,
+                origin_y,
+            );
             if !refused && old.is_none_or(|f| f.carry.key != key) {
                 if let Some(mut s) = self.shape_carry(at, win, t.block, frame_offset) {
                     if plain {
                         s.gap.clear();
                         s.gap_widths.clear();
-                    } else {
-                        // The opening starts at the caret of the word edge in
-                        // the painted layout, not at a wrap-cut unit boundary.
+                    } else if !inline {
+                        // Cross-block: the opening starts at the caret of the
+                        // word edge in the painted layout, not at a wrap-cut
+                        // unit boundary.
                         s.gap = self.painted_gap_rects(t.block, t.offset, &s.gap_widths);
                     }
+                    // Same-block: the shape's opening is the drop's own rows. It
+                    // already starts at the slot's row-end caret and wraps at
+                    // the column, so re-deriving a first row from the caret
+                    // would undo a first word that wrapped to the next row.
                     if !plain && let Some(d) = self.text_drag.as_mut() {
                         if let Some(r) = d.reflow.as_mut().filter(|r| r.block == t.block) {
                             r.gap = s.gap.clone();
@@ -2110,11 +2173,15 @@ impl Editor {
                 }
             } else if let Some(old) = old {
                 let mut s = old.carry.clone();
-                let in_word = self.text_drag.as_ref().map_or(px(0.), |d| d.grab_in_word);
-                s.at_pointer(
-                    self.carried_bounds_for(at, win).origin,
-                    point(old.grab.x - in_word, old.grab.y),
-                );
+                // A pinned same-block carry lives in the opening, not under
+                // the pointer: a pointer move within one slot keeps it there.
+                if !old.carry.key.3 {
+                    let in_word = self.text_drag.as_ref().map_or(px(0.), |d| d.grab_in_word);
+                    s.at_pointer(
+                        self.carried_bounds_for(at, win).origin,
+                        point(old.grab.x - in_word, old.grab.y),
+                    );
+                }
                 shape = Some(s);
             }
         }
@@ -2457,7 +2524,7 @@ impl Editor {
             .cache
             .borrow()
             .get(&f.target.block)
-            .map(|l| l.position_for(at));
+            .map(|l| l.position_at_row_end(at));
         let gap = f.gap_rects.first().map(|g| g.origin);
         let hit = self.pos_at_drag(f.pointer).map(|(p, _)| p);
         serde_json::json!({
