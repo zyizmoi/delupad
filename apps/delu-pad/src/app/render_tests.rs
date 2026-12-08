@@ -14344,6 +14344,135 @@ fn text_drag_touch_long_press_on_unselected_text_still_selects_a_word(cx: &mut T
     });
     assert_eq!(selected, "two");
 }
+/// The owner's phone recording: a held touch carries "with Ines started as a mistake" from the
+/// second paragraph, past two other paragraphs, into the last one. The run must stay one piece
+/// under the finger at every slot, with motion playing as it does on the phone (not Off).
+#[gpui::test]
+fn phone_touch_drag_keeps_the_carried_words_under_the_finger(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let note = "# Maker\n\nEvery good thing in the last year arrived in a gap I had not scheduled.\n\nThe Sunday call in a calendar. The because the ferry was late. The drawing habit survived only because I stopped trying with Ines started as a mistake to fit it into the evening.\n\nA calendar with no gaps is not a plan. It is a prediction, and a bad one.\n\nThe third place is a doorway is the city version. A slower website is the software version. What the walk is for is the personal version, and this note is the one I keep forgetting.\n\nThe hard part is that gaps look like waste from the outside. They are the only place the unplanned can land.\n";
+    let (ws, cx) = open_with_text(cx, note);
+    draw(cx, &ws, (390., 844.));
+    let blocks = text_blocks(&ws, cx);
+    let (source, _) = blocks[1];
+    let (through, _) = blocks[2];
+    let (last, _) = blocks[4];
+    let last_text = body_text(&ws, cx, last);
+    let source_text = body_text(&ws, cx, source);
+    let start = source_text.find("with Ines").expect("the run");
+    let end = source_text.find(" to fit it into").expect("the run end");
+    let run = &source_text[start..end];
+    select_text(&ws, cx, source, start, end);
+    draw(cx, &ws, (390., 844.));
+    // The finger rests on "started", the third word of the run.
+    let press = caret_point(&ws, cx, source, start + 12) + point(px(2.), px(6.));
+    let finger = press + point(px(6.), px(2.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: finger,
+    });
+    assert!(text_drag_active(&ws, cx), "the long press lifts the run");
+    draw(cx, &ws, (390., 844.));
+
+    let through_text = body_text(&ws, cx, through);
+    let slots = [
+        (
+            through,
+            through_text.find("prediction").expect("a mid-row slot"),
+        ),
+        (last, last_text.find("waste").expect("a row slot")),
+        (last, last_text.find("unplanned").expect("a later row slot")),
+    ];
+    let mut pointer = finger;
+    for (block, byte) in slots {
+        pointer = caret_point(&ws, cx, block, byte) + point(px(2.), px(6.));
+        cx.simulate_event(gpui::LongPressEvent {
+            phase: gpui::TouchPhase::Moved,
+            start_position: press,
+            position: pointer,
+        });
+        for _ in 0..120 {
+            draw(cx, &ws, (390., 844.));
+            let moving = ws.read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_moving_debug()
+            });
+            if !moving {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        let words = carried_word_rects(cx);
+        let (_, _, frame_block, _, _, gaps, _) = drag_frame(&ws, cx).expect("a held frame");
+        let (target, hit) = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            (e.text_drag_target_debug(), e.text_drag_hit_debug(pointer))
+        });
+        let target = target.expect("a held target");
+        assert_eq!(frame_block, hit.expect("a hit block"), "the finger's block");
+        let caret = caret_point(&ws, cx, target.block, target.offset);
+        let gap = gaps.first().expect("a painted gap");
+        assert!(
+            (gap.left() - caret.x).abs() <= px(0.5),
+            "the gap shares the caret's column on the phone: {gap:?} {caret:?} {pointer:?}"
+        );
+        let (_, shaped_gap, _, _) = carry_info(&ws, cx);
+        assert!(
+            (gap.top() - shaped_gap.y).abs() <= px(3.),
+            "the painted gap and the carry's opening share one row: {gap:?} {shaped_gap:?} {pointer:?}"
+        );
+        assert_eq!(words.len(), run.split_whitespace().count());
+        for pair in words.windows(2) {
+            if f32::from(pair[0].top() - pair[1].top()).abs() < 1. {
+                assert!(
+                    pair[0].right() <= pair[1].left() + px(1.),
+                    "carried words keep the space the opening gives them: {words:?}"
+                );
+            }
+        }
+        let grabbed = words[2];
+        assert!(
+            grabbed.left() - px(2.) <= pointer.x
+                && pointer.x <= grabbed.right() + px(2.)
+                && grabbed.top() - px(2.) <= pointer.y
+                && pointer.y <= grabbed.bottom() + px(2.),
+            "the grabbed word stays under the finger: {grabbed:?} {pointer:?}"
+        );
+        let top = words
+            .iter()
+            .map(|w| f32::from(w.top()))
+            .fold(f32::INFINITY, f32::min);
+        let bottom = words
+            .iter()
+            .map(|w| f32::from(w.bottom()))
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            bottom - top <= 3. * 26.,
+            "the carry stays one run, not words left at old slots: {words:?}"
+        );
+    }
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Ended,
+        start_position: press,
+        position: pointer,
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        body_text(&ws, cx, last).contains(run),
+        "the run lands where the gap was"
+    );
+    assert!(
+        !body_text(&ws, cx, source).contains(run),
+        "the source gives up the run"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    crate::design::motion::set_test_level(None);
+}
 /// Y1: on a phone, holding a finger on plain text selects the word under it and raises the
 /// selection's handles and bar. The gesture is a raw touch, so GPUI's recognizer supplies the
 /// press/hold, not a synthesized `LongPressEvent`.
