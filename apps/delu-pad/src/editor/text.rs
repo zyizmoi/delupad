@@ -808,30 +808,6 @@ impl Prepared {
         let end = self.row_at_top(bottom).min(self.rows.len());
         (first, end.saturating_sub(first))
     }
-
-    /// The top of `row`, relative to the block.
-    fn row_top(&self, row: usize) -> Pixels {
-        let Some(li) = self
-            .line_rows
-            .partition_point(|l| l.first <= row)
-            .checked_sub(1)
-        else {
-            return px(0.);
-        };
-        let Some(line) = self.line_rows.get(li) else {
-            return px(0.);
-        };
-        let local = row.saturating_sub(line.first).min(line.rows);
-        if line.uniform {
-            line.top + self.line_height * local as f32
-        } else {
-            line.top
-                + self.rows[line.first..line.first + local]
-                    .iter()
-                    .map(|(h, _)| *h)
-                    .sum::<Pixels>()
-        }
-    }
 }
 
 /// The equation box is `vertical-align: middle`: its centre sits this
@@ -4039,8 +4015,6 @@ mod window_tests {
         let p = prepared(&[(4, -1.), (4, -1.)]);
         let (first, count) = p.window_rows(px(10.), px(50.));
         assert_eq!((first, count), (0, 3));
-        assert_eq!(p.row_top(first), px(0.));
-        assert_eq!(p.row_top(first + count), px(60.));
         let w = RowWindow { first, count };
         assert_eq!(w.first, 0);
         assert_eq!(w.count, 3);

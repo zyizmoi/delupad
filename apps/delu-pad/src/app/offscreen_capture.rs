@@ -312,10 +312,10 @@ fn note_page_offscreen() {
                             anchor: Pos::new(a, ai),
                             head: Pos::new(b, bi),
                         };
-                    } else if let Some(form) = caret.as_deref() {
-                        if let Some((id, i)) = at(form) {
-                            e.core.sel = Selection::caret(Pos::new(id, i));
-                        }
+                    } else if let Some(form) = caret.as_deref()
+                        && let Some((id, i)) = at(form)
+                    {
+                        e.core.sel = Selection::caret(Pos::new(id, i));
                     }
                     // A focused editor draws the caret and the selection.
                     window.focus(&e.focus, cx);
