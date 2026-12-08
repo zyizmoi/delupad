@@ -14117,6 +14117,148 @@ fn text_drag_touch_long_press_on_a_selection_moves_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_drag_touch_reshapes_the_carry_into_each_phone_slot(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let note = "# N\n\nfirst paragraph one two three four five six seven eight nine ten eleven twelve\n\nsecond paragraph has room for the carried run and then more words to fill the row before the edge\n\nthird paragraph is a different place to land\n";
+    let (ws, cx) = open_with_text(cx, note);
+    draw(cx, &ws, (390., 800.));
+    assert!(
+        crate::delu_mobile::metrics::current().phone(),
+        "the phone layout"
+    );
+    let blocks = text_blocks(&ws, cx);
+    let (source, _) = blocks[0];
+    let (target, _) = blocks[1];
+    let (next, _) = blocks[2];
+    let source_text = body_text(&ws, cx, source);
+    let (start, end) = (
+        source_text.find("paragraph").expect("the run"),
+        source_text.find(" nine ten").expect("the run end"),
+    );
+    let run = &source_text[start..end];
+    select_text(&ws, cx, source, start, end);
+    draw(cx, &ws, (390., 800.));
+    // A finger rests on a word of the selection until the long press lifts it.
+    let press = caret_point(&ws, cx, source, start + 3) + point(px(1.), px(6.));
+    // GPUI's recognizer reports the start point and the finger's last position;
+    // a hold of half a second always drifts a little. The grab must use the finger.
+    let finger = press + point(px(8.), px(3.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: finger,
+    });
+    assert!(text_drag_active(&ws, cx), "the long press lifts the run");
+    let grabbed = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (
+            e.text_drag_grab_debug(),
+            e.text_drag_selection_bounds_debug(),
+        )
+    });
+    assert_eq!(
+        grabbed.0,
+        grabbed.1.map(|b| finger - b.origin),
+        "the grab point follows the finger at the lift"
+    );
+
+    let target_text = body_text(&ws, cx, target);
+    let next_text = body_text(&ws, cx, next);
+    let slots = [
+        (
+            target,
+            target_text.find("room for").expect("mid-row slot") + 1,
+            1,
+        ),
+        (
+            target,
+            target_text.find("before the edge").expect("row-end slot"),
+            2,
+        ),
+        (
+            next,
+            next_text
+                .find("different place")
+                .expect("next-paragraph slot")
+                + 1,
+            1,
+        ),
+    ];
+    let mut shaped = 0;
+    let mut held = None;
+    let mut last_pointer = press;
+    for (block, byte, min_rows) in slots {
+        let pointer = caret_point(&ws, cx, block, byte) + point(px(1.), px(6.));
+        last_pointer = pointer;
+        cx.simulate_event(gpui::LongPressEvent {
+            phase: gpui::TouchPhase::Moved,
+            start_position: press,
+            position: pointer,
+        });
+        draw(cx, &ws, (390., 800.));
+
+        let (_, _, _, _, _, gaps, carried_bounds) = drag_frame(&ws, cx).expect("a held frame");
+        let frame = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            (e.text_drag_target_debug(), e.text_drag_shape_units_debug())
+        });
+        assert_eq!(frame.0.map(|p| p.block), Some(block), "the finger's slot");
+        assert!(carried_bounds.expect("a carried run").contains(&pointer));
+
+        let words = carried_word_rects(cx);
+        let (carry_origin, gap_origin, calls, word_count) = carry_info(&ws, cx);
+        assert!(!words.is_empty(), "touch reshapes the carried run");
+        assert_eq!(words.len(), word_count, "every shaped word is painted");
+        assert!(calls > shaped, "each slot shapes once: {calls}");
+        shaped = calls;
+        assert!(
+            frame.1 <= run.split_whitespace().count() * 2 + 2,
+            "only the run is shaped: {} units",
+            frame.1
+        );
+
+        let rows: std::collections::BTreeSet<i32> = words
+            .iter()
+            .map(|w| f32::from(w.top()).round() as i32)
+            .collect();
+        assert!(
+            rows.len() >= min_rows && rows.len() == gaps.len(),
+            "the carry and the opening share their rows: {} words, {gaps:?}",
+            rows.len()
+        );
+        let translation = gap_origin - carry_origin;
+        held = Some((words, translation, gaps));
+    }
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Ended,
+        start_position: press,
+        position: last_pointer,
+    });
+    draw(cx, &ws, (390., 800.));
+    let landed = body_text(&ws, cx, next);
+    let run_at = landed
+        .find(run)
+        .expect("the run lands in the next paragraph");
+    let painted = painted_glyphs_at(&ws, cx, next, (390., 800.));
+    let (words, translation, _) = held.expect("the held carry");
+    let starts = word_starts(run);
+    assert_eq!(words.len(), starts.len(), "one painted div per run word");
+    let carried = words[0].origin + translation;
+    let glyph = painted
+        .iter()
+        .find(|(i, _)| *i == run_at + starts[0])
+        .map(|(_, b)| *b)
+        .expect("the grabbed word's dropped glyph");
+    assert!(
+        (carried.x - glyph.origin.x).abs() <= px(0.5),
+        "the grabbed word lands where the carry showed it: {carried:?} vs {glyph:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
 fn text_drag_touch_cancel_returns_without_an_edit(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
     draw(cx, &ws, (1200., 800.));
