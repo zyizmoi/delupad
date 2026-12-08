@@ -48,6 +48,60 @@ const MOCK_STEP: Duration = Duration::from_millis(250);
 /// piece once held "Reading the whole note…" for 50 s; the mock answers within this, whatever the size.
 const MOCK_PACE_BUDGET: Duration = Duration::from_millis(1_500);
 
+/// The manual Check me that was in flight when the last App in this process went away. Android
+/// keeps a process after its Activity is destroyed and builds the next App in it; the run itself
+/// cannot outlive the old App (its network task is aborted with it), so the new App resumes it
+/// once, for the same note and soon after (`reader_resume_interrupted`). Process-wide on purpose:
+/// the old App and the new one run on different threads, and only a process-wide cell survives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Interrupted {
+    /// The note the check was reading (the reader's path).
+    path: String,
+    /// When it started, ms on the app clock.
+    at_ms: u64,
+    /// How many times it has been resumed: one, so a phone left switching apps cannot spend on
+    /// the same check at every return.
+    resumes: u8,
+}
+
+impl Interrupted {
+    /// How long after it started a resume is still the same question, not a new one.
+    const WINDOW_MS: u64 = 5 * 60 * 1000;
+    /// At most one resumed send per user's check.
+    const MAX_RESUMES: u8 = 1;
+
+    /// Whether the open note is this check's, recent enough, and still allowed its resume.
+    fn resumes(&self, path: &str, now_ms: u64) -> bool {
+        self.path == path
+            && self.resumes < Self::MAX_RESUMES
+            && now_ms.saturating_sub(self.at_ms) <= Self::WINDOW_MS
+    }
+}
+
+static INTERRUPTED: std::sync::Mutex<Option<Interrupted>> = std::sync::Mutex::new(None);
+
+/// The marker's lock; a panicking test or task does not lose the marker for the next caller.
+fn interrupted() -> std::sync::MutexGuard<'static, Option<Interrupted>> {
+    INTERRUPTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A manual check is on its way: remember it, so an App torn down before it lands is resumed by
+/// the next App in this process.
+fn remember_interrupted(path: &str, at_ms: u64, resumes: u8) {
+    *interrupted() = Some(Interrupted {
+        path: path.to_owned(),
+        at_ms,
+        resumes,
+    });
+}
+
+/// The run landed, failed or was stopped: there is nothing left to resume.
+fn forget_interrupted() {
+    *interrupted() = None;
+}
+
 /// The pause before the mock's next piece, given what was already spent on this run.
 fn mock_pause(spent: Duration) -> Duration {
     MOCK_STEP.min(MOCK_PACE_BUDGET.saturating_sub(spent))
@@ -990,6 +1044,12 @@ impl Workspace {
 
     /// ⌘↵ and the Check me button.
     pub(crate) fn reader_check_me(&mut self, cx: &mut Context<Self>) {
+        self.reader_check_me_from(0, cx)
+    }
+
+    /// The same, with how many times this intent has already been resumed: a person's own press
+    /// is 0 (it may be resumed once), the resumed send is 1 (another re-entry starts nothing).
+    fn reader_check_me_from(&mut self, resumes: u8, cx: &mut Context<Self>) {
         if self.reader.path.is_none() {
             return;
         }
@@ -1045,6 +1105,13 @@ impl Workspace {
         match run {
             Some(Ok(run)) => {
                 self.reader.error = None;
+                // The App can be torn down before the reply lands (Android destroys the Activity
+                // and the next App runs in the same process); the next App resumes it once.
+                if !self.reader.consent_held
+                    && let Some(path) = self.reader.path.as_deref()
+                {
+                    remember_interrupted(path, super::clock::now_ms(), resumes);
+                }
                 self.reader_start(run, cx)
             }
             // "not now" is said plainly; anything else is a failure, and Delu looks worried
@@ -1060,11 +1127,50 @@ impl Workspace {
         }
     }
 
+    /// After the app starts again in the same process (Android destroyed the Activity and kept
+    /// the process): send the manual Check me the last App had in flight, when it is this note,
+    /// recent, and not already resumed. An automatic read that is already out is left alone.
+    #[cfg_attr(
+        not(target_os = "android"),
+        expect(
+            dead_code,
+            reason = "the platform's app re-entry is Android's; desktop and the web start a fresh process"
+        )
+    )]
+    pub(crate) fn reader_resume_interrupted(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.reader.path.clone() else {
+            return;
+        };
+        let now = super::clock::now_ms();
+        let resume = {
+            let mut marker = interrupted();
+            match marker.as_mut() {
+                Some(check) if check.resumes(&path, now) => {
+                    // The one resume is spent on this send, whatever becomes of it.
+                    check.resumes += 1;
+                    check.at_ms = now;
+                    true
+                }
+                Some(_) => {
+                    *marker = None;
+                    false
+                }
+                None => false,
+            }
+        };
+        if !resume || self.reader.status == Status::Reading {
+            return;
+        }
+        log::info!("reader: resumed the check the last app left for {path:?}");
+        self.reader_check_me_from(Interrupted::MAX_RESUMES, cx);
+    }
+
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
     /// call waits on a background thread (the first real call also starts the JS engine).
     pub(crate) fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
         // The one path that sends a reader run: none may start while the consent sheet is open.
         if self.reader.consent_held {
+            forget_interrupted();
             return;
         }
         if run.plan().manual {
@@ -1072,6 +1178,7 @@ impl Workspace {
             return;
         }
         let Some(client) = self.reader.bridge.as_ref().map(|b| b.client()) else {
+            forget_interrupted();
             return;
         };
         // The tier's model, not the session's: the spend table and the log price the model that ran.
@@ -1282,6 +1389,7 @@ impl Workspace {
 
     /// The author stopped a streaming run: its notes so far stay, nothing more is asked.
     fn reader_stopped(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+        forget_interrupted();
         self.reader.status = Status::Idle;
         self.reader.progress = None;
         self.reader.cancel = None;
@@ -1306,6 +1414,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let manual = run.plan().manual;
+        forget_interrupted();
         self.reader.status = Status::Idle;
         // A streamed run showed its notes (and Delu peeked) as they came: count them before the
         // progress is dropped, so a check that landed one does not end by saying "nothing to add".
@@ -2578,6 +2687,44 @@ mod sample_tests {
         }
         assert_eq!(take(paths.to_vec()), ["Z.md", "a.md", "b/a.md"]);
         assert_eq!(take(rev), take(paths.to_vec()));
+    }
+}
+
+#[cfg(test)]
+mod interrupted_tests {
+    use super::Interrupted;
+
+    fn check(at_ms: u64, resumes: u8) -> Interrupted {
+        Interrupted {
+            path: "Essays/Parking.md".into(),
+            at_ms,
+            resumes,
+        }
+    }
+
+    /// The new App resumes only the same note's check, within the window, and only while the one
+    /// resume is unspent; a clock that stepped back does not age it out.
+    #[test]
+    fn only_the_same_recent_unresumed_check_resumes() {
+        let c = check(10_000, 0);
+        assert!(c.resumes("Essays/Parking.md", 10_000 + Interrupted::WINDOW_MS));
+        assert!(c.resumes("Essays/Parking.md", 10_500));
+        assert!(
+            !c.resumes("Essays/Other.md", 10_500),
+            "another note's check stays dead"
+        );
+        assert!(
+            !c.resumes("Essays/Parking.md", 10_001 + Interrupted::WINDOW_MS),
+            "a check from minutes ago is not resumed"
+        );
+        assert!(
+            !check(10_000, Interrupted::MAX_RESUMES).resumes("Essays/Parking.md", 10_500),
+            "the one resume is spent"
+        );
+        assert!(
+            c.resumes("Essays/Parking.md", 9_000),
+            "a clock that stepped back does not age it out"
+        );
     }
 }
 
