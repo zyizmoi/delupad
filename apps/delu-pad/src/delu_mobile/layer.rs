@@ -205,6 +205,15 @@ impl TouchLayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // The drawer is modal: its own canvas owns long presses while it is open. Without this,
+        // a row press selects a word in the note behind it and claims the gesture first.
+        if self
+            .ws
+            .upgrade()
+            .is_some_and(|ws| ws.read(cx).mobile.drawer)
+        {
+            return false;
+        }
         if self.ed.read(cx).text_drag_active() {
             self.lifting = true;
             self.more = false;
