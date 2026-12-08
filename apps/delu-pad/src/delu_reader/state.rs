@@ -50,15 +50,6 @@ pub(crate) fn margin_mode(shape: MarginShape, open: bool) -> MarginMode {
     }
 }
 
-/// What the reader is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Status {
-    /// Waiting.
-    Idle,
-    /// A run is out.
-    Reading,
-}
-
 /// How long a check's end notice stays up, ms. One timer, then the status goes back to the facts.
 pub(crate) const NOTICE_MS: u64 = 4_000;
 
@@ -126,6 +117,20 @@ impl Progress {
         self.shown = t;
         changed
     }
+}
+
+/// One model run that is out, as the note it belongs to sees it. Runs are kept per note (by the
+/// note's id, which survives a rename), so a check started on one note never speaks for another.
+#[derive(Debug, Default)]
+pub(crate) struct Run {
+    /// The phase words of a Check me or critique run (None for Argue back and the decision gate).
+    pub(crate) progress: Option<Progress>,
+    /// Stops this run: the Check me button on its own note, pressed again.
+    pub(crate) cancel: Option<futures::channel::oneshot::Sender<()>>,
+    /// The library folder the run's bridge covers (None for a note with no folder).
+    pub(crate) top: Option<String>,
+    /// Micro-dollars set aside for an automatic run before it was sent, given back when it lands.
+    pub(crate) reserved: delu_ai::MicroUsd,
 }
 
 /// One reply in a note's thread.
@@ -371,6 +376,10 @@ impl Card {
 /// Everything Delu keeps for one window.
 pub(crate) struct DeluReader {
     pub(crate) bridge: Option<Bridge>,
+    /// Bridges of other library folders kept only while a check they started is still out (a step
+    /// to another folder would otherwise drop its result). At most one per run in flight, dropped
+    /// when it lands; never indexed or watched while parked.
+    pub(crate) parked: Vec<(Option<String>, Bridge)>,
     /// Titles of the library's notes by their frontmatter id, read once on the first card whose source note is
     /// not in the mirror (a library bigger than the mirror's sample) and dropped when a note is opened.
     pub(crate) lib_ids:
@@ -393,11 +402,15 @@ pub(crate) struct DeluReader {
     /// A note just made and still empty: removed again if left empty.
     pub(crate) fresh: bool,
     pub(crate) note_field: Entity<TextField>,
-    pub(crate) status: Status,
-    /// The phase of a Check me run in flight (None for an automatic read).
-    pub(crate) progress: Option<Progress>,
-    /// Stops the run in flight (the button or Cmd+Enter pressed again).
-    pub(crate) cancel: Option<futures::channel::oneshot::Sender<()>>,
+    /// Every model run that is out, by the id of the note it belongs to: a check keeps its own
+    /// note's line, progress and Stop.
+    pub(crate) runs: HashMap<String, Run>,
+    /// Notes with an Argue back answer on its way, and how many: several can be out for one note,
+    /// and they never take that note's reader run's place.
+    pub(crate) replies: HashMap<String, usize>,
+    /// The consent sheet is running the request it held: automatic work waits, so a due read
+    /// cannot take that send's place (a reply and a due read never share a note's line).
+    pub(crate) defer_auto: bool,
     pub(crate) selected: Option<String>,
     pub(crate) hover: Option<String>,
     /// The note whose reply field is open.
@@ -429,10 +442,10 @@ pub(crate) struct DeluReader {
     pub(crate) caret_block: Option<u64>,
     pub(crate) caret_sub: Option<Subscription>,
     pub(crate) window_sub: Option<Subscription>,
-    pub(crate) error: Option<String>,
-    /// The last thing that went wrong, as the status line said it. While `error` is still this,
-    /// Delu's mark is the worried one ([`State::troubled`]); a hint or "stopped" is not a failure.
-    pub(crate) failure: Option<String>,
+    /// The line's own words when they are not the facts (a failure, a hint, "stopped"), by note id.
+    pub(crate) errors: HashMap<String, String>,
+    /// The last failure that took a note's line (the worried mark while it is still the line), by id.
+    pub(crate) failures: HashMap<String, String>,
     /// The short end of a manual Check me that landed nothing ("nothing to add"), for a few
     /// seconds. One timer clears it; no frame is requested while it waits.
     pub(crate) notice: Option<Notice>,
@@ -474,6 +487,7 @@ impl DeluReader {
         super::debug::register(cx.entity().downgrade(), cx.to_async());
         Self {
             bridge: None,
+            parked: Vec::new(),
             lib_ids: std::cell::RefCell::new(None),
             top: None,
             path: None,
@@ -492,9 +506,9 @@ impl DeluReader {
                 f.line_height = 21.;
                 f
             }),
-            status: Status::Idle,
-            progress: None,
-            cancel: None,
+            runs: HashMap::new(),
+            replies: HashMap::new(),
+            defer_auto: false,
             selected: None,
             hover: None,
             replying: None,
@@ -513,8 +527,8 @@ impl DeluReader {
             caret_block: None,
             caret_sub: None,
             window_sub: None,
-            error: None,
-            failure: None,
+            errors: HashMap::new(),
+            failures: HashMap::new(),
             notice: None,
             read_only: false,
             heights: Rc::default(),
@@ -540,6 +554,141 @@ impl DeluReader {
         }
     }
 
+    /// The id of the open note: the key its runs live under. The path follows a rename, the id does
+    /// not, so a run stays with its note through one.
+    pub(crate) fn note_key(&self) -> Option<&str> {
+        self.doc.as_deref().or(self.path.as_deref())
+    }
+
+    /// The open note's own run, when one is out.
+    pub(crate) fn run(&self) -> Option<&Run> {
+        self.runs.get(self.note_key()?)
+    }
+
+    pub(crate) fn run_mut(&mut self) -> Option<&mut Run> {
+        let key = self.note_key()?.to_owned();
+        self.runs.get_mut(&key)
+    }
+
+    /// True while the open note is being read by a check or an automatic run.
+    pub(crate) fn reading(&self) -> bool {
+        self.run().is_some()
+    }
+
+    /// Whether the open note has a reply on its way.
+    fn replying_here(&self) -> bool {
+        self.note_key()
+            .and_then(|k| self.replies.get(k))
+            .is_some_and(|n| *n > 0)
+    }
+
+    /// True while the open note has any answer on its way (a read, or an Argue back reply): the
+    /// line and the phone's mark follow this.
+    pub(crate) fn busy(&self) -> bool {
+        self.reading() || self.replying_here()
+    }
+
+    /// Whether a note has any answer on its way.
+    pub(crate) fn note_active(&self, key: &str) -> bool {
+        self.runs.contains_key(key) || self.replies.get(key).is_some_and(|n| *n > 0)
+    }
+
+    /// How many notes have an answer on its way.
+    pub(crate) fn active_notes(&self) -> usize {
+        let replies = self
+            .replies
+            .keys()
+            .filter(|k| !self.runs.contains_key(*k))
+            .count();
+        self.runs.len() + replies
+    }
+
+    /// An Argue back answer was sent for `key`.
+    pub(crate) fn begin_reply(&mut self, key: &str) {
+        *self.replies.entry(key.to_owned()).or_default() += 1;
+    }
+
+    /// An Argue back answer landed for `key`.
+    pub(crate) fn end_reply(&mut self, key: &str) {
+        if let Some(n) = self.replies.get_mut(key) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                self.replies.remove(key);
+            }
+        }
+    }
+
+    /// What the open note's line says that is not the facts (a failure, a hint, "stopped").
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.errors.get(self.note_key()?).map(String::as_str)
+    }
+
+    /// A note's line for words that are not a failure ("stopped", a hint), or none.
+    pub(crate) fn set_line_at(&mut self, key: &str, text: Option<String>) {
+        match text {
+            Some(t) => {
+                self.errors.insert(key.to_owned(), t);
+            }
+            None => {
+                self.errors.remove(key);
+                self.failures.remove(key);
+            }
+        }
+    }
+
+    /// A failed attempt leaves its words and the worried mark on its own note's line.
+    pub(crate) fn set_trouble_at(&mut self, key: &str, why: String) {
+        self.failures.insert(key.to_owned(), why.clone());
+        self.errors.insert(key.to_owned(), why);
+    }
+
+    /// Whether a note's own line is still saying its failure (the worried mark).
+    fn note_troubled(&self, key: Option<&str>) -> bool {
+        is_troubled(
+            self.read_only,
+            self.reading(),
+            key.and_then(|k| self.errors.get(k)).map(String::as_str),
+            key.and_then(|k| self.failures.get(k)).map(String::as_str),
+        )
+    }
+
+    /// The bridge that covers `top`: the open folder's own, or one parked for another folder
+    /// whose check is still out.
+    pub(crate) fn bridge_for(&mut self, top: Option<&str>) -> Option<&mut Bridge> {
+        if self.top.as_deref() == top {
+            return self.bridge.as_mut();
+        }
+        self.parked
+            .iter_mut()
+            .find(|(k, _)| k.as_deref() == top)
+            .map(|(_, b)| b)
+    }
+
+    /// Takes back the bridge parked for `top` (its folder is shown again while its check is out).
+    pub(crate) fn take_parked(&mut self, top: Option<&str>) -> Option<Bridge> {
+        let at = self.parked.iter().position(|(k, _)| k.as_deref() == top)?;
+        Some(self.parked.swap_remove(at).1)
+    }
+
+    /// Keeps the active bridge, if a run it started is still out, for that run's result; a bridge
+    /// with nothing out is dropped as before (the sidecars hold what it stored).
+    pub(crate) fn park_active(&mut self) {
+        let Some(bridge) = self.bridge.take() else {
+            return;
+        };
+        let top = self.top.clone();
+        if self.runs.values().any(|r| r.top == top) {
+            self.parked.push((top, bridge));
+        }
+    }
+
+    /// Drops parked bridges whose checks have landed.
+    pub(crate) fn prune_parked(&mut self) {
+        let runs = &self.runs;
+        self.parked
+            .retain(|(top, _)| runs.values().any(|r| r.top == *top));
+    }
+
     /// Notes that count in the status: open, accepted or pinned (not dismissed).
     pub(crate) fn live(&self) -> impl Iterator<Item = &Card> {
         self.cards
@@ -560,14 +709,17 @@ impl DeluReader {
         if self.consent_held {
             return "held until you choose".into();
         }
-        if self.status == Status::Reading {
-            return self
+        if let Some(run) = self.run() {
+            return run
                 .progress
                 .as_ref()
                 .map_or_else(|| "reading\u{2026}".into(), |p| p.shown.clone());
         }
-        if let Some(e) = &self.error {
-            return e.clone();
+        if self.replying_here() {
+            return "reading\u{2026}".into();
+        }
+        if let Some(e) = self.error() {
+            return e.to_owned();
         }
         if let Some(t) = self.notice_text() {
             return t.to_owned();
@@ -593,7 +745,7 @@ impl DeluReader {
     /// failure or a hold, and never on another note than the one it is about.
     pub(crate) fn notice_text(&self) -> Option<&str> {
         let n = self.notice.as_ref()?;
-        if self.status == Status::Reading || self.read_only || self.consent_held {
+        if self.reading() || self.read_only || self.consent_held {
             return None;
         }
         if n.path.as_deref() != self.path.as_deref() {
@@ -605,12 +757,7 @@ impl DeluReader {
     /// The status line is saying that something Delu tried went wrong (a failed read, a model that
     /// could not be reached, a note it could not use): the mark beside it is the worried one.
     pub(crate) fn troubled(&self) -> bool {
-        is_troubled(
-            self.read_only,
-            self.status == Status::Reading,
-            self.error.as_deref(),
-            self.failure.as_deref(),
-        )
+        self.note_troubled(self.note_key())
     }
 
     /// The annotation highlighted in the text: the selected note, else the hovered one.
