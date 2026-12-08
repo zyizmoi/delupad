@@ -14328,6 +14328,292 @@ fn text_drag_touch_long_press_on_unselected_text_still_selects_a_word(cx: &mut T
     });
     assert_eq!(selected, "two");
 }
+/// Y1: on a phone, holding a finger on plain text selects the word under it and raises the
+/// selection's handles and bar. The gesture is a raw touch, so GPUI's recognizer supplies the
+/// press/hold, not a synthesized `LongPressEvent`.
+#[gpui::test]
+fn phone_long_press_on_plain_text_selects_the_word(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 5) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(3),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    // The layer reads the geometry the editor painted, so its handles arrive one frame later.
+    draw(cx, &ws, (390., 844.));
+    let (selected, dragging) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.selected_text(), e.text_drag_active())
+    });
+    assert_eq!(selected, "two", "the word under the finger is selected");
+    assert!(!dragging, "a press on unselected text does not carry it");
+    assert!(cx.debug_bounds("hs").is_some(), "the start handle is drawn");
+    assert!(cx.debug_bounds("he").is_some(), "the end handle is drawn");
+    // Lifting the finger keeps the word selected (the claimed long press is not a tap).
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(3),
+        phase: gpui::TouchPhase::Ended,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()),
+        "two",
+        "the word stays selected after the finger lifts"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Android extends a word selection a whole word at a time as the finger moves.
+#[gpui::test]
+fn phone_long_press_then_move_extends_by_words(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 5) + point(px(2.), px(6.));
+    let far = caret_point(&ws, cx, block, 16) + point(px(2.), px(6.));
+    let near = caret_point(&ws, cx, block, 10) + point(px(2.), px(6.));
+    let touch = |phase, position| gpui::TouchEvent {
+        id: gpui::TouchId(4),
+        phase,
+        position,
+        predicted_position: None,
+        force: None,
+    };
+    cx.simulate_event(touch(gpui::TouchPhase::Started, press));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, far));
+    draw(cx, &ws, (390., 844.));
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert_eq!(
+        selected, "two three four",
+        "the finger extends by whole words"
+    );
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, near));
+    draw(cx, &ws, (390., 844.));
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert_eq!(selected, "two three", "moving back gives a whole word back");
+    cx.simulate_event(touch(gpui::TouchPhase::Ended, near));
+    draw(cx, &ws, (390., 844.));
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A raw press-and-hold at `offset` in a phone note: the word it selects and whether it carried.
+fn phone_long_press_word(cx: &mut TestAppContext, note: &str, offset: usize) -> (String, bool) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, note);
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, offset) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(6),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    let got = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.selected_text(), e.text_drag_active())
+    });
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(6),
+        phase: gpui::TouchPhase::Ended,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    got
+}
+
+/// Links, checkboxes and code blocks hold text too: a long press selects a word in each, and
+/// none of them opens a link, ticks the box, or starts a text drag on the phone.
+#[gpui::test]
+fn phone_long_press_selects_words_in_links_todos_and_code(cx: &mut TestAppContext) {
+    for (kind, note) in [
+        ("link", "# N\n\n[one two three](https://example.com)\n"),
+        ("checkbox", "# N\n\n- [ ] one two three\n"),
+        ("code", "# N\n\n```rust\none two three\n```\n"),
+    ] {
+        let (selected, dragging) = phone_long_press_word(cx, note, 5);
+        assert_eq!(selected, "two", "{kind}: the word under the finger");
+        assert!(!dragging, "{kind}: no text drag");
+    }
+}
+
+/// A raw press-and-hold at the right edge of a note's title (the file has no body block, so the
+/// file name is the title). The hit lands on the word's last byte.
+fn phone_long_press_title_word(cx: &mut TestAppContext) -> String {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "alpha beta gamma delta");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let press = caret_point(&ws, cx, crate::editor::core::TITLE, 8) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(10),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    selected
+}
+
+/// B2: the last pixel of a word is still on that word, at the end of the text as anywhere else.
+#[gpui::test]
+fn phone_long_press_at_a_title_word_end_selects_the_word(cx: &mut TestAppContext) {
+    assert_eq!(
+        phone_long_press_title_word(cx),
+        "Parking",
+        "the word ending under the finger is selected"
+    );
+}
+
+/// The same boundary inside a body paragraph selects the word to the left.
+#[gpui::test]
+fn phone_long_press_at_a_body_word_end_selects_the_word_to_the_left(cx: &mut TestAppContext) {
+    let (selected, _) = phone_long_press_word(cx, "# Untitled\n\nalpha beta gamma delta\n", 10);
+    assert_eq!(selected, "beta", "the word to the left is selected");
+}
+
+/// B2: the fresh one-line note from the phone report, with the IME still up.
+#[gpui::test]
+fn phone_long_press_in_a_one_line_note_with_the_keyboard_up_selects_the_word(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Untitled\n\nalpha beta gamma delta\n");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 8) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(11),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    crate::delu_mobile::set_keyboard(0.);
+    assert_eq!(selected, "beta", "the word under the finger is selected");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The same press-and-hold on a selection still lifts it, so word selection does not take over
+/// the text drag that the phone already has.
+#[gpui::test]
+fn phone_long_press_on_a_selection_still_starts_the_drag(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (390., 844.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len - 3) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(7),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(text_drag_active(&ws, cx), "the selection lifted");
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(7),
+        phase: gpui::TouchPhase::Moved,
+        position: target,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(7),
+        phase: gpui::TouchPhase::Ended,
+        position: target,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_ne!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "the held run moved"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
 
 /// The page scrollbar: at rest its thumb is not drawn; dragged half way down the track, the page
 /// stands half way through it. Phase 1's check that the page element still feeds the same thumb
@@ -16478,6 +16764,8 @@ fn code_editor_keys_move_the_line_while_standard_moves_the_block(cx: &mut TestAp
 fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::editor::keymap::bind_keys(cx);
+        // SkipOccurrence's chord lives here, after ⌘K 搜索文档.
+        crate::app::bind_keys(cx);
         let bindings = cx.key_bindings();
         let keymap = bindings.borrow();
         let has = |name: &str| {
@@ -16500,6 +16788,12 @@ fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
             "editor::IndentLines",
             "editor::OutdentLines",
             "editor::ToggleCase",
+            "editor::SelectNextOccurrence",
+            "editor::SelectAllOccurrences",
+            "editor::SkipOccurrence",
+            "editor::UndoSelection",
+            "editor::AddCaretAbove",
+            "editor::AddCaretBelow",
         ] {
             assert!(has(name), "{name} has a code-mode binding");
         }
@@ -16603,4 +16897,65 @@ fn a_settled_phone_note_asks_for_no_frames(cx: &mut TestAppContext) {
     assert_eq!(reflow, 0, "the settled re-wrap asked for {reflow} frames");
     crate::delu_mobile::set_keyboard(0.);
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The code editor's ⌘D family (docs/plans/code-editor-keys.md §4): the word,
+/// then the next occurrence, then typing at both carets as one edit.
+#[gpui::test]
+fn code_editor_keys_select_occurrences_and_type_at_each(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha beta alpha\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = true;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, block, 2, 2);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("cmd-d");
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("cmd-d");
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("X");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "X beta X");
+    // One undo takes both replacements back, with the two carets in place.
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "alpha beta alpha");
+}
+
+/// Alt+click adds a caret where it lands in code mode; typing replaces at both.
+#[gpui::test]
+fn code_mode_alt_click_adds_a_caret(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = true;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, block, 0, 0);
+    draw(cx, &ws, (1200., 800.));
+    let at = caret_point(&ws, cx, block, 4) + point(px(1.), px(6.));
+    let alt = gpui::Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, alt);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, alt);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("X");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "Xone Xtwo");
 }

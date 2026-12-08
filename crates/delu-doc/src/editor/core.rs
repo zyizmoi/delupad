@@ -41,6 +41,47 @@ impl Selection {
     }
 }
 
+/// The editor's selections: the primary one (where the IME composes, where
+/// the caret is drawn first) and the secondary carets in document order.
+/// A command that takes one caret clears the others; typing, Backspace,
+/// Delete and the occurrence commands act on all of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectionSet {
+    primary: Selection,
+    others: Vec<Selection>,
+}
+
+impl SelectionSet {
+    pub fn new(primary: Selection, others: impl IntoIterator<Item = Selection>) -> Self {
+        SelectionSet {
+            primary,
+            others: others.into_iter().collect(),
+        }
+    }
+
+    pub fn primary(&self) -> Selection {
+        self.primary
+    }
+
+    pub fn others(&self) -> &[Selection] {
+        &self.others
+    }
+
+    /// The primary first, then the secondary carets in document order.
+    pub fn iter(&self) -> impl Iterator<Item = Selection> + '_ {
+        std::iter::once(self.primary).chain(self.others.iter().copied())
+    }
+
+    /// The number of selections, the primary included.
+    pub fn len(&self) -> usize {
+        1 + self.others.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Seg {
     Child(usize),
@@ -349,8 +390,11 @@ pub enum DropPlace {
 
 pub fn word_at(s: &str, offset: usize) -> Range<usize> {
     for (i, w) in s.split_word_bound_indices() {
-        if offset >= i && offset < i + w.len() {
-            return i..i + w.len();
+        let end = i + w.len();
+        // The last pixel of a word is still on that word; a caret at its right
+        // edge must not select the following space (or nothing at all).
+        if (offset >= i && offset < end) || (offset == end && !w.trim().is_empty()) {
+            return i..end;
         }
     }
     offset..offset
@@ -362,6 +406,8 @@ pub fn word_at(s: &str, offset: usize) -> Range<usize> {
 struct Snapshot {
     doc: Document,
     sel: Selection,
+    /// The secondary carets at the step, restored with the primary.
+    extras: Vec<Selection>,
     /// Rough heap size of `doc`, for the undo budget.
     bytes: usize,
 }
@@ -387,9 +433,14 @@ fn doc_bytes(doc: &Document) -> usize {
 }
 
 impl Snapshot {
-    fn new(doc: Document, sel: Selection) -> Self {
+    fn new(doc: Document, sel: Selection, extras: Vec<Selection>) -> Self {
         let bytes = doc_bytes(&doc);
-        Snapshot { doc, sel, bytes }
+        Snapshot {
+            doc,
+            sel,
+            extras,
+            bytes,
+        }
     }
 }
 
@@ -474,6 +525,12 @@ fn covers(outer: &[Seg], inner: &[Seg]) -> bool {
 pub struct Core {
     pub doc: Document,
     pub sel: Selection,
+    /// Secondary carets and selections (code editor mode), in document order.
+    /// The primary stays in `sel`, so the IME, the caret and every existing
+    /// single-caret path keep working.
+    extras: Vec<Selection>,
+    /// The sets the occurrence commands replaced, for ⌘U (latest last).
+    selection_history: Vec<SelectionSet>,
     /// Set while whole blocks are selected (Esc, handle click, ⌘A, ⇧↑ at a block edge).
     pub block_sel: Option<BlockSel>,
     /// Set while table cells are selected (a cell drag, a row / column bar
@@ -534,6 +591,8 @@ impl Core {
         Core {
             doc,
             sel: Selection::caret(Pos::new(start, 0)),
+            extras: vec![],
+            selection_history: vec![],
             block_sel: None,
             cell_sel: None,
             pending_marks: None,
@@ -668,7 +727,18 @@ impl Core {
 
     /// Selected byte range inside block `id`, if the selection touches it.
     pub fn range_in(&self, id: BlockId, units: &[Unit]) -> Option<Range<usize>> {
-        let (s, e) = self.ordered_in(units);
+        self.range_in_selection(self.sel, id, units)
+    }
+
+    /// [`Self::range_in`] for a selection other than the primary (secondary
+    /// carets are painted with it).
+    pub fn range_in_selection(
+        &self,
+        sel: Selection,
+        id: BlockId,
+        units: &[Unit],
+    ) -> Option<Range<usize>> {
+        let (s, e) = self.ordered_points(sel.anchor, sel.head, units);
         if s.block == e.block {
             return (s.block == id).then_some(s.offset..e.offset);
         }
@@ -682,6 +752,379 @@ impl Core {
         let a = if i == si { s.offset } else { 0 };
         let b = if i == ei { e.offset } else { len };
         Some(a..b)
+    }
+
+    // ---- several selections (code editor mode)
+
+    /// The secondary selections, in document order; the primary is [`Self::sel`].
+    pub fn extras(&self) -> &[Selection] {
+        &self.extras
+    }
+
+    /// The primary plus the secondary selections.
+    pub fn selections(&self) -> SelectionSet {
+        SelectionSet::new(self.sel, self.extras.iter().copied())
+    }
+
+    pub fn set_selections(&mut self, set: SelectionSet) {
+        self.sel = set.primary;
+        self.extras = set.others;
+        self.block_sel = None;
+        self.cell_sel = None;
+        self.sort_extras();
+    }
+
+    /// Back to one caret: every single-caret command goes through here.
+    /// The occurrence history goes too: it describes a caret set that a
+    /// movement or an edit has made stale.
+    pub fn clear_extras(&mut self) {
+        self.extras.clear();
+        self.selection_history.clear();
+    }
+
+    /// Add a collapsed caret at `p` (Alt+click, ⌘⌥↑/↓). Refused in the title,
+    /// on an atomic block, inside an existing selection, or where the primary
+    /// already is.
+    pub fn add_caret(&mut self, p: Pos) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() || p.block == TITLE {
+            return false;
+        }
+        let Some(len) = self.text_of(p.block).map(|t| t.len()) else {
+            return false;
+        };
+        let p = Pos::new(p.block, p.offset.min(len));
+        let new = Selection::caret(p);
+        if self.sel.is_collapsed() && new.anchor == self.sel.head {
+            return false;
+        }
+        if self.selections_overlap(self.sel, new)
+            || self.extras.iter().any(|s| self.selections_overlap(*s, new))
+        {
+            return false;
+        }
+        self.extras.push(new);
+        self.sort_extras();
+        true
+    }
+
+    /// Whether two selections share text (touching is not overlapping).
+    fn selections_overlap(&self, a: Selection, b: Selection) -> bool {
+        if a.anchor.block != a.head.block || b.anchor.block != b.head.block {
+            return false;
+        }
+        if a.anchor.block != b.anchor.block {
+            return false;
+        }
+        let (a0, a1) = if a.anchor.offset <= a.head.offset {
+            (a.anchor.offset, a.head.offset)
+        } else {
+            (a.head.offset, a.anchor.offset)
+        };
+        let (b0, b1) = if b.anchor.offset <= b.head.offset {
+            (b.anchor.offset, b.head.offset)
+        } else {
+            (b.head.offset, b.anchor.offset)
+        };
+        a0 <= b1 && b0 <= a1
+    }
+
+    /// Sort the secondary carets into document order.
+    fn sort_extras(&mut self) {
+        let us = self.units();
+        let mut keyed: Vec<(Selection, (usize, usize))> = self
+            .extras
+            .iter()
+            .map(|s| (*s, self.selection_order(*s, &us)))
+            .collect();
+        keyed.sort_by_key(|(_, key)| *key);
+        self.extras = keyed.into_iter().map(|(s, _)| s).collect();
+    }
+
+    fn selection_order(&self, sel: Selection, us: &[Unit]) -> (usize, usize) {
+        let (a, b) = if sel.anchor.offset <= sel.head.offset {
+            (sel.anchor, sel.head)
+        } else {
+            (sel.head, sel.anchor)
+        };
+        let ia = self.unit_index(us, a.block).unwrap_or(usize::MAX);
+        let ib = self.unit_index(us, b.block).unwrap_or(usize::MAX);
+        if ia < ib || (ia == ib && a.offset <= b.offset) {
+            (ia, a.offset)
+        } else {
+            (ib, b.offset)
+        }
+    }
+
+    /// ⌘⌥↑: add a caret on the line above the primary, at the same column.
+    pub fn add_caret_above(&mut self) -> bool {
+        self.add_caret_vertically(false)
+    }
+
+    /// ⌘⌥↓: add a caret on the line below the primary, at the same column.
+    pub fn add_caret_below(&mut self) -> bool {
+        self.add_caret_vertically(true)
+    }
+
+    fn add_caret_vertically(&mut self, down: bool) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let head = self.sel.head;
+        if head.block == TITLE || self.is_in_table(head.block) {
+            return false;
+        }
+        let Some(text) = self.text_of(head.block).map(|t| t.text.clone()) else {
+            return false;
+        };
+        let (line, line_start, _) = line_at(&text, head.offset);
+        let column = head.offset.saturating_sub(line_start);
+        let target = if down {
+            if line + 1 < line_count(&text) {
+                let (start, end) = nth_line(&text, line + 1);
+                Some(Pos::new(head.block, start + column.min(end - start)))
+            } else {
+                self.adjacent_text_block(head.block, true).and_then(|id| {
+                    let t = self.text_of(id)?.text.clone();
+                    let first_end = nth_line(&t, 0).1;
+                    Some(Pos::new(id, column.min(first_end)))
+                })
+            }
+        } else if line > 0 {
+            let (start, end) = nth_line(&text, line - 1);
+            Some(Pos::new(head.block, start + column.min(end - start)))
+        } else {
+            self.adjacent_text_block(head.block, false).and_then(|id| {
+                let t = self.text_of(id)?.text.clone();
+                let (start, end) = nth_line(&t, line_count(&t) - 1);
+                Some(Pos::new(id, start + column.min(end - start)))
+            })
+        };
+        target.is_some_and(|p| self.add_caret(p))
+    }
+
+    /// The immediately neighbouring text unit, for a caret moved a line up or
+    /// down across a block edge.
+    fn adjacent_text_block(&self, id: BlockId, down: bool) -> Option<BlockId> {
+        let us = self.units();
+        let i = self.unit_index(&us, id)?;
+        let next = if down {
+            us.get(i + 1)?
+        } else {
+            i.checked_sub(1).and_then(|k| us.get(k))?
+        };
+        (next.text && next.scope == us[i].scope && next.id != TITLE && !self.is_in_table(next.id))
+            .then_some(next.id)
+    }
+
+    // ---- occurrences (⌘D, ⌘⇧L, ⌘K ⌘D, ⌘U in code mode)
+
+    /// What an occurrence command repeats: the selection's text, or the word
+    /// under a collapsed caret (selecting it is the command's first step).
+    fn occurrence_query(&self) -> Option<(String, Selection, bool)> {
+        let sel = self.sel;
+        if !sel.is_collapsed() {
+            if sel.anchor.block != sel.head.block || sel.anchor.block == TITLE {
+                return None;
+            }
+            let t = self.text_of(sel.anchor.block)?;
+            let (a, b) = if sel.anchor.offset <= sel.head.offset {
+                (sel.anchor.offset, sel.head.offset)
+            } else {
+                (sel.head.offset, sel.anchor.offset)
+            };
+            let needle = t.text.get(a..b)?.to_string();
+            if needle.is_empty() {
+                return None;
+            }
+            return Some((
+                needle,
+                Selection {
+                    anchor: Pos::new(sel.anchor.block, a),
+                    head: Pos::new(sel.anchor.block, b),
+                },
+                false,
+            ));
+        }
+        if sel.head.block == TITLE {
+            return None;
+        }
+        let t = self.text_of(sel.head.block)?;
+        let r = word_at(&t.text, sel.head.offset);
+        if r.is_empty() {
+            return None;
+        }
+        let needle = t.text.get(r.clone())?.to_string();
+        Some((
+            needle,
+            Selection {
+                anchor: Pos::new(sel.head.block, r.start),
+                head: Pos::new(sel.head.block, r.end),
+            },
+            true,
+        ))
+    }
+
+    /// Every match of `needle` in the document's text blocks, in order.
+    /// `whole_word` keeps the matches that `word_at` reads as one word (the
+    /// word under a caret, not the same letters inside a longer word).
+    fn occurrence_matches(&self, needle: &str, whole_word: bool) -> Vec<Selection> {
+        let mut out = vec![];
+        for u in self.units() {
+            if !u.text || u.id == TITLE {
+                continue;
+            }
+            let Some(t) = self.text_of(u.id) else {
+                continue;
+            };
+            for (i, _) in t.text.match_indices(needle) {
+                let r = i..i + needle.len();
+                if whole_word && word_at(&t.text, i) != r {
+                    continue;
+                }
+                out.push(Selection {
+                    anchor: Pos::new(u.id, r.start),
+                    head: Pos::new(u.id, r.end),
+                });
+            }
+        }
+        out
+    }
+
+    /// Whether `sel` is exactly a word of its block (so matches are whole words).
+    fn is_word_selection(&self, sel: Selection, needle: &str) -> bool {
+        let Some(t) = self.text_of(sel.anchor.block) else {
+            return false;
+        };
+        let a = sel.anchor.offset.min(sel.head.offset);
+        word_at(&t.text, a) == (a..a + needle.len())
+    }
+
+    fn overlaps_chosen(&self, m: Selection) -> bool {
+        self.selections_overlap(self.sel, m)
+            || self.extras.iter().any(|s| self.selections_overlap(*s, m))
+    }
+
+    /// The first free occurrence after `after`, wrapping to the start.
+    fn next_occurrence(
+        &self,
+        needle: &str,
+        whole_word: bool,
+        after: Selection,
+        wrap: bool,
+    ) -> Option<Selection> {
+        let us = self.units();
+        let after_key = self.selection_order(after, &us);
+        let matches = self.occurrence_matches(needle, whole_word);
+        if let Some(m) = matches
+            .iter()
+            .copied()
+            .find(|m| self.selection_order(*m, &us) > after_key && !self.overlaps_chosen(*m))
+        {
+            return Some(m);
+        }
+        wrap.then(|| {
+            matches
+                .into_iter()
+                .find(|m| !self.overlaps_chosen(*m) && !self.selections_overlap(*m, after))
+        })
+        .flatten()
+    }
+
+    fn push_selection_history(&mut self) {
+        if self.selection_history.len() >= 64 {
+            self.selection_history.remove(0);
+        }
+        self.selection_history.push(self.selections());
+    }
+
+    /// ⌘D: select the word under the caret the first time, then add the next
+    /// occurrence of the selection.
+    pub fn select_next_occurrence(&mut self) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let Some((needle, word, collapsed)) = self.occurrence_query() else {
+            return false;
+        };
+        if collapsed {
+            self.push_selection_history();
+            self.sel = word;
+            return true;
+        }
+        let whole_word = self.is_word_selection(word, &needle);
+        let Some(next) = self.next_occurrence(&needle, whole_word, self.sel, true) else {
+            return false;
+        };
+        self.push_selection_history();
+        self.extras.push(next);
+        self.sort_extras();
+        true
+    }
+
+    /// ⌘⇧L: select every occurrence of the selection (or of the caret's word).
+    pub fn select_all_occurrences(&mut self) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let Some((needle, word, collapsed)) = self.occurrence_query() else {
+            return false;
+        };
+        let whole_word = self.is_word_selection(word, &needle);
+        let mut chosen = vec![word];
+        for m in self.occurrence_matches(&needle, whole_word) {
+            if chosen.iter().any(|s| self.selections_overlap(*s, m)) {
+                continue;
+            }
+            chosen.push(m);
+        }
+        if chosen.len() == 1 && !collapsed && word == self.sel {
+            return false;
+        }
+        self.push_selection_history();
+        self.sel = chosen[0];
+        self.extras = chosen[1..].to_vec();
+        self.sort_extras();
+        true
+    }
+
+    /// ⌘K ⌘D: skip the next occurrence, then add the one after it.
+    pub fn skip_occurrence(&mut self) -> bool {
+        if self.block_sel.is_some() || self.cell_sel.is_some() {
+            return false;
+        }
+        let Some((needle, word, collapsed)) = self.occurrence_query() else {
+            return false;
+        };
+        let whole_word = self.is_word_selection(word, &needle);
+        let skip = if collapsed {
+            self.next_occurrence(&needle, whole_word, word, true)
+        } else {
+            self.next_occurrence(&needle, whole_word, self.sel, true)
+        };
+        let Some(skip) = skip else {
+            return false;
+        };
+        let Some(next) = self.next_occurrence(&needle, whole_word, skip, true) else {
+            return false;
+        };
+        self.push_selection_history();
+        if collapsed {
+            self.sel = word;
+        }
+        self.extras.push(next);
+        self.sort_extras();
+        true
+    }
+
+    /// ⌘U: undo the last occurrence selection (not a document edit).
+    pub fn undo_last_selection(&mut self) -> bool {
+        let Some(set) = self.selection_history.pop() else {
+            return false;
+        };
+        self.sel = set.primary;
+        self.extras = set.others;
+        self.sort_extras();
+        true
     }
 
     /// Atomic blocks fully covered by the selection (rendered as selected).
@@ -786,6 +1229,7 @@ impl Core {
     /// one within 700 ms (the window slides).
     pub fn checkpoint(&mut self, kind: EditKind) {
         self.generation += 1;
+        self.selection_history.clear();
         let now = Instant::now();
         let block = self.sel.head.block;
         let coalesce = matches!(
@@ -794,7 +1238,11 @@ impl Core {
                 && (kind == EditKind::Equation || now.duration_since(t) < Duration::from_millis(700))
         );
         if !coalesce && self.group.0 != Some(true) {
-            self.push_undo(Snapshot::new(self.doc.clone(), self.sel));
+            self.push_undo(Snapshot::new(
+                self.doc.clone(),
+                self.sel,
+                self.extras.clone(),
+            ));
         }
         if self.group.0.is_some() {
             self.group.0 = Some(true);
@@ -808,6 +1256,8 @@ impl Core {
     pub fn restore(&mut self, doc: Document) {
         self.generation += 1;
         self.doc = doc;
+        self.extras.clear();
+        self.selection_history.clear();
         self.block_sel = None;
         self.cell_sel = None;
         self.last_edit = None;
@@ -1002,8 +1452,11 @@ impl Core {
         self.redo.push(std::sync::Arc::new(Snapshot::new(
             std::mem::replace(&mut self.doc, doc),
             self.sel,
+            self.extras.clone(),
         )));
         self.sel = s.sel;
+        self.extras = s.extras.clone();
+        self.selection_history.clear();
         self.block_sel = None;
         self.cell_sel = None;
         self.last_edit = None;
@@ -1024,9 +1477,15 @@ impl Core {
         self.generation += 1;
         let mut doc = s.doc.clone();
         keep_outside_history(&self.doc, &mut doc);
-        let back = Snapshot::new(std::mem::replace(&mut self.doc, doc), self.sel);
+        let back = Snapshot::new(
+            std::mem::replace(&mut self.doc, doc),
+            self.sel,
+            self.extras.clone(),
+        );
         self.push_undo(back);
         self.sel = s.sel;
+        self.extras = s.extras.clone();
+        self.selection_history.clear();
         self.block_sel = None;
         self.cell_sel = None;
         self.last_edit = None;
@@ -1340,6 +1799,13 @@ impl Core {
     // ---- public editing commands
 
     pub fn delete_selection(&mut self) {
+        if !self.extras.is_empty() {
+            if self.multi_edit_ready() {
+                self.delete_at_selections();
+                return;
+            }
+            self.extras.clear();
+        }
         if !self.sel.is_collapsed() {
             self.checkpoint(EditKind::Other);
             self.delete_selection_inner();
@@ -2703,6 +3169,13 @@ impl Core {
 
     /// Insert text at the selection. `\n` in a text block is a soft break.
     pub fn insert_text(&mut self, s: &str) {
+        if !self.extras.is_empty() {
+            if self.multi_edit_ready() {
+                self.insert_text_at_selections(s);
+                return;
+            }
+            self.extras.clear();
+        }
         // An IME committing the composition the document already holds is not an edit: typing
         // the same text over it would only open an undo step that undoes nothing (QA 59: the
         // first ⌘Z appeared to need a second tap).
@@ -2760,6 +3233,208 @@ impl Core {
             .iter()
             .all(|r| r.marks == marks)
             .then_some(h)
+    }
+
+    /// Whether every selection is inside one text block, so an edit per
+    /// caret is safe (a multi-block selection or the title means one caret).
+    fn multi_edit_ready(&self) -> bool {
+        !self.extras.is_empty()
+            && std::iter::once(self.sel)
+                .chain(self.extras.iter().copied())
+                .all(|s| {
+                    s.anchor.block == s.head.block
+                        && s.anchor.block != TITLE
+                        && self.text_of(s.anchor.block).is_some()
+                })
+    }
+
+    /// The selections, latest in the document first: edits in that order leave
+    /// the earlier offsets valid.
+    fn selections_in_reverse(&self) -> Vec<Selection> {
+        let us = self.units();
+        let mut list: Vec<Selection> = self.selections().iter().collect();
+        list.sort_by_key(|s| self.selection_order(*s, &us));
+        list.reverse();
+        list
+    }
+
+    /// Put the carets back after a multi-caret edit: the primary where its
+    /// selection landed, the others in document order, duplicates merged.
+    fn set_multi_carets(&mut self, primary: Selection, carets: &[(Selection, Pos)]) {
+        let new_primary = carets
+            .iter()
+            .find(|(s, _)| *s == primary)
+            .map(|(_, p)| *p)
+            .unwrap_or(self.sel.head);
+        self.sel = Selection::caret(new_primary);
+        self.extras = carets
+            .iter()
+            .filter(|(s, p)| *s != primary && *p != new_primary)
+            .map(|(_, p)| Selection::caret(*p))
+            .collect();
+        self.sort_extras();
+        self.extras.dedup();
+    }
+
+    /// The collapsed or ranged byte range of one selection, both ends in its
+    /// block (the caller checked [`Self::multi_edit_ready`]).
+    fn single_block_range(sel: Selection) -> (BlockId, usize, usize) {
+        let (lo, hi) = if sel.anchor.offset <= sel.head.offset {
+            (sel.anchor.offset, sel.head.offset)
+        } else {
+            (sel.head.offset, sel.anchor.offset)
+        };
+        (sel.anchor.block, lo, hi)
+    }
+
+    /// Type `s` at every selection, as one undo step.
+    fn insert_text_at_selections(&mut self, s: &str) {
+        let primary = self.sel;
+        let list = self.selections_in_reverse();
+        self.checkpoint(EditKind::Typing);
+        let marks = self.pending_marks.take();
+        let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
+        for sel in list {
+            let (id, lo, hi) = Self::single_block_range(sel);
+            let mut m = marks
+                .clone()
+                .or_else(|| self.text_of(id).map(|t| t.marks_at(lo)))
+                .unwrap_or_default();
+            if self.is_code(id) {
+                m = Marks::default();
+            }
+            let mut ins = RichText::default();
+            if !s.is_empty() {
+                ins.push(s, m);
+            }
+            let Some(t) = self.text_mut(id) else {
+                continue;
+            };
+            t.replace(lo..hi, &ins);
+            let delta = s.len() as isize - (hi - lo) as isize;
+            for (_, p) in carets.iter_mut() {
+                if p.block == id && p.offset >= hi {
+                    p.offset = (p.offset as isize + delta).clamp(0, t.len() as isize) as usize;
+                }
+            }
+            carets.push((sel, Pos::new(id, lo + s.len())));
+        }
+        self.set_multi_carets(primary, &carets);
+    }
+
+    /// Delete the selected runs at every selection, as one undo step.
+    fn delete_at_selections(&mut self) {
+        let primary = self.sel;
+        let list = self.selections_in_reverse();
+        if list.iter().all(|s| s.is_collapsed()) {
+            return;
+        }
+        self.checkpoint(EditKind::Other);
+        let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
+        for sel in list {
+            let (id, lo, hi) = Self::single_block_range(sel);
+            if lo == hi {
+                carets.push((sel, Pos::new(id, lo)));
+                continue;
+            }
+            let Some(t) = self.text_mut(id) else {
+                continue;
+            };
+            t.replace(lo..hi, &RichText::default());
+            for (_, p) in carets.iter_mut() {
+                if p.block == id && p.offset >= hi {
+                    p.offset -= hi - lo;
+                }
+            }
+            carets.push((sel, Pos::new(id, lo)));
+        }
+        self.set_multi_carets(primary, &carets);
+    }
+
+    /// Backspace at every selection, as one undo step. At a block's start the
+    /// caret does nothing: joining blocks is a single-caret command.
+    fn backspace_at_selections(&mut self) {
+        let primary = self.sel;
+        let list = self.selections_in_reverse();
+        let mut any = false;
+        for sel in &list {
+            let (id, lo, hi) = Self::single_block_range(*sel);
+            any |= lo < hi || lo > 0 && self.text_of(id).is_some();
+        }
+        if !any {
+            return;
+        }
+        self.checkpoint(EditKind::Delete);
+        let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
+        for sel in list {
+            let (id, lo, hi) = Self::single_block_range(sel);
+            let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+                continue;
+            };
+            let (start, end) = if lo < hi {
+                (lo, hi)
+            } else if lo > 0 {
+                (prev_grapheme(&text, lo), lo)
+            } else {
+                carets.push((sel, Pos::new(id, 0)));
+                continue;
+            };
+            let Some(t) = self.text_mut(id) else {
+                continue;
+            };
+            t.replace(start..end, &RichText::default());
+            for (_, p) in carets.iter_mut() {
+                if p.block == id && p.offset >= end {
+                    p.offset -= end - start;
+                }
+            }
+            carets.push((sel, Pos::new(id, start)));
+        }
+        self.set_multi_carets(primary, &carets);
+    }
+
+    /// Forward delete at every selection, as one undo step. At a block's end
+    /// the caret does nothing: joining blocks is a single-caret command.
+    fn delete_forward_at_selections(&mut self) {
+        let primary = self.sel;
+        let list = self.selections_in_reverse();
+        let mut any = false;
+        for sel in &list {
+            let (id, lo, hi) = Self::single_block_range(*sel);
+            if let Some(t) = self.text_of(id) {
+                any |= hi > lo || hi < t.len();
+            }
+        }
+        if !any {
+            return;
+        }
+        self.checkpoint(EditKind::Delete);
+        let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(list.len());
+        for sel in list {
+            let (id, lo, hi) = Self::single_block_range(sel);
+            let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+                continue;
+            };
+            let (start, end) = if hi > lo {
+                (lo, hi)
+            } else if hi < text.len() {
+                (hi, next_grapheme(&text, hi))
+            } else {
+                carets.push((sel, Pos::new(id, hi)));
+                continue;
+            };
+            let Some(t) = self.text_mut(id) else {
+                continue;
+            };
+            t.replace(start..end, &RichText::default());
+            for (_, p) in carets.iter_mut() {
+                if p.block == id && p.offset >= end {
+                    p.offset -= end - start;
+                }
+            }
+            carets.push((sel, Pos::new(id, start)));
+        }
+        self.set_multi_carets(primary, &carets);
     }
 
     /// Replace `range` in the caret block (IME / input handler path).
@@ -3220,6 +3895,13 @@ impl Core {
 
     /// Backspace.
     pub fn backspace(&mut self) {
+        if !self.extras.is_empty() {
+            if self.multi_edit_ready() {
+                self.backspace_at_selections();
+                return;
+            }
+            self.extras.clear();
+        }
         if !self.sel.is_collapsed() {
             self.checkpoint(EditKind::Delete);
             self.delete_selection_inner();
@@ -3414,6 +4096,13 @@ impl Core {
 
     /// Forward delete.
     pub fn delete_forward(&mut self) {
+        if !self.extras.is_empty() {
+            if self.multi_edit_ready() {
+                self.delete_forward_at_selections();
+                return;
+            }
+            self.extras.clear();
+        }
         if !self.sel.is_collapsed() {
             self.checkpoint(EditKind::Delete);
             self.delete_selection_inner();
@@ -4493,6 +5182,7 @@ impl Core {
 
     /// Enter block-selection mode on a single block (Esc, handle click).
     pub fn select_block(&mut self, id: BlockId) {
+        self.extras.clear();
         if id == TITLE || self.block(id).is_none() {
             return;
         }
@@ -4516,6 +5206,7 @@ impl Core {
     }
 
     fn select_range(&mut self, anchor: BlockId, head: BlockId) {
+        self.extras.clear();
         self.block_sel = Some(BlockSel { anchor, head });
         self.cell_sel = None;
     }
@@ -4978,6 +5669,7 @@ impl Core {
 
     /// ⌘A: block text → enclosing cell / table / callout → whole document.
     pub fn select_all(&mut self) {
+        self.extras.clear();
         if self.block_sel.is_none() {
             let (s, e) = self.ordered();
             if s.block == e.block && self.text_of(s.block).is_some() {
@@ -6282,6 +6974,16 @@ fn roman(mut n: u32) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn word_at_takes_the_word_to_the_left_at_its_end() {
+        let s = "alpha beta gamma delta";
+        assert_eq!(word_at(s, 7), 6..10, "inside a word");
+        assert_eq!(word_at(s, 10), 6..10, "the word's right edge");
+        assert_eq!(word_at(s, 11), 11..16, "the next word's left edge");
+        assert_eq!(word_at(s, 5), 0..5, "a word's right edge takes that word");
+        assert_eq!(word_at(s, s.len()), 17..22, "the last word's right edge");
+    }
+
     fn doc(xml: &str) -> Core {
         Core::new(crate::docxml::parse(xml).unwrap())
     }
@@ -6706,6 +7408,7 @@ mod tests {
             c.push_undo(Snapshot {
                 doc: Document::default(),
                 sel: c.sel,
+                extras: vec![],
                 bytes: UNDO_BYTES / 4,
             });
         }
@@ -9241,5 +9944,176 @@ mod tests {
         assert!(c.insert_line(true));
         assert_eq!(text(&c, code), "\nb\nc");
         assert_eq!(c.sel, Selection::caret(Pos::new(code, 0)));
+    }
+
+    // ---- several selections (code editor mode)
+
+    #[test]
+    fn code_carets_select_next_occurrence_and_undo_it() {
+        let mut c = doc("<title>t</title><p>alpha beta alpha gamma alpha</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 2));
+        assert!(c.select_next_occurrence());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 5),
+            }
+        );
+        assert!(c.extras().is_empty());
+        assert!(c.select_next_occurrence());
+        assert_eq!(
+            c.extras(),
+            &[Selection {
+                anchor: Pos::new(a, 11),
+                head: Pos::new(a, 16),
+            }]
+        );
+        assert!(c.select_next_occurrence());
+        assert_eq!(c.extras().len(), 2);
+        // ⌘U walks the selection commands back, not the document.
+        assert!(c.undo_last_selection());
+        assert_eq!(c.extras().len(), 1);
+        assert!(c.undo_last_selection());
+        assert!(c.extras().is_empty());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 5),
+            }
+        );
+        assert!(c.undo_last_selection());
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 2)));
+        assert!(!c.undo_last_selection());
+    }
+
+    #[test]
+    fn code_carets_select_all_occurrences_across_blocks() {
+        let mut c = doc("<title>t</title><p>alpha beta alpha gamma alpha</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 2));
+        assert!(c.select_all_occurrences());
+        assert_eq!(c.sel.anchor, Pos::new(a, 0));
+        assert_eq!(c.sel.head, Pos::new(a, 5));
+        assert_eq!(c.extras().len(), 2);
+        assert_eq!(c.extras()[0].anchor, Pos::new(a, 11));
+        assert_eq!(c.extras()[1].anchor, Pos::new(a, 23));
+        // Two paragraphs, the same word twice: both are selected.
+        let mut c = doc("<title>t</title><p>word one</p><p>word two</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.select_all_occurrences());
+        assert_eq!(c.sel.anchor, Pos::new(a, 0));
+        assert_eq!(c.extras().len(), 1);
+        assert_eq!(c.extras()[0].anchor, Pos::new(b, 0));
+        assert_eq!(c.extras()[0].head, Pos::new(b, 4));
+    }
+
+    #[test]
+    fn code_carets_skip_one_occurrence() {
+        let mut c = doc("<title>t</title><p>alpha beta alpha gamma alpha</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 2));
+        assert!(c.skip_occurrence());
+        assert_eq!(c.sel.anchor, Pos::new(a, 0));
+        assert_eq!(c.sel.head, Pos::new(a, 5));
+        // The second occurrence is skipped; the third is added.
+        assert_eq!(c.extras().len(), 1);
+        assert_eq!(c.extras()[0].anchor, Pos::new(a, 23));
+        assert!(c.undo_last_selection());
+        assert_eq!(
+            c.sel,
+            Selection::caret(Pos::new(a, 2)),
+            "⌘U undoes the skip's selection too"
+        );
+        // Two occurrences: there is nothing after the skipped one.
+        let mut c = doc("<title>t</title><p>word one word</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(!c.skip_occurrence());
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 1)));
+    }
+
+    #[test]
+    fn code_carets_type_at_every_caret_in_one_undo() {
+        let mut c = doc("<title>t</title><p>one two</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(c.add_caret(Pos::new(a, 4)));
+        c.insert_text("X");
+        assert_eq!(text(&c, a), "Xone Xtwo");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 1)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 6))]);
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "one two");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 0)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 4))]);
+        // One step per command: there is no older state to undo to.
+        assert!(!c.undo());
+    }
+
+    #[test]
+    fn code_carets_backspace_and_forward_delete_at_every_caret() {
+        let mut c = doc("<title>t</title><p>ab cd</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.add_caret(Pos::new(a, 4)));
+        c.backspace();
+        assert_eq!(text(&c, a), "b d");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 0)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 2))]);
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "ab cd");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 1)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 4))]);
+        // Forward delete: the first character and the third one go, one step.
+        let mut c = doc("<title>t</title><p>ab cd</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(c.add_caret(Pos::new(a, 3)));
+        c.delete_forward();
+        assert_eq!(text(&c, a), "b d");
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 0)));
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 2))]);
+        assert!(c.undo());
+        assert_eq!(text(&c, a), "ab cd");
+    }
+
+    #[test]
+    fn code_carets_add_above_and_below_at_the_same_column() {
+        let (mut c, a) = multiline("aa\nbb\ncc");
+        c.sel = Selection::caret(Pos::new(a, 4));
+        assert!(c.add_caret_above());
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(a, 1))]);
+        assert!(c.add_caret_below());
+        assert_eq!(c.extras().len(), 2);
+        assert_eq!(c.extras()[1], Selection::caret(Pos::new(a, 7)));
+        // Across a block edge the column is kept in the neighbouring block.
+        let mut c = doc("<title>t</title><p>ab</p><p>cd</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.add_caret_below());
+        assert_eq!(c.extras(), &[Selection::caret(Pos::new(b, 1))]);
+    }
+
+    #[test]
+    fn code_carets_refuse_the_title_overlaps_and_switch_modes() {
+        let mut c = doc("<title>title</title><p>one two</p>");
+        let a = id(&c, 1);
+        assert!(!c.add_caret(Pos::new(TITLE, 0)));
+        c.sel = Selection::caret(Pos::new(a, 0));
+        assert!(!c.add_caret(Pos::new(a, 0)), "the primary's own place");
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(a, 3),
+        };
+        assert!(!c.add_caret(Pos::new(a, 1)), "inside the selection");
+        assert!(c.add_caret(Pos::new(a, 4)));
+        assert_eq!(c.selections().len(), 2);
+        // A block selection is a single-caret mode.
+        c.select_block(a);
+        assert!(c.extras().is_empty());
     }
 }

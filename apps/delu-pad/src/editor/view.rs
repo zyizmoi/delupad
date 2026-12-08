@@ -956,7 +956,10 @@ impl Editor {
     ) {
         let reveal = intent == ScrollIntent::RevealCaret;
         // `$x$` typed delimiters first turns into an equation once the caret leaves it.
-        self.core.equation_on_leave();
+        // It is a text rewrite at the primary, so it waits until one caret is left.
+        if self.core.extras().is_empty() {
+            self.core.equation_on_leave();
+        }
         if reveal {
             self.core.reveal_caret();
         }
@@ -1067,6 +1070,7 @@ impl Editor {
     }
 
     pub(super) fn set_caret(&mut self, p: Pos, extend: bool) {
+        self.core.clear_extras();
         self.core.cell_sel = None;
         self.caret_row_end = None;
         if extend {
@@ -3419,6 +3423,74 @@ impl Editor {
         }
     }
 
+    // ---- several selections (the code editor's ⌘D family)
+
+    fn on_select_next_occurrence(
+        &mut self,
+        _: &k::SelectNextOccurrence,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.select_next_occurrence() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_select_all_occurrences(
+        &mut self,
+        _: &k::SelectAllOccurrences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.select_all_occurrences() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_skip_occurrence(
+        &mut self,
+        _: &k::SkipOccurrence,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.skip_occurrence() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_undo_selection(
+        &mut self,
+        _: &k::UndoSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.undo_last_selection() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_add_caret_above(
+        &mut self,
+        _: &k::AddCaretAbove,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.add_caret_above() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_add_caret_below(
+        &mut self,
+        _: &k::AddCaretBelow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.add_caret_below() {
+            self.changed(window, cx);
+        }
+    }
+
     /// Attach every editor action to the root element.
     pub fn register_actions(&self, d: Div, cx: &mut Context<Self>) -> Div {
         d.on_action(guard(cx, Self::on_move_left))
@@ -3522,6 +3594,12 @@ impl Editor {
             .on_action(guard(cx, Self::on_indent_lines))
             .on_action(guard(cx, Self::on_outdent_lines))
             .on_action(guard(cx, Self::on_toggle_case))
+            .on_action(guard(cx, Self::on_select_next_occurrence))
+            .on_action(guard(cx, Self::on_select_all_occurrences))
+            .on_action(guard(cx, Self::on_skip_occurrence))
+            .on_action(guard(cx, Self::on_undo_selection))
+            .on_action(guard(cx, Self::on_add_caret_above))
+            .on_action(guard(cx, Self::on_add_caret_below))
     }
 
     // ---- mouse
@@ -3669,6 +3747,19 @@ impl Editor {
         let Some((pos, at_row_end)) = self.pos_at(ev.position) else {
             return;
         };
+        // 代码编辑器快捷键: Alt+click adds a caret at the click, leaving the
+        // primary where it was.
+        if ev.modifiers.alt
+            && !ev.modifiers.shift
+            && !self.read_only
+            && crate::settings::code_keys()
+            && self.core.add_caret(pos)
+        {
+            self.goal_x = None;
+            self.dragging = false;
+            self.restart_blink(window, cx);
+            return cx.notify();
+        }
         // W2: a click that moves the caret by more than a line glides there.
         self.fx.arm_jump();
         // A press on a cell's left edge selects that one cell (Feishu).
@@ -3885,7 +3976,7 @@ impl Editor {
             TouchPhase::Moved if self.touch_lift => {
                 self.text_drag_move(ev.position, true, window, cx)
             }
-            TouchPhase::Moved if self.long_press => self.drag_to(ev.position, cx),
+            TouchPhase::Moved if self.long_press => self.touch_extend_to(ev.position, cx),
             TouchPhase::Ended if self.touch_lift => {
                 self.touch_lift = false;
                 self.drop_text_drag(Some(ev.position), window, cx);
@@ -4352,6 +4443,11 @@ impl Editor {
         }
         self.core.insert_text(&s);
         self.vim.note_inserted_text(&s);
+        // Smart punctuation, Markdown triggers and the slash menus act on the
+        // primary caret; typing at several carets stays plain text.
+        if !self.core.extras().is_empty() {
+            return self.changed(window, cx);
+        }
         if crate::settings::prefs().cjk_spacing {
             self.core.space_typed(s.len());
         }
@@ -4576,6 +4672,8 @@ impl EntityInputHandler for Editor {
         cx: &mut Context<Self>,
     ) {
         self.pointer_hidden = true;
+        // An IME composition belongs to the primary caret only.
+        self.core.clear_extras();
         if self.core.in_block_mode() {
             return;
         }
@@ -4670,6 +4768,22 @@ impl EntityInputHandler for Editor {
     }
 }
 
+/// The commands that act on every caret; every other action is a
+/// single-caret command and ends the secondary ones (docs/plans §4).
+fn keeps_carets(name: &str) -> bool {
+    matches!(
+        name.rsplit("::").next().unwrap_or(name),
+        "Backspace"
+            | "Delete"
+            | "SelectNextOccurrence"
+            | "SelectAllOccurrences"
+            | "SkipOccurrence"
+            | "UndoSelection"
+            | "AddCaretAbove"
+            | "AddCaretBelow"
+    )
+}
+
 /// An editor action handler that stands aside while 倒计时设置 holds the
 /// keyboard (the dialog sits inside the editor's key context).
 fn guard<A: Action, F: Fn(&mut Editor, &A, &mut Window, &mut Context<Editor>) + 'static>(
@@ -4678,6 +4792,9 @@ fn guard<A: Action, F: Fn(&mut Editor, &A, &mut Window, &mut Context<Editor>) + 
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
     cx.listener(move |e, a: &A, w, cx| {
         if e.cd.dialog.is_none() {
+            if !keeps_carets(a.name()) {
+                e.core.clear_extras();
+            }
             f(e, a, w, cx)
         } else {
             cx.propagate()
