@@ -100,6 +100,125 @@ fn outer_ring(color: Hsla) -> Div {
 }
 
 impl Editor {
+    /// A list item's mark (bullet dot, ordered number, task box). `hidden` keeps the same
+    /// layout and paints nothing: a page-root row reserves the slot with it and the page
+    /// element paints the visible mark at the row's origin (phase 4).
+    pub(super) fn list_marker(
+        &self,
+        b: &Block,
+        siblings: &[Block],
+        idx: usize,
+        env: Env,
+        hidden: bool,
+        cx: &mut Context<Editor>,
+    ) -> AnyElement {
+        let id = b.id;
+        let spec = self.spec_for_block(b, env);
+        let rtl = b.align == crate::model::Align::Left
+            && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
+        let marker: AnyElement = match b.kind {
+            // Drawn rather than typeset so the dot size (5.5) and its centring
+            // on the line don't depend on how the font's bullet glyph renders.
+            // Bullets: text-coloured dots (hollow on the second level).
+            BlockKind::Bullet => {
+                let c = theme::style()
+                    .color("bullet.color")
+                    .unwrap_or_else(Theme::text);
+                let dot = div().size(px(5.)).flex_none();
+                let dot = match env.depth % 3 {
+                    0 => dot.rounded_full().bg(c),
+                    1 => dot.rounded_full().border_1().border_color(c),
+                    _ => dot.size(px(4.5)).rounded(px(1.)).bg(c),
+                };
+                div()
+                    .w(px(18.))
+                    .when(!rtl, |d| d.pl(px(5.)).mr(px(6.)))
+                    .when(rtl, |d| d.pr(px(5.)).ml(px(6.)).justify_end())
+                    .flex()
+                    .child(dot)
+                    .when(hidden, |d| d.opacity(0.))
+                    .into_any_element()
+            }
+            BlockKind::Ordered { .. } => div()
+                .id(("ordered-number", id.0))
+                .rounded(px(3.))
+                .cursor_default()
+                .hover(|s| s.bg(Theme::fill_hover()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if !e.read_only {
+                            e.open_ordered_number(id, env.depth, ev.position, window, cx);
+                        }
+                    }),
+                )
+                .min_w(px(18.))
+                .px(px(1.))
+                .when(!rtl, |d| d.mr(px(6.)))
+                .when(rtl, |d| d.ml(px(6.)))
+                .whitespace_nowrap()
+                .font_family(theme::DOC_UI_FONT)
+                .text_size(px(spec.size))
+                .text_color(
+                    theme::style()
+                        .color("number.color")
+                        .unwrap_or_else(Theme::text),
+                )
+                .child(core::ordered_marker(
+                    core::ordered_number(siblings, idx),
+                    env.depth,
+                ))
+                .when(hidden, |d| d.opacity(0.))
+                .into_any_element(),
+            _ => {
+                // The task box: a rounded square, hairline grey open,
+                // accent-filled with a white check when done.
+                let done = matches!(b.kind, BlockKind::Todo { done: true });
+                let st = theme::style();
+                let (box_size, fill) = (
+                    st.num("task.size"),
+                    st.color("task.checked").unwrap_or_else(Theme::primary),
+                );
+                let check = st.color("task.check").unwrap_or_else(gpui::white);
+                div()
+                    .id(("todo", id.0))
+                    .size(px(box_size))
+                    .when(!rtl, |d| d.mr(px(8.)))
+                    .when(rtl, |d| d.ml(px(8.)))
+                    .rounded(px(st.num("task.radius")))
+                    .border_1()
+                    .when(!done, |d| {
+                        d.border_color(crate::theme::lift(Theme::todo_box(), 3.))
+                            .bg(crate::theme::raised(Theme::bg_body()))
+                            .hover(|s| s.border_color(Theme::primary()))
+                    })
+                    .when(done, |d| d.border_color(fill).bg(fill))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_default()
+                    .when(done, |d| {
+                        d.child(icon("todo-check", (box_size * 13. / 17.).round(), check))
+                    })
+                    .when(!hidden, |d| {
+                        d.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |e, _, window, cx| {
+                                cx.stop_propagation();
+                                window.focus(&e.focus, cx);
+                                e.core.toggle_todo(id);
+                                e.changed_preserving_viewport(window, cx);
+                            }),
+                        )
+                    })
+                    .when(hidden, |d| d.opacity(0.))
+                    .into_any_element()
+            }
+        };
+        marker
+    }
+
     /// Phase 4: the decorations the page element hosts itself, at a page row's origin.
     /// Returns `(offset from the row's top-left, size, element)`: a page-root block's fold
     /// button today; the row builder leaves it out for `env.root`.
@@ -108,7 +227,8 @@ impl Editor {
         ix: usize,
         _window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<(Point<Pixels>, Size<Pixels>, AnyElement)> {
+    ) -> Vec<super::page::Decoration> {
+        use super::page::Decoration;
         let Some(Item::Block { path, .. }) = self.items.get(ix) else {
             return vec![];
         };
@@ -125,7 +245,27 @@ impl Editor {
         };
         let mut out = vec![];
         if let Some((left, top, w, h, el)) = self.fold_button_body(b, env, false, cx) {
-            out.push((point(left, top), size(w, h), el));
+            out.push(Decoration::At {
+                offset: point(left, top),
+                size: size(w, h),
+                el,
+            });
+        }
+        // A page-root list item's mark: the row keeps an invisible copy for the layout, the
+        // page paints the visible one at the row's origin, centred on the first line.
+        if matches!(
+            b.kind,
+            BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. }
+        ) && !crate::settings::feishu()
+        {
+            let marker = self.list_marker(b, &self.core.doc.blocks, *bi, env, false, cx);
+            let rtl = b.align == crate::model::Align::Left
+                && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
+            out.push(Decoration::LineMark {
+                rtl,
+                line_height: px(self.spec_for_block(b, env).line_height),
+                el: marker,
+            });
         }
         // The block menu's plus and grip: hover-only, anchored to the row's top-left by its
         // own `at()` wrapper, so the page hosts it unchanged at the row origin.
@@ -141,7 +281,11 @@ impl Editor {
                 _ => 26.,
             };
             if let Some(el) = self.handle(b.id, first_line, cx) {
-                out.push((Point::default(), Size::default(), el));
+                out.push(Decoration::At {
+                    offset: Point::default(),
+                    size: Size::default(),
+                    el,
+                });
             }
         }
         out
@@ -1154,101 +1298,14 @@ impl R<'_> {
         // marker on the right, beside the text.
         let rtl = b.align == crate::model::Align::Left
             && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
-        let marker: AnyElement = match b.kind {
-            // Drawn rather than typeset so the dot size (5.5) and its centring
-            // on the line don't depend on how the font's bullet glyph renders.
-            // Bullets: text-coloured dots (hollow on the second level).
-            BlockKind::Bullet => {
-                let c = theme::style()
-                    .color("bullet.color")
-                    .unwrap_or_else(Theme::text);
-                let dot = div().size(px(5.)).flex_none();
-                let dot = match env.depth % 3 {
-                    0 => dot.rounded_full().bg(c),
-                    1 => dot.rounded_full().border_1().border_color(c),
-                    _ => dot.size(px(4.5)).rounded(px(1.)).bg(c),
-                };
-                div()
-                    .w(px(18.))
-                    .when(!rtl, |d| d.pl(px(5.)).mr(px(6.)))
-                    .when(rtl, |d| d.pr(px(5.)).ml(px(6.)).justify_end())
-                    .flex()
-                    .child(dot)
-                    .into_any_element()
-            }
-            BlockKind::Ordered { .. } => div()
-                .id(("ordered-number", id.0))
-                .rounded(px(3.))
-                .cursor_default()
-                .hover(|s| s.bg(Theme::fill_hover()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        if !e.read_only {
-                            e.open_ordered_number(id, env.depth, ev.position, window, cx);
-                        }
-                    }),
-                )
-                .min_w(px(18.))
-                .px(px(1.))
-                .when(!rtl, |d| d.mr(px(6.)))
-                .when(rtl, |d| d.ml(px(6.)))
-                .whitespace_nowrap()
-                .font_family(theme::DOC_UI_FONT)
-                .text_size(px(spec.size))
-                .text_color(
-                    theme::style()
-                        .color("number.color")
-                        .unwrap_or_else(Theme::text),
-                )
-                .child(core::ordered_marker(
-                    core::ordered_number(siblings, idx),
-                    env.depth,
-                ))
-                .into_any_element(),
-            _ => {
-                // The task box: a rounded square, hairline grey open,
-                // accent-filled with a white check when done.
-                let done = matches!(b.kind, BlockKind::Todo { done: true });
-                let st = theme::style();
-                let (box_size, fill) = (
-                    st.num("task.size"),
-                    st.color("task.checked").unwrap_or_else(Theme::primary),
-                );
-                let check = st.color("task.check").unwrap_or_else(gpui::white);
-                div()
-                    .id(("todo", id.0))
-                    .size(px(box_size))
-                    .when(!rtl, |d| d.mr(px(8.)))
-                    .when(rtl, |d| d.ml(px(8.)))
-                    .rounded(px(st.num("task.radius")))
-                    .border_1()
-                    .when(!done, |d| {
-                        d.border_color(crate::theme::lift(Theme::todo_box(), 3.))
-                            .bg(crate::theme::raised(Theme::bg_body()))
-                            .hover(|s| s.border_color(Theme::primary()))
-                    })
-                    .when(done, |d| d.border_color(fill).bg(fill))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_default()
-                    .when(done, |d| {
-                        d.child(icon("todo-check", (box_size * 13. / 17.).round(), check))
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |e, _, window, cx| {
-                            cx.stop_propagation();
-                            window.focus(&e.focus, cx);
-                            e.core.toggle_todo(id);
-                            e.changed_preserving_viewport(window, cx);
-                        }),
-                    )
-                    .into_any_element()
-            }
-        };
+        let marker = self.ed.list_marker(
+            b,
+            siblings,
+            idx,
+            env,
+            env.root && !crate::settings::feishu(),
+            cx,
+        );
         let el = self.text_el(b.id, &b.text, spec, b.align, None);
         // To-do rows get a faint 4px-rounded fill while hovered or holding the caret.
         let todo = matches!(b.kind, BlockKind::Todo { .. });
