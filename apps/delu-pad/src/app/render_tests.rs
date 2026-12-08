@@ -1494,6 +1494,140 @@ fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContex
     crate::delu_mobile::set_keyboard(0.);
 }
 
+/// B4: the palette opens with its field focused. After the phone drawer took the IME down as it
+/// opened (or the system Back hid it), the palette asks for it back inside the opening gesture:
+/// before, the field had the focus and no IME, and `input text`/keyevents reached nothing.
+#[gpui::test]
+fn the_palette_asks_for_the_keyboard_the_drawer_took_away(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    // the drawer takes the keyboard as it opens over the note
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    let (hides, asks) = ws.read_with(cx, |w, _| {
+        (w.mobile.keyboard_hides, w.mobile.keyboard_requests)
+    });
+    assert_eq!(hides, 1, "the drawer took the IME down");
+    // the drawer's search opens the palette (the path QA's round 2 took)
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.search_open, "the palette opened");
+        assert_eq!(
+            w.mobile.keyboard_requests,
+            asks + 1,
+            "the palette asks for the IME back"
+        );
+    });
+    // and the field takes the keys from the first frame (the desktop test platform's keyboard)
+    cx.simulate_keystrokes("a b c");
+    ws.read_with(cx, |w, cx| assert_eq!(w.search.read(cx).text, "abc"));
+}
+
+/// A render test's touch device: the phone shell, and whether a hardware keyboard has been seen
+/// (a physical key pressed since the on-screen keyboard last opened, design-notes 11.9).
+fn touch_device(cx: &mut TestAppContext, hardware_keyboard: bool) {
+    cx.update(|cx| {
+        crate::delu_mobile::set_touch_for_test(cx, true);
+        if hardware_keyboard {
+            let mut env = *cx.global::<crate::delu_mobile::Env>();
+            env.input.physical_key();
+            cx.set_global(env);
+        }
+    });
+}
+
+/// B3: key hints follow the platform, from one place (`shortcuts::key_hints`). A keyboardless
+/// touch screen draws none — the palette's caps and footer, the library menu's rows and the
+/// drawer's search hint; a phone with a hardware keyboard reads Ctrl+ off a Mac, never ⌘.
+#[gpui::test]
+fn key_hints_follow_the_platform(cx: &mut TestAppContext) {
+    use crate::shortcuts::{KeyHints, set_key_hints_for_test};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    touch_device(cx, false);
+    draw(cx, &ws, (390., 844.));
+    // the drawer's search hint
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("sb-search-hint").is_none(),
+        "a touch screen with no keyboard shows no key hint in the drawer"
+    );
+    // the library menu: Add folder and Settings carry none. Its trigger is in the drawer, which
+    // slides in; open the menu the way the trigger does, from the bounds it recorded.
+    assert!(
+        ws.read_with(cx, |w, _| w.library_trigger_bounds())
+            .is_some(),
+        "the drawer's library switcher is laid out"
+    );
+    ws.update(cx, |w, _| w.shell.lib_open = true);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("library-menu").is_some(),
+        "the library menu opened"
+    );
+    for cap in ["menu-shortcut-Ctrl+,", "menu-shortcut-⌘,"] {
+        assert!(
+            cx.debug_bounds(cap).is_none(),
+            "{cap}: no key hint without a keyboard"
+        );
+    }
+    ws.update(cx, |w, _| w.shell.lib_open = false);
+    draw(cx, &ws, (390., 844.));
+    // the palette: no caps and no teaching footer
+    ws.update_in(cx, |w, window, cx| {
+        w.mobile.drawer = false;
+        w.open_search(window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("pal-footer").is_none(),
+        "no footer hints without a keyboard"
+    );
+    assert!(
+        cx.debug_bounds("pal-cap-Ctrl").is_none() && cx.debug_bounds("pal-cap-⌘").is_none(),
+        "no key caps without a keyboard"
+    );
+
+    // a hardware keyboard: the PC notation, in the palette and the menu alike
+    touch_device(cx, true);
+    set_key_hints_for_test(Some(KeyHints::Pc));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("pal-cap-Ctrl").is_some(),
+        "Ctrl+ in the palette"
+    );
+    assert!(cx.debug_bounds("pal-cap-⌘").is_none(), "no ⌘ off a Mac");
+    assert!(
+        cx.debug_bounds("pal-footer").is_some(),
+        "the footer teaches the keys again"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.close_search(window, cx);
+        w.mobile.drawer = true;
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, _| w.shell.lib_open = true);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("menu-shortcut-Ctrl+,").is_some(),
+        "Ctrl+, in the library menu"
+    );
+    assert!(
+        cx.debug_bounds("menu-shortcut-⌘,").is_none(),
+        "and no ⌘, on the same row"
+    );
+    assert!(
+        cx.debug_bounds("sb-search-hint").is_some(),
+        "the drawer's search hint comes back with the keyboard"
+    );
+    set_key_hints_for_test(None);
+}
+
 #[gpui::test]
 fn trash_graph_and_folder_pages_close_back_to_the_note(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(
@@ -10659,6 +10793,102 @@ fn painted_glyphs(
     painted_glyphs_at(ws, cx, block, (1200., 800.))
 }
 
+/// The vendor row window (patch 0130) through the app's own text system: the vendored crates sit
+/// outside the workspace's test graph, so this is the gate's hook to the same `paint_rows` paths.
+/// Painting one row of a wrapped line draws that row's glyphs at the whole line's origins and
+/// walks none of the rows before it.
+#[gpui::test]
+fn a_wrapped_line_paints_one_row_at_the_whole_lines_origins(cx: &mut TestAppContext) {
+    use gpui::{AppContext as _, Styled as _};
+    struct LineView(std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>);
+    impl gpui::Render for LineView {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let paint = self.0.clone();
+            gpui::canvas(|_, _, _| {}, move |_, _, window, cx| paint(window, cx)).size_full()
+        }
+    }
+    crate::test_state::fresh(cx);
+    let window = cx.add_window(|_, _| {
+        LineView(std::rc::Rc::new(
+            |window: &mut gpui::Window, cx: &mut gpui::App| {
+                let text: gpui::SharedString =
+                    "the quick brown fox jumps over the lazy dog and keeps running until the line is long enough to wrap several times"
+                        .into();
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font: gpui::font(".AppleSystemUIFont"),
+                    color: gpui::black(),
+                    ..Default::default()
+                };
+                let lines = window
+                    .text_system()
+                    .shape_text(text, gpui::px(16.), &[run], Some(gpui::px(160.)), None)
+                    .expect("the line shapes");
+                let line = &lines[0];
+                let rows = line.wrap_boundaries().len() + 1;
+                assert!(rows > 2, "the line wraps: {rows} rows");
+                let lh = gpui::px(20.);
+                let tops: Vec<_> = (0..rows).map(|i| lh * i as f32).collect();
+                let origin = gpui::point(gpui::px(10.), gpui::px(10.));
+                let collected = || {
+                    let mut out = std::collections::HashMap::new();
+                    for (_, index, at, _) in gpui::take_glyph_probe() {
+                        if index != usize::MAX {
+                            out.insert(index, at);
+                        }
+                    }
+                    out
+                };
+                gpui::start_glyph_probe();
+                line.paint_rows(origin, lh, &tops, gpui::TextAlign::Left, None, window, cx)
+                    .expect("the whole line paints");
+                let whole = collected();
+                gpui::start_glyph_probe();
+                line.paint_rows_window(
+                    origin,
+                    lh,
+                    1,
+                    &tops[1..],
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                )
+                .expect("one row paints");
+                let one = collected();
+                assert!(whole.len() > 20, "the whole line paints: {}", whole.len());
+                assert!(
+                    one.len() > 3 && one.len() < whole.len(),
+                    "one row paints: {}",
+                    one.len()
+                );
+                let first = *whole.keys().min().expect("glyphs");
+                assert!(
+                    one.keys().all(|i| *i > first),
+                    "a glyph of the row above the window was walked: {:?} vs {first}",
+                    one.keys().min()
+                );
+                for (index, at) in &one {
+                    let want = whole.get(index).expect("a painted glyph");
+                    assert!(
+                        (at.x - want.x).abs() < gpui::px(0.01)
+                            && (at.y - want.y).abs() < gpui::px(0.01),
+                        "glyph {index} moved: {want:?} -> {at:?}"
+                    );
+                }
+            },
+        ))
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+    })
+    .expect("the line's frame");
+}
+
 /// The painted rows of a block, in window coordinates: byte range and top.
 fn painted_rows(
     ws: &Entity<Workspace>,
@@ -16030,6 +16260,79 @@ fn a_cold_open_and_first_resize_at_off_stays_inside_one_frame(cx: &mut TestAppCo
         "the cold forced frame took {cold:.2} ms, far over a 120 Hz frame"
     );
     crate::design::motion::set_test_level(None);
+}
+
+/// A block taller than the page paints the rows under the viewport mask only, and the layout
+/// keeps the whole map: the caret, IME, find, Vim and `apply_reveal` still answer an offset
+/// outside the window, which is the invariant the window may not take away. Phase 2 of
+/// `docs/plans/note-page-element.md`.
+#[gpui::test]
+fn a_tall_paragraph_paints_the_viewports_rows_and_keeps_the_whole_map(cx: &mut TestAppContext) {
+    let line = "the page lays its rows out twice a frame when nothing measures them. ";
+    let (ws, cx) = open_with_text(cx, &format!("# Tall\n\n{}\n", line.repeat(400)));
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    // Into the middle of the block: its top is above the viewport, its end below it.
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.page.scroll_by(px(1200.));
+                cx.notify();
+            });
+        }
+    });
+    draw(cx, &ws, (1200., 800.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the paragraph was laid out");
+        let view = e.page.viewport_bounds();
+        let rows = &l.rows;
+        assert!(
+            rows.len() > 80,
+            "the paragraph is tall: {} rows",
+            rows.len()
+        );
+        let win = l.window.expect("the page windows a tall block");
+        assert!(
+            win.count > 0 && win.count < rows.len(),
+            "{win:?} of {}",
+            rows.len()
+        );
+        let first = win.first;
+        let last = (win.first + win.count).min(rows.len());
+        let top = |i: usize| l.bounds.top() + rows[i].y;
+        let bottom = |i: usize| top(i) + rows[i].h;
+        // The rows above the window end at or above the mask; the rows below start at or
+        // under it. Every row the layout paints intersects the mask.
+        assert!(
+            (0..first).all(|i| bottom(i) <= view.top() + px(1.)),
+            "a row above the window was painted"
+        );
+        assert!(
+            (last..rows.len()).all(|i| top(i) >= view.bottom() - px(1.)),
+            "a row below the window was painted"
+        );
+        assert!(bottom(first) > view.top());
+        assert!(top(last - 1) < view.bottom());
+        // The map is whole: offset 0 is still placed above the viewport, not clamped into
+        // the window (`apply_reveal` scrolls from this y).
+        let at = l.position_for(0);
+        assert!(
+            (at.y - (l.bounds.top() + rows[0].y + rows[0].base_dy)).abs() < px(0.05),
+            "off-window position moved: {at:?}"
+        );
+        assert!(at.y < view.top(), "offset 0 was clamped into the window");
+        // A selection over the whole block paints the visible rows only.
+        let rects = l.rects_for(0..len);
+        assert!(!rects.is_empty());
+        assert!(
+            rects
+                .iter()
+                .all(|r| r.bottom() > view.top() - px(1.) && r.top() < view.bottom() + px(1.)),
+            "a selection rect outside the window was painted"
+        );
+    });
 }
 
 /// 代码编辑器快捷键 (docs/plans/code-editor-keys.md): ⌥↑/↓ moves the line in

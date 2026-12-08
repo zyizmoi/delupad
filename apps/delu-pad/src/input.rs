@@ -648,6 +648,11 @@ impl TextField {
 
     fn on_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        // A tap in a field is an editing gesture: a keyboard the system Back or the toolbar put
+        // down has left the field focused with no IME, and repainting alone must not bring it
+        // back (`gpui::EntityInputHandler`). The editor's own tap asks the same; desktop backends
+        // make it a no-op.
+        window.request_virtual_keyboard();
         let i = self.index_for(ev.position);
         // double click: the word under the pointer (as in any text field); triple: everything
         if ev.click_count >= 3 {
@@ -917,6 +922,7 @@ impl Render for TextField {
             eq_counter: 0,
             button_edit: None,
             scroll: Some(self.scroll.clone()),
+            window_rows: false,
         };
         let entity = cx.entity();
         let focus = self.focus.clone();
