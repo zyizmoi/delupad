@@ -8,9 +8,30 @@ use rig_core as rig;
 use rig_reqwest::ReqwestClient;
 
 /// Sends [`HttpRequest`]s on the shared reqwest client. Cheap to clone.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct FetchHttp {
     inner: ReqwestClient,
+}
+
+impl Default for FetchHttp {
+    fn default() -> Self {
+        // delu: the same client the provider calls use, including the Android TLS setup. Reqwest's
+        // own default builds rustls with `rustls-platform-verifier`, whose Android global needs a
+        // JNI context nobody passes; a decision-model request then panicked
+        // ("Expect rustls-platform-verifier to be initialized") on the foreground thread.
+        #[cfg(not(target_family = "wasm"))]
+        {
+            Self {
+                inner: crate::transport::native_client(),
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            Self {
+                inner: ReqwestClient::default(),
+            }
+        }
+    }
 }
 
 impl FetchHttp {
