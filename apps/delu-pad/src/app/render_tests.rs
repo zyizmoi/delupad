@@ -10877,6 +10877,102 @@ fn painted_glyphs(
     painted_glyphs_at(ws, cx, block, (1200., 800.))
 }
 
+/// The vendor row window (patch 0130) through the app's own text system: the vendored crates sit
+/// outside the workspace's test graph, so this is the gate's hook to the same `paint_rows` paths.
+/// Painting one row of a wrapped line draws that row's glyphs at the whole line's origins and
+/// walks none of the rows before it.
+#[gpui::test]
+fn a_wrapped_line_paints_one_row_at_the_whole_lines_origins(cx: &mut TestAppContext) {
+    use gpui::{AppContext as _, Styled as _};
+    struct LineView(std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>);
+    impl gpui::Render for LineView {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let paint = self.0.clone();
+            gpui::canvas(|_, _, _| {}, move |_, _, window, cx| paint(window, cx)).size_full()
+        }
+    }
+    crate::test_state::fresh(cx);
+    let window = cx.add_window(|_, _| {
+        LineView(std::rc::Rc::new(
+            |window: &mut gpui::Window, cx: &mut gpui::App| {
+                let text: gpui::SharedString =
+                    "the quick brown fox jumps over the lazy dog and keeps running until the line is long enough to wrap several times"
+                        .into();
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font: gpui::font(".AppleSystemUIFont"),
+                    color: gpui::black(),
+                    ..Default::default()
+                };
+                let lines = window
+                    .text_system()
+                    .shape_text(text, gpui::px(16.), &[run], Some(gpui::px(160.)), None)
+                    .expect("the line shapes");
+                let line = &lines[0];
+                let rows = line.wrap_boundaries().len() + 1;
+                assert!(rows > 2, "the line wraps: {rows} rows");
+                let lh = gpui::px(20.);
+                let tops: Vec<_> = (0..rows).map(|i| lh * i as f32).collect();
+                let origin = gpui::point(gpui::px(10.), gpui::px(10.));
+                let collected = || {
+                    let mut out = std::collections::HashMap::new();
+                    for (_, index, at, _) in gpui::take_glyph_probe() {
+                        if index != usize::MAX {
+                            out.insert(index, at);
+                        }
+                    }
+                    out
+                };
+                gpui::start_glyph_probe();
+                line.paint_rows(origin, lh, &tops, gpui::TextAlign::Left, None, window, cx)
+                    .expect("the whole line paints");
+                let whole = collected();
+                gpui::start_glyph_probe();
+                line.paint_rows_window(
+                    origin,
+                    lh,
+                    1,
+                    &tops[1..],
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                )
+                .expect("one row paints");
+                let one = collected();
+                assert!(whole.len() > 20, "the whole line paints: {}", whole.len());
+                assert!(
+                    one.len() > 3 && one.len() < whole.len(),
+                    "one row paints: {}",
+                    one.len()
+                );
+                let first = *whole.keys().min().expect("glyphs");
+                assert!(
+                    one.keys().all(|i| *i > first),
+                    "a glyph of the row above the window was walked: {:?} vs {first}",
+                    one.keys().min()
+                );
+                for (index, at) in &one {
+                    let want = whole.get(index).expect("a painted glyph");
+                    assert!(
+                        (at.x - want.x).abs() < gpui::px(0.01)
+                            && (at.y - want.y).abs() < gpui::px(0.01),
+                        "glyph {index} moved: {want:?} -> {at:?}"
+                    );
+                }
+            },
+        ))
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+    })
+    .expect("the line's frame");
+}
+
 /// The painted rows of a block, in window coordinates: byte range and top.
 fn painted_rows(
     ws: &Entity<Workspace>,
@@ -16248,6 +16344,79 @@ fn a_cold_open_and_first_resize_at_off_stays_inside_one_frame(cx: &mut TestAppCo
         "the cold forced frame took {cold:.2} ms, far over a 120 Hz frame"
     );
     crate::design::motion::set_test_level(None);
+}
+
+/// A block taller than the page paints the rows under the viewport mask only, and the layout
+/// keeps the whole map: the caret, IME, find, Vim and `apply_reveal` still answer an offset
+/// outside the window, which is the invariant the window may not take away. Phase 2 of
+/// `docs/plans/note-page-element.md`.
+#[gpui::test]
+fn a_tall_paragraph_paints_the_viewports_rows_and_keeps_the_whole_map(cx: &mut TestAppContext) {
+    let line = "the page lays its rows out twice a frame when nothing measures them. ";
+    let (ws, cx) = open_with_text(cx, &format!("# Tall\n\n{}\n", line.repeat(400)));
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    // Into the middle of the block: its top is above the viewport, its end below it.
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.page.scroll_by(px(1200.));
+                cx.notify();
+            });
+        }
+    });
+    draw(cx, &ws, (1200., 800.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the paragraph was laid out");
+        let view = e.page.viewport_bounds();
+        let rows = &l.rows;
+        assert!(
+            rows.len() > 80,
+            "the paragraph is tall: {} rows",
+            rows.len()
+        );
+        let win = l.window.expect("the page windows a tall block");
+        assert!(
+            win.count > 0 && win.count < rows.len(),
+            "{win:?} of {}",
+            rows.len()
+        );
+        let first = win.first;
+        let last = (win.first + win.count).min(rows.len());
+        let top = |i: usize| l.bounds.top() + rows[i].y;
+        let bottom = |i: usize| top(i) + rows[i].h;
+        // The rows above the window end at or above the mask; the rows below start at or
+        // under it. Every row the layout paints intersects the mask.
+        assert!(
+            (0..first).all(|i| bottom(i) <= view.top() + px(1.)),
+            "a row above the window was painted"
+        );
+        assert!(
+            (last..rows.len()).all(|i| top(i) >= view.bottom() - px(1.)),
+            "a row below the window was painted"
+        );
+        assert!(bottom(first) > view.top());
+        assert!(top(last - 1) < view.bottom());
+        // The map is whole: offset 0 is still placed above the viewport, not clamped into
+        // the window (`apply_reveal` scrolls from this y).
+        let at = l.position_for(0);
+        assert!(
+            (at.y - (l.bounds.top() + rows[0].y + rows[0].base_dy)).abs() < px(0.05),
+            "off-window position moved: {at:?}"
+        );
+        assert!(at.y < view.top(), "offset 0 was clamped into the window");
+        // A selection over the whole block paints the visible rows only.
+        let rects = l.rects_for(0..len);
+        assert!(!rects.is_empty());
+        assert!(
+            rects
+                .iter()
+                .all(|r| r.bottom() > view.top() - px(1.) && r.top() < view.bottom() + px(1.)),
+            "a selection rect outside the window was painted"
+        );
+    });
 }
 
 /// 代码编辑器快捷键 (docs/plans/code-editor-keys.md): ⌥↑/↓ moves the line in

@@ -193,10 +193,13 @@ def grid():
             '</column><column width-ratio="0.5">' + f"<h3>{esc(R.choice(['风险', '下一步', '待讨论']))}</h3>" + ul(3) + "</column></grid>")
 
 # ---------------------------------------------------------------- Markdown notes (--md)
-# The current app reads Markdown notes, not the XML documents below. `--md OUT` writes two:
+# The current app reads Markdown notes, not the XML documents below. `--md OUT` writes:
 #   "Perf Million"     the 1,000,000-character compilation (typing and scroll, tools/harness/examples/readme-performance.txt)
 #   "Perf Scroll Note" a realistic long note: headings, lists, tasks, code, tables, quotes and photos
 #                      (perf-note-scroll.txt: fast wheel and trackpad scrolling)
+#   "Perf Tall Blocks" one 30k-character paragraph, a 150-line code block, a 60-row table, a tall
+#                      image and a 100-item list: blocks taller than a screen
+#                      (docs/plans/note-page-element.md, phase 2)
 TOPICS = ["编辑器", "表格", "搜索", "导出", "协作", "模板", "移动端", "性能", "数据", "设计系统", "增长", "客服"]
 
 def md_para():
@@ -275,7 +278,26 @@ def md_library(out):
         i += 1
     with open(f"{out}/Perf Five KB.md", "w") as fh:
         fh.write("\n".join(k))
-    print(f"Perf Million {n:,} chars in {ch} chapters; Perf Scroll Note {len(s)} lines; Perf Five KB {len(chr(10).join(k).encode()):,} bytes")
+    # Blocks taller than a screen: one paragraph with no hard line break (many soft-wrapped rows),
+    # a 150-line code block, a 60-row table, a tall image and a 100-item list. Phase 2's scenes.
+    para_text = "".join(R.choice(["这里是用来测试单个超高文本块的长段落，内容本身没有意义，只负责换行。",
+                                  "A single paragraph wraps into hundreds of rows at the page's width, ",
+                                  "which is the point: the element should shape and paint only the rows in view. "])
+                        for _ in range(500))
+    code_lines = "\n".join(f"let row_{i} = paragraph::line({i}, &layout, width, overdraw);" for i in range(150))
+    t = ["# Perf Tall Blocks", "", "一个高块：单个段落没有硬换行，靠页面宽度软换行。", "", para_text, ""]
+    t += ["## 代码块（150 行）", "", "```rust", code_lines, "```", ""]
+    t += ["## 表格（60 行）", ""]
+    t.append("| 行 | 名称 | 说明 |")
+    t.append("|---|------|------|")
+    for i in range(60):
+        t.append(f"| {i + 1} | {R.choice(NAMES)} | {R.choice(CLAUSE)} |")
+    t += ["", "## 图片", "", "![[photo-0.jpg]]", ""]
+    t += ["## 列表（100 项）", ""]
+    t += [f"- 第 {i + 1} 项：{R.choice(OBJ)}，{R.choice(VERB)[:-1]}{R.choice(CLAUSE)}" for i in range(100)]
+    with open(f"{out}/Perf Tall Blocks.md", "w") as fh:
+        fh.write("\n".join(t))
+    print(f"Perf Million {n:,} chars in {ch} chapters; Perf Scroll Note {len(s)} lines; Perf Five KB {len(chr(10).join(k).encode()):,} bytes; Perf Tall Blocks {len(chr(10).join(t)):,} chars")
 
 if md:
     md_library(out)
