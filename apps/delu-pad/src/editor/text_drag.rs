@@ -259,6 +259,18 @@ pub(super) struct TextDrag {
     needs_frame: bool,
     /// Test-visible count of the repaints the deadline forced.
     forced_frames: u32,
+    /// The look the tables and the frame were built from (`themes::generation`).
+    look_generation: u64,
+    /// A look changed under the held drag; rebuild after the frame that shapes
+    /// the new look, so the rebuild reads the fresh line layouts.
+    look_refresh_pending: bool,
+    /// A width change dropped the tables inside the frame; rebuild at the start
+    /// of the next frame from its fresh layout.
+    layout_refresh_pending: bool,
+    /// The window size the tables were built for.
+    window_size: Size<Pixels>,
+    /// A resize is due its post-layout frame before the rebuild.
+    size_refresh_pending: bool,
 }
 
 impl TextDrag {
@@ -287,6 +299,11 @@ impl TextDrag {
             snap_epoch: 0,
             needs_frame: false,
             forced_frames: 0,
+            look_generation: crate::themes::generation(),
+            look_refresh_pending: false,
+            layout_refresh_pending: false,
+            window_size: Size::default(),
+            size_refresh_pending: false,
         }
     }
 }
@@ -1302,6 +1319,7 @@ impl Editor {
         drag.grab_word = grab_word;
         drag.grab_in_word = grab_in_word;
         drag.layout_width = self.layout.content;
+        drag.window_size = window.bounds().size;
         self.text_drag = Some(drag);
         self.restart_blink(window, cx);
     }
@@ -1930,6 +1948,7 @@ impl Editor {
                 carried_bounds,
                 carry,
             });
+            d.window_size = win.size;
         }
     }
 
@@ -2524,6 +2543,92 @@ impl Editor {
         self.update_text_drag_target(at, window, cx);
         window.request_animation_frame();
     }
+    /// A look change (zoom, theme, font) reshapes every line. The drag's tables
+    /// and frame were built from the old lines, so on the frame that sees the
+    /// new generation: ask for one more frame, then rebuild from that frame's
+    /// fresh cache (the current one still holds the old look). `at` is the
+    /// pointer the user has not moved; the shown slot may change with the look.
+    pub(super) fn refresh_text_drag_after_look_change(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = crate::themes::generation();
+        let (look_changed, look_pending, layout_pending, at, inline, block, source) = {
+            let Some(d) = self.text_drag.as_ref() else {
+                return;
+            };
+            (
+                d.look_generation != generation,
+                d.look_refresh_pending,
+                d.layout_refresh_pending,
+                d.at,
+                d.inline,
+                d.reflow.as_ref().map_or(d.source.anchor.block, |r| r.block),
+                d.source,
+            )
+        };
+        let size_now = window.bounds().size;
+        let size_moved = self
+            .text_drag
+            .as_ref()
+            .is_some_and(|d| d.window_size != size_now);
+        if look_changed && !look_pending {
+            if let Some(d) = self.text_drag.as_mut() {
+                d.look_refresh_pending = true;
+                if size_moved || layout_pending {
+                    d.layout_refresh_pending = true;
+                }
+            }
+            window.request_animation_frame();
+            return;
+        }
+        if !look_changed && !layout_pending && !size_moved {
+            return;
+        }
+        let size_pending = self
+            .text_drag
+            .as_ref()
+            .is_some_and(|d| d.size_refresh_pending);
+        if size_moved && !look_changed && !size_pending {
+            if let Some(d) = self.text_drag.as_mut() {
+                d.size_refresh_pending = true;
+            }
+            window.request_animation_frame();
+            return;
+        }
+        // A look change reshapes every line: rebuild from this frame's fresh
+        // cache. A width or window change on a cross-block drag keeps the
+        // NF1 rule: keep the held slot and the plain carried run, and let the
+        // next pointer move rebuild the gap; a same-block run carries its own
+        // glyphs, so its reflow is rebuilt here.
+        if !look_changed && !inline {
+            if let Some(d) = self.text_drag.as_mut() {
+                d.layout_refresh_pending = false;
+                d.size_refresh_pending = false;
+                d.window_size = size_now;
+                d.look_generation = generation;
+            }
+            return;
+        }
+        if let Some(d) = self.text_drag.as_mut() {
+            d.look_refresh_pending = false;
+            d.look_generation = generation;
+            d.layout_refresh_pending = false;
+            d.size_refresh_pending = false;
+            d.frame = None;
+            d.gap_reflow = None;
+            d.closing_gap = None;
+        }
+        if inline {
+            let reflow = Reflow::start(self, block, source, at);
+            if let Some(d) = self.text_drag.as_mut() {
+                d.reflow = reflow;
+            }
+        }
+        self.update_text_drag_target(at, window, cx);
+    }
+
     /// A speculative paint table is valid only for the width it was built at. Re-placing its
     /// words at a new width with the greedy wrap still misaligns them with the editor's painted
     /// rows (the 1280 wrap broke at different words, leaving P1 72 px left), so drop the tables
@@ -2537,6 +2642,7 @@ impl Editor {
         d.reflow = None;
         d.gap_reflow = None;
         d.closing_gap = None;
+        d.layout_refresh_pending = true;
     }
 }
 

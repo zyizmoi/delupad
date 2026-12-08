@@ -13558,6 +13558,215 @@ fn text_drag_inline_carry_sits_in_the_opening_and_the_tail_follows_it(cx: &mut T
     crate::design::motion::set_test_level(None);
 }
 
+const INLINE_NOTE: &str = "# N\n\nInstead of the object, believing your eye over your idea, seeing is a set of habits: measuring one thing against another. Habits are learned. Edwards built a whole course on this.\n\nWhat makes a room when the city is kind.\n";
+
+struct InlineDrag {
+    block: delu_doc::model::BlockId,
+    text: String,
+    run_start: usize,
+    run_end: usize,
+}
+
+/// Lift the owner's run and hold it after "Instead of "; the drag stays held.
+fn begin_inline_drag(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    at: (f32, f32),
+    touch: bool,
+) -> InlineDrag {
+    draw(cx, ws, at);
+    let (block, _) = text_blocks(ws, cx)[0];
+    let text = body_text(ws, cx, block);
+    let run = "Habits are learned. Edwards built a whole course on this.";
+    let run_start = text.find(run).expect("the run");
+    let run_end = run_start + run.len();
+    let slot = text.find("Instead of the object").expect("the slot") + "Instead of ".len();
+    select_text(ws, cx, block, run_start, run_end);
+    draw(cx, ws, at);
+    let press = caret_point(ws, cx, block, run_start) + point(px(25.), px(6.));
+    let pointer = caret_point_at_row_end(ws, cx, block, slot) + point(px(1.), px(6.));
+    if touch {
+        cx.simulate_event(gpui::LongPressEvent {
+            phase: gpui::TouchPhase::Started,
+            start_position: press,
+            position: press + point(px(6.), px(2.)),
+        });
+        assert!(text_drag_active(ws, cx), "the long press lifts the run");
+        cx.simulate_event(gpui::LongPressEvent {
+            phase: gpui::TouchPhase::Moved,
+            start_position: press,
+            position: pointer,
+        });
+    } else {
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            pointer,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+    }
+    draw(cx, ws, at);
+    let (_, _, frame_block, _, inline, gaps, _) = drag_frame(ws, cx).expect("a held frame");
+    assert_eq!(frame_block, block, "the run stays in its own paragraph");
+    assert!(inline, "the run stays in its own paragraph");
+    assert!(!gaps.is_empty(), "the opening is shown");
+    InlineDrag {
+        block,
+        text,
+        run_start,
+        run_end,
+    }
+}
+
+/// `text_reflow::is_word_edge` for a test: the offset is the start or the end of a word.
+fn is_word_edge_at(text: &str, offset: usize) -> bool {
+    offset <= text.len()
+        && (offset == 0
+            || offset == text.len()
+            || text[..offset]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace)
+            || text[offset..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace))
+}
+
+/// One frame after the look changed: the gap on the shown slot's word edge, the
+/// carried words in the opening, the tail after them, and no overlap.
+fn assert_inline_opening(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    d: &InlineDrag,
+    stage: &str,
+    painted: &[(usize, gpui::Bounds<gpui::Pixels>)],
+) {
+    let (_, _, frame_block, _frame_slot, inline, gaps, _) =
+        drag_frame(ws, cx).unwrap_or_else(|| panic!("{stage}: a held frame"));
+    assert_eq!(frame_block, d.block, "{stage}: the frame's block");
+    assert!(inline, "{stage}: the run stays in its own paragraph");
+    assert!(!gaps.is_empty(), "{stage}: the opening is shown");
+    let target = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .unwrap_or_else(|| panic!("{stage}: a drop target"));
+    assert_eq!(target.block, d.block, "{stage}: the drop's block");
+    assert!(
+        is_word_edge_at(&d.text, target.offset),
+        "{stage}: the drop is a word edge, not {target:?}"
+    );
+    let caret = caret_point(ws, cx, d.block, target.offset);
+    let row_end = caret_point_at_row_end(ws, cx, d.block, target.offset);
+    assert!(
+        (gaps[0].left() - caret.x).abs() <= px(1.) || (gaps[0].left() - row_end.x).abs() <= px(1.),
+        "{stage}: the gap sits at the shown slot's word edge: {gaps:?} {caret:?} {row_end:?}"
+    );
+    let words = carried_word_rects(cx);
+    assert!(!words.is_empty(), "{stage}: the carried run is painted");
+    assert!(
+        (words[0].left() - gaps[0].left()).abs() <= px(1.),
+        "{stage}: the carried first glyph is in the opening: {:?} vs {:?}",
+        words[0],
+        gaps[0]
+    );
+    assert!(
+        (words[0].top() - gaps[0].top()).abs() <= px(3.),
+        "{stage}: the carried first glyph is on the opening's row: {:?} vs {:?}",
+        words[0],
+        gaps[0]
+    );
+    let painted_at: std::collections::HashSet<usize> = painted.iter().map(|(i, _)| *i).collect();
+    let first_tail = d
+        .text
+        .char_indices()
+        .find(|(i, _)| *i >= target.offset && !(d.run_start..d.run_end).contains(i))
+        .map(|(i, _)| i);
+    if let Some(i) = first_tail {
+        assert!(
+            painted_at.contains(&i),
+            "{stage}: the first tail glyph {i} is hidden after the drop {target:?}"
+        );
+    }
+    let lh = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .cache
+            .borrow()
+            .get(&d.block)
+            .map_or(px(20.), |l| l.line_height)
+    });
+    for w in &words {
+        for (i, g) in painted.iter().filter(|(i, _)| *i >= target.offset) {
+            if !(0. ..f32::from(lh)).contains(&f32::from(g.top() - w.top())) {
+                continue;
+            }
+            assert!(
+                !overlap(w, g),
+                "{stage}: carried {w:?} overlaps the tail glyph {i}: {g:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn a_held_inline_drag_stays_in_one_opening_frame_through_look_changes(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, INLINE_NOTE);
+    let at = (1440., 900.);
+    let d = begin_inline_drag(&ws, cx, at, false);
+
+    crate::themes::set_doc_size("large");
+    let painted = painted_glyphs_at(&ws, cx, d.block, at);
+    assert_inline_opening(&ws, cx, &d, "after zoom", &painted);
+
+    crate::themes::select("craft");
+    let painted = painted_glyphs_at(&ws, cx, d.block, at);
+    assert_inline_opening(&ws, cx, &d, "after theme", &painted);
+
+    let resized = (1200., 900.);
+    let painted = painted_glyphs_at(&ws, cx, d.block, resized);
+    assert_inline_opening(&ws, cx, &d, "after resize", &painted);
+
+    crate::themes::set_doc_size("");
+    crate::themes::select("feishu");
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn a_held_touch_inline_drag_stays_in_one_opening_frame_through_look_changes(
+    cx: &mut TestAppContext,
+) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, INLINE_NOTE);
+    let at = (1440., 900.);
+    let d = begin_inline_drag(&ws, cx, at, true);
+
+    crate::themes::set_doc_size("large");
+    let painted = painted_glyphs_at(&ws, cx, d.block, at);
+    assert_inline_opening(&ws, cx, &d, "after zoom", &painted);
+
+    crate::themes::select("craft");
+    let painted = painted_glyphs_at(&ws, cx, d.block, at);
+    assert_inline_opening(&ws, cx, &d, "after theme", &painted);
+
+    let resized = (1200., 900.);
+    let painted = painted_glyphs_at(&ws, cx, d.block, resized);
+    assert_inline_opening(&ws, cx, &d, "after resize", &painted);
+
+    crate::themes::set_doc_size("");
+    crate::themes::select("feishu");
+    crate::design::motion::set_test_level(None);
+}
+
 /// Same-block drag at a row-end slot: the opening starts after the row's last
 /// glyph (`position_for` would move it to the next row's start), and the
 /// carried run takes the same rows the drop will.
@@ -18364,7 +18573,7 @@ fn assert_clear_of_callout(
     at: (f32, f32),
     what: &str,
 ) {
-    assert_clear_of_callout_with(ws, cx, p3, callout, child, at, what, || {});
+    assert_clear_of_callout_with(ws, cx, p3, callout, child, at, what, || {}, 314.);
 }
 
 /// `between` runs after the card's laid-out top is read and before the rows are
@@ -18382,12 +18591,13 @@ fn assert_clear_of_callout_with(
     at: (f32, f32),
     what: &str,
     between: impl FnOnce(),
+    column_x: f32,
 ) {
     let column = cx
         .debug_bounds("page-text")
         .expect("the text column was painted");
     assert!(
-        (f32::from(column.origin.x) - 314.).abs() <= 1.,
+        (f32::from(column.origin.x) - column_x).abs() <= 1.,
         "{what}: the column moved to {:?}",
         column.origin.x
     );
@@ -18473,6 +18683,7 @@ fn qa77_n2_a_neighbouring_threads_size_cannot_move_the_held_gap(cx: &mut TestApp
                 .join()
                 .expect("the neighbouring thread changes the size");
         },
+        314.,
     );
     crate::design::motion::set_test_level(None);
 }
@@ -18512,6 +18723,65 @@ fn qa77_n2_without_a_drag_the_callout_is_clear(cx: &mut TestAppContext) {
     let child = callout_child(&ws, cx);
     frame(&ws, cx);
     assert_clear_of_callout(&ws, cx, p3, callout, child, (1000., 900.), "no drag");
+    crate::design::motion::set_test_level(None);
+}
+
+/// A wheel scroll with no drag: the rows after the Thesis card keep their
+/// post-callout shift, so P3 does not paint under the card.
+#[gpui::test]
+fn qa77_n2_a_scroll_without_a_drag_keeps_p3_clear(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(600.), px(500.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-140.))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    draw(cx, &ws, (1000., 900.));
+    assert_clear_of_callout(&ws, cx, p3, callout, child, (1000., 900.), "after a scroll");
+    crate::design::motion::set_test_level(None);
+}
+
+/// The same scroll with the page's touch source.
+#[gpui::test]
+fn qa77_n2_a_touch_scroll_without_a_drag_keeps_p3_clear(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(px(600.), px(500.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-140.))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Touch,
+    });
+    draw(cx, &ws, (1000., 900.));
+    let column_x = cx
+        .debug_bounds("page-text")
+        .expect("the text column was painted")
+        .origin
+        .x;
+    assert_clear_of_callout_with(
+        &ws,
+        cx,
+        p3,
+        callout,
+        child,
+        (1000., 900.),
+        "after a touch scroll",
+        || {},
+        f32::from(column_x),
+    );
     crate::design::motion::set_test_level(None);
 }
 
