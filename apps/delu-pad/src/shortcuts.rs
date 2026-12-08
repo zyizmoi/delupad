@@ -71,6 +71,54 @@ pub fn secondary(m: &gpui::Modifiers) -> bool {
     if mac() { m.platform } else { m.control }
 }
 
+/// What a platform writes on a key hint, and whether it writes one at all (design-notes 11.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyHints {
+    /// macOS and iOS: ⌘, ⌥, ⇧, ⌃.
+    Mac,
+    /// Windows, Linux, the web in a non-Mac browser, and a phone or tablet with a hardware
+    /// keyboard attached: Ctrl+, Alt+, Shift+.
+    Pc,
+    /// A touch screen with no hardware keyboard in play: no key hints anywhere.
+    None,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A render test's stand-in for another platform's notation (tests share one host).
+    static TEST_HINTS: std::cell::Cell<Option<KeyHints>> = const { std::cell::Cell::new(None) };
+}
+
+/// The one answer every key hint on the screen uses: the notation (⌘ on Apple platforms, Ctrl+ on
+/// Windows, Linux and the web off a Mac) and whether it shows at all (nothing on a touch screen
+/// with no hardware keyboard). The palette, the menus, the search fields and the focus bar all
+/// ask here rather than deciding per call site.
+pub(crate) fn key_hints() -> KeyHints {
+    #[cfg(test)]
+    if let Some(hints) = TEST_HINTS.with(std::cell::Cell::get) {
+        return hints;
+    }
+    if !crate::delu_mobile::shortcut_hints() {
+        KeyHints::None
+    } else if mac() {
+        KeyHints::Mac
+    } else {
+        KeyHints::Pc
+    }
+}
+
+/// Whether this device draws key hints at all (no on a keyboardless touch screen).
+pub(crate) fn show_hints() -> bool {
+    key_hints() != KeyHints::None
+}
+
+/// A render test stands in for another platform; `None` puts this one back. Callers on one test
+/// thread only (it is thread-local), and clear it when the test is done.
+#[cfg(test)]
+pub(crate) fn set_key_hints_for_test(hints: Option<KeyHints>) {
+    TEST_HINTS.with(|h| h.set(hints));
+}
+
 pub fn init(cx: &mut App) {
     // First launch runs this twice (its pages, then `main::start`): by then the
     // bound keys are PC-mapped and customized, and mapping ctrl-a again would
@@ -678,7 +726,7 @@ fn first_group_hint() -> &'static str {
 /// The keys as the UI writes them (`DESIGN.md` §2): `⌘B`, `⌘⇧T`, `⌥↑` on
 /// macOS, `Ctrl+B`, `Ctrl+Shift+T` elsewhere. Prose around a key is untouched.
 pub fn display_keys(s: &str) -> String {
-    display_keys_for(s, mac())
+    display_keys_for(s, key_hints() == KeyHints::Mac)
 }
 
 fn display_keys_for(s: &str, mac: bool) -> String {
@@ -701,20 +749,23 @@ fn display_keys_for(s: &str, mac: bool) -> String {
     t
 }
 
-/// A UI label's keys for this platform (cached and leaked: labels are `'static`).
+/// A UI label's keys for this platform (cached and leaked: labels are `'static`). The cache keys
+/// on the notation too: a hardware keyboard attaching moves a phone from none to Ctrl+, and a
+/// render test's stand-in platform must not read another's entry.
 pub fn keys(s: &'static str) -> &'static str {
-    static CACHE: std::sync::Mutex<BTreeMap<&'static str, &'static str>> =
+    static CACHE: std::sync::Mutex<BTreeMap<(&'static str, bool), &'static str>> =
         std::sync::Mutex::new(BTreeMap::new());
+    let mac = key_hints() == KeyHints::Mac;
     let mut cache = CACHE.lock().unwrap();
     cache
-        .entry(s)
+        .entry((s, mac))
         .or_insert_with(|| Box::leak(display_keys(s).into_boxed_str()))
 }
 
 /// The user's keys, for `hint` (which runs where no `App` is at hand).
 static CUSTOM: std::sync::RwLock<BTreeMap<String, String>> =
     std::sync::RwLock::new(BTreeMap::new());
-static HINTS: std::sync::Mutex<BTreeMap<String, &'static str>> =
+static HINTS: std::sync::Mutex<BTreeMap<(String, bool), &'static str>> =
     std::sync::Mutex::new(BTreeMap::new());
 
 /// The key hint the UI shows for `action`: `default` (its built-in key,
@@ -723,8 +774,9 @@ pub fn hint(action: &str, default: &'static str) -> &'static str {
     let Some(key) = CUSTOM.read().unwrap().get(action).cloned() else {
         return keys(default);
     };
+    let mac = key_hints() == KeyHints::Mac;
     let mut cache = HINTS.lock().unwrap();
-    if let Some(h) = cache.get(&key) {
+    if let Some(h) = cache.get(&(key.clone(), mac)) {
         return h;
     }
     let text = key
@@ -734,7 +786,7 @@ pub fn hint(action: &str, default: &'static str) -> &'static str {
                 return stroke.to_string();
             };
             let m = k.modifiers;
-            let names = if !mac() {
+            let names = if !mac {
                 [
                     (m.control, "Ctrl"),
                     (m.alt, "Alt"),
@@ -777,7 +829,7 @@ pub fn hint(action: &str, default: &'static str) -> &'static str {
         .collect::<Vec<_>>()
         .join(", ");
     let leaked: &'static str = Box::leak(text.into_boxed_str());
-    cache.insert(key, leaked);
+    cache.insert((key, mac), leaked);
     leaked
 }
 
@@ -793,11 +845,17 @@ pub fn caps(action: &str, default: &'static [&'static str]) -> Vec<String> {
 
 /// [`caps`] for a binding as stored ("cmd-shift-p"), or none.
 pub(crate) fn caps_of(key: Option<&str>, default: &'static [&'static str]) -> Vec<String> {
+    caps_for(key, default, key_hints() == KeyHints::Mac)
+}
+
+/// [`caps_of`] in one notation: a render test can ask for the other platform's caps, and the
+/// palette's built-in rows (`⌘`, `⇧`, `↩`) read Ctrl+, Shift+ and Enter off a Mac.
+fn caps_for(key: Option<&str>, default: &'static [&'static str], mac: bool) -> Vec<String> {
     match key {
-        None => default.iter().map(|k| (*k).to_string()).collect(),
+        None => default.iter().map(|cap| cap_in(cap, mac)).collect(),
         Some("") => vec![],
         Some(key) => {
-            let mut caps = strokes(key).into_iter().next().unwrap_or_default();
+            let mut caps = strokes_for(key, mac).into_iter().next().unwrap_or_default();
             // `strokes` writes the platform's order (⌃ ⌥ ⇧ ⌘); the caps read ⌘ first, as the
             // design's "⇧⌘G" and the palette's own rows do (DESIGN.md 7)
             if let Some(key) = caps.pop() {
@@ -806,6 +864,24 @@ pub(crate) fn caps_of(key: Option<&str>, default: &'static [&'static str]) -> Ve
             }
             caps
         }
+    }
+}
+
+/// One cap in the platform's notation. The palette's built-in rows are written with the Mac's
+/// glyphs; off a Mac they read Ctrl, Alt, Shift and the key's own name.
+fn cap_in(cap: &str, mac: bool) -> String {
+    if mac {
+        return cap.to_string();
+    }
+    match cap {
+        "⌘" | "⌃" => "Ctrl".into(),
+        "⌥" => "Alt".into(),
+        "⇧" => "Shift".into(),
+        "↩" => "Enter".into(),
+        "⌫" => "Backspace".into(),
+        "⌦" => "Delete".into(),
+        "⇥" => "Tab".into(),
+        _ => cap.to_string(),
     }
 }
 
@@ -1072,6 +1148,12 @@ pub fn pretty(key: &str) -> String {
 }
 /// Each stroke of `key` as the names of its keys (⌘, ⇧, K …), one key cap each.
 pub fn strokes(key: &str) -> Vec<Vec<String>> {
+    strokes_for(key, mac())
+}
+
+/// [`strokes`] in one notation: `mac` writes ⌘ ⌥ ⇧ ⌃, the other Ctrl, Alt, Shift and the
+/// platform key, as `caps` does.
+fn strokes_for(key: &str, mac: bool) -> Vec<Vec<String>> {
     key.split(' ')
         .filter(|s| !s.is_empty())
         .map(|stroke| {
@@ -1079,7 +1161,7 @@ pub fn strokes(key: &str) -> Vec<Vec<String>> {
                 return vec![stroke.to_string()];
             };
             let m = ks.modifiers;
-            let win = !mac();
+            let win = !mac;
             let names = if win {
                 [
                     (m.control, "Ctrl"),
@@ -1749,6 +1831,29 @@ mod key_text_tests {
         assert_eq!(d("⌘ + B", false), "Ctrl+B");
         assert_eq!(d("⌘ + Shift + T", false), "Ctrl+Shift+T");
         assert_eq!(d("搜索(⌘ + J)", false), "搜索(Ctrl+J)");
+    }
+
+    /// B3: the palette's built-in rows are written with the Mac's glyphs; off a Mac the caps read
+    /// Ctrl, Shift, Enter, and a stored binding follows the same notation.
+    #[test]
+    fn caps_are_written_the_platforms_way() {
+        let caps = super::caps_for;
+        assert_eq!(caps(None, &["⌘", "["], true), ["⌘", "["]);
+        assert_eq!(caps(None, &["⌘", "["], false), ["Ctrl", "["]);
+        assert_eq!(caps(None, &["⌘", "⇧", "M"], false), ["Ctrl", "Shift", "M"]);
+        assert_eq!(caps(None, &["⌘", "↩"], false), ["Ctrl", "Enter"]);
+        // the to-do command's cap is syntax, not a key: it reads the same on every platform
+        assert_eq!(caps(None, &["- [ ]"], false), ["- [ ]"]);
+        // a binding as Settings stores it on a PC
+        assert_eq!(
+            caps(Some("ctrl-shift-p"), &[], false),
+            ["Ctrl", "Shift", "P"]
+        );
+        // and the render test's stand-in platform drives the labels too
+        super::set_key_hints_for_test(Some(super::KeyHints::Pc));
+        assert_eq!(super::keys("⌘ + K"), "Ctrl+K");
+        assert_eq!(super::keys("⌘ + ,"), "Ctrl+,");
+        super::set_key_hints_for_test(None);
     }
 
     #[test]

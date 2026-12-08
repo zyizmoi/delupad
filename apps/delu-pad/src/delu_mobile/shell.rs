@@ -1437,8 +1437,9 @@ impl Workspace {
             .cursor_text()
             .child(icon("dl-search", 16., ink3))
             .child("Search or jump to\u{2026}")
-            .children(env.input.hardware_keyboard().then(|| {
+            .children(crate::shortcuts::show_hints().then(|| {
                 div()
+                    .debug_selector(|| "sb-search-hint".into())
                     .ml_auto()
                     .px(px(5.))
                     .py(px(3.))
@@ -1448,7 +1449,7 @@ impl Workspace {
                     .font_family(crate::theme::MONO_FONT)
                     .text_size(px(10.5))
                     .line_height(px(10.5))
-                    .child("\u{2318}K")
+                    .child(crate::shortcuts::keys("\u{2318} + K"))
             }))
             .on_click(cx.listener(|w, _, window, cx| {
                 w.mobile.drawer = false;

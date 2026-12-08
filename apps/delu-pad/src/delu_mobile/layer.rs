@@ -58,6 +58,10 @@ pub(crate) struct MobileUi {
     /// The platform's own counter lives behind GPUI's window in the test platform, not in the app.
     #[cfg(test)]
     pub(crate) keyboard_hides: u32,
+    /// Test recorder: soft-keyboard show requests (the palette asking for its field's IME when
+    /// the drawer had taken it down). Same reason as [`Self::keyboard_hides`].
+    #[cfg(test)]
+    pub(crate) keyboard_requests: u32,
     /// The drawer was open at the last frame: it opens onto the current note's row once.
     pub(crate) drawer_shown: bool,
     /// The drawer is in its first frame of opening.
@@ -412,8 +416,7 @@ impl Render for TouchLayer {
                         }
                         match e.phase {
                             TouchPhase::Started => {
-                                if tt.update(cx, |l, cx| l.long_press(e.start_position, window, cx))
-                                {
+                                if tt.update(cx, |l, cx| l.long_press(e.position, window, cx)) {
                                     window.capture_long_press(&tt);
                                     window.prevent_default();
                                     cx.stop_propagation();
