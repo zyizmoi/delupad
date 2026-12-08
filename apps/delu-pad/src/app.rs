@@ -327,6 +327,13 @@ pub fn bind_keys(cx: &mut App) {
             None,
         ),
         KeyBinding::new("cmd-k", FocusSearch, None),
+        // Code mode's skip chord: after ⌘K, so the keymap keeps the second
+        // stroke pending instead of firing 搜索文档 (keymap ::pending).
+        KeyBinding::new(
+            "cmd-k cmd-d",
+            crate::editor::keymap::SkipOccurrence,
+            Some("EditorCode"),
+        ),
         KeyBinding::new("cmd-shift-g", ShowGraph, None),
         KeyBinding::new("cmd-shift-c", ToggleConnections, Some("Workspace")),
         KeyBinding::new("cmd-f", FindInDoc, None),
