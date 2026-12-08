@@ -3,12 +3,13 @@
 //! 48 px controls, 8 px above and the safe area below. While the reader works the pill says
 //! "reading ¶6"; there is no animation at rest.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use delu_annot::Kind;
 use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 
 use crate::delu_reader::kinds;
@@ -17,10 +18,19 @@ use crate::delu_theme::{self as delu, Token};
 /// Control height.
 pub(crate) const CONTROL: f32 = 48.;
 
-/// The pill's text: "4 notes", "1 note", "No notes", or "reading ¶6" while the reader works.
-pub(crate) fn pill_text(count: usize, reading: Option<usize>, held: bool) -> String {
+/// The pill's text: "4 notes", "1 note", "No notes", "reading ¶6" while the reader works, or the
+/// short end of a check ("nothing to add").
+pub(crate) fn pill_text(
+    count: usize,
+    reading: Option<usize>,
+    held: bool,
+    notice: Option<&str>,
+) -> String {
     if held {
         return "held".to_owned();
+    }
+    if let Some(t) = notice {
+        return t.to_owned();
     }
     match (reading, count) {
         (Some(p), _) => format!("reading \u{b6}{p}"),
@@ -134,16 +144,19 @@ pub(crate) fn phone_bottom_bar(
     glyphs: &[Kind],
     reading: Option<usize>,
     held: bool,
+    notice: Option<&str>,
     safe_bottom: f32,
     width: f32,
     check_dy: f32,
+    check_pressed: bool,
+    check_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     a: BottomBarActions,
 ) -> impl IntoElement + use<> {
     let (s, n, c, sp, sp_up, listening) =
         (a.search, a.notes, a.check, a.speak, a.speak_up, a.listening);
     let delu_mark = crate::delu_face::mark(a.troubled);
     let sp_up2 = sp_up.clone();
-    let label = pill_text(count, reading, held);
+    let label = pill_text(count, reading, held, notice);
     let shown = visible_tiles(width, label.chars().count(), glyphs.len());
     let tiles = glyphs.iter().take(shown).map(|k| {
         let st = kinds::style(*k);
@@ -265,8 +278,9 @@ pub(crate) fn phone_bottom_bar(
                 .id("bb-check")
                 .debug_selector(|| "bb-check".into())
                 .relative()
-                // the pear button's press and hop (`Shell::check_hop`; 0 at rest)
-                .top(px(check_dy))
+                // the pear button's press and hop (`Shell::check_hop`; 0 at rest), and the 1 px
+                // down a finger shows from touch down (design/motion.md, "Press")
+                .top(px(check_dy + if check_pressed { 1. } else { 0. }))
                 .flex_none()
                 .h(px(CONTROL))
                 .when(width >= TIGHT_BELOW, |d| d.px(px(18.)))
@@ -281,6 +295,10 @@ pub(crate) fn phone_bottom_bar(
                 .text_size(px(15.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .cursor_pointer()
+                // the design's working state: the button dims, no spinner. A second tap stops it.
+                .when(reading.is_some(), |d| d.opacity(0.6))
+                // with a mouse, Zed's `.active` is the press; a finger's arrives from the layer
+                .active(|d| d.top(px(1.)))
                 .on_click(move |_, w, cx| c(w, cx))
                 .child(if width < TIGHT_BELOW {
                     div()
@@ -292,7 +310,14 @@ pub(crate) fn phone_bottom_bar(
                         .into_any_element()
                 } else {
                     "Check me".into_any_element()
-                }),
+                })
+                // where the pill paints, for the touch layer's press (it claims the touch, so the
+                // tap is never synthesized and the layer runs the check on release)
+                .child(
+                    canvas(move |b, _, _| check_bounds.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                ),
         )
 }
 
@@ -302,11 +327,16 @@ mod tests {
 
     #[test]
     fn pill_text_counts_and_reads() {
-        assert_eq!(pill_text(4, None, false), "4 notes");
-        assert_eq!(pill_text(1, None, false), "1 note");
-        assert_eq!(pill_text(0, None, false), "No notes");
-        assert_eq!(pill_text(4, Some(6), false), "reading \u{b6}6");
-        assert_eq!(pill_text(4, Some(6), true), "held");
+        assert_eq!(pill_text(4, None, false, None), "4 notes");
+        assert_eq!(pill_text(1, None, false, None), "1 note");
+        assert_eq!(pill_text(0, None, false, None), "No notes");
+        assert_eq!(pill_text(4, Some(6), false, None), "reading \u{b6}6");
+        assert_eq!(pill_text(4, Some(6), true, None), "held");
+        // a check that landed nothing says so where the status sits, then goes back to the count
+        assert_eq!(
+            pill_text(0, None, false, Some("nothing to add")),
+            "nothing to add"
+        );
     }
 
     /// The audit's 375 repro: "5 notes" with a glyph tile cut to "5 n…". The

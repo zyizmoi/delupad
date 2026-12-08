@@ -45,6 +45,13 @@ pub(crate) struct TouchLayer {
     kbd: bool,
     /// The selection's ends as of the last paint: the editor's layout exists only after it paints.
     geo: Rc<Cell<Option<TouchGeometry>>>,
+    /// The check controls: where they painted, which one the finger is on, and the reader's state.
+    check: CheckWiring,
+    /// The check control the finger started on, for the whole of that touch: a finger that slides
+    /// off stops looking pressed, and the touch still belongs to the layer until it lifts.
+    check_touch: Option<super::CheckSpot>,
+    /// Where that touch started, for the tap slop.
+    check_origin: Option<Point<Pixels>>,
     _subs: Vec<Subscription>,
 }
 
@@ -83,10 +90,52 @@ pub(crate) struct MobileUi {
     /// listener asks which row the finger is on, and the `__delu.longPress()` probe asks the same.
     pub(crate) press_rows:
         std::rc::Rc<std::cell::RefCell<Vec<(String, gpui::Bounds<gpui::Pixels>)>>>,
+    /// Where each check control painted last frame (the dock's pear pill, the toolbar's Delu mark).
+    pub(crate) check_dock: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) check_toolbar: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The check control under the finger, or None. Both read it: the toolbar is drawn by the
+    /// touch layer, the dock by the shell.
+    pub(crate) check_press: Rc<Cell<Option<super::CheckSpot>>>,
+    /// The reader's state, mirrored for the toolbar (see `Workspace::mobile_check_sync`).
+    pub(crate) check_ui: Rc<Cell<super::CheckUi>>,
+}
+
+impl MobileUi {
+    /// The touch layer is a view of its own: the reader state its toolbar draws lives in
+    /// [`MobileUi`], so a change there is told to it (the check key's thinking face and dim).
+    pub(crate) fn notify_layer(&self, cx: &mut Context<Workspace>) {
+        if let Some((_, layer)) = &self.layer {
+            layer.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// The cells the touch layer holds, so a touch down can find the check controls and paint
+    /// their press without reaching back into the shell.
+    pub(crate) fn check_wiring(&self) -> CheckWiring {
+        CheckWiring {
+            dock: self.check_dock.clone(),
+            toolbar: self.check_toolbar.clone(),
+            press: self.check_press.clone(),
+            ui: self.check_ui.clone(),
+        }
+    }
+}
+
+/// See [`MobileUi::check_wiring`].
+pub(crate) struct CheckWiring {
+    pub(crate) dock: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) toolbar: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) press: Rc<Cell<Option<super::CheckSpot>>>,
+    pub(crate) ui: Rc<Cell<super::CheckUi>>,
 }
 
 impl TouchLayer {
-    fn new(ws: WeakEntity<Workspace>, ed: Entity<Editor>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        ws: WeakEntity<Workspace>,
+        ed: Entity<Editor>,
+        check: CheckWiring,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // On a pointer the layer draws nothing that follows the caret's blink; under a finger it is
         // notified as before.
         let mut last = None;
@@ -105,7 +154,104 @@ impl TouchLayer {
             dismissed: false,
             kbd: false,
             geo: Rc::default(),
+            check,
+            check_touch: None,
+            check_origin: None,
             _subs: subs,
+        }
+    }
+
+    /// A finger on a check control, tracked from the touch layer because GPUI delivers a tap as a
+    /// down and an up on release: nothing would show in between. The first touch inside the dock's
+    /// pear pill or the toolbar's Delu mark claims the touch, paints the control 1 px down (the
+    /// design's press), and runs the check on release when the finger is still on it. Returns true
+    /// while the touch is the check's, so the selection handles never see it.
+    fn check_touch(
+        &mut self,
+        e: &TouchDragEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        /// The design's slop for a finger that means to tap (8 px, as long press uses).
+        const SLOP: f32 = 8.;
+        match e.phase {
+            TouchPhase::Started => {
+                let Some(spot) = self.check_at(e.start_position) else {
+                    return false;
+                };
+                self.check_touch = Some(spot);
+                self.check_origin = Some(e.start_position);
+                self.set_check_press(Some(spot), cx);
+                // the touch is the check's: no tap is synthesized, so the release runs it here
+                window.prevent_default();
+                cx.stop_propagation();
+                true
+            }
+            TouchPhase::Moved => {
+                if self.check_touch.is_none() {
+                    return false;
+                }
+                let out = self
+                    .check_origin
+                    .is_none_or(|o| (e.position - o).magnitude() > f64::from(SLOP))
+                    || self.check_at(e.position).is_none();
+                if out && self.check.press.get().is_some() {
+                    self.set_check_press(None, cx);
+                }
+                true
+            }
+            TouchPhase::Ended => {
+                let Some(spot) = self.check_touch.take() else {
+                    return false;
+                };
+                let origin = self.check_origin.take();
+                let stayed = origin.is_none_or(|o| (e.position - o).magnitude() <= f64::from(SLOP))
+                    && self.check_at(e.position) == Some(spot);
+                self.set_check_press(None, cx);
+                if stayed {
+                    self.action(spot, window, cx);
+                }
+                true
+            }
+            TouchPhase::Cancelled => {
+                let ours = self.check_touch.take().is_some();
+                self.check_origin = None;
+                if ours {
+                    self.set_check_press(None, cx);
+                }
+                ours
+            }
+        }
+    }
+
+    /// The check control at `p`, if a finger there is on one.
+    fn check_at(&self, p: Point<Pixels>) -> Option<super::CheckSpot> {
+        super::CheckSpot::at(p, [&self.check.dock, &self.check.toolbar])
+    }
+
+    /// The check under the finger paints its press (or stops): the shared cell, then both views
+    /// that draw the controls.
+    fn set_check_press(&mut self, spot: Option<super::CheckSpot>, cx: &mut Context<Self>) {
+        if self.check.press.replace(spot) == spot {
+            return;
+        }
+        if let Some(ws) = self.ws.upgrade() {
+            let _ = ws.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    }
+
+    /// Run the check the finger picked: the toolbar's key, or the dock's pill. Neither sees a
+    /// click (the touch was claimed), so both run here, as their own click would.
+    fn action(&mut self, spot: super::CheckSpot, window: &mut Window, cx: &mut Context<Self>) {
+        match spot {
+            super::CheckSpot::Toolbar => self.press(ToolKey::CheckMe, window, cx),
+            super::CheckSpot::Dock => {
+                let ws = self.ws.clone();
+                cx.defer(move |cx| {
+                    let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));
+                });
+            }
         }
     }
 
@@ -454,6 +600,9 @@ impl Render for TouchLayer {
                         if !phase.bubble() {
                             return;
                         }
+                        if tt.update(cx, |l, cx| l.check_touch(e, window, cx)) {
+                            return;
+                        }
                         match e.phase {
                             TouchPhase::Started => {
                                 if let Some(edge) = hit(e.start_position) {
@@ -600,13 +749,18 @@ impl Render for TouchLayer {
                 Rc::new(move |k, window, cx| {
                     t.update(cx, |l, cx| l.press(k, window, cx));
                 });
+            let check = toolbar::CheckKey {
+                ui: self.check.ui.get(),
+                pressed: self.check.press.get() == Some(super::CheckSpot::Toolbar),
+                bounds: Some(self.check.toolbar.clone()),
+            };
             root = root.child(
                 div()
                     .absolute()
                     .left_0()
                     .w_full()
                     .top(px(toolbar::top_for(bottom_y)))
-                    .child(toolbar::toolbar(mode, &[], press)),
+                    .child(toolbar::toolbar(mode, &[], check, press)),
             );
         }
         root
@@ -620,7 +774,8 @@ impl Workspace {
         let id = ed.entity_id();
         if self.mobile.layer.as_ref().is_none_or(|(i, _)| *i != id) {
             let ws = cx.entity().downgrade();
-            let layer = cx.new(|cx| TouchLayer::new(ws, ed, cx));
+            let check = self.mobile.check_wiring();
+            let layer = cx.new(|cx| TouchLayer::new(ws, ed, check, cx));
             self.mobile.layer = Some((id, layer));
         }
         self.mobile.layer.as_ref().map(|(_, l)| {

@@ -50,6 +50,39 @@ pub(crate) use input::{InputMode, InputState, PointerKind};
 pub(crate) use layer::MobileUi;
 pub(crate) use size_class::{Layout, LayoutTracker};
 
+/// The two "Check me" controls of the phone layout: the dock's pear pill and the keyboard
+/// toolbar's Delu mark. A finger's press is tracked at the touch layer (GPUI delivers a touch in
+/// one piece on release), which is how a pressed state can show on touch down at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CheckSpot {
+    /// The "Check me" pill in the dock.
+    Dock = 0,
+    /// The Delu mark at the keyboard toolbar's right end.
+    Toolbar = 1,
+}
+
+impl CheckSpot {
+    /// The place a finger is in, with the bounds each control records (the dock's first).
+    #[must_use]
+    pub(crate) fn at(
+        p: gpui::Point<gpui::Pixels>,
+        cells: [&std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>; 2],
+    ) -> Option<Self> {
+        [CheckSpot::Dock, CheckSpot::Toolbar]
+            .into_iter()
+            .find(|s| cells[*s as usize].get().is_some_and(|b| b.contains(&p)))
+    }
+}
+
+/// What the phone's check controls show: a read out (the control dims, the Delu mark thinks) and a
+/// read that failed (the mark is the worried one). Mirrored from the reader each time its status
+/// changes, so the keyboard toolbar, a view of its own, follows the check it starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CheckUi {
+    pub(crate) reading: bool,
+    pub(crate) troubled: bool,
+}
+
 /// Below this much of the window taken by something at the bottom, the on-screen keyboard is up.
 const KEYBOARD_MIN: f32 = 100.;
 

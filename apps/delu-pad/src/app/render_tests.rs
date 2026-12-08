@@ -9628,6 +9628,197 @@ fn writing_surface_the_keyboard_toolbar_follows_the_ime(cx: &mut TestAppContext)
     crate::delu_mobile::set_keyboard(0.);
 }
 
+/// A finger's event to the window, as the recognizer dispatches it. GPUI reports a tap as a down
+/// and an up on release, so the check's press and action are the touch layer's. The bool is the
+/// event's `default_prevented`: true when the layer claimed a touch that began on a check.
+fn finger(
+    cx: &mut VisualTestContext,
+    phase: gpui::TouchPhase,
+    from: gpui::Point<gpui::Pixels>,
+    at: gpui::Point<gpui::Pixels>,
+) -> bool {
+    use gpui::InputEvent as _;
+    cx.update(|window, cx| {
+        window
+            .dispatch_event(
+                gpui::TouchDragEvent {
+                    phase,
+                    start_position: from,
+                    position: at,
+                }
+                .to_platform_input(),
+                cx,
+            )
+            .default_prevented
+    })
+}
+
+/// The owner's report: the phone's Check me showed nothing when tapped. The dock's pear pill now
+/// shows the design's 1 px press on touch down, runs the check on release, dims and says
+/// "reading ¶N" while the mock is out, and says "nothing to add" for a moment when the read lands
+/// nothing (the phone's status is where the dock is under the keyboard: the count chip).
+#[gpui::test]
+fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Status;
+    use std::time::Duration;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let before = cx
+        .debug_bounds("bb-check")
+        .expect("the phone's Check me pill is drawn");
+    let at = before.center();
+    // touch down: the press shows on this frame, and nothing has run yet
+    assert!(
+        finger(cx, gpui::TouchPhase::Started, at, at),
+        "the touch layer claims a touch that starts on Check me"
+    );
+    draw(cx, &ws, (390., 844.));
+    let pressed = cx
+        .debug_bounds("bb-check")
+        .expect("the pill is still drawn");
+    assert!(
+        (f32::from(pressed.origin.y) - f32::from(before.origin.y) - 1.).abs() < 0.01,
+        "the design's press: 1 px down on touch down ({before:?} -> {pressed:?})"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "the check waits for the finger to lift"
+        )
+    });
+    // release on the pill: the check runs, and the mock's answer is still on its way
+    finger(cx, gpui::TouchPhase::Ended, at, at);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.shell.check_at.get().is_some(), "the release ran Check me");
+        assert_eq!(
+            w.reader.status,
+            Status::Reading,
+            "the mock read is out, so the pill dims and says reading"
+        );
+    });
+    // the mock's whole pace budget is 1.5 s; a step at a time until the run lands
+    for _ in 0..6 {
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.status, Status::Idle, "the read is done");
+        assert_eq!(
+            w.reader.notice_text(),
+            Some("nothing to add"),
+            "the note holds no sentence long enough for the mock to flag"
+        );
+    });
+    assert!(
+        cx.debug_bounds("phone-count-notice").is_some(),
+        "the end shows in the phone's status: the count chip carries the notice"
+    );
+    // its few seconds pass, then the count speaks again
+    cx.executor()
+        .advance_clock(Duration::from_millis(crate::delu_reader::state::NOTICE_MS));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| assert_eq!(w.reader.notice_text(), None));
+    assert!(
+        cx.debug_bounds("phone-count-notice").is_none(),
+        "the notice is gone after its few seconds"
+    );
+}
+
+/// A finger that slides off Check me is not a tap: the pill comes back up and no read starts.
+#[gpui::test]
+fn phone_check_is_not_pressed_or_run_when_the_finger_slides_off(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Status;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let before = cx.debug_bounds("bb-check").expect("Check me is drawn");
+    let at = before.center();
+    assert!(finger(cx, gpui::TouchPhase::Started, at, at));
+    let away = gpui::point(at.x + px(40.), at.y);
+    finger(cx, gpui::TouchPhase::Moved, at, away);
+    draw(cx, &ws, (390., 844.));
+    let up = cx.debug_bounds("bb-check").expect("still drawn");
+    assert_eq!(
+        up.origin.y, before.origin.y,
+        "the pill is back at rest while the finger is off it"
+    );
+    finger(cx, gpui::TouchPhase::Ended, at, away);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "no check from a slide-off"
+        );
+        assert_eq!(w.reader.status, Status::Idle);
+    });
+}
+
+/// The keyboard toolbar's Delu mark is the check while the keyboard is up (the dock is under it).
+/// It shows the press on touch down, thinks (the held Ponder pose, still) while the mock reads,
+/// and a second tap while the read is out stops it, as the design's Check me does.
+#[gpui::test]
+fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Status;
+    use delu_doc::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    let before = cx
+        .debug_bounds("tb-check")
+        .expect("the toolbar's Delu key is drawn");
+    let at = before.center();
+    assert!(
+        finger(cx, gpui::TouchPhase::Started, at, at),
+        "the touch layer claims a touch that starts on the Delu key"
+    );
+    draw(cx, &ws, (390., 844.));
+    let pressed = cx.debug_bounds("tb-check").expect("the key is still drawn");
+    assert!(
+        (f32::from(pressed.origin.y) - f32::from(before.origin.y) - 1.).abs() < 0.01,
+        "1 px down on touch down ({before:?} -> {pressed:?})"
+    );
+    finger(cx, gpui::TouchPhase::Ended, at, at);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| assert_eq!(w.reader.status, Status::Reading));
+    assert!(
+        cx.debug_bounds("tb-check-thinking").is_some(),
+        "the Delu key thinks while the read is out (the design's Ponder, still)"
+    );
+    // a second tap stops the read, as the dimmed Check me does on the desktop
+    let again = cx.debug_bounds("tb-check").expect("still drawn").center();
+    assert!(finger(cx, gpui::TouchPhase::Started, again, again));
+    finger(cx, gpui::TouchPhase::Ended, again, again);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.status, Status::Idle, "the second tap stopped it");
+        assert_eq!(w.reader.error.as_deref(), Some("stopped"));
+    });
+    assert!(
+        cx.debug_bounds("tb-check-thinking").is_none(),
+        "the thinking face is gone once the read is over"
+    );
+    crate::delu_mobile::set_keyboard(0.);
+}
+
 /// QA 59: a composition the IME finishes without a text edit is committed text, and the smart
 /// punctuation runs on it then — Gboard's "..." stayed three dots. The commit also opens no undo
 /// step that does nothing: one Undo is one visible change, and Redo puts the glyph back.
