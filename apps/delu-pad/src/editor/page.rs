@@ -61,14 +61,6 @@ struct PageInner {
     measured: usize,
     /// The row at the page's top and the offset into it; `None` is the page's top.
     top: Option<ListOffset>,
-    /// The top the previous frame laid out, to tell a scroll step's direction (and that the
-    /// frame moved at all: at rest the prefetch does nothing).
-    last_top: Option<ListOffset>,
-    /// The row the last scroll frame's prefetch shaped, and how many frames prefetched (tests).
-    #[cfg(test)]
-    last_warm: Option<usize>,
-    #[cfg(test)]
-    warms: u64,
     /// A remeasure's offset, applied once its row is measured.
     pending: Option<Pending>,
     /// The page's bounds in the window, from the last prepaint (zeros before the first).
@@ -101,19 +93,6 @@ impl PageState {
     /// The row at the page's top and the offset into it.
     pub fn logical_scroll_top(&self) -> ListOffset {
         self.0.borrow().top.unwrap_or_default()
-    }
-
-    /// The row the last scroll frame's prefetch shaped (tests): the next one entering the
-    /// overdraw; `None` before any scroll.
-    #[cfg(test)]
-    pub fn last_warm(&self) -> Option<usize> {
-        self.0.borrow().last_warm
-    }
-
-    /// Scroll frames that prefetched a row (tests).
-    #[cfg(test)]
-    pub fn warms(&self) -> u64 {
-        self.0.borrow().warms
     }
 
     /// The page's scroll offset in pixels: the rows above the top, and the offset into it.
@@ -593,27 +572,6 @@ impl Element for NotePageElement {
             };
         }
 
-        // Shape the next row in the direction of travel, once per scrolling frame: it enters
-        // the overdraw next, and its shaped lines are then ready before the frame that paints
-        // it (the 1M note's p95 tail is line-cache misses from rows entering the view). At
-        // rest the top does not move and this is skipped; the shaped-block cache is bounded.
-        let previous = state.0.borrow().last_top;
-        if previous.is_some_and(|p| {
-            top.item_ix > p.item_ix
-                || (top.item_ix == p.item_ix && top.offset_in_item > p.offset_in_item)
-        }) && ix < count
-        {
-            let mut el = (self.render_item)(ix, window, cx);
-            let size = el.layout_as_root(row_space(width), window, cx);
-            state.0.borrow_mut().set_height(ix, Some(size.height));
-            #[cfg(test)]
-            {
-                let mut state = state.0.borrow_mut();
-                state.last_warm = Some(ix);
-                state.warms += 1;
-            }
-        }
-        state.0.borrow_mut().last_top = Some(top);
         state.0.borrow_mut().end(top, bounds);
         let origin = point(bounds.left(), bounds.top() - offset);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
