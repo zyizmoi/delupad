@@ -236,6 +236,9 @@ pub struct Preferences {
     pub paragraph_focus: bool,
     /// Vim 编辑模式 (src/editor/vim.rs, from #286): the editor takes Vim's keys. Off by default.
     pub vim: bool,
+    /// 代码编辑器快捷键 (docs/plans/code-editor-keys.md): VS Code / Zed style editing keys
+    /// (line commands now, occurrences and multi-cursor next). Off by default.
+    pub code_keys: bool,
     /// Vim 编辑模式 › 自动切换输入法: outside Insert the system input method steps aside
     /// (macOS, Windows). On by default (the struct's `serde(default)`).
     pub vim_ime: bool,
@@ -314,6 +317,7 @@ impl Default for Preferences {
             paragraph_focus: true,
             vim: false,
             vim_ime: true,
+            code_keys: false,
             reader: Default::default(),
             graph: Default::default(),
             voice: Default::default(),
@@ -479,6 +483,7 @@ fn apply(p: Preferences) {
     PARAGRAPH_FOCUS.store(p.paragraph_focus, Ordering::Relaxed);
     VIM.store(p.vim, Ordering::Relaxed);
     VIM_IME.store(p.vim_ime, Ordering::Relaxed);
+    CODE_KEYS.store(p.code_keys, Ordering::Relaxed);
     // Before the themes are read (startup) the base comes from `feishu`.
     themes::select(&p.theme_id());
     themes::set_doc_font(&p.doc_family);
@@ -669,6 +674,7 @@ pub fn sync_dark(cx: &App) -> bool {
 /// The current preferences (loaded on first use).
 static VIM: AtomicBool = AtomicBool::new(false);
 static VIM_IME: AtomicBool = AtomicBool::new(true);
+static CODE_KEYS: AtomicBool = AtomicBool::new(false);
 /// Vim 编辑模式 is on (read on every key and frame, so not through `prefs()`).
 pub fn vim() -> bool {
     VIM.load(Ordering::Relaxed)
@@ -676,6 +682,19 @@ pub fn vim() -> bool {
 /// Vim 编辑模式 › 自动切换输入法.
 pub fn vim_ime() -> bool {
     VIM_IME.load(Ordering::Relaxed)
+}
+/// 代码编辑器快捷键 is on: the editor takes the EditorCode context.
+pub fn code_keys() -> bool {
+    #[cfg(test)]
+    {
+        // A test reads its own snapshot (as `paragraph_focus` does), so the
+        // process-wide atomic another test's `load` resets cannot change it.
+        prefs().code_keys
+    }
+    #[cfg(not(test))]
+    {
+        CODE_KEYS.load(Ordering::Relaxed)
+    }
 }
 
 #[cfg(test)]
@@ -2140,7 +2159,10 @@ impl Workspace {
         );
         let m = data?;
         if self.view != View::Settings
-            || !matches!(self.settings_page, Page::General | Page::Library)
+            || !matches!(
+                self.settings_page,
+                Page::General | Page::Editor | Page::Library
+            )
         {
             return None;
         }
@@ -2761,6 +2783,13 @@ impl Workspace {
         {
             ed.update(cx, |e, cx| e.vim_pref_changed(cx));
         }
+        // The key context is built in the editor's render: repaint it so the
+        // next key already sees the new mode.
+        if p.code_keys != old.code_keys
+            && let Some(ed) = &self.editor
+        {
+            ed.update(cx, |_, cx| cx.notify());
+        }
         if p.theme_id() != old.theme_id()
             || p.doc_family != old.doc_family
             || p.doc_size != old.doc_size
@@ -3023,6 +3052,9 @@ impl Workspace {
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
                 row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the document: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
                     switch("pref-vim", p.vim).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim = !p.vim, cx)))).into_any_element(),
+                row(tr("快捷键", "Shortcuts"), Some(tr("使用代码编辑器的按键：⌥↑/↓ 移动行、⇧⌥↑/↓ 复制行、⌘⇧K 删除行、⌘↵ 插入行、⌘L 选中整行、⌃J 合并行、⌘[ / ⌘] 缩进。关闭时沿用 Delu 的标准按键。", "Code editor keys: ⌥↑/↓ move lines, ⇧⌥↑/↓ duplicate, ⌘⇧K deletes, ⌘↵ inserts, ⌘L selects the line, ⌃J joins, ⌘[ / ⌘] indent. Off keeps Delu's standard shortcuts.").into()),
+                    self.select("code-keys", vec![tr("标准", "Standard"), tr("代码编辑器（VS Code、Zed）", "Code editor (VS Code, Zed)")], if p.code_keys { 1 } else { 0 },
+                        |w, i, cx| w.set_pref(|p| p.code_keys = i == 1, cx), cx)).into_any_element(),
             ].into_iter().chain((p.vim && !cfg!(target_os = "linux")).then(|| {
                 row(tr("自动切换输入法", "Switch input method automatically"), desc(tr("离开插入模式时切到英文输入，回到插入模式时切回来。", "Switches to English input outside Insert mode and back when you insert.")),
                     switch("pref-vim-ime", p.vim_ime).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim_ime = !p.vim_ime, cx)))).into_any_element()
