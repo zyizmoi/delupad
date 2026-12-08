@@ -384,6 +384,7 @@ impl Editor {
             .is_some_and(|d| (self.layout.content - d.layout_width).abs() > 0.5)
         {
             self.drop_stale_text_drag_tables(self.layout.content);
+            window.request_animation_frame();
         }
     }
 

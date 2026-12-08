@@ -2671,6 +2671,7 @@ impl Editor {
     }
 
     fn render_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_text_drag_after_look_change(window, cx);
         self.sync_crop(window, cx);
         self.tick_image_ui(window, cx);
         // Overlays are positioned from last frame's layout, so build them

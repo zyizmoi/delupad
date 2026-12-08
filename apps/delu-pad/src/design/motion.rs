@@ -7,6 +7,7 @@
 
 #[cfg(test)]
 use std::cell::Cell;
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
@@ -307,17 +308,41 @@ impl Level {
 }
 
 /// Settings › Motion (design/motion.md, "Levels"); Playful is the default.
+#[cfg(not(test))]
 static PREF: AtomicU8 = AtomicU8::new(PLAYFUL_CODE);
 /// The system asks for reduced motion (`prefers-reduced-motion` on the web).
+#[cfg(not(test))]
 static OS_REDUCED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    // A test's own Motion setting and system preference, beside `TEST_LEVEL`:
+    // a test running next to it cannot change its frame timing.
+    static TEST_PREF: Cell<u8> = const { Cell::new(PLAYFUL_CODE) };
+    static TEST_OS_REDUCED: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Records what the system asks for; read where the platform can say (`web.rs`, `main.rs`).
 pub fn set_os_reduced(on: bool) {
-    OS_REDUCED.store(on, Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        TEST_OS_REDUCED.with(|c| c.set(on));
+    }
+    #[cfg(not(test))]
+    {
+        OS_REDUCED.store(on, Ordering::Relaxed);
+    }
 }
 /// Records the Motion setting (`settings::apply`).
 pub fn set_level(level: Level) {
-    PREF.store(level.code(), Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        TEST_PREF.with(|c| c.set(level.code()));
+    }
+    #[cfg(not(test))]
+    {
+        PREF.store(level.code(), Ordering::Relaxed);
+    }
 }
 /// The Motion setting's level: "off" is Off, "low" is Gentle, and empty (the default) or the
 /// older "high" is Playful. Pure, so the default is a test.
@@ -375,13 +400,22 @@ pub fn reflow_animates() -> bool {
 /// The level now: Off when the system asks for reduced motion (the hard override), else the setting.
 pub fn level() -> Level {
     #[cfg(test)]
-    if let Some(level) = TEST_LEVEL.with(Cell::get) {
-        return level;
+    {
+        match TEST_LEVEL.with(Cell::get) {
+            Some(level) => level,
+            None => level_of(
+                TEST_OS_REDUCED.with(Cell::get),
+                Level::from_code(TEST_PREF.with(Cell::get)),
+            ),
+        }
     }
-    level_of(
-        OS_REDUCED.load(Ordering::Relaxed),
-        Level::from_code(PREF.load(Ordering::Relaxed)),
-    )
+    #[cfg(not(test))]
+    {
+        level_of(
+            OS_REDUCED.load(Ordering::Relaxed),
+            Level::from_code(PREF.load(Ordering::Relaxed)),
+        )
+    }
 }
 /// What the system asks for, where the platform can say; false elsewhere.
 pub fn os_reduced() -> bool {
