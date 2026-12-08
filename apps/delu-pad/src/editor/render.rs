@@ -100,16 +100,15 @@ fn outer_ring(color: Hsla) -> Div {
 }
 
 impl Editor {
-    /// A list item's mark (bullet dot, ordered number, task box). `hidden` keeps the same
-    /// layout and paints nothing: a page-root row reserves the slot with it and the page
-    /// element paints the visible mark at the row's origin (phase 4).
+    /// A list item's mark (bullet dot, ordered number, task box). A page-root row reserves the
+    /// mark column with a plain spacer and the page element paints this mark at the row's
+    /// origin (phase 4).
     pub(super) fn list_marker(
         &self,
         b: &Block,
         siblings: &[Block],
         idx: usize,
         env: Env,
-        hidden: bool,
         cx: &mut Context<Editor>,
     ) -> AnyElement {
         let id = b.id;
@@ -136,7 +135,6 @@ impl Editor {
                     .when(rtl, |d| d.pr(px(5.)).ml(px(6.)).justify_end())
                     .flex()
                     .child(dot)
-                    .when(hidden, |d| d.opacity(0.))
                     .into_any_element()
             }
             BlockKind::Ordered { .. } => div()
@@ -169,7 +167,15 @@ impl Editor {
                     core::ordered_number(siblings, idx),
                     env.depth,
                 ))
-                .when(hidden, |d| d.opacity(0.))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if !e.read_only {
+                            e.open_ordered_number(id, env.depth, ev.position, window, cx);
+                        }
+                    }),
+                )
                 .into_any_element(),
             _ => {
                 // The task box: a rounded square, hairline grey open,
@@ -201,18 +207,15 @@ impl Editor {
                     .when(done, |d| {
                         d.child(icon("todo-check", (box_size * 13. / 17.).round(), check))
                     })
-                    .when(!hidden, |d| {
-                        d.on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |e, _, window, cx| {
-                                cx.stop_propagation();
-                                window.focus(&e.focus, cx);
-                                e.core.toggle_todo(id);
-                                e.changed_preserving_viewport(window, cx);
-                            }),
-                        )
-                    })
-                    .when(hidden, |d| d.opacity(0.))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |e, _, window, cx| {
+                            cx.stop_propagation();
+                            window.focus(&e.focus, cx);
+                            e.core.toggle_todo(id);
+                            e.changed_preserving_viewport(window, cx);
+                        }),
+                    )
                     .into_any_element()
             }
         };
@@ -258,12 +261,17 @@ impl Editor {
             BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. }
         ) && !crate::settings::feishu()
         {
-            let marker = self.list_marker(b, &self.core.doc.blocks, *bi, env, false, cx);
+            let marker = self.list_marker(b, &self.core.doc.blocks, *bi, env, cx);
             let rtl = b.align == crate::model::Align::Left
                 && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
+            let trailing = match b.kind {
+                BlockKind::Todo { .. } => px(8.),
+                _ => px(6.),
+            };
             out.push(Decoration::LineMark {
                 rtl,
                 line_height: px(self.spec_for_block(b, env).line_height),
+                trailing,
                 el: marker,
             });
         }
@@ -1298,14 +1306,18 @@ impl R<'_> {
         // marker on the right, beside the text.
         let rtl = b.align == crate::model::Align::Left
             && super::bidi::rtl_line(b.text.text.split('\n').next().unwrap_or(""));
-        let marker = self.ed.list_marker(
-            b,
-            siblings,
-            idx,
-            env,
-            env.root && !crate::settings::feishu(),
-            cx,
-        );
+        // A page-root list item reserves the mark column with a plain spacer of the width the
+        // page's decoration pass measured (no second mark, no number shaping in the row). With
+        // no measurement (a row built outside the page's prepaint) the mark stays in the row.
+        let marker = match self
+            .ed
+            .page
+            .mark_width()
+            .filter(|_| env.root && !crate::settings::feishu())
+        {
+            Some(w) => div().w(w).into_any_element(),
+            None => self.ed.list_marker(b, siblings, idx, env, cx),
+        };
         let el = self.text_el(b.id, &b.text, spec, b.align, None);
         // To-do rows get a faint 4px-rounded fill while hovered or holding the caret.
         let todo = matches!(b.kind, BlockKind::Todo { .. });
