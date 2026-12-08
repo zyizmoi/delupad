@@ -9625,6 +9625,209 @@ fn writing_surface_paragraph_fog_draws_outside_the_caret_and_off_clears_it(
     motion::freeze(None);
 }
 
+/// W3's veils in the last frame: paper at the fog's alpha. The page's own paper
+/// is drawn at full alpha, so the two never collide.
+fn fog_veils(cx: &mut VisualTestContext) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    let veil = gpui::solid_background(
+        crate::theme::Theme::bg_body().opacity(crate::design::motion::FOG_ALPHA),
+    );
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|q| q.background == veil)
+            .map(|q| {
+                let (o, s) = (q.bounds.origin, q.bounds.size);
+                gpui::Bounds::new(
+                    point(px(o.x.as_f32() / scale), px(o.y.as_f32() / scale)),
+                    size(px(s.width.as_f32() / scale), px(s.height.as_f32() / scale)),
+                )
+            })
+            .collect()
+    })
+}
+
+/// The page at the note's top, its header shown.
+fn top_of_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        });
+    });
+    ws.update(cx, |_, cx| cx.notify());
+}
+
+/// Render the open note again: its cached view replays the last frame until its
+/// entity is notified, and the glyph probe records only glyphs a real paint walks.
+fn repaint_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = &w.editor {
+            ed.update(cx, |_, cx| cx.notify());
+        }
+    });
+}
+
+/// W3: the title is the header row, not a body block, so no veil covers its
+/// glyphs (design/motion.md, "W3 Paragraph fog": the veil lies over "the blocks
+/// outside the caret's paragraph"). Its placeholder and chips ride in the same
+/// row and are clear with it.
+fn assert_title_full_ink(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {
+    // The probe's tag is the block id, and the title's is 0, the tag every
+    // text element without one gets back: keep the glyphs inside the title's
+    // own line (the page's foot text is painted untagged).
+    let title_at = ws
+        .read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            e.cache
+                .borrow()
+                .get(&delu_doc::editor::core::TITLE)
+                .map(|l| l.bounds)
+        })
+        .expect("the title is laid out");
+    repaint_note(ws, cx);
+    // Not `painted_glyphs_at`: its per-index map keeps one glyph per byte index,
+    // and the page's untagged foot text paints over the title's indices after it.
+    gpui::start_glyph_probe();
+    draw(cx, ws, size);
+    let glyphs: Vec<(usize, gpui::Bounds<gpui::Pixels>)> = gpui::take_glyph_probe()
+        .into_iter()
+        .filter(|(tag, index, _, _)| {
+            *tag == delu_doc::editor::core::TITLE.0 && *index != usize::MAX
+        })
+        .map(|(_, index, origin, size)| (index, gpui::Bounds::new(origin, size)))
+        .filter(|(_, at)| overlap(&title_at, at))
+        .collect();
+    assert!(!glyphs.is_empty(), "the title's glyphs are painted");
+    let veils = fog_veils(cx);
+    for (index, at) in &glyphs {
+        assert!(
+            !veils.iter().any(|v| overlap(v, at)),
+            "the title's glyph {index} at {at:?} is under the fog"
+        );
+    }
+}
+
+/// W3: a body block outside the caret's paragraph still recedes into paper.
+fn assert_body_fogged(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    size: (f32, f32),
+) {
+    repaint_note(ws, cx);
+    let glyphs = painted_glyphs_at(ws, cx, block, size);
+    assert!(!glyphs.is_empty(), "the paragraph's glyphs are painted");
+    let veils = fog_veils(cx);
+    assert!(
+        glyphs
+            .iter()
+            .any(|(_, at)| veils.iter().any(|v| overlap(v, at))),
+        "the paragraph outside the caret's keeps the paper fog"
+    );
+}
+
+/// W3 "Paragraph fog": the veil is over body blocks only. With the caret writing
+/// a paragraph below the header, the title's glyphs stay at full ink through the
+/// settled veil and at Gentle, which jumps to the same state.
+#[gpui::test]
+fn writing_surface_paragraph_fog_leaves_the_title_at_full_ink(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use delu_doc::editor::core::{Pos, Selection};
+    use std::time::Duration;
+    const SIZE: (f32, f32) = (1360., 1000.);
+    let (ws, cx) = open_with_text(cx, &long_note());
+    // The note's own opening fade is over first: at full opacity the veil's
+    // paper is exactly the fog's colour, which is how the test finds it.
+    std::thread::sleep(Duration::from_millis(200));
+    draw(cx, &ws, SIZE);
+    // Start from no fog at all, then light it under the frozen clock: the
+    // crossfade's start lands after the freeze and settles on demand.
+    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
+    draw(cx, &ws, SIZE);
+    motion::freeze(Some(Duration::ZERO));
+    let (caret, fogged) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let units = e.core.units();
+        (
+            units.get(3).expect("a body paragraph").id,
+            units.get(2).expect("a body paragraph").id,
+        )
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(caret, 0));
+            e.changed(window, cx);
+        });
+    });
+    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
+    draw(cx, &ws, SIZE);
+    // Playful: settle the 240 ms crossfade with the caret already in the body.
+    motion::freeze(Some(motion::FOG_FADE + Duration::from_millis(16)));
+    draw(cx, &ws, SIZE);
+    draw(cx, &ws, SIZE);
+    // The caret's reveal may have moved the page; the header is what is read here.
+    top_of_note(&ws, cx);
+    draw(cx, &ws, SIZE);
+    assert_title_full_ink(&ws, cx, SIZE);
+    assert_body_fogged(&ws, cx, fogged, SIZE);
+    // Gentle jumps to the same state: the title is still not part of the veil.
+    motion::set_test_level(Some(motion::Level::Gentle));
+    draw(cx, &ws, SIZE);
+    draw(cx, &ws, SIZE);
+    assert_title_full_ink(&ws, cx, SIZE);
+    assert_body_fogged(&ws, cx, fogged, SIZE);
+    motion::freeze(None);
+}
+
+/// W3 "Paragraph fog": with the caret in the title itself, the title is at full
+/// ink and the body still fogs. The title being lit must not be what keeps the
+/// veil off it.
+#[gpui::test]
+fn writing_surface_paragraph_fog_leaves_the_title_at_full_ink_from_the_title(
+    cx: &mut TestAppContext,
+) {
+    effect_test_playful();
+    use crate::design::motion;
+    use delu_doc::editor::core::{Pos, Selection, TITLE};
+    use std::time::Duration;
+    const SIZE: (f32, f32) = (1360., 1000.);
+    let (ws, cx) = open_with_text(cx, &long_note());
+    std::thread::sleep(Duration::from_millis(200));
+    draw(cx, &ws, SIZE);
+    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
+    draw(cx, &ws, SIZE);
+    motion::freeze(Some(Duration::ZERO));
+    let fogged = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core.units().get(2).expect("a body paragraph").id
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(TITLE, 0));
+            e.changed(window, cx);
+        });
+    });
+    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
+    draw(cx, &ws, SIZE);
+    motion::freeze(Some(motion::FOG_FADE + Duration::from_millis(16)));
+    draw(cx, &ws, SIZE);
+    draw(cx, &ws, SIZE);
+    top_of_note(&ws, cx);
+    draw(cx, &ws, SIZE);
+    assert_title_full_ink(&ws, cx, SIZE);
+    assert_body_fogged(&ws, cx, fogged, SIZE);
+    motion::freeze(None);
+}
+
 /// W5 "The typographer's blink": after a pause the mono hint appears beside the
 /// substituted em dash, and after its 700 ms it is gone.
 #[gpui::test]
