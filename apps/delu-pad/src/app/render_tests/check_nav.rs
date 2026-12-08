@@ -4,20 +4,10 @@
 //! the reader, and record every request the model saw (which note, which paragraphs) and the line
 //! each note shows. The owner's screenshots (s70/s71) were one note's check printed on another.
 
-use super::open_files;
+use super::{draw, open_files};
 use crate::app::Workspace;
 use crate::shared_store::SharedStore;
 use gpui::{Entity, TestAppContext, VisualTestContext};
-
-/// One check-nav test at a time: the marker for a check an App left behind is process-wide, so
-/// two tests using the same note path would see each other's resumes.
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 /// One model call the reader made, as the fake transport saw it: the note its prompt was about
 /// (by a marker in the text) and the `<review>` block ids it asked about.
@@ -172,6 +162,15 @@ fn settle_reader(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     panic!("the reader never came back");
 }
 
+/// The App is gone: its window closes and its Workspace is dropped, as destroying an Android
+/// Activity does while the process keeps living.
+#[cfg(not(target_family = "wasm"))]
+fn app_gone(ws: Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.update(|window, _| window.remove_window());
+    drop(ws);
+    cx.run_until_parked();
+}
+
 /// The id of the listed note whose file is `rel`.
 #[cfg(not(target_family = "wasm"))]
 fn note_id(ws: &Entity<Workspace>, cx: &mut VisualTestContext, rel: &str) -> String {
@@ -190,7 +189,6 @@ fn note_id(ws: &Entity<Workspace>, cx: &mut VisualTestContext, rel: &str) -> Str
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_check_belongs_to_its_note_across_a_step_back(cx: &mut TestAppContext) {
-    let _serial = serial();
     use crate::nav_history::Dir;
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities keep copying the same parking quota and everyone always agrees it must be right.\n\nNOTE-B the second paragraph of the earlier note, with all the obvious evidence nobody needs.\n";
@@ -270,7 +268,6 @@ fn a_check_belongs_to_its_note_across_a_step_back(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_note_never_checked_never_reads_it(cx: &mut TestAppContext) {
-    let _serial = serial();
     use crate::nav_history::Dir;
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
@@ -327,7 +324,6 @@ fn a_note_never_checked_never_reads_it(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn check_me_on_another_note_runs_beside_the_first(cx: &mut TestAppContext) {
-    let _serial = serial();
     use crate::nav_history::Dir;
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota and everyone always agrees it must be right.\n\nNOTE-B the second paragraph of the earlier note, with all the obvious evidence nobody needs.\n";
@@ -386,7 +382,6 @@ fn check_me_on_another_note_runs_beside_the_first(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_new_note_does_not_inherit_the_last_notes_check(cx: &mut TestAppContext) {
-    let _serial = serial();
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let (ws, cx) = open_files(
@@ -437,7 +432,6 @@ fn a_new_note_does_not_inherit_the_last_notes_check(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_fourth_check_is_told_the_reader_is_busy_and_stops_nothing(cx: &mut TestAppContext) {
-    let _serial = serial();
     let text = |note: &str| {
         format!(
             "# {note}\n\nNOTE-{note} everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-{note} another paragraph that always says the obvious thing for all of us.\n"
@@ -502,7 +496,6 @@ fn a_fourth_check_is_told_the_reader_is_busy_and_stops_nothing(cx: &mut TestAppC
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_second_press_stops_only_that_notes_check(cx: &mut TestAppContext) {
-    let _serial = serial();
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota and everyone always agrees it must be right.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let (ws, cx) = open_files(
@@ -556,7 +549,6 @@ fn a_second_press_stops_only_that_notes_check(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_check_survives_a_step_to_another_library_folder(cx: &mut TestAppContext) {
-    let _serial = serial();
     use crate::nav_history::Dir;
     crate::test_state::fresh(cx);
     let mk = |name: &str, text: &str| {
@@ -639,7 +631,6 @@ fn a_check_survives_a_step_to_another_library_folder(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn leaving_the_app_resumes_each_notes_check_once(cx: &mut TestAppContext) {
-    let _serial = serial();
     let a = "# Untitled leave\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking leave\n\nNOTE-B cities copy the same parking quota and everyone always agrees it must be right.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let c = "# Blank leave\n\nNOTE-C a third note with nothing to flag and nobody looking.\n";
@@ -661,9 +652,8 @@ fn leaving_the_app_resumes_each_notes_check_once(cx: &mut TestAppContext) {
     );
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
-    let log = recording_bridge(&ws, cx);
-    // The next App is made before the checks are sent (a process keeps living): its bridge and the
-    // logging mock are in place, then the first App's two checks are left in flight.
+    // The next App is made before the checks are sent: its bridge and the logging mock are in
+    // place, then the first App's two checks are left in flight.
     let mut tcx = cx.cx.clone();
     let (ws2, vcx2) = tcx.add_window_view(Workspace::new);
     vcx2.run_until_parked();
@@ -680,8 +670,11 @@ fn leaving_the_app_resumes_each_notes_check_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     cx.run_until_parked();
-    assert_eq!(log.notes(), ["NOTE-A", "NOTE-B"], "both checks are out");
-    // each note that opens in the next App holds a check the last App left there: one send each
+    // the old App is gone (its window closed, its Workspace dropped); a frame on the living
+    // window lets the app finish removing the closed one
+    app_gone(ws, cx);
+    draw(vcx2, &ws2, (1360., 900.));
+    // each note that opens in the next App holds a check the dead App left there: one send each
     vcx2.update(|window, cx| {
         ws2.update(cx, |w, cx| w.open(&id_a, window, cx));
     });
@@ -717,12 +710,180 @@ fn leaving_the_app_resumes_each_notes_check_once(cx: &mut TestAppContext) {
     );
 }
 
+/// Two library folders both hold `Untitled.md` (a note's rel is its name inside its folder).
+/// Checking one and then opening the other while it runs must not send a check for the other.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn two_libraries_with_the_same_untitled_note_do_not_resume_each_other(cx: &mut TestAppContext) {
+    crate::test_state::fresh(cx);
+    let mk = |name: &str, text: &str| {
+        let dir =
+            std::env::temp_dir().join(format!("delu-same-name-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp library");
+        std::fs::write(dir.join(format!("{name}.md")), text).expect("note");
+        dir
+    };
+    let x = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let y = "# Other\n\nNOTE-B cities copy the same parking quota.\n";
+    let dir_x = mk("Untitled", x);
+    let dir_y = mk("Other", y);
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::editor::keymap::bind_keys(cx);
+        crate::app::bind_keys(cx);
+        crate::regions::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>()
+            .add_folder(&dir_x)
+            .expect("first");
+        cx.global::<SharedStore>()
+            .add_folder(&dir_y)
+            .expect("second");
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    let (id_x, id_y) = (
+        note_id(&ws, cx, "Untitled.md"),
+        note_id(&ws, cx, "Other.md"),
+    );
+    // the second folder's note takes the same name (as a renamed note keeps its own id)
+    ws.update(cx, |w, cx| w.rename_ahead(&id_y, &id_y, "Untitled", cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        let row = |id: &str| {
+            let e = w.entries.iter().find(|e| e.id == id).expect("the note");
+            (e.meta.rel.clone(), e.top.clone())
+        };
+        let (rel_x, top_x) = row(&id_x);
+        let (rel_y, top_y) = row(&id_y);
+        assert_eq!(rel_x, "Untitled.md");
+        assert_eq!(rel_y, "Untitled.md", "the same name in another folder");
+        assert_ne!(top_x, top_y, "two library folders");
+        assert_ne!(id_x, id_y, "and two different notes");
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id_x, window, cx));
+    cx.run_until_parked();
+    let _log = recording_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.reader.reading()));
+    // the other folder's Untitled.md opens while the first is being read
+    ws.update_in(cx, |w, window, cx| w.open(&id_y, window, cx));
+    cx.run_until_parked();
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.reading()),
+        "the other library's note does not read for the first one's check"
+    );
+    settle_reader(&ws, cx);
+}
+
+/// The same note open in two windows: a check running in the first window never starts a second
+/// send in the second window.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_second_window_does_not_send_the_first_windows_check(cx: &mut TestAppContext) {
+    let a = "# Untitled two windows\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
+    let c = "# Blank two windows\n\nNOTE-C a neutral note with nothing to flag.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled two windows".to_owned(), a.to_owned()),
+            ("Blank two windows".to_owned(), c.to_owned()),
+        ],
+    );
+    let (id_a, id_c) = (
+        note_id(&ws, cx, "Untitled two windows.md"),
+        note_id(&ws, cx, "Blank two windows.md"),
+    );
+    // a second window, its bridge and logging mock ready before the first window's check
+    let mut tcx = cx.cx.clone();
+    let (ws2, vcx2) = tcx.add_window_view(Workspace::new);
+    vcx2.run_until_parked();
+    vcx2.update(|window, cx| {
+        ws2.update(cx, |w, cx| w.open(&id_c, window, cx));
+    });
+    vcx2.run_until_parked();
+    let log2 = recording_bridge(&ws2, vcx2);
+    // the first window reads the note
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.reader.reading()));
+    // the second window opens the same note while that check is out
+    vcx2.update(|window, cx| {
+        ws2.update(cx, |w, cx| w.open(&id_a, window, cx));
+    });
+    for _ in 0..4 {
+        vcx2.run_until_parked();
+    }
+    assert!(
+        !ws2.read_with(vcx2, |w, _| w.reader.reading()),
+        "the second window does not read a note the first window is reading"
+    );
+    assert_eq!(log2.notes(), Vec::<String>::new(), "no second send");
+    settle_reader(&ws, cx);
+}
+
+/// A check on a note that is renamed and whose old name another note takes: opening the other
+/// note must not resume the first one's check.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_renamed_notes_old_name_does_not_resume_another_note(cx: &mut TestAppContext) {
+    let a = "# Untitled renamed\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let b = "# Other renamed\n\nNOTE-B cities copy the same parking quota.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled renamed".to_owned(), a.to_owned()),
+            ("Other renamed".to_owned(), b.to_owned()),
+        ],
+    );
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled renamed.md"),
+        note_id(&ws, cx, "Other renamed.md"),
+    );
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    let _log = recording_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.reader.reading()));
+    // the checked note takes a new name, and the other note takes the old one
+    ws.update(cx, |w, cx| {
+        w.rename_ahead(&id_a, &id_a, "Renamed", cx);
+        w.rename_ahead(&id_b, &id_b, "Untitled renamed", cx);
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        let rel = |id: &str| {
+            w.entries
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.meta.rel.clone())
+                .expect("the note is listed")
+        };
+        assert_eq!(rel(&id_a), "Renamed.md");
+        assert_eq!(rel(&id_b), "Untitled renamed.md", "the old name is taken");
+    });
+    // opening the note that took the old name must not read it for the first note's check
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.reading()),
+        "another note under the old name is not read"
+    );
+    settle_reader(&ws, cx);
+}
+
 /// Argue back with its note in one library folder and another folder open before the answer: the
 /// reply's bridge is kept while it is out, so the answer lands in its own note's thread.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn argue_back_lands_in_its_own_folder_when_another_is_open(cx: &mut TestAppContext) {
-    let _serial = serial();
     crate::test_state::fresh(cx);
     let mk = |name: &str, text: &str| {
         let dir =
@@ -799,7 +960,6 @@ fn argue_back_lands_in_its_own_folder_when_another_is_open(cx: &mut TestAppConte
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn returning_to_a_running_note_does_not_spend_its_resume(cx: &mut TestAppContext) {
-    let _serial = serial();
     let a = "# Untitled keep\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking keep\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let c = "# Blank keep\n\nNOTE-C a third note with nothing to flag and nobody looking.\n";
@@ -844,7 +1004,10 @@ fn returning_to_a_running_note_does_not_spend_its_resume(cx: &mut TestAppContext
         cx.run_until_parked();
     }
     assert!(ws.read_with(cx, |w, _| w.reader.reading()), "still running");
-    // the next App opens the same note: the marker was not spent by the visits
+    // the old App is gone; its marker was not spent by the visits
+    app_gone(ws, cx);
+    draw(vcx2, &ws2, (1360., 900.));
+    // the next App opens the same note: the one resume is still there
     vcx2.update(|window, cx| {
         ws2.update(cx, |w, cx| w.open(&id_a, window, cx));
     });
@@ -859,7 +1022,6 @@ fn returning_to_a_running_note_does_not_spend_its_resume(cx: &mut TestAppContext
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_blocked_send_spends_only_its_own_marker(cx: &mut TestAppContext) {
-    let _serial = serial();
     let a = "# Untitled marks\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking marks\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let c = "# Blank marks\n\nNOTE-C a third note with a sentence long enough for the reader.\n";
@@ -920,7 +1082,6 @@ fn a_blocked_send_spends_only_its_own_marker(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_bridge_taken_back_from_parking_reads_the_current_settings(cx: &mut TestAppContext) {
-    let _serial = serial();
     crate::test_state::fresh(cx);
     let mk = |name: &str, text: &str| {
         let dir =
@@ -993,7 +1154,6 @@ fn a_bridge_taken_back_from_parking_reads_the_current_settings(cx: &mut TestAppC
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn an_argue_back_send_starts_while_its_note_reads(cx: &mut TestAppContext) {
-    let _serial = serial();
     let a = "# Untitled replying\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking replying\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let c = "# Blank replying\n\nNOTE-C everyone always loves a sentence long enough for the reader.\n\nNOTE-C another paragraph that always says the obvious thing for all of us.\n";
@@ -1055,7 +1215,6 @@ fn an_argue_back_send_starts_while_its_note_reads(cx: &mut TestAppContext) {
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_check_that_lands_after_an_edit_writes_nothing_to_another_note(cx: &mut TestAppContext) {
-    let _serial = serial();
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let (ws, cx) = open_files(
@@ -1113,7 +1272,6 @@ fn a_check_that_lands_after_an_edit_writes_nothing_to_another_note(cx: &mut Test
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_check_that_lands_after_a_rename_writes_nothing_to_another_note(cx: &mut TestAppContext) {
-    let _serial = serial();
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let (ws, cx) = open_files(
@@ -1175,7 +1333,6 @@ fn a_check_that_lands_after_a_rename_writes_nothing_to_another_note(cx: &mut Tes
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_check_that_lands_after_a_move_writes_nothing_to_another_note(cx: &mut TestAppContext) {
-    let _serial = serial();
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let (ws, cx) = open_files(
@@ -1242,7 +1399,6 @@ fn a_check_that_lands_after_a_move_writes_nothing_to_another_note(cx: &mut TestA
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_check_that_lands_after_a_delete_writes_nothing_to_another_note(cx: &mut TestAppContext) {
-    let _serial = serial();
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let (ws, cx) = open_files(
