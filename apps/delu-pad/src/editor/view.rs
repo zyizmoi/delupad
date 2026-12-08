@@ -275,7 +275,11 @@ pub struct Editor {
     /// Text drag: the pointer's last position and when the page last scrolled
     /// under it (`text_autoscroll`).
     pub(super) drag_at: Option<Point<Pixels>>,
-    pub(super) drag_scrolled: Option<web_time::Instant>,
+    /// The drag's motion age at the last autoscroll step (its pinnable clock), for the step's
+    /// delta.
+    pub(super) drag_scrolled: Option<std::time::Duration>,
+    /// The pinnable clock's reference for a block drag's autoscroll.
+    pub(super) drag_clock: web_time::Instant,
     /// The window was active when the page first scrolled under the drag.
     pub(super) drag_active: Option<bool>,
     /// A press in the gap between blocks, for `gap_release`.
@@ -320,7 +324,10 @@ pub struct Editor {
     /// 打字机模式's glide toward the middle (丰富 motion): when the last step
     /// ran, where the page stood before it and for how many frames it hasn't
     /// moved (`apply_reveal`).
-    pub(super) glide: Option<(web_time::Instant, Pixels, u8)>,
+    pub(super) glide: Option<(std::time::Duration, Pixels, u8)>,
+    /// The pinnable motion clock's start for the reveal glide: its step is measured on that
+    /// clock, so a frozen clock makes it the same at any machine load (`apply_reveal`).
+    pub(super) reveal_clock: web_time::Instant,
     /// The space below the last block this frame (`below_height`).
     pub(super) below_h: f32,
     /// 放大 / 缩小's percentage and when it was shown (`zoom_badge_el`).
@@ -660,6 +667,7 @@ impl Editor {
             long_press: false,
             drag_at: None,
             drag_scrolled: None,
+            drag_clock: crate::design::motion::now(),
             drag_active: None,
             gap_press: None,
             hover: None,
@@ -683,6 +691,7 @@ impl Editor {
             autoscroll: false,
             slash_seen: false,
             glide: None,
+            reveal_clock: crate::design::motion::now(),
             below_h: 200.,
             zoom_badge: None,
             zoom_acc: 0.,
@@ -4134,11 +4143,11 @@ impl Editor {
         }
         // Last frame's layout already shows the rows scrolled in: extend to them.
         self.drag_to(at, cx);
-        let now = web_time::Instant::now();
+        let age = crate::design::motion::since(self.drag_clock);
         let dt = self
             .drag_scrolled
-            .map_or(0., |t| (now - t).as_secs_f32().min(0.05));
-        self.drag_scrolled = Some(now);
+            .map_or(0., |was| age.saturating_sub(was).as_secs_f32().min(0.05));
+        self.drag_scrolled = Some(age);
         self.page.scroll_by(px(dir * 600. * dt));
         window.request_animation_frame();
     }
