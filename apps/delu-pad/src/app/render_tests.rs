@@ -35,11 +35,16 @@ fn draw(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) 
     // The window draws its own root (deferred draws such as the palette need the real frame).
     ws.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    // A viewport change keeps the last margin shape for one frame (the editor lays out from
-    // the width its prepaint reported) and asks for the frame after it. The browser's frame
-    // loop delivers that; a test's does not unless asked, so draw what it asked for, bounded.
-    for _ in 0..4 {
+    // A frame can ask for the next one (a viewport change's layout, a slide, a glide, the
+    // margin's measure, a deferred relayout), and a task a frame queued can land while the next
+    // frame draws. The browser's loop delivers all of them; a test's does not unless asked, so
+    // deliver everything the page asked for before this helper returns. A test that measures, or
+    // presses the pointer, after a single frame then reads geometry that a later frame moves,
+    // which is how five text-drag render tests failed only under load: how fast the machine took
+    // the frames decided which of them had landed (a deferred relayout or a reveal's scroll).
+    for _ in 0..16 {
         let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
         if ran == 0 {
             break;
         }
