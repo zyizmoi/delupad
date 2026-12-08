@@ -3283,6 +3283,142 @@ impl Editor {
         }
     }
 
+    // ---- line commands (the code editor shortcut mode)
+
+    fn on_move_lines_up(
+        &mut self,
+        _: &k::MoveLinesUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.move_lines(false) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_move_lines_down(
+        &mut self,
+        _: &k::MoveLinesDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.move_lines(true) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_duplicate_lines_up(
+        &mut self,
+        _: &k::DuplicateLinesUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.duplicate_lines(false) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_duplicate_lines_down(
+        &mut self,
+        _: &k::DuplicateLinesDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.duplicate_lines(true) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_delete_line(&mut self, _: &k::DeleteLine, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.delete_lines() {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_insert_line_below(
+        &mut self,
+        _: &k::InsertLineBelow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.insert_line(false) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_insert_line_above(
+        &mut self,
+        _: &k::InsertLineAbove,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.insert_line(true) {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_select_line(&mut self, _: &k::SelectLine, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard(window, cx) && !self.read_only && self.core.select_line() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_join_lines(&mut self, _: &k::JoinLines, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.join_lines() {
+                self.changed(window, cx);
+            }
+        }
+    }
+
+    fn on_indent_lines(&mut self, _: &k::IndentLines, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard(window, cx) && !self.read_only && self.core.indent_lines() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_outdent_lines(
+        &mut self,
+        _: &k::OutdentLines,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.outdent_lines() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_toggle_case(&mut self, _: &k::ToggleCase, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard(window, cx) && !self.read_only {
+            self.settle_armed_text_drag(cx);
+            if self.core.toggle_case() {
+                self.changed(window, cx);
+            }
+        }
+    }
+
     /// Attach every editor action to the root element.
     pub fn register_actions(&self, d: Div, cx: &mut Context<Self>) -> Div {
         d.on_action(guard(cx, Self::on_move_left))
@@ -3374,6 +3510,18 @@ impl Editor {
             .on_action(guard(cx, Self::on_move_block_down))
             .on_action(guard(cx, Self::on_move_selection_up))
             .on_action(guard(cx, Self::on_move_selection_down))
+            .on_action(guard(cx, Self::on_move_lines_up))
+            .on_action(guard(cx, Self::on_move_lines_down))
+            .on_action(guard(cx, Self::on_duplicate_lines_up))
+            .on_action(guard(cx, Self::on_duplicate_lines_down))
+            .on_action(guard(cx, Self::on_delete_line))
+            .on_action(guard(cx, Self::on_insert_line_below))
+            .on_action(guard(cx, Self::on_insert_line_above))
+            .on_action(guard(cx, Self::on_select_line))
+            .on_action(guard(cx, Self::on_join_lines))
+            .on_action(guard(cx, Self::on_indent_lines))
+            .on_action(guard(cx, Self::on_outdent_lines))
+            .on_action(guard(cx, Self::on_toggle_case))
     }
 
     // ---- mouse
