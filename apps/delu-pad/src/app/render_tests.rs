@@ -17658,3 +17658,4 @@ fn code_mode_smart_punctuation_reaches_every_caret(cx: &mut TestAppContext) {
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, a), "alpha");
     assert_eq!(body_text(&ws, cx, b), "beta");
+}
