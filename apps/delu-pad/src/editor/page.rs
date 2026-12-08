@@ -68,6 +68,9 @@ struct PageInner {
     /// The content width the heights were measured at.
     width: Option<Pixels>,
     overdraw: Pixels,
+    /// The mark column width the decoration pass measured for the row being built this frame:
+    /// a page-root list item reserves it with a plain spacer and shapes no number itself.
+    mark_width: Option<Pixels>,
 }
 
 impl Default for PageState {
@@ -77,6 +80,15 @@ impl Default for PageState {
 }
 
 impl PageState {
+    /// The mark column width the decoration pass measured this frame, if any.
+    pub fn mark_width(&self) -> Option<Pixels> {
+        self.0.borrow().mark_width
+    }
+
+    fn set_mark_width(&self, width: Option<Pixels>) {
+        self.0.borrow_mut().mark_width = width;
+    }
+
     /// A page with no rows, laying out [`OVERDRAW`] beyond the viewport.
     pub fn new() -> Self {
         Self(Rc::new(RefCell::new(PageInner {
@@ -432,6 +444,9 @@ pub enum Decoration {
     LineMark {
         rtl: bool,
         line_height: Pixels,
+        /// The mark's flex margin on the text side: the row's spacer is this wider than the
+        /// mark's measured box, so the text starts at the same place without a margin.
+        trailing: Pixels,
         el: AnyElement,
     },
 }
@@ -539,10 +554,12 @@ impl Element for NotePageElement {
             }
         }
 
-        // The rows in and below the viewport, down to the overdraw.
+        // The rows in and below the viewport, down to the overdraw. A visible row's
+        // decorations are built and measured first, so a root list item's row can reserve the
+        // mark column with a plain spacer (no second mark element, no shaping in the row).
         let mut rendered = px(0.);
         let mut offset = top.offset_in_item;
-        let mut items: VecDeque<AnyElement> = VecDeque::new();
+        let mut items: VecDeque<(AnyElement, Vec<(AnyElement, Point<Pixels>)>)> = VecDeque::new();
         let start = top.item_ix.min(count);
         let mut ix = start;
         while ix < count {
@@ -551,9 +568,53 @@ impl Element for NotePageElement {
                 break;
             }
             let known = state.0.borrow().known(ix);
-            let mut element = None;
+            let show = visible < height;
+            let mut decs: Vec<(AnyElement, Point<Pixels>)> = vec![];
+            let mut mark_width = None;
+            if show {
+                for dec in (self.decorations)(ix, window, cx) {
+                    match dec {
+                        Decoration::At {
+                            offset,
+                            size,
+                            mut el,
+                        } => {
+                            el.layout_as_root(
+                                gpui::size(
+                                    AvailableSpace::Definite(size.width),
+                                    AvailableSpace::Definite(size.height),
+                                ),
+                                window,
+                                cx,
+                            );
+                            decs.push((el, offset));
+                        }
+                        Decoration::LineMark {
+                            rtl,
+                            line_height,
+                            trailing,
+                            mut el,
+                        } => {
+                            let measured = el.layout_as_root(
+                                gpui::size(AvailableSpace::MinContent, AvailableSpace::MinContent),
+                                window,
+                                cx,
+                            );
+                            mark_width = Some(measured.width + trailing);
+                            let x = if rtl {
+                                (width - measured.width).max(px(0.))
+                            } else {
+                                px(0.)
+                            };
+                            let y = ((line_height - measured.height) / 2.).max(px(0.));
+                            decs.push((el, point(x, y)));
+                        }
+                    }
+                }
+            }
+            state.set_mark_width(mark_width);
             let h = match known {
-                Some(h) if visible >= height => h,
+                Some(h) if !show => h,
                 _ => {
                     let mut el = (self.render_item)(ix, window, cx);
                     let size = el.layout_as_root(row_space(width), window, cx);
@@ -564,16 +625,16 @@ impl Element for NotePageElement {
                         offset = pending_offset(p, size.height);
                         top.offset_in_item = offset;
                     }
-                    element = Some(el);
+                    if show {
+                        items.push_back((el, decs));
+                    }
                     size.height
                 }
             };
             rendered += h;
-            if visible < height {
-                items.push_back(element.expect("a row in the viewport is rendered"));
-            }
             ix += 1;
         }
+        state.set_mark_width(None);
 
         // Fewer rows than the page is tall: fill it from the rows above (the page's end, or
         // the first frame after a jump).
@@ -584,11 +645,53 @@ impl Element for NotePageElement {
                     break;
                 };
                 first = prev;
+                let mut decs = vec![];
+                let mut mark_width = None;
+                for dec in (self.decorations)(first, window, cx) {
+                    match dec {
+                        Decoration::At {
+                            offset,
+                            size,
+                            mut el,
+                        } => {
+                            el.layout_as_root(
+                                gpui::size(
+                                    AvailableSpace::Definite(size.width),
+                                    AvailableSpace::Definite(size.height),
+                                ),
+                                window,
+                                cx,
+                            );
+                            decs.push((el, offset));
+                        }
+                        Decoration::LineMark {
+                            rtl,
+                            line_height,
+                            trailing,
+                            mut el,
+                        } => {
+                            let measured = el.layout_as_root(
+                                gpui::size(AvailableSpace::MinContent, AvailableSpace::MinContent),
+                                window,
+                                cx,
+                            );
+                            mark_width = Some(measured.width + trailing);
+                            let x = if rtl {
+                                (width - measured.width).max(px(0.))
+                            } else {
+                                px(0.)
+                            };
+                            let y = ((line_height - measured.height) / 2.).max(px(0.));
+                            decs.push((el, point(x, y)));
+                        }
+                    }
+                }
+                state.set_mark_width(mark_width);
                 let mut el = (self.render_item)(first, window, cx);
                 let size = el.layout_as_root(row_space(width), window, cx);
                 state.0.borrow_mut().set_height(first, Some(size.height));
                 rendered += size.height;
-                items.push_front(el);
+                items.push_front((el, decs));
             }
             offset = (rendered - height).max(px(0.));
             top = ListOffset {
@@ -602,59 +705,25 @@ impl Element for NotePageElement {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let mask = ContentMask { bounds };
         let mut at = origin;
+        let mut rows = Vec::new();
         let mut decorations = Vec::new();
-        for (el, ix) in items.iter_mut().zip(top.item_ix..) {
+        for ((el, decs), ix) in items.into_iter().zip(top.item_ix..) {
+            let mut el = el;
             window.with_content_mask(Some(mask), |window| {
                 el.prepaint_at(at, window, cx);
             });
-            for dec in (self.decorations)(ix, window, cx) {
-                match dec {
-                    Decoration::At {
-                        offset,
-                        size,
-                        mut el,
-                    } => {
-                        el.layout_as_root(
-                            gpui::size(
-                                AvailableSpace::Definite(size.width),
-                                AvailableSpace::Definite(size.height),
-                            ),
-                            window,
-                            cx,
-                        );
-                        window.with_content_mask(Some(mask), |window| {
-                            el.prepaint_at(at + offset, window, cx);
-                        });
-                        decorations.push(el);
-                    }
-                    Decoration::LineMark {
-                        rtl,
-                        line_height,
-                        mut el,
-                    } => {
-                        let measured = el.layout_as_root(
-                            gpui::size(AvailableSpace::MinContent, AvailableSpace::MinContent),
-                            window,
-                            cx,
-                        );
-                        let x = if rtl {
-                            (width - measured.width).max(px(0.))
-                        } else {
-                            px(0.)
-                        };
-                        let y = ((line_height - measured.height) / 2.).max(px(0.));
-                        window.with_content_mask(Some(mask), |window| {
-                            el.prepaint_at(at + point(x, y), window, cx);
-                        });
-                        decorations.push(el);
-                    }
-                }
+            for (mut dec, offset) in decs {
+                window.with_content_mask(Some(mask), |window| {
+                    dec.prepaint_at(at + offset, window, cx);
+                });
+                decorations.push(dec);
             }
+            rows.push(el);
             at.y += state.0.borrow().heights[ix];
         }
         PagePrepaint {
             hitbox,
-            items: items.into_iter().collect(),
+            items: rows,
             decorations,
         }
     }
