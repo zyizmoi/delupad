@@ -58,6 +58,10 @@ pub(crate) struct MobileUi {
     /// The platform's own counter lives behind GPUI's window in the test platform, not in the app.
     #[cfg(test)]
     pub(crate) keyboard_hides: u32,
+    /// Test recorder: soft-keyboard show requests (the palette asking for its field's IME when
+    /// the drawer had taken it down). Same reason as [`Self::keyboard_hides`].
+    #[cfg(test)]
+    pub(crate) keyboard_requests: u32,
     /// The drawer was open at the last frame: it opens onto the current note's row once.
     pub(crate) drawer_shown: bool,
     /// The drawer is in its first frame of opening.
@@ -205,6 +209,15 @@ impl TouchLayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // The drawer is modal: its own canvas owns long presses while it is open. Without this,
+        // a row press selects a word in the note behind it and claims the gesture first.
+        if self
+            .ws
+            .upgrade()
+            .is_some_and(|ws| ws.read(cx).mobile.drawer)
+        {
+            return false;
+        }
         if self.ed.read(cx).text_drag_active() {
             self.lifting = true;
             self.more = false;
@@ -528,6 +541,7 @@ impl Render for TouchLayer {
                             .into_any_element(),
                         div()
                             .id(id)
+                            .debug_selector(|| id.to_owned())
                             .absolute()
                             .left(px(c.0 - selection::HANDLE_HIT / 2.))
                             .top(px(c.1 - selection::HANDLE_HIT / 2.))
