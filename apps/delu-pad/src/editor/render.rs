@@ -2435,16 +2435,20 @@ impl Editor {
                 && d.abs() <= view.size.height
             {
                 true => {
-                    let dt = self
-                        .glide
-                        .map_or(1. / 60., |(t, _, _)| t.elapsed().as_secs_f32().min(0.05));
+                    // The glide's step runs on the pinnable motion clock: a test that freezes it
+                    // gets the same scroll at any load.
+                    let age = crate::design::motion::since(self.reveal_clock);
+                    let dt = self.glide.map_or(1. / 60., |(was, _, _)| {
+                        age.saturating_sub(was).as_secs_f32().min(0.05)
+                    });
                     let s = d * (1. - (-dt / 0.06).exp());
                     if s.abs() < px(1.) { d } else { s }
                 }
                 false => d,
             };
             self.page.scroll_by(step);
-            self.glide = (step != d).then(|| (web_time::Instant::now(), at, still));
+            let age = crate::design::motion::since(self.reveal_clock);
+            self.glide = (step != d).then_some((age, at, still));
             if self.glide.is_some() {
                 self.reveal = Some((req, 0));
             }

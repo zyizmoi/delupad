@@ -11266,6 +11266,55 @@ fn text_drag_deadline_snaps(
     assert_eq!(moving, (false, false), "the deadline snapped at {level:?}");
 }
 
+/// The drag's springs and its 450 ms deadline run on the pinnable motion clock: one frame with
+/// that clock frozen past the deadline snaps the held run, however long the machine took between
+/// frames. (The executor's 470 ms snap task is a separate, test-clock path, covered above.)
+#[gpui::test]
+fn a_frozen_clock_past_the_drag_deadline_snaps_the_run(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::set_reflow_for_test(true);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nfirst paragraph one two three four five six seven eight nine ten\n\nsecond paragraph eleven twelve thirteen fourteen fifteen sixteen\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, _) = blocks[1];
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, b, 8);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    let moving = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            (e.text_drag_moving_debug(), e.text_drag_closing_debug())
+        })
+    };
+    assert!(moving(cx).0, "the held run glides before the deadline");
+    // The deadline is motion time: the pinned clock at 0 holds the springs; at 520 ms one frame
+    // snaps them, with no real time involved.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(520)));
+    draw(cx, &ws, (1200., 800.));
+    let after = moving(cx);
+    assert_eq!(
+        after,
+        (false, false),
+        "a frozen clock past the deadline did not snap the run: {after:?}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
 #[gpui::test]
 fn text_drag_deadline_snaps_at_off(cx: &mut TestAppContext) {
     text_drag_deadline_snaps(cx, crate::design::motion::Level::Off, 1200.);

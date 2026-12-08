@@ -209,6 +209,9 @@ impl CarryShape {
 
 pub(super) struct TextDrag {
     pub source: Selection,
+    /// The pinnable motion clock's start for this drag (the press): its deadline runs on that
+    /// clock, not on real time.
+    started: Instant,
     pub press: Point<Pixels>,
     pub at: Point<Pixels>,
     pub phase: Phase,
@@ -240,8 +243,9 @@ pub(super) struct TextDrag {
     plain: bool,
     /// One bounded wake at the spring deadline; dropped with the drag.
     snap_task: Option<Task<()>>,
-    /// The deadline and epoch of the one settling task for this drag.
-    snap_deadline: Option<Instant>,
+    /// The deadline (as the pinnable motion clock's remaining time) and epoch of the one
+    /// settling task for this drag: a frozen clock past it snaps at once.
+    snap_after: Option<Duration>,
     snap_epoch: u64,
     /// One repaint is due after the deadline snaps mid-flight springs.
     needs_frame: bool,
@@ -253,6 +257,7 @@ impl TextDrag {
     fn new(source: Selection, press: Point<Pixels>) -> Self {
         TextDrag {
             source,
+            started: motion::now(),
             press,
             at: press,
             phase: Phase::Armed,
@@ -269,7 +274,7 @@ impl TextDrag {
             inline: false,
             plain: false,
             snap_task: None,
-            snap_deadline: None,
+            snap_after: None,
             snap_epoch: 0,
             needs_frame: false,
             forced_frames: 0,
@@ -315,8 +320,11 @@ struct Reflow {
     shift: f32,
     shift_vel: f32,
     shift_to: f32,
-    last: Instant,
-    deadline: Instant,
+    /// The pinnable motion clock's start for this slot: tests freeze it, so a step and the
+    /// 450 ms deadline do not depend on how long the machine took between frames.
+    started: Instant,
+    /// This slot's motion age at the last step, for the frame's delta.
+    age: Duration,
     settled: bool,
 }
 
@@ -409,8 +417,8 @@ impl Reflow {
             shift: 0.,
             shift_vel: 0.,
             shift_to: 0.,
-            last: Instant::now(),
-            deadline: Instant::now() + Duration::from_millis(450),
+            started: motion::now(),
+            age: Duration::ZERO,
             settled: false,
         };
         r.retarget(None, None);
@@ -489,8 +497,8 @@ impl Reflow {
         }
         self.shift_to =
             (f32::from(self.target_rows) - f32::from(self.old_rows)) * f32::from(self.line_height);
-        self.last = Instant::now();
-        self.deadline = Instant::now() + Duration::from_millis(450);
+        self.started = motion::now();
+        self.age = Duration::ZERO;
         if motion::level() == motion::Level::Off {
             self.snap();
         } else {
@@ -555,13 +563,13 @@ impl Reflow {
             self.snap();
             return false;
         }
-        let now = Instant::now();
-        if now >= self.deadline {
+        let age = motion::since(self.started);
+        if age >= Duration::from_millis(450) {
             self.snap();
             return false;
         }
-        let dt = (now - self.last).as_secs_f32().min(0.04);
-        self.last = now;
+        let dt = age.saturating_sub(self.age).as_secs_f32().min(0.04);
+        self.age = age;
         let (
             from,
             vel,
@@ -638,8 +646,11 @@ struct GapReflow {
     shift: f32,
     shift_vel: f32,
     shift_to: f32,
-    last: Instant,
-    deadline: Instant,
+    /// The pinnable motion clock's start for this slot: tests freeze it, so a step and the
+    /// 450 ms deadline do not depend on how long the machine took between frames.
+    started: Instant,
+    /// This slot's motion age at the last step, for the frame's delta.
+    age: Duration,
     settled: bool,
 }
 
@@ -711,8 +722,8 @@ impl GapReflow {
             shift: 0.,
             shift_vel: 0.,
             shift_to: 0.,
-            last: Instant::now(),
-            deadline: Instant::now() + Duration::from_millis(450),
+            started: motion::now(),
+            age: Duration::ZERO,
             settled: true,
         };
         g.retarget(0);
@@ -763,8 +774,8 @@ impl GapReflow {
         }
         self.shift_to =
             (f32::from(self.target_rows) - f32::from(self.old_rows)) * f32::from(self.line_height);
-        self.last = Instant::now();
-        self.deadline = Instant::now() + Duration::from_millis(450);
+        self.started = motion::now();
+        self.age = Duration::ZERO;
         if motion::level() == motion::Level::Off {
             self.snap();
         } else {
@@ -785,8 +796,8 @@ impl GapReflow {
             self.wrap[i] = false;
         }
         self.shift_to = 0.;
-        self.last = Instant::now();
-        self.deadline = Instant::now() + Duration::from_millis(450);
+        self.started = motion::now();
+        self.age = Duration::ZERO;
         if motion::level() == motion::Level::Off {
             self.snap();
         } else {
@@ -818,13 +829,13 @@ impl GapReflow {
             self.snap();
             return false;
         }
-        let now = Instant::now();
-        if now >= self.deadline {
+        let age = motion::since(self.started);
+        if age >= Duration::from_millis(450) {
             self.snap();
             return false;
         }
-        let dt = (now - self.last).as_secs_f32().min(0.04);
-        self.last = now;
+        let dt = age.saturating_sub(self.age).as_secs_f32().min(0.04);
+        self.age = age;
         let (
             from,
             vel,
@@ -1312,7 +1323,14 @@ impl Editor {
             return;
         }
         if let Some(d) = self.text_drag.as_mut() {
-            d.snap_deadline = Some(Instant::now() + Duration::from_millis(470));
+            // A frozen clock past the hold's deadline (a test's 520 ms) snaps at once; real
+            // time waits the 470 ms on the frame loop's own clock.
+            let wait = if motion::frozen() {
+                Duration::from_millis(470).saturating_sub(motion::since(d.started))
+            } else {
+                Duration::from_millis(470)
+            };
+            d.snap_after = Some(wait);
             d.snap_epoch += 1;
         }
         self.schedule_snap(cx);
@@ -1328,21 +1346,17 @@ impl Editor {
             return;
         }
         let task = cx.spawn(async move |this, cx| {
-            while let Some((deadline, epoch)) = this
+            while let Some((wait, epoch)) = this
                 .update(cx, |e, _| {
                     let d = e.text_drag.as_ref()?;
                     Some((
-                        d.snap_deadline
-                            .unwrap_or_else(|| Instant::now() + Duration::from_millis(470)),
+                        d.snap_after.unwrap_or(Duration::from_millis(470)),
                         d.snap_epoch,
                     ))
                 })
                 .ok()
                 .flatten()
             {
-                let wait = deadline
-                    .checked_duration_since(Instant::now())
-                    .unwrap_or_default();
                 if wait > Duration::ZERO {
                     cx.background_executor().timer(wait).await;
                 }
@@ -1355,7 +1369,7 @@ impl Editor {
                             return false;
                         }
                         d.snap_task = None;
-                        d.snap_deadline = None;
+                        d.snap_after = None;
                         let mut changed = false;
                         if let Some(r) = d.reflow.as_mut()
                             && !r.settled
@@ -2342,7 +2356,9 @@ impl Editor {
     /// Unlike a selection drag, the selection does not follow: only the target
     /// under the pointer changes.
     pub(super) fn text_drag_autoscroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((phase, at)) = self.text_drag.as_ref().map(|d| (d.phase, d.at)) else {
+        let Some((phase, at, started)) =
+            self.text_drag.as_ref().map(|d| (d.phase, d.at, d.started))
+        else {
             return;
         };
         if phase != Phase::Moving {
@@ -2362,11 +2378,11 @@ impl Editor {
             self.drag_scrolled = None;
             return;
         };
-        let now = Instant::now();
+        let age = motion::since(started);
         let dt = self
             .drag_scrolled
-            .map_or(0., |t| (now - t).as_secs_f32().min(0.05));
-        self.drag_scrolled = Some(now);
+            .map_or(0., |was| age.saturating_sub(was).as_secs_f32().min(0.05));
+        self.drag_scrolled = Some(age);
         self.page.scroll_by(px(dir * SPEED * dt));
         self.update_text_drag_target(at, window, cx);
         window.request_animation_frame();
