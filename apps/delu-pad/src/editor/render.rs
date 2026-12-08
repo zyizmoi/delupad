@@ -2452,6 +2452,13 @@ impl Editor {
     /// [`motion::FOG_ALPHA`] for the rest, crossfading over
     /// [`motion::FOG_FADE`] from the rows lit before. Gentle switches at once.
     fn item_fog(&self, ix: usize) -> f32 {
+        // W3's veil lies over the body's blocks outside the caret's paragraph
+        // (design/motion.md, "W3 Paragraph fog"). The title and the rest of the
+        // header are not blocks, so they stay at full ink wherever the caret is,
+        // and never crossfade with it.
+        if !matches!(self.items.get(ix), Some(Item::Block { .. })) {
+            return 0.;
+        }
         let Some(now) = self.lit else { return 0. };
         let lit = |r: (usize, usize)| (r.0..=r.1).contains(&ix);
         match self.lit_fade {
