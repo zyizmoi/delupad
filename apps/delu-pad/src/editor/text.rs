@@ -191,8 +191,8 @@ impl TextLayout {
         let line = *self.line_rows.get(li)?;
         let (start, wrapped) = self.lines.get(li)?;
         let local = ri - line.first;
-        let (a, xa) = row_start_byte(wrapped, local);
-        let (b, xb) = row_start_byte(wrapped, local + 1);
+        let (a, xa) = row_start_byte(wrapped, local, line.rtl);
+        let (b, xb) = row_start_byte(wrapped, local + 1, line.rtl);
         let width = xb - xa;
         let align = if self.align == Align::Left && bidi::rtl_line(&wrapped.text) {
             Align::Right
@@ -236,8 +236,11 @@ impl TextLayout {
             return 0;
         };
         let local_byte = index.saturating_sub(*start);
-        let row_local = if bidi::has_rtl(&wrapped.text) {
-            let mut starts: Vec<usize> = row_starts(wrapped).into_iter().map(|(b, _)| b).collect();
+        let row_local = if line.rtl {
+            let mut starts: Vec<usize> = row_starts_given(wrapped, true)
+                .into_iter()
+                .map(|(b, _)| b)
+                .collect();
             starts.push(wrapped.len());
             starts
                 .partition_point(|b| *b <= local_byte)
@@ -311,7 +314,7 @@ impl TextLayout {
         let (start, line) = &self.lines[r.hard];
         let i = index.saturating_sub(*start);
         let l = &line.unwrapped_layout;
-        if bidi::has_rtl(&line.text)
+        if self.line_rows[r.hard].rtl
             && let Some(x) = bidi::x_for_index(l, &line.text, r.x0..r.x1, i)
         {
             return x;
@@ -411,7 +414,7 @@ impl TextLayout {
         let (start, line) = &self.lines[r.hard];
         let x = window_x - self.bounds.left() - r.align_dx + r.x0;
         let l = &line.unwrapped_layout;
-        let rtl = if bidi::has_rtl(&line.text) {
+        let rtl = if self.line_rows[r.hard].rtl {
             bidi::index_for_x(l, &line.text, r.x0..r.x1, x)
         } else {
             None
@@ -446,7 +449,7 @@ impl TextLayout {
             };
             // Right-to-left text: the range may cover several pieces of the
             // row, and the line ends on its left.
-            if bidi::has_rtl(&line.text) {
+            if self.line_rows[r.hard].rtl {
                 let l = &line.unwrapped_layout;
                 let mut parts = bidi::ranges_for(l, &line.text, r.x0..r.x1, a - start..b - start);
                 if parts.is_empty() {
@@ -486,13 +489,19 @@ impl TextLayout {
 /// leftmost glyph of a right-to-left row is its last character, so there the
 /// row starts at the smallest byte offset drawn in it.
 fn row_starts(line: &WrappedLine) -> Vec<(usize, Pixels)> {
+    row_starts_given(line, bidi::has_rtl(&line.text))
+}
+
+/// [`row_starts`] with the line's right-to-left test already known: a hot per-row caller
+/// scans the line's text once per line, not once per row.
+fn row_starts_given(line: &WrappedLine, rtl: bool) -> Vec<(usize, Pixels)> {
     let layout = &line.unwrapped_layout;
     let mut out = vec![(0, px(0.))];
     for b in line.wrap_boundaries() {
         let g = &layout.runs[b.run_ix].glyphs[b.glyph_ix];
         out.push((g.index, g.position.x));
     }
-    if out.len() > 1 && bidi::has_rtl(&line.text) {
+    if out.len() > 1 && rtl {
         let mut wraps = line.wrap_boundaries().iter().peekable();
         let mut row = 0;
         for (run_ix, run) in layout.runs.iter().enumerate() {
@@ -516,10 +525,10 @@ fn row_starts(line: &WrappedLine) -> Vec<(usize, Pixels)> {
 /// The byte and x where row `row` of a hard line starts (row `line.rows` is the line's end).
 /// Left-to-right lines read their wrap boundaries directly; a right-to-left line's rows are
 /// known by their leftmost byte, so it takes the full start list.
-fn row_start_byte(line: &WrappedLine, row: usize) -> (usize, Pixels) {
+fn row_start_byte(line: &WrappedLine, row: usize, rtl: bool) -> (usize, Pixels) {
     let end = (line.len(), line.unwrapped_layout.width);
-    if bidi::has_rtl(&line.text) {
-        let mut starts: Vec<(usize, Pixels)> = row_starts(line);
+    if rtl {
+        let mut starts: Vec<(usize, Pixels)> = row_starts_given(line, true);
         starts.push(end);
         return starts.get(row).copied().unwrap_or(end);
     }
@@ -627,6 +636,10 @@ impl LayoutCache {
     /// A block's visual rows and per-line row tops, reused while its shaped lines (the same
     /// `Rc`), the alignment, the width and the placeholder state are what they were. A frame
     /// that scrolls or blinks otherwise walks every line of every visible block again.
+    /// The rows for a frame whose paint window is `paint`, reusing the built band when it
+    /// still holds that window: a small scroll that stays inside the overdraw costs no row
+    /// rebuild (hysteresis). A whole-block caller passes `paint == None` and reuses only a
+    /// whole-block map.
     fn rows_for(
         &self,
         id: BlockId,
@@ -634,20 +647,27 @@ impl LayoutCache {
         align: Align,
         width: Pixels,
         placeholder: bool,
-        window: Option<(usize, usize)>,
-    ) -> Option<(Rc<Vec<Row>>, Rc<Vec<Vec<Pixels>>>)> {
+        paint: Option<(usize, usize)>,
+    ) -> Option<(Rc<Vec<Row>>, Rc<Vec<Vec<Pixels>>>, Option<(usize, usize)>)> {
         let c = self.rows.get(&id)?;
-        let hit = Rc::ptr_eq(&c.lines, lines)
+        let holds = match (c.window, paint) {
+            (Some((band_first, band_count)), Some((first, count))) => {
+                first >= band_first && first.saturating_add(count) <= band_first + band_count
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        let hit = holds
+            && Rc::ptr_eq(&c.lines, lines)
             && c.align == align
             && c.width_bits == f32::from(width).to_bits()
-            && c.placeholder == placeholder
-            && c.window == window;
+            && c.placeholder == placeholder;
         #[cfg(test)]
         if hit {
             self.rows_reused
                 .set(self.rows_reused.get().saturating_add(1));
         }
-        hit.then(|| (c.rows.clone(), c.tops.clone()))
+        hit.then(|| (c.rows.clone(), c.tops.clone(), c.window))
     }
 
     /// Keeps the rows just built for `id`, bounded like the shaped blocks they come from.
@@ -879,6 +899,9 @@ struct LineRows {
     rows: usize,
     /// Every row is exactly the line height (a plain wrapped line).
     uniform: bool,
+    /// The line holds right-to-left text: its rows come from the leftmost byte of each
+    /// glyph run, not from a wrap boundary. Computed once per shape, not once per row.
+    rtl: bool,
 }
 
 #[derive(Clone)]
@@ -1047,8 +1070,8 @@ impl Prepared {
             };
             let mut y = self.row_top(at);
             for r in local_from..local_to {
-                let (a, xa) = row_start_byte(wrapped, r);
-                let (b, xb) = row_start_byte(wrapped, r + 1);
+                let (a, xa) = row_start_byte(wrapped, r, line.rtl);
+                let (b, xb) = row_start_byte(wrapped, r + 1, line.rtl);
                 let rw = xb - xa;
                 let align_dx = match line_align {
                     Align::Left => px(0.),
@@ -2339,7 +2362,9 @@ impl Element for RichTextElement {
                     // Row heights: the line box grows to contain equation boxes.
                     let layout = &l.unwrapped_layout;
                     let base = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
-                    let mut cuts: Vec<usize> = row_starts(&l).into_iter().map(|r| r.0).collect();
+                    let rtl = bidi::has_rtl(&l.text);
+                    let mut cuts: Vec<usize> =
+                        row_starts_given(&l, rtl).into_iter().map(|r| r.0).collect();
                     cuts.push(len + 1);
                     let (line_first, line_top, line_len) = (rows.len(), h, cuts.len() - 1);
                     let mut uniform = true;
@@ -2369,6 +2394,7 @@ impl Element for RichTextElement {
                         height: h - line_top,
                         rows: line_len,
                         uniform,
+                        rtl,
                     });
                     w = w.max(l.width());
                     out.push((start, l));
@@ -2486,16 +2512,18 @@ impl Element for RichTextElement {
             let (build_first, build_count) =
                 p.window_rows(top - self.overdraw, bottom + self.overdraw);
             let window = (build_first, build_count);
+            // A frame paints the mask's rows and keeps the band this block last built;
+            // while the mask stays inside that band the rows are reused as they are.
             let cached = self.cache.borrow().rows_for(
                 self.id,
                 &p.lines,
                 self.align,
                 bounds.size.width,
                 showing_placeholder,
-                Some(window),
+                Some((first, count)),
             );
-            let (rows, tops) = if let Some(hit) = cached {
-                hit
+            let (rows, tops, built) = if let Some((rows, tops, band)) = cached {
+                (rows, tops, band.unwrap_or(window))
             } else {
                 let (rows, tops) = p.build_window(
                     build_first,
@@ -2514,9 +2542,9 @@ impl Element for RichTextElement {
                     rows.clone(),
                     tops.clone(),
                 );
-                (rows, tops)
+                (rows, tops, window)
             };
-            (rows, tops, Some(RowWindow { first, count }), build_first)
+            (rows, tops, Some(RowWindow { first, count }), built.0)
         } else {
             let cached = self.cache.borrow().rows_for(
                 self.id,
@@ -2526,8 +2554,8 @@ impl Element for RichTextElement {
                 showing_placeholder,
                 None,
             );
-            let (rows, tops) = if let Some(hit) = cached {
-                hit
+            let (rows, tops) = if let Some((rows, tops, _)) = cached {
+                (rows, tops)
             } else {
                 let mut rows = Vec::new();
                 let mut tops: Vec<Vec<Pixels>> = vec![Vec::new(); p.lines.len()];
@@ -4289,6 +4317,7 @@ mod window_tests {
                 height,
                 rows: n,
                 uniform: rows[first..].iter().all(|(h, _)| *h == px(20.)),
+                rtl: false,
             });
             top += height;
         }
