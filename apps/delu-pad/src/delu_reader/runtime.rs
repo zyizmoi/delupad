@@ -12,6 +12,10 @@ const DAY_MS: u64 = 86_400_000;
 /// What one relation check is expected to cost before any has run today: a cent is about ten Haiku checks.
 const RELATION_ESTIMATE: u64 = 1_000;
 
+/// The least a reader run is expected to cost for the daily cap's arithmetic: the same tenth of a
+/// cent as a relation check, so a cap about to be used cannot let two runs through.
+const AUTO_FLOOR: u64 = 1_000;
+
 /// The ledger the reader and the relation checks share, so both spend from the one daily cap.
 pub(crate) type SharedSpend = std::rc::Rc<std::cell::RefCell<Spend>>;
 
@@ -42,6 +46,9 @@ pub(crate) struct Spend {
     usage: Usage,
     /// The dearest run so far today: the guess for what the next one costs.
     dearest: MicroUsd,
+    /// Room set aside for automatic runs that are still out: their cost is not recorded yet, so
+    /// without this two runs could both pass a nearly used cap.
+    reserved: MicroUsd,
 }
 
 impl Spend {
@@ -55,6 +62,7 @@ impl Spend {
             run_day: 0,
             usage: Usage::default(),
             dearest: MicroUsd(0),
+            reserved: MicroUsd(0),
         }
     }
 
@@ -110,10 +118,41 @@ impl Spend {
         )
     }
 
-    /// True while another automatic run fits under today's cap.
+    /// True while another automatic run fits under today's cap, with the room already promised to
+    /// runs still out counted against it.
     pub(crate) fn allows_auto(&self, now_ms: u64) -> bool {
         let day = self.day(now_ms);
-        !self.budget.exhausted(day) && self.budget.allows(day, self.dearest_today(day))
+        let estimate = self.auto_estimate(day);
+        !self.budget.exhausted(day)
+            && self
+                .budget
+                .allows(day, MicroUsd(self.reserved.0.saturating_add(estimate.0)))
+    }
+
+    /// Sets aside room for one automatic run before it is sent. `None` when today's cap cannot
+    /// hold one more; the reservation is given back with [`Spend::release_auto`] when it lands.
+    pub(crate) fn reserve_auto(&mut self, now_ms: u64) -> Option<MicroUsd> {
+        let day = self.day(now_ms);
+        let estimate = self.auto_estimate(day);
+        if self.budget.exhausted(day)
+            || !self
+                .budget
+                .allows(day, MicroUsd(self.reserved.0.saturating_add(estimate.0)))
+        {
+            return None;
+        }
+        self.reserved = MicroUsd(self.reserved.0.saturating_add(estimate.0));
+        Some(estimate)
+    }
+
+    /// Gives a reservation back: the run landed (and its cost is recorded), failed, or never went.
+    pub(crate) fn release_auto(&mut self, reserved: MicroUsd) {
+        self.reserved = MicroUsd(self.reserved.0.saturating_sub(reserved.0));
+    }
+
+    /// What one automatic run is expected to cost: today's dearest, or a floor before any ran.
+    fn auto_estimate(&self, day: u64) -> MicroUsd {
+        self.dearest_today(day).max(MicroUsd(AUTO_FLOOR))
     }
 
     fn dearest_today(&self, day: u64) -> MicroUsd {
@@ -285,6 +324,20 @@ mod tests {
         let mut s = Spend::new(15, 0);
         s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0));
         assert!(!s.allows_auto(T0 + 1));
+    }
+
+    /// Two automatic runs that start before either lands cannot both pass a cap that holds one of
+    /// them: the first reserves the room the next would need.
+    #[test]
+    fn an_automatic_run_reserves_its_room_before_it_is_sent() {
+        let mut s = Spend::new(20, 0);
+        s.record(T0, "claude-haiku-5-5", &run(1_000_000, 0));
+        let first = s.reserve_auto(T0).expect("ten of twenty cents fit");
+        assert!(!s.allows_auto(T0), "the room is promised: no second run");
+        assert_eq!(s.reserve_auto(T0), None, "a second run would overshoot");
+        s.release_auto(first);
+        assert!(s.allows_auto(T0), "given back, the room is there");
+        assert!(s.reserve_auto(T0).is_some());
     }
 
     #[test]
