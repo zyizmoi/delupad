@@ -8,9 +8,36 @@ use rig_core as rig;
 use rig_reqwest::ReqwestClient;
 
 /// Sends [`HttpRequest`]s on the shared reqwest client. Cheap to clone.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct FetchHttp {
     inner: ReqwestClient,
+}
+
+impl FetchHttp {
+    /// The shared client: the same one the provider calls use, including the Android TLS setup.
+    /// Reqwest's own default builds rustls with `rustls-platform-verifier`, whose Android global
+    /// needs a JNI context nobody passes; a decision-model request then panicked
+    /// ("Expect rustls-platform-verifier to be initialized") on the foreground thread.
+    #[cfg(not(target_family = "wasm"))]
+    fn client() -> ReqwestClient {
+        crate::transport::native_client()
+    }
+
+    /// On the web the transport is the browser's `fetch`, so the plain default is right.
+    #[cfg(target_family = "wasm")]
+    fn client() -> ReqwestClient {
+        ReqwestClient::default()
+    }
+}
+
+impl Default for FetchHttp {
+    fn default() -> Self {
+        // Through `client()` rather than a struct literal so the wasm build, where the native
+        // branch is configured out, is not a derivable `Default` (clippy `derivable_impls`).
+        Self {
+            inner: Self::client(),
+        }
+    }
 }
 
 impl FetchHttp {
