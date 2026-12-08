@@ -5,9 +5,24 @@
 //!
 //! Inert unless `NPE_SHOT` names a PNG: a normal `cargo test` builds no scene and writes nothing.
 //! With it, one scenario renders: `NPE_LIB` (a library folder), `NPE_NOTE` (an entry title or a
-//! Markdown file name), `NPE_SIZE` (`WxH`, default 1440x900), `NPE_WHEEL` (wheel steps of 60 px
-//! before the shot), `NPE_LOOK` (`light`/`dark`). Run one scenario per process, as the capture
-//! scripts do.
+//! Markdown file name), `NPE_SIZE` (`WxH`, default 1440x900) and `NPE_LOOK` (`light`/`dark`).
+//! The page is drawn, then these optional stages run in order and one still frame is captured:
+//!
+//! - `NPE_MOTION` (`off`/`gentle`/`playful`) and `NPE_FOG` (paragraph focus, settled) freeze the
+//!   motion clock at a still state.
+//! - `NPE_FOLD` folds the first heading.
+//! - `NPE_WHEEL` wheel steps of 60 px, or `NPE_SCROLL_PX` one wheel of that many pixels, for
+//!   offsets that cut a row mid-height.
+//! - `NPE_SELECT` `window` (the top visible row's caret to the bottom one), `a:b` (byte offsets in
+//!   the first long text block) or `1` (its first 140 bytes); `NPE_CARET` the same forms plus
+//!   `window-top`, `window-bottom`, `off-top`, `off-bottom` (the rows just outside the mask).
+//! - `NPE_FIND` a query (`window` is the top visible row's first words), `NPE_FIND_INDEX`.
+//! - `NPE_MARGIN` (`comment`/`highlight`) puts a reader card and its underline on the first long
+//!   text block.
+//! - `NPE_GLIDE` a caret jump frozen half way (W2's overlay); `NPE_DRAG` a held text drag with
+//!   its insertion caret.
+//!
+//! Run one scenario per process, as the capture scripts do.
 //!
 //! ```sh
 //! NPE_SHOT=/tmp/shot.png NPE_LIB=/tmp/lib NPE_NOTE=Blocks NPE_SIZE=1000x900 \
@@ -17,10 +32,13 @@
 use crate::app::Workspace;
 use crate::shared_store::SharedStore;
 // No `gpui::*` here: it re-exports a `test` attribute, which would shadow the built-in one.
+use delu_doc::editor::core::{Pos, Selection};
+use delu_doc::model::{BlockId, BlockKind};
 use gpui::{
-    AnyWindowHandle, AppContext, HeadlessAppContext, Modifiers, PlatformInput, ScrollDelta,
-    ScrollEvent, ScrollSource, TouchPhase, point, px,
+    AnyWindowHandle, AppContext, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px,
 };
+use std::time::Duration;
 
 #[test]
 fn note_page_offscreen() {
@@ -39,6 +57,9 @@ fn note_page_offscreen() {
         .unwrap_or("0".into())
         .parse()
         .expect("NPE_WHEEL is a count");
+    let scroll_px: Option<f32> = std::env::var("NPE_SCROLL_PX")
+        .ok()
+        .map(|v| v.parse().expect("NPE_SCROLL_PX is pixels"));
     let dark = std::env::var("NPE_LOOK").unwrap_or("light".into()) == "dark";
 
     let root = delu_doc::app_dirs::reset_test_root("npe-offscreen");
@@ -110,58 +131,35 @@ fn note_page_offscreen() {
     cx.run_until_parked();
     // The note's arrival fade and its pictures run on the real clock and the background
     // executor; a settled frame is what the comparison wants.
-    std::thread::sleep(std::time::Duration::from_millis(600));
+    std::thread::sleep(Duration::from_millis(600));
+    cx.run_until_parked();
+    // A fixed modified time: the header's "edited … ago" would otherwise say "just now" in one
+    // run and "4 min ago" in the next, minutes apart.
+    const EDITED: u64 = 1_577_836_800; // 2020-01-01, UTC
+    handle
+        .update(&mut cx, |workspace, _, cx| {
+            for e in workspace.entries.edit().iter_mut() {
+                e.meta.modified = EDITED;
+            }
+            workspace.shell_sync_props(cx);
+        })
+        .expect("the edited label");
     cx.run_until_parked();
 
-    // A caret or a selection for the shots that need one: the blink's timer never runs on the
-    // test dispatcher, so the caret stays on and the frame is the same every run.
-    if std::env::var("NPE_CARET").is_ok() || std::env::var("NPE_SELECT").is_ok() {
-        handle
-            .update(&mut cx, |workspace, window, cx| {
-                let editor = workspace.editor.clone().expect("an editor");
-                editor.update(cx, |e, cx| {
-                    let unit = e.core.units().into_iter().find(|u| {
-                        u.text
-                            && e.core
-                                .text_of(u.id)
-                                .is_some_and(|t| t.text.chars().count() > 60)
-                    });
-                    if let Some(unit) = unit {
-                        let len = e.core.text_of(unit.id).map_or(0, |t| t.text.len());
-                        let from = 0;
-                        let to = len.min(140);
-                        e.core.sel = if std::env::var("NPE_SELECT").is_ok() {
-                            delu_doc::editor::core::Selection {
-                                anchor: delu_doc::editor::core::Pos::new(unit.id, from),
-                                head: delu_doc::editor::core::Pos::new(unit.id, to),
-                            }
-                        } else {
-                            delu_doc::editor::core::Selection::caret(
-                                delu_doc::editor::core::Pos::new(unit.id, from),
-                            )
-                        };
-                        window.focus(&e.focus, cx);
-                        e.restart_blink(window, cx);
-                        cx.notify();
-                    }
-                });
-            })
-            .expect("the caret");
-        cx.run_until_parked();
-    }
-    // Frames go through `update_window`: `handle.update` leases the workspace (the window's root
-    // view), and a draw renders that root again, which a lease forbids.
     let any: AnyWindowHandle = handle.into();
-    cx.update_window(any, |_, window, cx| {
-        window.draw(cx).clear(cx);
-    })
-    .expect("a frame");
-    for _ in 0..steps {
+    let frame = |cx: &mut HeadlessAppContext| {
+        cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .expect("a frame");
+        cx.run_until_parked();
+    };
+    let wheel = |cx: &mut HeadlessAppContext, delta: f32| {
         cx.update_window(any, |_, window, cx| {
             window.dispatch_event(
                 PlatformInput::Scroll(ScrollEvent {
                     position: point(px(w / 2.), px(h / 2.)),
-                    delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-delta))),
                     modifiers: Modifiers::default(),
                     touch_phase: TouchPhase::Moved,
                     source: ScrollSource::Pointer,
@@ -174,15 +172,362 @@ fn note_page_offscreen() {
         })
         .expect("a wheel step");
         cx.run_until_parked();
+    };
+
+    // ---- the scenario's state
+
+    let level = match std::env::var("NPE_MOTION").ok().as_deref() {
+        Some("off") => Some(crate::design::motion::Level::Off),
+        Some("gentle") => Some(crate::design::motion::Level::Gentle),
+        Some("playful") => Some(crate::design::motion::Level::Playful),
+        _ => None,
+    };
+    if let Some(level) = level {
+        crate::design::motion::set_test_level(Some(level));
+        crate::design::motion::freeze(Some(Duration::ZERO));
     }
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    for _ in 0..3 {
-        cx.update_window(any, |_, window, cx| {
-            window.draw(cx).clear(cx);
-        })
-        .expect("a frame");
+    if std::env::var("NPE_FOG").is_ok() {
+        handle
+            .update(&mut cx, |workspace, _, cx| {
+                workspace.set_paragraph_focus(true, false, cx);
+            })
+            .expect("paragraph focus");
+        // The fog's crossfade is 240 ms; the shot is its settled state.
+        crate::design::motion::freeze(Some(Duration::from_millis(400)));
+    }
+    if std::env::var("NPE_FOLD").is_ok() {
+        handle
+            .update(&mut cx, |workspace, _, cx| {
+                let editor = workspace.editor.clone().expect("an editor");
+                editor.update(cx, |e, cx| {
+                    if let Some(heading) =
+                        e.core.units().into_iter().find(|u| {
+                            matches!(e.core.kind_of(u.id), Some(BlockKind::Heading { .. }))
+                        })
+                    {
+                        e.core.toggle_fold(heading.id);
+                        cx.notify();
+                    }
+                });
+            })
+            .expect("the fold");
         cx.run_until_parked();
     }
+
+    // Scroll first, so the selectors below name what the page shows after it.
+    if let Some(px_down) = scroll_px {
+        wheel(&mut cx, px_down);
+        frame(&mut cx);
+        frame(&mut cx);
+    }
+    for _ in 0..steps {
+        wheel(&mut cx, 60.);
+    }
+
+    let margin = std::env::var("NPE_MARGIN").ok();
+    let find_q = std::env::var("NPE_FIND").ok();
+    let select = std::env::var("NPE_SELECT").ok();
+    let caret = std::env::var("NPE_CARET").ok();
+    if select.is_some() || caret.is_some() || find_q.is_some() || margin.is_some() {
+        handle
+            .update(&mut cx, |workspace, window, cx| {
+                let editor = workspace.editor.clone().expect("an editor");
+                let mut card = None;
+                editor.update(cx, |e, cx| {
+                    // What the frame shows, and the byte forms' block.
+                    let view = e.page.viewport_bounds();
+                    let left = view.left() + px(6.);
+                    let edge = |y| {
+                        e.cache
+                            .borrow()
+                            .iter()
+                            .find(|(_, l)| l.bounds.top() <= y && l.bounds.bottom() > y)
+                            .map(|(id, l)| (*id, l.caret_for(point(left, y)).0))
+                    };
+                    let top = edge(view.top() + px(2.));
+                    let bottom = edge(view.bottom() - px(2.));
+                    let above = edge(view.top() - px(24.));
+                    let below = edge(view.bottom() + px(24.));
+                    let long = e.core.units().into_iter().find(|u| {
+                        u.text
+                            && e.core
+                                .text_of(u.id)
+                                .is_some_and(|t| t.text.chars().count() > 60)
+                    });
+                    let (long_id, long_text) = match long {
+                        Some(u) => (
+                            Some(u.id),
+                            e.core
+                                .text_of(u.id)
+                                .map(|t| t.text.clone())
+                                .unwrap_or_default(),
+                        ),
+                        None => (None, String::new()),
+                    };
+                    // Byte forms land on char boundaries: a selection inside a CJK character
+                    // is not a caret position.
+                    let snap = |id: BlockId, mut i: usize| {
+                        let len = e.core.text_of(id).map_or(0, |t| t.text.len());
+                        i = i.min(len);
+                        while i > 0
+                            && e.core
+                                .text_of(id)
+                                .is_some_and(|t| !t.text.is_char_boundary(i))
+                        {
+                            i -= 1;
+                        }
+                        i
+                    };
+                    let at = |form: &str| match form {
+                        "window-top" => top,
+                        "window-bottom" => bottom,
+                        "off-top" => above,
+                        "off-bottom" => below,
+                        other => other
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|i| long_id.map(|id| (id, snap(id, i)))),
+                    };
+                    // Read before the selection changes: the query for `NPE_FIND=window` is the
+                    // top visible row's first words.
+                    let window_query = top.and_then(|(id, i)| {
+                        e.core
+                            .text_of(id)
+                            .map(|t| t.text.chars().skip(i).take(6).collect::<String>())
+                    });
+                    let selection = match select.as_deref() {
+                        Some("window") => match (top, bottom) {
+                            (Some((a, ai)), Some((b, bi))) => Some((a, ai, b, bi)),
+                            _ => None,
+                        },
+                        Some(form) => at(form).map(|(id, i)| {
+                            let len = e.core.text_of(id).map_or(0, |t| t.text.len());
+                            let end = (i + 140).min(len);
+                            (id, i, id, end)
+                        }),
+                        None => None,
+                    };
+                    if let Some((a, ai, b, bi)) = selection {
+                        e.core.sel = Selection {
+                            anchor: Pos::new(a, ai),
+                            head: Pos::new(b, bi),
+                        };
+                    } else if let Some(form) = caret.as_deref() {
+                        if let Some((id, i)) = at(form) {
+                            e.core.sel = Selection::caret(Pos::new(id, i));
+                        }
+                    }
+                    // A focused editor draws the caret and the selection.
+                    window.focus(&e.focus, cx);
+                    if let Some(q) = &find_q {
+                        let q = if q == "window" {
+                            window_query.clone().unwrap_or_default()
+                        } else {
+                            q.clone()
+                        };
+                        e.open_find(false, window, cx);
+                        e.find_field.update(cx, |f, cx| f.set_text(&q, cx));
+                        e.refresh_find(true, cx);
+                        let ix: usize = std::env::var("NPE_FIND_INDEX")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(0);
+                        if let Some(f) = &mut e.find {
+                            f.current = Some(ix.min(f.matches.len().saturating_sub(1)));
+                        }
+                        // The search field takes the focus; the page's caret stays as set.
+                        window.focus(&e.focus, cx);
+                    }
+                    if let Some(kind) = &margin
+                        && let Some(id) = long_id
+                    {
+                        let kind = if kind == "highlight" {
+                            delu_annot::Kind::Highlight
+                        } else {
+                            delu_annot::Kind::Comment
+                        };
+                        let quote: String = long_text.chars().take(30).collect();
+                        e.margin.by_block.insert(
+                            id.0,
+                            vec![crate::delu_reader::marks::Mark {
+                                ann: "npe-margin".into(),
+                                range: 0..quote.len(),
+                                kind,
+                                quote: quote.clone(),
+                                at: 0,
+                            }],
+                        );
+                        card = Some((id.0, kind, quote));
+                    }
+                    e.restart_blink(window, cx);
+                    cx.notify();
+                });
+                if let Some((block, kind, quote)) = card {
+                    workspace
+                        .reader
+                        .cards
+                        .push(crate::delu_reader::state::Card {
+                            id: "npe-margin".into(),
+                            kind,
+                            label: "Note",
+                            fallacy: None,
+                            title: "A margin card".into(),
+                            body: "One line beside the text.".into(),
+                            question: None,
+                            sources: vec![],
+                            state: delu_annot::State::Open,
+                            thread: vec![],
+                            quote,
+                            block: Some(block),
+                            model: "mock".into(),
+                            at: 0,
+                        });
+                    cx.notify();
+                }
+            })
+            .expect("the scenario state");
+        cx.run_until_parked();
+        frame(&mut cx);
+    }
+
+    if std::env::var("NPE_GLIDE").is_ok() {
+        // A caret jump over blocks, frozen half way: W2's overlay.
+        let (near, far) = cx.update(|app| {
+            let e = ws.read(app).editor.as_ref().expect("an editor").read(app);
+            let ids: Vec<_> = e
+                .core
+                .units()
+                .into_iter()
+                .filter(|u| u.text && u.id != crate::editor::core::TITLE)
+                .map(|u| u.id)
+                .collect();
+            (ids.first().copied(), ids.last().copied())
+        });
+        if let (Some(near), Some(far)) = (near, far) {
+            handle
+                .update(&mut cx, |workspace, window, cx| {
+                    let editor = workspace.editor.clone().expect("an editor");
+                    editor.update(cx, |e, cx| {
+                        e.core.sel = Selection::caret(Pos::new(near, 0));
+                        e.changed(window, cx);
+                    });
+                })
+                .expect("the near caret");
+            frame(&mut cx);
+            frame(&mut cx);
+            crate::design::motion::freeze(Some(Duration::ZERO));
+            handle
+                .update(&mut cx, |workspace, _, cx| {
+                    let editor = workspace.editor.clone().expect("an editor");
+                    editor.update(cx, |e, cx| e.scroll_to_block(far, cx));
+                })
+                .expect("the jump");
+            frame(&mut cx);
+            crate::design::motion::freeze(Some(crate::design::motion::CARET_GLIDE / 2));
+            frame(&mut cx);
+        }
+    }
+
+    if std::env::var("NPE_DRAG").is_ok() {
+        // A held text drag: select a run, press inside it, move into the next block.
+        let points = cx.update(|app| {
+            let ws = ws.read(app);
+            let e = ws.editor.as_ref()?.read(app);
+            let cache = e.cache.borrow();
+            let units: Vec<_> = e
+                .core
+                .units()
+                .into_iter()
+                .filter(|u| u.text && u.id != crate::editor::core::TITLE)
+                .collect();
+            let a = units.first()?;
+            let b = units.get(1).unwrap_or(a);
+            let la = cache.get(&a.id)?;
+            let lb = cache.get(&b.id)?;
+            let text_a = e
+                .core
+                .text_of(a.id)
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
+            let lb_len = e.core.text_of(b.id).map_or(0, |t| t.text.len());
+            let snap = |mut i: usize| {
+                i = i.min(text_a.len());
+                while i > 0 && !text_a.is_char_boundary(i) {
+                    i -= 1;
+                }
+                i
+            };
+            let from = snap(4);
+            let to = snap(13).max(from);
+            let press = la.position_for(snap(6)) + point(px(2.), px(6.));
+            let target = lb.position_for(lb_len.saturating_sub(3)) + point(px(2.), px(6.));
+            Some((a.id, from, to, press, target))
+        });
+        if let Some((id, from, to, press, target)) = points {
+            handle
+                .update(&mut cx, |workspace, window, cx| {
+                    let editor = workspace.editor.clone().expect("an editor");
+                    editor.update(cx, |e, cx| {
+                        e.core.sel = Selection {
+                            anchor: Pos::new(id, from),
+                            head: Pos::new(id, to),
+                        };
+                        window.focus(&e.focus, cx);
+                        cx.notify();
+                    });
+                })
+                .expect("the selection");
+            frame(&mut cx);
+            cx.update_window(any, |_, window, cx| {
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: press,
+                        pressed_button: None,
+                        modifiers: Modifiers::default(),
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: press,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: target,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::default(),
+                    }),
+                    cx,
+                );
+                if window.needs_draw() {
+                    window.draw(cx).clear(cx);
+                }
+            })
+            .expect("the drag");
+            cx.run_until_parked();
+        }
+    }
+
+    // The scrollbar hides 600 ms after the last scroll and fades over 160 ms: settle past both,
+    // or the shot lands on whichever side of the fade each run happens to reach.
+    if scroll_px.is_some() || steps > 0 {
+        for _ in 0..14 {
+            std::thread::sleep(Duration::from_millis(100));
+            frame(&mut cx);
+        }
+    }
+    // The blink's timer never runs on the test dispatcher, so the caret stays on and the frame is
+    // the same every run.
+    std::thread::sleep(Duration::from_millis(300));
+    frame(&mut cx);
+    frame(&mut cx);
+    frame(&mut cx);
     let image = cx
         .update_window(any, |_, window, cx| window.render_offscreen(cx))
         .expect("a window frame")
