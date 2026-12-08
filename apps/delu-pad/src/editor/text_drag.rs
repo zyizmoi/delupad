@@ -1671,7 +1671,7 @@ impl Editor {
             .iter()
             .map(|(row, lo, hi)| {
                 Bounds::new(
-                    point(px(*lo), px(f32::from(*row) * f32::from(line_height) + 2.)),
+                    point(px(*lo), px(f32::from(*row) * f32::from(line_height))),
                     size(px(*hi - *lo), line_height - px(4.)),
                 )
             })
@@ -1827,31 +1827,13 @@ impl Editor {
             };
             (g.block, g.origin)
         };
-        let carry = shape.unwrap_or_else(|| {
+        let mut carry = shape.unwrap_or_else(|| {
             self.text_drag
                 .as_ref()
                 .and_then(|d| d.frame.as_ref())
                 .map(|f| f.carry.clone())
                 .unwrap_or_else(CarryShape::empty)
         });
-        // A pinned same-block carry paints in the opening; its layer is the
-        // words' own bounds, not pointer - grab.
-        let carried_bounds = if carry.key.3 && !carry.words.is_empty() {
-            let mut b: Option<Bounds<Pixels>> = None;
-            for i in 0..carry.words.len() {
-                let p = carry.word_at(i);
-                let r = Bounds::new(p, size(carry.words[i].width, carry.line_height));
-                b = Some(b.map_or(r, |b| {
-                    Bounds::from_corners(
-                        point(b.left().min(r.left()), b.top().min(r.top())),
-                        point(b.right().max(r.right()), b.bottom().max(r.bottom())),
-                    )
-                }));
-            }
-            b.unwrap_or_else(|| self.carried_bounds_for(at, win))
-        } else {
-            self.carried_bounds_for(at, win)
-        };
         let fallback = if d.inline {
             d.reflow
                 .as_ref()
@@ -1875,6 +1857,35 @@ impl Editor {
                 .iter()
                 .map(|b| Bounds::new(b.origin + origin, b.size))
                 .collect()
+        };
+        // The opening is this frame's, not a snapshot from the slot's shape:
+        // a scroll or a reflow between the two would otherwise leave the
+        // carry's origin and the drag frame on different rows (QA 73's one
+        // origin). The pinned words move with it; a cross-block carry still
+        // follows the pointer, only its opening origin is rebased.
+        if let Some(gap) = gap_rects.first() {
+            carry.gap_origin = gap.origin;
+            if carry.key.3 {
+                carry.origin = gap.origin;
+            }
+        }
+        // A pinned same-block carry paints in the opening; its layer is the
+        // words' own bounds, not pointer - grab.
+        let carried_bounds = if carry.key.3 && !carry.words.is_empty() {
+            let mut b: Option<Bounds<Pixels>> = None;
+            for i in 0..carry.words.len() {
+                let p = carry.word_at(i);
+                let r = Bounds::new(p, size(carry.words[i].width, carry.line_height));
+                b = Some(b.map_or(r, |b| {
+                    Bounds::from_corners(
+                        point(b.left().min(r.left()), b.top().min(r.top())),
+                        point(b.right().max(r.right()), b.bottom().max(r.bottom())),
+                    )
+                }));
+            }
+            b.unwrap_or_else(|| self.carried_bounds_for(at, win))
+        } else {
+            self.carried_bounds_for(at, win)
         };
         debug_assert!(
             self.pos_at_drag(at).is_none_or(|(p, _)| p.block == block),
