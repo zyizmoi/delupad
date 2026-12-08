@@ -2635,6 +2635,11 @@ impl Editor {
         carry || source || gap || closing
     }
 
+    /// The paint-only shift a following row gets from the held drag, for the Callout test.
+    pub(crate) fn text_reflow_shift_debug(&self, id: BlockId) -> f32 {
+        self.text_reflow_shift(id).map_or(0., |((_, dy), _)| dy)
+    }
+
     pub(crate) fn can_arm_debug(&self, at: gpui::Point<gpui::Pixels>) -> (bool, bool) {
         let Some((p, _)) = self.pos_at(at) else {
             return (false, false);
