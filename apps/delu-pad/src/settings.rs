@@ -23,25 +23,64 @@ use std::sync::{Arc, LazyLock, RwLock};
 
 // ---- preferences
 
+#[cfg(not(test))]
 static FEISHU: AtomicBool = AtomicBool::new(false);
+#[cfg(not(test))]
 static TYPEWRITER: AtomicBool = AtomicBool::new(false);
+#[cfg(not(test))]
 static PARAGRAPH_FOCUS: AtomicBool = AtomicBool::new(false);
 static PREFS: RwLock<Option<Preferences>> = RwLock::new(None);
+
+#[cfg(test)]
+thread_local! {
+    // The look flags `apply` writes, per test thread: a test beside this one
+    // cannot change the base or the typewriter between two reads.
+    static TEST_FEISHU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TEST_TYPEWRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// The active document theme draws blocks the 飞书 way (else Craft's).
 pub fn feishu() -> bool {
     #[cfg(test)]
-    if let Some(f) = crate::themes::test_base() {
-        return f;
+    {
+        crate::themes::test_base().unwrap_or_else(|| TEST_FEISHU.with(|f| f.get()))
     }
-    FEISHU.load(Ordering::Relaxed)
+    #[cfg(not(test))]
+    {
+        FEISHU.load(Ordering::Relaxed)
+    }
 }
 pub(crate) fn set_base(feishu: bool) {
-    FEISHU.store(feishu, Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        TEST_FEISHU.with(|f| f.set(feishu));
+    }
+    #[cfg(not(test))]
+    {
+        FEISHU.store(feishu, Ordering::Relaxed);
+    }
 }
 /// 打字机模式 is on (typewriter.rs).
 pub fn typewriter() -> bool {
-    TYPEWRITER.load(Ordering::Relaxed)
+    #[cfg(test)]
+    {
+        TEST_TYPEWRITER.with(|f| f.get())
+    }
+    #[cfg(not(test))]
+    {
+        TYPEWRITER.load(Ordering::Relaxed)
+    }
+}
+
+fn set_typewriter(on: bool) {
+    #[cfg(test)]
+    {
+        TEST_TYPEWRITER.with(|f| f.set(on));
+    }
+    #[cfg(not(test))]
+    {
+        TYPEWRITER.store(on, Ordering::Relaxed);
+    }
 }
 /// 段落聚焦 is on (typewriter.rs).
 pub fn paragraph_focus() -> bool {
@@ -476,10 +515,11 @@ fn apply(p: Preferences) {
     // back between a `set_pref` and the frame that acts on it (test_state::fresh starts from here).
     #[cfg(test)]
     TEST_PREFS.with(|t| *t.borrow_mut() = Some(p.clone()));
-    FEISHU.store(p.feishu, Ordering::Relaxed);
+    set_base(p.feishu);
     crate::model::set_untitled(localize(crate::model::UNTITLED));
     crate::design::motion::set_level(crate::design::motion::level_of_setting(&p.motion));
-    TYPEWRITER.store(p.typewriter, Ordering::Relaxed);
+    set_typewriter(p.typewriter);
+    #[cfg(not(test))]
     PARAGRAPH_FOCUS.store(p.paragraph_focus, Ordering::Relaxed);
     VIM.store(p.vim, Ordering::Relaxed);
     VIM_IME.store(p.vim_ime, Ordering::Relaxed);

@@ -16,8 +16,11 @@ use std::collections::HashMap;
 #[cfg(test)]
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::LazyLock;
+#[cfg(not(test))]
+use std::sync::RwLock;
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicI32, AtomicPtr, AtomicU64, Ordering};
-use std::sync::{LazyLock, RwLock};
 
 // ---- what a theme can set
 
@@ -761,6 +764,7 @@ impl Style {
     }
 }
 
+#[derive(Clone)]
 pub struct Theme {
     pub id: String,
     pub name: String,
@@ -804,20 +808,41 @@ pub const BUNDLED: [(&str, &str); 4] = [
     ("obsidian", include_str!("../assets/themes/obsidian.css")),
 ];
 
+#[cfg(not(test))]
 static THEMES: RwLock<Vec<Theme>> = RwLock::new(Vec::new());
+#[cfg(not(test))]
 static ERRORS: RwLock<Vec<String>> = RwLock::new(Vec::new());
+#[cfg(not(test))]
 static ACTIVE: AtomicPtr<Style> = AtomicPtr::new(std::ptr::null_mut());
+#[cfg(not(test))]
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static PLAIN: LazyLock<Style> = LazyLock::new(|| Style::plain(false));
+
+// Tests: the look is per thread, so tests running beside each other cannot change
+// each other's theme, size, font or generation between two reads. The product
+// build has the process-wide statics above and one look, as the app does.
+#[cfg(test)]
+thread_local! {
+    static TEST_THEMES: std::cell::RefCell<Vec<Theme>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TEST_ERRORS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TEST_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static TEST_ALL_LOADED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TEST_DOC_FONT: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
+    static TEST_DOC_STEP: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+    static TEST_DOC_ABS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
 /// The theme being drawn.
 pub fn active() -> &'static Style {
     #[cfg(test)]
-    if let Some(st) = TEST_STYLE.with(|t| t.get()) {
-        return st;
+    {
+        TEST_STYLE.with(|t| t.get()).unwrap_or(&PLAIN)
     }
-    let p = ACTIVE.load(Ordering::Relaxed);
-    if p.is_null() { &PLAIN } else { unsafe { &*p } }
+    #[cfg(not(test))]
+    {
+        let p = ACTIVE.load(Ordering::Relaxed);
+        if p.is_null() { &PLAIN } else { unsafe { &*p } }
+    }
 }
 #[cfg(test)]
 thread_local! { static TEST_STYLE: std::cell::Cell<Option<&'static Style>> = const { std::cell::Cell::new(None) }; }
@@ -852,10 +877,21 @@ pub fn color(i: usize) -> Option<Hsla> {
 /// drawn in, overriding the theme's `font-family` for them. `None` follows
 /// the theme. (Code keeps `pre.font`: a family that reads well as prose is
 /// rarely the one to read code in.)
+#[cfg(not(test))]
 static DOC_FONT: RwLock<Option<&'static str>> = RwLock::new(None);
 
 pub fn set_doc_font(family: &str) {
-    crate::fonts::store(&DOC_FONT, family)
+    #[cfg(test)]
+    {
+        TEST_DOC_FONT.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            *slot = crate::fonts::value(*slot, family);
+        });
+    }
+    #[cfg(not(test))]
+    {
+        crate::fonts::store(&DOC_FONT, family);
+    }
 }
 
 /// The family `key` (`page.font`, `title.font`, `h1.font` …) is drawn in: the
@@ -866,7 +902,18 @@ pub fn doc_font(key: &str) -> &'static str {
 
 /// `doc_font` for a theme that need not be the active one (外观's sample).
 pub fn doc_font_in(st: &Style, key: &str) -> &'static str {
-    pick_font(*DOC_FONT.read().unwrap(), st, key)
+    pick_font(doc_font_choice(), st, key)
+}
+
+fn doc_font_choice() -> Option<&'static str> {
+    #[cfg(test)]
+    {
+        TEST_DOC_FONT.with(|f| *f.borrow())
+    }
+    #[cfg(not(test))]
+    {
+        *DOC_FONT.read().unwrap()
+    }
 }
 
 fn pick_font(chosen: Option<&'static str>, st: &Style, key: &str) -> &'static str {
@@ -882,6 +929,7 @@ fn pick_font(chosen: Option<&'static str>, st: &Style, key: &str) -> &'static st
 /// by the same ratio, so a theme keeps its proportions. Callers scale through
 /// `doc_len`; `Style::num` stays the theme's own value (it is also what a
 /// duplicated theme writes out).
+#[cfg(not(test))]
 static DOC_STEP: AtomicI32 = AtomicI32::new(0);
 
 /// The `Preferences::doc_size` choices and their step: 小 / 标准 / 大 / 特大,
@@ -942,11 +990,28 @@ pub fn custom_size(pref: &str) -> Option<f32> {
         .map(f32::round)
 }
 /// A custom 正文字号 in force, in pt (0: a preset, `DOC_STEP`).
+#[cfg(not(test))]
 static DOC_ABS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 pub fn set_doc_size(pref: &str) {
     let abs = custom_size(pref).unwrap_or(0.).to_bits();
-    let step = DOC_STEP.swap(doc_step(pref), Ordering::Relaxed) != doc_step(pref);
-    if step | (DOC_ABS.swap(abs, Ordering::Relaxed) != abs) {
+    let step = doc_step(pref);
+    #[cfg(test)]
+    let changed = {
+        let before = (
+            TEST_DOC_STEP.with(|c| c.replace(step)),
+            TEST_DOC_ABS.with(|c| c.replace(abs)),
+        );
+        before != (step, abs)
+    };
+    #[cfg(not(test))]
+    let changed = {
+        let before = (
+            DOC_STEP.swap(step, Ordering::Relaxed),
+            DOC_ABS.swap(abs, Ordering::Relaxed),
+        );
+        before != (step, abs)
+    };
+    if changed {
         touch();
     }
 }
@@ -965,13 +1030,30 @@ pub fn doc_len(n: f32) -> f32 {
 pub fn doc_len_in(st: &Style, n: f32) -> f32 {
     let body = st.num("page.size");
     // a custom size is absolute: its step is from this theme's body, so every theme lands on it
-    let abs = f32::from_bits(DOC_ABS.load(Ordering::Relaxed));
+    let (abs, step) = doc_size_state();
     let step = if abs > 0. {
         (abs - body).round() as i32
     } else {
-        DOC_STEP.load(Ordering::Relaxed)
+        step
     };
     scale_len(n, body, step)
+}
+
+fn doc_size_state() -> (f32, i32) {
+    #[cfg(test)]
+    {
+        (
+            f32::from_bits(TEST_DOC_ABS.with(|c| c.get())),
+            TEST_DOC_STEP.with(|c| c.get()),
+        )
+    }
+    #[cfg(not(test))]
+    {
+        (
+            f32::from_bits(DOC_ABS.load(Ordering::Relaxed)),
+            DOC_STEP.load(Ordering::Relaxed),
+        )
+    }
 }
 
 /// Whole pixels keep baselines crisp; step 0 returns `n` untouched.
@@ -983,18 +1065,67 @@ fn scale_len(n: f32, body: f32, step: i32) -> f32 {
 }
 /// Bumped whenever what is drawn may change (the editor re-measures its rows).
 pub fn generation() -> u64 {
-    GENERATION.load(Ordering::Relaxed)
+    #[cfg(test)]
+    {
+        TEST_GENERATION.with(|c| c.get())
+    }
+    #[cfg(not(test))]
+    {
+        GENERATION.load(Ordering::Relaxed)
+    }
 }
 /// Something every theme draws changed (light / dark).
 pub fn touch() {
-    GENERATION.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        TEST_GENERATION.with(|c| c.set(c.get() + 1));
+    }
+    #[cfg(not(test))]
+    {
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
 }
-pub fn themes() -> std::sync::RwLockReadGuard<'static, Vec<Theme>> {
-    THEMES.read().unwrap()
+/// The themes from the last load. The product reads them through the lock; a
+/// test reads its own thread's copy, so a test beside it cannot swap the list.
+pub enum ThemesView {
+    #[cfg(not(test))]
+    Locked(std::sync::RwLockReadGuard<'static, Vec<Theme>>),
+    #[cfg(test)]
+    Test(Vec<Theme>),
+}
+
+impl std::ops::Deref for ThemesView {
+    type Target = Vec<Theme>;
+    fn deref(&self) -> &Vec<Theme> {
+        match self {
+            #[cfg(not(test))]
+            ThemesView::Locked(list) => list,
+            #[cfg(test)]
+            ThemesView::Test(list) => list,
+        }
+    }
+}
+
+pub fn themes() -> ThemesView {
+    #[cfg(test)]
+    {
+        ThemesView::Test(TEST_THEMES.with(|t| t.borrow().clone()))
+    }
+    #[cfg(not(test))]
+    {
+        ThemesView::Locked(THEMES.read().unwrap())
+    }
 }
 /// Files that could not be read at all, from the last load.
 pub fn errors() -> Vec<String> {
-    ERRORS.read().unwrap().clone()
+    #[cfg(test)]
+    {
+        TEST_ERRORS.with(|e| e.borrow().clone())
+    }
+    #[cfg(not(test))]
+    {
+        ERRORS.read().unwrap().clone()
+    }
 }
 /// The themes folder: the top-level folder in front's (W21), else this computer's.
 pub fn dir() -> PathBuf {
@@ -1619,9 +1750,17 @@ fn theme_of(
     }
 }
 
+#[cfg(not(test))]
 static ALL_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn all_loaded() -> bool {
-    ALL_LOADED.load(Ordering::Relaxed)
+    #[cfg(test)]
+    {
+        TEST_ALL_LOADED.with(|c| c.get())
+    }
+    #[cfg(not(test))]
+    {
+        ALL_LOADED.load(Ordering::Relaxed)
+    }
 }
 
 /// Startup reads only the selected theme. The picker requests the full catalog.
@@ -1709,20 +1848,37 @@ pub fn load(selected: &str, all: bool, font_source: impl FnOnce() -> Vec<String>
             }
         }
     }
-    ALL_LOADED.store(all, Ordering::Relaxed);
-    *THEMES.write().unwrap() = list;
-    *ERRORS.write().unwrap() = errors;
+    #[cfg(test)]
+    {
+        TEST_ALL_LOADED.with(|c| c.set(all));
+        TEST_THEMES.with(|t| *t.borrow_mut() = list);
+        TEST_ERRORS.with(|e| *e.borrow_mut() = errors);
+    }
+    #[cfg(not(test))]
+    {
+        ALL_LOADED.store(all, Ordering::Relaxed);
+        *THEMES.write().unwrap() = list;
+        *ERRORS.write().unwrap() = errors;
+    }
     select(selected);
 }
 
 /// Draw with theme `id` (Craft when it is gone); returns the id in use.
 pub fn select(id: &str) -> String {
-    let list = THEMES.read().unwrap();
+    let list = themes();
     let Some(t) = list.iter().find(|t| t.id == id).or_else(|| list.first()) else {
         return "craft".into();
     };
-    ACTIVE.store(t.style as *const Style as *mut Style, Ordering::Relaxed);
-    GENERATION.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        TEST_STYLE.with(|s| s.set(Some(t.style)));
+        touch();
+    }
+    #[cfg(not(test))]
+    {
+        ACTIVE.store(t.style as *const Style as *mut Style, Ordering::Relaxed);
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
     crate::settings::set_base(t.style.feishu);
     t.id.clone()
 }
@@ -1730,7 +1886,7 @@ pub fn select(id: &str) -> String {
 /// The stylesheet of theme `id` as a file the user can edit: their own file,
 /// or for a built-in theme a full copy of it (written now) that replaces it.
 pub fn editable_file(id: &str) -> std::io::Result<PathBuf> {
-    let list = THEMES.read().unwrap();
+    let list = themes();
     let t = list
         .iter()
         .find(|t| t.id == id)
@@ -1747,7 +1903,7 @@ pub fn editable_file(id: &str) -> std::io::Result<PathBuf> {
 
 /// A new theme file copied from `id`, under a new id and name.
 pub fn duplicate(id: &str) -> std::io::Result<(String, PathBuf)> {
-    let list = THEMES.read().unwrap();
+    let list = themes();
     let t = list
         .iter()
         .find(|t| t.id == id)
@@ -1790,9 +1946,7 @@ pub fn duplicate(id: &str) -> std::io::Result<(String, PathBuf)> {
 
 /// Drop the user's copy of a built-in theme (or delete a theme of their own).
 pub fn remove(id: &str) -> std::io::Result<()> {
-    let p = THEMES
-        .read()
-        .unwrap()
+    let p = themes()
         .iter()
         .find(|t| t.id == id)
         .and_then(|t| t.path.clone());
