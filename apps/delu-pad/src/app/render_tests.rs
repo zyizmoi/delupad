@@ -12,6 +12,8 @@ use crate::settings::Page;
 use crate::shared_store::SharedStore;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 
+mod check_nav;
+
 /// A phone, a tablet and a desktop window.
 const SIZES: [(f32, f32); 3] = [(390., 844.), (820., 1100.), (1360., 900.)];
 
