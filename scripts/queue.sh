@@ -2,11 +2,14 @@
 # Run a command through the system-wide pueue queue (docs/development/build-queue.md).
 #
 #   scripts/queue.sh <command…>
+#   scripts/queue.sh --print-group    (prints the group and the environment it would set, then exits)
 #
-# The command becomes one task in the `rust` group (DELU_QUEUE_GROUP overrides the group) and runs
-# with the caller's working directory and environment. Its output is streamed back here with
-# `pueue follow`, and this script exits with the task's own exit code. Ctrl-C, SIGTERM or SIGHUP
-# kills the queued task before this exits, so a stopped agent does not leave a build running.
+# The command becomes one task in the `rust` group, or in `gate` when it runs in the coordinator's
+# pre-merge gate checkout or the main CI checkout (DELU_QUEUE_GROUP overrides the group), and runs
+# with the caller's working directory and environment. A `rust` task is capped at 6 build jobs and 6
+# test threads unless the caller set those; a `gate` task is uncapped. Its output is streamed back
+# here with `pueue follow`, and this script exits with the task's own exit code. Ctrl-C, SIGTERM or
+# SIGHUP kills the queued task before this exits, so a stopped agent does not leave a build running.
 #
 # It runs the command directly, without the queue, when:
 #   - DELU_QUEUED=1, set inside a queued task (a nested call would wait on itself), or
@@ -45,11 +48,58 @@ in_pueue_task() {
   return 1
 }
 
+# The group a command joins: the coordinator's pre-merge gate checkout and the main CI checkout get
+# their own `gate` slot, so a worker build never waits behind a gate or CI run; every other checkout
+# is `rust`. DELU_QUEUE_GROUP overrides both. Matches on the repository root, which for those two
+# worktrees ends in /internal-worktrees/gate or /internal-worktrees/main-ci (a checkout under one still
+# matches); no extra git call.
+queue_group() {
+  if [ -n "${DELU_QUEUE_GROUP:-}" ]; then
+    printf '%s\n' "$DELU_QUEUE_GROUP"
+    return
+  fi
+  case $1 in
+    */internal-worktrees/gate | */internal-worktrees/gate/* | */internal-worktrees/main-ci | */internal-worktrees/main-ci/*)
+      printf '%s\n' gate
+      ;;
+    *)
+      printf '%s\n' rust
+      ;;
+  esac
+}
+
+# The worker slot's thread cap: a `rust` task runs with 6 build jobs and 6 test threads unless the
+# caller set them, so one worker check and one gate or CI run stay about 24 threads together on the
+# 18-core reference Mac. A `gate` task is uncapped (CI sets its own 3 per Dagu step). `worker_cap`
+# prints the assignments the dry run reports; `apply_worker_cap` exports the same ones.
+worker_cap() {
+  [ "$1" = rust ] || return 0
+  [ -n "${CARGO_BUILD_JOBS:-}" ] || printf '%s\n' CARGO_BUILD_JOBS=6
+  [ -n "${RUST_TEST_THREADS:-}" ] || printf '%s\n' RUST_TEST_THREADS=6
+}
+
+apply_worker_cap() {
+  [ "$1" = rust ] || return 0
+  [ -n "${CARGO_BUILD_JOBS:-}" ] || CARGO_BUILD_JOBS=6
+  [ -n "${RUST_TEST_THREADS:-}" ] || RUST_TEST_THREADS=6
+  export CARGO_BUILD_JOBS RUST_TEST_THREADS
+}
+
+if [ "$#" -eq 1 ] && [ "$1" = --print-group ]; then
+  repo=$(git rev-parse --show-toplevel 2> /dev/null || true)
+  [ -n "$repo" ] || repo=$PWD
+  group=$(queue_group "$repo")
+  printf '%s\n' "$group"
+  worker_cap "$group"
+  exit 0
+fi
+
 if [ "${DELU_QUEUED:-0}" = 1 ] || [ "${DELU_NO_QUEUE:-0}" = 1 ]; then
   exec "$@"
 fi
 if [ "$#" -eq 0 ]; then
   echo "usage: scripts/queue.sh <command…>" >&2
+  echo "       scripts/queue.sh --print-group" >&2
   exit 2
 fi
 if in_pueue_task; then
@@ -59,7 +109,8 @@ fi
 repo=$(git rev-parse --show-toplevel 2> /dev/null || true)
 [ -n "$repo" ] || repo=$PWD
 cwd=$PWD
-group=${DELU_QUEUE_GROUP:-rust}
+group=$(queue_group "$repo")
+apply_worker_cap "$group"
 
 # Wait for a worktree warm in progress. The marker holds the warming script's pid; a marker whose
 # process is gone (or is no longer a warm-worktree.sh) is stale and removed.
@@ -88,8 +139,8 @@ if [ -f "$marker" ]; then
   done
 fi
 
-# One daemon call for reachability and the group list; a missing group is created once with the
-# same parallelism the setup uses (two Rust builds at a time, docs/development/build-queue.md).
+# One daemon call for reachability and the group list; a missing group is created once with the one
+# slot both groups use (rust and gate, docs/development/build-queue.md).
 if ! groups=$(pueue --color never group 2> /dev/null); then
   echo "queue: pueued is not reachable; running directly (no queue)" >&2
   run_direct "$@"
@@ -97,7 +148,7 @@ fi
 case $groups in
   *"Group \"$group\""*) ;;
   *)
-    if ! pueue group add "$group" --parallel 2 > /dev/null 2>&1; then
+    if ! pueue group add "$group" --parallel 1 > /dev/null 2>&1; then
       # Something else may have created it between the two calls.
       groups=$(pueue --color never group 2> /dev/null || true)
       case $groups in
