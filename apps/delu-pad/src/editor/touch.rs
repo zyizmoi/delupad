@@ -91,12 +91,29 @@ impl Editor {
         cx.notify();
     }
 
-    /// Long press then drag extends the word selection to `p`.
+    /// Long press then drag extends the word selection to `p`. The head lands on a word edge,
+    /// a whole word at a time, as Android does; a cross-block move keeps the exact position.
     pub(crate) fn touch_extend_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
         let Some((pos, _)) = self.pos_at(p) else {
             return;
         };
-        self.core.sel.head = pos;
+        let anchor = self.core.sel.anchor;
+        let head = if pos.block == anchor.block {
+            if let Some(text) = self.core.text_of(pos.block).map(|t| &t.text) {
+                let r = core::word_at(text, pos.offset.min(text.len()));
+                let edge = if anchor.offset <= pos.offset {
+                    r.end
+                } else {
+                    r.start
+                };
+                Pos::new(pos.block, edge)
+            } else {
+                pos
+            }
+        } else {
+            pos
+        };
+        self.core.sel.head = head;
         cx.notify();
     }
 
