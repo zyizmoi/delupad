@@ -1499,6 +1499,61 @@ fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContex
     crate::delu_mobile::set_keyboard(0.);
 }
 
+/// Owner, 8 Dec 2026: after opening the sidebar and making a new note, the sidebar could not be
+/// closed. A finger's vertical scroll over the drawer's list (to find the new note) left an
+/// unclaimed pan in `DrawerFlow`; every later settle was then refused, so the drawer stayed on
+/// screen while the app thought it was shut, and the next page drew it too.
+#[gpui::test]
+fn a_finger_scroll_over_the_phone_drawer_does_not_wedge_it_open(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota.\n\nAnd the cost lands on the rent.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    // Pin the settle at its end: the close lands on the frame that starts it, so this test is
+    // about the pan's bookkeeping, not the curve.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_some(),
+        "the drawer is open"
+    );
+    // A finger pans the list up: scroll steps with no sideways movement, so the drawer never
+    // claims them and they stay the list's.
+    let pan = |phase| gpui::ScrollEvent {
+        position: gpui::point(gpui::px(150.), gpui::px(500.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: phase,
+        source: gpui::ScrollSource::Touch,
+    };
+    for phase in [
+        gpui::TouchPhase::Started,
+        gpui::TouchPhase::Moved,
+        gpui::TouchPhase::Ended,
+    ] {
+        cx.simulate_event(pan(phase));
+        cx.run_until_parked();
+    }
+    // The close, through the toggle the owner tapped.
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the toggle shuts it after a scroll"
+    );
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_none(),
+        "the drawer leaves the screen after a scroll"
+    );
+    crate::design::motion::freeze(None);
+}
+
 /// B4: the palette opens with its field focused. After the phone drawer took the IME down as it
 /// opened (or the system Back hid it), the palette asks for it back inside the opening gesture:
 /// before, the field had the focus and no IME, and `input text`/keyevents reached nothing.
@@ -9868,6 +9923,37 @@ fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut Test
     );
 }
 
+/// The end notice is for a check that landed nothing. A streamed reply's notes arrive before the
+/// stream ends, so counting them as "already there" made a check that landed two fresh notes end
+/// by saying "nothing to add" (the owner's live run on the phone, 8 Dec 2026).
+#[gpui::test]
+fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Status;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone hates sitting in traffic, and nobody has ever defended a parking lot in a town square. The evidence is all around us.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    // The mock's whole pace budget: the reply streams a note and then ends.
+    for _ in 0..12 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.status, Status::Idle, "the read is done");
+        assert!(!w.reader.cards.is_empty(), "the check landed a note");
+        assert_eq!(
+            w.reader.notice_text(),
+            None,
+            "notes are the end of the check, not 'nothing to add'"
+        );
+    });
+}
+
 /// A finger that slides off Check me is not a tap: the pill comes back up and no read starts.
 #[gpui::test]
 fn phone_check_is_not_pressed_or_run_when_the_finger_slides_off(cx: &mut TestAppContext) {
@@ -9982,6 +10068,197 @@ fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut Test
             "no check runs from the key's last box"
         );
         assert_eq!(w.reader.error.as_deref(), Some("stopped"));
+    });
+}
+
+/// Android's soft keyboard sends Return as a text commit (`commitText("\n")`), not a key event:
+/// Gboard's Return reached the editor as `inserted="\n"` and `type_text` dropped the newline, so
+/// nothing happened on the phone. The commit now runs the shared `enter` command the desktop
+/// keymap binds, so the title, a list item and a code block answer as they do to a desktop Enter.
+#[gpui::test]
+fn phone_return_from_the_ime_runs_the_shared_enter_command(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    use delu_doc::editor::core::{Pos, Selection, TITLE};
+    use gpui::EntityInputHandler as _;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nRent lands on the tenants.\n\n- [ ] Buy milk.\n\n```rust\n  let x = 1;\n```\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    // The title: Return moves into the body, as the desktop key does, and keeps the title's text.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let end = e.core.doc.title.text.len();
+            e.core.sel = Selection::caret(Pos::new(TITLE, end));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        assert_eq!(e.core.doc.title.text, "Parking", "the title keeps its text");
+        assert_ne!(
+            e.core.sel.head.block, TITLE,
+            "Return in the title moves into the body"
+        );
+        assert!(
+            matches!(e.core.kind_of(e.core.sel.head.block), Some(BlockKind::Text)),
+            "the body block under the caret is a paragraph"
+        );
+        assert_eq!(e.core.sel.head.offset, 0, "the caret starts the paragraph");
+    });
+    // A paragraph: Return makes the next paragraph and inserts no newline character.
+    let body = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| {
+                e.core
+                    .text_of(u.id)
+                    .is_some_and(|t| t.text == "Rent lands on the tenants.")
+            })
+            .map(|u| u.id)
+            .expect("the paragraph")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            let end = e.core.text_of(body).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(body, end));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let here = e
+            .core
+            .text_of(body)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        assert_eq!(
+            here, "Rent lands on the tenants.",
+            "the paragraph keeps its text: no newline character was inserted"
+        );
+        assert_ne!(e.core.sel.head.block, body, "the caret is in a new block");
+        assert_eq!(
+            e.core
+                .text_of(e.core.sel.head.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            "",
+            "the new paragraph is empty"
+        );
+    });
+    // A list item: Return splits it into the next item of the same kind, empty and undone.
+    let todo = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| matches!(e.core.kind_of(u.id), Some(BlockKind::Todo { .. })))
+            .map(|u| u.id)
+            .expect("the list item")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            let end = e.core.text_of(todo).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(todo, end));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        assert_eq!(
+            e.core
+                .text_of(todo)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            "Buy milk.",
+            "the list item keeps its words"
+        );
+        assert_ne!(e.core.sel.head.block, todo, "the caret is in the next item");
+        assert!(
+            matches!(
+                e.core.kind_of(e.core.sel.head.block),
+                Some(BlockKind::Todo { done: false })
+            ),
+            "the next item is a to-do, as the desktop Enter makes it"
+        );
+        assert_eq!(
+            e.core
+                .text_of(e.core.sel.head.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            "",
+            "the next item is empty"
+        );
+    });
+    // A code block: Return stays in the block and carries the line's indentation, as desktop does.
+    let code = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| matches!(e.core.kind_of(u.id), Some(BlockKind::Code { .. })))
+            .map(|u| u.id)
+            .expect("the code block")
+    });
+    let (before, at) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let text = e
+            .core
+            .text_of(code)
+            .map(|t| t.text.clone())
+            .expect("the code's text");
+        let at = text.find("x = 1;").expect("the code line") + "x = 1;".len();
+        (text, at)
+    });
+    let blocks_before = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note is open")
+            .read(cx)
+            .core
+            .units()
+            .len()
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(code, at));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let after = e
+            .core
+            .text_of(code)
+            .map(|t| t.text.clone())
+            .expect("the code's text");
+        let line_start = before[..at].rfind('\n').map_or(0, |i| i + 1);
+        let indent: String = before[line_start..at]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        assert!(
+            after[at..].starts_with(&format!("\n{indent}")),
+            "the code's new line keeps the indent: {after:?}"
+        );
+        assert_eq!(
+            e.core.sel.head.block, code,
+            "the caret stays in the code block: the break is inside it"
+        );
+        assert_eq!(e.core.units().len(), blocks_before, "no block was added");
     });
 }
 
