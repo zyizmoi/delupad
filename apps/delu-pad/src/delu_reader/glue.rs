@@ -122,9 +122,12 @@ fn forget_interrupted_path(path: &str) {
     interrupted().remove(path);
 }
 
-/// A send that never went: every remembered check is spent, so nothing resumes on its own.
-fn forget_interrupted() {
-    interrupted().clear();
+/// The notes with a check left for a resume (tests: one note's blocked send leaves the others).
+#[cfg(test)]
+pub(crate) fn interrupted_paths() -> Vec<String> {
+    let mut paths: Vec<String> = interrupted().keys().cloned().collect();
+    paths.sort();
+    paths
 }
 
 /// The pause before the mock's next piece, given what was already spent on this run.
@@ -656,7 +659,11 @@ impl Workspace {
             // out, and take back a bridge parked for this folder earlier.
             self.reader.park_active();
             let rebuilt = match self.reader.take_parked(top.as_deref()) {
-                Some(b) => Ok(b),
+                Some(mut b) => {
+                    // Parked settings age: the folder may have been left for minutes.
+                    b.apply_settings(crate::settings::prefs().reader.to_settings());
+                    Ok(b)
+                }
                 None => {
                     let mut notes = self.reader_siblings(&path);
                     notes.push((path.clone(), md.clone()));
@@ -1209,6 +1216,11 @@ impl Workspace {
         let Some(path) = self.reader.path.clone() else {
             return;
         };
+        // The run is here and being watched: nothing to resume, and the marker stays for an App
+        // torn down while it runs.
+        if self.reader.reading() {
+            return;
+        }
         let now = super::clock::now_ms();
         let resume = {
             let mut marks = interrupted();
@@ -1226,7 +1238,7 @@ impl Workspace {
                 None => false,
             }
         };
-        if !resume || self.reader.reading() {
+        if !resume {
             return;
         }
         log::info!("reader: resumed the check the last app left for {path:?}");
@@ -1238,7 +1250,7 @@ impl Workspace {
     pub(crate) fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
         // The one path that sends a reader run: none may start while the consent sheet is open.
         if self.reader.consent_held {
-            forget_interrupted();
+            forget_interrupted_path(run.path().as_str());
             return;
         }
         if run.plan().manual {
@@ -1248,7 +1260,7 @@ impl Workspace {
         let key = self.reader_key_for(run.path().as_str());
         let top = self.reader.top.clone();
         let Some(client) = self.reader.bridge_for(top.as_deref()).map(|b| b.client()) else {
-            forget_interrupted();
+            forget_interrupted_path(run.path().as_str());
             return;
         };
         if !self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS {
@@ -1814,8 +1826,10 @@ impl Workspace {
         }
     }
 
-    /// Argue back: the author's words and the mock reader's answer join the thread. False when the
-    /// reply did not start (the note is already being read, or three notes are).
+    /// Argue back: the author's words and the model's answer join the thread. These are the
+    /// author's own words, so the send starts even while the note is being read and while three
+    /// notes are; false only when it cannot start (no note open, no bridge, or the bridge refused
+    /// the words).
     pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) -> bool {
         let Some(path) = self.reader.path.clone() else {
             return false;
@@ -1849,7 +1863,7 @@ impl Workspace {
         };
         let client = b.client();
         let mock = self.reader.mock;
-        self.reader.begin_reply(&key);
+        self.reader.begin_reply(&key, self.reader.top.clone());
         self.reader.set_line_at(&key, None);
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
@@ -1884,7 +1898,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let open = self.note_is_open(key);
+        let reply_top = self.reader.reply_top(key);
         self.reader.end_reply(key);
+        let top = reply_top.unwrap_or_else(|| self.reader.top.clone());
         let model = pending.request().model.model.clone();
         self.reader_log_call("argue_back", &model, ms, &result);
         if let (Ok(r), false) = (&result, self.reader.mock) {
@@ -1892,8 +1908,7 @@ impl Workspace {
         }
         let reply = self
             .reader
-            .bridge
-            .as_ref()
+            .bridge_for(top.as_deref())
             .map(|b| b.finish_reply(pending, result));
         match reply {
             Some(Ok(o)) => match o.ai_error {
@@ -1908,6 +1923,7 @@ impl Workspace {
         if open {
             self.reader_refresh(cx);
         }
+        self.reader.prune_parked();
         self.reader_evaluate(cx);
     }
 

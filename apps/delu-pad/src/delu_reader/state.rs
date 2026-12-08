@@ -119,6 +119,15 @@ impl Progress {
     }
 }
 
+/// Argue back answers on their way for one note, as the note sees them.
+#[derive(Debug, Default)]
+pub(crate) struct Replying {
+    /// How many answers are on their way (the author may send again).
+    pub(crate) count: usize,
+    /// The library folder whose bridge carries them (None for a note with no folder).
+    pub(crate) top: Option<String>,
+}
+
 /// One model run that is out, as the note it belongs to sees it. Runs are kept per note (by the
 /// note's id, which survives a rename), so a check started on one note never speaks for another.
 #[derive(Debug, Default)]
@@ -405,9 +414,10 @@ pub(crate) struct DeluReader {
     /// Every model run that is out, by the id of the note it belongs to: a check keeps its own
     /// note's line, progress and Stop.
     pub(crate) runs: HashMap<String, Run>,
-    /// Notes with an Argue back answer on its way, and how many: several can be out for one note,
-    /// and they never take that note's reader run's place.
-    pub(crate) replies: HashMap<String, usize>,
+    /// Replies out per note: how many answers are on their way, and the library folder whose
+    /// bridge carries them (several replies can be out for one note; they never take that note's
+    /// reader run's place).
+    pub(crate) replies: HashMap<String, Replying>,
     /// The consent sheet is running the request it held: automatic work waits, so a due read
     /// cannot take that send's place (a reply and a due read never share a note's line).
     pub(crate) defer_auto: bool,
@@ -579,7 +589,7 @@ impl DeluReader {
     fn replying_here(&self) -> bool {
         self.note_key()
             .and_then(|k| self.replies.get(k))
-            .is_some_and(|n| *n > 0)
+            .is_some_and(|r| r.count > 0)
     }
 
     /// True while the open note has any answer on its way (a read, or an Argue back reply): the
@@ -590,7 +600,7 @@ impl DeluReader {
 
     /// Whether a note has any answer on its way.
     pub(crate) fn note_active(&self, key: &str) -> bool {
-        self.runs.contains_key(key) || self.replies.get(key).is_some_and(|n| *n > 0)
+        self.runs.contains_key(key) || self.replies.get(key).is_some_and(|r| r.count > 0)
     }
 
     /// How many notes have an answer on its way.
@@ -603,16 +613,26 @@ impl DeluReader {
         self.runs.len() + replies
     }
 
-    /// An Argue back answer was sent for `key`.
-    pub(crate) fn begin_reply(&mut self, key: &str) {
-        *self.replies.entry(key.to_owned()).or_default() += 1;
+    /// An Argue back answer was sent for `key` from `top`.
+    pub(crate) fn begin_reply(&mut self, key: &str, top: Option<String>) {
+        let replying = self.replies.entry(key.to_owned()).or_default();
+        replying.count += 1;
+        replying.top = top;
+    }
+
+    /// The library folder whose bridge carries `key`'s replies, while any is out.
+    pub(crate) fn reply_top(&self, key: &str) -> Option<Option<String>> {
+        self.replies
+            .get(key)
+            .filter(|r| r.count > 0)
+            .map(|r| r.top.clone())
     }
 
     /// An Argue back answer landed for `key`.
     pub(crate) fn end_reply(&mut self, key: &str) {
-        if let Some(n) = self.replies.get_mut(key) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
+        if let Some(replying) = self.replies.get_mut(key) {
+            replying.count = replying.count.saturating_sub(1);
+            if replying.count == 0 {
                 self.replies.remove(key);
             }
         }
@@ -677,16 +697,20 @@ impl DeluReader {
             return;
         };
         let top = self.top.clone();
-        if self.runs.values().any(|r| r.top == top) {
+        let owed = self.runs.values().any(|r| r.top == top)
+            || self.replies.values().any(|r| r.count > 0 && r.top == top);
+        if owed {
             self.parked.push((top, bridge));
         }
     }
 
-    /// Drops parked bridges whose checks have landed.
+    /// Drops parked bridges whose checks and replies have landed.
     pub(crate) fn prune_parked(&mut self) {
-        let runs = &self.runs;
-        self.parked
-            .retain(|(top, _)| runs.values().any(|r| r.top == *top));
+        let (runs, replies) = (&self.runs, &self.replies);
+        self.parked.retain(|(top, _)| {
+            runs.values().any(|r| r.top == *top)
+                || replies.values().any(|r| r.count > 0 && r.top == *top)
+        });
     }
 
     /// Notes that count in the status: open, accepted or pinned (not dismissed).
