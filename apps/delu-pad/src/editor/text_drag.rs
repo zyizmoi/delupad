@@ -2685,7 +2685,7 @@ impl Editor {
             (
                 d.reflow.as_ref().map_or(0., |r| f32::from(r.width)),
                 d.gap_reflow.as_ref().map_or(0., |g| f32::from(g.width)),
-                d.gap_reflow.as_ref().map_or(0., |g| f32::from(g.shift_to)),
+                d.gap_reflow.as_ref().map_or(0., |g| g.shift_to),
                 d.frame.as_ref().map_or(0., |f| f.slot as f32),
             )
         })
