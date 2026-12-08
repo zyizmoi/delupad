@@ -516,7 +516,7 @@ fn note_page_offscreen() {
 
     // The scrollbar hides 600 ms after the last scroll and fades over 160 ms: settle past both,
     // or the shot lands on whichever side of the fade each run happens to reach.
-    if scroll_px.is_some() || steps > 0 {
+    if scroll_px.is_some() || steps > 0 || std::env::var("NPE_GLIDE").is_ok() {
         for _ in 0..14 {
             std::thread::sleep(Duration::from_millis(100));
             frame(&mut cx);
