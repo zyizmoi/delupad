@@ -169,9 +169,9 @@ One pure function decides what back does, in this order (it extends design-notes
 3. Inside Settings on a phone: from a page to the Settings list.
 4. Go back in history.
 5. With an empty back stack and a note open: go to the library.
-6. In the library: leave the app: finish the activity, as the framework does for a Back it does not handle at the root of a task, so the task goes to the background and the next launch starts on the last note.
+6. In the library: send the app to the background (the task moves back; the activity is not finished), as Android does for Back at the root of a task.
 
-The handler stays enabled (`set_back_enabled(true)` at install) and the app finishes the activity in case 6. Reporting the press unhandled is not enough on Android 13+: the window's input method keeps an `OnBackInvoked` callback registered, so an unhandled Back reaches the IME's callback and the app stays (emulator-5554, API 36, 9 Dec 2026). The system's predictive "back to home" animation is therefore not used. Predictive back inside the app (`enableOnBackInvokedCallback="true"` with progress) is out of scope; the manifest keeps `false`.
+The handler stays enabled (`set_back_enabled(true)` at install) and the app moves the task to the back itself in case 6. Reporting the press unhandled is not enough on Android 13+: the window's input method keeps an `OnBackInvoked` callback registered, so an unhandled Back reaches the IME's callback and the app stays (emulator-5554, API 36, 9 Dec 2026). The system's predictive "back to home" animation is therefore not used. Predictive back inside the app (`enableOnBackInvokedCallback="true"` with progress) is out of scope; the manifest keeps `false`.
 
 ### 6.4 Esc
 

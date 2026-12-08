@@ -14,7 +14,7 @@
 
 use crate::*;
 use gpui_android::{AndroidApp, android_app, set_android_app, with_activity};
-use jni::{jni_sig, jni_str};
+use jni::{JValue, jni_sig, jni_str};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) mod power;
@@ -44,17 +44,33 @@ fn seed_library(app: &AndroidApp, root: &Path) {
     }
 }
 
-/// Leave the app with the system Back at the library (navigation spec 6.3 case 6): finish this
-/// activity, the way `Activity.onBackPressed` does at the root of a task. The app cannot leave the
-/// job to the system: Android 13+ routes a Back the app reports unhandled to the window's
-/// `OnBackInvoked` callback, and the focused input method keeps one registered, so the press is
-/// dropped and the app stays (emulator-5554, API 36). The pause before the finish flushes the
-/// open note; the next launch builds a fresh app and opens the note that was left.
+/// Leave the app with the system Back at the library (navigation spec 6.3 case 6): send the task
+/// to the background with `Activity.moveTaskToBack`, as Android does for Back at the root of a
+/// task. The activity stays alive: the reader keeps running, undo and the Forward stack survive,
+/// and coming back resumes where the writer left. The app cannot leave the job to the system:
+/// Android 13+ routes a Back the app reports unhandled to the window's `OnBackInvoked` callback,
+/// and the focused input method keeps one registered, so the press is dropped and the app stays
+/// (emulator-5554, API 36). The pause before this flushes the open note.
+///
+/// `moveTaskToBack` returns false when it cannot move the task; the activity is finished then, so
+/// Back still leaves.
 pub(crate) fn leave_app() {
     let Some(app) = android_app() else {
         return;
     };
-    let done = with_activity(&app, |env, activity| {
+    let done = with_activity(&app, |env, activity| -> anyhow::Result<()> {
+        let moved = env
+            .call_method(
+                activity,
+                jni_str!("moveTaskToBack"),
+                jni_sig!("(Z)Z"),
+                &[JValue::Bool(true)],
+            )?
+            .z()?;
+        if moved {
+            return Ok(());
+        }
+        log::warn!("android: moveTaskToBack returned false; finishing the activity instead");
         env.call_method(activity, jni_str!("finish"), jni_sig!(() -> void), &[])?;
         Ok(())
     });

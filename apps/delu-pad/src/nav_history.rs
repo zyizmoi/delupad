@@ -1398,8 +1398,8 @@ impl Workspace {
                 let _ = me.update(cx, |w, cx| w.android_back(window, cx));
             });
         });
-        // Every press is the app's, the last one included: `BackStep::Unhandled` finishes the
-        // activity itself. Reporting it unhandled is not enough on Android 13+: the window's
+        // Every press is the app's, the last one included: `BackStep::Unhandled` sends the task to
+        // the background itself. Reporting it unhandled is not enough on Android 13+: the window's
         // input method keeps an `OnBackInvoked` callback registered, so the unhandled press goes
         // to it and the app stays (found on emulator-5554, API 36).
         window.set_back_enabled(true);
