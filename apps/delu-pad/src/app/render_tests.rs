@@ -9767,6 +9767,224 @@ fn writing_surface_the_keyboard_toolbar_follows_the_ime(cx: &mut TestAppContext)
     crate::delu_mobile::set_keyboard(0.);
 }
 
+/// A finger's event to the window, as the recognizer dispatches it. GPUI reports a tap as a down
+/// and an up on release, so the check's press and action are the touch layer's. The bool is the
+/// event's `default_prevented`: true when the layer claimed a touch that began on a check.
+fn finger(
+    cx: &mut VisualTestContext,
+    phase: gpui::TouchPhase,
+    from: gpui::Point<gpui::Pixels>,
+    at: gpui::Point<gpui::Pixels>,
+) -> bool {
+    use gpui::InputEvent as _;
+    cx.update(|window, cx| {
+        window
+            .dispatch_event(
+                gpui::TouchDragEvent {
+                    phase,
+                    start_position: from,
+                    position: at,
+                }
+                .to_platform_input(),
+                cx,
+            )
+            .default_prevented
+    })
+}
+
+/// The owner's report: the phone's Check me showed nothing when tapped. The dock's pear pill now
+/// shows the design's 1 px press on touch down, runs the check on release, dims and says
+/// "reading ¶N" while the mock is out, and the count chip says "nothing to add" for a moment when
+/// the read lands nothing (that chip is the phone's status while the dock is under the keyboard).
+#[gpui::test]
+fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Status;
+    use std::time::Duration;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let before = cx
+        .debug_bounds("bb-check")
+        .expect("the phone's Check me pill is drawn");
+    let at = before.center();
+    // touch down: the press shows on this frame, and nothing has run yet
+    assert!(
+        finger(cx, gpui::TouchPhase::Started, at, at),
+        "the touch layer claims a touch that starts on Check me"
+    );
+    draw(cx, &ws, (390., 844.));
+    let pressed = cx
+        .debug_bounds("bb-check")
+        .expect("the pill is still drawn");
+    assert!(
+        (f32::from(pressed.origin.y) - f32::from(before.origin.y) - 1.).abs() < 0.01,
+        "the design's press: 1 px down on touch down ({before:?} -> {pressed:?})"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "the check waits for the finger to lift"
+        )
+    });
+    // release on the pill: the check runs, and the mock's answer is still on its way
+    finger(cx, gpui::TouchPhase::Ended, at, at);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.shell.check_at.get().is_some(), "the release ran Check me");
+        assert_eq!(
+            w.reader.status,
+            Status::Reading,
+            "the mock read is out, so the pill dims and says reading"
+        );
+    });
+    // the mock's whole pace budget is 1.5 s; a step at a time until the run lands
+    for _ in 0..6 {
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.status, Status::Idle, "the read is done");
+        assert_eq!(
+            w.reader.notice_text(),
+            Some("nothing to add"),
+            "the note holds no sentence long enough for the mock to flag"
+        );
+    });
+    assert!(
+        cx.debug_bounds("phone-count-notice").is_some(),
+        "the end shows in the phone's status: the count chip carries the notice"
+    );
+    // its few seconds pass, then the count speaks again
+    cx.executor()
+        .advance_clock(Duration::from_millis(crate::delu_reader::state::NOTICE_MS));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| assert_eq!(w.reader.notice_text(), None));
+    assert!(
+        cx.debug_bounds("phone-count-notice").is_none(),
+        "the notice is gone after its few seconds"
+    );
+}
+
+/// A finger that slides off Check me is not a tap: the pill comes back up and no read starts.
+#[gpui::test]
+fn phone_check_is_not_pressed_or_run_when_the_finger_slides_off(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Status;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let before = cx.debug_bounds("bb-check").expect("Check me is drawn");
+    let at = before.center();
+    assert!(finger(cx, gpui::TouchPhase::Started, at, at));
+    let away = gpui::point(at.x + px(40.), at.y);
+    finger(cx, gpui::TouchPhase::Moved, at, away);
+    draw(cx, &ws, (390., 844.));
+    let up = cx.debug_bounds("bb-check").expect("still drawn");
+    assert_eq!(
+        up.origin.y, before.origin.y,
+        "the pill is back at rest while the finger is off it"
+    );
+    finger(cx, gpui::TouchPhase::Ended, at, away);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "no check from a slide-off"
+        );
+        assert_eq!(w.reader.status, Status::Idle);
+    });
+}
+
+/// The keyboard toolbar's Delu mark is the check while the keyboard is up (the dock is under it).
+/// It shows the press on touch down, thinks (the held Ponder pose, still) while the mock reads,
+/// and a second tap while the read is out stops it, as the design's Check me does.
+#[gpui::test]
+fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Status;
+    use delu_doc::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    let before = cx
+        .debug_bounds("tb-check")
+        .expect("the toolbar's Delu key is drawn");
+    let at = before.center();
+    assert!(
+        finger(cx, gpui::TouchPhase::Started, at, at),
+        "the touch layer claims a touch that starts on the Delu key"
+    );
+    draw(cx, &ws, (390., 844.));
+    let pressed = cx.debug_bounds("tb-check").expect("the key is still drawn");
+    assert!(
+        (f32::from(pressed.origin.y) - f32::from(before.origin.y) - 1.).abs() < 0.01,
+        "1 px down on touch down ({before:?} -> {pressed:?})"
+    );
+    finger(cx, gpui::TouchPhase::Ended, at, at);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| assert_eq!(w.reader.status, Status::Reading));
+    assert!(
+        cx.debug_bounds("tb-check-thinking").is_some(),
+        "the Delu key thinks while the read is out (the design's Ponder, still)"
+    );
+    // a second tap stops the read, as the dimmed Check me does on the desktop
+    let again = cx.debug_bounds("tb-check").expect("still drawn").center();
+    assert!(finger(cx, gpui::TouchPhase::Started, again, again));
+    finger(cx, gpui::TouchPhase::Ended, again, again);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.status, Status::Idle, "the second tap stopped it");
+        assert_eq!(w.reader.error.as_deref(), Some("stopped"));
+    });
+    assert!(
+        cx.debug_bounds("tb-check-thinking").is_none(),
+        "the thinking face is gone once the read is over"
+    );
+    // hiding the keyboard takes the key away: its last box must not run a check from the text
+    // under it (the layer clears the box when the toolbar is not drawn)
+    let old = cx
+        .debug_bounds("tb-check")
+        .expect("the key is drawn")
+        .center();
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("tb-check").is_none(),
+        "the key is gone with the keyboard"
+    );
+    assert!(
+        !finger(cx, gpui::TouchPhase::Started, old, old),
+        "a touch on the text under the key is not the check's"
+    );
+    finger(cx, gpui::TouchPhase::Ended, old, old);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        // the first tap's hop stamp is beside the point; a second check would be Reading again
+        assert_eq!(
+            w.reader.status,
+            Status::Idle,
+            "no check runs from the key's last box"
+        );
+        assert_eq!(w.reader.error.as_deref(), Some("stopped"));
+    });
+}
+
 /// QA 59: a composition the IME finishes without a text edit is committed text, and the smart
 /// punctuation runs on it then — Gboard's "..." stayed three dots. The commit also opens no undo
 /// step that does nothing: one Undo is one visible change, and Redo puts the glyph back.
@@ -16541,6 +16759,77 @@ fn a_first_change_after_a_load_lands_the_new_column_and_keeps_the_note_opaque(
     crate::design::motion::set_reflow_for_test(false);
 }
 
+/// A settled re-wrap asks for nothing: a change that only moves the text column (1440 to 1280
+/// both hold the 620 column, no sidebar) runs on the real clock, lands, and ten idle frames after
+/// it ask for no frame and leave no table behind. A glide leg with nothing to carry (the width
+/// leg, untouched by a column-only move) must not keep `frame` saying moving: the editor would ask
+/// for a frame every frame at rest (web QA 74's follow-up: 10 draws a second on an idle page
+/// after a resize).
+#[gpui::test]
+fn a_settled_rewrap_asks_for_no_frames(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    crate::design::motion::set_reflow_for_test(true);
+    // No sidebar: 1440 and 1280 then share the 620 column and only its place moves.
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    frame(&ws, cx);
+    let (_, _, change, _) = reflow_state(&ws, cx);
+    assert!(
+        change.is_none(),
+        "the walk needs a column move without a width change: {change:?}"
+    );
+    // The glide's frames, on the real clock (the legs age in real time in the app too).
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    frame(&ws, cx);
+    let (active, blocks, change, column) = reflow_state(&ws, cx);
+    let legs = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_legs_debug())
+            .unwrap_or((0, 0, 0, 0))
+    });
+    assert!(
+        !active && blocks == 0 && change.is_none() && column == 0.,
+        "the settled change never cleared: active {active}, {blocks} rows, change {change:?}, column {column:?}, legs (units, waiting, calls, moving) {legs:?}"
+    );
+    // Ten idle frames, nothing else changing. The glide's own requests are taken first: the walk
+    // above is what they were for.
+    ws.read_with(cx, |w, cx| {
+        if let Some(editor) = &w.editor {
+            editor.read(cx).reflow_requests_take();
+        }
+    });
+    let mut requests = 0;
+    for tick in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        requests += ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).reflow_requests_take())
+                .unwrap_or(0)
+        });
+        let (active, blocks, _, column) = reflow_state(&ws, cx);
+        assert!(
+            !active && blocks == 0 && column == 0.,
+            "idle tick {tick} (callbacks {ran}): the settled re-wrap is still moving: active {active}, {blocks} rows, column {column:?}"
+        );
+    }
+    assert_eq!(requests, 0, "a settled re-wrap asked for {requests} frames");
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
 /// At Off a viewport change lands on its own forced frame: cached views are re-rendered, the page
 /// takes the new pane, and no follow-up frame is asked for (web QA 74 N5). The widths share a
 /// margin shape, so the margin has nothing to re-render and the frame asked for is the page's.
@@ -16831,6 +17120,90 @@ fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
         assert!(alt_arrow("editor::MoveLinesDown", "down"));
         assert!(alt_arrow("editor::MoveLinesUp", "up"));
     });
+}
+
+/// A phone note at rest asks for no frames of its own. The emulator measured 57 fps with a note
+/// open and nothing changing (CONSTITUTION Article 2: no work at rest), so the walk this pins is
+/// the phone's own: open a note at 390 x 844 under a finger, raise the keyboard over it as a tap
+/// into the text does, focus the note and put the caret in its body, then leave it — the keyboard
+/// goes and the caret's blink stops with the focus, as it does when the finger leaves the note.
+/// The open's fades and any glide then land on the real clock (the app's legs age in real time
+/// too), and ten more ticks of the frame clock with nothing else changing must run no next-frame
+/// callback the page asked for and no re-wrap request.
+///
+/// The caret's blink is deliberately not in the walk: it is a 10 s animation of its own, and the
+/// emulator's app drew twice a second while it ran and then nothing (measured 8 Dec 2026).
+#[gpui::test]
+fn a_settled_phone_note_asks_for_no_frames(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(0.);
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (390., 844.));
+    // The keyboard comes up over the open note, as it does when the note is tapped into on a
+    // phone: the page lays out again at the shorter height.
+    crate::delu_mobile::set_keyboard(320.);
+    draw(cx, &ws, (390., 844.));
+    // The note is focused with the caret in its body and the keyboard up: the state the emulator
+    // showed drawing at rest.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    // Left alone: the keyboard goes, the window loses the focus (so the blink's next half breaks
+    // off), and the open's fade and any glide land.
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, cx| {
+        window.blur(cx);
+        window.refresh();
+    });
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    draw(cx, &ws, (390., 844.));
+    // Frames still owed by the settle itself, bounded: the walk below starts from rest.
+    for _ in 0..8 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    ws.read_with(cx, |w, cx| {
+        if let Some(editor) = &w.editor {
+            editor.read(cx).reflow_requests_take();
+        }
+    });
+    let mut reflow = 0;
+    for tick in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let state = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).reflow_debug())
+                .unwrap_or((false, 0, None, gpui::px(0.), std::time::Duration::ZERO))
+        });
+        reflow += ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).reflow_requests_take())
+                .unwrap_or(0)
+        });
+        assert_eq!(
+            ran, 0,
+            "idle tick {tick}: the page asked for a frame (re-wrap {state:?})"
+        );
+    }
+    assert_eq!(reflow, 0, "the settled re-wrap asked for {reflow} frames");
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// The code editor's ⌘D family (docs/plans/code-editor-keys.md §4): the word,

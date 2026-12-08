@@ -15,7 +15,7 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, Detached, Hl, Status, UNDO_SECS};
+use super::state::{Card, Detached, Hl, Notice, Status, UNDO_SECS};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -997,6 +997,8 @@ impl Workspace {
         if self.reader_stop_run() {
             return;
         }
+        // a new check: the last one's end notice is stale
+        self.reader.notice = None;
         // the press is answered on this frame: the pear button and Delu hop (design/motion.md, "Check me")
         self.shell.check_at.set(Some(web_time::Instant::now()));
         crate::delu_face::play(crate::delu_face::Moment::Hop, cx);
@@ -1080,6 +1082,7 @@ impl Workspace {
             "critique"
         };
         let mock = self.reader.mock;
+        self.reader.notice = None;
         self.reader.status = Status::Reading;
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
@@ -1119,6 +1122,7 @@ impl Workspace {
         let mock = self.reader.mock;
         let (cancel, cancelled) = futures::channel::oneshot::channel::<()>();
         self.reader.cancel = Some(cancel);
+        self.reader.notice = None;
         self.reader.status = Status::Reading;
         self.reader.progress = Some(super::state::Progress::new(super::clock::now_ms()));
         self.reader_refresh(cx);
@@ -1225,6 +1229,22 @@ impl Workspace {
         self.reader.failure = Some(why.clone());
         self.reader.error = Some(why);
         crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
+        self.mobile_check_sync(cx);
+    }
+
+    /// The phone's Check me controls follow the reader. The keyboard toolbar is a view of its own
+    /// (the touch layer's), so it is told when a read starts or ends: its Delu mark thinks while a
+    /// read is out and is the worried one after a failure.
+    pub(crate) fn mobile_check_sync(&mut self, cx: &mut Context<Self>) {
+        let ui = crate::delu_mobile::CheckUi {
+            reading: self.reader.status == Status::Reading,
+            troubled: self.reader.troubled(),
+        };
+        if self.mobile.check_ui.get() == ui {
+            return;
+        }
+        self.mobile.check_ui.set(ui);
+        self.mobile.notify_layer(cx);
     }
 
     /// The reply moved to a new phase (Delu's face follows: it thinks while the model does).
@@ -1285,6 +1305,7 @@ impl Workspace {
         result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
         cx: &mut Context<Self>,
     ) {
+        let manual = run.plan().manual;
         self.reader.status = Status::Idle;
         // A streamed run showed its notes (and Delu peeked) as they came.
         let streamed = self.reader.progress.take().is_some();
@@ -1309,6 +1330,7 @@ impl Workspace {
         }
         // Delu's face: a run that failed ends in the worried look (which closes the thinking eyes
         // too); one that came through, and had Delu thinking, just closes them.
+        let failed = trouble.is_some();
         match trouble {
             Some(why) => self.reader_trouble(why, cx),
             None if streamed => crate::delu_face::play(crate::delu_face::Moment::Settle, cx),
@@ -1325,11 +1347,41 @@ impl Workspace {
             );
         }
         self.reader_refresh(cx);
+        let added = self.reader.cards.len() > notes_before;
         // a read that landed a note: Delu peeks at the margin, once
-        if self.reader.cards.len() > notes_before {
+        if added {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
         }
+        // A manual check that landed nothing says so in the status line for a moment; the notes
+        // themselves are the end of one that did (design/motion.md, "Check me", Done).
+        if manual && !failed && !added {
+            let at_ms = super::clock::now_ms();
+            self.reader.notice = Some(Notice {
+                text: "nothing to add",
+                at_ms,
+                path: self.reader.path.clone(),
+            });
+            self.reader_notice_expire(at_ms, cx);
+            cx.notify();
+        }
         self.reader_evaluate(cx);
+    }
+
+    /// Clears a check's end notice after [`super::state::NOTICE_MS`]. One timer, and no frame is
+    /// asked for while it waits.
+    fn reader_notice_expire(&mut self, at_ms: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(super::state::NOTICE_MS))
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                if w.reader.notice.as_ref().is_some_and(|n| n.at_ms == at_ms) {
+                    w.reader.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Fair point, Dismiss or Pin on a note.
@@ -1799,6 +1851,7 @@ impl Workspace {
 
     /// Rebuilds the cards from the stored annotations and puts the marks into the editor.
     pub(crate) fn reader_refresh(&mut self, cx: &mut Context<Self>) {
+        self.mobile_check_sync(cx);
         let now = Instant::now();
         self.reader.undo.retain(|(_, until)| *until > now);
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_ref()) else {

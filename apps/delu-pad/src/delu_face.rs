@@ -844,6 +844,13 @@ pub(crate) fn face_in(s: f32, coat: Coat, window: &mut Window) -> Div {
     }
 }
 
+/// Delu thinking, still: the held Ponder pose (eyes open, looking up and aside) drawn without a
+/// moment playing, for a surface that shows the state without asking for frames: the phone's Check
+/// me key while a read is out. At the Reduced level and Off it is the same still drawing.
+pub(crate) fn thinking_at(s: f32, coat: Coat) -> Div {
+    draw(s, thinking_pose(1.), coat, Extra::NONE)
+}
+
 /// Delu in a voice surface at `s` px, holding `h`. `entered` is when the surface got into this
 /// state: the Listening pose opens over `--dur-beat` once and the Worried mouth turns over
 /// `--dur-medium` once; every other swap is at once. It asks for frames only while that one entry

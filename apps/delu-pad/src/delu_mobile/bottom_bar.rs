@@ -3,12 +3,13 @@
 //! 48 px controls, 8 px above and the safe area below. While the reader works the pill says
 //! "reading ¶6"; there is no animation at rest.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use delu_annot::Kind;
 use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 
 use crate::delu_reader::kinds;
@@ -137,6 +138,8 @@ pub(crate) fn phone_bottom_bar(
     safe_bottom: f32,
     width: f32,
     check_dy: f32,
+    check_pressed: bool,
+    check_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     a: BottomBarActions,
 ) -> impl IntoElement + use<> {
     let (s, n, c, sp, sp_up, listening) =
@@ -265,8 +268,9 @@ pub(crate) fn phone_bottom_bar(
                 .id("bb-check")
                 .debug_selector(|| "bb-check".into())
                 .relative()
-                // the pear button's press and hop (`Shell::check_hop`; 0 at rest)
-                .top(px(check_dy))
+                // the pear button's press and hop (`Shell::check_hop`; 0 at rest), and the 1 px
+                // down a finger shows from touch down (design/motion.md, "Press")
+                .top(px(check_dy + if check_pressed { 1. } else { 0. }))
                 .flex_none()
                 .h(px(CONTROL))
                 .when(width >= TIGHT_BELOW, |d| d.px(px(18.)))
@@ -281,6 +285,10 @@ pub(crate) fn phone_bottom_bar(
                 .text_size(px(15.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .cursor_pointer()
+                // the design's working state: the button dims, no spinner. A second tap stops it.
+                .when(reading.is_some(), |d| d.opacity(0.6))
+                // with a mouse, Zed's `.active` is the press; a finger's arrives from the layer
+                .active(|d| d.top(px(1.)))
                 .on_click(move |_, w, cx| c(w, cx))
                 .child(if width < TIGHT_BELOW {
                     div()
@@ -292,7 +300,14 @@ pub(crate) fn phone_bottom_bar(
                         .into_any_element()
                 } else {
                     "Check me".into_any_element()
-                }),
+                })
+                // where the pill paints, for the touch layer's press (it claims the touch, so the
+                // tap is never synthesized and the layer runs the check on release)
+                .child(
+                    canvas(move |b, _, _| check_bounds.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                ),
         )
 }
 
