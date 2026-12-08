@@ -272,6 +272,18 @@ pub fn frozen() -> bool {
     }
 }
 
+/// The ink a word gets while it changes line: full on its old or its new row, and at most 0.05
+/// once it is more than a quarter row from either, so a word crossing the paragraph never shows
+/// readable text over another line (glyph cascade v2 §3.3). A word that keeps its row is always
+/// full: `y` equals both anchors. The same function fades a re-wrap and a text drag, and its
+/// backgrounds and underlines read the value their glyphs painted with.
+pub fn ink_fade(y: f32, y_old: f32, y_new: f32, row: f32) -> f32 {
+    let row = row.max(1.);
+    let off = (y - y_old).abs().min((y - y_new).abs());
+    let gone = (4. * off / row).min(1.);
+    0.05 + 0.95 * (1. - gone)
+}
+
 /// How much motion plays (design/motion.md, "Levels").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {

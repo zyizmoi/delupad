@@ -99,19 +99,18 @@ fn outer_ring(color: Hsla) -> Div {
         .border_color(color)
 }
 
-/// Test-only: page-row lookups made by `drag_paint_shift` (which may scan every page row).
 #[cfg(test)]
-pub(crate) mod npe_rows {
-    use std::cell::Cell;
-    thread_local! {
-        static LOOKUPS: Cell<u64> = const { Cell::new(0) };
-    }
-    pub fn add() {
-        LOOKUPS.with(|c| c.set(c.get() + 1));
-    }
-    pub fn take() -> u64 {
-        LOOKUPS.with(|c| c.replace(0))
-    }
+thread_local! {
+    /// The row shift each block was painted with this frame, keyed by block: a nested block
+    /// (a table cell, a quote's, a list item's or a callout's text) must read its page row's
+    /// shift, never a lookup of its own.
+    static SPEC_SHIFTS: RefCell<HashMap<BlockId, f32>> = RefCell::new(HashMap::new());
+}
+
+/// Tests: the row shifts the last paint gave each block.
+#[cfg(test)]
+pub(crate) fn take_spec_shifts() -> HashMap<BlockId, f32> {
+    SPEC_SHIFTS.with(|m| std::mem::take(&mut *m.borrow_mut()))
 }
 
 impl Editor {
@@ -256,9 +255,13 @@ impl Editor {
         let Some(b) = self.core.doc.blocks.get(*bi) else {
             return vec![];
         };
+        let row_shift = self
+            .text_reflow_shift_at(ix, self.paint_gap_rows.get())
+            .map_or(px(0.), |((_, dy), _)| px(dy));
         let env = Env {
             depth: 0,
             width: self.layout.content,
+            row_shift: f32::from(row_shift),
             ..TOP
         };
         let mut out = vec![];
@@ -266,6 +269,7 @@ impl Editor {
             out.push(Decoration::At {
                 offset: point(left, top),
                 size: size(w, h),
+                shift: row_shift,
                 el,
             });
         }
@@ -287,6 +291,7 @@ impl Editor {
                 rtl,
                 line_height: px(self.spec_for_block(b, env).line_height),
                 trailing,
+                shift: row_shift,
                 el: marker,
             });
         }
@@ -307,6 +312,7 @@ impl Editor {
                 out.push(Decoration::At {
                     offset: Point::default(),
                     size: Size::default(),
+                    shift: row_shift,
                     el,
                 });
             }
@@ -389,22 +395,12 @@ impl Editor {
 
     /// The parent's `Shift` element moves a block by the live spring value,
     /// not its settled target. Unbend exactly that value in the layout cache.
-    pub(super) fn drag_paint_shift(&self, id: BlockId) -> Pixels {
-        // No held text drag is the scroll path's normal case: return before the page-row
-        // lookup, which scans every page row and costs the whole document per block (a table
-        // cell is never a page row, so the scan ran to its end for each cell every frame).
-        if self.text_drag.is_none() {
-            return px(0.);
-        }
-        #[cfg(test)]
-        npe_rows::add();
-        self.text_reflow_shift(self.row_of_block(id))
-            .map_or(px(0.), |((_, dy), _)| px(dy))
-    }
     pub(super) fn spec_for_block(&self, b: &Block, env: Env) -> TextSpec {
         if crate::settings::feishu() {
             let mut spec = self.spec_for_feishu(b, env);
-            spec.drag_shift = self.drag_paint_shift(b.id);
+            spec.drag_shift = px(env.row_shift);
+            #[cfg(test)]
+            SPEC_SHIFTS.with(|m| m.borrow_mut().insert(b.id, f32::from(spec.drag_shift)));
             return spec;
         }
 
@@ -447,7 +443,9 @@ impl Editor {
             }
         }
         footnote_def_style(b, &mut spec, Theme::text_caption());
-        spec.drag_shift = self.drag_paint_shift(b.id);
+        spec.drag_shift = px(env.row_shift);
+        #[cfg(test)]
+        SPEC_SHIFTS.with(|m| m.borrow_mut().insert(b.id, f32::from(spec.drag_shift)));
         spec
     }
     pub(super) fn spec_for_feishu(&self, b: &Block, env: Env) -> TextSpec {
@@ -591,6 +589,11 @@ pub(super) struct Env {
     pub quote: bool,
     /// Width of the text column this subtree lays out in (0 in table cells).
     pub width: f32,
+    /// The page row's paint shift while a text drag holds a gap (see `TextSpec::drag_shift`).
+    /// Resolved once per page row and handed down: a table cell or a nested paragraph reads the
+    /// row's own shift, never a lookup of its own, which answers "below the gap" for every block
+    /// that is not a page row itself.
+    pub row_shift: f32,
 }
 
 const TEXT_PLACEHOLDER: &str = "输入“/”快速插入内容";
@@ -1075,7 +1078,7 @@ impl R<'_> {
             BlockKind::Countdown(c) => self.countdown(b, c, cx),
             BlockKind::File(f) => self.file(b, f, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),
-            BlockKind::Table(t) => self.table(b, t, env.root, env.width, cx),
+            BlockKind::Table(t) => self.table(b, t, env.root, env.width, env.row_shift, cx),
             BlockKind::Grid => self.grid(b, env, cx),
             BlockKind::Column { .. } => self.blocks(&b.children, env, cx).into_any_element(),
             BlockKind::Raw { tag, .. } => div()
@@ -1894,6 +1897,7 @@ pub(super) const TOP: Env = Env {
     column: false,
     quote: false,
     width: 0.,
+    row_shift: 0.,
 };
 
 impl Editor {
@@ -2252,9 +2256,13 @@ impl Editor {
                 r.flat = flattens(b).then_some(b.id);
                 let ends = |d: usize| !matches!(self.items.get(ix + 1), Some(Item::Block { path: next, .. }) if next.starts_with(&path[..=d]));
                 let last = sel_depth.is_some_and(ends);
+                // One row, one shift: a page row reads the held drag's gap once and hands the
+                // same value to every block, table cell and background drawn inside it.
+                let reflow_shift = self.text_reflow_shift_at(ix, self.paint_gap_rows.get());
+                let row_shift = reflow_shift.map_or(0., |((_, dy), _)| dy);
                 let shift = self
                     .drawn_shift(Flow::Rows, ix, glide.unwrap_or(b.id))
-                    .or_else(|| self.text_reflow_shift(ix));
+                    .or(reflow_shift);
                 let row = div()
                     .relative()
                     .pt(px(gap))
@@ -2296,6 +2304,7 @@ impl Editor {
                             depth,
                             root: depth == 0,
                             width: self.layout.content - 25. * depth as f32,
+                            row_shift,
                             ..TOP
                         },
                         cx,
@@ -2763,6 +2772,9 @@ impl Editor {
         // Sets the margins `sync_items` keys on.
         let _s = crate::devtools::span("editor: outline");
         self.update_catalogue(window);
+        // The held gap's page rows, once for the whole paint: every row reads its shift from
+        // here, so a table's cells cost nothing extra (`text_drag::gap_rows`).
+        self.paint_gap_rows.set(self.gap_rows());
         // A moving glide needs a frame every time, and the cached view only re-renders when it
         // is dirtied: the next-frame callback dirties it (and asks for the frame), and this
         // render schedules the next one. `frame` clears the state the frame a glide lands, so
@@ -3612,7 +3624,7 @@ impl R<'_> {
             BlockKind::Countdown(c) => self.countdown(b, c, cx),
             BlockKind::File(f) => self.file(b, f, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),
-            BlockKind::Table(t) => self.table(b, t, env.root, env.width, cx),
+            BlockKind::Table(t) => self.table(b, t, env.root, env.width, env.row_shift, cx),
             BlockKind::Grid => self.grid(b, env, cx),
             BlockKind::Column { .. } => self.blocks(&b.children, env, cx).into_any_element(),
             BlockKind::Raw { tag, .. } => div()
