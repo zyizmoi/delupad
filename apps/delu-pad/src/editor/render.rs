@@ -375,7 +375,7 @@ impl Editor {
     /// The parent's `Shift` element moves a block by the live spring value,
     /// not its settled target. Unbend exactly that value in the layout cache.
     pub(super) fn drag_paint_shift(&self, id: BlockId) -> Pixels {
-        self.text_reflow_shift(id)
+        self.text_reflow_shift(self.row_of_block(id))
             .map_or(px(0.), |((_, dy), _)| px(dy))
     }
     pub(super) fn spec_for_block(&self, b: &Block, env: Env) -> TextSpec {
@@ -2231,7 +2231,7 @@ impl Editor {
                 let last = sel_depth.is_some_and(ends);
                 let shift = self
                     .drawn_shift(Flow::Rows, ix, glide.unwrap_or(b.id))
-                    .or_else(|| self.text_reflow_shift(glide.unwrap_or(b.id)));
+                    .or_else(|| self.text_reflow_shift(ix));
                 let row = div()
                     .relative()
                     .pt(px(gap))
@@ -2464,6 +2464,13 @@ impl Editor {
     /// [`motion::FOG_ALPHA`] for the rest, crossfading over
     /// [`motion::FOG_FADE`] from the rows lit before. Gentle switches at once.
     fn item_fog(&self, ix: usize) -> f32 {
+        // W3's veil lies over the body's blocks outside the caret's paragraph
+        // (design/motion.md, "W3 Paragraph fog"). The title and the rest of the
+        // header are not blocks, so they stay at full ink wherever the caret is,
+        // and never crossfade with it.
+        if !matches!(self.items.get(ix), Some(Item::Block { .. })) {
+            return 0.;
+        }
         let Some(now) = self.lit else { return 0. };
         let lit = |r: (usize, usize)| (r.0..=r.1).contains(&ix);
         match self.lit_fade {

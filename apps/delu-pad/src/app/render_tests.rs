@@ -1499,6 +1499,61 @@ fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContex
     crate::delu_mobile::set_keyboard(0.);
 }
 
+/// Owner, 8 Dec 2026: after opening the sidebar and making a new note, the sidebar could not be
+/// closed. A finger's vertical scroll over the drawer's list (to find the new note) left an
+/// unclaimed pan in `DrawerFlow`; every later settle was then refused, so the drawer stayed on
+/// screen while the app thought it was shut, and the next page drew it too.
+#[gpui::test]
+fn a_finger_scroll_over_the_phone_drawer_does_not_wedge_it_open(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota.\n\nAnd the cost lands on the rent.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    // Pin the settle at its end: the close lands on the frame that starts it, so this test is
+    // about the pan's bookkeeping, not the curve.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_some(),
+        "the drawer is open"
+    );
+    // A finger pans the list up: scroll steps with no sideways movement, so the drawer never
+    // claims them and they stay the list's.
+    let pan = |phase| gpui::ScrollEvent {
+        position: gpui::point(gpui::px(150.), gpui::px(500.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: phase,
+        source: gpui::ScrollSource::Touch,
+    };
+    for phase in [
+        gpui::TouchPhase::Started,
+        gpui::TouchPhase::Moved,
+        gpui::TouchPhase::Ended,
+    ] {
+        cx.simulate_event(pan(phase));
+        cx.run_until_parked();
+    }
+    // The close, through the toggle the owner tapped.
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the toggle shuts it after a scroll"
+    );
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_none(),
+        "the drawer leaves the screen after a scroll"
+    );
+    crate::design::motion::freeze(None);
+}
+
 /// B4: the palette opens with its field focused. After the phone drawer took the IME down as it
 /// opened (or the system Back hid it), the palette asks for it back inside the opening gesture:
 /// before, the field had the focus and no IME, and `input text`/keyevents reached nothing.
@@ -9625,6 +9680,209 @@ fn writing_surface_paragraph_fog_draws_outside_the_caret_and_off_clears_it(
     motion::freeze(None);
 }
 
+/// W3's veils in the last frame: paper at the fog's alpha. The page's own paper
+/// is drawn at full alpha, so the two never collide.
+fn fog_veils(cx: &mut VisualTestContext) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    let veil = gpui::solid_background(
+        crate::theme::Theme::bg_body().opacity(crate::design::motion::FOG_ALPHA),
+    );
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|q| q.background == veil)
+            .map(|q| {
+                let (o, s) = (q.bounds.origin, q.bounds.size);
+                gpui::Bounds::new(
+                    point(px(o.x.as_f32() / scale), px(o.y.as_f32() / scale)),
+                    size(px(s.width.as_f32() / scale), px(s.height.as_f32() / scale)),
+                )
+            })
+            .collect()
+    })
+}
+
+/// The page at the note's top, its header shown.
+fn top_of_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        });
+    });
+    ws.update(cx, |_, cx| cx.notify());
+}
+
+/// Render the open note again: its cached view replays the last frame until its
+/// entity is notified, and the glyph probe records only glyphs a real paint walks.
+fn repaint_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = &w.editor {
+            ed.update(cx, |_, cx| cx.notify());
+        }
+    });
+}
+
+/// W3: the title is the header row, not a body block, so no veil covers its
+/// glyphs (design/motion.md, "W3 Paragraph fog": the veil lies over "the blocks
+/// outside the caret's paragraph"). Its placeholder and chips ride in the same
+/// row and are clear with it.
+fn assert_title_full_ink(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {
+    // The probe's tag is the block id, and the title's is 0, the tag every
+    // text element without one gets back: keep the glyphs inside the title's
+    // own line (the page's foot text is painted untagged).
+    let title_at = ws
+        .read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            e.cache
+                .borrow()
+                .get(&delu_doc::editor::core::TITLE)
+                .map(|l| l.bounds)
+        })
+        .expect("the title is laid out");
+    repaint_note(ws, cx);
+    // Not `painted_glyphs_at`: its per-index map keeps one glyph per byte index,
+    // and the page's untagged foot text paints over the title's indices after it.
+    gpui::start_glyph_probe();
+    draw(cx, ws, size);
+    let glyphs: Vec<(usize, gpui::Bounds<gpui::Pixels>)> = gpui::take_glyph_probe()
+        .into_iter()
+        .filter(|(tag, index, _, _)| {
+            *tag == delu_doc::editor::core::TITLE.0 && *index != usize::MAX
+        })
+        .map(|(_, index, origin, size)| (index, gpui::Bounds::new(origin, size)))
+        .filter(|(_, at)| overlap(&title_at, at))
+        .collect();
+    assert!(!glyphs.is_empty(), "the title's glyphs are painted");
+    let veils = fog_veils(cx);
+    for (index, at) in &glyphs {
+        assert!(
+            !veils.iter().any(|v| overlap(v, at)),
+            "the title's glyph {index} at {at:?} is under the fog"
+        );
+    }
+}
+
+/// W3: a body block outside the caret's paragraph still recedes into paper.
+fn assert_body_fogged(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    size: (f32, f32),
+) {
+    repaint_note(ws, cx);
+    let glyphs = painted_glyphs_at(ws, cx, block, size);
+    assert!(!glyphs.is_empty(), "the paragraph's glyphs are painted");
+    let veils = fog_veils(cx);
+    assert!(
+        glyphs
+            .iter()
+            .any(|(_, at)| veils.iter().any(|v| overlap(v, at))),
+        "the paragraph outside the caret's keeps the paper fog"
+    );
+}
+
+/// W3 "Paragraph fog": the veil is over body blocks only. With the caret writing
+/// a paragraph below the header, the title's glyphs stay at full ink through the
+/// settled veil and at Gentle, which jumps to the same state.
+#[gpui::test]
+fn writing_surface_paragraph_fog_leaves_the_title_at_full_ink(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use delu_doc::editor::core::{Pos, Selection};
+    use std::time::Duration;
+    const SIZE: (f32, f32) = (1360., 1000.);
+    let (ws, cx) = open_with_text(cx, &long_note());
+    // The note's own opening fade is over first: at full opacity the veil's
+    // paper is exactly the fog's colour, which is how the test finds it.
+    std::thread::sleep(Duration::from_millis(200));
+    draw(cx, &ws, SIZE);
+    // Start from no fog at all, then light it under the frozen clock: the
+    // crossfade's start lands after the freeze and settles on demand.
+    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
+    draw(cx, &ws, SIZE);
+    motion::freeze(Some(Duration::ZERO));
+    let (caret, fogged) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let units = e.core.units();
+        (
+            units.get(3).expect("a body paragraph").id,
+            units.get(2).expect("a body paragraph").id,
+        )
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(caret, 0));
+            e.changed(window, cx);
+        });
+    });
+    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
+    draw(cx, &ws, SIZE);
+    // Playful: settle the 240 ms crossfade with the caret already in the body.
+    motion::freeze(Some(motion::FOG_FADE + Duration::from_millis(16)));
+    draw(cx, &ws, SIZE);
+    draw(cx, &ws, SIZE);
+    // The caret's reveal may have moved the page; the header is what is read here.
+    top_of_note(&ws, cx);
+    draw(cx, &ws, SIZE);
+    assert_title_full_ink(&ws, cx, SIZE);
+    assert_body_fogged(&ws, cx, fogged, SIZE);
+    // Gentle jumps to the same state: the title is still not part of the veil.
+    motion::set_test_level(Some(motion::Level::Gentle));
+    draw(cx, &ws, SIZE);
+    draw(cx, &ws, SIZE);
+    assert_title_full_ink(&ws, cx, SIZE);
+    assert_body_fogged(&ws, cx, fogged, SIZE);
+    motion::freeze(None);
+}
+
+/// W3 "Paragraph fog": with the caret in the title itself, the title is at full
+/// ink and the body still fogs. The title being lit must not be what keeps the
+/// veil off it.
+#[gpui::test]
+fn writing_surface_paragraph_fog_leaves_the_title_at_full_ink_from_the_title(
+    cx: &mut TestAppContext,
+) {
+    effect_test_playful();
+    use crate::design::motion;
+    use delu_doc::editor::core::{Pos, Selection, TITLE};
+    use std::time::Duration;
+    const SIZE: (f32, f32) = (1360., 1000.);
+    let (ws, cx) = open_with_text(cx, &long_note());
+    std::thread::sleep(Duration::from_millis(200));
+    draw(cx, &ws, SIZE);
+    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
+    draw(cx, &ws, SIZE);
+    motion::freeze(Some(Duration::ZERO));
+    let fogged = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core.units().get(2).expect("a body paragraph").id
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(TITLE, 0));
+            e.changed(window, cx);
+        });
+    });
+    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
+    draw(cx, &ws, SIZE);
+    motion::freeze(Some(motion::FOG_FADE + Duration::from_millis(16)));
+    draw(cx, &ws, SIZE);
+    draw(cx, &ws, SIZE);
+    top_of_note(&ws, cx);
+    draw(cx, &ws, SIZE);
+    assert_title_full_ink(&ws, cx, SIZE);
+    assert_body_fogged(&ws, cx, fogged, SIZE);
+    motion::freeze(None);
+}
+
 /// W5 "The typographer's blink": after a pause the mono hint appears beside the
 /// substituted em dash, and after its 700 ms it is gone.
 #[gpui::test]
@@ -9868,6 +10126,37 @@ fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut Test
     );
 }
 
+/// The end notice is for a check that landed nothing. A streamed reply's notes arrive before the
+/// stream ends, so counting them as "already there" made a check that landed two fresh notes end
+/// by saying "nothing to add" (the owner's live run on the phone, 8 Dec 2026).
+#[gpui::test]
+fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Status;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone hates sitting in traffic, and nobody has ever defended a parking lot in a town square. The evidence is all around us.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    // The mock's whole pace budget: the reply streams a note and then ends.
+    for _ in 0..12 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.status, Status::Idle, "the read is done");
+        assert!(!w.reader.cards.is_empty(), "the check landed a note");
+        assert_eq!(
+            w.reader.notice_text(),
+            None,
+            "notes are the end of the check, not 'nothing to add'"
+        );
+    });
+}
+
 /// A finger that slides off Check me is not a tap: the pill comes back up and no read starts.
 #[gpui::test]
 fn phone_check_is_not_pressed_or_run_when_the_finger_slides_off(cx: &mut TestAppContext) {
@@ -9982,6 +10271,197 @@ fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut Test
             "no check runs from the key's last box"
         );
         assert_eq!(w.reader.error.as_deref(), Some("stopped"));
+    });
+}
+
+/// Android's soft keyboard sends Return as a text commit (`commitText("\n")`), not a key event:
+/// Gboard's Return reached the editor as `inserted="\n"` and `type_text` dropped the newline, so
+/// nothing happened on the phone. The commit now runs the shared `enter` command the desktop
+/// keymap binds, so the title, a list item and a code block answer as they do to a desktop Enter.
+#[gpui::test]
+fn phone_return_from_the_ime_runs_the_shared_enter_command(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    use delu_doc::editor::core::{Pos, Selection, TITLE};
+    use gpui::EntityInputHandler as _;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nRent lands on the tenants.\n\n- [ ] Buy milk.\n\n```rust\n  let x = 1;\n```\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    // The title: Return moves into the body, as the desktop key does, and keeps the title's text.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let end = e.core.doc.title.text.len();
+            e.core.sel = Selection::caret(Pos::new(TITLE, end));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        assert_eq!(e.core.doc.title.text, "Parking", "the title keeps its text");
+        assert_ne!(
+            e.core.sel.head.block, TITLE,
+            "Return in the title moves into the body"
+        );
+        assert!(
+            matches!(e.core.kind_of(e.core.sel.head.block), Some(BlockKind::Text)),
+            "the body block under the caret is a paragraph"
+        );
+        assert_eq!(e.core.sel.head.offset, 0, "the caret starts the paragraph");
+    });
+    // A paragraph: Return makes the next paragraph and inserts no newline character.
+    let body = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| {
+                e.core
+                    .text_of(u.id)
+                    .is_some_and(|t| t.text == "Rent lands on the tenants.")
+            })
+            .map(|u| u.id)
+            .expect("the paragraph")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            let end = e.core.text_of(body).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(body, end));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let here = e
+            .core
+            .text_of(body)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        assert_eq!(
+            here, "Rent lands on the tenants.",
+            "the paragraph keeps its text: no newline character was inserted"
+        );
+        assert_ne!(e.core.sel.head.block, body, "the caret is in a new block");
+        assert_eq!(
+            e.core
+                .text_of(e.core.sel.head.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            "",
+            "the new paragraph is empty"
+        );
+    });
+    // A list item: Return splits it into the next item of the same kind, empty and undone.
+    let todo = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| matches!(e.core.kind_of(u.id), Some(BlockKind::Todo { .. })))
+            .map(|u| u.id)
+            .expect("the list item")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            let end = e.core.text_of(todo).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(todo, end));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        assert_eq!(
+            e.core
+                .text_of(todo)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            "Buy milk.",
+            "the list item keeps its words"
+        );
+        assert_ne!(e.core.sel.head.block, todo, "the caret is in the next item");
+        assert!(
+            matches!(
+                e.core.kind_of(e.core.sel.head.block),
+                Some(BlockKind::Todo { done: false })
+            ),
+            "the next item is a to-do, as the desktop Enter makes it"
+        );
+        assert_eq!(
+            e.core
+                .text_of(e.core.sel.head.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            "",
+            "the next item is empty"
+        );
+    });
+    // A code block: Return stays in the block and carries the line's indentation, as desktop does.
+    let code = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| matches!(e.core.kind_of(u.id), Some(BlockKind::Code { .. })))
+            .map(|u| u.id)
+            .expect("the code block")
+    });
+    let (before, at) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let text = e
+            .core
+            .text_of(code)
+            .map(|t| t.text.clone())
+            .expect("the code's text");
+        let at = text.find("x = 1;").expect("the code line") + "x = 1;".len();
+        (text, at)
+    });
+    let blocks_before = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note is open")
+            .read(cx)
+            .core
+            .units()
+            .len()
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(code, at));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let after = e
+            .core
+            .text_of(code)
+            .map(|t| t.text.clone())
+            .expect("the code's text");
+        let line_start = before[..at].rfind('\n').map_or(0, |i| i + 1);
+        let indent: String = before[line_start..at]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        assert!(
+            after[at..].starts_with(&format!("\n{indent}")),
+            "the code's new line keeps the indent: {after:?}"
+        );
+        assert_eq!(
+            e.core.sel.head.block, code,
+            "the caret stays in the code block: the break is inside it"
+        );
+        assert_eq!(e.core.units().len(), blocks_before, "no block was added");
     });
 }
 
@@ -17267,6 +17747,350 @@ fn code_mode_alt_click_adds_a_caret(cx: &mut TestAppContext) {
     cx.simulate_input("X");
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, block), "Xone Xtwo");
+}
+
+// ===== QA 77 round 5: N2 (the Callout row under P3) and NF1 (stale source table) =====
+//
+// QA called the Thesis card an inline margin card. It is a document Callout: one `Item::Block`
+// row, not a `MarginView`. These walk the same paint path: a held gap pushes P3's last row below
+// its laid-out box, and a drag table built at 1000 must not be applied to the 1280 wrap.
+
+/// The demo note's opening, P3, the Thesis Callout and the next heading. The Callout parses as
+/// a real `BlockKind::Callout`, not a reader card.
+const N2_NOTE: &str = "# N\n\nI have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.\n\n## What makes a room\n\nA room is somewhere you are allowed to do nothing in particular. A corridor is not a room: you pass through it.\n\nPeople sit where there are places to sit, and they stay where other people are already staying. That is nearly the whole of Whyte, and I did not believe it until I tried the bench test on my own walk to the ferry.\n\n> [!NOTE] Thesis, one line\n> A street is good in proportion to the number of reasons it gives you to stand still.\n\n## Who is watching\n\nA street is watched by the people who use it, or it is not watched at all.\n";
+
+fn block_starting_with(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    prefix: &str,
+) -> delu_doc::model::BlockId {
+    fn walk(blocks: &[delu_doc::model::Block], prefix: &str) -> Option<delu_doc::model::BlockId> {
+        blocks.iter().find_map(|b| {
+            let here = b.text.text.starts_with(prefix).then_some(b.id);
+            here.or_else(|| walk(&b.children, prefix))
+        })
+    }
+    ws.read_with(cx, |w, cx| {
+        walk(
+            &w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .doc
+                .blocks,
+            prefix,
+        )
+        .unwrap_or_else(|| panic!("no block starts with {prefix:?}"))
+    })
+}
+
+fn callout_block(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> delu_doc::model::BlockId {
+    fn walk(blocks: &[delu_doc::model::Block]) -> Option<delu_doc::model::BlockId> {
+        blocks.iter().find_map(|b| {
+            matches!(b.kind, delu_doc::model::BlockKind::Callout { .. })
+                .then_some(b.id)
+                .or_else(|| walk(&b.children))
+        })
+    }
+    ws.read_with(cx, |w, cx| {
+        walk(
+            &w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .doc
+                .blocks,
+        )
+        .expect("the note has a Callout")
+    })
+}
+
+/// The Thesis card's first child line, whose painted glyphs follow the row if the card moves.
+fn callout_child(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> delu_doc::model::BlockId {
+    let id = callout_block(ws, cx);
+    fn find(
+        blocks: &[delu_doc::model::Block],
+        id: delu_doc::model::BlockId,
+    ) -> Option<&delu_doc::model::Block> {
+        blocks
+            .iter()
+            .find_map(|b| (b.id == id).then_some(b).or_else(|| find(&b.children, id)))
+    }
+    ws.read_with(cx, |w, cx| {
+        find(
+            &w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .doc
+                .blocks,
+            id,
+        )
+        .and_then(|b| b.children.first())
+        .expect("the Callout has a line")
+        .id
+    })
+}
+
+/// Lift "I have" from P1 and hold the gap in P3's `nearly` slot, with no pointer moves after it.
+fn hold_run_into_p3(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    at: (f32, f32),
+    source: delu_doc::model::BlockId,
+    p3: delu_doc::model::BlockId,
+) -> gpui::Point<gpui::Pixels> {
+    let text = body_text(ws, cx, source);
+    let run = text.find("I have ").expect("the carried words");
+    select_text(ws, cx, source, run, run + 6);
+    draw(cx, ws, at);
+    let press = caret_point(ws, cx, source, run + 2) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let lift = caret_point(ws, cx, source, run + 6) + point(px(2.), px(6.));
+    cx.simulate_mouse_move(lift, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, ws, at);
+    let slot = body_text(ws, cx, p3).find("nearly").expect("P3's slot");
+    let pointer = caret_point(ws, cx, p3, slot) + point(px(2.), px(6.));
+    cx.simulate_mouse_move(
+        pointer,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, ws, at);
+    assert!(text_drag_active(ws, cx), "the run is held");
+    let target = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .expect("a drop slot");
+    assert_eq!(target.block, p3, "the held gap is in P3");
+    let (_, _, shift, _) = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_spec_debug()
+    });
+    assert!(shift > 0., "the gap opens a row in P3: shift {shift}");
+    pointer
+}
+
+/// No P3 row may paint into the Thesis card. The card is laid out (`block_bounds`) and drawn
+/// with a paint-only `Shift`, so add that shift to its laid-out top and check the child line
+/// actually moved with it, not just the arithmetic.
+fn assert_clear_of_callout(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    p3: delu_doc::model::BlockId,
+    callout: delu_doc::model::BlockId,
+    child: delu_doc::model::BlockId,
+    at: (f32, f32),
+    what: &str,
+) {
+    let column = cx
+        .debug_bounds("page-text")
+        .expect("the text column was painted");
+    assert!(
+        (f32::from(column.origin.x) - 314.).abs() <= 1.,
+        "{what}: the column moved to {:?}",
+        column.origin.x
+    );
+    let shift = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_reflow_shift_debug(callout)
+    });
+    let laid = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .block_bounds
+            .borrow()
+            .get(&callout)
+            .copied()
+            .expect("the Callout row was laid out")
+    });
+    let card_top = laid.top() + gpui::px(shift);
+    let child_top = painted_glyphs_at(ws, cx, child, at)
+        .into_iter()
+        .map(|(_, r)| r.top())
+        .min()
+        .expect("the Callout line painted");
+    assert!(
+        child_top >= card_top + gpui::px(4.),
+        "{what}: the card's line stayed at {child_top:?} with the card at {card_top:?}"
+    );
+    let bottom = painted_glyphs_at(ws, cx, p3, at)
+        .into_iter()
+        .map(|(_, r)| r.bottom())
+        .max()
+        .expect("P3 painted glyphs");
+    assert!(
+        bottom <= card_top + gpui::px(4.),
+        "{what}: P3's last row paints at {bottom:?}, inside the card at {card_top:?}"
+    );
+}
+
+#[gpui::test]
+fn qa77_n2_held_gap_does_not_paint_p3_under_the_thesis_card(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p1 = block_starting_with(&ws, cx, "I have started");
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
+    hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
+    frame(&ws, cx);
+    assert_clear_of_callout(&ws, cx, p3, callout, child, (1000., 900.), "held at 1000");
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn qa77_n2_held_gap_stays_clear_after_a_resize_round_trip(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p1 = block_starting_with(&ws, cx, "I have started");
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
+    hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
+    forced_frame(cx, &ws, (1280., 900.));
+    forced_frame(cx, &ws, (1000., 900.));
+    assert_clear_of_callout(
+        &ws,
+        cx,
+        p3,
+        callout,
+        child,
+        (1000., 900.),
+        "after the resize round trip",
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// A card after an un-dragged P3 sits below its laid-out bottom; the fix must not move it globally.
+#[gpui::test]
+fn qa77_n2_without_a_drag_the_callout_is_clear(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
+    frame(&ws, cx);
+    assert_clear_of_callout(&ws, cx, p3, callout, child, (1000., 900.), "no drag");
+    crate::design::motion::set_test_level(None);
+}
+
+/// NF1: a speculative table built at 1000 must not paint the 1280 wrap. The width change drops
+/// it; the carried run and the drop slot survive, and the next pointer move rebuilds from the
+/// editor's fresh layout.
+#[gpui::test]
+fn qa77_nf1_a_resize_drops_the_stale_source_table(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p1 = block_starting_with(&ws, cx, "I have started");
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let pointer = hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
+    let (source_width, gap_width, _, slot) = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_spec_debug()
+    });
+    let line = cx.debug_bounds("page-text").expect("the column");
+    assert!(
+        (source_width - f32::from(line.size.width)).abs() <= 1.
+            && (gap_width - f32::from(line.size.width)).abs() <= 1.,
+        "the tables were built at 1000: source {source_width}, gap {gap_width}, column {:?}",
+        line.size.width
+    );
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    frame(&ws, cx);
+    let (active, _, change, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && change.is_none(),
+        "the re-wrap must not own the held paint: {active}, {change:?}"
+    );
+    let line = cx.debug_bounds("page-text").expect("the column");
+    assert!(
+        (f32::from(line.origin.x) - 314.).abs() <= 1.,
+        "the 1280 column is at 314: {:?}",
+        line.origin.x
+    );
+    let (source_width, gap_width, _, after_slot) = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_spec_debug()
+    });
+    assert!(
+        source_width == 0. && gap_width == 0.,
+        "the stale tables survived the resize: source {source_width}, gap {gap_width}"
+    );
+    assert_eq!(after_slot, slot, "the held slot survived the resize");
+    let run_end = body_text(&ws, cx, p1)
+        .find("I have ")
+        .expect("the carried words")
+        + 6;
+    let left = painted_glyphs_at(&ws, cx, p1, (1280., 900.))
+        .into_iter()
+        .filter(|(i, _)| *i < run_end.saturating_sub(6) || *i >= run_end)
+        .map(|(_, r)| r.origin.x)
+        .min()
+        .expect("P1 painted glyphs");
+    assert!(
+        left >= line.origin.x - px(1.),
+        "P1 paints at {left:?}, left of the column {:?}",
+        line.origin.x
+    );
+    cx.simulate_mouse_up(pointer, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1280., 900.));
+    assert!(!text_drag_active(&ws, cx), "the drag ended");
+    crate::design::motion::set_test_level(None);
+}
+
+/// A held drag at a stable width is the control: the per-unit deltas match that wrap.
+#[gpui::test]
+fn qa77_nf1_without_a_resize_p1_stays_in_the_column(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p1 = block_starting_with(&ws, cx, "I have started");
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
+    let line = cx.debug_bounds("page-text").expect("the column");
+    let run_end = body_text(&ws, cx, p1)
+        .find("I have ")
+        .expect("the carried words")
+        + 6;
+    let left = painted_glyphs_at(&ws, cx, p1, (1000., 900.))
+        .into_iter()
+        .filter(|(i, _)| *i < run_end.saturating_sub(6) || *i >= run_end)
+        .map(|(_, r)| r.origin.x)
+        .min()
+        .expect("P1 painted glyphs");
+    assert!(
+        left >= line.origin.x - px(1.),
+        "P1 paints at {left:?}, left of the column {:?}",
+        line.origin.x
+    );
+    crate::design::motion::set_test_level(None);
 }
 
 /// Smart punctuation runs at every caret in code mode when the carets sit in
