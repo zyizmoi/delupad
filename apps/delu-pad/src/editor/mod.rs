@@ -27,6 +27,8 @@ mod page;
 mod reading;
 pub mod reminder;
 mod render;
+#[cfg(test)]
+pub(crate) use self::render::npe_rows;
 mod scrollbar;
 pub(crate) use render::equation_numbers;
 mod subpages;

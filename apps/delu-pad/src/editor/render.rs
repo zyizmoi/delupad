@@ -99,6 +99,21 @@ fn outer_ring(color: Hsla) -> Div {
         .border_color(color)
 }
 
+/// Test-only: page-row lookups made by `drag_paint_shift` (which may scan every page row).
+#[cfg(test)]
+pub(crate) mod npe_rows {
+    use std::cell::Cell;
+    thread_local! {
+        static LOOKUPS: Cell<u64> = const { Cell::new(0) };
+    }
+    pub fn add() {
+        LOOKUPS.with(|c| c.set(c.get() + 1));
+    }
+    pub fn take() -> u64 {
+        LOOKUPS.with(|c| c.replace(0))
+    }
+}
+
 impl Editor {
     /// A list item's mark (bullet dot, ordered number, task box). A page-root row reserves the
     /// mark column with a plain spacer and the page element paints this mark at the row's
@@ -375,6 +390,14 @@ impl Editor {
     /// The parent's `Shift` element moves a block by the live spring value,
     /// not its settled target. Unbend exactly that value in the layout cache.
     pub(super) fn drag_paint_shift(&self, id: BlockId) -> Pixels {
+        // No held text drag is the scroll path's normal case: return before the page-row
+        // lookup, which scans every page row and costs the whole document per block (a table
+        // cell is never a page row, so the scan ran to its end for each cell every frame).
+        if self.text_drag.is_none() {
+            return px(0.);
+        }
+        #[cfg(test)]
+        npe_rows::add();
         self.text_reflow_shift(self.row_of_block(id))
             .map_or(px(0.), |((_, dy), _)| px(dy))
     }

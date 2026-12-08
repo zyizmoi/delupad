@@ -16130,6 +16130,37 @@ fn dragging_the_page_thumb_lands_the_page_where_the_thumb_goes(cx: &mut TestAppC
     );
 }
 
+/// No held text drag must not look up a block's page row: the lookup scans every page row, and
+/// a table cell is never a row, so it ran the whole document per cell per frame on the scroll
+/// path (plan §14 follow-up). Counts lookups, never times.
+#[gpui::test]
+fn a_table_draw_without_a_text_drag_looks_up_no_page_rows(cx: &mut TestAppContext) {
+    let mut text = String::from("# N\n\n| a | b |\n|---|---|\n| c | d |\n\n");
+    for i in 0..400 {
+        text.push_str(&format!("paragraph {i} with a few words on the page\n\n"));
+    }
+    let (ws, cx) = open_with_text(cx, &text);
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            e.cache
+                .borrow()
+                .iter()
+                .any(|(id, _)| e.core.text_of(*id).is_some_and(|t| t.text == "c"))
+        }),
+        "the table's cells were drawn"
+    );
+    let _ = crate::editor::npe_rows::take();
+    draw(cx, &ws, (1200., 800.));
+    draw(cx, &ws, (1200., 800.));
+    let lookups = crate::editor::npe_rows::take();
+    assert_eq!(
+        lookups, 0,
+        "with no text drag the drag paint shift must not resolve a page row"
+    );
+}
+
 /// A wheel or trackpad step over the phone's chrome: GPUI's delta for a wheel down is negative
 /// (the web negates the DOM's), so `dy` here is a step *down* the list.
 fn wheel_at(cx: &mut VisualTestContext, (x, y): (f32, f32), dy: f32) {
