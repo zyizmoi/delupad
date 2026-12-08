@@ -177,6 +177,14 @@ Paint only: one layout, no second pass, no shaping (`editor/reflow_anim.rs`; the
   out and paints it at once, and drops a glide already in flight when the level changes.
 - The change's first frame paints the old wrap, never a pile at the paragraph's origin; the
   margin cards follow the same offsets frame by frame, so they land with the text.
+- **A word that changes line fades by position, not by progress.** Its ink is full on its old row
+  and on its new one, and at most 0.05 once it is more than a quarter row from both; a word that
+  keeps its row is full for the whole glide (`motion::ink_fade`, one function for a re-wrap and a
+  text drag). Its backgrounds (a note-link chip, inline code, a highlight, a find hit, a run
+  background), its underline, its strikethrough and the selection painted over it read the same
+  place and the same ink as its glyphs, so nothing is left behind on the old wrap. The caret and
+  the selection stay visible for as long as they are drawn. A retarget keeps the rows the word is
+  leaving and arriving on, so the ink carries on from the painted value instead of flashing.
 - Nothing runs at rest: the editor asks for a frame only while a glide moves.
 - Cost: the first width change after a load is a full shaped-layout and row-cache miss plus the
   platform's forced resize frame (`gpui_web`'s ResizeObserver asks for `force_render` so the
@@ -196,8 +204,11 @@ opening is then a pure translation — releasing changes nothing on screen but t
 and the lift settling. One would-be layout per slot change feeds both the opening and the carry;
 a pointer move inside a slot only translates it and shapes nothing. On a slot change the words
 glide from their painted places on the same critically damped spring as a re-wrap (160 ms
-Playful, 110 ms Gentle, never overshooting); Off and reduced motion snap. A refused slot keeps
-the last valid shape. No shaping per frame, no work at rest, one bounded word table per drag.
+Playful, 110 ms Gentle, never overshooting); Off and reduced motion snap, and the 450 ms deadline
+lands the drag whatever the slot. A word that changes row takes the shared line-change fade
+(`motion::ink_fade`): full on its old or new row, at most 0.05 between them, with its backgrounds
+and underline at the same ink. A refused slot keeps the last valid shape. No shaping per frame,
+no work at rest, one bounded word table per drag.
 
 ### Highlights and underlines
 

@@ -27,8 +27,6 @@ mod page;
 mod reading;
 pub mod reminder;
 mod render;
-#[cfg(test)]
-pub(crate) use self::render::npe_rows;
 mod scrollbar;
 pub(crate) use render::equation_numbers;
 mod subpages;
@@ -38,6 +36,10 @@ pub use delu_doc::editor::table_ops;
 mod reflow_anim;
 pub mod text;
 mod text_drag;
+#[cfg(test)]
+pub(crate) use render::take_spec_shifts;
+#[cfg(test)]
+pub(crate) use text_drag::take_row_lookups;
 mod text_reflow;
 pub(crate) mod touch;
 pub mod view;

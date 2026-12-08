@@ -757,6 +757,7 @@ impl R<'_> {
         t: &Table,
         root: bool,
         avail: f32,
+        row_shift: f32,
         cx: &mut Context<Editor>,
     ) -> AnyElement {
         let ed = self.ed;
@@ -770,6 +771,7 @@ impl R<'_> {
             column: false,
             quote: false,
             width: 0.,
+            row_shift,
         };
         let widths = ed.table_widths(id, t, avail);
         let n = widths.len();
