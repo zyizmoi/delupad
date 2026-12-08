@@ -10665,71 +10665,92 @@ fn painted_glyphs(
 /// walks none of the rows before it.
 #[gpui::test]
 fn a_wrapped_line_paints_one_row_at_the_whole_lines_origins(cx: &mut TestAppContext) {
-    struct LineOnly;
-    impl gpui::Render for LineOnly {
+    use gpui::{AppContext as _, Styled as _};
+    struct LineView(std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>);
+    impl gpui::Render for LineView {
         fn render(
             &mut self,
             _: &mut gpui::Window,
             _: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
-            gpui::div()
+            let paint = self.0.clone();
+            gpui::canvas(|_, _, _| {}, move |_, _, window, cx| paint(window, cx)).size_full()
         }
     }
-    use gpui::AppContext as _;
     crate::test_state::fresh(cx);
-    let window = cx.add_window(|_, _| LineOnly);
-    cx.update_window(window.into(), |_, window, cx| {
-        let text: gpui::SharedString =
-            "the quick brown fox jumps over the lazy dog and keeps running until the line is long enough to wrap several times"
-                .into();
-        let run = gpui::TextRun {
-            len: text.len(),
-            font: gpui::font(".AppleSystemUIFont"),
-            color: gpui::black(),
-            ..Default::default()
-        };
-        let lines = window
-            .text_system()
-            .shape_text(text, gpui::px(16.), &[run], Some(gpui::px(160.)), None)
-            .expect("the line shapes");
-        let line = &lines[0];
-        let rows = line.wrap_boundaries().len() + 1;
-        assert!(rows > 2, "the line wraps: {rows} rows");
-        let lh = gpui::px(20.);
-        let tops: Vec<_> = (0..rows).map(|i| lh * i as f32).collect();
-        let origin = gpui::point(gpui::px(10.), gpui::px(10.));
-        let collected = || {
-            let mut out = std::collections::HashMap::new();
-            for (_, index, at, _) in gpui::take_glyph_probe() {
-                if index != usize::MAX {
-                    out.insert(index, at);
+    let window = cx.add_window(|_, _| {
+        LineView(std::rc::Rc::new(
+            |window: &mut gpui::Window, cx: &mut gpui::App| {
+                let text: gpui::SharedString =
+                    "the quick brown fox jumps over the lazy dog and keeps running until the line is long enough to wrap several times"
+                        .into();
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font: gpui::font(".AppleSystemUIFont"),
+                    color: gpui::black(),
+                    ..Default::default()
+                };
+                let lines = window
+                    .text_system()
+                    .shape_text(text, gpui::px(16.), &[run], Some(gpui::px(160.)), None)
+                    .expect("the line shapes");
+                let line = &lines[0];
+                let rows = line.wrap_boundaries().len() + 1;
+                assert!(rows > 2, "the line wraps: {rows} rows");
+                let lh = gpui::px(20.);
+                let tops: Vec<_> = (0..rows).map(|i| lh * i as f32).collect();
+                let origin = gpui::point(gpui::px(10.), gpui::px(10.));
+                let collected = || {
+                    let mut out = std::collections::HashMap::new();
+                    for (_, index, at, _) in gpui::take_glyph_probe() {
+                        if index != usize::MAX {
+                            out.insert(index, at);
+                        }
+                    }
+                    out
+                };
+                gpui::start_glyph_probe();
+                line.paint_rows(origin, lh, &tops, gpui::TextAlign::Left, None, window, cx)
+                    .expect("the whole line paints");
+                let whole = collected();
+                gpui::start_glyph_probe();
+                line.paint_rows_window(
+                    origin,
+                    lh,
+                    1,
+                    &tops[1..],
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                )
+                .expect("one row paints");
+                let one = collected();
+                assert!(whole.len() > 20, "the whole line paints: {}", whole.len());
+                assert!(
+                    one.len() > 3 && one.len() < whole.len(),
+                    "one row paints: {}",
+                    one.len()
+                );
+                let first = *whole.keys().min().expect("glyphs");
+                assert!(
+                    one.keys().all(|i| *i > first),
+                    "a glyph of the row above the window was walked: {:?} vs {first}",
+                    one.keys().min()
+                );
+                for (index, at) in &one {
+                    let want = whole.get(index).expect("a painted glyph");
+                    assert!(
+                        (at.x - want.x).abs() < gpui::px(0.01)
+                            && (at.y - want.y).abs() < gpui::px(0.01),
+                        "glyph {index} moved: {want:?} -> {at:?}"
+                    );
                 }
-            }
-            out
-        };
-        gpui::start_glyph_probe();
-        line.paint_rows(origin, lh, &tops, gpui::TextAlign::Left, None, window, cx)
-            .expect("the whole line paints");
-        let whole = collected();
-        gpui::start_glyph_probe();
-        line.paint_rows_window(origin, lh, 1, &tops[1..], gpui::TextAlign::Left, None, window, cx)
-            .expect("one row paints");
-        let one = collected();
-        assert!(whole.len() > 20, "the whole line paints: {}", whole.len());
-        assert!(one.len() > 3 && one.len() < whole.len(), "one row paints: {}", one.len());
-        let first = *whole.keys().min().expect("glyphs");
-        assert!(
-            one.keys().all(|i| *i > first),
-            "a glyph of the row above the window was walked: {:?} vs {first}",
-            one.keys().min()
-        );
-        for (index, at) in &one {
-            let want = whole.get(index).expect("a painted glyph");
-            assert!(
-                (at.x - want.x).abs() < gpui::px(0.01) && (at.y - want.y).abs() < gpui::px(0.01),
-                "glyph {index} moved: {want:?} -> {at:?}"
-            );
-        }
+            },
+        ))
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
     })
     .expect("the line's frame");
 }
