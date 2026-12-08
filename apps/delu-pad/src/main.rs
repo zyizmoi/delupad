@@ -371,6 +371,17 @@ fn start(
             }
             incoming.deliver(cx);
             local_folders::follow_folder_list(cx);
+            // Android keeps the process after its Activity is destroyed, so this start can be a
+            // second App in the same process. A manual Check me the last App had in flight died
+            // with it (its network task is aborted): send it once more, for the same note.
+            #[cfg(target_os = "android")]
+            if let Some(ws) = cx
+                .windows()
+                .into_iter()
+                .find_map(|w| w.downcast::<app::Workspace>())
+            {
+                let _ = ws.update(cx, |w, _, cx| w.reader_resume_interrupted(cx));
+            }
         });
     })
     .detach();
