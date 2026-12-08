@@ -5,13 +5,15 @@
 //! own margin note. It is anchored to the bottom of `fully_visible_bounds()`, so it sits on the
 //! on-screen keyboard when there is one and above the home indicator when there is not.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    AnyElement, App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 
+use super::CheckUi;
 use crate::delu_theme::{self as delu, Token};
 
 /// Toolbar height.
@@ -193,11 +195,22 @@ fn key_button(
     b.into_any_element()
 }
 
+/// The check key's state: what the reader is doing, whether a finger is on it (the touch layer
+/// tracks that; GPUI reports a whole tap on release), and where it painted, so the layer can find
+/// the press.
+#[derive(Default)]
+pub(crate) struct CheckKey {
+    pub(crate) ui: CheckUi,
+    pub(crate) pressed: bool,
+    pub(crate) bounds: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
+}
+
 /// The toolbar for `mode`. `dim` lists keys that cannot act right now (redo with nothing to
-/// redo); `press` runs a key.
+/// redo); `check` is the Check me key's state; `press` runs a key.
 pub(crate) fn toolbar(
     mode: ToolbarMode,
     dim: &[ToolKey],
+    check: CheckKey,
     press: Rc<dyn Fn(ToolKey, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     let scroll = scrolling(mode).into_iter().map(|s| match s {
@@ -214,8 +227,31 @@ pub(crate) fn toolbar(
         // phone: the Delu mark alone, as the dock's peek has them
         ToolKey::CheckMe if super::metrics::current() == super::Layout::Compact => {
             let p = press.clone();
+            let ink = delu::color(Token::Ink);
+            // A read is out: the mark thinks (Ponder's held pose, still) and the key dims, the
+            // design's working state; a failed read keeps the worried mark. A finger's press is
+            // 1 px down, the design's press for every button.
+            let face = if check.ui.troubled {
+                crate::design::icon(crate::delu_face::mark(true), 20., ink).into_any_element()
+            } else if check.ui.reading {
+                div()
+                    .debug_selector(|| "tb-check-thinking".into())
+                    .child(crate::delu_face::thinking_at(
+                        20.,
+                        crate::delu_face::Coat::Mono {
+                            ink,
+                            through: delu::color(Token::Paper2),
+                        },
+                    ))
+                    .into_any_element()
+            } else {
+                crate::design::icon("delu-mark", 20., ink).into_any_element()
+            };
+            let record = check.bounds.clone();
             div()
                 .id("tb-check")
+                .debug_selector(|| "tb-check".into())
+                .relative()
                 .flex_none()
                 .w(px(44.))
                 .h(px(HEIGHT))
@@ -223,12 +259,17 @@ pub(crate) fn toolbar(
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .when(check.pressed, |d| d.top(px(1.)))
+                .when(check.ui.reading, |d| d.opacity(0.6))
                 .on_click(move |_, window, cx| p(ToolKey::CheckMe, window, cx))
-                .child(crate::design::icon(
-                    "delu-mark",
-                    20.,
-                    delu::color(Token::Ink),
-                ))
+                .child(face)
+                .when_some(record, |d, cell| {
+                    d.child(
+                        canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+                })
                 .into_any_element()
         }
         ToolKey::CheckMe => {
