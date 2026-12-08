@@ -89,6 +89,7 @@ impl Editor {
         // Leave the current hit selected.
         if let Some((id, r)) = f.current.and_then(|i| f.matches.get(i).cloned()) {
             self.core.block_sel = None;
+            self.core.clear_extras();
             self.core.sel = Selection {
                 anchor: Pos::new(id, r.start),
                 head: Pos::new(id, r.end),
@@ -113,6 +114,7 @@ impl Editor {
         };
         self.core.block_sel = None;
         self.core.cell_sel = None;
+        self.core.clear_extras();
         self.core.sel = Selection {
             anchor: Pos::new(id, r.start),
             head: Pos::new(id, r.end),
