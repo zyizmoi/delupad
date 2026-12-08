@@ -721,10 +721,19 @@ impl R<'_> {
         let core = &self.ed.core;
         let bm = core.in_block_mode() || self.ghost;
         let sel = core.sel;
+        // The same-block held frame: this element paints the drop's own text
+        // under a synthetic cache key, while its stable companion keeps the
+        // block's key for the slot hit test.
+        let preview = if self.ghost {
+            None
+        } else {
+            self.ed.text_drag_preview(id)
+        };
+        let text = preview.map_or(text, |p| &p.text);
         spec.link_underline = !bm && self.focused && sel.head.block == id;
         // Vim's Visual covers the character under the caret, and the caret stays shown in it.
         let visual = !bm && self.ed.vim_in_visual();
-        let covered = self.ed.text_drag_covers(id);
+        let covered = self.ed.text_drag_covers(id) || preview.is_some();
         let selection = if bm || covered {
             None
         } else if visual {
@@ -778,21 +787,25 @@ impl R<'_> {
                 .filter(|(b, _)| *b == id && !self.ghost)
                 .map(|(_, r)| r.clone()),
             cache: self.cache.clone(),
-            reflow: if self.ghost {
+            reflow: if self.ghost || preview.is_some() {
                 None
             } else {
                 self.ed.text_reflow_paint(id)
             },
-            reflow_anim: if self.ghost {
+            reflow_anim: if self.ghost || preview.is_some() {
                 None
             } else {
                 Some(self.ed.reflow.clone())
             },
-            hidden: if self.ghost {
+            hidden: if self.ghost || preview.is_some() {
                 None
             } else {
                 self.ed.text_reflow_hidden(id)
             },
+            cache_id: preview.map(|_| super::text_drag::preview_cache_id(id)),
+            paint_glyphs: true,
+            place_equations: true,
+            tint: preview.map(|p| p.carried.clone()),
             // W2: the gliding caret (the overlay) is the only one drawn while it travels.
             show_caret: (caret_here || has_extra_carets)
                 && self.focused
@@ -802,12 +815,12 @@ impl R<'_> {
             block_caret: !self.ghost && self.ed.vim_block_caret(),
             line_select: visual && self.ed.vim.is_visual_line(),
             highlight: None,
-            found: if self.ghost {
+            found: if self.ghost || preview.is_some() {
                 vec![]
             } else {
                 self.ed.find_hits(id)
             },
-            marks: if self.ghost {
+            marks: if self.ghost || preview.is_some() {
                 vec![]
             } else {
                 self.ed.margin.marks(id.0)
@@ -1216,6 +1229,41 @@ impl R<'_> {
         )
     }
 
+    /// The block's normal element, plus (while a same-block drag is held) its
+    /// stable companion: the paragraph without the run, measured for the slot
+    /// hit test and painted nowhere. Both use the normal text path and cache.
+    fn preview_wrap(&self, b: &Block, env: Env, el: RichTextElement) -> AnyElement {
+        if self.ghost {
+            return el.into_any_element();
+        }
+        let Some(p) = self.ed.text_drag_preview(b.id) else {
+            return el.into_any_element();
+        };
+        let mut stable = self.text_el(b.id, &b.text, self.spec_for(b, env), b.align, None);
+        stable.text = p.stable.clone();
+        stable.cache_id = Some(b.id);
+        stable.paint_glyphs = false;
+        stable.place_equations = false;
+        stable.tint = None;
+        stable.selection = None;
+        stable.extra_selections.clear();
+        stable.caret = None;
+        stable.extra_carets.clear();
+        stable.show_caret = false;
+        stable.reflow = None;
+        stable.reflow_anim = None;
+        stable.hidden = None;
+        stable.marked = None;
+        stable.found.clear();
+        stable.marks.clear();
+        stable.placeholder = None;
+        div()
+            .relative()
+            .child(el)
+            .child(div().absolute().top_0().left_0().w_full().child(stable))
+            .into_any_element()
+    }
+
     fn text_block(&self, b: &Block, env: Env, cx: &mut Context<Editor>) -> AnyElement {
         if crate::settings::feishu() {
             return self.text_block_feishu(b, env, cx);
@@ -1245,6 +1293,7 @@ impl R<'_> {
             el.placeholder_color = Some(Theme::text_placeholder());
             el.placeholder_dx = 2.;
         }
+        let el = self.preview_wrap(b, env, el);
         let BlockKind::Heading { .. } = b.kind else {
             return div()
                 .child(el)
@@ -1273,7 +1322,7 @@ impl R<'_> {
                 )
                 .child(div().flex_1().min_w_0().child(el))
                 .into_any_element(),
-            None => el.into_any_element(),
+            None => el,
         };
         div()
             .child(line)
@@ -3771,6 +3820,7 @@ impl R<'_> {
             el.placeholder_color = Some(Theme::text_placeholder());
             el.placeholder_dx = 2.;
         }
+        let el = self.preview_wrap(b, env, el);
         let BlockKind::Heading { .. } = b.kind else {
             return div()
                 .child(el)
@@ -3799,7 +3849,7 @@ impl R<'_> {
                 )
                 .child(div().flex_1().min_w_0().child(el))
                 .into_any_element(),
-            None => el.into_any_element(),
+            None => el,
         };
         div()
             .child(line)
