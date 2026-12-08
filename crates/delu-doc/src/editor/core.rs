@@ -531,6 +531,8 @@ pub struct Core {
     extras: Vec<Selection>,
     /// The sets the occurrence commands replaced, for ⌘U (latest last).
     selection_history: Vec<SelectionSet>,
+    /// The selection before each ⌃⇧→ step, for ⌃⇧← to walk back.
+    expansions: Vec<(Selection, Option<BlockSel>)>,
     /// Set while whole blocks are selected (Esc, handle click, ⌘A, ⇧↑ at a block edge).
     pub block_sel: Option<BlockSel>,
     /// Set while table cells are selected (a cell drag, a row / column bar
@@ -593,6 +595,7 @@ impl Core {
             sel: Selection::caret(Pos::new(start, 0)),
             extras: vec![],
             selection_history: vec![],
+            expansions: vec![],
             block_sel: None,
             cell_sel: None,
             pending_marks: None,
@@ -769,6 +772,7 @@ impl Core {
     pub fn set_selections(&mut self, set: SelectionSet) {
         self.sel = set.primary;
         self.extras = set.others;
+        self.expansions.clear();
         self.block_sel = None;
         self.cell_sel = None;
         self.sort_extras();
@@ -780,12 +784,14 @@ impl Core {
     pub fn clear_extras(&mut self) {
         self.extras.clear();
         self.selection_history.clear();
+        self.expansions.clear();
     }
 
     /// Add a collapsed caret at `p` (Alt+click, ⌘⌥↑/↓). Refused in the title,
     /// on an atomic block, inside an existing selection, or where the primary
     /// already is.
     pub fn add_caret(&mut self, p: Pos) -> bool {
+        self.expansions.clear();
         if self.block_sel.is_some() || self.cell_sel.is_some() || p.block == TITLE {
             return false;
         }
@@ -1031,6 +1037,7 @@ impl Core {
     }
 
     fn push_selection_history(&mut self) {
+        self.expansions.clear();
         if self.selection_history.len() >= 64 {
             self.selection_history.remove(0);
         }
@@ -1127,6 +1134,157 @@ impl Core {
         true
     }
 
+    /// ⌃⇧→ in code mode: grow the selection one step, word → line →
+    /// paragraph (whole block text) → whole blocks → the enclosing block.
+    /// Selection only, no undo step; ⌃⇧← walks the same steps back.
+    pub fn expand_selection(&mut self) -> bool {
+        if self.cell_sel.is_some() {
+            return false;
+        }
+        self.extras.clear();
+        self.selection_history.clear();
+        let head_block = self.block_sel.map_or(self.sel.head.block, |bs| bs.head);
+        if self.is_in_table(head_block) {
+            return false;
+        }
+        let Some(next) = self.expanded_selection() else {
+            return false;
+        };
+        if next.0 == self.sel && next.1 == self.block_sel {
+            return false;
+        }
+        if self.expansions.len() >= 32 {
+            self.expansions.remove(0);
+        }
+        self.expansions.push((self.sel, self.block_sel));
+        self.sel = next.0;
+        self.block_sel = next.1;
+        self.cell_sel = None;
+        true
+    }
+
+    /// The next ⌃⇧→ step, if there is one.
+    fn expanded_selection(&self) -> Option<(Selection, Option<BlockSel>)> {
+        if self.block_sel.is_some() {
+            let ids = self.block_sel_ids();
+            let (&first, &last) = (ids.first()?, ids.last()?);
+            let (fp, lp) = (self.path(first)?, self.path(last)?);
+            if parent_path(&fp) != parent_path(&lp) {
+                return None;
+            }
+            let pp = parent_path(&fp)?;
+            let parent = block_at(&self.doc.blocks, pp)?;
+            return Some((
+                self.sel,
+                Some(BlockSel {
+                    anchor: parent.id,
+                    head: parent.id,
+                }),
+            ));
+        }
+        let sel = self.sel;
+        let id = sel.head.block;
+        if id == TITLE {
+            let len = self.doc.title.len();
+            let (s, e) = self.ordered();
+            if sel.is_collapsed() {
+                let r = word_at(&self.doc.title.text, sel.head.offset);
+                if r.is_empty() {
+                    return None;
+                }
+                return Some((
+                    Selection {
+                        anchor: Pos::new(TITLE, r.start),
+                        head: Pos::new(TITLE, r.end),
+                    },
+                    None,
+                ));
+            }
+            return (s.offset > 0 || e.offset < len).then_some((
+                Selection {
+                    anchor: Pos::new(TITLE, 0),
+                    head: Pos::new(TITLE, len),
+                },
+                None,
+            ));
+        }
+        let block = BlockSel {
+            anchor: id,
+            head: id,
+        };
+        let Some(text) = self.text_of(id).map(|t| t.text.clone()) else {
+            return Some((sel, Some(block)));
+        };
+        let (s, e) = self.ordered();
+        if sel.is_collapsed() {
+            let r = word_at(&text, sel.head.offset);
+            if r.is_empty() {
+                return Some((sel, Some(block)));
+            }
+            return Some((
+                Selection {
+                    anchor: Pos::new(id, r.start),
+                    head: Pos::new(id, r.end),
+                },
+                None,
+            ));
+        }
+        if s.block != e.block {
+            if s.block == TITLE {
+                return None;
+            }
+            return Some((
+                sel,
+                Some(BlockSel {
+                    anchor: s.block,
+                    head: e.block,
+                }),
+            ));
+        }
+        let (first, _, _) = line_at(&text, s.offset);
+        let (mut last, _, _) = line_at(&text, e.offset);
+        // A selection that stops at the start of a line does not include it.
+        if last > first && text.as_bytes().get(e.offset.saturating_sub(1)) == Some(&b'\n') {
+            last -= 1;
+        }
+        let (line_start, _) = nth_line(&text, first);
+        let (_, line_end) = nth_line(&text, last);
+        if s.offset > line_start || e.offset < line_end {
+            return Some((
+                Selection {
+                    anchor: Pos::new(id, line_start),
+                    head: Pos::new(id, line_end),
+                },
+                None,
+            ));
+        }
+        if line_start > 0 || line_end < text.len() {
+            return Some((
+                Selection {
+                    anchor: Pos::new(id, 0),
+                    head: Pos::new(id, text.len()),
+                },
+                None,
+            ));
+        }
+        Some((sel, Some(block)))
+    }
+
+    /// ⌃⇧← in code mode: walk the selection back through ⌃⇧→'s steps.
+    pub fn shrink_selection(&mut self) -> bool {
+        if !self.extras.is_empty() {
+            self.extras.clear();
+            return false;
+        }
+        let Some((sel, block)) = self.expansions.pop() else {
+            return false;
+        };
+        self.sel = sel;
+        self.block_sel = block;
+        self.cell_sel = None;
+        true
+    }
+
     /// Atomic blocks fully covered by the selection (rendered as selected).
     pub fn atomic_selected(&self, id: BlockId, units: &[Unit]) -> bool {
         let (s, e) = self.ordered_in(units);
@@ -1202,6 +1360,23 @@ impl Core {
     }
 
     pub fn copied(&self) -> Option<(String, Vec<Block>)> {
+        // Several selections copy together, one per line; each keeps its
+        // marks in its own paragraph block for an in-app paste.
+        if !self.extras.is_empty() && self.block_sel.is_none() && self.cell_sel.is_none() {
+            let mut text = String::new();
+            let mut blocks = vec![];
+            for sel in self.selections().iter() {
+                if sel.is_collapsed() {
+                    continue;
+                }
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&self.selection_text(sel));
+                blocks.extend(self.selection_blocks(sel));
+            }
+            return (!text.is_empty()).then_some((text, blocks));
+        }
         let cells = self.cell_sel.is_some();
         let blocks = if cells {
             self.selected_cells_content()
@@ -1222,6 +1397,72 @@ impl Core {
         Some((text, blocks))
     }
 
+    /// The plain text of one selection (blocks joined with `\n`).
+    fn selection_text(&self, sel: Selection) -> String {
+        let us = self.units();
+        let (s, e) = self.ordered_points(sel.anchor, sel.head, &us);
+        if s.block == e.block {
+            return self
+                .text_of(s.block)
+                .map(|t| t.text[s.offset..e.offset].to_string())
+                .unwrap_or_default();
+        }
+        let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
+        else {
+            return String::new();
+        };
+        let mut out = String::new();
+        let mut wrote = false;
+        for (i, u) in us[si..=ei].iter().enumerate() {
+            if !u.text {
+                continue;
+            }
+            let Some(t) = self.text_of(u.id) else {
+                continue;
+            };
+            let a = if i == 0 { s.offset } else { 0 };
+            let b = if si + i == ei { e.offset } else { t.len() };
+            if wrote {
+                out.push('\n');
+            }
+            out.push_str(&t.text[a.min(t.len())..b.min(t.len())]);
+            wrote = true;
+        }
+        out
+    }
+
+    /// One text block per block the selection touches, marks included.
+    fn selection_blocks(&self, sel: Selection) -> Vec<Block> {
+        let us = self.units();
+        let (s, e) = self.ordered_points(sel.anchor, sel.head, &us);
+        if s.block == e.block {
+            return self
+                .text_of(s.block)
+                .map(|t| vec![Block::new(BlockKind::Text, t.slice(s.offset..e.offset))])
+                .unwrap_or_default();
+        }
+        let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block))
+        else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for (i, u) in us[si..=ei].iter().enumerate() {
+            if !u.text {
+                continue;
+            }
+            let Some(t) = self.text_of(u.id) else {
+                continue;
+            };
+            let a = if i == 0 { s.offset } else { 0 };
+            let b = if si + i == ei { e.offset } else { t.len() };
+            out.push(Block::new(
+                BlockKind::Text,
+                t.slice(a.min(t.len())..b.min(t.len())),
+            ));
+        }
+        out
+    }
+
     // ---- undo
 
     /// Record a snapshot before mutating. Consecutive typing in the same block
@@ -1230,6 +1471,7 @@ impl Core {
     pub fn checkpoint(&mut self, kind: EditKind) {
         self.generation += 1;
         self.selection_history.clear();
+        self.expansions.clear();
         let now = Instant::now();
         let block = self.sel.head.block;
         let coalesce = matches!(
@@ -1258,6 +1500,7 @@ impl Core {
         self.doc = doc;
         self.extras.clear();
         self.selection_history.clear();
+        self.expansions.clear();
         self.block_sel = None;
         self.cell_sel = None;
         self.last_edit = None;
@@ -1381,6 +1624,23 @@ impl Core {
         self.last_edit = None;
     }
 
+    /// Run `f` inside one typing step: its checkpoints join the step instead
+    /// of pushing another. When `f` changes nothing the typing coalescing
+    /// state is kept, so the next keystroke still joins the same undo step.
+    pub fn with_typing_group(&mut self, f: impl FnOnce(&mut Core) -> bool) -> bool {
+        let saved_last = self.last_edit;
+        let saved_group = self.group.0;
+        self.begin_group();
+        let changed = f(self);
+        if changed {
+            self.end_group();
+        } else {
+            self.group.0 = saved_group;
+            self.last_edit = saved_last;
+        }
+        changed
+    }
+
     /// Opens an edit group (see `EditGroup`): the edits until `end_group` undo as one step.
     /// Nothing when one is open already.
     pub fn begin_group(&mut self) {
@@ -1457,6 +1717,7 @@ impl Core {
         self.sel = s.sel;
         self.extras = s.extras.clone();
         self.selection_history.clear();
+        self.expansions.clear();
         self.block_sel = None;
         self.cell_sel = None;
         self.last_edit = None;
@@ -1486,6 +1747,7 @@ impl Core {
         self.sel = s.sel;
         self.extras = s.extras.clone();
         self.selection_history.clear();
+        self.expansions.clear();
         self.block_sel = None;
         self.cell_sel = None;
         self.last_edit = None;
@@ -5183,6 +5445,7 @@ impl Core {
     /// Enter block-selection mode on a single block (Esc, handle click).
     pub fn select_block(&mut self, id: BlockId) {
         self.extras.clear();
+        self.expansions.clear();
         if id == TITLE || self.block(id).is_none() {
             return;
         }
@@ -5207,6 +5470,7 @@ impl Core {
 
     fn select_range(&mut self, anchor: BlockId, head: BlockId) {
         self.extras.clear();
+        self.expansions.clear();
         self.block_sel = Some(BlockSel { anchor, head });
         self.cell_sel = None;
     }
@@ -5670,6 +5934,7 @@ impl Core {
     /// ⌘A: block text → enclosing cell / table / callout → whole document.
     pub fn select_all(&mut self) {
         self.extras.clear();
+        self.expansions.clear();
         if self.block_sel.is_none() {
             let (s, e) = self.ordered();
             if s.block == e.block && self.text_of(s.block).is_some() {
@@ -10115,5 +10380,154 @@ mod tests {
         // A block selection is a single-caret mode.
         c.select_block(a);
         assert!(c.extras().is_empty());
+    }
+
+    // ---- growing selections (code editor mode, phase 3)
+
+    #[test]
+    fn code_grow_selection_word_line_block_and_back() {
+        let (mut c, a) = multiline("one two\nthree four");
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 4),
+                head: Pos::new(a, 7),
+            }
+        );
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 7),
+            }
+        );
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 18),
+            }
+        );
+        assert!(c.expand_selection());
+        assert_eq!(c.block_sel, Some(BlockSel { anchor: a, head: a }));
+        assert!(!c.expand_selection(), "a root block has no parent");
+        assert!(c.shrink_selection());
+        assert_eq!(c.block_sel, None);
+        assert_eq!(c.sel.head, Pos::new(a, 18));
+        assert!(c.shrink_selection());
+        assert_eq!(c.sel.head, Pos::new(a, 7));
+        assert!(c.shrink_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 4),
+                head: Pos::new(a, 7),
+            }
+        );
+        assert!(c.shrink_selection());
+        assert_eq!(c.sel, Selection::caret(Pos::new(a, 5)));
+        assert!(!c.shrink_selection());
+    }
+
+    #[test]
+    fn code_grow_selection_climbs_to_the_parent_block() {
+        // A quote is a container block; list items are flat siblings here.
+        let mut c = doc("<title>t</title><blockquote><p>one</p></blockquote>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 1));
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(a, 3),
+            }
+        );
+        // The word is the whole item's line and text: the next step is the block.
+        assert!(c.expand_selection());
+        let item = c.block_sel.expect("the item is block-selected");
+        assert_eq!(item.anchor, a);
+        assert!(c.expand_selection());
+        let parent = c.block_sel.expect("the list is block-selected");
+        assert_ne!(parent.anchor, a);
+        assert_eq!(parent.head, parent.anchor);
+        assert!(c.shrink_selection());
+        assert_eq!(c.block_sel, Some(item));
+    }
+
+    #[test]
+    fn code_grow_selection_crosses_to_block_selection_and_refuses_tables() {
+        let mut c = doc("<title>t</title><p>a</p><p>b</p>");
+        let (a, b) = (id(&c, 1), id(&c, 2));
+        c.sel = Selection {
+            anchor: Pos::new(a, 0),
+            head: Pos::new(b, 1),
+        };
+        assert!(c.expand_selection());
+        assert_eq!(c.block_sel, Some(BlockSel { anchor: a, head: b }));
+        assert!(c.shrink_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(a, 0),
+                head: Pos::new(b, 1),
+            }
+        );
+        let mut c = doc("<title>t</title><table><tr><td><p>ab</p></td></tr></table>");
+        let cell = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(cell, 1));
+        assert!(!c.expand_selection());
+    }
+
+    #[test]
+    fn code_grow_selection_in_the_title_and_after_an_edit() {
+        let mut c = doc("<title>hello world</title><p>x</p>");
+        c.sel = Selection::caret(Pos::new(TITLE, 1));
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(TITLE, 0),
+                head: Pos::new(TITLE, 5),
+            }
+        );
+        assert!(c.expand_selection());
+        assert_eq!(
+            c.sel,
+            Selection {
+                anchor: Pos::new(TITLE, 0),
+                head: Pos::new(TITLE, 11),
+            }
+        );
+        assert!(!c.expand_selection());
+        assert!(c.shrink_selection());
+        assert_eq!(c.sel.head, Pos::new(TITLE, 5));
+        // An edit ends the growth history.
+        let (mut c, a) = multiline("one two");
+        c.sel = Selection::caret(Pos::new(a, 5));
+        assert!(c.expand_selection());
+        c.insert_text("X");
+        assert!(!c.shrink_selection());
+    }
+
+    #[test]
+    fn code_carets_copy_and_cut_every_selection() {
+        let mut c = doc("<title>t</title><p>alpha beta alpha</p>");
+        let a = id(&c, 1);
+        c.sel = Selection::caret(Pos::new(a, 2));
+        assert!(c.select_all_occurrences());
+        let (copied, blocks) = c.copied().expect("both occurrences copy");
+        assert_eq!(copied, "alpha\nalpha");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].text.text, "alpha");
+        assert_eq!(blocks[1].text.text, "alpha");
+        // Cut is copy plus deleting every selection.
+        c.delete_selection();
+        assert_eq!(text(&c, a), " beta ");
+        assert_eq!(c.selections().len(), 2);
     }
 }
