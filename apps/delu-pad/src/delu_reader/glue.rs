@@ -15,7 +15,7 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, Detached, Hl, Notice, Status, UNDO_SECS};
+use super::state::{Card, Detached, Hl, Notice, UNDO_SECS};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -35,6 +35,19 @@ const MIRROR_BYTES: u64 = 200_000;
 /// Slow re-check while a power or spending gate holds automatic runs back (no event says the
 /// battery was plugged in on every platform).
 const HELD_RECHECK: Duration = Duration::from_secs(60);
+
+/// How many notes Delu reads at once. A fourth Check me says so plainly and stops nothing.
+const MAX_RUNS: usize = 3;
+
+/// The reader's path for a listed note: its file's name, or its id plus `.md` for a document
+/// without one.
+fn reader_path(e: &crate::store::Entry) -> String {
+    if e.meta.rel.ends_with(".md") {
+        e.meta.rel.clone()
+    } else {
+        format!("{}.md", e.id)
+    }
+}
 
 /// How long typing must pause before the mirror takes the edit. Mirroring writes the whole note out
 /// as Markdown and matches every block again, which on a long note costs far more than a frame; the
@@ -78,10 +91,14 @@ impl Interrupted {
     }
 }
 
-static INTERRUPTED: std::sync::Mutex<Option<Interrupted>> = std::sync::Mutex::new(None);
+/// The manual checks that were in flight when this process's last App went away, by the reader's
+/// path. One path's check is resumed once; another note's check cannot spend or erase it.
+static INTERRUPTED: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, Interrupted>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// The marker's lock; a panicking test or task does not lose the marker for the next caller.
-fn interrupted() -> std::sync::MutexGuard<'static, Option<Interrupted>> {
+fn interrupted() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, Interrupted>> {
     INTERRUPTED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -90,16 +107,24 @@ fn interrupted() -> std::sync::MutexGuard<'static, Option<Interrupted>> {
 /// A manual check is on its way: remember it, so an App torn down before it lands is resumed by
 /// the next App in this process.
 fn remember_interrupted(path: &str, at_ms: u64, resumes: u8) {
-    *interrupted() = Some(Interrupted {
-        path: path.to_owned(),
-        at_ms,
-        resumes,
-    });
+    interrupted().insert(
+        path.to_owned(),
+        Interrupted {
+            path: path.to_owned(),
+            at_ms,
+            resumes,
+        },
+    );
 }
 
-/// The run landed, failed or was stopped: there is nothing left to resume.
+/// One note's check landed, failed or was stopped: there is nothing left to resume for it.
+fn forget_interrupted_path(path: &str) {
+    interrupted().remove(path);
+}
+
+/// A send that never went: every remembered check is spent, so nothing resumes on its own.
 fn forget_interrupted() {
-    *interrupted() = None;
+    interrupted().clear();
 }
 
 /// The pause before the mock's next piece, given what was already spent on this run.
@@ -134,17 +159,32 @@ impl Workspace {
         if !e.meta.markdown || e.meta.local() || !e.meta.kind.is_doc() {
             return None;
         }
-        let path = if e.meta.rel.ends_with(".md") {
-            e.meta.rel.clone()
-        } else {
-            format!("{id}.md")
-        };
+        let path = reader_path(e);
         let front = self
             .store
             .with(Some(id), |s| Ok(s.front_matter_of(id)))
             .unwrap_or_default();
         let md = delu_doc::markdown::write_file(&ed.read(cx).core.doc, &front, None);
         Some((path, md))
+    }
+
+    /// The note id a reader path belongs to: the open note's own, else the entry whose file is
+    /// that path. A run's line is keyed by this id, so a rename does not move it to another note.
+    fn reader_key_for(&self, path: &str) -> String {
+        if self.reader.path.as_deref() == Some(path)
+            && let Some(key) = self.reader.note_key()
+        {
+            return key.to_owned();
+        }
+        self.entries
+            .iter()
+            .find(|e| reader_path(e) == path)
+            .map_or_else(|| path.to_owned(), |e| e.id.clone())
+    }
+
+    /// Whether the note with this id is the one on screen.
+    fn note_is_open(&self, key: &str) -> bool {
+        self.reader.note_key() == Some(key)
     }
 
     /// The margin, laid over the editor's pane. Wide window: it sits beside the text column and
@@ -612,24 +652,37 @@ impl Workspace {
             .and_then(|id| self.entries.iter().find(|e| &e.id == id))
             .map(|e| e.top.clone());
         if self.reader.bridge.is_none() || self.reader.top != top {
-            let mut notes = self.reader_siblings(&path);
-            notes.push((path.clone(), md.clone()));
-            // On the web this is the in-memory library, whose changes the web storage layer saves (web/storage.rs).
-            let root = top.as_deref().and_then(|t| self.store.top_path(t));
-            // What the Delu page saved: when it reads, notes per read, kinds, battery.
-            let settings = crate::settings::prefs().reader.to_settings();
-            match Bridge::open(&notes, root, settings) {
+            // A step to another library folder: keep the old bridge while a check it started is
+            // out, and take back a bridge parked for this folder earlier.
+            self.reader.park_active();
+            let rebuilt = match self.reader.take_parked(top.as_deref()) {
+                Some(b) => Ok(b),
+                None => {
+                    let mut notes = self.reader_siblings(&path);
+                    notes.push((path.clone(), md.clone()));
+                    // On the web this is the in-memory library, whose changes the web storage layer saves (web/storage.rs).
+                    let root = top.as_deref().and_then(|t| self.store.top_path(t));
+                    // What the Delu page saved: when it reads, notes per read, kinds, battery.
+                    let settings = crate::settings::prefs().reader.to_settings();
+                    Bridge::open(&notes, root, settings)
+                }
+            };
+            match rebuilt {
                 Ok(b) => {
                     self.reader.read_only = b.access().is_read_only();
                     self.reader.bridge = Some(b);
-                    self.reader.error = None;
+                    if let Some(key) = self.current.clone() {
+                        self.reader.set_line_at(&key, None);
+                    }
                     self.reader.choice = None;
                     self.sync_embed_attach();
                 }
                 Err(e) => {
                     self.reader.bridge = None;
                     self.reader.read_only = false;
-                    self.reader_trouble(e.friendly(), cx);
+                    if let Some(key) = self.current.clone() {
+                        self.reader_trouble_at(&key, e.friendly(), cx);
+                    }
                 }
             }
             self.reader.top = top;
@@ -655,6 +708,9 @@ impl Workspace {
         self.reader_refresh(cx);
         self.reader_jump(cx);
         self.reader_evaluate(cx);
+        // A note opened after an App was torn down may hold the manual check that App had in
+        // flight: send it once, as the startup path on Android does.
+        self.reader_resume_interrupted(cx);
     }
 
     /// The Delu page changed: the running session follows it (settings, cap, provider).
@@ -753,6 +809,10 @@ impl Workspace {
     /// caret leaving a paragraph, on window focus and blur, power changes, settings changes, a
     /// finished run and the wake-up itself; there is no polling timer.
     pub(crate) fn reader_evaluate(&mut self, cx: &mut Context<Self>) {
+        // The consent sheet's held request goes first; automatic work waits for it to start.
+        if self.reader.defer_auto {
+            return;
+        }
         self.reader_sync_due(cx);
         self.reader.wake = None;
         if self.view != crate::app::View::Doc
@@ -988,6 +1048,9 @@ impl Workspace {
         let changed = self.reader.bridge.as_mut().map(|b| b.sync_note(&path, &md));
         match changed {
             Some(Ok(true)) => {
+                if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                    self.reader.set_line_at(&key, None);
+                }
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
@@ -1031,9 +1094,10 @@ impl Workspace {
         out
     }
 
-    /// Esc while a Check me run is out: stops it, as the button does. False when none is running.
+    /// Esc while this note's Check me run is out: stops it, as the button does. False when the open
+    /// note has no run (another note's check is not Esc's to stop).
     pub(crate) fn reader_stop_run(&mut self) -> bool {
-        match self.reader.cancel.take() {
+        match self.reader.run_mut().and_then(|r| r.cancel.take()) {
             Some(stop) => {
                 let _ = stop.send(());
                 true
@@ -1053,8 +1117,18 @@ impl Workspace {
         if self.reader.path.is_none() {
             return;
         }
-        // A run is out: the button again stops it (long work is cancellable, Article 4).
+        // A run is out on this note: the button again stops it (long work is cancellable, Article 4).
         if self.reader_stop_run() {
+            return;
+        }
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return;
+        };
+        // Three notes at most are read at once. A fourth press says so and stops nothing.
+        if !self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS {
+            let busy = delu_reader::ReaderError::Engine(delu_ai::EngineError::Busy).friendly();
+            self.reader.set_line_at(&key, Some(busy));
+            cx.notify();
             return;
         }
         // a new check: the last one's end notice is stale
@@ -1104,7 +1178,7 @@ impl Workspace {
         let run = self.reader.bridge.as_mut().map(|b| b.check_me(&path));
         match run {
             Some(Ok(run)) => {
-                self.reader.error = None;
+                self.reader.set_line_at(&key, None);
                 // The App can be torn down before the reply lands (Android destroys the Activity
                 // and the next App runs in the same process); the next App resumes it once.
                 if !self.reader.consent_held
@@ -1116,11 +1190,11 @@ impl Workspace {
             }
             // "not now" is said plainly; anything else is a failure, and Delu looks worried
             Some(Err(e)) if e.is_not_now() => {
-                self.reader.error = Some(e.friendly());
+                self.reader.set_line_at(&key, Some(e.friendly()));
                 cx.notify();
             }
             Some(Err(e)) => {
-                self.reader_trouble(e.friendly(), cx);
+                self.reader_trouble_at(&key, e.friendly(), cx);
                 cx.notify();
             }
             None => {}
@@ -1128,23 +1202,17 @@ impl Workspace {
     }
 
     /// After the app starts again in the same process (Android destroyed the Activity and kept
-    /// the process): send the manual Check me the last App had in flight, when it is this note,
-    /// recent, and not already resumed. An automatic read that is already out is left alone.
-    #[cfg_attr(
-        not(target_os = "android"),
-        expect(
-            dead_code,
-            reason = "the platform's app re-entry is Android's; desktop and the web start a fresh process"
-        )
-    )]
+    /// the process), or when a note with a check left by the last App is opened again: send that
+    /// note's Check me once more, when it is recent and not already resumed. Opening another note
+    /// leaves this note's marker alone, and a note already reading is not resumed.
     pub(crate) fn reader_resume_interrupted(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.reader.path.clone() else {
             return;
         };
         let now = super::clock::now_ms();
         let resume = {
-            let mut marker = interrupted();
-            match marker.as_mut() {
+            let mut marks = interrupted();
+            match marks.get_mut(&path) {
                 Some(check) if check.resumes(&path, now) => {
                     // The one resume is spent on this send, whatever becomes of it.
                     check.resumes += 1;
@@ -1152,13 +1220,13 @@ impl Workspace {
                     true
                 }
                 Some(_) => {
-                    *marker = None;
+                    marks.remove(&path);
                     false
                 }
                 None => false,
             }
         };
-        if !resume || self.reader.status == Status::Reading {
+        if !resume || self.reader.reading() {
             return;
         }
         log::info!("reader: resumed the check the last app left for {path:?}");
@@ -1177,21 +1245,41 @@ impl Workspace {
             self.reader_start_streaming(run, cx);
             return;
         }
-        let Some(client) = self.reader.bridge.as_ref().map(|b| b.client()) else {
+        let key = self.reader_key_for(run.path().as_str());
+        let top = self.reader.top.clone();
+        let Some(client) = self.reader.bridge_for(top.as_deref()).map(|b| b.client()) else {
             forget_interrupted();
+            return;
+        };
+        if !self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS {
+            self.reader_unstarted(run, "three notes are already being read");
+            return;
+        }
+        // The room this run's cost will need, promised now: a second run started before this one
+        // lands cannot pass the same cap.
+        let now = super::clock::now_ms();
+        let reserved = self.reader.spend.borrow_mut().reserve_auto(now);
+        let Some(reserved) = reserved else {
+            self.reader_unstarted(run, "daily limit reached");
             return;
         };
         // The tier's model, not the session's: the spend table and the log price the model that ran.
         let model = run.request().model.model.clone();
-        let task = if run.plan().manual {
-            "check_me"
-        } else {
-            "critique"
-        };
         let mock = self.reader.mock;
-        self.reader.notice = None;
-        self.reader.status = Status::Reading;
-        self.reader_refresh(cx);
+        let open = self.note_is_open(&key);
+        self.reader.runs.insert(
+            key.clone(),
+            super::state::Run {
+                top,
+                reserved,
+                ..super::state::Run::default()
+            },
+        );
+        if open {
+            self.reader.notice = None;
+            self.reader_refresh(cx);
+        }
+        let finish_key = key;
         cx.spawn(async move |this, cx| {
             let t0 = super::clock::now_ms();
             #[cfg(not(target_family = "wasm"))]
@@ -1209,10 +1297,19 @@ impl Workspace {
             }
             let ms = super::clock::now_ms().saturating_sub(t0);
             let _ = this.update(cx, |w, cx| {
-                w.reader_finish(run, &model, task, ms, result, cx)
+                w.reader_finish(&finish_key, run, &model, "critique", ms, result, cx)
             });
         })
         .detach();
+    }
+
+    /// An automatic run that may not be sent (the cap or the spend is full): its engine plan is
+    /// settled as failed, so the note is not left in flight, and nothing is said on any line.
+    fn reader_unstarted(&mut self, run: delu_reader::PendingRun, why: &str) {
+        let top = self.reader.top.clone();
+        if let Some(b) = self.reader.bridge_for(top.as_deref()) {
+            let _ = b.finish(run, Err(delu_ai::LlmError::Network(why.to_owned())));
+        }
     }
 
     /// Check me: the reply is read as it arrives. Cards reach the margin one by one, each after the
@@ -1227,17 +1324,27 @@ impl Workspace {
         };
         let model = run.request().model.model.clone();
         let mock = self.reader.mock;
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return;
+        };
         let (cancel, cancelled) = futures::channel::oneshot::channel::<()>();
-        self.reader.cancel = Some(cancel);
+        self.reader.runs.insert(
+            key.clone(),
+            super::state::Run {
+                progress: Some(super::state::Progress::new(super::clock::now_ms())),
+                cancel: Some(cancel),
+                top: self.reader.top.clone(),
+                reserved: delu_ai::MicroUsd(0),
+            },
+        );
         self.reader.notice = None;
-        self.reader.status = Status::Reading;
-        self.reader.progress = Some(super::state::Progress::new(super::clock::now_ms()));
         self.reader_refresh(cx);
         // The status line changes at most once a second, and only while the run is out.
+        let tick_key = key.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PROGRESS_TICK).await;
-                let go = this.update(cx, |w, cx| w.reader_tick_progress(cx));
+                let go = this.update(cx, |w, cx| w.reader_tick_progress(&tick_key, cx));
                 if !matches!(go, Ok(true)) {
                     break;
                 }
@@ -1259,6 +1366,8 @@ impl Workspace {
             #[cfg(not(target_family = "wasm"))]
             let call = cx.background_executor().spawn(call);
             let outcome = {
+                let phase_key = key.clone();
+                let card_key = key.clone();
                 let handle = async {
                     let mut cards = CardStream::new();
                     let (mut thought, mut wrote) = (false, false);
@@ -1275,16 +1384,21 @@ impl Workspace {
                         match ev {
                             StreamEvent::Reasoning { .. } if !thought => {
                                 thought = true;
-                                let _ = this.update(cx, |w, cx| w.reader_phase(true, false, cx));
+                                let _ = this.update(cx, |w, cx| {
+                                    w.reader_phase(&phase_key, true, false, cx)
+                                });
                             }
                             StreamEvent::Text(t) => {
                                 if !wrote {
                                     wrote = true;
-                                    let _ =
-                                        this.update(cx, |w, cx| w.reader_phase(false, true, cx));
+                                    let _ = this.update(cx, |w, cx| {
+                                        w.reader_phase(&phase_key, false, true, cx)
+                                    });
                                 }
                                 for card in cards.push(&t) {
-                                    let _ = this.update(cx, |w, cx| w.reader_card(&run, &card, cx));
+                                    let _ = this.update(cx, |w, cx| {
+                                        w.reader_card(&card_key, &run, &card, cx)
+                                    });
                                 }
                             }
                             _ => {}
@@ -1301,12 +1415,12 @@ impl Workspace {
             match outcome {
                 Some(result) => {
                     let _ = this.update(cx, |w, cx| {
-                        w.reader_finish(run, &model, "check_me", ms, result, cx)
+                        w.reader_finish(&key, run, &model, "check_me", ms, result, cx)
                     });
                 }
                 // The button again: dropping the call closes the connection. Whatever was shown stays.
                 None => {
-                    let _ = this.update(cx, |w, cx| w.reader_stopped(run, cx));
+                    let _ = this.update(cx, |w, cx| w.reader_stopped(&key, run, cx));
                 }
             }
         })
@@ -1314,29 +1428,38 @@ impl Workspace {
     }
 
     /// The tick of a streaming run's status line. False once the run is over.
-    fn reader_tick_progress(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.reader.status != Status::Reading {
+    fn reader_tick_progress(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(run) = self.reader.runs.get_mut(key) else {
             return false;
-        }
+        };
+        let Some(progress) = run.progress.as_mut() else {
+            return false;
+        };
         let now = super::clock::now_ms();
-        if self
-            .reader
-            .progress
-            .as_mut()
-            .is_some_and(|p| p.refresh(now))
-        {
+        if progress.refresh(now) && self.note_is_open(key) {
             cx.notify();
         }
         true
     }
 
-    /// Something Delu tried went wrong: the status line says why with the worried mark beside it
-    /// (`State::troubled`), and the sidebar's Delu worries once (design/motion.md section 5).
+    /// Something Delu tried went wrong on the open note: the status line says why with the worried
+    /// mark beside it (`State::troubled`), and the sidebar's Delu worries once (design/motion.md
+    /// section 5). A run on another note uses [`Self::reader_trouble_at`].
     fn reader_trouble(&mut self, why: String, cx: &mut Context<Self>) {
-        self.reader.failure = Some(why.clone());
-        self.reader.error = Some(why);
-        crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
-        self.mobile_check_sync(cx);
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return;
+        };
+        self.reader_trouble_at(&key, why, cx);
+    }
+
+    /// The same, kept on the note the failure belongs to: it is there when that note is opened.
+    /// The worried face and the phone's mark change only while that note is on screen.
+    fn reader_trouble_at(&mut self, key: &str, why: String, cx: &mut Context<Self>) {
+        self.reader.set_trouble_at(key, why);
+        if self.note_is_open(key) {
+            crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
+            self.mobile_check_sync(cx);
+        }
     }
 
     /// The phone's Check me controls follow the reader. The keyboard toolbar is a view of its own
@@ -1344,7 +1467,7 @@ impl Workspace {
     /// read is out and is the worried one after a failure.
     pub(crate) fn mobile_check_sync(&mut self, cx: &mut Context<Self>) {
         let ui = crate::delu_mobile::CheckUi {
-            reading: self.reader.status == Status::Reading,
+            reading: self.reader.busy(),
             troubled: self.reader.troubled(),
         };
         if self.mobile.check_ui.get() == ui {
@@ -1355,57 +1478,97 @@ impl Workspace {
     }
 
     /// The reply moved to a new phase (Delu's face follows: it thinks while the model does).
-    fn reader_phase(&mut self, thinking: bool, writing: bool, cx: &mut Context<Self>) {
-        if let Some(p) = &mut self.reader.progress {
+    fn reader_phase(&mut self, key: &str, thinking: bool, writing: bool, cx: &mut Context<Self>) {
+        if let Some(p) = self
+            .reader
+            .runs
+            .get_mut(key)
+            .and_then(|r| r.progress.as_mut())
+        {
             p.thinking |= thinking;
             p.writing |= writing;
         }
-        if thinking {
+        if thinking && self.note_is_open(key) {
             crate::delu_face::play(crate::delu_face::Moment::Ponder, cx);
         }
     }
 
     /// One card of the streaming reply, shown if it passes the checks.
-    fn reader_card(&mut self, run: &delu_reader::PendingRun, card: &str, cx: &mut Context<Self>) {
-        let Some(b) = &mut self.reader.bridge else {
-            return;
-        };
-        let Ok(made) = b.finish_card(run, card) else {
-            return;
+    fn reader_card(
+        &mut self,
+        key: &str,
+        run: &delu_reader::PendingRun,
+        card: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let top = self.reader.runs.get(key).and_then(|r| r.top.clone());
+        let made = match self.reader.bridge_for(top.as_deref()) {
+            Some(b) => match b.finish_card(run, card) {
+                Ok(made) => made,
+                Err(_) => return,
+            },
+            None => return,
         };
         if made == 0 {
             return;
         }
-        let first = self.reader.progress.as_ref().is_some_and(|p| p.cards == 0);
-        if let Some(p) = &mut self.reader.progress {
+        let first = self
+            .reader
+            .runs
+            .get(key)
+            .and_then(|r| r.progress.as_ref())
+            .is_some_and(|p| p.cards == 0);
+        if let Some(p) = self
+            .reader
+            .runs
+            .get_mut(key)
+            .and_then(|r| r.progress.as_mut())
+        {
             p.cards += made;
         }
-        self.graph_push_annotations(cx);
-        self.reader_refresh(cx);
-        if first {
-            crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
+        let open = self.note_is_open(key);
+        if self.reader.top == top {
+            self.graph_push_annotations(cx);
+        }
+        if open {
+            self.reader_refresh(cx);
+            if first {
+                crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
+            }
         }
     }
 
     /// The author stopped a streaming run: its notes so far stay, nothing more is asked.
-    fn reader_stopped(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
-        forget_interrupted();
-        self.reader.status = Status::Idle;
-        self.reader.progress = None;
-        self.reader.cancel = None;
-        crate::delu_face::play(crate::delu_face::Moment::Settle, cx);
-        if let Some(b) = &mut self.reader.bridge {
+    fn reader_stopped(&mut self, key: &str, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+        let path = run.path().as_str().to_owned();
+        forget_interrupted_path(&path);
+        let open = self.note_is_open(key);
+        let run_ui = self.reader.runs.remove(key);
+        if let Some(reserved) = run_ui.as_ref().map(|r| r.reserved) {
+            self.reader.spend.borrow_mut().release_auto(reserved);
+        }
+        let top = run_ui
+            .as_ref()
+            .and_then(|r| r.top.clone())
+            .or_else(|| self.reader.top.clone());
+        if let Some(b) = self.reader.bridge_for(top.as_deref()) {
             let _ = b.finish(
                 run,
                 Err(delu_ai::LlmError::Network("stopped by the author".into())),
             );
         }
-        self.reader.error = Some("stopped".into());
-        self.reader_refresh(cx);
+        if open {
+            self.reader.set_line_at(key, Some("stopped".into()));
+            crate::delu_face::play(crate::delu_face::Moment::Settle, cx);
+            self.reader_refresh(cx);
+        }
+        self.reader.prune_parked();
+        self.reader_evaluate(cx);
     }
 
     fn reader_finish(
         &mut self,
+        key: &str,
         run: delu_reader::PendingRun,
         model: &str,
         task: &'static str,
@@ -1413,14 +1576,22 @@ impl Workspace {
         result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
         cx: &mut Context<Self>,
     ) {
+        let path = run.path().as_str().to_owned();
         let manual = run.plan().manual;
-        forget_interrupted();
-        self.reader.status = Status::Idle;
+        let open = self.note_is_open(key);
+        forget_interrupted_path(&path);
         // A streamed run showed its notes (and Delu peeked) as they came: count them before the
         // progress is dropped, so a check that landed one does not end by saying "nothing to add".
-        let streamed_cards = self.reader.progress.as_ref().map_or(0, |p| p.cards);
-        let streamed = self.reader.progress.take().is_some();
-        self.reader.cancel = None;
+        let run_ui = self.reader.runs.remove(key);
+        let streamed_cards = run_ui
+            .as_ref()
+            .and_then(|r| r.progress.as_ref())
+            .map_or(0, |p| p.cards);
+        let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
+        let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
+        if let Some(reserved) = run_ui.map(|r| r.reserved) {
+            self.reader.spend.borrow_mut().release_auto(reserved);
+        }
         let notes_before = self.reader.cards.len();
         self.reader_log_call(task, model, ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
@@ -1432,22 +1603,45 @@ impl Workspace {
             }
             _ => None,
         };
+        // A note deleted while its check was out has no line left and no result to store: the run
+        // is settled as failed (nothing is written, no note file is made again).
+        let live = self.entries.iter().any(|e| e.id == key);
         let mut trouble = None;
-        if let Some(b) = &mut self.reader.bridge {
-            match b.finish(run, result) {
-                Ok(_) => self.reader.error = None,
-                Err(e) => trouble = Some(e.friendly()),
+        let mut landed_cards = 0;
+        if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
+            if live {
+                match b.finish(run, result) {
+                    Ok(delu_reader::RunOutcome::Created(v)) => landed_cards = v.len(),
+                    Ok(_) => {}
+                    Err(e) => trouble = Some(e.friendly()),
+                }
+            } else {
+                let _ = b.finish(
+                    run,
+                    Err(delu_ai::LlmError::Network("the note was deleted".into())),
+                );
             }
+        } else if live {
+            trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
         }
-        // Delu's face: a run that failed ends in the worried look (which closes the thinking eyes
-        // too); one that came through, and had Delu thinking, just closes them.
+        // The line is the run's own note's: a failure waits for that note on return, and a note
+        // that is not on screen never shows this run as its own.
+        match &trouble {
+            Some(why) => self.reader_trouble_at(key, why.clone(), cx),
+            None => self.reader.set_line_at(key, None),
+        }
         let failed = trouble.is_some();
-        match trouble {
-            Some(why) => self.reader_trouble(why, cx),
-            None if streamed => crate::delu_face::play(crate::delu_face::Moment::Settle, cx),
-            None => {}
+        if open {
+            if !failed && streamed {
+                crate::delu_face::play(crate::delu_face::Moment::Settle, cx);
+            }
+            if self.reader.top == run_top {
+                self.graph_push_annotations(cx);
+            }
+            self.reader_refresh(cx);
+        } else if live && self.reader.top == run_top {
+            self.graph_push_annotations(cx);
         }
-        self.graph_push_annotations(cx);
         if let Some((day, micro)) = spent {
             self.set_pref(
                 |p| {
@@ -1457,27 +1651,34 @@ impl Workspace {
                 cx,
             );
         }
-        self.reader_refresh(cx);
-        let added = self.reader.cards.len() > notes_before;
+        let added = if open {
+            self.reader.cards.len() > notes_before
+        } else {
+            false
+        };
         // a read that landed a note: Delu peeks at the margin, once
-        if added {
+        if open && added {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
         }
         // A note that arrived while the reply streamed is the run's note too: `notes_before`
         // already holds it, so the streamed count is what tells the two apart.
-        let landed = added || streamed_cards > 0;
+        let landed = added || landed_cards > 0 || streamed_cards > 0;
         // A manual check that landed nothing says so in the status line for a moment; the notes
-        // themselves are the end of one that did (design/motion.md, "Check me", Done).
-        if manual && !failed && !landed {
+        // themselves are the end of one that did (design/motion.md, "Check me", Done). It is that
+        // note's line, so it waits there if the check ran while another note was open.
+        if manual && !failed && !landed && live {
             let at_ms = super::clock::now_ms();
             self.reader.notice = Some(Notice {
                 text: "nothing to add",
                 at_ms,
-                path: self.reader.path.clone(),
+                path: Some(path),
             });
             self.reader_notice_expire(at_ms, cx);
-            cx.notify();
+            if open {
+                cx.notify();
+            }
         }
+        self.reader.prune_parked();
         self.reader_evaluate(cx);
     }
 
@@ -1604,19 +1805,23 @@ impl Workspace {
         if body.trim().is_empty() {
             return;
         }
-        self.reader_reply(&id, &body, cx);
-        // Held for the consent sheet: keep the author's words in the field until they choose.
-        if !self.reader.consent_held {
+        let sent = self.reader_reply(&id, &body, cx);
+        // Held for the consent sheet, or turned away by a full reader: keep the author's words.
+        if sent && !self.reader.consent_held {
             self.reader
                 .reply_field
                 .update(cx, |f, cx| f.set_text("", cx));
         }
     }
 
-    /// Argue back: the author's words and the mock reader's answer join the thread.
-    pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) {
+    /// Argue back: the author's words and the mock reader's answer join the thread. False when the
+    /// reply did not start (the note is already being read, or three notes are).
+    pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) -> bool {
         let Some(path) = self.reader.path.clone() else {
-            return;
+            return false;
+        };
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return false;
         };
         // Nothing is sent while the sheet is unanswered; Turn on Delu runs this reply once.
         self.reader_sync_client(cx);
@@ -1628,10 +1833,10 @@ impl Workspace {
             cx,
         ) {
             cx.notify();
-            return;
+            return true;
         }
         let Some(b) = self.reader.bridge.as_mut() else {
-            return;
+            return false;
         };
         // Two phases: the author's words are stored at once, the model answers over the network.
         let pending = match b.start_reply(&path, &AnnotationId::new(id), body) {
@@ -1639,12 +1844,13 @@ impl Workspace {
             Err(e) => {
                 self.reader_trouble(e.friendly(), cx);
                 self.reader_refresh(cx);
-                return;
+                return false;
             }
         };
         let client = b.client();
         let mock = self.reader.mock;
-        self.reader.status = Status::Reading;
+        self.reader.begin_reply(&key);
+        self.reader.set_line_at(&key, None);
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
             let t0 = super::clock::now_ms();
@@ -1661,19 +1867,24 @@ impl Workspace {
                 cx.background_executor().timer(MOCK_LATENCY).await;
             }
             let ms = super::clock::now_ms().saturating_sub(t0);
-            let _ = this.update(cx, |w, cx| w.reader_reply_done(pending, ms, result, cx));
+            let _ = this.update(cx, |w, cx| {
+                w.reader_reply_done(&key, pending, ms, result, cx)
+            });
         })
         .detach();
+        true
     }
 
     fn reader_reply_done(
         &mut self,
+        key: &str,
         pending: delu_reader::PendingReply,
         ms: u64,
         result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
         cx: &mut Context<Self>,
     ) {
-        self.reader.status = Status::Idle;
+        let open = self.note_is_open(key);
+        self.reader.end_reply(key);
         let model = pending.request().model.model.clone();
         self.reader_log_call("argue_back", &model, ms, &result);
         if let (Ok(r), false) = (&result, self.reader.mock) {
@@ -1686,13 +1897,17 @@ impl Workspace {
             .map(|b| b.finish_reply(pending, result));
         match reply {
             Some(Ok(o)) => match o.ai_error {
-                Some(e) => self.reader_trouble(delu_reader::friendly_llm(&e), cx),
-                None => self.reader.error = None,
+                Some(e) => {
+                    self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
+                }
+                None => self.reader.set_line_at(key, None),
             },
-            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
+            Some(Err(e)) => self.reader_trouble_at(key, e.friendly(), cx),
             None => {}
         }
-        self.reader_refresh(cx);
+        if open {
+            self.reader_refresh(cx);
+        }
         self.reader_evaluate(cx);
     }
 
@@ -1745,6 +1960,15 @@ impl Workspace {
         let Some((egress, _)) = self.reader.llm.clone() else {
             return false;
         };
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return false;
+        };
+        // The gate waits for the note's own read, and adds no fourth note.
+        if self.reader.runs.contains_key(&key)
+            || (!self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS)
+        {
+            return false;
+        }
         let (Some(path), Some(b), Some(d)) = (
             self.reader.path.clone(),
             self.reader.bridge.as_ref(),
@@ -1764,20 +1988,19 @@ impl Workspace {
             return false;
         }
         d.busy = true;
-        let (gate, key) = (d.gate.clone(), d.key.clone());
+        let (gate, gate_key) = (d.gate.clone(), d.key.clone());
         let title = path
             .rsplit('/')
             .next()
             .unwrap_or(&path)
             .trim_end_matches(".md")
             .to_owned();
-        self.reader.status = Status::Reading;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let mut done = Vec::new();
             for t in pending {
                 let t0 = super::clock::now_ms();
-                let ask = Box::pin(gate.assess_measured(&*egress, &key, &t.text, &title));
+                let ask = Box::pin(gate.assess_measured(&*egress, &gate_key, &t.text, &title));
                 let limit = Box::pin(cx.background_executor().timer(DECISION_LIMIT));
                 let (outcome, usage) = match futures::future::select(ask, limit).await {
                     futures::future::Either::Left((r, _)) => r,
@@ -1807,7 +2030,6 @@ impl Workspace {
         done: Vec<super::decide::Assessed>,
         cx: &mut Context<Self>,
     ) {
-        self.reader.status = Status::Idle;
         if let Some(d) = self.reader.decider.as_mut() {
             d.busy = false;
         }
@@ -2180,7 +2402,9 @@ impl Workspace {
         {
             let _ = b.sync_note(&path, &md);
         }
-        self.reader.error = None;
+        if let Some(key) = self.reader.note_key().map(str::to_owned) {
+            self.reader.set_line_at(&key, None);
+        }
     }
 
     /// The selection as spans of the editor's text blocks: (block, byte range, the block's text),
@@ -2313,7 +2537,9 @@ impl Workspace {
                 err = Some(e.to_string());
             }
         }
-        self.reader.error = err;
+        if let Some(key) = self.reader.note_key().map(str::to_owned) {
+            self.reader.set_line_at(&key, err);
+        }
         self.reader_refresh(cx);
     }
 
@@ -2336,7 +2562,12 @@ impl Workspace {
                     .map(|(_, b, r, t)| (b, r, t))
             });
         let Some((_, r, text)) = target else {
-            self.reader.error = Some("Select the words the note is about first".into());
+            if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                self.reader.set_line_at(
+                    &key,
+                    Some("Select the words the note is about first".into()),
+                );
+            }
             cx.notify();
             return;
         };
@@ -2462,7 +2693,10 @@ impl Workspace {
             .into_iter()
             .find(|(_, r, _)| !r.is_empty())
         else {
-            self.reader.error = Some("Select the new words in the note first".into());
+            if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                self.reader
+                    .set_line_at(&key, Some("Select the new words in the note first".into()));
+            }
             cx.notify();
             return;
         };
@@ -2559,8 +2793,8 @@ impl Workspace {
             "sources": c.sources.iter().map(|s| serde_json::json!({"noteId": s.note_id, "title": s.title, "date": s.date, "quote": s.quote})).collect::<Vec<_>>(),
         })).collect();
         serde_json::json!({
-            "note": self.reader.path, "status": if self.reader.status == Status::Reading { "reading" } else { "idle" },
-            "statusText": self.reader.status_text(), "reserve": self.reader.reserve.get(), "error": self.reader.error, "notes": notes,
+            "note": self.reader.path, "status": if self.reader.busy() { "reading" } else { "idle" },
+            "statusText": self.reader.status_text(), "reserve": self.reader.reserve.get(), "error": self.reader.error(), "notes": notes,
                         "undo": self.reader.undo.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(),
             "fewer": self.reader.fewer.map(|k| format!("{k:?}")), "marginOpen": self.reader.margin_open,
             "highlights": self.reader.highlights.iter().map(|h| serde_json::json!({"id": h.id, "quote": h.quote})).collect::<Vec<_>>(),

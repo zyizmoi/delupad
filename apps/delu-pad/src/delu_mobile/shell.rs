@@ -1980,7 +1980,9 @@ impl Workspace {
             k
         };
         let count = self.reader.live().count();
-        let reading = (self.reader.status == crate::delu_reader::state::Status::Reading)
+        let reading = self
+            .reader
+            .reading()
             .then_some(self.reader.read_to.unwrap_or(1));
         let check_pressed = self.mobile.check_press.get() == Some(super::CheckSpot::Dock);
         let (w1, w2, w3, w4, w5) = (ws.clone(), ws.clone(), ws.clone(), ws.clone(), ws);

@@ -1,15 +1,23 @@
-//! Check me and note navigation: the facts the owner's screenshots showed, as tests.
+//! Check me and note navigation: a run belongs to the note it was started on.
 //!
-//! A run belongs to the note it was started on. These tests open two notes over a temporary
-//! library (never a real one), put a logging mock behind the reader, and record every request
-//! the model saw (which note, which paragraphs) and the line each note shows.
+//! These tests open notes over a temporary library (never a real one), put a logging mock behind
+//! the reader, and record every request the model saw (which note, which paragraphs) and the line
+//! each note shows. The owner's screenshots (s70/s71) were one note's check printed on another.
 
 use super::open_files;
 use crate::app::Workspace;
 use crate::shared_store::SharedStore;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-// ---- Check me and note navigation (check-nav) ----------------------------------------------
+/// One check-nav test at a time: the marker for a check an App left behind is process-wide, so
+/// two tests using the same note path would see each other's resumes.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// One model call the reader made, as the fake transport saw it: the note its prompt was about
 /// (by a marker in the text) and the `<review>` block ids it asked about.
@@ -35,7 +43,7 @@ impl RequestLog {
             .first()
             .map(delu_ai::Message::joined_text)
             .unwrap_or_default();
-        let note = ["NOTE-A", "NOTE-B", "NOTE-C"]
+        let note = ["NOTE-A", "NOTE-B", "NOTE-C", "NOTE-D"]
             .into_iter()
             .find(|m| note_text.contains(m))
             .unwrap_or("other")
@@ -59,6 +67,10 @@ impl RequestLog {
 
     fn calls(&self) -> Vec<SeenCall> {
         self.0.lock().unwrap().clone()
+    }
+
+    fn notes(&self) -> Vec<String> {
+        self.calls().into_iter().map(|c| c.note).collect()
     }
 }
 
@@ -89,8 +101,8 @@ impl delu_ai::LlmClient for Recording {
     }
 }
 
-/// Puts the logging mock behind the bridge, keeping the app's mock pacing ("reading..." stays up
-/// for a while, and an answer is many streamed pieces).
+/// Puts the logging mock behind the bridge, keeping the app's mock pacing ("reading" stays up for
+/// a while, and an answer is many streamed pieces).
 #[cfg(not(target_family = "wasm"))]
 fn recording_bridge(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> RequestLog {
     use std::sync::Arc;
@@ -130,12 +142,11 @@ fn recording_bridge(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Reque
     log
 }
 
-/// The status the phone's pill shows: its reading paragraph (from the open note's own read_to)
-/// and the words after "Delu" on a wide bar.
+/// The status the phone's pill shows (its reading paragraph, from the open note's own `read_to`)
+/// and the words after "Delu" on a wide bar: what each note's line says.
 #[cfg(not(target_family = "wasm"))]
 fn reader_line(w: &Workspace) -> String {
-    let reading = (w.reader.status == crate::delu_reader::state::Status::Reading)
-        .then_some(w.reader.read_to.unwrap_or(1));
+    let reading = w.reader.reading().then_some(w.reader.read_to.unwrap_or(1));
     format!(
         "path={:?} pill={:?} bar={:?} read_to={:?}",
         w.reader.path,
@@ -145,14 +156,12 @@ fn reader_line(w: &Workspace) -> String {
     )
 }
 
-/// Runs the clock on until the reader is idle again (the mock's whole pace is 1.5 s).
+/// Runs the clock on until every note's run has landed (the mock's whole pace is 1.5 s each).
 #[cfg(not(target_family = "wasm"))]
 fn settle_reader(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
-    for _ in 0..40 {
+    for _ in 0..60 {
         cx.run_until_parked();
-        if ws.read_with(cx, |w, _| {
-            w.reader.status == crate::delu_reader::state::Status::Idle
-        }) {
+        if ws.read_with(cx, |w, _| w.reader.runs.is_empty()) {
             return;
         }
         cx.executor()
@@ -161,15 +170,27 @@ fn settle_reader(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     panic!("the reader never came back");
 }
 
-/// The screenshots: Check me on a young note, Back to the note opened before it, and the status of
-/// the young note's check on the earlier note. Records every request the model saw (which note,
-/// which paragraphs) and the line each note shows, so the facts can be told apart: a leftover
-/// request on the second note, an automatic read on opening, a resumed run, or one note's status
-/// on another.
+/// The id of the listed note whose file is `rel`.
+#[cfg(not(target_family = "wasm"))]
+fn note_id(ws: &Entity<Workspace>, cx: &mut VisualTestContext, rel: &str) -> String {
+    ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == rel)
+            .map(|e| e.id.clone())
+            .expect("the note is listed")
+    })
+}
+
+/// Check me on a young note, Back to the note opened before it, and home again: the earlier note
+/// never shows the young one's run, its own request count never grows, and the young note's notes
+/// are there on return.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn a_check_on_a_note_does_not_become_the_next_note_status(cx: &mut TestAppContext) {
-    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A the second paragraph says the same thing always, which is obviously true for all of us.\n";
+fn a_check_belongs_to_its_note_across_a_step_back(cx: &mut TestAppContext) {
+    let _serial = serial();
+    use crate::nav_history::Dir;
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities keep copying the same parking quota and everyone always agrees it must be right.\n\nNOTE-B the second paragraph of the earlier note, with all the obvious evidence nobody needs.\n";
     let (ws, cx) = open_files(
         cx,
@@ -178,30 +199,22 @@ fn a_check_on_a_note_does_not_become_the_next_note_status(cx: &mut TestAppContex
             ("Stop making cities build parking".to_owned(), b.to_owned()),
         ],
     );
-    let (id_a, id_b) = ws.read_with(cx, |w, _| {
-        let find = |rel: &str| {
-            w.entries
-                .iter()
-                .find(|e| e.meta.rel == rel)
-                .map(|e| e.id.clone())
-                .expect("the note is listed")
-        };
-        (
-            find("Untitled 5.md"),
-            find("Stop making cities build parking.md"),
-        )
-    });
-    // the note opened first, then the young one: Back returns to the first
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
     let log = recording_bridge(&ws, cx);
-    // B was checked before: a full read of it landed
+    // B was checked before: a read of it landed
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     settle_reader(&ws, cx);
-    let mut facts = vec![format!(
-        "B after its own check: {}",
-        ws.read_with(cx, |w, _| reader_line(w))
-    )];
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.read_to),
+        Some(2),
+        "B's own check landed"
+    );
+    let b_before = ws.read_with(cx, |w, _| reader_line(w));
     // the young note is opened and checked; its run is out and still streaming
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
@@ -210,55 +223,52 @@ fn a_check_on_a_note_does_not_become_the_next_note_status(cx: &mut TestAppContex
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(300));
     cx.run_until_parked();
-    facts.push(format!(
-        "A right after Check me: {}",
-        ws.read_with(cx, |w, _| reader_line(w))
-    ));
-    facts.push(format!("calls so far: {:?}", log.calls()));
-    // Back to B while A's check is still out
-    ws.update_in(cx, |w, window, cx| {
-        w.go(crate::nav_history::Dir::Back, window, cx)
-    });
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.reading()),
+        "A's check is out"
+    );
+    // Back to B while A's check is still out: B is not reading, and says its own line
+    ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
     cx.run_until_parked();
-    facts.push(format!(
-        "B after Back, A's check out: {}",
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.reading()),
+        "another note's check never makes B read: {}",
         ws.read_with(cx, |w, _| reader_line(w))
-    ));
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| reader_line(w)),
+        b_before,
+        "B's own line is unchanged while A is read"
+    );
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(300));
     cx.run_until_parked();
-    facts.push(format!(
-        "B 300 ms later: {}",
-        ws.read_with(cx, |w, _| reader_line(w))
-    ));
+    assert!(!ws.read_with(cx, |w, _| w.reader.reading()));
     settle_reader(&ws, cx);
-    facts.push(format!(
-        "B after A's check landed: {}",
-        ws.read_with(cx, |w, _| reader_line(w))
-    ));
+    assert_eq!(
+        ws.read_with(cx, |w, _| reader_line(w)),
+        b_before,
+        "A's check landing does not speak on B"
+    );
     // home to A: its notes are there
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
-    facts.push(format!(
-        "A when returned to: {} cards={}",
-        ws.read_with(cx, |w, _| reader_line(w)),
-        ws.read_with(cx, |w, _| w.reader.cards.len())
-    ));
-    facts.push(format!("all calls: {:?}", log.calls()));
-    println!("CHECK-NAV FACTS:\n{}", facts.join("\n"));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading(), "A's check has landed");
+        assert_eq!(w.reader.live().count(), 2, "A's two margin notes are there");
+    });
     assert_eq!(
-        log.calls().len(),
-        2,
-        "each check sent one request: {:?}",
-        facts
+        log.notes(),
+        ["NOTE-B", "NOTE-A"],
+        "one request each, none from Back"
     );
 }
 
-/// The same screenshots with the earlier note never checked: its own line is only a count, and the
-/// young note's check must not turn it into "reading". No request may name the earlier note.
+/// The earlier note was never checked: its line is only a count, and no request may name it.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn a_check_never_reads_a_note_it_was_not_started_on(cx: &mut TestAppContext) {
+fn a_note_never_checked_never_reads_it(cx: &mut TestAppContext) {
+    let _serial = serial();
     use crate::nav_history::Dir;
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
@@ -269,118 +279,56 @@ fn a_check_never_reads_a_note_it_was_not_started_on(cx: &mut TestAppContext) {
             ("Stop making cities build parking".to_owned(), b.to_owned()),
         ],
     );
-    let (id_a, id_b) = ws.read_with(cx, |w, _| {
-        let find = |rel: &str| {
-            w.entries
-                .iter()
-                .find(|e| e.meta.rel == rel)
-                .map(|e| e.id.clone())
-                .expect("the note is listed")
-        };
-        (
-            find("Untitled 5.md"),
-            find("Stop making cities build parking.md"),
-        )
-    });
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
-    let log = recording_bridge(&ws, cx);
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
+    let log = recording_bridge(&ws, cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     cx.run_until_parked();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(300));
     cx.run_until_parked();
-    ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
-    cx.run_until_parked();
-    let at_back = ws.read_with(cx, |w, _| reader_line(w));
-    settle_reader(&ws, cx);
-    let settled = ws.read_with(cx, |w, _| reader_line(w));
-    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
-    cx.run_until_parked();
-    let back_at_a = ws.read_with(cx, |w, _| reader_line(w));
-    let cards = ws.read_with(cx, |w, _| w.reader.cards.len());
-    println!(
-        "NEVER-CHECKED FACTS:\nat Back (B never checked): {at_back}\nafter A's check landed on B: \
-         {settled}\nA when returned to: {back_at_a} cards={cards}\ncalls: {:?}",
-        log.calls()
-    );
     assert!(
-        log.calls().iter().all(|c| c.note == "NOTE-A"),
-        "only A was asked: {:?}",
-        log.calls()
+        ws.read_with(cx, |w, _| w.reader.reading()),
+        "A's check is out"
     );
-    assert_eq!(cards, 2, "A's check landed its notes");
-}
-
-/// The screenshot's library has folders: the earlier note is in `Essays`, the young one at the
-/// library root. Opening a note in another top-level folder builds a new bridge; a check out on the
-/// old one must still land in its own note.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn a_check_survives_a_step_to_another_top_level_folder(cx: &mut TestAppContext) {
-    use crate::nav_history::Dir;
-    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
-    let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
-    let (ws, cx) = open_files(
-        cx,
-        &[
-            ("Untitled 5".to_owned(), a.to_owned()),
-            (
-                "Essays/Stop making cities build parking".to_owned(),
-                b.to_owned(),
-            ),
-        ],
-    );
-    let (id_a, id_b) = ws.read_with(cx, |w, _| {
-        let find = |rel: &str| {
-            w.entries
-                .iter()
-                .find(|e| e.meta.rel == rel)
-                .map(|e| e.id.clone())
-                .expect("the note is listed")
-        };
-        (
-            find("Untitled 5.md"),
-            find("Essays/Stop making cities build parking.md"),
-        )
-    });
-    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
-    cx.run_until_parked();
-    let log = recording_bridge(&ws, cx);
-    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
-    cx.run_until_parked();
-    ws.update(cx, |w, cx| w.reader_check_me(cx));
-    cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(300));
-    cx.run_until_parked();
     ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
     cx.run_until_parked();
-    let at_back = ws.read_with(cx, |w, _| reader_line(w));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading(), "B never reads for A's check");
+        assert_eq!(
+            crate::delu_mobile::bottom_bar::pill_text(
+                w.reader.live().count(),
+                w.reader.reading().then_some(w.reader.read_to.unwrap_or(1)),
+                false
+            ),
+            "No notes",
+            "B shows its own count, not A's read"
+        );
+    });
     settle_reader(&ws, cx);
-    let settled = ws.read_with(cx, |w, _| reader_line(w));
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
-    let back_at_a = ws.read_with(cx, |w, _| reader_line(w));
-    let cards = ws.read_with(cx, |w, _| w.reader.cards.len());
-    println!(
-        "OTHER-FOLDER FACTS:\nat Back: {at_back}\nafter A's check landed on B: {settled}\nA \
-         when returned to: {back_at_a} cards={cards}\ncalls: {:?}",
-        log.calls()
-    );
-    assert_eq!(cards, 2, "A's check landed its notes");
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.live().count(), 2, "A's check landed its notes")
+    });
+    assert_eq!(log.notes(), ["NOTE-A"], "only A was asked");
 }
 
-/// Check me on the second note while the first note's check is still out: the first check belongs
-/// to its own note and must finish; the second runs too. Both are user actions, one each.
+/// Check me on the second note while the first note's check is still out: both are the writer's
+/// asks, one per note; neither stops the other, and both land in their own notes.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn check_me_on_another_note_does_not_stop_the_first_check(cx: &mut TestAppContext) {
+fn check_me_on_another_note_runs_beside_the_first(cx: &mut TestAppContext) {
+    let _serial = serial();
     use crate::nav_history::Dir;
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
-    let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota and everyone always agrees it must be right.\n\nNOTE-B the second paragraph of the earlier note, with all the obvious evidence nobody needs.\n";
     let (ws, cx) = open_files(
         cx,
         &[
@@ -388,54 +336,55 @@ fn check_me_on_another_note_does_not_stop_the_first_check(cx: &mut TestAppContex
             ("Stop making cities build parking".to_owned(), b.to_owned()),
         ],
     );
-    let (id_a, id_b) = ws.read_with(cx, |w, _| {
-        let find = |rel: &str| {
-            w.entries
-                .iter()
-                .find(|e| e.meta.rel == rel)
-                .map(|e| e.id.clone())
-                .expect("the note is listed")
-        };
-        (
-            find("Untitled 5.md"),
-            find("Stop making cities build parking.md"),
-        )
-    });
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
-    let log = recording_bridge(&ws, cx);
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
+    let log = recording_bridge(&ws, cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     cx.run_until_parked();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(300));
     cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.reading()),
+        "A's check is out"
+    );
     ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
     cx.run_until_parked();
     // the writer asks B too, before A answered
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     cx.run_until_parked();
-    let after = ws.read_with(cx, |w, _| reader_line(w));
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.reading(), "B's check is out");
+        assert_eq!(w.reader.error(), None, "A's check was not stopped");
+    });
     settle_reader(&ws, cx);
-    let settled = ws.read_with(cx, |w, _| reader_line(w));
-    let b_cards = ws.read_with(cx, |w, _| w.reader.cards.len());
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.live().count(), 2, "B's check landed its notes")
+    });
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
-    let a_line = ws.read_with(cx, |w, _| reader_line(w));
-    let a_cards = ws.read_with(cx, |w, _| w.reader.cards.len());
-    println!(
-        "TWO-CHECKS FACTS:\nafter Check me on B: {after}\nB settled: {settled} cards={b_cards}\nA \
-         on return: {a_line} cards={a_cards}\ncalls: {:?}",
-        log.calls()
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.live().count(), 2, "A's check landed its notes")
+    });
+    assert_eq!(
+        log.notes(),
+        ["NOTE-A", "NOTE-B"],
+        "one request per press, each for its own note"
     );
 }
 
-/// New note instead of Back: the young note's check is out while the new note opens. The new note
-/// shows only its own line (no requests, no "reading").
+/// New note instead of Back: the young note's check is out while a new note opens. The new note
+/// shows only its own line, and no request names it.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_new_note_does_not_inherit_the_last_notes_check(cx: &mut TestAppContext) {
+    let _serial = serial();
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
     let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
     let (ws, cx) = open_files(
@@ -445,19 +394,10 @@ fn a_new_note_does_not_inherit_the_last_notes_check(cx: &mut TestAppContext) {
             ("Stop making cities build parking".to_owned(), b.to_owned()),
         ],
     );
-    let (id_a, id_b) = ws.read_with(cx, |w, _| {
-        let find = |rel: &str| {
-            w.entries
-                .iter()
-                .find(|e| e.meta.rel == rel)
-                .map(|e| e.id.clone())
-                .expect("the note is listed")
-        };
-        (
-            find("Untitled 5.md"),
-            find("Stop making cities build parking.md"),
-        )
-    });
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
     let log = recording_bridge(&ws, cx);
@@ -470,51 +410,110 @@ fn a_new_note_does_not_inherit_the_last_notes_check(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update_in(cx, |w, window, cx| w.new_doc(window, cx));
     cx.run_until_parked();
-    let on_new = ws.read_with(cx, |w, _| reader_line(w));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading(), "the new note does not read");
+        assert_eq!(
+            crate::delu_mobile::bottom_bar::pill_text(
+                w.reader.live().count(),
+                w.reader.reading().then_some(w.reader.read_to.unwrap_or(1)),
+                false
+            ),
+            "No notes",
+            "it shows its own empty count"
+        );
+    });
     settle_reader(&ws, cx);
-    let settled = ws.read_with(cx, |w, _| reader_line(w));
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
-    let a_cards = ws.read_with(cx, |w, _| w.reader.cards.len());
-    println!(
-        "NEW-NOTE FACTS:\non the new note: {on_new}\nafter A's check landed: {settled}\nA \
-         cards={a_cards}\ncalls: {:?}",
-        log.calls()
-    );
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.live().count(), 2, "A's check landed its notes")
+    });
+    assert_eq!(log.notes(), ["NOTE-A"], "no request for the new note");
 }
 
-/// Leaving the app instead of the note: Android keeps the process and builds a second App. The
-/// first App's network task died with it; the new App resumes the manual check once for the same
-/// note. The fact recorded here: how many requests the model sees, and whether the new App's note
-/// shows them.
+/// Three notes at most are read at once. A fourth Check me says so plainly and stops nothing.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn leaving_the_app_resumes_the_same_notes_check_once(cx: &mut TestAppContext) {
-    let a = "# Untitled leave\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
-    let b = "# Stop making cities build parking leave\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
+fn a_fourth_check_is_told_the_reader_is_busy_and_stops_nothing(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let text = |note: &str| {
+        format!(
+            "# {note}\n\nNOTE-{note} everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-{note} another paragraph that always says the obvious thing for all of us.\n"
+        )
+    };
     let (ws, cx) = open_files(
         cx,
         &[
-            ("Untitled leave".to_owned(), a.to_owned()),
-            (
-                "Stop making cities build parking leave".to_owned(),
-                b.to_owned(),
-            ),
+            ("One".to_owned(), text("A")),
+            ("Two".to_owned(), text("B")),
+            ("Three".to_owned(), text("C")),
+            ("Four".to_owned(), text("D")),
         ],
     );
-    let (id_a, id_b) = ws.read_with(cx, |w, _| {
-        let find = |rel: &str| {
-            w.entries
-                .iter()
-                .find(|e| e.meta.rel == rel)
-                .map(|e| e.id.clone())
-                .expect("the note is listed")
-        };
-        (
-            find("Untitled leave.md"),
-            find("Stop making cities build parking leave.md"),
-        )
+    let mut id = |rel: &str| note_id(&ws, cx, rel);
+    let (a, b, c, d) = (id("One.md"), id("Two.md"), id("Three.md"), id("Four.md"));
+    let log = recording_bridge(&ws, cx);
+    ws.update_in(cx, |w, window, cx| w.open(&a, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| w.open(&b, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| w.open(&c, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    assert_eq!(log.calls().len(), 3, "three notes are being read");
+    // the fourth: a plain reason, and the three runs are left alone
+    ws.update_in(cx, |w, window, cx| w.open(&d, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading(), "D did not start");
+        let line = w.reader.error().unwrap_or_default();
+        assert!(line.contains("already reading"), "the busy line: {line}");
     });
+    assert_eq!(log.calls().len(), 3, "D sent nothing");
+    ws.update_in(cx, |w, window, cx| w.open(&a, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.reading(), "A's run was not stopped")
+    });
+    settle_reader(&ws, cx);
+    for (id, what) in [(&a, "A"), (&b, "B"), (&c, "C")] {
+        ws.update_in(cx, |w, window, cx| w.open(id, window, cx));
+        cx.run_until_parked();
+        ws.read_with(cx, |w, _| {
+            assert_eq!(
+                w.reader.live().count(),
+                2,
+                "{what}'s check landed its notes"
+            )
+        });
+    }
+}
+
+/// Pressing Check me again on a note stops that note's run only: the other note's check finishes.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_second_press_stops_only_that_notes_check(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota and everyone always agrees it must be right.\n\nNOTE-B a second paragraph of the earlier note.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Stop making cities build parking".to_owned(), b.to_owned()),
+        ],
+    );
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
     let log = recording_bridge(&ws, cx);
@@ -522,34 +521,40 @@ fn leaving_the_app_resumes_the_same_notes_check_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     cx.run_until_parked();
-    let first = ws.read_with(cx, |w, _| reader_line(w));
-    // the process keeps living: a second App, the note it left open, then the startup resume
-    let mut tcx = cx.cx.clone();
-    let (ws2, vcx2) = tcx.add_window_view(Workspace::new);
-    vcx2.run_until_parked();
-    vcx2.update(|window, cx| {
-        ws2.update(cx, |w, cx| w.open(&id_a, window, cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    // the button again on B: B stops, A is untouched
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    settle_reader(&ws, cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.error(), Some("stopped"), "B was the one stopped");
+        assert_eq!(
+            w.reader.live().count(),
+            0,
+            "B's check landed nothing after Stop"
+        )
     });
-    vcx2.run_until_parked();
-    let log2 = recording_bridge(&ws2, vcx2);
-    vcx2.update(|_, cx| {
-        ws2.update(cx, |w, cx| w.reader_resume_interrupted(cx));
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.error(), None, "A was never stopped");
+        assert_eq!(w.reader.live().count(), 2, "A's check landed its notes")
     });
-    vcx2.run_until_parked();
-    let resumed = ws2.read_with(vcx2, |w, _| reader_line(w));
-    println!(
-        "APP-LEAVE FACTS:\nfirst App, check out: {first}\nsecond App, same note, after resume: \
-         {resumed}\nfirst App calls: {:?}\nsecond App calls: {:?}",
-        log.calls(),
-        log2.calls()
-    );
+    assert_eq!(log.notes(), ["NOTE-A", "NOTE-B"], "Stop sends nothing");
 }
 
-/// Two library folders (two top-level folders) are two libraries. A check out on a note in the
-/// first, then a step to the second, must still land in its own note when the writer returns.
+/// Two library folders are two libraries: a check out on a note in the first still lands in its
+/// own note after a step to the second (its bridge is kept until the run lands).
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_check_survives_a_step_to_another_library_folder(cx: &mut TestAppContext) {
+    let _serial = serial();
     use crate::nav_history::Dir;
     crate::test_state::fresh(cx);
     let mk = |name: &str, text: &str| {
@@ -566,7 +571,7 @@ fn a_check_survives_a_step_to_another_library_folder(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::input::bind_keys(cx);
         crate::editor::keymap::bind_keys(cx);
-        super::bind_keys(cx);
+        crate::app::bind_keys(cx);
         crate::regions::bind_keys(cx);
         crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
         cx.set_global(SharedStore::with_top_folders(
@@ -583,17 +588,154 @@ fn a_check_survives_a_step_to_another_library_folder(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let (id_a, id_b) = ws.read_with(cx, |w, _| {
         let find = |rel: &str| {
-            w.entries
+            let e = w
+                .entries
                 .iter()
                 .find(|e| e.meta.rel == rel)
-                .map(|e| (e.id.clone(), e.top.clone()))
-                .expect("the note is listed")
+                .expect("the note is listed");
+            (e.id.clone(), e.top.clone())
         };
         let (a, at) = find("Untitled two.md");
         let (b, bt) = find("Parking two.md");
         assert_ne!(at, bt, "the two folders are two libraries");
         (a, b)
     });
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    let log = recording_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.reading()),
+        "A's check is out"
+    );
+    ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading(), "B is not reading A's check")
+    });
+    settle_reader(&ws, cx);
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.reader.live().count(),
+            2,
+            "A's check landed in its own library"
+        )
+    });
+    assert_eq!(log.notes(), ["NOTE-A"], "one request, for A");
+}
+
+/// Leaving the app with two checks out: the new App resumes each note's check once, on the note
+/// that held it, and a third visit sends nothing more.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn leaving_the_app_resumes_each_notes_check_once(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let a = "# Untitled leave\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
+    let b = "# Stop making cities build parking leave\n\nNOTE-B cities copy the same parking quota and everyone always agrees it must be right.\n\nNOTE-B a second paragraph of the earlier note.\n";
+    let c = "# Blank leave\n\nNOTE-C a third note with nothing to flag and nobody looking.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled leave".to_owned(), a.to_owned()),
+            (
+                "Stop making cities build parking leave".to_owned(),
+                b.to_owned(),
+            ),
+            ("Blank leave".to_owned(), c.to_owned()),
+        ],
+    );
+    let (id_a, id_b, id_c) = (
+        note_id(&ws, cx, "Untitled leave.md"),
+        note_id(&ws, cx, "Stop making cities build parking leave.md"),
+        note_id(&ws, cx, "Blank leave.md"),
+    );
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    let log = recording_bridge(&ws, cx);
+    // The next App is made before the checks are sent (a process keeps living): its bridge and the
+    // logging mock are in place, then the first App's two checks are left in flight.
+    let mut tcx = cx.cx.clone();
+    let (ws2, vcx2) = tcx.add_window_view(Workspace::new);
+    vcx2.run_until_parked();
+    vcx2.update(|window, cx| {
+        ws2.update(cx, |w, cx| w.open(&id_c, window, cx));
+    });
+    vcx2.run_until_parked();
+    let log2 = recording_bridge(&ws2, vcx2);
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    assert_eq!(log.notes(), ["NOTE-A", "NOTE-B"], "both checks are out");
+    // each note that opens in the next App holds a check the last App left there: one send each
+    vcx2.update(|window, cx| {
+        ws2.update(cx, |w, cx| w.open(&id_a, window, cx));
+    });
+    for _ in 0..4 {
+        vcx2.run_until_parked();
+    }
+    assert_eq!(log2.notes(), ["NOTE-A"], "A's check resumed once");
+    vcx2.update(|window, cx| {
+        ws2.update(cx, |w, cx| w.open(&id_b, window, cx));
+    });
+    for _ in 0..4 {
+        vcx2.run_until_parked();
+    }
+    assert_eq!(
+        log2.notes(),
+        ["NOTE-A", "NOTE-B"],
+        "B's check resumed once, on B"
+    );
+    // the notes are read, and a visit back to A starts nothing new
+    settle_reader(&ws2, vcx2);
+    vcx2.update(|window, cx| {
+        ws2.update(cx, |w, cx| w.open(&id_a, window, cx));
+    });
+    vcx2.run_until_parked();
+    vcx2.update(|_, cx| {
+        ws2.update(cx, |w, cx| w.reader_resume_interrupted(cx));
+    });
+    vcx2.run_until_parked();
+    assert_eq!(
+        log2.notes(),
+        ["NOTE-A", "NOTE-B"],
+        "each check resumed once at most"
+    );
+}
+
+/// A check whose note is edited before its reply lands: the run is discarded, the other note's
+/// file is untouched, and nothing is written to the note's own text.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_check_that_lands_after_an_edit_writes_nothing_to_another_note(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Stop making cities build parking".to_owned(), b.to_owned()),
+        ],
+    );
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
+    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let b_before = std::fs::read(&b_path).expect("B's bytes");
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
     let log = recording_bridge(&ws, cx);
@@ -604,18 +746,216 @@ fn a_check_survives_a_step_to_another_library_folder(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(300));
     cx.run_until_parked();
-    ws.update_in(cx, |w, window, cx| w.go(Dir::Back, window, cx));
+    // the writer adds words while the reply is on its way
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                window.focus(&ed.read(cx).focus.clone(), cx);
+            }
+        })
+    });
+    cx.simulate_input(" and one more thought");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
     cx.run_until_parked();
-    let at_back = ws.read_with(cx, |w, _| reader_line(w));
     settle_reader(&ws, cx);
-    let settled = ws.read_with(cx, |w, _| reader_line(w));
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading());
+        assert_eq!(w.reader.live().count(), 0, "nothing landed on B");
+    });
+    assert_eq!(
+        std::fs::read(&b_path).expect("B's bytes"),
+        b_before,
+        "B's note is untouched"
+    );
+    assert_eq!(log.notes(), ["NOTE-A"], "one request, on A");
+}
+
+/// A check whose note is renamed before its reply lands: no crash, no note made again under the
+/// old name, and nothing written to another note.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_check_that_lands_after_a_rename_writes_nothing_to_another_note(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Stop making cities build parking".to_owned(), b.to_owned()),
+        ],
+    );
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
+    let a_old = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's file"));
+    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let b_before = std::fs::read(&b_path).expect("B's bytes");
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    let log = recording_bridge(&ws, cx);
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
-    let back_at_a = ws.read_with(cx, |w, _| reader_line(w));
-    let cards = ws.read_with(cx, |w, _| w.reader.cards.len());
-    println!(
-        "TWO-LIBRARIES FACTS:\nat Back: {at_back}\nafter A's check landed on B: {settled}\nA \
-         when returned to: {back_at_a} cards={cards}\ncalls: {:?}",
-        log.calls()
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    // the title changes: the file is renamed while the reply is on its way
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| e.set_title("Untitled renamed", cx));
+        }
+    });
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    settle_reader(&ws, cx);
+    let a_new = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's new file"));
+    assert_ne!(a_new, a_old, "the note moved to its new name");
+    assert!(a_new.exists(), "the renamed note is on disk");
+    assert!(!a_old.exists(), "nothing was made again under the old name");
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading());
+        assert_eq!(w.reader.live().count(), 0, "nothing landed on B");
+    });
+    assert_eq!(
+        std::fs::read(&b_path).expect("B's bytes"),
+        b_before,
+        "B's note is untouched"
+    );
+    assert_eq!(log.notes(), ["NOTE-A"], "one request, on A");
+}
+
+/// A check whose note is moved to another folder before its reply lands: no crash, nothing written
+/// to another note, and no note made again at the old place.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_check_that_lands_after_a_move_writes_nothing_to_another_note(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Stop making cities build parking".to_owned(), b.to_owned()),
+            (
+                "Essays/Stand-in".to_owned(),
+                "# Stand-in\n\nA sentence long enough to be a note.\n".to_owned(),
+            ),
+        ],
+    );
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.meta.rel.ends_with("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the folder is listed")
+    });
+    let a_old = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's file"));
+    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let b_before = std::fs::read(&b_path).expect("B's bytes");
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    let log = recording_bridge(&ws, cx);
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| {
+        w.move_docs(std::slice::from_ref(&id_a), Some(folder), cx)
+    });
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    settle_reader(&ws, cx);
+    assert!(!a_old.exists(), "nothing was made again at the old place");
+    assert_eq!(
+        std::fs::read(&b_path).expect("B's bytes"),
+        b_before,
+        "B's note is untouched"
+    );
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading());
+        assert_eq!(w.reader.live().count(), 0, "nothing landed on B");
+    });
+    assert!(log.notes().iter().all(|n| n == "NOTE-A"));
+}
+
+/// A check whose note is deleted before its reply lands: no crash, no note file made again, and
+/// nothing written to another note.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_check_that_lands_after_a_delete_writes_nothing_to_another_note(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities copy the same parking quota.\n\nNOTE-B a second paragraph of the earlier note.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Stop making cities build parking".to_owned(), b.to_owned()),
+        ],
+    );
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
+    let a_path = ws.read_with(cx, |w, _| w.store.file_path(&id_a).expect("A's file"));
+    let b_path = ws.read_with(cx, |w, _| w.store.file_path(&id_b).expect("B's file"));
+    let b_before = std::fs::read(&b_path).expect("B's bytes");
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    let log = recording_bridge(&ws, cx);
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| {
+        w.delete_docs(std::slice::from_ref(&id_a), window, cx)
+    });
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    settle_reader(&ws, cx);
+    assert!(
+        !a_path.exists(),
+        "the deleted note is gone and was not made again"
+    );
+    assert_eq!(
+        std::fs::read(&b_path).expect("B's bytes"),
+        b_before,
+        "B's note is untouched"
+    );
+    assert!(!log.notes().is_empty(), "the check had been sent");
+    assert!(
+        log.notes().iter().all(|n| n == "NOTE-A"),
+        "nothing was sent for another note: {:?}",
+        log.notes()
     );
 }

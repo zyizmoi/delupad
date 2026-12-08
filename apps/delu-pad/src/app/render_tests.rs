@@ -2067,7 +2067,14 @@ fn escape_stops_a_running_check_me_with_the_caret_in_the_note(cx: &mut TestAppCo
     let (tx, mut rx) = futures::channel::oneshot::channel::<()>();
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| {
-            w.reader.cancel = Some(tx);
+            let key = w.reader.note_key().expect("a note").to_owned();
+            w.reader.runs.insert(
+                key,
+                crate::delu_reader::state::Run {
+                    cancel: Some(tx),
+                    ..Default::default()
+                },
+            );
             if let Some(ed) = w.editor.clone() {
                 window.focus(&ed.read(cx).focus.clone(), cx);
             }
@@ -2078,7 +2085,9 @@ fn escape_stops_a_running_check_me_with_the_caret_in_the_note(cx: &mut TestAppCo
         matches!(rx.try_recv(), Ok(Some(()))),
         "the run was told to stop"
     );
-    ws.read_with(cx, |w, _| assert!(w.reader.cancel.is_none()));
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.run().is_none_or(|r| r.cancel.is_none()))
+    });
 }
 
 /// ⌘↵ is Check me with a note open, and nothing on the Graph's pages (the Tensions list once seemed to confirm).
@@ -10092,7 +10101,6 @@ fn finger(
 /// the read lands nothing (that chip is the phone's status while the dock is under the keyboard).
 #[gpui::test]
 fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut TestAppContext) {
-    use crate::delu_reader::state::Status;
     use std::time::Duration;
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
@@ -10126,9 +10134,8 @@ fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut Test
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(w.shell.check_at.get().is_some(), "the release ran Check me");
-        assert_eq!(
-            w.reader.status,
-            Status::Reading,
+        assert!(
+            w.reader.reading(),
             "the mock read is out, so the pill dims and says reading"
         );
     });
@@ -10139,7 +10146,7 @@ fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut Test
     }
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
-        assert_eq!(w.reader.status, Status::Idle, "the read is done");
+        assert!(!w.reader.reading(), "the read is done");
         assert_eq!(
             w.reader.notice_text(),
             Some("nothing to add"),
@@ -10167,7 +10174,6 @@ fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut Test
 /// by saying "nothing to add" (the owner's live run on the phone, 8 Dec 2026).
 #[gpui::test]
 fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAppContext) {
-    use crate::delu_reader::state::Status;
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(
         cx,
@@ -10183,7 +10189,7 @@ fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAp
     }
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
-        assert_eq!(w.reader.status, Status::Idle, "the read is done");
+        assert!(!w.reader.reading(), "the read is done");
         assert!(!w.reader.cards.is_empty(), "the check landed a note");
         assert_eq!(
             w.reader.notice_text(),
@@ -10196,7 +10202,6 @@ fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAp
 /// A finger that slides off Check me is not a tap: the pill comes back up and no read starts.
 #[gpui::test]
 fn phone_check_is_not_pressed_or_run_when_the_finger_slides_off(cx: &mut TestAppContext) {
-    use crate::delu_reader::state::Status;
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
     draw(cx, &ws, (390., 844.));
@@ -10219,7 +10224,7 @@ fn phone_check_is_not_pressed_or_run_when_the_finger_slides_off(cx: &mut TestApp
             w.shell.check_at.get().is_none(),
             "no check from a slide-off"
         );
-        assert_eq!(w.reader.status, Status::Idle);
+        assert!(!w.reader.reading());
     });
 }
 
@@ -10228,7 +10233,6 @@ fn phone_check_is_not_pressed_or_run_when_the_finger_slides_off(cx: &mut TestApp
 /// and a second tap while the read is out stops it, as the design's Check me does.
 #[gpui::test]
 fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut TestAppContext) {
-    use crate::delu_reader::state::Status;
     use delu_doc::editor::core::{Pos, Selection};
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     crate::delu_mobile::set_keyboard(320.);
@@ -10262,7 +10266,7 @@ fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut Test
     );
     finger(cx, gpui::TouchPhase::Ended, at, at);
     draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| assert_eq!(w.reader.status, Status::Reading));
+    ws.read_with(cx, |w, _| assert!(w.reader.reading()));
     assert!(
         cx.debug_bounds("tb-check-thinking").is_some(),
         "the Delu key thinks while the read is out (the design's Ponder, still)"
@@ -10273,8 +10277,8 @@ fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut Test
     finger(cx, gpui::TouchPhase::Ended, again, again);
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
-        assert_eq!(w.reader.status, Status::Idle, "the second tap stopped it");
-        assert_eq!(w.reader.error.as_deref(), Some("stopped"));
+        assert!(!w.reader.reading(), "the second tap stopped it");
+        assert_eq!(w.reader.error(), Some("stopped"));
     });
     assert!(
         cx.debug_bounds("tb-check-thinking").is_none(),
@@ -10301,12 +10305,8 @@ fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut Test
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         // the first tap's hop stamp is beside the point; a second check would be Reading again
-        assert_eq!(
-            w.reader.status,
-            Status::Idle,
-            "no check runs from the key's last box"
-        );
-        assert_eq!(w.reader.error.as_deref(), Some("stopped"));
+        assert!(!w.reader.reading(), "no check runs from the key's last box");
+        assert_eq!(w.reader.error(), Some("stopped"));
     });
 }
 
@@ -11237,9 +11237,7 @@ No off-street parking, though: the permit lottery again, every spring, without f
         cx.run_until_parked();
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(100));
-        if ws.read_with(cx, |w, _| {
-            w.reader.status == crate::delu_reader::state::Status::Idle
-        }) {
+        if ws.read_with(cx, |w, _| !w.reader.reading()) {
             break;
         }
     }
