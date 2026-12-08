@@ -541,6 +541,9 @@ impl Workspace {
                 &[self.more_btn_bounds.get(), sub_bounds.get()],
                 on_ws(cx, |w, cx| w.close_doc_menu(cx)),
             );
+        // Key hints follow the platform (B3): none on a phone's touch screen, Ctrl+ where a
+        // hardware keyboard is in play.
+        let hints = crate::shortcuts::show_hints();
         for item in &list {
             let (pin_id, mv_id, del_id, dup_id, print_id, child_id, window_id) = (
                 pin_id.clone(),
@@ -572,7 +575,9 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
+                .when(hints, |d| {
+                    d.shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
+                })
                 .switch(reading)
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(move |w, _, window, cx| w.set_mode(!reading, window, cx)))
@@ -584,10 +589,12 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::shortcuts::hint(
-                    "workspace::ToggleTypewriter",
-                    "⌘ + Shift + T",
-                ))
+                .when(hints, |d| {
+                    d.shortcut(crate::shortcuts::hint(
+                        "workspace::ToggleTypewriter",
+                        "⌘ + Shift + T",
+                    ))
+                })
                 .switch(typewriter)
                 .tip_right(
                     crate::settings::tr(
@@ -635,7 +642,7 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::focus::hint())
+                .when(hints, |d| d.shortcut(crate::focus::hint()))
                 .switch(focus)
                 .tip_right(
                     crate::settings::tr(
@@ -654,7 +661,9 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::shortcuts::hint("workspace::FindInDoc", "⌘ + F"))
+                .when(hints, |d| {
+                    d.shortcut(crate::shortcuts::hint("workspace::FindInDoc", "⌘ + F"))
+                })
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, window, cx| w.find_in_doc(false, window, cx)))
                 .into_any_element(),
@@ -755,10 +764,12 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::shortcuts::hint(
-                    "editor::CopyMarkdown",
-                    "⌘ + Shift + C",
-                ))
+                .when(hints, |d| {
+                    d.shortcut(crate::shortcuts::hint(
+                        "editor::CopyMarkdown",
+                        "⌘ + Shift + C",
+                    ))
+                })
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, _, cx| {
                     w.close_doc_menu(cx);
@@ -834,10 +845,12 @@ impl Workspace {
                     false,
                     false,
                 )
-                .shortcut(crate::shortcuts::hint(
-                    "workspace::ToggleShortcuts",
-                    "⌘ + /",
-                ))
+                .when(hints, |d| {
+                    d.shortcut(crate::shortcuts::hint(
+                        "workspace::ToggleShortcuts",
+                        "⌘ + /",
+                    ))
+                })
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, _, cx| {
                     w.close_doc_menu(cx);
