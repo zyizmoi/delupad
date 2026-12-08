@@ -97,6 +97,8 @@ actions!(
         UndoSelection,
         AddCaretAbove,
         AddCaretBelow,
+        ExpandSelection,
+        ShrinkSelection,
         VimCtrlR,
         VimCtrlD,
         VimCtrlU,
@@ -244,6 +246,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-u", UndoSelection, code),
         KeyBinding::new("cmd-alt-up", AddCaretAbove, code),
         KeyBinding::new("cmd-alt-down", AddCaretBelow, code),
+        KeyBinding::new("ctrl-shift-right", ExpandSelection, code),
+        KeyBinding::new("ctrl-shift-left", ShrinkSelection, code),
     ]);
     // Vim's Ctrl keys, bound so that the window's own (Ctrl+O 打开 off the Mac, Ctrl+[ 后退) don't
     // take them first; `shortcuts::pc_binding` leaves them as written.
