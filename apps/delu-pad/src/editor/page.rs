@@ -174,6 +174,11 @@ impl PageState {
         self.0.borrow_mut().overdraw = overdraw;
     }
 
+    /// How far beyond the viewport the page lays its rows out.
+    pub fn overdraw(&self) -> Pixels {
+        self.0.borrow().overdraw
+    }
+
     /// Measures every row again, keeping the top row's share of the page (`ListState::remeasure`).
     pub fn remeasure(&self) {
         let state = &mut *self.0.borrow_mut();
