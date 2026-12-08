@@ -1487,7 +1487,9 @@ impl RenderOnce for MenuItem {
 /// spacing, so the glyphs sit apart by it).
 fn shortcut_text(s: SharedString, c: Hsla) -> Div {
     let xs = geo().text_xs;
+    let cap = s.clone();
     div()
+        .debug_selector(move || format!("menu-shortcut-{cap}"))
         .flex_none()
         .ml_auto()
         .flex()

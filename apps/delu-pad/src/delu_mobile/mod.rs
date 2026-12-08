@@ -120,12 +120,22 @@ thread_local! {
     /// Per UI thread: all windows on one thread share the pointer, and render tests on their own
     /// threads cannot see each other's finger.
     static TOUCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether key hints are drawn at all, from the last [`sync`] (see
+    /// [`InputState::shortcut_hints`]). Kept beside `TOUCH` so the UI code that draws a hint but
+    /// has no `App` at hand (the palette's caps, a menu row) asks one place.
+    static HINTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 /// True while the primary pointer is coarse (touch), at every width: the density rule of
 /// design-notes 11.12. It never follows the width class.
 pub(crate) fn touch_density() -> bool {
     TOUCH.with(std::cell::Cell::get)
+}
+
+/// Whether key hints are drawn at all: with a pointer, or on a touch screen once a physical key
+/// has been pressed (design-notes 11.9). The last [`sync`]'s answer.
+pub(crate) fn shortcut_hints() -> bool {
+    HINTS.with(std::cell::Cell::get)
 }
 
 /// A native phone or tablet is a finger's device before the first event: the first frame already
@@ -148,6 +158,7 @@ pub(crate) fn set_touch_for_test(cx: &mut App, touch: bool) {
     // a fresh Env would take the window's own (mouse) pointer on its first sync
     env.started = true;
     TOUCH.with(|t| t.set(touch));
+    HINTS.with(|h| h.set(env.input.shortcut_hints()));
     cx.set_global(env);
 }
 
@@ -239,6 +250,7 @@ pub(crate) fn sync(window: &Window, cx: &mut App) -> Env {
     }
     env.input.set_soft_keyboard(env.keyboard >= KEYBOARD_MIN);
     TOUCH.with(|t| t.set(env.input.mode() == InputMode::Touch));
+    HINTS.with(|h| h.set(env.input.shortcut_hints()));
     cx.set_global(env);
     env
 }
