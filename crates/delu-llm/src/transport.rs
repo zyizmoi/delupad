@@ -47,7 +47,7 @@ pub(crate) fn install_crypto() {
 // aws-lc-rs would add at the price of a C build on every platform; ring is the choice here.
 #[cfg(not(target_family = "wasm"))]
 #[allow(deprecated)]
-fn native_client() -> ReqwestClient {
+pub(crate) fn native_client() -> ReqwestClient {
     use std::sync::OnceLock;
     static CLIENT: OnceLock<ReqwestClient> = OnceLock::new();
     CLIENT
