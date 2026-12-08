@@ -686,6 +686,22 @@ pub struct RichTextElement {
     pub window_rows: bool,
 }
 
+/// One hard line's visual rows in a block's height map: enough to find a row by position
+/// without building every `Row` (phase 2b of `docs/plans/note-page-element.md`).
+#[derive(Clone, Copy, Debug)]
+struct LineRows {
+    /// First visual row of the block in this line.
+    first: usize,
+    /// Top of the line's first row, relative to the block.
+    top: Pixels,
+    /// The line's height (the sum of its rows).
+    height: Pixels,
+    /// Visual rows in the line.
+    rows: usize,
+    /// Every row is exactly the line height (a plain wrapped line).
+    uniform: bool,
+}
+
 #[derive(Clone)]
 pub struct Prepared {
     lines: Rc<Vec<(usize, WrappedLine)>>,
@@ -693,6 +709,8 @@ pub struct Prepared {
     line_height: Pixels,
     /// (height, base_dy) of every row, in order.
     rows: Vec<(Pixels, Pixels)>,
+    /// Per hard line: where its rows start and where it sits.
+    line_rows: Vec<LineRows>,
     height: Pixels,
     /// The longest line, the width of a `fit_content` element.
     width: Pixels,
@@ -704,6 +722,116 @@ pub struct Prepared {
 pub struct LayoutState {
     prepared: Rc<RefCell<Option<Prepared>>>,
     reflow: Rc<RefCell<Option<Rc<ReflowPaint>>>>,
+}
+
+impl Prepared {
+    /// The first row whose bottom is past `y` (a `y` before the block is its first row, one
+    /// past its end is the row count): the window's start from the line extents alone, without
+    /// building rows.
+    fn row_at_y(&self, y: Pixels) -> usize {
+        if self.rows.is_empty() {
+            return 0;
+        }
+        let li = self
+            .line_rows
+            .partition_point(|l| l.top <= y)
+            .saturating_sub(1);
+        let Some(line) = self.line_rows.get(li) else {
+            return self.rows.len();
+        };
+        if y < line.top {
+            return line.first.min(self.rows.len());
+        }
+        let local = if line.uniform {
+            let dy = f32::from(y - line.top);
+            (dy / f32::from(self.line_height)).floor().max(0.) as usize
+        } else {
+            let mut acc = px(0.);
+            let mut found = line.rows;
+            for (i, (h, _)) in self.rows[line.first..line.first + line.rows]
+                .iter()
+                .enumerate()
+            {
+                if acc + *h > y - line.top {
+                    found = i;
+                    break;
+                }
+                acc += *h;
+            }
+            found
+        };
+        (line.first + local.min(line.rows)).min(self.rows.len())
+    }
+
+    /// The first row whose top is at or past `y`: the first row a mask ending at `y` leaves
+    /// out (a row that starts exactly on the edge is not painted).
+    fn row_at_top(&self, y: Pixels) -> usize {
+        if self.rows.is_empty() {
+            return 0;
+        }
+        let li = self
+            .line_rows
+            .partition_point(|l| l.top < y)
+            .saturating_sub(1);
+        let Some(line) = self.line_rows.get(li) else {
+            return self.rows.len();
+        };
+        if y <= line.top {
+            return line.first;
+        }
+        if y >= line.top + line.height {
+            return (line.first + line.rows).min(self.rows.len());
+        }
+        let local = if line.uniform {
+            (f32::from(y - line.top) / f32::from(self.line_height)).ceil() as usize
+        } else {
+            let mut acc = px(0.);
+            let mut found = line.rows;
+            for (i, (h, _)) in self.rows[line.first..line.first + line.rows]
+                .iter()
+                .enumerate()
+            {
+                acc += *h;
+                if acc >= y - line.top {
+                    found = i + 1;
+                    break;
+                }
+            }
+            found
+        };
+        line.first + local.min(line.rows)
+    }
+
+    /// The rows in `[top, bottom)`: the window's first row and count, from the line extents.
+    fn window_rows(&self, top: Pixels, bottom: Pixels) -> (usize, usize) {
+        let first = self.row_at_y(top).min(self.rows.len());
+        let end = self.row_at_top(bottom).min(self.rows.len());
+        (first, end.saturating_sub(first))
+    }
+
+    /// The top of `row`, relative to the block.
+    fn row_top(&self, row: usize) -> Pixels {
+        let Some(li) = self
+            .line_rows
+            .partition_point(|l| l.first <= row)
+            .checked_sub(1)
+        else {
+            return px(0.);
+        };
+        let Some(line) = self.line_rows.get(li) else {
+            return px(0.);
+        };
+        let local = row.saturating_sub(line.first).min(line.rows);
+        if line.uniform {
+            line.top + self.line_height * local as f32
+        } else {
+            line.top
+                + self.rows[line.first..line.first + local]
+                    .iter()
+                    .map(|(h, _)| *h)
+                    .sum::<Pixels>()
+        }
+    }
 }
 
 /// The equation box is `vertical-align: middle`: its centre sits this
@@ -1914,6 +2042,7 @@ impl Element for RichTextElement {
                     .collect();
                 let mut start = 0;
                 let mut out = vec![];
+                let mut line_rows: Vec<LineRows> = vec![];
                 let mut rows = vec![];
                 let mut h = px(0.);
                 let mut w = px(0.);
@@ -1963,6 +2092,8 @@ impl Element for RichTextElement {
                     let base = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
                     let mut cuts: Vec<usize> = row_starts(&l).into_iter().map(|r| r.0).collect();
                     cuts.push(len + 1);
+                    let (line_first, line_top, line_len) = (rows.len(), h, cuts.len() - 1);
+                    let mut uniform = true;
                     for c in cuts.windows(2) {
                         let (mut top, mut bottom) = (px(0.), line_height);
                         for e in line_eqs
@@ -1978,9 +2109,18 @@ impl Element for RichTextElement {
                             top = top.min(mid - px(e.box_h / 2.));
                             bottom = bottom.max(mid + px(e.box_h / 2.));
                         }
-                        rows.push((bottom - top, -top));
-                        h += bottom - top;
+                        let (rh, rbase) = (bottom - top, -top);
+                        uniform &= rh == line_height && rbase == px(0.);
+                        rows.push((rh, rbase));
+                        h += rh;
                     }
+                    line_rows.push(LineRows {
+                        first: line_first,
+                        top: line_top,
+                        height: h - line_top,
+                        rows: line_len,
+                        uniform,
+                    });
                     w = w.max(l.width());
                     out.push((start, l));
                     start += len + 1;
@@ -1994,6 +2134,7 @@ impl Element for RichTextElement {
                     wrap_width,
                     line_height,
                     rows,
+                    line_rows,
                     height: h,
                     width: w,
                     eqs,
@@ -2156,12 +2297,10 @@ impl Element for RichTextElement {
         // it off the window, and the window only bounds what paint walks.
         let paint_window = self.window_rows.then(|| {
             let mask = window.content_mask().bounds;
-            let (top, bottom) = (
-                f32::from(mask.top() - bounds.top()),
-                f32::from(mask.bottom() - bounds.top()),
-            );
-            let first = rows.partition_point(|r| f32::from(r.y + r.h) <= top);
-            let count = rows[first..].partition_point(|r| f32::from(r.y) < bottom);
+            // From the line extents, not a walk of every row: the same range the rows give,
+            // and the lookup phase 2b's pruned map is built on.
+            let (first, count) =
+                p.window_rows(mask.top() - bounds.top(), mask.bottom() - bounds.top());
             RowWindow {
                 first: first.min(rows.len()),
                 count,
@@ -3802,5 +3941,108 @@ mod tests {
         assert_eq!(hscroll(px(300.), px(150.), w, px(0.)), px(58.));
         // Shorter text clamps the old offset.
         assert_eq!(hscroll(px(120.), px(120.), w, px(208.)), px(28.));
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::{LineRows, Prepared, RowWindow};
+    use gpui::px;
+    use std::rc::Rc;
+
+    /// A block of `lines` lines of `rows` 20 px rows each, the first line starting at 0.
+    fn prepared(lines: &[(usize, f32)]) -> Prepared {
+        let mut rows = vec![];
+        let mut line_rows = vec![];
+        let mut top = px(0.);
+        for &(n, uniform_at) in lines {
+            let first = rows.len();
+            for i in 0..n {
+                // One row per line may be taller than the line, as an equation row is.
+                let h = if uniform_at >= 0. && i as f32 == uniform_at {
+                    px(30.)
+                } else {
+                    px(20.)
+                };
+                rows.push((h, px(0.)));
+            }
+            let height: gpui::Pixels = rows[first..].iter().map(|(h, _)| *h).sum();
+            line_rows.push(LineRows {
+                first,
+                top,
+                height,
+                rows: n,
+                uniform: rows[first..].iter().all(|(h, _)| *h == px(20.)),
+            });
+            top += height;
+        }
+        Prepared {
+            lines: Rc::new(vec![]),
+            wrap_width: None,
+            line_height: px(20.),
+            rows,
+            line_rows,
+            height: top,
+            width: px(100.),
+            eqs: vec![],
+        }
+    }
+
+    /// The window from the line extents is the window a walk of every row gives: the first
+    /// row whose bottom is past the top, through every row whose top is before the bottom.
+    #[test]
+    fn window_rows_match_a_walk_of_the_rows() {
+        let p = prepared(&[(5, -1.), (7, 3.), (4, -1.)]);
+        let rows: Vec<(f32, f32)> = p.rows.iter().map(|(h, _)| (f32::from(*h), 0.)).collect();
+        let mut top = 0f32;
+        let walk: Vec<(f32, f32)> = rows
+            .iter()
+            .map(|(h, _)| {
+                let y = top;
+                let h = *h;
+                top += h;
+                (y, h)
+            })
+            .collect();
+        for t in [0., 7., 20., 21., 55., 130., 219., 220., 221., 999.] {
+            for b in [t, t + 1., t + 20., 55., 130., 219., 220., 230., 999.] {
+                let want_first = walk
+                    .iter()
+                    .position(|(y, h)| y + h > t)
+                    .unwrap_or(walk.len());
+                let want_end = walk.iter().position(|(y, _)| *y >= b).unwrap_or(walk.len());
+                let got = p.window_rows(px(t), px(b));
+                assert_eq!(
+                    got,
+                    (want_first, want_end.saturating_sub(want_first)),
+                    "mask {t}..{b}"
+                );
+            }
+        }
+        // A row that starts exactly on the bottom edge is out; one that starts above it is
+        // in, even when the edge cuts it.
+        assert_eq!(p.window_rows(px(0.), px(20.)), (0, 1));
+        assert_eq!(p.window_rows(px(0.), px(21.)), (0, 2));
+        // The equation row (30 px) shifts the rows below it: the line extents know.
+        let tall = prepared(&[(5, 2.)]);
+        assert_eq!(
+            tall.row_at_y(px(60.)),
+            2,
+            "row 2 starts at 40 and is 30 tall"
+        );
+        assert_eq!(tall.row_at_y(px(70.)), 3, "past the tall row's end");
+    }
+
+    /// A window is a contiguous run and never needs a `Row` to resolve.
+    #[test]
+    fn a_row_window_is_the_masks_rows() {
+        let p = prepared(&[(4, -1.), (4, -1.)]);
+        let (first, count) = p.window_rows(px(10.), px(50.));
+        assert_eq!((first, count), (0, 3));
+        assert_eq!(p.row_top(first), px(0.));
+        assert_eq!(p.row_top(first + count), px(60.));
+        let w = RowWindow { first, count };
+        assert_eq!(w.first, 0);
+        assert_eq!(w.count, 3);
     }
 }
