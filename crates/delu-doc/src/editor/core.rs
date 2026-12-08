@@ -1672,14 +1672,21 @@ impl Core {
             self.sel = Selection { anchor: s, head: e };
             self.delete_selection_inner();
         }
-        // With separate source blocks there is no source join to normalize.
-        let shift = if keep_break {
-            0
+        // A kept paragraph break leaves two independent source edges: the
+        // start block can end in the consumed space and the end block's tail
+        // can begin with it (QA 76 N37). Normalize both before the paste;
+        // a negative shift in the tail moves a target in that block with it.
+        if keep_break {
+            let _ = self.join_seam(s.block, s.offset, source_seam);
+            let shift = self.join_seam(e.block, 0, source_seam);
+            if shift < 0 && mapped.block == e.block {
+                mapped.offset = mapped.offset.saturating_sub((-shift) as usize);
+            }
         } else {
-            self.join_seam(s.block, s.offset, source_seam)
-        };
-        if !keep_break && mapped.block == s.block && mapped.offset >= s.offset {
-            mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
+            let shift = self.join_seam(s.block, s.offset, source_seam);
+            if mapped.block == s.block && mapped.offset >= s.offset {
+                mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
+            }
         }
 
         let target = self.block(mapped.block)?;
@@ -8233,7 +8240,7 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one ", " five six", "seven two three", "four eight nine"]
+            ["one", "five six", "seven two three", "four eight nine"]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -8248,7 +8255,7 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one ", " five six", "seven two three", "four eight nine"],
+            ["one", "five six", "seven two three", "four eight nine"],
             "the source blocks stay separate after a multi-block move"
         );
         assert!(c.undo());
@@ -8302,7 +8309,7 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 16)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one ", " five six", "seven eight nine two three", "four"]
+            ["one", "five six", "seven eight nine two three", "four"]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -8336,8 +8343,8 @@ mod tests {
         assert_eq!(
             text_blocks(&c),
             [
-                "one ",
-                " seven",
+                "one",
+                "seven",
                 "eight nine two three",
                 "four five",
                 "six ten"
@@ -8359,8 +8366,8 @@ mod tests {
         assert_eq!(
             text_blocks(&c),
             [
-                "one ",
-                " seven",
+                "one",
+                "seven",
                 "eight two three",
                 "four five",
                 "six nine ten"
@@ -8382,8 +8389,8 @@ mod tests {
         assert_eq!(
             text_blocks(&c),
             [
-                "one ",
-                " seven",
+                "one",
+                "seven",
                 "eight nine ten two three",
                 "four five",
                 "six"
@@ -8448,6 +8455,116 @@ mod tests {
             p2.replace("Edwards built a", "Edwards a")
                 .replace("and the before-and-after", "and the built before-and-after")
         );
+    }
+
+    /// QA 76 N37: the X5 move (P2 start through the "I" of P3, dropped in
+    /// P5) left P3 starting with a space when the source tail kept its block.
+    #[test]
+    fn qa76_multi_block_move_leaves_no_leading_space_in_the_source_tail() {
+        let p1 = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine. Somebody in the class could do horses. Everybody else concluded that drawing was a thing you either had or did not have, and went off to be good at something else.";
+        let p2 = "Nobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. Edwards built a whole course on this and the before-and-after portraits in her book are the best argument I know.";
+        let p3 = "I am my own small experiment. On 1 September I could not draw a mug. Twelve weeks on I can draw a mug, a hand on a bad day, and most of a bicycle. Nothing about my eyes changed. I just looked for longer. The record is in Learning to draw at thirty-four.";
+        let p4 = "Can anyone really learn to draw, or only the people who already see?";
+        let p5 = "I think anyone. But I notice I am arguing against my own note about Ines, and I have not worked out which of us is right.";
+        let mut c = doc(&format!(
+            "<title>T</title><p>{p1}</p><p>{p2}</p><p>{p3}</p><p>{p4}</p><p>{p5}</p>"
+        ));
+        let (a, b, t) = (id(&c, 2), id(&c, 3), id(&c, 5));
+        let before = text_blocks(&c);
+        let to = text(&c, t).find(" of us").expect("QA's target") + 1;
+        assert!(
+            c.move_range_inline((Pos::new(a, 0), Pos::new(b, 1)), Pos::new(t, to))
+                .is_some()
+        );
+        let tail = text(&c, b);
+        assert!(
+            tail.starts_with("am my own small experiment"),
+            "the source tail keeps no space the selection consumed: {tail:?}"
+        );
+        assert!(c.undo());
+        assert_eq!(text_blocks(&c), before);
+    }
+
+    /// Random multi-block whole-word moves keep every source block free of
+    /// the edge spaces the cut consumed; undo restores the document exactly.
+    #[test]
+    fn move_range_multi_block_never_spaces_a_source_block_edge() {
+        let paras = [
+            "alpha beta gamma delta epsilon",
+            "zeta eta theta iota kappa",
+            "lambda mu nu xi omicron",
+            "pi rho sigma tau upsilon",
+            "phi chi psi omega",
+        ];
+        let spans: Vec<Vec<(usize, usize)>> = paras
+            .iter()
+            .map(|p| {
+                p.split(' ')
+                    .scan(0, |at, w| {
+                        let start = *at;
+                        *at += w.len() + 1;
+                        Some((start, start + w.len()))
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut rng = 0x6A09_E667_F3BC_C909_u64;
+        let mut next = || {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (rng >> 33) as usize
+        };
+        for case in 0..128 {
+            let si = next() % (paras.len() - 1);
+            let ei = si + 1 + next() % (paras.len() - si - 1);
+            if si == 0 && ei == paras.len() - 1 {
+                continue;
+            }
+            let sw = next() % spans[si].len();
+            let ew = next() % spans[ei].len();
+            let ti = if next() % 2 == 0 {
+                if ei == paras.len() - 1 {
+                    next() % si
+                } else {
+                    ei + 1 + next() % (paras.len() - ei - 1)
+                }
+            } else if si == 0 {
+                ei + 1 + next() % (paras.len() - ei - 1)
+            } else {
+                next() % si
+            };
+            let tw = next() % spans[ti].len();
+            let mut c = doc(&format!(
+                "<title>T</title>{}",
+                paras
+                    .iter()
+                    .map(|p| format!("<p>{p}</p>"))
+                    .collect::<String>()
+            ));
+            let before = text_blocks(&c);
+            let before_ids: Vec<_> = c.units().iter().map(|u| u.id).collect();
+            let source = (
+                Pos::new(id(&c, si + 1), spans[si][sw].0),
+                Pos::new(id(&c, ei + 1), spans[ei][ew].1),
+            );
+            let to = Pos::new(id(&c, ti + 1), spans[ti][tw].0);
+            assert!(
+                c.move_range_inline(source, to).is_some(),
+                "case {case}: a whole-word multi-block move was refused"
+            );
+            for (i, block) in text_blocks(&c).iter().enumerate() {
+                assert!(
+                    !block.starts_with(' ') && !block.ends_with(' '),
+                    "case {case}: block {i} gained an edge space: {block:?}"
+                );
+            }
+            assert!(c.undo(), "case {case}: undo failed");
+            assert_eq!(text_blocks(&c), before, "case {case}: undo changed text");
+            assert_eq!(
+                c.units().iter().map(|u| u.id).collect::<Vec<_>>(),
+                before_ids,
+                "case {case}: undo changed blocks"
+            );
+        }
     }
 
     /// Random same-block whole-word moves to word edges never split a word:
