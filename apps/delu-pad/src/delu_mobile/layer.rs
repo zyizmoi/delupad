@@ -531,7 +531,10 @@ impl Render for TouchLayer {
             .font_family(crate::theme::UI_FONT);
 
         // Listeners: long press, handle drags (finger and mouse). They claim only what is theirs.
-        let selecting = touch && !self.ed.read(cx).core.sel.is_collapsed();
+        // A lifted run hides both handles and bar: the tinted carried range is the selection
+        // while it moves (QA X4/F8: they covered the word the press had to hit).
+        let ed = self.ed.read(cx);
+        let selecting = touch && !ed.core.sel.is_collapsed() && !ed.text_drag_is_moving();
         let geo = if selecting { self.geo.get() } else { None };
         let knobs = geo.map(|g| {
             let f = |p: Point<Pixels>| (f32::from(p.x), f32::from(p.y));

@@ -946,8 +946,16 @@ impl Workspace {
             .unwrap_or_else(|| "Notes".into())
     }
 
-    /// 后退 / 前进.
+    /// 后退 / 前进. A held text drag takes Back first: it cancels and consumes
+    /// the step, so a thumb can leave the drag without leaving the note.
     pub(crate) fn go(&mut self, dir: Dir, window: &mut Window, cx: &mut Context<Self>) {
+        if dir == Dir::Back
+            && let Some(ed) = self.editor.clone()
+            && ed.read(cx).text_drag_active()
+        {
+            ed.update(cx, |e, cx| e.cancel_text_drag(window, cx));
+            return;
+        }
         self.go_nth(dir, 0, window, cx);
     }
 
