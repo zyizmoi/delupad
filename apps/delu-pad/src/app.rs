@@ -3947,6 +3947,10 @@ impl Render for Workspace {
     /// The window root. Goes through `hot::call` so a hot patch reaches the whole frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _root = crate::devtools::root_timer();
+        // where the dock's Check me painted is this frame's business: a hidden dock must not keep
+        // last frame's box, or a touch under the keyboard would find it (the canvas sets it again
+        // when the dock draws)
+        self.mobile.check_dock.set(None);
         crate::hot::call(|| self.render_root(window, cx).into_any_element())
     }
 }
