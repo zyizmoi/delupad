@@ -292,13 +292,19 @@ fn nearest_row(base: &[Unit], line_height: Pixels, y: Pixels) -> Option<u16> {
         v.dedup();
         v
     };
-    rows.into_iter().min_by(|a, b| {
-        let da = (y - (px(*a as f32 * f32::from(line_height)) + line_height / 2.)).abs();
-        let db = (y - (px(*b as f32 * f32::from(line_height)) + line_height / 2.)).abs();
-        f32::from(da)
-            .total_cmp(&f32::from(db))
-            .then_with(|| b.cmp(a))
-    })
+    let y = f32::from(y);
+    let lh = f32::from(line_height);
+    // A row owns `[row * line_height, (row + 1) * line_height)`: a point exactly on a
+    // row's bottom edge is the next row's top, the rule `caret_for` uses. Comparing
+    // against the row centres made a y exactly on an edge a float tie, and a one-ulp
+    // difference between the painted row top and `row * line_height` chose the row
+    // above in a parallel run (the drop then landed one row high).
+    for row in &rows {
+        if y < (*row as f32 + 1.) * lh || lh <= 0. {
+            return Some(*row);
+        }
+    }
+    rows.last().copied()
 }
 
 /// A byte offset is a word edge when a space or an end of text is on either
@@ -352,6 +358,24 @@ pub(super) fn offset_at(base: &[Unit], text_len: usize, at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_on_a_rows_bottom_edge_is_the_next_rows_top() {
+        let mut a = unit(0..4, 10.);
+        a.at = Point::new(px(0.), px(0.));
+        let mut b = unit(4..8, 10.);
+        b.row = 1;
+        b.at = Point::new(px(0.), px(20.));
+        let base = [a, b];
+        let lh = px(20.);
+        assert_eq!(nearest_row(&base, lh, px(0.)), Some(0));
+        assert_eq!(nearest_row(&base, lh, px(19.9)), Some(0));
+        // Exactly on row 0's bottom edge: row 1, not a centre distance tie.
+        assert_eq!(nearest_row(&base, lh, px(20.)), Some(1));
+        assert_eq!(nearest_row(&base, lh, px(39.9)), Some(1));
+        assert_eq!(nearest_row(&base, lh, px(40.)), Some(1));
+        assert_eq!(nearest_row(&base, lh, px(-5.)), Some(0));
+    }
 
     fn unit(range: Range<usize>, width: f32) -> Unit {
         Unit {
