@@ -962,6 +962,7 @@ impl Workspace {
                 .child(text)
         };
         let footer = div()
+            .debug_selector(|| "pal-footer".into())
             .flex_none()
             .px(px(16.))
             .py(px(9.))
@@ -1208,16 +1209,14 @@ impl Workspace {
                             .child(title)
                             .children(sub),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .when(pm.hints || cmd.act == Act::TurnTodo, |d| {
-                                d.children(caps.into_iter().map(kbd))
-                            }),
-                    )
+                    .child(div().flex_none().flex().items_center().gap(px(4.)).when(
+                        pm.hints || cmd.act == Act::TurnTodo,
+                        |d| {
+                            d.children(caps.into_iter().map(|cap| {
+                                kbd(cap.clone()).debug_selector(|| format!("pal-cap-{cap}"))
+                            }))
+                        },
+                    ))
                     .into_any_element()
             }
             Row::Tag(i) => {
@@ -1600,14 +1599,18 @@ mod tests {
                 |_| crate::shortcuts::caps_of(key, c.keys),
             )
         };
-        // the built-in keys, drawn one cap each
-        assert_eq!(caps("Open settings", None), ["\u{2318}", ","]);
-        assert_eq!(caps("Open graph", None), ["\u{2318}", "\u{21e7}", "G"]);
-        // a shortcut changed in settings › Shortcuts
-        assert_eq!(
-            caps("Open settings", Some("cmd-shift-p")),
-            ["\u{2318}", "\u{21e7}", "P"]
-        );
+        // the built-in keys, drawn one cap each in the platform's notation (B3)
+        let mac = crate::shortcuts::key_hints() == crate::shortcuts::KeyHints::Mac;
+        let (cmd, shift) = if mac {
+            ("\u{2318}", "\u{21e7}")
+        } else {
+            ("Ctrl", "Shift")
+        };
+        assert_eq!(caps("Open settings", None), [cmd, ","]);
+        assert_eq!(caps("Open graph", None), [cmd, shift, "G"]);
+        // a shortcut changed in settings › Shortcuts, stored as the platform writes it
+        let mine = if mac { "cmd-shift-p" } else { "ctrl-shift-p" };
+        assert_eq!(caps("Open settings", Some(mine)), [cmd, shift, "P"]);
         // cleared, the row shows nothing rather than a key it no longer has
         assert!(caps("Open settings", Some("")).is_empty());
         // no binding at all: blank, never invented
