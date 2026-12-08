@@ -13206,6 +13206,81 @@ fn text_drag_gap_and_drop_share_one_word_edge(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// A neighbour writes the look between the painted word under the pointer and
+/// the drop that answers it. The drop must still be the edge of that word and
+/// the gap must still open at it.
+#[gpui::test]
+fn text_drag_mid_word_edge_is_isolated_from_a_neighbouring_thread(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(520)));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nNobody is born seeing better than anybody else. Seeing is a set of habits: measuring one thing against another, looking at the gap instead of the object.\n\nSomebody else.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (target, _) = blocks[0];
+    let (source, _) = blocks[1];
+    let text = body_text(&ws, cx, target);
+    let before = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+    let word = text.find("measuring").expect("the word under the pointer");
+    let inside = word + 3;
+    let glyph = before
+        .iter()
+        .find(|(index, _)| *index == inside)
+        .map(|(_, r)| *r)
+        .expect("a painted glyph inside the word");
+    let pointer = glyph.origin + point(px(2.), px(6.));
+    let start = text[..inside].rfind(' ').map_or(0, |i| i + 1);
+    let end = text[inside..].find(' ').map_or(text.len(), |i| inside + i);
+    std::thread::spawn(|| crate::themes::set_doc_size("large"))
+        .join()
+        .expect("the neighbouring thread changes the size");
+
+    select_text(&ws, cx, source, 0, 8);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, 3) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        pointer,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    let (_, _, frame_block, _, _, gaps, _) = drag_frame(&ws, cx).expect("a frame");
+    assert_eq!(frame_block, target, "the pointer's block answers");
+    let target_pos = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .expect("a drop target");
+    assert!(
+        target_pos.offset == start || target_pos.offset == end,
+        "the drop is the word edge around {inside}, not inside the word: {target_pos:?}, {start}..{end}"
+    );
+    let edge_glyph = if target_pos.offset == start {
+        start
+    } else {
+        end + 1
+    };
+    let edge_x = before
+        .iter()
+        .find(|(index, _)| *index == edge_glyph)
+        .map(|(_, r)| r.left())
+        .expect("the painted word edge");
+    assert!(
+        gaps.iter().any(|g| (g.left() - edge_x).abs() <= px(1.)),
+        "the gap opens at the dropped word edge: {gaps:?}, x {edge_x:?}"
+    );
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn text_drag_carried_quad_follows_the_pointer_outside_the_column(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
@@ -18289,6 +18364,25 @@ fn assert_clear_of_callout(
     at: (f32, f32),
     what: &str,
 ) {
+    assert_clear_of_callout_with(ws, cx, p3, callout, child, at, what, || {});
+}
+
+/// `between` runs after the card's laid-out top is read and before the rows are
+/// painted: the two reads a neighbouring test can come between.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a test names each block it reads"
+)]
+fn assert_clear_of_callout_with(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    p3: delu_doc::model::BlockId,
+    callout: delu_doc::model::BlockId,
+    child: delu_doc::model::BlockId,
+    at: (f32, f32),
+    what: &str,
+    between: impl FnOnce(),
+) {
     let column = cx
         .debug_bounds("page-text")
         .expect("the text column was painted");
@@ -18316,6 +18410,7 @@ fn assert_clear_of_callout(
             .expect("the Callout row was laid out")
     });
     let card_top = laid.top() + gpui::px(shift);
+    between();
     let child_top = painted_glyphs_at(ws, cx, child, at)
         .into_iter()
         .map(|(_, r)| r.top())
@@ -18348,6 +18443,37 @@ fn qa77_n2_held_gap_does_not_paint_p3_under_the_thesis_card(cx: &mut TestAppCont
     hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
     frame(&ws, cx);
     assert_clear_of_callout(&ws, cx, p3, callout, child, (1000., 900.), "held at 1000");
+    crate::design::motion::set_test_level(None);
+}
+
+/// The reviewer's probe D, kept: a test beside this one writes the look (the
+/// palette's Zoom in wrote the real gate failure) between the card's laid-out
+/// top and the painted rows. Its write must not reach this thread's look.
+#[gpui::test]
+fn qa77_n2_a_neighbouring_threads_size_cannot_move_the_held_gap(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p1 = block_starting_with(&ws, cx, "I have started");
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
+    hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
+    frame(&ws, cx);
+    assert_clear_of_callout_with(
+        &ws,
+        cx,
+        p3,
+        callout,
+        child,
+        (1000., 900.),
+        "held at 1000 beside a neighbour",
+        || {
+            std::thread::spawn(|| crate::themes::set_doc_size("large"))
+                .join()
+                .expect("the neighbouring thread changes the size");
+        },
+    );
     crate::design::motion::set_test_level(None);
 }
 
