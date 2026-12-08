@@ -17546,6 +17546,350 @@ fn code_mode_alt_click_adds_a_caret(cx: &mut TestAppContext) {
     assert_eq!(body_text(&ws, cx, block), "Xone Xtwo");
 }
 
+// ===== QA 77 round 5: N2 (the Callout row under P3) and NF1 (stale source table) =====
+//
+// QA called the Thesis card an inline margin card. It is a document Callout: one `Item::Block`
+// row, not a `MarginView`. These walk the same paint path: a held gap pushes P3's last row below
+// its laid-out box, and a drag table built at 1000 must not be applied to the 1280 wrap.
+
+/// The demo note's opening, P3, the Thesis Callout and the next heading. The Callout parses as
+/// a real `BlockKind::Callout`, not a reader card.
+const N2_NOTE: &str = "# N\n\nI have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.\n\n## What makes a room\n\nA room is somewhere you are allowed to do nothing in particular. A corridor is not a room: you pass through it.\n\nPeople sit where there are places to sit, and they stay where other people are already staying. That is nearly the whole of Whyte, and I did not believe it until I tried the bench test on my own walk to the ferry.\n\n> [!NOTE] Thesis, one line\n> A street is good in proportion to the number of reasons it gives you to stand still.\n\n## Who is watching\n\nA street is watched by the people who use it, or it is not watched at all.\n";
+
+fn block_starting_with(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    prefix: &str,
+) -> delu_doc::model::BlockId {
+    fn walk(blocks: &[delu_doc::model::Block], prefix: &str) -> Option<delu_doc::model::BlockId> {
+        blocks.iter().find_map(|b| {
+            let here = b.text.text.starts_with(prefix).then_some(b.id);
+            here.or_else(|| walk(&b.children, prefix))
+        })
+    }
+    ws.read_with(cx, |w, cx| {
+        walk(
+            &w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .doc
+                .blocks,
+            prefix,
+        )
+        .unwrap_or_else(|| panic!("no block starts with {prefix:?}"))
+    })
+}
+
+fn callout_block(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> delu_doc::model::BlockId {
+    fn walk(blocks: &[delu_doc::model::Block]) -> Option<delu_doc::model::BlockId> {
+        blocks.iter().find_map(|b| {
+            matches!(b.kind, delu_doc::model::BlockKind::Callout { .. })
+                .then_some(b.id)
+                .or_else(|| walk(&b.children))
+        })
+    }
+    ws.read_with(cx, |w, cx| {
+        walk(
+            &w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .doc
+                .blocks,
+        )
+        .expect("the note has a Callout")
+    })
+}
+
+/// The Thesis card's first child line, whose painted glyphs follow the row if the card moves.
+fn callout_child(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> delu_doc::model::BlockId {
+    let id = callout_block(ws, cx);
+    fn find(
+        blocks: &[delu_doc::model::Block],
+        id: delu_doc::model::BlockId,
+    ) -> Option<&delu_doc::model::Block> {
+        blocks
+            .iter()
+            .find_map(|b| (b.id == id).then_some(b).or_else(|| find(&b.children, id)))
+    }
+    ws.read_with(cx, |w, cx| {
+        find(
+            &w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .doc
+                .blocks,
+            id,
+        )
+        .and_then(|b| b.children.first())
+        .expect("the Callout has a line")
+        .id
+    })
+}
+
+/// Lift "I have" from P1 and hold the gap in P3's `nearly` slot, with no pointer moves after it.
+fn hold_run_into_p3(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    at: (f32, f32),
+    source: delu_doc::model::BlockId,
+    p3: delu_doc::model::BlockId,
+) -> gpui::Point<gpui::Pixels> {
+    let text = body_text(ws, cx, source);
+    let run = text.find("I have ").expect("the carried words");
+    select_text(ws, cx, source, run, run + 6);
+    draw(cx, ws, at);
+    let press = caret_point(ws, cx, source, run + 2) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let lift = caret_point(ws, cx, source, run + 6) + point(px(2.), px(6.));
+    cx.simulate_mouse_move(lift, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, ws, at);
+    let slot = body_text(ws, cx, p3).find("nearly").expect("P3's slot");
+    let pointer = caret_point(ws, cx, p3, slot) + point(px(2.), px(6.));
+    cx.simulate_mouse_move(
+        pointer,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, ws, at);
+    assert!(text_drag_active(ws, cx), "the run is held");
+    let target = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_target_debug()
+        })
+        .expect("a drop slot");
+    assert_eq!(target.block, p3, "the held gap is in P3");
+    let (_, _, shift, _) = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_spec_debug()
+    });
+    assert!(shift > 0., "the gap opens a row in P3: shift {shift}");
+    pointer
+}
+
+/// No P3 row may paint into the Thesis card. The card is laid out (`block_bounds`) and drawn
+/// with a paint-only `Shift`, so add that shift to its laid-out top and check the child line
+/// actually moved with it, not just the arithmetic.
+fn assert_clear_of_callout(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    p3: delu_doc::model::BlockId,
+    callout: delu_doc::model::BlockId,
+    child: delu_doc::model::BlockId,
+    at: (f32, f32),
+    what: &str,
+) {
+    let column = cx
+        .debug_bounds("page-text")
+        .expect("the text column was painted");
+    assert!(
+        (f32::from(column.origin.x) - 314.).abs() <= 1.,
+        "{what}: the column moved to {:?}",
+        column.origin.x
+    );
+    let shift = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_reflow_shift_debug(callout)
+    });
+    let laid = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .block_bounds
+            .borrow()
+            .get(&callout)
+            .copied()
+            .expect("the Callout row was laid out")
+    });
+    let card_top = laid.top() + gpui::px(shift);
+    let child_top = painted_glyphs_at(ws, cx, child, at)
+        .into_iter()
+        .map(|(_, r)| r.top())
+        .min()
+        .expect("the Callout line painted");
+    assert!(
+        child_top >= card_top + gpui::px(4.),
+        "{what}: the card's line stayed at {child_top:?} with the card at {card_top:?}"
+    );
+    let bottom = painted_glyphs_at(ws, cx, p3, at)
+        .into_iter()
+        .map(|(_, r)| r.bottom())
+        .max()
+        .expect("P3 painted glyphs");
+    assert!(
+        bottom <= card_top + gpui::px(4.),
+        "{what}: P3's last row paints at {bottom:?}, inside the card at {card_top:?}"
+    );
+}
+
+#[gpui::test]
+fn qa77_n2_held_gap_does_not_paint_p3_under_the_thesis_card(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p1 = block_starting_with(&ws, cx, "I have started");
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
+    hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
+    frame(&ws, cx);
+    assert_clear_of_callout(&ws, cx, p3, callout, child, (1000., 900.), "held at 1000");
+    crate::design::motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn qa77_n2_held_gap_stays_clear_after_a_resize_round_trip(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p1 = block_starting_with(&ws, cx, "I have started");
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
+    hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
+    forced_frame(cx, &ws, (1280., 900.));
+    forced_frame(cx, &ws, (1000., 900.));
+    assert_clear_of_callout(
+        &ws,
+        cx,
+        p3,
+        callout,
+        child,
+        (1000., 900.),
+        "after the resize round trip",
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// A card after an un-dragged P3 sits below its laid-out bottom; the fix must not move it globally.
+#[gpui::test]
+fn qa77_n2_without_a_drag_the_callout_is_clear(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let callout = callout_block(&ws, cx);
+    let child = callout_child(&ws, cx);
+    frame(&ws, cx);
+    assert_clear_of_callout(&ws, cx, p3, callout, child, (1000., 900.), "no drag");
+    crate::design::motion::set_test_level(None);
+}
+
+/// NF1: a speculative table built at 1000 must not paint the 1280 wrap. The width change drops
+/// it; the carried run and the drop slot survive, and the next pointer move rebuilds from the
+/// editor's fresh layout.
+#[gpui::test]
+fn qa77_nf1_a_resize_drops_the_stale_source_table(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p1 = block_starting_with(&ws, cx, "I have started");
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    let pointer = hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
+    let (source_width, gap_width, _, slot) = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_spec_debug()
+    });
+    let line = cx.debug_bounds("page-text").expect("the column");
+    assert!(
+        (source_width - f32::from(line.size.width)).abs() <= 1.
+            && (gap_width - f32::from(line.size.width)).abs() <= 1.,
+        "the tables were built at 1000: source {source_width}, gap {gap_width}, column {:?}",
+        line.size.width
+    );
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    frame(&ws, cx);
+    let (active, _, change, _) = reflow_state(&ws, cx);
+    assert!(
+        !active && change.is_none(),
+        "the re-wrap must not own the held paint: {active}, {change:?}"
+    );
+    let line = cx.debug_bounds("page-text").expect("the column");
+    assert!(
+        (f32::from(line.origin.x) - 314.).abs() <= 1.,
+        "the 1280 column is at 314: {:?}",
+        line.origin.x
+    );
+    let (source_width, gap_width, _, after_slot) = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_spec_debug()
+    });
+    assert!(
+        source_width == 0. && gap_width == 0.,
+        "the stale tables survived the resize: source {source_width}, gap {gap_width}"
+    );
+    assert_eq!(after_slot, slot, "the held slot survived the resize");
+    let run_end = body_text(&ws, cx, p1)
+        .find("I have ")
+        .expect("the carried words")
+        + 6;
+    let left = painted_glyphs_at(&ws, cx, p1, (1280., 900.))
+        .into_iter()
+        .filter(|(i, _)| *i < run_end.saturating_sub(6) || *i >= run_end)
+        .map(|(_, r)| r.origin.x)
+        .min()
+        .expect("P1 painted glyphs");
+    assert!(
+        left >= line.origin.x - px(1.),
+        "P1 paints at {left:?}, left of the column {:?}",
+        line.origin.x
+    );
+    cx.simulate_mouse_up(pointer, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1280., 900.));
+    assert!(!text_drag_active(&ws, cx), "the drag ended");
+    crate::design::motion::set_test_level(None);
+}
+
+/// A held drag at a stable width is the control: the per-unit deltas match that wrap.
+#[gpui::test]
+fn qa77_nf1_without_a_resize_p1_stays_in_the_column(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, N2_NOTE);
+    draw(cx, &ws, (1000., 900.));
+    let p1 = block_starting_with(&ws, cx, "I have started");
+    let p3 = block_starting_with(&ws, cx, "People sit");
+    hold_run_into_p3(&ws, cx, (1000., 900.), p1, p3);
+    let line = cx.debug_bounds("page-text").expect("the column");
+    let run_end = body_text(&ws, cx, p1)
+        .find("I have ")
+        .expect("the carried words")
+        + 6;
+    let left = painted_glyphs_at(&ws, cx, p1, (1000., 900.))
+        .into_iter()
+        .filter(|(i, _)| *i < run_end.saturating_sub(6) || *i >= run_end)
+        .map(|(_, r)| r.origin.x)
+        .min()
+        .expect("P1 painted glyphs");
+    assert!(
+        left >= line.origin.x - px(1.),
+        "P1 paints at {left:?}, left of the column {:?}",
+        line.origin.x
+    );
+    crate::design::motion::set_test_level(None);
+}
+
 /// Smart punctuation runs at every caret in code mode when the carets sit in
 /// different blocks, and one undo takes both dashes back.
 #[gpui::test]

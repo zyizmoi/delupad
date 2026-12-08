@@ -223,7 +223,7 @@ impl Editor {
     /// The parent's `Shift` element moves a block by the live spring value,
     /// not its settled target. Unbend exactly that value in the layout cache.
     pub(super) fn drag_paint_shift(&self, id: BlockId) -> Pixels {
-        self.text_reflow_shift(id)
+        self.text_reflow_shift(self.row_of_block(id))
             .map_or(px(0.), |((_, dy), _)| px(dy))
     }
     pub(super) fn spec_for_block(&self, b: &Block, env: Env) -> TextSpec {
@@ -2162,7 +2162,7 @@ impl Editor {
                 let last = sel_depth.is_some_and(ends);
                 let shift = self
                     .drawn_shift(Flow::Rows, ix, glide.unwrap_or(b.id))
-                    .or_else(|| self.text_reflow_shift(glide.unwrap_or(b.id)));
+                    .or_else(|| self.text_reflow_shift(ix));
                 let row = div()
                     .relative()
                     .pt(px(gap))
