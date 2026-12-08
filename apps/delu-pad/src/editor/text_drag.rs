@@ -212,6 +212,9 @@ pub(super) struct TextDrag {
     /// The pinnable motion clock's start for this drag (the press): its deadline runs on that
     /// clock, not on real time.
     started: Instant,
+    /// The page's text width when the run was armed. The speculative tables are valid only
+    /// for that wrap; a width change drops them so stale per-unit deltas never paint the new one.
+    pub(super) layout_width: f32,
     pub press: Point<Pixels>,
     pub at: Point<Pixels>,
     pub phase: Phase,
@@ -258,6 +261,7 @@ impl TextDrag {
         TextDrag {
             source,
             started: motion::now(),
+            layout_width: 0.,
             press,
             at: press,
             phase: Phase::Armed,
@@ -1228,7 +1232,9 @@ impl Editor {
         self.dragging = false;
         self.marquee = None;
         self.gap_press = None;
-        self.text_drag = Some(TextDrag::new(self.core.sel, at));
+        let mut drag = TextDrag::new(self.core.sel, at);
+        drag.layout_width = self.layout.content;
+        self.text_drag = Some(drag);
         self.restart_blink(window, cx);
     }
 
@@ -2645,6 +2651,21 @@ impl Editor {
             return (false, false);
         };
         (self.core.selection_holds(p), self.can_arm_text_drag(p))
+    }
+
+    /// A speculative paint table is valid only for the width it was built at. Re-placing its
+    /// words at a new width with the greedy wrap still misaligns them with the editor's painted
+    /// rows (the 1280 wrap broke at different words, leaving P1 72 px left), so drop the tables
+    /// and use the plain carried run until the next pointer move rebuilds the gap from the
+    /// editor's fresh layout. The drop byte slot and the carried ghost are untouched.
+    pub(super) fn drop_stale_text_drag_tables(&mut self, width: f32) {
+        let Some(d) = self.text_drag.as_mut() else {
+            return;
+        };
+        d.layout_width = width;
+        d.reflow = None;
+        d.gap_reflow = None;
+        d.closing_gap = None;
     }
 
     /// The widths and settled row shift of the drag's speculative tables. Tests use this to

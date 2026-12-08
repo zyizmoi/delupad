@@ -17512,9 +17512,11 @@ fn qa77_n2_without_a_drag_the_callout_is_clear(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
-/// NF1: the source table carries deltas from the 1000 wrap into the 1280 wrap, painting P1 left.
+/// NF1: a speculative table built at 1000 must not paint the 1280 wrap. The width change drops
+/// it; the carried run and the drop slot survive, and the next pointer move rebuilds from the
+/// editor's fresh layout.
 #[gpui::test]
-fn qa77_nf1_a_resize_rebases_the_held_source_table(cx: &mut TestAppContext) {
+fn qa77_nf1_a_resize_drops_the_stale_source_table(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(cx, N2_NOTE);
     draw(cx, &ws, (1000., 900.));
@@ -17556,10 +17558,8 @@ fn qa77_nf1_a_resize_rebases_the_held_source_table(cx: &mut TestAppContext) {
             .text_drag_spec_debug()
     });
     assert!(
-        (source_width - f32::from(line.size.width)).abs() <= 1.
-            && (gap_width - f32::from(line.size.width)).abs() <= 1.,
-        "the tables still carry the 1000 wrap: source {source_width}, gap {gap_width}, column {:?}",
-        line.size.width
+        source_width == 0. && gap_width == 0.,
+        "the stale tables survived the resize: source {source_width}, gap {gap_width}"
     );
     assert_eq!(after_slot, slot, "the held slot survived the resize");
     let run_end = body_text(&ws, cx, p1)
