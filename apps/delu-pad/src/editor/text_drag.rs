@@ -54,7 +54,7 @@ struct CarryWord {
 /// the carried run. Built only when the slot changes.
 #[derive(Clone, Debug)]
 struct CarryShape {
-    key: (BlockId, usize, bool),
+    key: (BlockId, usize, bool, Pixels),
     words: Vec<CarryWord>,
     /// Block-local gaps, one per row the run will occupy.
     gap: Vec<Bounds<Pixels>>,
@@ -128,7 +128,7 @@ impl CarryShape {
     /// No would-be shape yet: the old plain single-line carry.
     fn empty() -> Self {
         Self {
-            key: (TITLE, 0, false),
+            key: (TITLE, 0, false, px(0.)),
             words: Vec::new(),
             gap: Vec::new(),
             gap_widths: Vec::new(),
@@ -1663,7 +1663,7 @@ impl Editor {
         // word then starts `in_word` left of the pointer.
         let carry_grab = point(d.grab.x - d.grab_in_word, d.grab.y);
         let carry = CarryShape {
-            key: (block, offset, d.plain),
+            key: (block, offset, d.plain, origin.y),
             words,
             gap,
             gap_widths,
@@ -2038,7 +2038,12 @@ impl Editor {
         let mut shape = None;
         if let Some(t) = target {
             let old = self.text_drag.as_ref().and_then(|d| d.frame.as_ref());
-            let key = (t.block, frame_offset, plain);
+            let origin_y = self
+                .cache
+                .borrow()
+                .get(&t.block)
+                .map_or(px(0.), |l| l.bounds.origin.y);
+            let key = (t.block, frame_offset, plain, origin_y);
             if !refused && old.is_none_or(|f| f.carry.key != key) {
                 if let Some(mut s) = self.shape_carry(at, win, t.block, frame_offset) {
                     if plain {
