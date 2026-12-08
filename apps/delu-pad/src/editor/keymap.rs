@@ -91,6 +91,12 @@ actions!(
         IndentLines,
         OutdentLines,
         ToggleCase,
+        SelectNextOccurrence,
+        SelectAllOccurrences,
+        SkipOccurrence,
+        UndoSelection,
+        AddCaretAbove,
+        AddCaretBelow,
         VimCtrlR,
         VimCtrlD,
         VimCtrlU,
@@ -230,6 +236,14 @@ pub fn bind_keys(cx: &mut App) {
         // No Zed default; free in both keymaps, VS Code's transformToUppercase
         // family is Cmd+Shift+U on the Mac.
         KeyBinding::new("cmd-shift-u", ToggleCase, code),
+        KeyBinding::new("cmd-d", SelectNextOccurrence, code),
+        KeyBinding::new("cmd-shift-l", SelectAllOccurrences, code),
+        // Skip's chord lives in app::bind_keys, after ⌘K 搜索文档: the keymap
+        // only keeps a longer binding pending when it was added after the
+        // complete one it shares its first stroke with.
+        KeyBinding::new("cmd-u", UndoSelection, code),
+        KeyBinding::new("cmd-alt-up", AddCaretAbove, code),
+        KeyBinding::new("cmd-alt-down", AddCaretBelow, code),
     ]);
     // Vim's Ctrl keys, bound so that the window's own (Ctrl+O 打开 off the Mac, Ctrl+[ 后退) don't
     // take them first; `shortcuts::pc_binding` leaves them as written.

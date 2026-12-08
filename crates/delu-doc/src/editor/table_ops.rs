@@ -184,6 +184,7 @@ impl Core {
     }
 
     pub fn select_cells(&mut self, s: CellSel) {
+        self.clear_extras();
         self.block_sel = None;
         self.cell_sel = Some(s);
         self.caret_in_cell(s.table, s.anchor.0, s.anchor.1);
