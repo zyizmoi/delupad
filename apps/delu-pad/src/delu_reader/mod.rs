@@ -11,6 +11,12 @@ pub(crate) mod state;
 mod touch_card;
 pub(crate) use state::DeluReader;
 
+/// The notes with a Check me left for a resume, sorted (tests only).
+#[cfg(test)]
+pub(crate) fn interrupted_paths_for_test() -> Vec<String> {
+    glue::interrupted_paths()
+}
+
 gpui::actions!(
     delu,
     [

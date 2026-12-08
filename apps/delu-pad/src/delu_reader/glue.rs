@@ -15,7 +15,7 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, Detached, Hl, Notice, Status, UNDO_SECS};
+use super::state::{Card, Detached, Hl, Notice, UNDO_SECS};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -36,6 +36,19 @@ const MIRROR_BYTES: u64 = 200_000;
 /// battery was plugged in on every platform).
 const HELD_RECHECK: Duration = Duration::from_secs(60);
 
+/// How many notes Delu reads at once. A fourth Check me says so plainly and stops nothing.
+const MAX_RUNS: usize = 3;
+
+/// The reader's path for a listed note: its file's name, or its id plus `.md` for a document
+/// without one.
+fn reader_path(e: &crate::store::Entry) -> String {
+    if e.meta.rel.ends_with(".md") {
+        e.meta.rel.clone()
+    } else {
+        format!("{}.md", e.id)
+    }
+}
+
 /// How long typing must pause before the mirror takes the edit. Mirroring writes the whole note out
 /// as Markdown and matches every block again, which on a long note costs far more than a frame; the
 /// reader itself only acts after a pause (its idle timers), so nothing waits on this.
@@ -48,20 +61,31 @@ const MOCK_STEP: Duration = Duration::from_millis(250);
 /// piece once held "Reading the whole note…" for 50 s; the mock answers within this, whatever the size.
 const MOCK_PACE_BUDGET: Duration = Duration::from_millis(1_500);
 
-/// The manual Check me that was in flight when the last App in this process went away. Android
-/// keeps a process after its Activity is destroyed and builds the next App in it; the run itself
-/// cannot outlive the old App (its network task is aborted with it), so the new App resumes it
-/// once, for the same note and soon after (`reader_resume_interrupted`). Process-wide on purpose:
-/// the old App and the new one run on different threads, and only a process-wide cell survives.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Which check a resume marker is for: its library folder and the note's own id. A path will not
+/// do: the same name exists in two folders, a rename changes it, and another note can take it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CheckKey {
+    /// The top-level library folder (None for a note with no folder).
+    top: Option<String>,
+    /// The note's app id, which a rename does not change.
+    note: String,
+}
+
+/// A manual Check me that an App left in flight. Android keeps a process after its Activity is
+/// destroyed and builds the next App in it; the run itself cannot outlive the old App (its tasks
+/// are aborted with it), so the next App may resume it once, for the same note and soon after.
+#[derive(Debug)]
 struct Interrupted {
-    /// The note the check was reading (the reader's path).
+    /// The note the check was reading when it started, for the log.
     path: String,
     /// When it started, ms on the app clock.
     at_ms: u64,
     /// How many times it has been resumed: one, so a phone left switching apps cannot spend on
     /// the same check at every return.
     resumes: u8,
+    /// The App that started it: true while that App's Workspace lives. Only a marker whose App
+    /// is gone may be resumed, so a second window never sends a check the first window is running.
+    app: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Interrupted {
@@ -70,36 +94,119 @@ impl Interrupted {
     /// At most one resumed send per user's check.
     const MAX_RESUMES: u8 = 1;
 
-    /// Whether the open note is this check's, recent enough, and still allowed its resume.
-    fn resumes(&self, path: &str, now_ms: u64) -> bool {
-        self.path == path
-            && self.resumes < Self::MAX_RESUMES
-            && now_ms.saturating_sub(self.at_ms) <= Self::WINDOW_MS
+    /// Recent enough and not already resumed.
+    fn due(&self, now_ms: u64) -> bool {
+        self.resumes < Self::MAX_RESUMES && now_ms.saturating_sub(self.at_ms) <= Self::WINDOW_MS
     }
 }
 
-static INTERRUPTED: std::sync::Mutex<Option<Interrupted>> = std::sync::Mutex::new(None);
+/// The checks App instances left in flight, by library and note. Process-wide in the product:
+/// the old App and the new one run on different threads, and only a process-wide cell survives.
+/// Tests keep it per thread, like the look statics, so one test's opens can never spend another
+/// test's marker.
+#[cfg(not(test))]
+static INTERRUPTED: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<CheckKey, Interrupted>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
-/// The marker's lock; a panicking test or task does not lose the marker for the next caller.
-fn interrupted() -> std::sync::MutexGuard<'static, Option<Interrupted>> {
-    INTERRUPTED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+#[cfg(test)]
+thread_local! {
+    static INTERRUPTED: std::cell::RefCell<Option<std::collections::HashMap<CheckKey, Interrupted>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` over the markers: the process-wide map, or this test thread's own.
+fn with_interrupted<R>(
+    f: impl FnOnce(&mut std::collections::HashMap<CheckKey, Interrupted>) -> R,
+) -> R {
+    #[cfg(test)]
+    {
+        INTERRUPTED.with(|cell| {
+            let mut cell = cell.borrow_mut();
+            let marks = cell.get_or_insert_with(std::collections::HashMap::new);
+            f(marks)
+        })
+    }
+    #[cfg(not(test))]
+    {
+        let mut marks = INTERRUPTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f(&mut marks)
+    }
 }
 
 /// A manual check is on its way: remember it, so an App torn down before it lands is resumed by
-/// the next App in this process.
-fn remember_interrupted(path: &str, at_ms: u64, resumes: u8) {
-    *interrupted() = Some(Interrupted {
-        path: path.to_owned(),
-        at_ms,
-        resumes,
+/// the next App in this process. `app` is the starting App's liveness; it must still be true.
+fn remember_interrupted(
+    key: CheckKey,
+    path: &str,
+    at_ms: u64,
+    resumes: u8,
+    app: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    with_interrupted(|marks| {
+        marks.retain(|_, m| m.due_expiry(at_ms));
+        marks.insert(
+            key,
+            Interrupted {
+                path: path.to_owned(),
+                at_ms,
+                resumes,
+                app,
+            },
+        );
     });
 }
 
-/// The run landed, failed or was stopped: there is nothing left to resume.
-fn forget_interrupted() {
-    *interrupted() = None;
+impl Interrupted {
+    /// Whether a marker is still within its window (an expired one is dropped on the next write).
+    fn due_expiry(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.at_ms) <= Self::WINDOW_MS
+    }
+}
+
+/// One note's check landed, failed or was stopped: there is nothing left to resume for it.
+fn forget_interrupted(key: &CheckKey) {
+    with_interrupted(|marks| {
+        marks.remove(key);
+    });
+}
+
+/// Spends a key's one resume and returns the marker's path to log: only when that note's marker
+/// is recent, unspent, and the App that started it is gone. A live App's marker is left untouched.
+fn take_resume(key: &CheckKey, now_ms: u64) -> Option<String> {
+    with_interrupted(|marks| {
+        let check = marks.get(key)?;
+        if check.app.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        if !check.due(now_ms) {
+            marks.remove(key);
+            return None;
+        }
+        let check = marks.get_mut(key)?;
+        check.resumes += 1;
+        check.at_ms = now_ms;
+        Some(check.path.clone())
+    })
+}
+
+/// The notes with a check left for a resume (tests: one note's blocked send leaves the others).
+#[cfg(test)]
+pub(crate) fn interrupted_paths() -> Vec<String> {
+    let mut paths: Vec<String> =
+        with_interrupted(|marks| marks.values().map(|c| c.path.clone()).collect());
+    paths.sort();
+    paths
+}
+
+/// Whether opening a note may resume a check its App left behind. Android keeps the process
+/// when its Activity is destroyed, so the next Activity can resume it. Desktop and the web
+/// start a fresh process (no marker survives one), and a closed window is not an Activity the
+/// system will rebuild: their trigger is inert. Tests run the Android path.
+fn resume_on_open() -> bool {
+    cfg!(any(target_os = "android", test))
 }
 
 /// The pause before the mock's next piece, given what was already spent on this run.
@@ -134,17 +241,32 @@ impl Workspace {
         if !e.meta.markdown || e.meta.local() || !e.meta.kind.is_doc() {
             return None;
         }
-        let path = if e.meta.rel.ends_with(".md") {
-            e.meta.rel.clone()
-        } else {
-            format!("{id}.md")
-        };
+        let path = reader_path(e);
         let front = self
             .store
             .with(Some(id), |s| Ok(s.front_matter_of(id)))
             .unwrap_or_default();
         let md = delu_doc::markdown::write_file(&ed.read(cx).core.doc, &front, None);
         Some((path, md))
+    }
+
+    /// The note id a reader path belongs to: the open note's own, else the entry whose file is
+    /// that path. A run's line is keyed by this id, so a rename does not move it to another note.
+    fn reader_key_for(&self, path: &str) -> String {
+        if self.reader.path.as_deref() == Some(path)
+            && let Some(key) = self.reader.note_key()
+        {
+            return key.to_owned();
+        }
+        self.entries
+            .iter()
+            .find(|e| reader_path(e) == path)
+            .map_or_else(|| path.to_owned(), |e| e.id.clone())
+    }
+
+    /// Whether the note with this id is the one on screen.
+    fn note_is_open(&self, key: &str) -> bool {
+        self.reader.note_key() == Some(key)
     }
 
     /// The margin, laid over the editor's pane. Wide window: it sits beside the text column and
@@ -612,24 +734,41 @@ impl Workspace {
             .and_then(|id| self.entries.iter().find(|e| &e.id == id))
             .map(|e| e.top.clone());
         if self.reader.bridge.is_none() || self.reader.top != top {
-            let mut notes = self.reader_siblings(&path);
-            notes.push((path.clone(), md.clone()));
-            // On the web this is the in-memory library, whose changes the web storage layer saves (web/storage.rs).
-            let root = top.as_deref().and_then(|t| self.store.top_path(t));
-            // What the Delu page saved: when it reads, notes per read, kinds, battery.
-            let settings = crate::settings::prefs().reader.to_settings();
-            match Bridge::open(&notes, root, settings) {
+            // A step to another library folder: keep the old bridge while a check it started is
+            // out, and take back a bridge parked for this folder earlier.
+            self.reader.park_active();
+            let rebuilt = match self.reader.take_parked(top.as_deref()) {
+                Some(mut b) => {
+                    // Parked settings age: the folder may have been left for minutes.
+                    b.apply_settings(crate::settings::prefs().reader.to_settings());
+                    Ok(b)
+                }
+                None => {
+                    let mut notes = self.reader_siblings(&path);
+                    notes.push((path.clone(), md.clone()));
+                    // On the web this is the in-memory library, whose changes the web storage layer saves (web/storage.rs).
+                    let root = top.as_deref().and_then(|t| self.store.top_path(t));
+                    // What the Delu page saved: when it reads, notes per read, kinds, battery.
+                    let settings = crate::settings::prefs().reader.to_settings();
+                    Bridge::open(&notes, root, settings)
+                }
+            };
+            match rebuilt {
                 Ok(b) => {
                     self.reader.read_only = b.access().is_read_only();
                     self.reader.bridge = Some(b);
-                    self.reader.error = None;
+                    if let Some(key) = self.current.clone() {
+                        self.reader.set_line_at(&key, None);
+                    }
                     self.reader.choice = None;
                     self.sync_embed_attach();
                 }
                 Err(e) => {
                     self.reader.bridge = None;
                     self.reader.read_only = false;
-                    self.reader_trouble(e.friendly(), cx);
+                    if let Some(key) = self.current.clone() {
+                        self.reader_trouble_at(&key, e.friendly(), cx);
+                    }
                 }
             }
             self.reader.top = top;
@@ -655,6 +794,9 @@ impl Workspace {
         self.reader_refresh(cx);
         self.reader_jump(cx);
         self.reader_evaluate(cx);
+        // A note opened after an App was torn down may hold the manual check that App had in
+        // flight: send it once, as the startup path on Android does.
+        self.reader_resume_interrupted(cx);
     }
 
     /// The Delu page changed: the running session follows it (settings, cap, provider).
@@ -753,6 +895,10 @@ impl Workspace {
     /// caret leaving a paragraph, on window focus and blur, power changes, settings changes, a
     /// finished run and the wake-up itself; there is no polling timer.
     pub(crate) fn reader_evaluate(&mut self, cx: &mut Context<Self>) {
+        // The consent sheet's held request goes first; automatic work waits for it to start.
+        if self.reader.defer_auto {
+            return;
+        }
         self.reader_sync_due(cx);
         self.reader.wake = None;
         if self.view != crate::app::View::Doc
@@ -988,6 +1134,9 @@ impl Workspace {
         let changed = self.reader.bridge.as_mut().map(|b| b.sync_note(&path, &md));
         match changed {
             Some(Ok(true)) => {
+                if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                    self.reader.set_line_at(&key, None);
+                }
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
@@ -1031,9 +1180,10 @@ impl Workspace {
         out
     }
 
-    /// Esc while a Check me run is out: stops it, as the button does. False when none is running.
+    /// Esc while this note's Check me run is out: stops it, as the button does. False when the open
+    /// note has no run (another note's check is not Esc's to stop).
     pub(crate) fn reader_stop_run(&mut self) -> bool {
-        match self.reader.cancel.take() {
+        match self.reader.run_mut().and_then(|r| r.cancel.take()) {
             Some(stop) => {
                 let _ = stop.send(());
                 true
@@ -1053,8 +1203,18 @@ impl Workspace {
         if self.reader.path.is_none() {
             return;
         }
-        // A run is out: the button again stops it (long work is cancellable, Article 4).
+        // A run is out on this note: the button again stops it (long work is cancellable, Article 4).
         if self.reader_stop_run() {
+            return;
+        }
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return;
+        };
+        // Three notes at most are read at once. A fourth press says so and stops nothing.
+        if !self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS {
+            let busy = delu_reader::ReaderError::Engine(delu_ai::EngineError::Busy).friendly();
+            self.reader.set_line_at(&key, Some(busy));
+            cx.notify();
             return;
         }
         // a new check: the last one's end notice is stale
@@ -1104,23 +1264,34 @@ impl Workspace {
         let run = self.reader.bridge.as_mut().map(|b| b.check_me(&path));
         match run {
             Some(Ok(run)) => {
-                self.reader.error = None;
+                self.reader.set_line_at(&key, None);
                 // The App can be torn down before the reply lands (Android destroys the Activity
                 // and the next App runs in the same process); the next App resumes it once.
-                if !self.reader.consent_held
+                if resume_on_open()
+                    && !self.reader.consent_held
                     && let Some(path) = self.reader.path.as_deref()
                 {
-                    remember_interrupted(path, super::clock::now_ms(), resumes);
+                    let check = CheckKey {
+                        top: self.reader.top.clone(),
+                        note: key.clone(),
+                    };
+                    remember_interrupted(
+                        check,
+                        path,
+                        super::clock::now_ms(),
+                        resumes,
+                        self.reader.app_alive.clone(),
+                    );
                 }
                 self.reader_start(run, cx)
             }
             // "not now" is said plainly; anything else is a failure, and Delu looks worried
             Some(Err(e)) if e.is_not_now() => {
-                self.reader.error = Some(e.friendly());
+                self.reader.set_line_at(&key, Some(e.friendly()));
                 cx.notify();
             }
             Some(Err(e)) => {
-                self.reader_trouble(e.friendly(), cx);
+                self.reader_trouble_at(&key, e.friendly(), cx);
                 cx.notify();
             }
             None => {}
@@ -1128,39 +1299,30 @@ impl Workspace {
     }
 
     /// After the app starts again in the same process (Android destroyed the Activity and kept
-    /// the process): send the manual Check me the last App had in flight, when it is this note,
-    /// recent, and not already resumed. An automatic read that is already out is left alone.
-    #[cfg_attr(
-        not(target_os = "android"),
-        expect(
-            dead_code,
-            reason = "the platform's app re-entry is Android's; desktop and the web start a fresh process"
-        )
-    )]
+    /// the process), or when a note with a check left by a dead App is opened again: send that
+    /// note's Check me once more, when it is recent, not already resumed, and the App that started
+    /// it is gone. Opening another note leaves this note's marker alone, and a note already reading
+    /// is not resumed. Desktop and the web never resume on open (see `resume_on_open`).
     pub(crate) fn reader_resume_interrupted(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.reader.path.clone() else {
-            return;
-        };
-        let now = super::clock::now_ms();
-        let resume = {
-            let mut marker = interrupted();
-            match marker.as_mut() {
-                Some(check) if check.resumes(&path, now) => {
-                    // The one resume is spent on this send, whatever becomes of it.
-                    check.resumes += 1;
-                    check.at_ms = now;
-                    true
-                }
-                Some(_) => {
-                    *marker = None;
-                    false
-                }
-                None => false,
-            }
-        };
-        if !resume || self.reader.status == Status::Reading {
+        if !resume_on_open() {
             return;
         }
+        let Some(note) = self.reader.note_key().map(str::to_owned) else {
+            return;
+        };
+        // The run is here and being watched: nothing to resume, and the marker stays for an App
+        // torn down while it runs.
+        if self.reader.reading() {
+            return;
+        }
+        let key = CheckKey {
+            top: self.reader.top.clone(),
+            note,
+        };
+        let now = super::clock::now_ms();
+        let Some(path) = take_resume(&key, now) else {
+            return;
+        };
         log::info!("reader: resumed the check the last app left for {path:?}");
         self.reader_check_me_from(Interrupted::MAX_RESUMES, cx);
     }
@@ -1168,30 +1330,54 @@ impl Workspace {
     /// Sends a run to the model without holding the bridge, then applies the reply. On desktop the
     /// call waits on a background thread (the first real call also starts the JS engine).
     pub(crate) fn reader_start(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+        let key = self.reader_key_for(run.path().as_str());
+        let top = self.reader.top.clone();
+        let check = CheckKey {
+            top: top.clone(),
+            note: key.clone(),
+        };
         // The one path that sends a reader run: none may start while the consent sheet is open.
         if self.reader.consent_held {
-            forget_interrupted();
+            forget_interrupted(&check);
             return;
         }
         if run.plan().manual {
             self.reader_start_streaming(run, cx);
             return;
         }
-        let Some(client) = self.reader.bridge.as_ref().map(|b| b.client()) else {
-            forget_interrupted();
+        let Some(client) = self.reader.bridge_for(top.as_deref()).map(|b| b.client()) else {
+            forget_interrupted(&check);
+            return;
+        };
+        if !self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS {
+            self.reader_unstarted(run, "three notes are already being read");
+            return;
+        }
+        // The room this run's cost will need, promised now: a second run started before this one
+        // lands cannot pass the same cap.
+        let now = super::clock::now_ms();
+        let reserved = self.reader.spend.borrow_mut().reserve_auto(now);
+        let Some(reserved) = reserved else {
+            self.reader_unstarted(run, "daily limit reached");
             return;
         };
         // The tier's model, not the session's: the spend table and the log price the model that ran.
         let model = run.request().model.model.clone();
-        let task = if run.plan().manual {
-            "check_me"
-        } else {
-            "critique"
-        };
         let mock = self.reader.mock;
-        self.reader.notice = None;
-        self.reader.status = Status::Reading;
-        self.reader_refresh(cx);
+        let open = self.note_is_open(&key);
+        self.reader.runs.insert(
+            key.clone(),
+            super::state::Run {
+                top,
+                reserved,
+                ..super::state::Run::default()
+            },
+        );
+        if open {
+            self.reader.notice = None;
+            self.reader_refresh(cx);
+        }
+        let finish_key = key;
         cx.spawn(async move |this, cx| {
             let t0 = super::clock::now_ms();
             #[cfg(not(target_family = "wasm"))]
@@ -1209,10 +1395,19 @@ impl Workspace {
             }
             let ms = super::clock::now_ms().saturating_sub(t0);
             let _ = this.update(cx, |w, cx| {
-                w.reader_finish(run, &model, task, ms, result, cx)
+                w.reader_finish(&finish_key, run, &model, "critique", ms, result, cx)
             });
         })
         .detach();
+    }
+
+    /// An automatic run that may not be sent (the cap or the spend is full): its engine plan is
+    /// settled as failed, so the note is not left in flight, and nothing is said on any line.
+    fn reader_unstarted(&mut self, run: delu_reader::PendingRun, why: &str) {
+        let top = self.reader.top.clone();
+        if let Some(b) = self.reader.bridge_for(top.as_deref()) {
+            let _ = b.finish(run, Err(delu_ai::LlmError::Network(why.to_owned())));
+        }
     }
 
     /// Check me: the reply is read as it arrives. Cards reach the margin one by one, each after the
@@ -1227,17 +1422,27 @@ impl Workspace {
         };
         let model = run.request().model.model.clone();
         let mock = self.reader.mock;
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return;
+        };
         let (cancel, cancelled) = futures::channel::oneshot::channel::<()>();
-        self.reader.cancel = Some(cancel);
+        self.reader.runs.insert(
+            key.clone(),
+            super::state::Run {
+                progress: Some(super::state::Progress::new(super::clock::now_ms())),
+                cancel: Some(cancel),
+                top: self.reader.top.clone(),
+                reserved: delu_ai::MicroUsd(0),
+            },
+        );
         self.reader.notice = None;
-        self.reader.status = Status::Reading;
-        self.reader.progress = Some(super::state::Progress::new(super::clock::now_ms()));
         self.reader_refresh(cx);
         // The status line changes at most once a second, and only while the run is out.
+        let tick_key = key.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PROGRESS_TICK).await;
-                let go = this.update(cx, |w, cx| w.reader_tick_progress(cx));
+                let go = this.update(cx, |w, cx| w.reader_tick_progress(&tick_key, cx));
                 if !matches!(go, Ok(true)) {
                     break;
                 }
@@ -1259,6 +1464,8 @@ impl Workspace {
             #[cfg(not(target_family = "wasm"))]
             let call = cx.background_executor().spawn(call);
             let outcome = {
+                let phase_key = key.clone();
+                let card_key = key.clone();
                 let handle = async {
                     let mut cards = CardStream::new();
                     let (mut thought, mut wrote) = (false, false);
@@ -1275,16 +1482,21 @@ impl Workspace {
                         match ev {
                             StreamEvent::Reasoning { .. } if !thought => {
                                 thought = true;
-                                let _ = this.update(cx, |w, cx| w.reader_phase(true, false, cx));
+                                let _ = this.update(cx, |w, cx| {
+                                    w.reader_phase(&phase_key, true, false, cx)
+                                });
                             }
                             StreamEvent::Text(t) => {
                                 if !wrote {
                                     wrote = true;
-                                    let _ =
-                                        this.update(cx, |w, cx| w.reader_phase(false, true, cx));
+                                    let _ = this.update(cx, |w, cx| {
+                                        w.reader_phase(&phase_key, false, true, cx)
+                                    });
                                 }
                                 for card in cards.push(&t) {
-                                    let _ = this.update(cx, |w, cx| w.reader_card(&run, &card, cx));
+                                    let _ = this.update(cx, |w, cx| {
+                                        w.reader_card(&card_key, &run, &card, cx)
+                                    });
                                 }
                             }
                             _ => {}
@@ -1301,12 +1513,12 @@ impl Workspace {
             match outcome {
                 Some(result) => {
                     let _ = this.update(cx, |w, cx| {
-                        w.reader_finish(run, &model, "check_me", ms, result, cx)
+                        w.reader_finish(&key, run, &model, "check_me", ms, result, cx)
                     });
                 }
                 // The button again: dropping the call closes the connection. Whatever was shown stays.
                 None => {
-                    let _ = this.update(cx, |w, cx| w.reader_stopped(run, cx));
+                    let _ = this.update(cx, |w, cx| w.reader_stopped(&key, run, cx));
                 }
             }
         })
@@ -1314,29 +1526,38 @@ impl Workspace {
     }
 
     /// The tick of a streaming run's status line. False once the run is over.
-    fn reader_tick_progress(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.reader.status != Status::Reading {
+    fn reader_tick_progress(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(run) = self.reader.runs.get_mut(key) else {
             return false;
-        }
+        };
+        let Some(progress) = run.progress.as_mut() else {
+            return false;
+        };
         let now = super::clock::now_ms();
-        if self
-            .reader
-            .progress
-            .as_mut()
-            .is_some_and(|p| p.refresh(now))
-        {
+        if progress.refresh(now) && self.note_is_open(key) {
             cx.notify();
         }
         true
     }
 
-    /// Something Delu tried went wrong: the status line says why with the worried mark beside it
-    /// (`State::troubled`), and the sidebar's Delu worries once (design/motion.md section 5).
+    /// Something Delu tried went wrong on the open note: the status line says why with the worried
+    /// mark beside it (`State::troubled`), and the sidebar's Delu worries once (design/motion.md
+    /// section 5). A run on another note uses [`Self::reader_trouble_at`].
     fn reader_trouble(&mut self, why: String, cx: &mut Context<Self>) {
-        self.reader.failure = Some(why.clone());
-        self.reader.error = Some(why);
-        crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
-        self.mobile_check_sync(cx);
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return;
+        };
+        self.reader_trouble_at(&key, why, cx);
+    }
+
+    /// The same, kept on the note the failure belongs to: it is there when that note is opened.
+    /// The worried face and the phone's mark change only while that note is on screen.
+    fn reader_trouble_at(&mut self, key: &str, why: String, cx: &mut Context<Self>) {
+        self.reader.set_trouble_at(key, why);
+        if self.note_is_open(key) {
+            crate::delu_face::play(crate::delu_face::Moment::Worry, cx);
+            self.mobile_check_sync(cx);
+        }
     }
 
     /// The phone's Check me controls follow the reader. The keyboard toolbar is a view of its own
@@ -1344,7 +1565,7 @@ impl Workspace {
     /// read is out and is the worried one after a failure.
     pub(crate) fn mobile_check_sync(&mut self, cx: &mut Context<Self>) {
         let ui = crate::delu_mobile::CheckUi {
-            reading: self.reader.status == Status::Reading,
+            reading: self.reader.busy(),
             troubled: self.reader.troubled(),
         };
         if self.mobile.check_ui.get() == ui {
@@ -1355,57 +1576,97 @@ impl Workspace {
     }
 
     /// The reply moved to a new phase (Delu's face follows: it thinks while the model does).
-    fn reader_phase(&mut self, thinking: bool, writing: bool, cx: &mut Context<Self>) {
-        if let Some(p) = &mut self.reader.progress {
+    fn reader_phase(&mut self, key: &str, thinking: bool, writing: bool, cx: &mut Context<Self>) {
+        if let Some(p) = self
+            .reader
+            .runs
+            .get_mut(key)
+            .and_then(|r| r.progress.as_mut())
+        {
             p.thinking |= thinking;
             p.writing |= writing;
         }
-        if thinking {
+        if thinking && self.note_is_open(key) {
             crate::delu_face::play(crate::delu_face::Moment::Ponder, cx);
         }
     }
 
     /// One card of the streaming reply, shown if it passes the checks.
-    fn reader_card(&mut self, run: &delu_reader::PendingRun, card: &str, cx: &mut Context<Self>) {
-        let Some(b) = &mut self.reader.bridge else {
-            return;
-        };
-        let Ok(made) = b.finish_card(run, card) else {
-            return;
+    fn reader_card(
+        &mut self,
+        key: &str,
+        run: &delu_reader::PendingRun,
+        card: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let top = self.reader.runs.get(key).and_then(|r| r.top.clone());
+        let made = match self.reader.bridge_for(top.as_deref()) {
+            Some(b) => match b.finish_card(run, card) {
+                Ok(made) => made,
+                Err(_) => return,
+            },
+            None => return,
         };
         if made == 0 {
             return;
         }
-        let first = self.reader.progress.as_ref().is_some_and(|p| p.cards == 0);
-        if let Some(p) = &mut self.reader.progress {
+        let first = self
+            .reader
+            .runs
+            .get(key)
+            .and_then(|r| r.progress.as_ref())
+            .is_some_and(|p| p.cards == 0);
+        if let Some(p) = self
+            .reader
+            .runs
+            .get_mut(key)
+            .and_then(|r| r.progress.as_mut())
+        {
             p.cards += made;
         }
-        self.graph_push_annotations(cx);
-        self.reader_refresh(cx);
-        if first {
-            crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
+        let open = self.note_is_open(key);
+        if self.reader.top == top {
+            self.graph_push_annotations(cx);
+        }
+        if open {
+            self.reader_refresh(cx);
+            if first {
+                crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
+            }
         }
     }
 
     /// The author stopped a streaming run: its notes so far stay, nothing more is asked.
-    fn reader_stopped(&mut self, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
-        forget_interrupted();
-        self.reader.status = Status::Idle;
-        self.reader.progress = None;
-        self.reader.cancel = None;
-        crate::delu_face::play(crate::delu_face::Moment::Settle, cx);
-        if let Some(b) = &mut self.reader.bridge {
+    fn reader_stopped(&mut self, key: &str, run: delu_reader::PendingRun, cx: &mut Context<Self>) {
+        let open = self.note_is_open(key);
+        let run_ui = self.reader.runs.remove(key);
+        if let Some(reserved) = run_ui.as_ref().map(|r| r.reserved) {
+            self.reader.spend.borrow_mut().release_auto(reserved);
+        }
+        let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
+        forget_interrupted(&CheckKey {
+            top: run_top.clone(),
+            note: key.to_owned(),
+        });
+        let top = run_top.or_else(|| self.reader.top.clone());
+        if let Some(b) = self.reader.bridge_for(top.as_deref()) {
             let _ = b.finish(
                 run,
                 Err(delu_ai::LlmError::Network("stopped by the author".into())),
             );
         }
-        self.reader.error = Some("stopped".into());
-        self.reader_refresh(cx);
+        if open {
+            self.reader.set_line_at(key, Some("stopped".into()));
+            crate::delu_face::play(crate::delu_face::Moment::Settle, cx);
+            self.reader_refresh(cx);
+        }
+        self.reader.prune_parked();
+        self.reader_evaluate(cx);
     }
 
     fn reader_finish(
         &mut self,
+        key: &str,
         run: delu_reader::PendingRun,
         model: &str,
         task: &'static str,
@@ -1413,14 +1674,25 @@ impl Workspace {
         result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
         cx: &mut Context<Self>,
     ) {
+        let path = run.path().as_str().to_owned();
         let manual = run.plan().manual;
-        forget_interrupted();
-        self.reader.status = Status::Idle;
+        let open = self.note_is_open(key);
         // A streamed run showed its notes (and Delu peeked) as they came: count them before the
         // progress is dropped, so a check that landed one does not end by saying "nothing to add".
-        let streamed_cards = self.reader.progress.as_ref().map_or(0, |p| p.cards);
-        let streamed = self.reader.progress.take().is_some();
-        self.reader.cancel = None;
+        let run_ui = self.reader.runs.remove(key);
+        let streamed_cards = run_ui
+            .as_ref()
+            .and_then(|r| r.progress.as_ref())
+            .map_or(0, |p| p.cards);
+        let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
+        let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
+        forget_interrupted(&CheckKey {
+            top: run_top.clone(),
+            note: key.to_owned(),
+        });
+        if let Some(reserved) = run_ui.map(|r| r.reserved) {
+            self.reader.spend.borrow_mut().release_auto(reserved);
+        }
         let notes_before = self.reader.cards.len();
         self.reader_log_call(task, model, ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
@@ -1432,22 +1704,45 @@ impl Workspace {
             }
             _ => None,
         };
+        // A note deleted while its check was out has no line left and no result to store: the run
+        // is settled as failed (nothing is written, no note file is made again).
+        let live = self.entries.iter().any(|e| e.id == key);
         let mut trouble = None;
-        if let Some(b) = &mut self.reader.bridge {
-            match b.finish(run, result) {
-                Ok(_) => self.reader.error = None,
-                Err(e) => trouble = Some(e.friendly()),
+        let mut landed_cards = 0;
+        if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
+            if live {
+                match b.finish(run, result) {
+                    Ok(delu_reader::RunOutcome::Created(v)) => landed_cards = v.len(),
+                    Ok(_) => {}
+                    Err(e) => trouble = Some(e.friendly()),
+                }
+            } else {
+                let _ = b.finish(
+                    run,
+                    Err(delu_ai::LlmError::Network("the note was deleted".into())),
+                );
             }
+        } else if live {
+            trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
         }
-        // Delu's face: a run that failed ends in the worried look (which closes the thinking eyes
-        // too); one that came through, and had Delu thinking, just closes them.
+        // The line is the run's own note's: a failure waits for that note on return, and a note
+        // that is not on screen never shows this run as its own.
+        match &trouble {
+            Some(why) => self.reader_trouble_at(key, why.clone(), cx),
+            None => self.reader.set_line_at(key, None),
+        }
         let failed = trouble.is_some();
-        match trouble {
-            Some(why) => self.reader_trouble(why, cx),
-            None if streamed => crate::delu_face::play(crate::delu_face::Moment::Settle, cx),
-            None => {}
+        if open {
+            if !failed && streamed {
+                crate::delu_face::play(crate::delu_face::Moment::Settle, cx);
+            }
+            if self.reader.top == run_top {
+                self.graph_push_annotations(cx);
+            }
+            self.reader_refresh(cx);
+        } else if live && self.reader.top == run_top {
+            self.graph_push_annotations(cx);
         }
-        self.graph_push_annotations(cx);
         if let Some((day, micro)) = spent {
             self.set_pref(
                 |p| {
@@ -1457,27 +1752,34 @@ impl Workspace {
                 cx,
             );
         }
-        self.reader_refresh(cx);
-        let added = self.reader.cards.len() > notes_before;
+        let added = if open {
+            self.reader.cards.len() > notes_before
+        } else {
+            false
+        };
         // a read that landed a note: Delu peeks at the margin, once
-        if added {
+        if open && added {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
         }
         // A note that arrived while the reply streamed is the run's note too: `notes_before`
         // already holds it, so the streamed count is what tells the two apart.
-        let landed = added || streamed_cards > 0;
+        let landed = added || landed_cards > 0 || streamed_cards > 0;
         // A manual check that landed nothing says so in the status line for a moment; the notes
-        // themselves are the end of one that did (design/motion.md, "Check me", Done).
-        if manual && !failed && !landed {
+        // themselves are the end of one that did (design/motion.md, "Check me", Done). It is that
+        // note's line, so it waits there if the check ran while another note was open.
+        if manual && !failed && !landed && live {
             let at_ms = super::clock::now_ms();
             self.reader.notice = Some(Notice {
                 text: "nothing to add",
                 at_ms,
-                path: self.reader.path.clone(),
+                path: Some(path),
             });
             self.reader_notice_expire(at_ms, cx);
-            cx.notify();
+            if open {
+                cx.notify();
+            }
         }
+        self.reader.prune_parked();
         self.reader_evaluate(cx);
     }
 
@@ -1604,19 +1906,25 @@ impl Workspace {
         if body.trim().is_empty() {
             return;
         }
-        self.reader_reply(&id, &body, cx);
-        // Held for the consent sheet: keep the author's words in the field until they choose.
-        if !self.reader.consent_held {
+        let sent = self.reader_reply(&id, &body, cx);
+        // Held for the consent sheet, or turned away by a full reader: keep the author's words.
+        if sent && !self.reader.consent_held {
             self.reader
                 .reply_field
                 .update(cx, |f, cx| f.set_text("", cx));
         }
     }
 
-    /// Argue back: the author's words and the mock reader's answer join the thread.
-    pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) {
+    /// Argue back: the author's words and the model's answer join the thread. These are the
+    /// author's own words, so the send starts even while the note is being read and while three
+    /// notes are; false only when it cannot start (no note open, no bridge, or the bridge refused
+    /// the words).
+    pub(crate) fn reader_reply(&mut self, id: &str, body: &str, cx: &mut Context<Self>) -> bool {
         let Some(path) = self.reader.path.clone() else {
-            return;
+            return false;
+        };
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return false;
         };
         // Nothing is sent while the sheet is unanswered; Turn on Delu runs this reply once.
         self.reader_sync_client(cx);
@@ -1628,10 +1936,10 @@ impl Workspace {
             cx,
         ) {
             cx.notify();
-            return;
+            return true;
         }
         let Some(b) = self.reader.bridge.as_mut() else {
-            return;
+            return false;
         };
         // Two phases: the author's words are stored at once, the model answers over the network.
         let pending = match b.start_reply(&path, &AnnotationId::new(id), body) {
@@ -1639,12 +1947,13 @@ impl Workspace {
             Err(e) => {
                 self.reader_trouble(e.friendly(), cx);
                 self.reader_refresh(cx);
-                return;
+                return false;
             }
         };
         let client = b.client();
         let mock = self.reader.mock;
-        self.reader.status = Status::Reading;
+        self.reader.begin_reply(&key, self.reader.top.clone());
+        self.reader.set_line_at(&key, None);
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
             let t0 = super::clock::now_ms();
@@ -1661,19 +1970,26 @@ impl Workspace {
                 cx.background_executor().timer(MOCK_LATENCY).await;
             }
             let ms = super::clock::now_ms().saturating_sub(t0);
-            let _ = this.update(cx, |w, cx| w.reader_reply_done(pending, ms, result, cx));
+            let _ = this.update(cx, |w, cx| {
+                w.reader_reply_done(&key, pending, ms, result, cx)
+            });
         })
         .detach();
+        true
     }
 
     fn reader_reply_done(
         &mut self,
+        key: &str,
         pending: delu_reader::PendingReply,
         ms: u64,
         result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
         cx: &mut Context<Self>,
     ) {
-        self.reader.status = Status::Idle;
+        let open = self.note_is_open(key);
+        let reply_top = self.reader.reply_top(key);
+        self.reader.end_reply(key);
+        let top = reply_top.unwrap_or_else(|| self.reader.top.clone());
         let model = pending.request().model.model.clone();
         self.reader_log_call("argue_back", &model, ms, &result);
         if let (Ok(r), false) = (&result, self.reader.mock) {
@@ -1681,18 +1997,22 @@ impl Workspace {
         }
         let reply = self
             .reader
-            .bridge
-            .as_ref()
+            .bridge_for(top.as_deref())
             .map(|b| b.finish_reply(pending, result));
         match reply {
             Some(Ok(o)) => match o.ai_error {
-                Some(e) => self.reader_trouble(delu_reader::friendly_llm(&e), cx),
-                None => self.reader.error = None,
+                Some(e) => {
+                    self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
+                }
+                None => self.reader.set_line_at(key, None),
             },
-            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
+            Some(Err(e)) => self.reader_trouble_at(key, e.friendly(), cx),
             None => {}
         }
-        self.reader_refresh(cx);
+        if open {
+            self.reader_refresh(cx);
+        }
+        self.reader.prune_parked();
         self.reader_evaluate(cx);
     }
 
@@ -1745,6 +2065,15 @@ impl Workspace {
         let Some((egress, _)) = self.reader.llm.clone() else {
             return false;
         };
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return false;
+        };
+        // The gate waits for the note's own read, and adds no fourth note.
+        if self.reader.runs.contains_key(&key)
+            || (!self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS)
+        {
+            return false;
+        }
         let (Some(path), Some(b), Some(d)) = (
             self.reader.path.clone(),
             self.reader.bridge.as_ref(),
@@ -1764,20 +2093,19 @@ impl Workspace {
             return false;
         }
         d.busy = true;
-        let (gate, key) = (d.gate.clone(), d.key.clone());
+        let (gate, gate_key) = (d.gate.clone(), d.key.clone());
         let title = path
             .rsplit('/')
             .next()
             .unwrap_or(&path)
             .trim_end_matches(".md")
             .to_owned();
-        self.reader.status = Status::Reading;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let mut done = Vec::new();
             for t in pending {
                 let t0 = super::clock::now_ms();
-                let ask = Box::pin(gate.assess_measured(&*egress, &key, &t.text, &title));
+                let ask = Box::pin(gate.assess_measured(&*egress, &gate_key, &t.text, &title));
                 let limit = Box::pin(cx.background_executor().timer(DECISION_LIMIT));
                 let (outcome, usage) = match futures::future::select(ask, limit).await {
                     futures::future::Either::Left((r, _)) => r,
@@ -1807,7 +2135,6 @@ impl Workspace {
         done: Vec<super::decide::Assessed>,
         cx: &mut Context<Self>,
     ) {
-        self.reader.status = Status::Idle;
         if let Some(d) = self.reader.decider.as_mut() {
             d.busy = false;
         }
@@ -2180,7 +2507,9 @@ impl Workspace {
         {
             let _ = b.sync_note(&path, &md);
         }
-        self.reader.error = None;
+        if let Some(key) = self.reader.note_key().map(str::to_owned) {
+            self.reader.set_line_at(&key, None);
+        }
     }
 
     /// The selection as spans of the editor's text blocks: (block, byte range, the block's text),
@@ -2313,7 +2642,9 @@ impl Workspace {
                 err = Some(e.to_string());
             }
         }
-        self.reader.error = err;
+        if let Some(key) = self.reader.note_key().map(str::to_owned) {
+            self.reader.set_line_at(&key, err);
+        }
         self.reader_refresh(cx);
     }
 
@@ -2336,7 +2667,12 @@ impl Workspace {
                     .map(|(_, b, r, t)| (b, r, t))
             });
         let Some((_, r, text)) = target else {
-            self.reader.error = Some("Select the words the note is about first".into());
+            if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                self.reader.set_line_at(
+                    &key,
+                    Some("Select the words the note is about first".into()),
+                );
+            }
             cx.notify();
             return;
         };
@@ -2462,7 +2798,10 @@ impl Workspace {
             .into_iter()
             .find(|(_, r, _)| !r.is_empty())
         else {
-            self.reader.error = Some("Select the new words in the note first".into());
+            if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                self.reader
+                    .set_line_at(&key, Some("Select the new words in the note first".into()));
+            }
             cx.notify();
             return;
         };
@@ -2559,8 +2898,8 @@ impl Workspace {
             "sources": c.sources.iter().map(|s| serde_json::json!({"noteId": s.note_id, "title": s.title, "date": s.date, "quote": s.quote})).collect::<Vec<_>>(),
         })).collect();
         serde_json::json!({
-            "note": self.reader.path, "status": if self.reader.status == Status::Reading { "reading" } else { "idle" },
-            "statusText": self.reader.status_text(), "reserve": self.reader.reserve.get(), "error": self.reader.error, "notes": notes,
+            "note": self.reader.path, "status": if self.reader.busy() { "reading" } else { "idle" },
+            "statusText": self.reader.status_text(), "reserve": self.reader.reserve.get(), "error": self.reader.error(), "notes": notes,
                         "undo": self.reader.undo.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(),
             "fewer": self.reader.fewer.map(|k| format!("{k:?}")), "marginOpen": self.reader.margin_open,
             "highlights": self.reader.highlights.iter().map(|h| serde_json::json!({"id": h.id, "quote": h.quote})).collect::<Vec<_>>(),
@@ -2692,39 +3031,81 @@ mod sample_tests {
 
 #[cfg(test)]
 mod interrupted_tests {
-    use super::Interrupted;
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    fn check(at_ms: u64, resumes: u8) -> Interrupted {
-        Interrupted {
-            path: "Essays/Parking.md".into(),
-            at_ms,
-            resumes,
+    fn k(top: &str, note: &str) -> CheckKey {
+        CheckKey {
+            top: Some(top.to_owned()),
+            note: note.to_owned(),
         }
     }
 
-    /// The new App resumes only the same note's check, within the window, and only while the one
-    /// resume is unspent; a clock that stepped back does not age it out.
+    fn app() -> Arc<AtomicBool> {
+        Arc::new(AtomicBool::new(true))
+    }
+
+    /// A marker is resumed only when the App that started it is gone, only within its window, and
+    /// only once; a live App's marker is left for a later App (not spent).
     #[test]
-    fn only_the_same_recent_unresumed_check_resumes() {
-        let c = check(10_000, 0);
-        assert!(c.resumes("Essays/Parking.md", 10_000 + Interrupted::WINDOW_MS));
-        assert!(c.resumes("Essays/Parking.md", 10_500));
+    fn a_marker_waits_for_its_app_and_spends_one_resume() {
+        let marker = k("lib-one", "a");
+        let alive = app();
+        remember_interrupted(marker.clone(), "A.md", 10_000, 0, alive.clone());
         assert!(
-            !c.resumes("Essays/Other.md", 10_500),
-            "another note's check stays dead"
+            take_resume(&marker, 10_500).is_none(),
+            "its App still lives"
         );
+        alive.store(false, Ordering::Relaxed);
+        assert_eq!(take_resume(&marker, 10_500).as_deref(), Some("A.md"));
         assert!(
-            !c.resumes("Essays/Parking.md", 10_001 + Interrupted::WINDOW_MS),
-            "a check from minutes ago is not resumed"
-        );
-        assert!(
-            !check(10_000, Interrupted::MAX_RESUMES).resumes("Essays/Parking.md", 10_500),
+            take_resume(&marker, 10_600).is_none(),
             "the one resume is spent"
         );
+
+        let spent = k("lib-one", "b");
+        let dead = app();
+        dead.store(false, Ordering::Relaxed);
+        remember_interrupted(spent.clone(), "B.md", 20_000, 1, dead.clone());
         assert!(
-            c.resumes("Essays/Parking.md", 9_000),
-            "a clock that stepped back does not age it out"
+            take_resume(&spent, 20_500).is_none(),
+            "a check already resumed does not go again"
         );
+        let old = k("lib-one", "c");
+        remember_interrupted(old.clone(), "C.md", 30_000, 0, dead);
+        assert!(
+            take_resume(&old, 30_001 + Interrupted::WINDOW_MS).is_none(),
+            "a check from minutes ago is not resumed"
+        );
+    }
+
+    /// The library and the note are the marker's identity: the same file name in two libraries,
+    /// and another note under an old name, are other markers.
+    #[test]
+    fn another_library_or_note_never_matches() {
+        let mine = k("lib-a", "note");
+        let other_library = k("lib-b", "note");
+        let other_note = k("lib-a", "old name");
+        let dead = app();
+        dead.store(false, Ordering::Relaxed);
+        remember_interrupted(mine.clone(), "Note.md", 0, 0, dead);
+        assert!(take_resume(&other_library, 1).is_none());
+        assert!(take_resume(&other_note, 1).is_none());
+        assert!(take_resume(&mine, 1).is_some(), "the marker's own note");
+    }
+
+    /// Two notes one App left in flight become resumable together when that App goes.
+    #[test]
+    fn two_notes_from_one_app_wait_together() {
+        let (a, b) = (k("lib-two", "a"), k("lib-two", "b"));
+        let app = app();
+        remember_interrupted(a.clone(), "A.md", 0, 0, app.clone());
+        remember_interrupted(b.clone(), "B.md", 0, 0, app.clone());
+        assert!(take_resume(&a, 1).is_none() && take_resume(&b, 1).is_none());
+        app.store(false, Ordering::Relaxed);
+        assert!(take_resume(&a, 2).is_some());
+        assert!(take_resume(&b, 2).is_some());
     }
 }
 
