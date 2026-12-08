@@ -661,6 +661,7 @@ impl R<'_> {
                 // is the chosen border colour, faint.
                 let st = theme::style();
                 div()
+                    .debug_selector(|| "callout-card".into())
                     .relative()
                     .flex()
                     .px(px(st.num("callout.pad-x")))

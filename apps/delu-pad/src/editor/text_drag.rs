@@ -2619,6 +2619,19 @@ impl Editor {
         (self.core.selection_holds(p), self.can_arm_text_drag(p))
     }
 
+    /// The widths and settled row shift of the drag's speculative tables. Tests use this to
+    /// pin them to the column width they were built at.
+    pub(crate) fn text_drag_spec_debug(&self) -> (f32, f32, f32, f32) {
+        self.text_drag.as_ref().map_or((0., 0., 0., 0.), |d| {
+            (
+                d.reflow.as_ref().map_or(0., |r| f32::from(r.width)),
+                d.gap_reflow.as_ref().map_or(0., |g| f32::from(g.width)),
+                d.gap_reflow.as_ref().map_or(0., |g| f32::from(g.shift_to)),
+                d.frame.as_ref().map_or(0., |f| f.slot as f32),
+            )
+        })
+    }
+
     pub(crate) fn text_drag_debug(
         &self,
         at: gpui::Point<gpui::Pixels>,
