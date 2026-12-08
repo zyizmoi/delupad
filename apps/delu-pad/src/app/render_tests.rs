@@ -19295,8 +19295,8 @@ fn a_held_drag_moves_nested_rows_with_their_page_row(cx: &mut TestAppContext) {
     draw(cx, &ws, (1200., 1500.));
     let lookups = take_row_lookups();
     assert!(
-        lookups <= 80,
-        "a held drag over nested rows walks the page {lookups} times in one frame"
+        lookups <= 6,
+        "a held drag over nested rows walks the page {lookups} times in one frame (one resolve          of the gap's rows is 3; nothing per block or table cell)"
     );
     cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 1500.));
@@ -19331,10 +19331,7 @@ fn an_ink_fade_is_full_on_its_rows_and_gone_between_them() {
         "the ink only falls as a word leaves a row"
     );
     let quarter = ink_fade(7.75, 0., 31., row);
-    assert!(
-        quarter >= 0.04 && quarter <= 0.06,
-        "a quarter row: {quarter}"
-    );
+    assert!((0.04..=0.06).contains(&quarter), "a quarter row: {quarter}");
 }
 
 /// Every word's fade on the re-wrap's paint table at a fixed motion time, checked against the
