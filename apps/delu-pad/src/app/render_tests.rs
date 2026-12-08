@@ -14006,6 +14006,7 @@ fn phone_long_press_on_plain_text_selects_the_word(cx: &mut TestAppContext) {
         "two",
         "the word stays selected after the finger lifts"
     );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// Android extends a word selection a whole word at a time as the finger moves.
@@ -14057,6 +14058,7 @@ fn phone_long_press_then_move_extends_by_words(cx: &mut TestAppContext) {
     assert_eq!(selected, "two three", "moving back gives a whole word back");
     cx.simulate_event(touch(gpui::TouchPhase::Ended, near));
     draw(cx, &ws, (390., 844.));
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// A raw press-and-hold at `offset` in a phone note: the word it selects and whether it carried.
@@ -14088,6 +14090,7 @@ fn phone_long_press_word(cx: &mut TestAppContext, note: &str, offset: usize) -> 
         predicted_position: None,
         force: None,
     });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
     got
 }
 
@@ -14126,14 +14129,16 @@ fn phone_long_press_title_word(cx: &mut TestAppContext) -> String {
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, cx| {
+    let selected = ws.read_with(cx, |w, cx| {
         w.editor
             .as_ref()
             .expect("the note")
             .read(cx)
             .core
             .selected_text()
-    })
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    selected
 }
 
 /// B2: the last pixel of a word is still on that word, at the end of the text as anywhere else.
@@ -14187,6 +14192,7 @@ fn phone_long_press_in_a_one_line_note_with_the_keyboard_up_selects_the_word(
     });
     crate::delu_mobile::set_keyboard(0.);
     assert_eq!(selected, "beta", "the word under the finger is selected");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// The same press-and-hold on a selection still lifts it, so word selection does not take over
@@ -14234,6 +14240,7 @@ fn phone_long_press_on_a_selection_still_starts_the_drag(cx: &mut TestAppContext
         "one two three four five",
         "the held run moved"
     );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// The page scrollbar: at rest its thumb is not drawn; dragged half way down the track, the page
