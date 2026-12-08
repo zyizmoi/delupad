@@ -1112,21 +1112,27 @@ impl Editor {
 
     /// The gap starts at the caret of the word-edge byte offset in the last
     /// painted layout, not at a unit boundary a greedy re-wrap happened to
-    /// cut. A slot at a wrap boundary is at the row's end (`position_for`
-    /// would move it to the next row's start). Later rows of a multi-row run
-    /// start at the column's left edge. Block-local rects: `set_drag_frame`
-    /// adds the block origin once.
+    /// cut. `row_end` is the same-block rule (a wrap boundary is the row's end;
+    /// `position_for` would move it to the next row's start); the cross-block
+    /// preview keeps the caret `position_for` it has always used. Later rows of
+    /// a multi-row run start at the column's left edge. Block-local rects:
+    /// `set_drag_frame` adds the block origin once.
     fn painted_gap_rects(
         &self,
         block: BlockId,
         offset: usize,
         widths: &[Pixels],
+        row_end: bool,
     ) -> Vec<Bounds<Pixels>> {
         let cache = self.cache.borrow();
         let Some(l) = cache.get(&block) else {
             return Vec::new();
         };
-        let caret = l.position_at_row_end(offset) - l.bounds.origin;
+        let caret = if row_end {
+            l.position_at_row_end(offset)
+        } else {
+            l.position_for(offset)
+        } - l.bounds.origin;
         let (row_top, _) = l
             .rows
             .iter()
@@ -1602,11 +1608,15 @@ impl Editor {
         let (slot_x, slot_row, row_width, inside) = {
             let cache = self.cache.borrow();
             let l = cache.get(&block)?;
-            // A slot at the end of a wrapped row is painted after that row's
-            // last glyph, not at the next row's start: `position_for` resolves
-            // a wrap boundary to the lower row, while the drop (`place`) keeps
-            // the run on the slot's row.
-            let caret = l.position_at_row_end(offset) - l.bounds.origin;
+            // Same-block: a slot at the end of a wrapped row is painted after
+            // that row's last glyph, not at the next row's start; the drop
+            // (`place`) keeps the run on the slot's row. Cross-block keeps the
+            // caret it has always used (the phone touch contract).
+            let caret = if d.inline {
+                l.position_at_row_end(offset)
+            } else {
+                l.position_for(offset)
+            } - l.bounds.origin;
             let (row, painted) = l
                 .rows
                 .iter()
@@ -2148,7 +2158,7 @@ impl Editor {
                         // Cross-block: the opening starts at the caret of the
                         // word edge in the painted layout, not at a wrap-cut
                         // unit boundary.
-                        s.gap = self.painted_gap_rects(t.block, t.offset, &s.gap_widths);
+                        s.gap = self.painted_gap_rects(t.block, t.offset, &s.gap_widths, false);
                     }
                     // Same-block: the shape's opening is the drop's own rows. It
                     // already starts at the slot's row-end caret and wraps at
@@ -2206,7 +2216,7 @@ impl Editor {
                     }
                 })
                 .unwrap_or_default();
-            let painted = self.painted_gap_rects(t.block, t.offset, &widths);
+            let painted = self.painted_gap_rects(t.block, t.offset, &widths, inline);
             if let Some(d) = self.text_drag.as_mut() {
                 if let Some(r) = d.reflow.as_mut().filter(|r| r.block == t.block) {
                     r.gap = painted.clone();
