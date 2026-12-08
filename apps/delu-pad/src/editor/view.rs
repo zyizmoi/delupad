@@ -266,6 +266,10 @@ pub struct Editor {
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
     /// The animated re-wrap of a width change (`reflow_anim`): the visible rows' per-word glide.
     pub(super) reflow: Rc<RefCell<super::reflow_anim::ReflowAnim>>,
+    /// Page rows of the held text drag's gap blocks, resolved once per frame: the row shift is
+    /// read from these instead of scanning the page for every block and table cell drawn in a
+    /// row (`text_drag::gap_rows`).
+    pub(super) paint_gap_rows: std::cell::Cell<[usize; 3]>,
     /// A touch long press lifted the selection; the finger moves the run.
     pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
@@ -662,6 +666,7 @@ impl Editor {
             dragging: false,
             text_drag: None,
             reflow: Rc::new(RefCell::new(super::reflow_anim::ReflowAnim::default())),
+            paint_gap_rows: std::cell::Cell::new([usize::MAX; 3]),
             touch_lift: false,
             marquee: None,
             long_press: false,

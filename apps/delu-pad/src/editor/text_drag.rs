@@ -24,6 +24,19 @@ use std::rc::Rc;
 use std::time::Duration;
 use web_time::Instant;
 
+#[cfg(test)]
+thread_local! {
+    /// Page-row lookups (`row_of_block`) since the last take: a held drag resolves a row once
+    /// per page row drawn, never once per block or table cell.
+    static ROW_LOOKUPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: how many times the page was walked for a block's row since the last call.
+#[cfg(test)]
+pub(crate) fn take_row_lookups() -> u32 {
+    ROW_LOOKUPS.with(|n| n.replace(0))
+}
+
 /// How far the pointer moves before a press inside a selection becomes a drag.
 const ARM_PX: f32 = 3.;
 /// The edge zone and speed of the page's autoscroll while dragging.
@@ -408,7 +421,6 @@ impl Reflow {
                     })
                     .collect(),
             )),
-            carried: hidden,
         });
         let n = units.len();
         let mut r = Reflow {
@@ -707,7 +719,6 @@ impl GapReflow {
                     })
                     .collect(),
             )),
-            carried: 0..0,
         });
         let n = units.len();
         let mut g = GapReflow {
@@ -1063,7 +1074,9 @@ impl Editor {
     }
 
     /// The page row of a block, including a container whose children are drawn inside it.
-    pub(super) fn row_of_block(&self, id: BlockId) -> usize {
+    pub(crate) fn row_of_block(&self, id: BlockId) -> usize {
+        #[cfg(test)]
+        ROW_LOOKUPS.with(|n| n.set(n.get() + 1));
         self.items
             .iter()
             .position(|item| match item {
@@ -1084,23 +1097,50 @@ impl Editor {
             .unwrap_or(usize::MAX)
     }
 
+    /// Page rows of the drag's three re-flow blocks, resolved once per frame: `row_of_block`
+    /// walks the page, and a table draws dozens of cells in one row.
+    pub(crate) fn gap_rows(&self) -> [usize; 3] {
+        let Some(d) = self.text_drag.as_ref() else {
+            return [usize::MAX; 3];
+        };
+        [
+            d.reflow.as_ref().map(|r| r.block),
+            d.gap_reflow.as_ref().map(|g| g.block),
+            d.closing_gap.as_ref().map(|g| g.block),
+        ]
+        .map(|b| b.map_or(usize::MAX, |b| self.row_of_block(b)))
+    }
+
     /// How far a page row after the held gap is drawn moved, on the same spring as the words.
     /// Positional, not per-block-id: `core.units()` skips containers, so a Callout and its
     /// children would otherwise stay behind while the rows around them move (web QA 77 N2).
     pub(super) fn text_reflow_shift(&self, ix: usize) -> Option<((f32, f32), f32)> {
+        self.text_reflow_shift_at(ix, self.gap_rows())
+    }
+
+    /// [`Self::text_reflow_shift`] with the gap rows the frame already resolved: one read per
+    /// page row for the whole paint, never one per block or table cell.
+    pub(super) fn text_reflow_shift_at(
+        &self,
+        ix: usize,
+        rows: [usize; 3],
+    ) -> Option<((f32, f32), f32)> {
         let d = self.text_drag.as_ref()?;
         let mut shift = 0.;
-        for (block, at) in [
-            d.reflow.as_ref().map(|r| (r.block, r.shift)),
-            d.gap_reflow.as_ref().map(|g| (g.block, g.shift)),
-            d.closing_gap.as_ref().map(|g| (g.block, g.shift)),
-        ]
-        .into_iter()
-        .flatten()
+        if let Some(r) = &d.reflow
+            && ix > rows[0]
         {
-            if ix > self.row_of_block(block) {
-                shift += at;
-            }
+            shift += r.shift;
+        }
+        if let Some(g) = &d.gap_reflow
+            && ix > rows[1]
+        {
+            shift += g.shift;
+        }
+        if let Some(g) = &d.closing_gap
+            && ix > rows[2]
+        {
+            shift += g.shift;
         }
         (shift.abs() > 0.5).then_some(((0., shift), 0.))
     }

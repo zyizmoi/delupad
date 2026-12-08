@@ -180,7 +180,6 @@ impl Block {
             paint: Rc::new(ReflowPaint {
                 block: id,
                 units: Rc::new(RefCell::new(Vec::new())),
-                carried: 0..0,
             }),
             units: Vec::new(),
             width: 0.,
