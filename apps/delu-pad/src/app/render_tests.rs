@@ -35,11 +35,16 @@ fn draw(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) 
     // The window draws its own root (deferred draws such as the palette need the real frame).
     ws.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    // A viewport change keeps the last margin shape for one frame (the editor lays out from
-    // the width its prepaint reported) and asks for the frame after it. The browser's frame
-    // loop delivers that; a test's does not unless asked, so draw what it asked for, bounded.
-    for _ in 0..4 {
+    // A frame can ask for the next one (a viewport change's layout, a slide, a glide, the
+    // margin's measure, a deferred relayout), and a task a frame queued can land while the next
+    // frame draws. The browser's loop delivers all of them; a test's does not unless asked, so
+    // deliver everything the page asked for before this helper returns. A test that measures, or
+    // presses the pointer, after a single frame then reads geometry that a later frame moves,
+    // which is how five text-drag render tests failed only under load: how fast the machine took
+    // the frames decided which of them had landed (a deferred relayout or a reveal's scroll).
+    for _ in 0..16 {
         let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
         if ran == 0 {
             break;
         }
@@ -11479,6 +11484,55 @@ fn text_drag_deadline_snaps(
         (e.text_drag_moving_debug(), e.text_drag_closing_debug())
     });
     assert_eq!(moving, (false, false), "the deadline snapped at {level:?}");
+}
+
+/// The drag's springs and its 450 ms deadline run on the pinnable motion clock: one frame with
+/// that clock frozen past the deadline snaps the held run, however long the machine took between
+/// frames. (The executor's 470 ms snap task is a separate, test-clock path, covered above.)
+#[gpui::test]
+fn a_frozen_clock_past_the_drag_deadline_snaps_the_run(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    crate::design::motion::set_reflow_for_test(true);
+    crate::design::motion::freeze(Some(std::time::Duration::ZERO));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\nfirst paragraph one two three four five six seven eight nine ten\n\nsecond paragraph eleven twelve thirteen fourteen fifteen sixteen\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let (b, _) = blocks[1];
+    select_text(&ws, cx, a, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, b, 8);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    let moving = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            (e.text_drag_moving_debug(), e.text_drag_closing_debug())
+        })
+    };
+    assert!(moving(cx).0, "the held run glides before the deadline");
+    // The deadline is motion time: the pinned clock at 0 holds the springs; at 520 ms one frame
+    // snaps them, with no real time involved.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(520)));
+    draw(cx, &ws, (1200., 800.));
+    let after = moving(cx);
+    assert_eq!(
+        after,
+        (false, false),
+        "a frozen clock past the deadline did not snap the run: {after:?}"
+    );
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::freeze(None);
+    crate::design::motion::set_reflow_for_test(false);
 }
 
 #[gpui::test]
