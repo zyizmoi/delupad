@@ -14417,10 +14417,7 @@ fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
             .read(cx)
             .text_drag_phase_debug()
     });
-    assert!(
-        phase.0.is_none() || phase.0 == Some("cancelling"),
-        "Escape starts the return: {phase:?}"
-    );
+    assert_eq!(phase.0, None, "Escape cancels at once: {phase:?}");
     assert_eq!(body_text(&ws, cx, block), "one two three four five");
 }
 
@@ -19589,4 +19586,276 @@ fn a_drag_retarget_keeps_the_ink_continuous(cx: &mut TestAppContext) {
     draw(cx, &ws, (1200., 900.));
     motion::freeze(None);
     motion::set_test_level(None);
+}
+
+/// F7: Back while holding cancels the drag and consumes the step; it does
+/// not leave the editor (QA case 14).
+#[gpui::test]
+fn text_drag_back_while_holding_cancels_and_keeps_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    ws.update_in(cx, |w, window, cx| {
+        w.go(crate::nav_history::Dir::Back, window, cx)
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert!(!text_drag_active(&ws, cx), "Back cancels the held drag");
+    let (view, current) = ws.read_with(cx, |w, _| (w.view, w.current.clone()));
+    assert_eq!(view, crate::app::View::Doc, "Back does not leave the note");
+    assert!(current.is_some(), "the note is still open");
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "the release after Back makes no edit"
+    );
+}
+
+/// Hold a run on the phone, then run the Android Back. The drag must be the
+/// top layer on every one of Back's routes.
+fn hold_a_phone_run(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (delu_doc::model::BlockId, gpui::Point<gpui::Pixels>) {
+    draw(cx, ws, (390., 844.));
+    let (block, _) = text_block(ws, cx);
+    select_text(ws, cx, block, 4, 13);
+    draw(cx, ws, (390., 844.));
+    let press = caret_point(ws, cx, block, 6) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    assert!(text_drag_active(ws, cx), "the long press holds the run");
+    draw(cx, ws, (390., 844.));
+    (block, press)
+}
+
+fn end_phone_run(cx: &mut VisualTestContext, press: gpui::Point<gpui::Pixels>) {
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(9),
+        phase: gpui::TouchPhase::Ended,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+}
+
+#[gpui::test]
+fn android_back_while_holding_with_empty_history_stays_in_the_note(cx: &mut TestAppContext) {
+    use crate::nav_history::{BackStep, Dir};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    let (block, press) = hold_a_phone_run(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.nav = Default::default();
+        w.nav_here(cx);
+        assert_eq!(w.android_back_step(window, cx), BackStep::Library);
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Doc, "Back leaves the note a held drag is in");
+        assert!(
+            w.nav.peek(Dir::Back, |_| true).is_none(),
+            "the consumed Back added a history entry"
+        );
+    });
+    assert!(!text_drag_active(&ws, cx), "Back cancels the run");
+    end_phone_run(cx, press);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "the release after Back made an edit"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+#[gpui::test]
+fn android_back_while_holding_with_history_stays_in_the_note(cx: &mut TestAppContext) {
+    use crate::nav_history::BackStep;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_two_notes(cx);
+    // A second note puts the first one behind it in the history.
+    let second = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| Some(&e.id) != w.current.as_ref())
+            .map(|e| e.id.clone())
+            .expect("another note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&second, window, cx));
+    draw(cx, &ws, (390., 844.));
+    let (block, press) = hold_a_phone_run(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    let behind = ws.read_with(cx, |w, _| {
+        w.nav.peek(crate::nav_history::Dir::Back, |_| true).cloned()
+    });
+    assert!(behind.is_some(), "opening the note left a place behind it");
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(w.android_back_step(window, cx), BackStep::History);
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Doc, "Back stepped out of a held note");
+        assert_eq!(
+            w.nav.peek(crate::nav_history::Dir::Back, |_| true).cloned(),
+            behind,
+            "the consumed Back spent the history entry"
+        );
+    });
+    assert!(!text_drag_active(&ws, cx), "Back cancels the run");
+    end_phone_run(cx, press);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "the release made an edit"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+#[gpui::test]
+fn android_back_while_holding_closes_no_layer(cx: &mut TestAppContext) {
+    use crate::nav_history::BackStep;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    let (block, press) = hold_a_phone_run(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.doc_menu = true;
+        assert_eq!(w.android_back_step(window, cx), BackStep::CloseLayer);
+        w.android_back(window, cx);
+        assert!(w.doc_menu, "Back closed the layer instead of the drag");
+        assert_eq!(w.view, View::Doc, "Back left the note");
+    });
+    assert!(!text_drag_active(&ws, cx), "Back cancels the run");
+    end_phone_run(cx, press);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "the release under the layer made an edit"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.android_back(window, cx);
+        assert!(!w.doc_menu, "the next Back closes the layer");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// X4/F8: a held run is its own selection indication; the touch handles and
+/// bar hide while it moves.
+#[gpui::test]
+fn phone_held_text_drag_hides_the_selection_handles(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("hs").is_some(), "the start handle is drawn");
+    assert!(cx.debug_bounds("he").is_some(), "the end handle is drawn");
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    assert!(text_drag_active(&ws, cx), "the long press lifts the run");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("hs").is_none(),
+        "the start handle hides while the run moves"
+    );
+    assert!(
+        cx.debug_bounds("he").is_none(),
+        "the end handle hides while the run moves"
+    );
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(4),
+        phase: gpui::TouchPhase::Ended,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// QA F3: Esc, Cmd+Z, then the same drag again on a fresh note. The second
+/// drag must land where the first would have (before "matters").
+#[gpui::test]
+fn text_drag_f3_escape_undo_then_the_same_drag_on_a_fresh_note(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    const P1: &str = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine. Somebody in the class could do horses. Everybody else concluded that drawing was a thing you either had or did not have, and went off to be good at something else.";
+    const P2: &str = "Nobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. [[Edwards — Drawing on the Right Side of the Brain|Edwards]] built a whole course on this and the before-and-after portraits in her book are the best argument I know.";
+    let (ws, cx) = open_with_text(cx, &format!("# Talent is a rumour\n\n{P1}\n\n{P2}\n"));
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    let (p2, _) = blocks[1];
+    let text = body_text(&ws, cx, p2);
+    let run_at = text.find("Habits are").expect("the run");
+    let matters = text.find("matters").expect("the target word");
+    let run = "Habits are".len();
+    // The clean move's result, from the document itself.
+    let want = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let mut probe = delu_doc::editor::core::Core::new(e.core.doc.clone());
+        probe
+            .move_range(
+                (
+                    delu_doc::editor::core::Pos::new(p2, run_at),
+                    delu_doc::editor::core::Pos::new(p2, run_at + run),
+                ),
+                delu_doc::editor::core::Pos::new(p2, matters),
+            )
+            .expect("the clean move");
+        probe.text_of(p2).expect("the paragraph").text.clone()
+    });
+    let press = caret_point(&ws, cx, p2, run_at + 2) + point(px(1.), px(6.));
+    let target = caret_point(&ws, cx, p2, matters) + point(px(-1.), px(6.));
+    select_text(&ws, cx, p2, run_at, run_at + run);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert!(text_drag_active(&ws, cx), "the first drag is held");
+    // Esc, release, undo, exactly as the QA ran them (no frame in between).
+    cx.simulate_keystrokes("escape");
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_keystrokes("cmd-z");
+    // A click in the paragraph, then the same drag again.
+    let click = caret_point(&ws, cx, p2, text.find("course").expect("a click spot"));
+    cx.simulate_mouse_down(click, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(click, gpui::MouseButton::Left, gpui::Modifiers::none());
+    select_text(&ws, cx, p2, run_at, run_at + run);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, p2),
+        want,
+        "the second drag lands where the first would"
+    );
+    crate::design::motion::set_test_level(None);
 }
