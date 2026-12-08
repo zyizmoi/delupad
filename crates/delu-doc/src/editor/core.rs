@@ -589,6 +589,9 @@ pub struct MovePreview {
     pub blocks: Vec<(BlockId, RichText, Option<BlockKind>)>,
     /// The moved run's byte ranges inside [`Self::blocks`].
     pub carried: Vec<(BlockId, Range<usize>)>,
+    /// The affected blocks after the deletion only: the source-closed
+    /// paragraph the slot hit test reads (never the pre-lift layout).
+    pub stable: Vec<(BlockId, RichText)>,
     /// The selection the committed move leaves.
     pub selection: (Pos, Pos),
     /// The carried run's old byte range and the shift that maps it to
@@ -2200,22 +2203,26 @@ impl Core {
     /// [`Self::apply_move`], so the preview and the drop join seams with one
     /// piece of code.
     fn commit_move_op(&mut self, op: MoveOp) -> Option<(Pos, Pos)> {
-        let MoveOp {
-            s,
-            e,
-            mapped,
-            source_seam,
-            dest_seam,
-            blocks,
-        } = op;
-        self.sel = Selection { anchor: s, head: e };
+        let mapped = self.delete_move_op(&op)?;
+        self.paste_move_op(op, mapped)
+    }
+
+    /// The deletion half of a move: removes the run and normalizes the source
+    /// seam. Returns the destination, rebased through that seam. The scratch
+    /// preview reads the source-closed text between this and [`Self::paste_move_op`].
+    fn delete_move_op(&mut self, op: &MoveOp) -> Option<Pos> {
+        let (s, mapped) = (op.s, op.mapped);
+        self.sel = Selection {
+            anchor: s,
+            head: op.e,
+        };
         self.delete_selection_inner();
         let mut mapped = mapped;
         // A word edge after the source is an offset in the pre-delete text:
         // the source join can add or remove one byte before it. Rebase only
         // targets at or after the source; a target before it keeps its byte
         // (QA 71 X1, QA 75 N34).
-        let source_shift = self.join_seam(s.block, s.offset, source_seam);
+        let source_shift = self.join_seam(s.block, s.offset, op.source_seam);
         if mapped.block == s.block
             && mapped.offset >= s.offset
             && let Some(t) = self.text_of(s.block)
@@ -2231,6 +2238,18 @@ impl Core {
             }
             mapped.offset = off;
         }
+        Some(mapped)
+    }
+
+    /// The paste half: inserts the carried blocks at the rebased destination
+    /// and normalizes its two seams. Returns the moved run's selection.
+    fn paste_move_op(&mut self, op: MoveOp, mapped: Pos) -> Option<(Pos, Pos)> {
+        let MoveOp {
+            s,
+            dest_seam,
+            blocks,
+            ..
+        } = op;
         if self.block(mapped.block).is_none() {
             // The destination block was removed with the run (a child of a
             // removed middle block); put it at the merged head instead.
@@ -2327,8 +2346,24 @@ impl Core {
         }
         let us = self.units();
         ids.sort_by_key(|id| self.unit_index(&us, *id).unwrap_or(usize::MAX));
-        let mut blocks = Vec::with_capacity(ids.len());
-        for id in &ids {
+        // Copy each affected block once: an ancestor's clone already holds a
+        // nested child, and two copies with one id would duplicate it in the
+        // scratch document. The results are still read for every affected id.
+        let mut copy_ids: Vec<(BlockId, Path)> = ids
+            .iter()
+            .filter_map(|id| self.path(*id).map(|p| (*id, p)))
+            .collect();
+        copy_ids.sort_by_key(|(_, p)| p.len());
+        let mut kept: Vec<(BlockId, Path)> = Vec::with_capacity(copy_ids.len());
+        for (id, path) in copy_ids {
+            if kept.iter().any(|(_, outer)| path.starts_with(outer)) {
+                continue;
+            }
+            kept.push((id, path));
+        }
+        kept.sort_by_key(|(id, _)| self.unit_index(&us, *id).unwrap_or(usize::MAX));
+        let mut blocks = Vec::with_capacity(kept.len());
+        for (id, _) in &kept {
             blocks.push(self.block(*id)?.clone());
         }
         // A scratch document of the affected blocks, in their document order,
@@ -2340,7 +2375,14 @@ impl Core {
             ..Default::default()
         };
         let mut scratch = Core::new(doc);
-        scratch.commit_move_op(op)?;
+        let mapped = scratch.delete_move_op(&op)?;
+        let mut stable = Vec::with_capacity(ids.len());
+        for id in &ids {
+            if let Some(b) = scratch.block(*id) {
+                stable.push((*id, b.text.clone()));
+            }
+        }
+        scratch.paste_move_op(op, mapped)?;
         let units = scratch.units();
         let mut out = Vec::with_capacity(ids.len());
         let mut carried = Vec::new();
@@ -2363,6 +2405,7 @@ impl Core {
         Some(MovePreview {
             blocks: out,
             carried,
+            stable,
             selection: (scratch.sel.anchor, scratch.sel.head),
             offset_map,
         })
@@ -9315,6 +9358,11 @@ mod tests {
             "single spaces: {preview_text}"
         );
         assert_eq!(preview.carried, vec![(a, 0..3)], "the tinted run");
+        assert_eq!(
+            preview.stable,
+            vec![(a, RichText::plain("one three four five"))],
+            "the slot hit test reads the source-closed paragraph"
+        );
         assert_eq!(preview.offset_map, vec![(4..7, -4)], "old bytes to new");
         assert!(
             same.doc == base.doc,
@@ -9350,6 +9398,146 @@ mod tests {
         across.move_range(source, to).expect("the cross-block drop");
         assert_eq!(text(&across, a), at(a), "the source joins the same way");
         assert_eq!(text(&across, b), at(b), "the target joins the same way");
+    }
+
+    /// Word-edge offsets in `text`: 0, the end, and each side of a space.
+    fn word_edges(text: &str) -> Vec<usize> {
+        let mut out = vec![0, text.len()];
+        for (i, c) in text.char_indices() {
+            if c.is_whitespace() {
+                out.push(i);
+                out.push(i + c.len_utf8());
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out.retain(|o| {
+            *o == 0
+                || *o == text.len()
+                || text[..*o]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace)
+                || text[*o..].chars().next().is_some_and(char::is_whitespace)
+        });
+        out
+    }
+
+    /// The preview and the drop must agree on the result, including marks, the
+    /// kind and the selection, or both refuse and leave the document alone.
+    fn preview_matches_move(base: &Document, source: (Pos, Pos), to: Pos) {
+        let preview = Core::new(base.clone());
+        let mut moved = Core::new(base.clone());
+        let p = preview.apply_move(source, to);
+        let m = moved.move_range(source, to);
+        assert_eq!(
+            p.is_some(),
+            m.is_some(),
+            "refusal differs for {source:?} -> {to:?}"
+        );
+        assert!(
+            preview.doc == *base,
+            "apply_move changed the document for {source:?} -> {to:?}"
+        );
+        let Some(p) = p else {
+            assert!(
+                moved.doc == *base,
+                "move_range changed a refused document for {source:?} -> {to:?}"
+            );
+            return;
+        };
+        let m = m.expect("the move");
+        assert_eq!(p.selection, m, "selection differs for {source:?} -> {to:?}");
+        for (id, text, kind) in &p.blocks {
+            let b = moved.block(*id).expect("the moved block");
+            assert_eq!(
+                text, &b.text,
+                "text or marks differ for {id:?} at {source:?} -> {to:?}"
+            );
+            assert_eq!(
+                kind.as_ref(),
+                Some(&b.kind),
+                "kind differs for {id:?} at {source:?} -> {to:?}"
+            );
+        }
+    }
+
+    /// Every word-edge source against every word-edge slot, over the inline
+    /// shapes the writer can put in a paragraph.
+    #[test]
+    fn apply_move_equals_move_range_across_words_marks_and_edits() {
+        let samples = [
+            "<title>T</title><p>one two three four five six</p>",
+            "<title>T</title><p>a <b>bold</b> word and a <a href=\"https://x\">link</a>.</p>",
+            "<title>T</title><p>an <code>inline code</code> run, here</p>",
+            "<title>T</title><p>a [[Note|alias]] and a word</p>",
+            "<title>T</title><p>e <latex>x^2</latex> and more words</p>",
+            "<title>T</title><p>walk to the ferry. No, stop!</p>",
+            "<title>T</title><p>中文标题在这里 以及 英文 words</p>",
+            "<title>T</title><p>שלום עולם זה מבחן</p>",
+            "<title>T</title><p>🙂 emoji stays 🙂 near words</p>",
+            "<title>T</title><p><ul><li>one two three four</li></ul></p>",
+        ];
+        for xml in samples {
+            let base = doc(xml);
+            let units = base.units();
+            let (id, text) = units
+                .iter()
+                .filter(|u| u.text && u.id != TITLE)
+                .find_map(|u| base.text_of(u.id).map(|t| (u.id, t.text.clone())))
+                .expect("a text block");
+            let edges = word_edges(&text);
+            for i in 0..edges.len() {
+                for j in i + 1..edges.len() {
+                    let source = (Pos::new(id, edges[i]), Pos::new(id, edges[j]));
+                    for &to in &edges {
+                        if to < edges[i] || to > edges[j] {
+                            preview_matches_move(&base.doc, source, Pos::new(id, to));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A nested source inside its target: apply_move copies the ancestor once,
+    /// so the child is not duplicated in the scratch; the reverse (a target
+    /// inside the source) is refused on both paths.
+    #[test]
+    fn apply_move_matches_move_range_for_a_nested_source_and_target() {
+        let base = doc("<title>T</title><p>outer one two<p>inner three four</p></p>");
+        let units = base.units();
+        let texts: Vec<(BlockId, String)> = units
+            .iter()
+            .filter(|u| u.text && u.id != TITLE)
+            .filter_map(|u| base.text_of(u.id).map(|t| (u.id, t.text.clone())))
+            .collect();
+        let (outer, outer_text) = &texts[0];
+        let (inner, inner_text) = &texts[1];
+        let target_edges = word_edges(outer_text);
+        let source_edges = word_edges(inner_text);
+        for i in 0..source_edges.len() {
+            for j in i + 1..source_edges.len() {
+                let source = (
+                    Pos::new(*inner, source_edges[i]),
+                    Pos::new(*inner, source_edges[j]),
+                );
+                for &to in &target_edges {
+                    preview_matches_move(&base.doc, source, Pos::new(*outer, to));
+                }
+            }
+        }
+        // The other direction is the destination inside the source: refused.
+        for &to in &source_edges {
+            preview_matches_move(
+                &base.doc,
+                (
+                    Pos::new(*outer, target_edges[0]),
+                    Pos::new(*outer, target_edges[1]),
+                ),
+                Pos::new(*inner, to),
+            );
+        }
     }
 
     #[test]

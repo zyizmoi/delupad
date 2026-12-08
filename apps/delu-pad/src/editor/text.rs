@@ -16,6 +16,21 @@ use std::ops::Range;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
+#[cfg(test)]
+thread_local! {
+    /// The tint quads painted since the last take: block id, carried byte range
+    /// and window bounds. The acceptance test needs the range, which the glyph
+    /// probe cannot see.
+    static TINT_PROBE: RefCell<Vec<(u64, Range<usize>, Bounds<Pixels>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Tests: the tint quads painted since the last call.
+#[cfg(test)]
+pub(crate) fn take_tint_probe() -> Vec<(u64, Range<usize>, Bounds<Pixels>)> {
+    TINT_PROBE.with(|p| std::mem::take(&mut *p.borrow_mut()))
+}
+
 /// One visual (wrapped) row of a block.
 #[derive(Clone, Debug)]
 pub struct Row {
@@ -257,7 +272,7 @@ impl TextLayout {
 
     /// The global row at a block-local `y`: the built window first (exact where the pointer
     /// is), else the line extents.
-    fn row_at_y(&self, y: Pixels) -> usize {
+    pub(crate) fn row_at_y(&self, y: Pixels) -> usize {
         if self.total_rows == 0 {
             return 0;
         }
@@ -283,6 +298,11 @@ impl TextLayout {
             (dy / f32::from(self.line_height)).floor().max(0.) as usize
         };
         (line.first + local.min(line.rows.saturating_sub(1))).min(self.total_rows - 1)
+    }
+
+    /// The byte range of a visual row (a virtual one outside the built band too).
+    pub(crate) fn row_range(&self, ri: usize) -> Option<Range<usize>> {
+        self.row(ri).map(|r| r.range)
     }
 
     /// Caret position (top-left of the caret) relative to window.
@@ -850,6 +870,20 @@ pub struct RichTextElement {
     /// painted with the same per-unit table the drag uses.
     pub reflow_anim: Option<Rc<RefCell<super::reflow_anim::ReflowAnim>>>,
     pub hidden: Option<Range<usize>>,
+    /// The key this element's layout is cached under, when it differs from the
+    /// block id: a same-block drag paints the preview under a synthetic key
+    /// while the stable (source-closed) text keeps the block's key for hit
+    /// tests. `None` caches under `id`, as every other element does.
+    pub cache_id: Option<BlockId>,
+    /// Paint the glyphs. A preview's stable-layout companion is measured and
+    /// cached, never painted (so the probe sees only the held frame's glyphs).
+    pub paint_glyphs: bool,
+    /// Place equation hitboxes. The stable companion does not: the preview
+    /// element already placed them for this block.
+    pub place_equations: bool,
+    /// The carried run inside `text`, tinted behind its glyphs: the one layout
+    /// that is both the held frame and the dropped paragraph.
+    pub tint: Option<Range<usize>>,
     /// Vim outside Insert: the caret covers the character under it.
     pub block_caret: bool,
     /// Vim 整行可视 (`V`): selected rows fill the block's width.
@@ -2631,6 +2665,7 @@ impl Element for RichTextElement {
         // cached layout then answers hit-testing and IME in window coords.
         let text_origin = point(bounds.left() - sx, bounds.top());
         let lh = p.line_height;
+        let cache_block = self.cache_id.unwrap_or(self.id);
         let showing_placeholder = self.text.is_empty();
         // The note page builds the mask's rows only (phase 2b); a whole-block caller builds
         // every row and keeps it in `CachedRows`, since a scroll or a blink reuses it instead
@@ -2649,7 +2684,7 @@ impl Element for RichTextElement {
             // A frame paints the mask's rows and keeps the band this block last built;
             // while the mask stays inside that band the rows are reused as they are.
             let cached = self.cache.borrow().rows_for(
-                self.id,
+                cache_block,
                 &p.lines,
                 self.align,
                 bounds.size.width,
@@ -2667,7 +2702,7 @@ impl Element for RichTextElement {
                     showing_placeholder,
                 );
                 self.cache.borrow_mut().remember_rows(
-                    self.id,
+                    cache_block,
                     &p.lines,
                     self.align,
                     bounds.size.width,
@@ -2681,7 +2716,7 @@ impl Element for RichTextElement {
             (rows, tops, Some(RowWindow { first, count }), built.0)
         } else {
             let cached = self.cache.borrow().rows_for(
-                self.id,
+                cache_block,
                 &p.lines,
                 self.align,
                 bounds.size.width,
@@ -2738,7 +2773,7 @@ impl Element for RichTextElement {
                 let rows = Rc::new(rows);
                 let tops = Rc::new(tops);
                 self.cache.borrow_mut().remember_rows(
-                    self.id,
+                    cache_block,
                     &p.lines,
                     self.align,
                     bounds.size.width,
@@ -2799,15 +2834,17 @@ impl Element for RichTextElement {
             } else {
                 layout.eqs.push((e.ix, view));
             }
-            let hitbox = window.insert_hitbox(view, HitboxBehavior::Normal);
-            placed.push(PlacedEq {
-                origin,
-                view,
-                hitbox,
-                geom: e,
-            });
+            if self.place_equations {
+                let hitbox = window.insert_hitbox(view, HitboxBehavior::Normal);
+                placed.push(PlacedEq {
+                    origin,
+                    view,
+                    hitbox,
+                    geom: e,
+                });
+            }
         }
-        self.cache.borrow_mut().insert(self.id, layout);
+        self.cache.borrow_mut().insert(cache_block, layout);
         Prepaint { placed, sx }
     }
 
@@ -2821,11 +2858,14 @@ impl Element for RichTextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if !self.paint_glyphs {
+            return;
+        }
         let bounds = self.spec.shifted(bounds);
         #[cfg(debug_assertions)]
         gpui::set_glyph_probe_tag(self.id.0);
         let cache = self.cache.borrow();
-        let Some(layout) = cache.get(&self.id) else {
+        let Some(layout) = cache.get(&self.cache_id.unwrap_or(self.id)) else {
             return;
         };
         let lh = layout.line_height;
@@ -2997,6 +3037,18 @@ impl Element for RichTextElement {
                 self.spec.size,
                 window,
             );
+        }
+        // The held run: the selection's own fill, painted by this one layout's
+        // glyphs (never a second element), and below them.
+        if let Some(tint) = &self.tint {
+            for seg in self.painted_range(layout, reflow, tint.clone()) {
+                window.paint_quad(fill(seg.bounds, Theme::selection().opacity(0.38 * seg.ink)));
+                #[cfg(test)]
+                TINT_PROBE.with(|p| {
+                    p.borrow_mut()
+                        .push((self.id.0, seg.range.clone(), seg.bounds));
+                });
+            }
         }
         for (ix, sel) in self
             .selection
