@@ -19624,6 +19624,135 @@ fn text_drag_back_while_holding_cancels_and_keeps_the_note(cx: &mut TestAppConte
     );
 }
 
+/// Hold a run on the phone, then run the Android Back. The drag must be the
+/// top layer on every one of Back's routes.
+fn hold_a_phone_run(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (delu_doc::model::BlockId, gpui::Point<gpui::Pixels>) {
+    draw(cx, ws, (390., 844.));
+    let (block, _) = text_block(ws, cx);
+    select_text(ws, cx, block, 4, 13);
+    draw(cx, ws, (390., 844.));
+    let press = caret_point(ws, cx, block, 6) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    assert!(text_drag_active(ws, cx), "the long press holds the run");
+    draw(cx, ws, (390., 844.));
+    (block, press)
+}
+
+fn end_phone_run(cx: &mut VisualTestContext, press: gpui::Point<gpui::Pixels>) {
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(9),
+        phase: gpui::TouchPhase::Ended,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+}
+
+#[gpui::test]
+fn android_back_while_holding_with_empty_history_stays_in_the_note(cx: &mut TestAppContext) {
+    use crate::nav_history::{BackStep, Dir};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    let (block, press) = hold_a_phone_run(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.nav = Default::default();
+        w.nav_here(cx);
+        assert_eq!(w.android_back_step(window, cx), BackStep::Library);
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Doc, "Back leaves the note a held drag is in");
+        assert!(
+            w.nav.peek(Dir::Back, |_| true).is_none(),
+            "the consumed Back added a history entry"
+        );
+    });
+    assert!(!text_drag_active(&ws, cx), "Back cancels the run");
+    end_phone_run(cx, press);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "the release after Back made an edit"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+#[gpui::test]
+fn android_back_while_holding_with_history_stays_in_the_note(cx: &mut TestAppContext) {
+    use crate::nav_history::BackStep;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_two_notes(cx);
+    // A second note puts the first one behind it in the history.
+    let second = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| Some(&e.id) != w.current.as_ref())
+            .map(|e| e.id.clone())
+            .expect("another note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&second, window, cx));
+    draw(cx, &ws, (390., 844.));
+    let (block, press) = hold_a_phone_run(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    let behind = ws.read_with(cx, |w, _| {
+        w.nav.peek(crate::nav_history::Dir::Back, |_| true).cloned()
+    });
+    assert!(behind.is_some(), "opening the note left a place behind it");
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(w.android_back_step(window, cx), BackStep::History);
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Doc, "Back stepped out of a held note");
+        assert_eq!(
+            w.nav.peek(crate::nav_history::Dir::Back, |_| true).cloned(),
+            behind,
+            "the consumed Back spent the history entry"
+        );
+    });
+    assert!(!text_drag_active(&ws, cx), "Back cancels the run");
+    end_phone_run(cx, press);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "the release made an edit"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+#[gpui::test]
+fn android_back_while_holding_closes_no_layer(cx: &mut TestAppContext) {
+    use crate::nav_history::BackStep;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    let (block, press) = hold_a_phone_run(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.doc_menu = true;
+        assert_eq!(w.android_back_step(window, cx), BackStep::CloseLayer);
+        w.android_back(window, cx);
+        assert!(w.doc_menu, "Back closed the layer instead of the drag");
+        assert_eq!(w.view, View::Doc, "Back left the note");
+    });
+    assert!(!text_drag_active(&ws, cx), "Back cancels the run");
+    end_phone_run(cx, press);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "the release under the layer made an edit"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.android_back(window, cx);
+        assert!(!w.doc_menu, "the next Back closes the layer");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// X4/F8: a held run is its own selection indication; the touch handles and
 /// bar hide while it moves.
 #[gpui::test]
