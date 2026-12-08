@@ -16487,6 +16487,77 @@ fn a_first_change_after_a_load_lands_the_new_column_and_keeps_the_note_opaque(
     crate::design::motion::set_reflow_for_test(false);
 }
 
+/// A settled re-wrap asks for nothing: a change that only moves the text column (1440 to 1280
+/// both hold the 620 column, no sidebar) runs on the real clock, lands, and ten idle frames after
+/// it ask for no frame and leave no table behind. A glide leg with nothing to carry (the width
+/// leg, untouched by a column-only move) must not keep `frame` saying moving: the editor would ask
+/// for a frame every frame at rest (web QA 74's follow-up: 10 draws a second on an idle page
+/// after a resize).
+#[gpui::test]
+fn a_settled_rewrap_asks_for_no_frames(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    crate::design::motion::set_reflow_for_test(true);
+    // No sidebar: 1440 and 1280 then share the 620 column and only its place moves.
+    ws.update(cx, |w, _| {
+        w.sidebar_open = false;
+        w.sidebar_user = false;
+    });
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    frame(&ws, cx);
+    let (_, _, change, _) = reflow_state(&ws, cx);
+    assert!(
+        change.is_none(),
+        "the walk needs a column move without a width change: {change:?}"
+    );
+    // The glide's frames, on the real clock (the legs age in real time in the app too).
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    frame(&ws, cx);
+    let (active, blocks, change, column) = reflow_state(&ws, cx);
+    let legs = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|e| e.read(cx).reflow_legs_debug())
+            .unwrap_or((0, 0, 0, 0))
+    });
+    assert!(
+        !active && blocks == 0 && change.is_none() && column == 0.,
+        "the settled change never cleared: active {active}, {blocks} rows, change {change:?}, column {column:?}, legs (units, waiting, calls, moving) {legs:?}"
+    );
+    // Ten idle frames, nothing else changing. The glide's own requests are taken first: the walk
+    // above is what they were for.
+    ws.read_with(cx, |w, cx| {
+        if let Some(editor) = &w.editor {
+            editor.read(cx).reflow_requests_take();
+        }
+    });
+    let mut requests = 0;
+    for tick in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        requests += ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).reflow_requests_take())
+                .unwrap_or(0)
+        });
+        let (active, blocks, _, column) = reflow_state(&ws, cx);
+        assert!(
+            !active && blocks == 0 && column == 0.,
+            "idle tick {tick} (callbacks {ran}): the settled re-wrap is still moving: active {active}, {blocks} rows, column {column:?}"
+        );
+    }
+    assert_eq!(requests, 0, "a settled re-wrap asked for {requests} frames");
+    crate::design::motion::set_test_level(None);
+    crate::design::motion::set_reflow_for_test(false);
+}
+
 /// At Off a viewport change lands on its own forced frame: cached views are re-rendered, the page
 /// takes the new pane, and no follow-up frame is asked for (web QA 74 N5). The widths share a
 /// margin shape, so the margin has nothing to re-render and the frame asked for is the page's.
@@ -16777,6 +16848,90 @@ fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
         assert!(alt_arrow("editor::MoveLinesDown", "down"));
         assert!(alt_arrow("editor::MoveLinesUp", "up"));
     });
+}
+
+/// A phone note at rest asks for no frames of its own. The emulator measured 57 fps with a note
+/// open and nothing changing (CONSTITUTION Article 2: no work at rest), so the walk this pins is
+/// the phone's own: open a note at 390 x 844 under a finger, raise the keyboard over it as a tap
+/// into the text does, focus the note and put the caret in its body, then leave it — the keyboard
+/// goes and the caret's blink stops with the focus, as it does when the finger leaves the note.
+/// The open's fades and any glide then land on the real clock (the app's legs age in real time
+/// too), and ten more ticks of the frame clock with nothing else changing must run no next-frame
+/// callback the page asked for and no re-wrap request.
+///
+/// The caret's blink is deliberately not in the walk: it is a 10 s animation of its own, and the
+/// emulator's app drew twice a second while it ran and then nothing (measured 8 Dec 2026).
+#[gpui::test]
+fn a_settled_phone_note_asks_for_no_frames(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(0.);
+    let (ws, cx) = open_with_text(cx, REFLOW_NOTE);
+    draw(cx, &ws, (390., 844.));
+    // The keyboard comes up over the open note, as it does when the note is tapped into on a
+    // phone: the page lays out again at the shorter height.
+    crate::delu_mobile::set_keyboard(320.);
+    draw(cx, &ws, (390., 844.));
+    // The note is focused with the caret in its body and the keyboard up: the state the emulator
+    // showed drawing at rest.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    // Left alone: the keyboard goes, the window loses the focus (so the blink's next half breaks
+    // off), and the open's fade and any glide land.
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, cx| {
+        window.blur(cx);
+        window.refresh();
+    });
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    draw(cx, &ws, (390., 844.));
+    // Frames still owed by the settle itself, bounded: the walk below starts from rest.
+    for _ in 0..8 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    ws.read_with(cx, |w, cx| {
+        if let Some(editor) = &w.editor {
+            editor.read(cx).reflow_requests_take();
+        }
+    });
+    let mut reflow = 0;
+    for tick in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let state = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).reflow_debug())
+                .unwrap_or((false, 0, None, gpui::px(0.), std::time::Duration::ZERO))
+        });
+        reflow += ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .map(|e| e.read(cx).reflow_requests_take())
+                .unwrap_or(0)
+        });
+        assert_eq!(
+            ran, 0,
+            "idle tick {tick}: the page asked for a frame (re-wrap {state:?})"
+        );
+    }
+    assert_eq!(reflow, 0, "the settled re-wrap asked for {reflow} frames");
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// The code editor's ⌘D family (docs/plans/code-editor-keys.md §4): the word,
