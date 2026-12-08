@@ -2580,6 +2580,40 @@ fn back_on_a_fresh_note_goes_to_the_library(cx: &mut TestAppContext) {
     );
 }
 
+/// Android's system back (spec 6.3 case 5 then 6): a note whose history is empty goes to the
+/// library as a step, not a move, so the back stack stays empty and the next press is unhandled
+/// and the system leaves the app. The button's `nav_dest` (always Some for Back) must not decide
+/// it: that made every press "history", which bounced between the note and the library.
+#[gpui::test]
+fn android_back_from_a_fresh_note_leaves_after_the_library(cx: &mut TestAppContext) {
+    use crate::nav_history::{BackStep, Dir, Place};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
+    ws.update_in(cx, |w, window, cx| {
+        // a window that opened on the note: one place, nothing behind it
+        w.nav = Default::default();
+        w.nav_here(cx);
+        assert_eq!(w.android_back_step(window, cx), BackStep::Library);
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Default);
+        assert!(
+            w.nav.peek(Dir::Back, |_| true).is_none(),
+            "Back added a back entry: the next press would return to the note"
+        );
+        assert_eq!(
+            w.nav.peek(Dir::Forward, |_| true).cloned(),
+            Some(Place::Note(note.clone())),
+            "Forward returns to the note it left"
+        );
+        assert_eq!(w.android_back_step(window, cx), BackStep::Unhandled);
+        // From here the press leaves: Android finishes the activity, so nothing in the app moves
+        // (the host test platform has no activity to finish).
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Default);
+    });
+}
+
 /// The sidebar builds the rows in view, whatever the library's size, and its model is rebuilt
 /// when the library or the unfolded folders change, not by a frame (perf-shell-plan.md, batch 3).
 #[gpui::test]

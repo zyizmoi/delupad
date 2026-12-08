@@ -13,7 +13,8 @@
 )]
 
 use crate::*;
-use gpui_android::{AndroidApp, set_android_app};
+use gpui_android::{AndroidApp, android_app, set_android_app, with_activity};
+use jni::{jni_sig, jni_str};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) mod power;
@@ -40,6 +41,25 @@ fn seed_library(app: &AndroidApp, root: &Path) {
     match crate::welcome::seed(root, &bytes) {
         Ok(()) => log::info!("android: the Demo library at {}", root.display()),
         Err(e) => log::error!("android: the demo library: {e:#}"),
+    }
+}
+
+/// Leave the app with the system Back at the library (navigation spec 6.3 case 6): finish this
+/// activity, the way `Activity.onBackPressed` does at the root of a task. The app cannot leave the
+/// job to the system: Android 13+ routes a Back the app reports unhandled to the window's
+/// `OnBackInvoked` callback, and the focused input method keeps one registered, so the press is
+/// dropped and the app stays (emulator-5554, API 36). The pause before the finish flushes the
+/// open note; the next launch builds a fresh app and opens the note that was left.
+pub(crate) fn leave_app() {
+    let Some(app) = android_app() else {
+        return;
+    };
+    let done = with_activity(&app, |env, activity| {
+        env.call_method(activity, jni_str!("finish"), jni_sig!(() -> void), &[])?;
+        Ok(())
+    });
+    if let Err(e) = done {
+        log::warn!("android: leaving the app: {e:#}");
     }
 }
 
