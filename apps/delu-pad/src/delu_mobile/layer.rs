@@ -412,8 +412,7 @@ impl Render for TouchLayer {
                         }
                         match e.phase {
                             TouchPhase::Started => {
-                                if tt.update(cx, |l, cx| l.long_press(e.start_position, window, cx))
-                                {
+                                if tt.update(cx, |l, cx| l.long_press(e.position, window, cx)) {
                                     window.capture_long_press(&tt);
                                     window.prevent_default();
                                     cx.stop_propagation();
