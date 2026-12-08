@@ -643,7 +643,11 @@ pub struct RichTextElement {
     /// Horizontal nudge for the placeholder glyphs only (caret stays put).
     pub placeholder_dx: f32,
     pub selection: Option<Range<usize>>,
+    /// The secondary selections' ranges in this block (code editor mode).
+    pub extra_selections: Vec<Range<usize>>,
     pub caret: Option<usize>,
+    /// The secondary carets' offsets in this block, painted like the primary.
+    pub extra_carets: Vec<usize>,
     /// The caret sits at the end of a wrapped row: draw it there rather than
     /// at the start of the row below (both are the same text offset).
     pub caret_row_end: bool,
@@ -2492,7 +2496,13 @@ impl Element for RichTextElement {
                 window,
             );
         }
-        if let Some(sel) = &self.selection {
+        for (ix, sel) in self
+            .selection
+            .iter()
+            .chain(self.extra_selections.iter())
+            .enumerate()
+        {
+            let line_select = self.line_select && ix == 0;
             if let Some(rf) = reflow.filter(|r| !r.carried.is_empty()) {
                 let units = rf.units.borrow();
                 for u in units.iter() {
@@ -2507,7 +2517,7 @@ impl Element for RichTextElement {
                     }
                 }
             } else {
-                let rects = if self.line_select {
+                let rects = if line_select {
                     if self.text.is_empty() {
                         vec![Bounds::new(bounds.origin, size(bounds.size.width, lh))]
                     } else {
@@ -2809,6 +2819,24 @@ impl Element for RichTextElement {
                 )
                 .corner_radii(px(1.)),
             );
+        }
+        if self.show_caret && !self.block_caret {
+            let font_h = px(self.spec.size * 1.18);
+            for &c in &self.extra_carets {
+                let p = if self.text.is_empty() {
+                    bounds.origin
+                } else {
+                    layout.position_for(c)
+                };
+                let top = p.y + (lh - font_h) / 2.;
+                window.paint_quad(
+                    fill(
+                        Bounds::new(point(p.x, top), size(px(2.), font_h)),
+                        Theme::caret(),
+                    )
+                    .corner_radii(px(1.)),
+                );
+            }
         }
         #[cfg(debug_assertions)]
         gpui::set_glyph_probe_tag(0);
