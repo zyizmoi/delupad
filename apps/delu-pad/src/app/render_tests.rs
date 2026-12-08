@@ -9655,8 +9655,8 @@ fn finger(
 
 /// The owner's report: the phone's Check me showed nothing when tapped. The dock's pear pill now
 /// shows the design's 1 px press on touch down, runs the check on release, dims and says
-/// "reading ¶N" while the mock is out, and says "nothing to add" for a moment when the read lands
-/// nothing (the phone's status is where the dock is under the keyboard: the count chip).
+/// "reading ¶N" while the mock is out, and the count chip says "nothing to add" for a moment when
+/// the read lands nothing (that chip is the phone's status while the dock is under the keyboard).
 #[gpui::test]
 fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut TestAppContext) {
     use crate::delu_reader::state::Status;

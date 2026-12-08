@@ -63,8 +63,9 @@ pub(crate) enum Status {
 pub(crate) const NOTICE_MS: u64 = 4_000;
 
 /// The short end of a manual Check me: "nothing to add" after a run that landed no note. The
-/// status line says it for [`NOTICE_MS`], then the notes and the count speak again (design-notes
-/// §5: "Nothing to add" is a normal result; design/motion.md, "Check me", Done).
+/// status line says it for [`NOTICE_MS`] (the top bar on a desktop and a tablet, the count chip on
+/// a phone), then the notes and the count speak again (design-notes §5: "Nothing to add" is a
+/// normal result; design/motion.md, "Check me", Done).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Notice {
     pub(crate) text: &'static str,
