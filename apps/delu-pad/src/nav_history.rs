@@ -946,8 +946,27 @@ impl Workspace {
             .unwrap_or_else(|| "Notes".into())
     }
 
-    /// 后退 / 前进.
+    /// End a held text drag, if there is one; true when there was. Every
+    /// Back route calls this first: the system Back, the GoBack key/button and
+    /// the browser's popstate. A thumb can leave the drag without leaving the
+    /// note, and a release then has no stale drop to land.
+    fn cancel_held_text_drag(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(ed) = self.editor.clone() else {
+            return false;
+        };
+        if !ed.read(cx).text_drag_active() {
+            return false;
+        }
+        ed.update(cx, |e, cx| e.cancel_text_drag(window, cx));
+        true
+    }
+
+    /// 后退 / 前进. A held text drag takes Back first: it cancels and consumes
+    /// the step, so a thumb can leave the drag without leaving the note.
     pub(crate) fn go(&mut self, dir: Dir, window: &mut Window, cx: &mut Context<Self>) {
+        if dir == Dir::Back && self.cancel_held_text_drag(window, cx) {
+            return;
+        }
         self.go_nth(dir, 0, window, cx);
     }
 
@@ -1230,6 +1249,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The browser has already stepped; a run in hand ends before the page
+        // changes, so the note keeps no drop or stale frame for its next open.
+        let _ = self.cancel_held_text_drag(window, cx);
         if layer {
             // a layer entry nothing is open for (a reload on it, or forward onto it): nothing to do
             return;
@@ -1435,6 +1457,11 @@ impl Workspace {
     }
 
     pub(crate) fn android_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The drag is the top layer: Back ends it and consumes the press before
+        // a sheet closes or the library opens (QA case 14 / F7).
+        if self.cancel_held_text_drag(window, cx) {
+            return;
+        }
         match self.android_back_step(window, cx) {
             BackStep::CloseLayer => self.nav_close_layer(window, cx),
             BackStep::SettingsList => {
