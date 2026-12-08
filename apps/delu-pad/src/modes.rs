@@ -136,8 +136,7 @@ const VIM: &[Option<(&str, &str, &str)>] = &[
 ];
 
 /// 代码编辑器快捷键's keys (shown while it is on): (中文, English, keys); `None`
-/// separates groups. Phase 2's occurrences and multi-cursor rows join here with
-/// their commands.
+/// separates groups.
 const CODE: &[Option<(&str, &str, &str)>] = &[
     Some(("上移行 / 下移行", "Move line up / down", "⌥↑ / ⌥↓")),
     Some(("向上 / 向下复制行", "Duplicate line up / down", "⇧⌥↑ / ⇧⌥↓")),
@@ -155,6 +154,25 @@ const CODE: &[Option<(&str, &str, &str)>] = &[
     Some(("合并行", "Join lines", "⌃J")),
     Some(("增加 / 减少缩进", "Indent / outdent", "⌘] / ⌘[")),
     Some(("切换大小写", "Toggle case", "⌘⇧U")),
+    None,
+    Some((
+        "选择下一个匹配 / 全部匹配",
+        "Select next / all matches",
+        "⌘D / ⌘⇧L",
+    )),
+    Some(("跳过这个匹配", "Skip this match", "⌘K ⌘D")),
+    Some(("撤销上一次选择", "Undo the last selection", "⌘U")),
+    Some((
+        "在上方 / 下方加光标",
+        "Add a cursor above / below",
+        "⌘⌥↑ / ⌘⌥↓",
+    )),
+    Some(("按住 ⌥ 点击加光标", "Alt+click adds a cursor", "⌥ 点击")),
+    Some((
+        "扩大 / 缩小选择",
+        "Expand / shrink the selection",
+        "⌃⇧→ / ⌃⇧←",
+    )),
 ];
 
 fn code_rows() -> Vec<AnyElement> {

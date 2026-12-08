@@ -17496,6 +17496,8 @@ fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
             "editor::UndoSelection",
             "editor::AddCaretAbove",
             "editor::AddCaretBelow",
+            "editor::ExpandSelection",
+            "editor::ShrinkSelection",
         ] {
             assert!(has(name), "{name} has a code-mode binding");
         }
@@ -17660,4 +17662,51 @@ fn code_mode_alt_click_adds_a_caret(cx: &mut TestAppContext) {
     cx.simulate_input("X");
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, block), "Xone Xtwo");
+}
+
+/// Smart punctuation runs at every caret in code mode when the carets sit in
+/// different blocks, and one undo takes both dashes back.
+#[gpui::test]
+fn code_mode_smart_punctuation_reaches_every_caret(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha\n\nbeta\n");
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    assert_eq!(blocks.len(), 2, "two paragraphs: {blocks:?}");
+    let (a, b) = (blocks[0].0, blocks[1].0);
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = true;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, a, 5, 5);
+    draw(cx, &ws, (1200., 800.));
+    let at = caret_point(&ws, cx, b, 4) + point(px(1.), px(6.));
+    let alt = gpui::Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, alt);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, alt);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("--");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "alpha—");
+    assert_eq!(body_text(&ws, cx, b), "beta—");
+    // As with one caret (W5), the first undo gives the typed dashes back and
+    // the second undoes the typing itself.
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
+    cx.simulate_keystrokes(undo);
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "alpha--");
+    assert_eq!(body_text(&ws, cx, b), "beta--");
+    cx.simulate_keystrokes(undo);
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "alpha");
+    assert_eq!(body_text(&ws, cx, b), "beta");
 }
