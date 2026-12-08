@@ -1795,12 +1795,19 @@ impl Editor {
             self.pos_at_drag(at).is_none_or(|(p, _)| p.block == block),
             "the slot's block and the hit test must agree"
         );
-        {
+        // The caret is exact on the rows the last frame built; the gap was just re-targeted for
+        // this pointer, so on the frame after a move the two are one frame apart by design (the
+        // slot wraps to a new row, a scroll lands, phase 2b's window skips overdraw rows). Check
+        // the shared origin only once a frame has drawn for this very pointer: a fresh move is
+        // the one-frame skew, not a bug.
+        let settled_pointer = self
+            .text_drag
+            .as_ref()
+            .and_then(|d| d.frame.as_ref())
+            .is_some_and(|f| f.pointer == at);
+        if settled_pointer {
             let cache = self.cache.borrow();
             if let (Some(l), Some(gap)) = (cache.get(&target.block), gap_rects.first()) {
-                // The caret is exact on the rows this frame built; a row outside the paint
-                // window is an estimate (phase 2b), and a drag that scrolls can place the gap
-                // one frame ahead of the layout.
                 let ri = l.row_index_for_caret(byte_offset, false);
                 if l.window_range().contains(&ri) {
                     let caret = l.position_for(byte_offset);
