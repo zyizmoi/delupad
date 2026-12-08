@@ -19,6 +19,8 @@ use std::rc::Rc;
 /// Per-frame render context shared by all blocks.
 pub(super) struct R<'a> {
     pub ed: &'a Editor,
+    /// The page row this context is painting, for the drag's positional following-row shift.
+    pub row: usize,
     pub units: Rc<Vec<Unit>>,
     /// Equation numbers before each block that has equations.
     pub eqnos: Rc<HashMap<BlockId, u32>>,
@@ -487,15 +489,15 @@ impl R<'_> {
 
     /// The parent's `Shift` element moves a block by the live spring value,
     /// not its settled target. Unbend exactly that value in the layout cache.
-    fn drag_paint_shift(&self, id: BlockId) -> Pixels {
+    fn drag_paint_shift(&self) -> Pixels {
         self.ed
-            .text_reflow_shift(id)
+            .text_reflow_shift(self.row)
             .map_or(px(0.), |((_, dy), _)| px(dy))
     }
     fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
         if crate::settings::feishu() {
             let mut spec = self.spec_for_feishu(b, env);
-            spec.drag_shift = self.drag_paint_shift(b.id);
+            spec.drag_shift = self.drag_paint_shift();
             return spec;
         }
 
@@ -538,7 +540,7 @@ impl R<'_> {
             }
         }
         footnote_def_style(b, &mut spec, Theme::text_caption());
-        spec.drag_shift = self.drag_paint_shift(b.id);
+        spec.drag_shift = self.drag_paint_shift();
         spec
     }
 
@@ -1931,6 +1933,7 @@ impl Editor {
         }
         let mut r = R {
             ed: self,
+            row: ix,
             units: self.frame.units.clone(),
             eqnos: self.frame.eqnos.clone(),
             focused: self.frame.focused,
@@ -2045,7 +2048,7 @@ impl Editor {
                 let last = sel_depth.is_some_and(ends);
                 let shift = self
                     .drawn_shift(Flow::Rows, ix, glide.unwrap_or(b.id))
-                    .or_else(|| self.text_reflow_shift(glide.unwrap_or(b.id)));
+                    .or_else(|| self.text_reflow_shift(ix));
                 let row = div()
                     .relative()
                     .pt(px(gap))
