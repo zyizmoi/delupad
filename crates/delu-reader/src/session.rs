@@ -39,6 +39,10 @@ struct NoteState {
     key: NoteId,
     engine: ReaderEngine,
     tracker: BlockTracker,
+    /// The cards shown while this note's run streams: its run id, the cards shown and the cards
+    /// per paragraph. One run per note; cleared by its `finish`. Two notes read at once each keep
+    /// their own count.
+    streaming: Option<(u64, usize, BTreeMap<delu_ai::BlockId, usize>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -145,9 +149,6 @@ pub struct ReaderSession<L> {
     embedder: Option<Arc<dyn Embedder>>,
     /// Built on the first retrieval that uses `embedder`.
     semantic: Mutex<Option<SemanticIndex>>,
-    /// The run whose cards are being shown while its reply streams: its id, the cards shown and
-    /// the cards per paragraph. One entry at most (one run is in flight), cleared by `finish`.
-    streaming: Option<(u64, usize, BTreeMap<delu_ai::BlockId, usize>)>,
 }
 
 impl<L> std::fmt::Debug for ReaderSession<L> {
@@ -173,7 +174,6 @@ impl<L: LlmClient> ReaderSession<L> {
             meta: BTreeMap::new(),
             embedder: None,
             semantic: Mutex::new(None),
-            streaming: None,
         }
     }
 
@@ -395,6 +395,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 key,
                 engine,
                 tracker,
+                streaming: None,
             },
         );
         Ok(())
@@ -788,6 +789,14 @@ impl<L: LlmClient> ReaderSession<L> {
             return Ok(RunOutcome::Discarded);
         };
         if st.engine.in_flight().is_none_or(|p| p.run_id != run_id) {
+            // This run's streamed cards, if any, belong to nothing now.
+            if st
+                .streaming
+                .as_ref()
+                .is_some_and(|(id, _, _)| *id == run_id)
+            {
+                st.streaming = None;
+            }
             return Ok(RunOutcome::Discarded);
         }
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
@@ -804,16 +813,17 @@ impl<L: LlmClient> ReaderSession<L> {
             Ok(v) => v,
             Err(e) => {
                 st.engine.run_failed(run_id);
-                self.streaming = None;
+                st.streaming = None;
                 return Err(e);
             }
         };
         st.engine.run_completed(run_id);
         // Cards already shown while the reply streamed count against the run's cap.
-        let shown = match self.streaming.take() {
-            Some((id, n, _)) if id == run_id => n,
-            _ => 0,
-        };
+        let shown = st
+            .streaming
+            .take()
+            .filter(|(id, _, _)| *id == run_id)
+            .map_or(0, |(_, n, _)| n);
         let budget = if shown == 0 {
             usize::MAX
         } else {
@@ -851,10 +861,11 @@ impl<L: LlmClient> ReaderSession<L> {
         if st.engine.in_flight().is_none_or(|p| p.run_id != run_id) {
             return Ok(Vec::new());
         }
-        let (shown, per_block) = match &self.streaming {
-            Some((id, n, b)) if *id == run_id => (*n, b.clone()),
-            _ => (0, BTreeMap::new()),
-        };
+        let (shown, per_block) = st
+            .streaming
+            .as_ref()
+            .filter(|(id, _, _)| *id == run_id)
+            .map_or((0, BTreeMap::new()), |(_, n, b)| (*n, b.clone()));
         if shown >= plan.max_per_run {
             return Ok(Vec::new());
         }
@@ -879,8 +890,18 @@ impl<L: LlmClient> ReaderSession<L> {
             RunOutcome::Created(v) => v,
             _ => Vec::new(),
         };
-        if let Some(v) = validated.first().filter(|_| !made.is_empty()) {
-            let (_, n, blocks) = self
+        if let Some(v) = validated.first().filter(|_| !made.is_empty())
+            && let Some(st) = self.notes.get_mut(&path)
+        {
+            // A new run of the same note never counts its cards under the last run's record.
+            if st
+                .streaming
+                .as_ref()
+                .is_some_and(|(id, _, _)| *id != run_id)
+            {
+                st.streaming = None;
+            }
+            let (_, n, blocks) = st
                 .streaming
                 .get_or_insert_with(|| (run_id, 0, BTreeMap::new()));
             *n += 1;

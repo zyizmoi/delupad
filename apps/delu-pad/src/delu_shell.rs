@@ -2188,7 +2188,7 @@ impl Workspace {
             == crate::delu_mobile::metrics::MarginShape::Column;
         let bh = if touch { 44. } else { 28. };
         let long_status = !touch || (!medium && !self.sidebar_open);
-        let reading = self.reader.status == crate::delu_reader::state::Status::Reading;
+        let reading = self.reader.busy();
         let status = self.reader.status_text();
         // the worried mark while the status says that something Delu tried went wrong
         let delu_mark = crate::delu_face::mark(self.reader.troubled());
@@ -2768,7 +2768,7 @@ impl Workspace {
         };
         let state = if self.reader.consent_held {
             "no draft sent until you choose".to_string()
-        } else if self.reader.status == crate::delu_reader::state::Status::Reading {
+        } else if self.reader.busy() {
             "Delu is reading\u{2026}".to_string()
         } else {
             when.to_string()
