@@ -3491,6 +3491,28 @@ impl Editor {
         }
     }
 
+    fn on_expand_selection(
+        &mut self,
+        _: &k::ExpandSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.expand_selection() {
+            self.changed(window, cx);
+        }
+    }
+
+    fn on_shrink_selection(
+        &mut self,
+        _: &k::ShrinkSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard(window, cx) && !self.read_only && self.core.shrink_selection() {
+            self.changed(window, cx);
+        }
+    }
+
     /// Attach every editor action to the root element.
     pub fn register_actions(&self, d: Div, cx: &mut Context<Self>) -> Div {
         d.on_action(guard(cx, Self::on_move_left))
@@ -3600,6 +3622,8 @@ impl Editor {
             .on_action(guard(cx, Self::on_undo_selection))
             .on_action(guard(cx, Self::on_add_caret_above))
             .on_action(guard(cx, Self::on_add_caret_below))
+            .on_action(guard(cx, Self::on_expand_selection))
+            .on_action(guard(cx, Self::on_shrink_selection))
     }
 
     // ---- mouse
@@ -4423,6 +4447,63 @@ impl Editor {
 
     // ---- typing
 
+    /// Smart punctuation, CJK spacing and inline Markdown at every caret of
+    /// a multi-caret typing, when each caret sits in its own text block (the
+    /// edits then cannot shift one another). Block-level Markdown triggers
+    /// (`# `, `- `, `> `) stay with the primary: they replace the block.
+    fn multi_type_shortcuts(&mut self, s: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let selections: Vec<Selection> = self.core.selections().iter().collect();
+        let mut blocks: Vec<BlockId> = selections.iter().map(|sel| sel.head.block).collect();
+        blocks.sort_unstable();
+        blocks.dedup();
+        let distinct = blocks.len() == selections.len();
+        if !distinct || selections.iter().any(|sel| sel.head.block == TITLE) {
+            return self.changed(window, cx);
+        }
+        let cjk = crate::settings::prefs().cjk_spacing;
+        let typed = s.to_string();
+        let mut carets: Vec<(Selection, Pos)> = Vec::with_capacity(selections.len());
+        let mut kinds = vec![];
+        self.core.with_typing_group(|core| {
+            let mut changed = false;
+            for sel in &selections {
+                core.sel = Selection::caret(sel.head);
+                if cjk {
+                    changed |= core.space_typed(typed.len());
+                }
+                changed |= core.markdown_inline_shortcut();
+                if let Some(kind) = core.typographic_shortcut() {
+                    kinds.push(kind);
+                    changed = true;
+                }
+                carets.push((*sel, core.sel.head));
+            }
+            // The primary's block trigger, now that its own caret is current.
+            core.sel = Selection::caret(carets[0].1);
+            if typed == " " {
+                changed |=
+                    core.markdown_block_shortcut() || core.markdown_divider() || core.autolink();
+            } else if typed == "-" {
+                changed |= core.markdown_divider();
+            }
+            carets[0].1 = core.sel.head;
+            changed
+        });
+        let primary = carets[0].1;
+        let others: Vec<Selection> = carets[1..]
+            .iter()
+            .map(|(_, p)| *p)
+            .filter(|p| *p != primary)
+            .map(Selection::caret)
+            .collect();
+        self.core
+            .set_selections(core::SelectionSet::new(Selection::caret(primary), others));
+        for kind in kinds {
+            self.note_typographic(kind, window, cx);
+        }
+        self.changed(window, cx);
+    }
+
     fn type_text(&mut self, s: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.core.cell_sel = None;
         // A key cancels any hint still waiting for its pause, and expires one on screen.
@@ -4437,10 +4518,11 @@ impl Editor {
         }
         self.core.insert_text(&s);
         self.vim.note_inserted_text(&s);
-        // Smart punctuation, Markdown triggers and the slash menus act on the
-        // primary caret; typing at several carets stays plain text.
+        // Typing at several carets: the inline shortcuts run at every caret
+        // when they sit in different blocks, so their edits cannot move the
+        // others; the block-level Markdown triggers stay with the primary.
         if !self.core.extras().is_empty() {
-            return self.changed(window, cx);
+            return self.multi_type_shortcuts(&s, window, cx);
         }
         if crate::settings::prefs().cjk_spacing {
             self.core.space_typed(s.len());
@@ -4775,6 +4857,10 @@ fn keeps_carets(name: &str) -> bool {
             | "UndoSelection"
             | "AddCaretAbove"
             | "AddCaretBelow"
+            | "ExpandSelection"
+            | "ShrinkSelection"
+            | "Copy"
+            | "Cut"
     )
 }
 
