@@ -49,8 +49,6 @@ pub(super) enum Phase {
     Armed,
     /// The run is lifted and following the pointer.
     Moving,
-    /// Esc or a lost window: the run is sliding back to its source.
-    Cancelling,
 }
 
 /// One word of the run in the shape it will have after the drop. `at` is the
@@ -1309,15 +1307,8 @@ impl Editor {
         if closing_settled {
             d.closing_gap = None;
         }
-        let done = !moving && d.phase == Phase::Cancelling;
-        if done {
-            self.text_drag = None;
-            self.touch_lift = false;
-            self.drag_at = None;
-            self.drag_scrolled = None;
-            self.drag_active = None;
-            self.toolbar_hidden = false;
-        }
+        // Cancel and drop clear the state themselves; a settling spring never
+        // keeps a finished drag alive.
         moving || forced
     }
 
@@ -1410,6 +1401,14 @@ impl Editor {
 
     pub(crate) fn text_drag_active(&self) -> bool {
         self.text_drag.is_some()
+    }
+
+    /// The run is lifted and following the pointer: the selection handles and
+    /// bars are no longer drawn; the tinted carried range is the selection.
+    pub(crate) fn text_drag_is_moving(&self) -> bool {
+        self.text_drag
+            .as_ref()
+            .is_some_and(|d| d.phase == Phase::Moving)
     }
 
     /// The carried run keeps its selection fill in its own paragraph; the
@@ -1654,9 +1653,6 @@ impl Editor {
         if phase == Phase::Moving
             && last_at.is_some_and(|p| f32::from(at.x - p.x).hypot(f32::from(at.y - p.y)) < 0.5)
         {
-            return;
-        }
-        if phase == Phase::Cancelling {
             return;
         }
         if phase == Phase::Armed {
@@ -2397,9 +2393,6 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let phase = self.text_drag.as_ref().map(|d| d.phase);
-        if phase == Some(Phase::Cancelling) {
-            return;
-        }
         let target = match phase {
             Some(Phase::Moving) => {
                 let d = self.text_drag.as_ref().expect("a moving drag");
@@ -2557,33 +2550,14 @@ impl Editor {
         cx.defer_in(window, |e, window, cx| e.cancel_text_drag_now(window, cx));
     }
 
-    /// Esc animates the run home; an inactive window has no frames to animate
-    /// in and clears at once. Runs after the input dispatch.
-    fn cancel_text_drag_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(d) = self.text_drag.as_mut() else {
-            return;
-        };
-        if d.phase == Phase::Moving
-            && d.reflow.is_some()
-            && window.is_window_active()
-            && motion::level() != motion::Level::Off
-        {
-            d.phase = Phase::Cancelling;
-            d.target = None;
-            if let Some(r) = d.reflow.as_mut() {
-                r.retarget(None, None);
-            }
-            if let Some(g) = d.gap_reflow.as_mut() {
-                g.close();
-            }
-            self.touch_lift = false;
-            self.drag_at = None;
-            self.drag_scrolled = None;
-            self.drag_active = None;
-            cx.notify();
+    /// Esc, Back or a pointer cancel: no edit, the selection is the one from
+    /// before the lift, and the run is at once at its source again. Runs after
+    /// the input dispatch (starting a frame from an action handler re-enters
+    /// the window's update, QA 61 F1); the glide home returns in a later slice.
+    fn cancel_text_drag_now(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.text_drag.take().is_none() {
             return;
         }
-        self.text_drag = None;
         self.touch_lift = false;
         self.drag_at = None;
         self.drag_scrolled = None;
@@ -2892,7 +2866,6 @@ impl Editor {
             self.text_drag.as_ref().map(|d| match d.phase {
                 Phase::Armed => "armed",
                 Phase::Moving => "moving",
-                Phase::Cancelling => "cancelling",
             }),
             self.touch_lift,
         )
