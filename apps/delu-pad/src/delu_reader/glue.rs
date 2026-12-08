@@ -1307,7 +1307,9 @@ impl Workspace {
     ) {
         let manual = run.plan().manual;
         self.reader.status = Status::Idle;
-        // A streamed run showed its notes (and Delu peeked) as they came.
+        // A streamed run showed its notes (and Delu peeked) as they came: count them before the
+        // progress is dropped, so a check that landed one does not end by saying "nothing to add".
+        let streamed_cards = self.reader.progress.as_ref().map_or(0, |p| p.cards);
         let streamed = self.reader.progress.take().is_some();
         self.reader.cancel = None;
         let notes_before = self.reader.cards.len();
@@ -1352,9 +1354,12 @@ impl Workspace {
         if added {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
         }
+        // A note that arrived while the reply streamed is the run's note too: `notes_before`
+        // already holds it, so the streamed count is what tells the two apart.
+        let landed = added || streamed_cards > 0;
         // A manual check that landed nothing says so in the status line for a moment; the notes
         // themselves are the end of one that did (design/motion.md, "Check me", Done).
-        if manual && !failed && !added {
+        if manual && !failed && !landed {
             let at_ms = super::clock::now_ms();
             self.reader.notice = Some(Notice {
                 text: "nothing to add",

@@ -4728,6 +4728,16 @@ impl EntityInputHandler for Editor {
         if self.core.in_block_mode() || self.menu_holds_keys() {
             return;
         }
+        // The soft keyboard sends Return as a text commit (`commitText("\n")`), not a key event:
+        // Gboard's Return reached this diff as `inserted="\n"`, and `type_text` drops a bare
+        // newline, so nothing happened on the phone. A block note has no newline character to
+        // insert outside a code block, so the commit runs the same `enter` command the desktop
+        // keymap binds (`on_enter` is that command) — the title moves into the body, a list
+        // item splits, a code block keeps its indent. One path for every platform's IME.
+        if text == "\n" || text == "\r" || text == "\r\n" {
+            self.on_enter(&k::Enter, window, cx);
+            return;
+        }
         let head = self.core.sel.head.block;
         if let Some((b, r)) = self.marked.take()
             && let Some(r) = self
