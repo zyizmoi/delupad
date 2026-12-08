@@ -2607,8 +2607,8 @@ fn android_back_from_a_fresh_note_leaves_after_the_library(cx: &mut TestAppConte
             "Forward returns to the note it left"
         );
         assert_eq!(w.android_back_step(window, cx), BackStep::Unhandled);
-        // From here the press leaves: Android finishes the activity, so nothing in the app moves
-        // (the host test platform has no activity to finish).
+        // From here the press leaves: Android moves the task to the background, so nothing in the
+        // app moves (the host test platform has no task to move).
         w.android_back(window, cx);
         assert_eq!(w.view, View::Default);
     });
