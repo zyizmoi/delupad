@@ -1962,7 +1962,6 @@ impl Workspace {
         let count = self.reader.live().count();
         let reading = (self.reader.status == crate::delu_reader::state::Status::Reading)
             .then_some(self.reader.read_to.unwrap_or(1));
-        let notice = self.reader.notice_text();
         let check_pressed = self.mobile.check_press.get() == Some(super::CheckSpot::Dock);
         let (w1, w2, w3, w4, w5) = (ws.clone(), ws.clone(), ws.clone(), ws.clone(), ws);
         let actions = BottomBarActions {
@@ -1990,7 +1989,6 @@ impl Workspace {
             &kinds,
             reading,
             self.reader.consent_held,
-            notice,
             safe,
             super::env(cx).size.0,
             self.shell.check_hop(window),
