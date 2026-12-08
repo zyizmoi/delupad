@@ -121,7 +121,7 @@ ci-ui:
 test *args:
     cargo test "$@"
 
-# The build queue's regression check: nested calls stay direct, a full group serialises, a missing group gets two slots (scripts/test-queue.sh).
+# The build queue's regression check: nested calls stay direct, a full group serialises, a missing group gets one slot, and --print-group picks gate or rust from the checkout path (scripts/test-queue.sh).
 test-queue:
     scripts/test-queue.sh
 
