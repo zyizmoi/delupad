@@ -9923,6 +9923,37 @@ fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut Test
     );
 }
 
+/// The end notice is for a check that landed nothing. A streamed reply's notes arrive before the
+/// stream ends, so counting them as "already there" made a check that landed two fresh notes end
+/// by saying "nothing to add" (the owner's live run on the phone, 8 Dec 2026).
+#[gpui::test]
+fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Status;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone hates sitting in traffic, and nobody has ever defended a parking lot in a town square. The evidence is all around us.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    // The mock's whole pace budget: the reply streams a note and then ends.
+    for _ in 0..12 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.status, Status::Idle, "the read is done");
+        assert!(!w.reader.cards.is_empty(), "the check landed a note");
+        assert_eq!(
+            w.reader.notice_text(),
+            None,
+            "notes are the end of the check, not 'nothing to add'"
+        );
+    });
+}
+
 /// A finger that slides off Check me is not a tap: the pill comes back up and no read starts.
 #[gpui::test]
 fn phone_check_is_not_pressed_or_run_when_the_finger_slides_off(cx: &mut TestAppContext) {
