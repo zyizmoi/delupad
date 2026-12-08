@@ -578,6 +578,37 @@ impl Clone for EditGroup {
     }
 }
 
+/// The pure result of a move: the affected blocks' text after the move,
+/// the byte ranges the run occupies there, the resulting selection, and
+/// the carried run's old-to-new byte shift.
+#[derive(Clone, Debug)]
+pub struct MovePreview {
+    /// Affected blocks after the move, in document order: the block id,
+    /// its resulting rich text and its kind. A block the move removes
+    /// (a container left empty) is absent.
+    pub blocks: Vec<(BlockId, RichText, Option<BlockKind>)>,
+    /// The moved run's byte ranges inside [`Self::blocks`].
+    pub carried: Vec<(BlockId, Range<usize>)>,
+    /// The selection the committed move leaves.
+    pub selection: (Pos, Pos),
+    /// The carried run's old byte range and the shift that maps it to
+    /// [`Self::carried`]. Empty for a move across blocks (slice 4).
+    pub offset_map: Vec<(Range<usize>, isize)>,
+}
+
+/// A validated move, ready to commit: the ordered source, the mapped
+/// destination, the two seams and the carried blocks. Built by
+/// [`Self::plan_move_op`]; consumed by [`Self::commit_move_op`]. The
+/// preview and the edit both run that one commit.
+struct MoveOp {
+    s: Pos,
+    e: Pos,
+    mapped: Pos,
+    source_seam: Seam,
+    dest_seam: Seam,
+    blocks: Vec<Block>,
+}
+
 impl Core {
     pub fn new(doc: Document) -> Self {
         let first = units(&doc).get(1).map(|u| u.id).unwrap_or(TITLE);
@@ -2129,23 +2160,10 @@ impl Core {
         Some((s, e, mapped))
     }
 
-    /// Move the text in `source` to `to`, as one undo step.
-    ///
-    /// The run may stay in one text block or span several. Inside one block it
-    /// is inserted inline and its character marks travel with it; across
-    /// blocks the selected blocks travel and are inserted at `to` with the
-    /// destination's block kind for the head and tail. The document is not
-    /// touched before this call. Smart punctuation and Markdown triggers are
-    /// not re-run: the run is already the writer's text.
-    ///
-    /// Refused, with no edit and no undo step: an empty source, a title, code,
-    /// a table, an atomic block at either end or in the run, whole-block or
-    /// cell selections, a destination inside the source (or exactly at its
-    /// edges, a no-op), and a destination in a title, code block, table or
-    /// atomic block.
-    ///
-    /// Returns the moved run's selection, or `None` when the move was refused.
-    pub fn move_range(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
+    /// Validate a move and extract what it carries, without touching the
+    /// document: the shape [`Self::commit_move_op`] and [`Self::apply_move`]
+    /// both execute.
+    fn plan_move_op(&self, source: (Pos, Pos), to: Pos) -> Option<MoveOp> {
         let (s, e, mapped) = self.plan_move(source, to)?;
         let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
         let dest_mid = self.mid_word_at(to.block, to.offset);
@@ -2163,14 +2181,34 @@ impl Core {
         } else {
             Seam::InsertOne
         };
-        // Extract from the selection (selected_blocks_content reads `sel`).
-        self.sel = Selection { anchor: s, head: e };
-        let blocks = self.selected_blocks_content();
+        let blocks = self.selected_blocks_content_of(Selection { anchor: s, head: e });
         if blocks.is_empty() {
             return None;
         }
-        self.checkpoint(EditKind::Other);
-        self.break_coalescing();
+        Some(MoveOp {
+            s,
+            e,
+            mapped,
+            source_seam,
+            dest_seam,
+            blocks,
+        })
+    }
+
+    /// Commit a planned move on this document. No checkpoint: the caller
+    /// takes the undo snapshot. Shared by [`Self::move_range`] and
+    /// [`Self::apply_move`], so the preview and the drop join seams with one
+    /// piece of code.
+    fn commit_move_op(&mut self, op: MoveOp) -> Option<(Pos, Pos)> {
+        let MoveOp {
+            s,
+            e,
+            mapped,
+            source_seam,
+            dest_seam,
+            blocks,
+        } = op;
+        self.sel = Selection { anchor: s, head: e };
         self.delete_selection_inner();
         let mut mapped = mapped;
         // A word edge after the source is an offset in the pre-delete text:
@@ -2242,6 +2280,92 @@ impl Core {
         // put the selection on the nearest text unit before returning it.
         self.fix_selection();
         Some((self.sel.anchor, self.sel.head))
+    }
+
+    /// Move the text in `source` to `to`, as one undo step.
+    ///
+    /// The run may stay in one text block or span several. Inside one block it
+    /// is inserted inline and its character marks travel with it; across
+    /// blocks the selected blocks travel and are inserted at `to` with the
+    /// destination's block kind for the head and tail. The document is not
+    /// touched before this call. Smart punctuation and Markdown triggers are
+    /// not re-run: the run is already the writer's text.
+    ///
+    /// Refused, with no edit and no undo step: an empty source, a title, code,
+    /// a table, an atomic block at either end or in the run, whole-block or
+    /// cell selections, a destination inside the source (or exactly at its
+    /// edges, a no-op), and a destination in a title, code block, table or
+    /// atomic block.
+    ///
+    /// Returns the moved run's selection, or `None` when the move was refused.
+    pub fn move_range(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
+        let op = self.plan_move_op(source, to)?;
+        self.sel = Selection {
+            anchor: op.s,
+            head: op.e,
+        };
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        self.commit_move_op(op)
+    }
+
+    /// The pure result of [`Self::move_range`], computed on copies of the
+    /// affected blocks and never on this document: the held frame and the
+    /// drop then execute one deletion, paste and join-space path. One-block
+    /// sources are covered now; a run that spans blocks is refused until the
+    /// cross-block preview lands.
+    pub fn apply_move(&self, source: (Pos, Pos), to: Pos) -> Option<MovePreview> {
+        let op = self.plan_move_op(source, to)?;
+        if op.s.block != op.e.block {
+            return None;
+        }
+        let source_id = op.s.block;
+        let run = op.s.offset..op.e.offset;
+        let mut ids = vec![source_id];
+        if to.block != source_id {
+            ids.push(to.block);
+        }
+        let us = self.units();
+        ids.sort_by_key(|id| self.unit_index(&us, *id).unwrap_or(usize::MAX));
+        let mut blocks = Vec::with_capacity(ids.len());
+        for id in &ids {
+            blocks.push(self.block(*id)?.clone());
+        }
+        // A scratch document of the affected blocks, in their document order,
+        // keeps the unit indexes and container order the commit reads. Only
+        // these copies are made, never the note.
+        let doc = Document {
+            title: RichText::default(),
+            blocks,
+            ..Default::default()
+        };
+        let mut scratch = Core::new(doc);
+        scratch.commit_move_op(op)?;
+        let units = scratch.units();
+        let mut out = Vec::with_capacity(ids.len());
+        let mut carried = Vec::new();
+        for id in ids {
+            let Some(b) = scratch.block(id) else {
+                continue;
+            };
+            out.push((id, b.text.clone(), Some(b.kind.clone())));
+            if let Some(r) = scratch.range_in_selection(scratch.sel, id, &units)
+                && !r.is_empty()
+            {
+                carried.push((id, r));
+            }
+        }
+        let offset_map = carried
+            .iter()
+            .find(|(id, _)| *id == source_id)
+            .map(|(_, r)| vec![(run.clone(), r.start as isize - run.start as isize)])
+            .unwrap_or_default();
+        Some(MovePreview {
+            blocks: out,
+            carried,
+            selection: (scratch.sel.anchor, scratch.sel.head),
+            offset_map,
+        })
     }
 
     fn char_at(&self, id: BlockId, at: usize) -> Option<char> {
@@ -4451,16 +4575,21 @@ impl Core {
 
     /// Blocks touched by the selection that are "top-most" (no ancestor also selected).
     pub fn selected_blocks(&self) -> Vec<BlockId> {
+        self.selected_blocks_in(self.sel, &self.units())
+    }
+
+    /// [`Self::selected_blocks`] for a selection other than the primary one
+    /// (the move preview reads the source it was handed, not the caret's).
+    fn selected_blocks_in(&self, sel: Selection, us: &[Unit]) -> Vec<BlockId> {
         if self.block_sel.is_some() {
             return self.block_sel_ids();
         }
         if self.cell_sel.is_some() {
             return self.cell_blocks();
         }
-        let us = self.units();
-        let (s, e) = self.ordered_in(&us);
-        let si = self.unit_index(&us, s.block).unwrap_or(0);
-        let ei = self.unit_index(&us, e.block).unwrap_or(0);
+        let (s, e) = self.ordered_points(sel.anchor, sel.head, us);
+        let si = self.unit_index(us, s.block).unwrap_or(0);
+        let ei = self.unit_index(us, e.block).unwrap_or(0);
         let ids: Vec<BlockId> = us[si..=ei]
             .iter()
             .map(|u| u.id)
@@ -6809,6 +6938,13 @@ impl Core {
 
     /// Selected content as blocks (for internal copy).
     pub fn selected_blocks_content(&self) -> Vec<Block> {
+        self.selected_blocks_content_of(self.sel)
+    }
+
+    /// [`Self::selected_blocks_content`] for a selection other than the
+    /// primary one: the move preview extracts the source selection it was
+    /// handed without touching the caret.
+    fn selected_blocks_content_of(&self, sel: Selection) -> Vec<Block> {
         let index = block_index(&self.doc);
         if self.block_sel.is_some() {
             return self
@@ -6819,7 +6955,7 @@ impl Core {
         }
         let us = self.units();
         let pos = unit_positions(&us);
-        let (s, e) = self.ordered_in(&us);
+        let (s, e) = self.ordered_points(sel.anchor, sel.head, &us);
         let mut out = vec![];
         if s.block == e.block {
             if let Some(t) = self.text_of(s.block) {
@@ -6840,7 +6976,7 @@ impl Core {
                 (if i == si { s.offset } else { 0 })..(if i == ei { e.offset } else { len }),
             )
         };
-        for id in self.selected_blocks() {
+        for id in self.selected_blocks_in(sel, &us) {
             let Some(b) = index.get(&id) else { continue };
             let mut b = (*b).clone();
             if let Some(r) = range(id, b.text.len()) {
@@ -9153,6 +9289,67 @@ mod tests {
                 head: Pos::new(a, 10)
             }
         );
+    }
+
+    /// Slice 2: the preview and the drop are one deletion/paste/join path.
+    /// A same-block and a cross-block move must give the same text and single
+    /// spaces through `apply_move` as through `move_range`.
+    #[test]
+    fn apply_move_preview_matches_the_committed_move() {
+        let base = doc("<title>t</title><p>one two three four five</p><p>six seven eight</p>");
+        let (a, b) = (id(&base, 1), id(&base, 2));
+        // Same block: "two" (4..7) to the front.
+        let mut same = base.clone();
+        let source = (Pos::new(a, 4), Pos::new(a, 7));
+        let to = Pos::new(a, 0);
+        let preview = same.apply_move(source, to).expect("the same-block preview");
+        let preview_text = preview
+            .blocks
+            .iter()
+            .find(|(id, _, _)| *id == a)
+            .map(|(_, text, _)| text.plain_text())
+            .expect("the source block");
+        assert_eq!(preview_text, "two one three four five");
+        assert!(
+            !preview_text.contains("  "),
+            "single spaces: {preview_text}"
+        );
+        assert_eq!(preview.carried, vec![(a, 0..3)], "the tinted run");
+        assert_eq!(preview.offset_map, vec![(4..7, -4)], "old bytes to new");
+        assert!(
+            same.doc == base.doc,
+            "the preview does not touch the document"
+        );
+        assert_eq!(
+            same.move_range(source, to).expect("the same-block drop"),
+            (Pos::new(a, 0), Pos::new(a, 3))
+        );
+        assert_eq!(text(&same, a), preview_text, "the drop joins the same way");
+
+        // Another block: "two" into the second paragraph's head.
+        let mut across = base.clone();
+        let to = Pos::new(b, 0);
+        let preview = across
+            .apply_move(source, to)
+            .expect("the cross-block preview");
+        let at = |id: BlockId| {
+            preview
+                .blocks
+                .iter()
+                .find(|(x, _, _)| *x == id)
+                .map(|(_, text, _)| text.plain_text())
+                .expect("an affected block")
+        };
+        assert_eq!(at(a), "one three four five");
+        assert_eq!(at(b), "two six seven eight");
+        assert_eq!(preview.carried, vec![(b, 0..3)]);
+        assert!(
+            across.doc == base.doc,
+            "the preview does not touch the document"
+        );
+        across.move_range(source, to).expect("the cross-block drop");
+        assert_eq!(text(&across, a), at(a), "the source joins the same way");
+        assert_eq!(text(&across, b), at(b), "the target joins the same way");
     }
 
     #[test]
