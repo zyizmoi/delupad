@@ -1214,6 +1214,47 @@ impl Editor {
             && self.core.sel.head.block != TITLE
     }
 
+    /// Where the press sat in the run *as painted at the press*. A later frame
+    /// can shift that layout (a reveal glide, a spring nudge, a speculative
+    /// opening); the grab must still be the finger's original place in it.
+    fn press_geometry(
+        &self,
+        source: Selection,
+        press: Point<Pixels>,
+    ) -> (Point<Pixels>, usize, Pixels) {
+        let grab = self
+            .selection_bounds()
+            .map_or(Point::default(), |b| press - b.origin);
+        let text = self.core.selected_text().replace('\n', " ");
+        let (grab_word, grab_in_word) = self
+            .pos_at_drag(press)
+            .map(|(p, _)| {
+                let start = source.anchor.offset.min(source.head.offset).min(p.offset);
+                let byte = p.offset.saturating_sub(start);
+                let at = text.floor_char_boundary(byte.min(text.len()));
+                let word = if text.is_empty() {
+                    0
+                } else {
+                    text[..at].bytes().filter(|b| *b == b' ').count()
+                };
+                // The press need not be on the word's left edge: keep its
+                // horizontal place in the run while it follows the pointer.
+                let in_word = self
+                    .core
+                    .text_of(p.block)
+                    .and_then(|t| {
+                        let text = t.text.as_str();
+                        let begin = word_at(text, p.offset.min(text.len())).start;
+                        self.cache.borrow().get(&p.block).map(|l| {
+                            (press.x - l.position_for(begin).x).clamp(px(0.), l.bounds.size.width)
+                        })
+                    })
+                    .unwrap_or(px(0.));
+                (word, in_word)
+            })
+            .unwrap_or((0, px(0.)));
+        (grab, grab_word, grab_in_word)
+    }
     /// A press inside the selection arms a move. A release without moving
     /// collapses to the press, as a click does.
     pub(super) fn arm_text_drag(
@@ -1228,7 +1269,13 @@ impl Editor {
         self.dragging = false;
         self.marquee = None;
         self.gap_press = None;
-        self.text_drag = Some(TextDrag::new(self.core.sel, at));
+        let sel = self.core.sel;
+        let (grab, grab_word, grab_in_word) = self.press_geometry(sel, at);
+        let mut drag = TextDrag::new(sel, at);
+        drag.grab = grab;
+        drag.grab_word = grab_word;
+        drag.grab_in_word = grab_in_word;
+        self.text_drag = Some(drag);
         self.restart_blink(window, cx);
     }
 
@@ -1438,45 +1485,14 @@ impl Editor {
             .then(|| Reflow::start(self, source.anchor.block, source, press))
             .flatten();
         let carried = self.selection_carried();
-        let grab = self
-            .selection_bounds()
-            .map_or(Point::default(), |b| press - b.origin);
-        let (grab_word, grab_in_word) = self
-            .pos_at_drag(press)
-            .map(|(p, _)| {
-                let start = (d.source.anchor.offset.min(d.source.head.offset)).min(p.offset);
-                let byte = p.offset.saturating_sub(start);
-                let word = carried.as_ref().map_or(0, |c| {
-                    let at = c.text.floor_char_boundary(byte.min(c.text.len()));
-                    c.text[..at].bytes().filter(|b| *b == b' ').count()
-                });
-                // The press need not be on the word's left edge: keep its
-                // horizontal place in the run while it follows the pointer.
-                let in_word = self
-                    .core
-                    .text_of(p.block)
-                    .and_then(|t| {
-                        let text = t.text.as_str();
-                        let begin = word_at(text, p.offset.min(text.len())).start;
-                        self.cache.borrow().get(&p.block).map(|l| {
-                            (press.x - l.position_for(begin).x).clamp(px(0.), l.bounds.size.width)
-                        })
-                    })
-                    .unwrap_or(px(0.));
-                (word, in_word)
-            })
-            .unwrap_or((0, px(0.)));
         let inline = reflow.is_some() && carried.as_ref().is_none_or(|c| c.rows.len() <= 1);
         if let Some(d) = self.text_drag.as_mut() {
             d.at = at;
-            d.grab = grab;
             d.phase = Phase::Moving;
             d.reflow = reflow;
             d.carried = carried;
             d.inline = inline;
             d.gap_reflow = None;
-            d.grab_word = grab_word;
-            d.grab_in_word = grab_in_word;
             d.plain = false;
             d.closing_gap = None;
         }
