@@ -1798,12 +1798,18 @@ impl Editor {
         {
             let cache = self.cache.borrow();
             if let (Some(l), Some(gap)) = (cache.get(&target.block), gap_rects.first()) {
-                let caret = l.position_for(byte_offset);
-                debug_assert!(
-                    (gap.top() - caret.y).abs() <= px(0.5)
-                        && (gap.left() - caret.x).abs() <= px(0.5),
-                    "the gap and the caret must share one origin"
-                );
+                // The caret is exact on the rows this frame built; a row outside the paint
+                // window is an estimate (phase 2b), and a drag that scrolls can place the gap
+                // one frame ahead of the layout.
+                let ri = l.row_index_for_caret(byte_offset, false);
+                if l.window_range().contains(&ri) {
+                    let caret = l.position_for(byte_offset);
+                    debug_assert!(
+                        (gap.top() - caret.y).abs() <= px(0.5)
+                            && (gap.left() - caret.x).abs() <= px(0.5),
+                        "the gap and the caret must share one origin: gap {gap:?} caret {caret:?}"
+                    );
+                }
             }
         }
         if let Some(d) = self.text_drag.as_mut() {

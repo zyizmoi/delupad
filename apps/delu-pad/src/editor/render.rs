@@ -419,8 +419,10 @@ impl R<'_> {
             scroll: None,
             fit_content: false,
             // The note page paints under its viewport mask; a block taller than the page
-            // walks only the rows that mask shows.
+            // walks only the rows that mask shows, and builds the page's overdraw too so a
+            // hit test or drag target just off the viewport stays exact.
             window_rows: true,
+            overdraw: self.ed.page.overdraw(),
         }
     }
 

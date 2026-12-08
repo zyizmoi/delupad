@@ -51,15 +51,18 @@ pub struct RowWindow {
     pub count: usize,
 }
 
-/// [`TextLayout::painted_lines`]: walks the window's rows, emitting one group per hard line.
+/// [`TextLayout::painted_lines`]: walks the painted rows, emitting one group per hard line
+/// as `(line, first row of the line painted, rows painted, offset into the line's tops)`.
 struct PaintedLines<'a> {
     rows: &'a [Row],
+    first_row: usize,
+    line_rows: &'a [LineRows],
     i: usize,
     end: usize,
 }
 
 impl Iterator for PaintedLines<'_> {
-    type Item = (usize, usize, usize);
+    type Item = (usize, usize, usize, usize);
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.i >= self.end {
@@ -70,9 +73,11 @@ impl Iterator for PaintedLines<'_> {
         while next < self.end && self.rows[next].hard == hi {
             next += 1;
         }
-        // Rows are grouped by hard line, so the line's first row is a bisect away.
-        let first = self.rows.partition_point(|r| r.hard < hi);
-        let item = (hi, self.i - first, next - self.i);
+        let line_first = self.line_rows.get(hi).map_or(0, |l| l.first);
+        // The tops of a line start at the first row this frame built for it.
+        let built_first = line_first.max(self.first_row);
+        let g = self.first_row + self.i;
+        let item = (hi, g - line_first, next - self.i, g - built_first);
         self.i = next;
         Some(item)
     }
@@ -81,13 +86,17 @@ impl Iterator for PaintedLines<'_> {
 pub struct TextLayout {
     pub bounds: Bounds<Pixels>,
     pub lines: Rc<Vec<(usize, WrappedLine)>>,
-    /// The block's visual rows. Shared with the layout cache: a frame that scrolls reuses the
-    /// same rows instead of walking every line again (`LayoutCache::rows_for`).
+    /// The rows this layout built: the window's, or a whole block's for a caller that did
+    /// not opt into a window. Their `y` is absolute within the block.
     pub rows: Rc<Vec<Row>>,
-    /// Row tops (relative to the element) per hard line, for `WrappedLine::paint_rows`.
-    /// Built with the rows; painting no longer filters all rows for every line.
+    /// Row tops (relative to the element) per hard line, aligned with `rows`: the window's
+    /// rows from each line, for `WrappedLine::paint_rows`.
     pub tops: Rc<Vec<Vec<Pixels>>>,
     pub line_height: Pixels,
+    /// The element's width and alignment: a virtual row outside the window derives its
+    /// `align_dx` from them.
+    pub width: Pixels,
+    pub align: Align,
     /// Laid out as code (monospace).
     pub mono: bool,
     /// Equations: byte offset and window bounds of the view (the clickable,
@@ -97,51 +106,180 @@ pub struct TextLayout {
     pub buttons: Vec<(usize, Bounds<Pixels>)>,
     /// What this frame painted: the mask's rows. `None` for a whole-block caller.
     pub window: Option<RowWindow>,
+    /// First built row of the block (0 for a whole-block layout).
+    pub first_row: usize,
+    /// The block's visual rows, built or not.
+    pub total_rows: usize,
+    /// Per hard line: first row, top, height, rows, uniform.
+    line_rows: Rc<Vec<LineRows>>,
 }
 
 impl TextLayout {
-    /// The rows this layout covers: the window's, or all when it was not windowed.
+    /// The global rows painted this frame: the mask's, inside the built (overdraw) range.
     pub fn window_range(&self) -> Range<usize> {
         match self.window {
             Some(w) => {
-                w.first.min(self.rows.len())..w.first.saturating_add(w.count).min(self.rows.len())
+                let first = self.first_row + w.first.saturating_sub(self.first_row);
+                first..first.saturating_add(w.count).min(self.total_rows)
             }
-            None => 0..self.rows.len(),
+            None => 0..self.total_rows,
         }
     }
 
-    /// The hard lines the window paints, as `(line, first row of the line in the window,
-    /// rows painted)`. A whole-block layout reports every line whole. Lazy: painting is on
-    /// the hot path and a block has a handful of lines.
+    /// The indices of `rows` painted: the paint window inside the built rows.
+    fn painted(&self) -> Range<usize> {
+        let Some(w) = self.window else {
+            return 0..self.rows.len();
+        };
+        let start = w.first.saturating_sub(self.first_row).min(self.rows.len());
+        start..start.saturating_add(w.count).min(self.rows.len())
+    }
+
+    /// The hard lines painted this frame (see [`PaintedLines`]). Lazy: painting is on the
+    /// hot path and a block has a handful of lines.
     fn painted_lines(&self) -> PaintedLines<'_> {
-        let win = self.window_range();
+        let painted = self.painted();
         PaintedLines {
             rows: &self.rows,
-            i: win.start,
-            end: win.end,
+            first_row: self.first_row,
+            line_rows: &self.line_rows,
+            i: painted.start,
+            end: painted.end,
         }
     }
 
-    /// Wrapped rows per hard line.
+    /// Wrapped rows per hard line, built or not.
     pub fn rows_per_line(&self) -> Vec<usize> {
-        let mut v = vec![0; self.rows.last().map_or(0, |r| r.hard + 1)];
-        for r in self.rows.iter() {
-            v[r.hard] += 1;
-        }
-        v
+        self.lines
+            .iter()
+            .map(|(_, l)| l.wrap_boundaries().len() + 1)
+            .collect()
     }
 
+    /// The hard line of a global row.
+    fn line_of(&self, row: usize) -> Option<usize> {
+        self.line_rows
+            .partition_point(|l| l.first <= row)
+            .checked_sub(1)
+    }
+
+    /// The top of `row`, relative to the block: exact within a line whose rows are the line
+    /// height, the plain case; an object row outside the window is approximated.
+    fn row_top(&self, row: usize) -> Pixels {
+        let Some(li) = self.line_of(row) else {
+            return px(0.);
+        };
+        let Some(line) = self.line_rows.get(li) else {
+            return px(0.);
+        };
+        line.top + self.line_height * row.saturating_sub(line.first) as f32
+    }
+
+    /// The row at global index `ri`: the built row in the window, else a virtual one from the
+    /// line extents and the hard line's wrap boundaries.
+    fn row(&self, ri: usize) -> Option<Row> {
+        if ri >= self.total_rows {
+            return None;
+        }
+        if let Some(r) = ri
+            .checked_sub(self.first_row)
+            .and_then(|i| self.rows.get(i))
+        {
+            return Some(r.clone());
+        }
+        let li = self.line_of(ri)?;
+        let line = *self.line_rows.get(li)?;
+        let (start, wrapped) = self.lines.get(li)?;
+        let local = ri - line.first;
+        let (a, xa) = row_start_byte(wrapped, local);
+        let (b, xb) = row_start_byte(wrapped, local + 1);
+        let width = xb - xa;
+        let align = if self.align == Align::Left && bidi::rtl_line(&wrapped.text) {
+            Align::Right
+        } else {
+            self.align
+        };
+        let align_dx = match align {
+            Align::Left => px(0.),
+            Align::Center => ((self.width - width) / 2.).max(px(0.)),
+            Align::Right => (self.width - width).max(px(0.)),
+        };
+        Some(Row {
+            range: start + a..start + b,
+            hard: li,
+            y: self.row_top(ri),
+            h: self.line_height,
+            base_dy: px(0.),
+            x0: xa,
+            x1: xb,
+            align_dx,
+        })
+    }
+
+    /// The global row holding `index`: the caret at a wrap boundary belongs to the row that
+    /// starts there (the caret after a wrap goes down).
     fn row_for(&self, index: usize) -> usize {
-        if self.rows.is_empty() {
+        if self.total_rows == 0 {
             return 0;
         }
-        // Rows are ordered by their start; the caret at a wrap boundary belongs to the row
-        // that starts there (the caret after a wrap goes down).
-        let ri = self
-            .rows
-            .partition_point(|r| r.range.start <= index)
+        let Some(li) = self
+            .lines
+            .partition_point(|(start, _)| *start <= index)
+            .checked_sub(1)
+        else {
+            return 0;
+        };
+        let Some((start, wrapped)) = self.lines.get(li) else {
+            return 0;
+        };
+        let Some(line) = self.line_rows.get(li) else {
+            return 0;
+        };
+        let local_byte = index.saturating_sub(*start);
+        let row_local = if bidi::has_rtl(&wrapped.text) {
+            let mut starts: Vec<usize> = row_starts(wrapped).into_iter().map(|(b, _)| b).collect();
+            starts.push(wrapped.len());
+            starts
+                .partition_point(|b| *b <= local_byte)
+                .saturating_sub(1)
+        } else {
+            wrapped.wrap_boundaries().partition_point(|b| {
+                let g = &wrapped.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix];
+                g.index <= local_byte
+            })
+        };
+        (line.first + row_local.min(line.rows.saturating_sub(1)))
+            .min(self.total_rows.saturating_sub(1))
+    }
+
+    /// The global row at a block-local `y`: the built window first (exact where the pointer
+    /// is), else the line extents.
+    fn row_at_y(&self, y: Pixels) -> usize {
+        if self.total_rows == 0 {
+            return 0;
+        }
+        if !self.rows.is_empty() {
+            let rows = &self.rows;
+            let last = &rows[rows.len() - 1];
+            if y >= rows[0].y && y < last.y + last.h {
+                let i = rows.partition_point(|r| r.y + r.h <= y);
+                return (self.first_row + i.min(rows.len() - 1)).min(self.total_rows - 1);
+            }
+        }
+        let li = self
+            .line_rows
+            .partition_point(|l| l.top <= y)
             .saturating_sub(1);
-        ri.min(self.rows.len() - 1)
+        let Some(line) = self.line_rows.get(li) else {
+            return self.total_rows - 1;
+        };
+        let local = if y < line.top {
+            0
+        } else {
+            let dy = f32::from(y - line.top);
+            (dy / f32::from(self.line_height)).floor().max(0.) as usize
+        };
+        (line.first + local.min(line.rows.saturating_sub(1))).min(self.total_rows - 1)
     }
 
     /// Caret position (top-left of the caret) relative to window.
@@ -160,10 +298,10 @@ impl TextLayout {
     }
 
     fn position_in_row(&self, ri: usize, index: usize) -> Point<Pixels> {
-        let Some(r) = self.rows.get(ri) else {
+        let Some(r) = self.row(ri) else {
             return self.bounds.origin;
         };
-        let x = self.x_in_row(r, index) - r.x0 + r.align_dx;
+        let x = self.x_in_row(&r, index) - r.x0 + r.align_dx;
         point(self.bounds.left() + x, self.bounds.top() + r.y + r.base_dy)
     }
 
@@ -181,15 +319,21 @@ impl TextLayout {
         l.x_for_index(i)
     }
 
-    /// Row `ri` is followed by another row of the same hard line.
+    /// Global row `ri` is followed by another row of the same hard line.
     pub fn row_wraps(&self, ri: usize) -> bool {
-        matches!((self.rows.get(ri), self.rows.get(ri + 1)), (Some(r), Some(n)) if r.hard == n.hard)
+        matches!((self.row(ri), self.row(ri + 1)), (Some(r), Some(n)) if r.hard == n.hard)
     }
 
     /// The row that ends at `index`: a wrap boundary is the end of one row and
     /// the start of the next, so the caret decides which row it is drawn in.
     fn row_ending_at(&self, index: usize) -> Option<usize> {
-        (0..self.rows.len()).find(|&ri| self.row_wraps(ri) && self.rows[ri].range.end == index)
+        let ri = self.row_for(index);
+        if ri == 0 {
+            return None;
+        }
+        let prev = self.row(ri - 1)?;
+        let cur = self.row(ri)?;
+        (prev.hard == cur.hard && prev.range.end == index).then_some(ri - 1)
     }
 
     /// Row the caret is drawn in; `at_row_end` when it was placed at the end
@@ -204,9 +348,14 @@ impl TextLayout {
     /// `index` starts a wrapped row, so the caret may move to the end of the
     /// row above instead.
     pub fn starts_row(&self, index: usize) -> bool {
-        (1..self.rows.len()).any(|ri| {
-            self.rows[ri].range.start == index && self.rows[ri - 1].hard == self.rows[ri].hard
-        })
+        let ri = self.row_for(index);
+        if ri == 0 {
+            return false;
+        }
+        let (Some(prev), Some(cur)) = (self.row(ri - 1), self.row(ri)) else {
+            return false;
+        };
+        cur.range.start == index && prev.hard == cur.hard
     }
 
     /// The equation whose view contains a window-space point.
@@ -240,18 +389,11 @@ impl TextLayout {
     /// Closest text index for a window-space point, and whether it is the end
     /// of the row (the caret is drawn there, not at the next row's start).
     pub fn caret_for(&self, p: Point<Pixels>) -> (usize, bool) {
-        if self.rows.is_empty() {
+        if self.total_rows == 0 {
             return (0, false);
         }
         let local_y = p.y - self.bounds.top();
-        let ri = if local_y < px(0.) {
-            0
-        } else {
-            self.rows
-                .iter()
-                .position(|r| local_y < r.y + r.h)
-                .unwrap_or(self.rows.len() - 1)
-        };
+        let ri = self.row_at_y(local_y);
         self.caret_in_row(ri, p.x)
     }
 
@@ -263,7 +405,9 @@ impl TextLayout {
     /// Both a CJK character and a space wrap at a glyph boundary, so the end
     /// of a row is a real caret stop of its own.
     pub fn caret_in_row(&self, ri: usize, window_x: Pixels) -> (usize, bool) {
-        let r = &self.rows[ri];
+        let Some(r) = self.row(ri) else {
+            return (0, false);
+        };
         let (start, line) = &self.lines[r.hard];
         let x = window_x - self.bounds.left() - r.align_dx + r.x0;
         let l = &line.unwrapped_layout;
@@ -281,11 +425,12 @@ impl TextLayout {
     /// layout paints the mask's rows only, and those are the rows this frame shows.
     pub fn rects_for(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
         let mut out = vec![];
-        for ri in self.window_range() {
-            let r = &self.rows[ri];
+        for i in self.painted() {
+            let r = &self.rows[i];
+            let ri = self.first_row + i;
             let a = range.start.max(r.range.start);
             let b = range.end.min(r.range.end);
-            let last_of_hard = self.rows.get(ri + 1).is_none_or(|n| n.hard != r.hard);
+            let last_of_hard = self.row(ri + 1).is_none_or(|n| n.hard != r.hard);
             // An empty row fully inside the range still shows a sliver.
             if a > b || (a == b && !(range.start <= r.range.start && range.end > r.range.end)) {
                 continue;
@@ -368,6 +513,26 @@ fn row_starts(line: &WrappedLine) -> Vec<(usize, Pixels)> {
     out
 }
 
+/// The byte and x where row `row` of a hard line starts (row `line.rows` is the line's end).
+/// Left-to-right lines read their wrap boundaries directly; a right-to-left line's rows are
+/// known by their leftmost byte, so it takes the full start list.
+fn row_start_byte(line: &WrappedLine, row: usize) -> (usize, Pixels) {
+    let end = (line.len(), line.unwrapped_layout.width);
+    if bidi::has_rtl(&line.text) {
+        let mut starts: Vec<(usize, Pixels)> = row_starts(line);
+        starts.push(end);
+        return starts.get(row).copied().unwrap_or(end);
+    }
+    if row == 0 {
+        (0, px(0.))
+    } else if let Some(b) = line.wrap_boundaries().get(row - 1) {
+        let g = &line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix];
+        (g.index, g.position.x)
+    } else {
+        end
+    }
+}
+
 /// A single-line field's horizontal scroll: the caret stays 8pt inside the
 /// visible box, so a long URL opens on its tail and moving the caret reveals
 /// the part of the text around it. `prev` keeps the view steady while typing.
@@ -413,6 +578,8 @@ struct CachedRows {
     align: Align,
     width_bits: u32,
     placeholder: bool,
+    /// The rows kept are the window's `(first, count)`, or the whole block (`None`).
+    window: Option<(usize, usize)>,
     rows: Rc<Vec<Row>>,
     tops: Rc<Vec<Vec<Pixels>>>,
 }
@@ -467,12 +634,14 @@ impl LayoutCache {
         align: Align,
         width: Pixels,
         placeholder: bool,
+        window: Option<(usize, usize)>,
     ) -> Option<(Rc<Vec<Row>>, Rc<Vec<Vec<Pixels>>>)> {
         let c = self.rows.get(&id)?;
         let hit = Rc::ptr_eq(&c.lines, lines)
             && c.align == align
             && c.width_bits == f32::from(width).to_bits()
-            && c.placeholder == placeholder;
+            && c.placeholder == placeholder
+            && c.window == window;
         #[cfg(test)]
         if hit {
             self.rows_reused
@@ -489,6 +658,7 @@ impl LayoutCache {
         align: Align,
         width: Pixels,
         placeholder: bool,
+        window: Option<(usize, usize)>,
         rows: Rc<Vec<Row>>,
         tops: Rc<Vec<Vec<Pixels>>>,
     ) {
@@ -499,6 +669,7 @@ impl LayoutCache {
                 align,
                 width_bits: f32::from(width).to_bits(),
                 placeholder,
+                window,
                 rows: rows.clone(),
                 tops,
             },
@@ -688,6 +859,10 @@ pub struct RichTextElement {
     /// element publishes the resolved range on [`TextLayout::window`]. Every other caller
     /// keeps `false`, the whole-block path.
     pub window_rows: bool,
+    /// The rows this far beyond the mask are built too (the note page's scroll overdraw):
+    /// they are not painted, but a hit test or drag target just off the viewport still reads
+    /// exact geometry.
+    pub overdraw: Pixels,
 }
 
 /// One hard line's visual rows in a block's height map: enough to find a row by position
@@ -811,6 +986,100 @@ impl Prepared {
         let first = self.row_at_y(top).min(self.rows.len());
         let end = self.row_at_top(bottom).min(self.rows.len());
         (first, end.saturating_sub(first))
+    }
+
+    /// The top of `row`, relative to the block: the sum of the earlier rows inside its line
+    /// (the line height per row when the line is uniform).
+    fn row_top(&self, row: usize) -> Pixels {
+        let Some(li) = self
+            .line_rows
+            .partition_point(|l| l.first <= row)
+            .checked_sub(1)
+        else {
+            return px(0.);
+        };
+        let Some(line) = self.line_rows.get(li) else {
+            return px(0.);
+        };
+        let local = row.saturating_sub(line.first).min(line.rows);
+        if line.uniform {
+            line.top + self.line_height * local as f32
+        } else {
+            line.top
+                + self.rows[line.first..line.first + local]
+                    .iter()
+                    .map(|(h, _)| *h)
+                    .sum::<Pixels>()
+        }
+    }
+
+    /// Rows `first..first + count` as `Row`s (absolute `y`) and their per-line tops. Only the
+    /// window's wrap boundaries are read: the row map this frame does not walk the block.
+    fn build_window(
+        &self,
+        first: usize,
+        count: usize,
+        width: Pixels,
+        align: Align,
+        placeholder: bool,
+    ) -> (Rc<Vec<Row>>, Rc<Vec<Vec<Pixels>>>) {
+        let end = first.saturating_add(count).min(self.rows.len());
+        let mut rows = Vec::with_capacity(end.saturating_sub(first));
+        let mut tops: Vec<Vec<Pixels>> = vec![Vec::new(); self.lines.len()];
+        let mut at = first;
+        while at < end {
+            let li = self
+                .line_rows
+                .partition_point(|l| l.first <= at)
+                .saturating_sub(1);
+            let Some(line) = self.line_rows.get(li) else {
+                break;
+            };
+            let Some((start, wrapped)) = self.lines.get(li) else {
+                break;
+            };
+            let local_from = at - line.first;
+            let local_to = (end - line.first).min(line.rows);
+            let line_align = if align == Align::Left && bidi::rtl_line(&wrapped.text) {
+                Align::Right
+            } else {
+                align
+            };
+            let mut y = self.row_top(at);
+            for r in local_from..local_to {
+                let (a, xa) = row_start_byte(wrapped, r);
+                let (b, xb) = row_start_byte(wrapped, r + 1);
+                let rw = xb - xa;
+                let align_dx = match line_align {
+                    Align::Left => px(0.),
+                    Align::Center => ((width - rw) / 2.).max(px(0.)),
+                    Align::Right => (width - rw).max(px(0.)),
+                };
+                let (ra, rb) = if placeholder {
+                    (0, 0)
+                } else {
+                    (start + a, start + b)
+                };
+                let (h, base_dy) = self.rows[line.first + r];
+                tops[li].push(y + base_dy);
+                rows.push(Row {
+                    range: ra..rb,
+                    hard: li,
+                    y,
+                    h,
+                    base_dy,
+                    x0: xa,
+                    x1: xb,
+                    align_dx,
+                });
+                y += h;
+            }
+            at = line.first + local_to;
+            if local_to <= local_from {
+                break;
+            }
+        }
+        (Rc::new(rows), Rc::new(tops))
     }
 }
 
@@ -2203,89 +2472,124 @@ impl Element for RichTextElement {
         let text_origin = point(bounds.left() - sx, bounds.top());
         let lh = p.line_height;
         let showing_placeholder = self.text.is_empty();
-        // Rows depend only on the shaped lines, the alignment, the width and whether the
-        // placeholder is shown: a scroll or a blink reuses them instead of walking every line.
-        let cached = self.cache.borrow().rows_for(
-            self.id,
-            &p.lines,
-            self.align,
-            bounds.size.width,
-            showing_placeholder,
-        );
-        let (rows, tops) = if let Some(hit) = cached {
-            hit
-        } else {
-            let mut rows = Vec::new();
-            let mut tops: Vec<Vec<Pixels>> = vec![Vec::new(); p.lines.len()];
-            let mut y = px(0.);
-            let mut heights = p.rows.iter();
-            for (hi, (start, line)) in p.lines.iter().enumerate() {
-                let layout = &line.unwrapped_layout;
-                let mut bounds_ix = row_starts(line);
-                bounds_ix.push((line.len(), layout.width));
-                // A line that reads right to left keeps the default (left)
-                // alignment against the right edge, as the platform text views do.
-                let align = if self.align == Align::Left && bidi::rtl_line(&line.text) {
-                    Align::Right
-                } else {
-                    self.align
-                };
-                for w in bounds_ix.windows(2) {
-                    let (a, xa) = w[0];
-                    let (b, xb) = w[1];
-                    let width = xb - xa;
-                    let align_dx = match align {
-                        Align::Left => px(0.),
-                        Align::Center => ((bounds.size.width - width) / 2.).max(px(0.)),
-                        Align::Right => (bounds.size.width - width).max(px(0.)),
-                    };
-                    let (ra, rb) = if showing_placeholder {
-                        (0, 0)
-                    } else {
-                        (start + a, start + b)
-                    };
-                    let (h, base_dy) = heights.next().copied().unwrap_or((lh, px(0.)));
-                    tops[hi].push(y + base_dy);
-                    rows.push(Row {
-                        range: ra..rb,
-                        hard: hi,
-                        y,
-                        h,
-                        base_dy,
-                        x0: xa,
-                        x1: xb,
-                        align_dx,
-                    });
-                    y += h;
-                }
-            }
-            let rows = Rc::new(rows);
-            let tops = Rc::new(tops);
-            self.cache.borrow_mut().remember_rows(
+        // The note page builds the mask's rows only (phase 2b); a whole-block caller builds
+        // every row and keeps it in `CachedRows`, since a scroll or a blink reuses it instead
+        // of walking every line.
+        let windowed = self.window_rows;
+        let (rows, tops, paint_window, build_first) = if windowed {
+            let mask = window.content_mask().bounds;
+            let (top, bottom) = (mask.top() - bounds.top(), mask.bottom() - bounds.top());
+            // Painted: what the mask shows. Built: the page's overdraw too, so a hit test or
+            // a drag target just off the viewport reads exact rows; those extra rows are
+            // built and published, never painted.
+            let (first, count) = p.window_rows(top, bottom);
+            let (build_first, build_count) =
+                p.window_rows(top - self.overdraw, bottom + self.overdraw);
+            let window = (build_first, build_count);
+            let cached = self.cache.borrow().rows_for(
                 self.id,
                 &p.lines,
                 self.align,
                 bounds.size.width,
                 showing_placeholder,
-                rows.clone(),
-                tops.clone(),
+                Some(window),
             );
-            (rows, tops)
+            let (rows, tops) = if let Some(hit) = cached {
+                hit
+            } else {
+                let (rows, tops) = p.build_window(
+                    build_first,
+                    build_count,
+                    bounds.size.width,
+                    self.align,
+                    showing_placeholder,
+                );
+                self.cache.borrow_mut().remember_rows(
+                    self.id,
+                    &p.lines,
+                    self.align,
+                    bounds.size.width,
+                    showing_placeholder,
+                    Some(window),
+                    rows.clone(),
+                    tops.clone(),
+                );
+                (rows, tops)
+            };
+            (rows, tops, Some(RowWindow { first, count }), build_first)
+        } else {
+            let cached = self.cache.borrow().rows_for(
+                self.id,
+                &p.lines,
+                self.align,
+                bounds.size.width,
+                showing_placeholder,
+                None,
+            );
+            let (rows, tops) = if let Some(hit) = cached {
+                hit
+            } else {
+                let mut rows = Vec::new();
+                let mut tops: Vec<Vec<Pixels>> = vec![Vec::new(); p.lines.len()];
+                let mut y = px(0.);
+                let mut heights = p.rows.iter();
+                for (hi, (start, line)) in p.lines.iter().enumerate() {
+                    let layout = &line.unwrapped_layout;
+                    let mut bounds_ix = row_starts(line);
+                    bounds_ix.push((line.len(), layout.width));
+                    // A line that reads right to left keeps the default (left)
+                    // alignment against the right edge, as the platform text views do.
+                    let align = if self.align == Align::Left && bidi::rtl_line(&line.text) {
+                        Align::Right
+                    } else {
+                        self.align
+                    };
+                    for w in bounds_ix.windows(2) {
+                        let (a, xa) = w[0];
+                        let (b, xb) = w[1];
+                        let width = xb - xa;
+                        let align_dx = match align {
+                            Align::Left => px(0.),
+                            Align::Center => ((bounds.size.width - width) / 2.).max(px(0.)),
+                            Align::Right => (bounds.size.width - width).max(px(0.)),
+                        };
+                        let (ra, rb) = if showing_placeholder {
+                            (0, 0)
+                        } else {
+                            (start + a, start + b)
+                        };
+                        let (h, base_dy) = heights.next().copied().unwrap_or((lh, px(0.)));
+                        tops[hi].push(y + base_dy);
+                        rows.push(Row {
+                            range: ra..rb,
+                            hard: hi,
+                            y,
+                            h,
+                            base_dy,
+                            x0: xa,
+                            x1: xb,
+                            align_dx,
+                        });
+                        y += h;
+                    }
+                }
+                let rows = Rc::new(rows);
+                let tops = Rc::new(tops);
+                self.cache.borrow_mut().remember_rows(
+                    self.id,
+                    &p.lines,
+                    self.align,
+                    bounds.size.width,
+                    showing_placeholder,
+                    None,
+                    rows.clone(),
+                    tops.clone(),
+                );
+                (rows, tops)
+            };
+            (rows, tops, None, 0)
         };
-        // The note page paints only the rows its mask shows; every other caller paints its
-        // whole block. The published row map stays whole: the caret, IME, find and Vim read
-        // it off the window, and the window only bounds what paint walks.
-        let paint_window = self.window_rows.then(|| {
-            let mask = window.content_mask().bounds;
-            // From the line extents, not a walk of every row: the same range the rows give,
-            // and the lookup phase 2b's pruned map is built on.
-            let (first, count) =
-                p.window_rows(mask.top() - bounds.top(), mask.bottom() - bounds.top());
-            RowWindow {
-                first: first.min(rows.len()),
-                count,
-            }
-        });
+        let first_row = build_first.min(p.rows.len());
         let mut layout = TextLayout {
             bounds: Bounds::new(
                 point(text_origin.x, bounds.top() - self.spec.drag_shift),
@@ -2295,19 +2599,24 @@ impl Element for RichTextElement {
             rows,
             tops,
             line_height: lh,
+            width: bounds.size.width,
+            align: self.align,
             mono: self.spec.mono,
             eqs: vec![],
             buttons: vec![],
             window: paint_window,
+            first_row,
+            total_rows: p.rows.len(),
+            line_rows: Rc::new(p.line_rows.clone()),
         };
         let mut placed = vec![];
         for e in p.eqs {
             let ri = layout.row_for(e.ix);
-            let Some(r) = layout.rows.get(ri) else {
+            let Some(r) = layout.row(ri) else {
                 continue;
             };
             let l = &layout.lines[r.hard].1.unwrapped_layout;
-            let x = layout.x_in_row(r, e.ix) - r.x0 + r.align_dx;
+            let x = layout.x_in_row(&r, e.ix) - r.x0 + r.align_dx;
             let base = (lh - l.ascent - l.descent) / 2. + l.ascent;
             let line_top = bounds.top() + r.y + r.base_dy;
             let origin = point(
@@ -2456,17 +2765,18 @@ impl Element for RichTextElement {
         let sx = prepaint.sx;
         let o = point(bounds.left() + dx - sx, bounds.top());
         if reflow.is_none() {
-            for (hi, first, count) in layout.painted_lines() {
+            for (hi, first, count, tops_at) in layout.painted_lines() {
                 let line = &layout.lines[hi].1;
                 let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
                 let first = first.min(tops.len());
-                let count = count.min(tops.len() - first);
+                let at = tops_at.min(tops.len());
+                let count = count.min(tops.len() - at);
                 let _ = if windowed {
                     line.paint_background_rows_window(
                         o,
                         lh,
                         first,
-                        &tops[first..first + count],
+                        &tops[at..at + count],
                         gpui_align(line),
                         Some(bounds),
                         window,
@@ -2521,7 +2831,8 @@ impl Element for RichTextElement {
                     if self.text.is_empty() {
                         vec![Bounds::new(bounds.origin, size(bounds.size.width, lh))]
                     } else {
-                        layout.rows[layout.window_range()]
+                        layout
+                            .rows
                             .iter()
                             .filter(|r| {
                                 r.range.start <= sel.end
@@ -2627,12 +2938,13 @@ impl Element for RichTextElement {
                 window.paint_quad(fill(eq.view, bg).corner_radii(px(4.)));
             }
         }
-        for (hi, first, count) in layout.painted_lines() {
+        for (hi, first, count, tops_at) in layout.painted_lines() {
             let (start, line) = &layout.lines[hi];
             let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
             let first = first.min(tops.len());
-            let count = count.min(tops.len() - first);
-            let rows = &tops[first..first + count];
+            let at = tops_at.min(tops.len());
+            let count = count.min(tops.len() - at);
+            let rows = &tops[at..at + count];
             if let Some(reflow) = reflow {
                 let units = reflow.units.borrow();
                 let base = *start;
