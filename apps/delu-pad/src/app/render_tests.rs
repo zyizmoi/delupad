@@ -16080,3 +16080,118 @@ fn a_cold_open_and_first_resize_at_off_stays_inside_one_frame(cx: &mut TestAppCo
     );
     crate::design::motion::set_test_level(None);
 }
+
+/// 代码编辑器快捷键 (docs/plans/code-editor-keys.md): ⌥↑/↓ moves the line in
+/// the code mode and the whole block in the standard mode, as one undoable step.
+#[gpui::test]
+fn code_editor_keys_move_the_line_while_standard_moves_the_block(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none\n\nsecond\n");
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    assert_eq!(blocks.len(), 2, "two body paragraphs: {blocks:?}");
+    let (a, b) = (blocks[0].0, blocks[1].0);
+    // A soft break inside the first paragraph: "one" and "two" are lines of
+    // one block, as the line commands need.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                crate::editor::core::Selection::caret(delu_doc::editor::core::Pos::new(a, 3));
+            e.core.insert_text("\ntwo");
+            e.core.break_coalescing();
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "one\ntwo");
+    assert_eq!(text_blocks(&ws, cx).len(), 2);
+    // Code mode on: the last line of the first block moves into the next block.
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = true;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, a, 5, 5);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("alt-down");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "one");
+    assert_eq!(body_text(&ws, cx, b), "two\nsecond");
+    // One undo brings the line back.
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "one\ntwo");
+    assert_eq!(body_text(&ws, cx, b), "second");
+    // Standard mode: the same key moves the whole block below the next one.
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = false;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, a, 5, 5);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("alt-down");
+    draw(cx, &ws, (1200., 800.));
+    let order: Vec<delu_doc::model::BlockId> =
+        text_blocks(&ws, cx).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(order, vec![b, a], "the block moved, not a line");
+    assert_eq!(body_text(&ws, cx, a), "one\ntwo");
+}
+
+/// The code editor's keys live in their own context, after the standard table:
+/// same depth, later binding, so they win the strokes they share
+/// (docs/plans/code-editor-keys.md §3.1).
+#[gpui::test]
+fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::editor::keymap::bind_keys(cx);
+        let bindings = cx.key_bindings();
+        let keymap = bindings.borrow();
+        let has = |name: &str| {
+            keymap.bindings().any(|b| {
+                b.action().name() == name
+                    && b.predicate()
+                        .is_some_and(|p| p.to_string().contains("EditorCode"))
+            })
+        };
+        for name in [
+            "editor::MoveLinesUp",
+            "editor::MoveLinesDown",
+            "editor::DuplicateLinesUp",
+            "editor::DuplicateLinesDown",
+            "editor::DeleteLine",
+            "editor::InsertLineBelow",
+            "editor::InsertLineAbove",
+            "editor::SelectLine",
+            "editor::JoinLines",
+            "editor::IndentLines",
+            "editor::OutdentLines",
+            "editor::ToggleCase",
+        ] {
+            assert!(has(name), "{name} has a code-mode binding");
+        }
+        // The plain arrow moves are the strokes the whole mode hinges on.
+        let alt_arrow = |name: &str, key: &str| {
+            keymap.bindings().any(|b| {
+                b.action().name() == name
+                    && b.keystrokes().first().is_some_and(|k| {
+                        k.key() == key
+                            && k.modifiers().alt
+                            && !k.modifiers().shift
+                            && !k.modifiers().control
+                            && !k.modifiers().platform
+                    })
+            })
+        };
+        assert!(alt_arrow("editor::MoveLinesDown", "down"));
+        assert!(alt_arrow("editor::MoveLinesUp", "up"));
+    });
+}
