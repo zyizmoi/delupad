@@ -405,6 +405,12 @@ impl PageInner {
 pub struct NotePageElement {
     state: PageState,
     render_item: Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static>,
+    /// Phase 4: decorations the page hosts itself at a row's origin (fold buttons, and the
+    /// rest of the row-anchored set as they move here), as `(offset, size, element)`.
+    decorations: Box<
+        dyn FnMut(usize, &mut Window, &mut App) -> Vec<(Point<Pixels>, Size<Pixels>, AnyElement)>
+            + 'static,
+    >,
     style: StyleRefinement,
 }
 
@@ -412,16 +418,24 @@ pub struct NotePageElement {
 pub struct PagePrepaint {
     hitbox: Hitbox,
     items: Vec<AnyElement>,
+    decorations: Vec<AnyElement>,
 }
 
 /// Builds the note page element.
 pub fn note_page(
     state: PageState,
     render_item: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    decorations: impl FnMut(
+        usize,
+        &mut Window,
+        &mut App,
+    ) -> Vec<(Point<Pixels>, Size<Pixels>, AnyElement)>
+    + 'static,
 ) -> NotePageElement {
     NotePageElement {
         state,
         render_item: Box::new(render_item),
+        decorations: Box::new(decorations),
         style: StyleRefinement::default(),
     }
 }
@@ -489,6 +503,7 @@ impl Element for NotePageElement {
             return PagePrepaint {
                 hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
                 items: vec![],
+                decorations: vec![],
             };
         }
 
@@ -577,15 +592,31 @@ impl Element for NotePageElement {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let mask = ContentMask { bounds };
         let mut at = origin;
+        let mut decorations = Vec::new();
         for (el, ix) in items.iter_mut().zip(top.item_ix..) {
             window.with_content_mask(Some(mask), |window| {
                 el.prepaint_at(at, window, cx);
             });
+            for (offset, size, mut dec) in (self.decorations)(ix, window, cx) {
+                dec.layout_as_root(
+                    gpui::size(
+                        AvailableSpace::Definite(size.width),
+                        AvailableSpace::Definite(size.height),
+                    ),
+                    window,
+                    cx,
+                );
+                window.with_content_mask(Some(mask), |window| {
+                    dec.prepaint_at(at + offset, window, cx);
+                });
+                decorations.push(dec);
+            }
             at.y += state.0.borrow().heights[ix];
         }
         PagePrepaint {
             hitbox,
             items: items.into_iter().collect(),
+            decorations,
         }
     }
 
@@ -621,6 +652,11 @@ impl Element for NotePageElement {
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for el in &mut prepaint.items {
+                el.paint(window, cx);
+            }
+            // Above the rows: the fold handler sits left of the text but its tooltip and
+            // hover state layer with the page's children.
+            for el in &mut prepaint.decorations {
                 el.paint(window, cx);
             }
         });

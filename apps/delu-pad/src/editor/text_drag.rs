@@ -1042,7 +1042,7 @@ impl Editor {
     }
 
     /// The page row of a block, including a container whose children are drawn inside it.
-    fn row_of_block(&self, id: BlockId) -> usize {
+    pub(super) fn row_of_block(&self, id: BlockId) -> usize {
         self.items
             .iter()
             .position(|item| match item {

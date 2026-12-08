@@ -1314,7 +1314,6 @@ impl Editor {
         }
         let r = R {
             ed: self,
-            row: usize::MAX,
             units: Rc::new(vec![]),
             eqnos: self.frame.eqnos.clone(),
             focused: false,
