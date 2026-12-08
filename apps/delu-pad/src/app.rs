@@ -1050,7 +1050,6 @@ impl Workspace {
                 #[cfg(target_os = "android")]
                 {
                     w.android_back_install(window, cx);
-                    window.set_back_enabled(false);
                 }
             });
         }
@@ -2164,8 +2163,6 @@ impl Workspace {
     /// could not be saved first, see [`Self::save_before`]).
     pub fn try_open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let _s = crate::devtools::span("try-open");
-        #[cfg(target_os = "android")]
-        window.set_back_enabled(true);
         // Another page asked for while a big one is read (the one on screen included): that one
         // is not opened when it is ready.
         if self.opening.as_deref().is_some_and(|o| o != id) {
@@ -4102,8 +4099,6 @@ impl Workspace {
         // layers on a phone-sized page get a browser entry; Android's back stays the app's
         #[cfg(target_family = "wasm")]
         self.web_sync_layer();
-        #[cfg(target_os = "android")]
-        self.android_sync_back(window, cx);
         self.shell_home(window, cx);
         // An overlay above the page takes the editor's floating block UI with it. GPUI paints
         // deferred draws after the whole tree, so a deferred handle would sit over the drawer or
