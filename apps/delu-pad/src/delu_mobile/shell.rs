@@ -1799,6 +1799,9 @@ impl Workspace {
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
             .unwrap_or_default();
         let count = self.reader.live().count();
+        // a check that landed nothing says so here for a moment, where the phone keeps Delu's
+        // status (the dock is under the keyboard while the toolbar is up)
+        let notice = self.reader.notice_text();
         let (ink, ink2) = (c(Token::Ink), c(Token::Ink2));
         let record_more = self.more_btn_bounds.clone();
         div()
@@ -1890,7 +1893,10 @@ impl Workspace {
                                     18.,
                                     ink,
                                 ))
-                                .child(count.to_string())
+                                .when(notice.is_some(), |d| {
+                                    d.debug_selector(|| "phone-count-notice".into())
+                                })
+                                .child(notice.map_or_else(|| count.to_string(), str::to_owned))
                                 .on_click(
                                     cx.listener(|w, _, window, cx| {
                                         w.reader_toggle_notes(window, cx)
@@ -1956,6 +1962,8 @@ impl Workspace {
         let count = self.reader.live().count();
         let reading = (self.reader.status == crate::delu_reader::state::Status::Reading)
             .then_some(self.reader.read_to.unwrap_or(1));
+        let notice = self.reader.notice_text();
+        let check_pressed = self.mobile.check_press.get() == Some(super::CheckSpot::Dock);
         let (w1, w2, w3, w4, w5) = (ws.clone(), ws.clone(), ws.clone(), ws.clone(), ws);
         let actions = BottomBarActions {
             search: Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -1982,9 +1990,12 @@ impl Workspace {
             &kinds,
             reading,
             self.reader.consent_held,
+            notice,
             safe,
             super::env(cx).size.0,
             self.shell.check_hop(window),
+            check_pressed,
+            self.mobile.check_dock.clone(),
             actions,
         )
     }

@@ -59,6 +59,21 @@ pub(crate) enum Status {
     Reading,
 }
 
+/// How long a check's end notice stays up, ms. One timer, then the status goes back to the facts.
+pub(crate) const NOTICE_MS: u64 = 4_000;
+
+/// The short end of a manual Check me: "nothing to add" after a run that landed no note. The
+/// status line says it for [`NOTICE_MS`], then the notes and the count speak again (design-notes
+/// §5: "Nothing to add" is a normal result; design/motion.md, "Check me", Done).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Notice {
+    pub(crate) text: &'static str,
+    /// When it was set, ms on the app clock.
+    pub(crate) at_ms: u64,
+    /// The note it is about: another note takes it away at once.
+    pub(crate) path: Option<String>,
+}
+
 /// What a Check me run has seen of its reply, for the status text. The text it shows is a snapshot
 /// the once-a-second tick refreshes (Article 4: a number that changes at most once a second), so
 /// the line never flickers however fast the cards arrive.
@@ -417,6 +432,9 @@ pub(crate) struct DeluReader {
     /// The last thing that went wrong, as the status line said it. While `error` is still this,
     /// Delu's mark is the worried one ([`State::troubled`]); a hint or "stopped" is not a failure.
     pub(crate) failure: Option<String>,
+    /// The short end of a manual Check me that landed nothing ("nothing to add"), for a few
+    /// seconds. One timer clears it; no frame is requested while it waits.
+    pub(crate) notice: Option<Notice>,
     /// A newer Delu Pad changed this vault's data format: the reader reads, and writes nothing.
     pub(crate) read_only: bool,
     /// Measured card heights, by id.
@@ -496,6 +514,7 @@ impl DeluReader {
             window_sub: None,
             error: None,
             failure: None,
+            notice: None,
             read_only: false,
             heights: Rc::default(),
             wake: None,
@@ -549,6 +568,9 @@ impl DeluReader {
         if let Some(e) = &self.error {
             return e.clone();
         }
+        if let Some(t) = self.notice_text() {
+            return t.to_owned();
+        }
         let n = self.live().count();
         let pts = self.open_points();
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
@@ -564,6 +586,19 @@ impl DeluReader {
             parts.push(plural(pts, "open point"));
         }
         parts.join(" \u{b7} ")
+    }
+
+    /// The short end of a check, while the status line may show it: not during a read, not over a
+    /// failure or a hold, and never on another note than the one it is about.
+    pub(crate) fn notice_text(&self) -> Option<&str> {
+        let n = self.notice.as_ref()?;
+        if self.status == Status::Reading || self.read_only || self.consent_held {
+            return None;
+        }
+        if n.path.as_deref() != self.path.as_deref() {
+            return None;
+        }
+        Some(n.text)
     }
 
     /// The status line is saying that something Delu tried went wrong (a failed read, a model that
