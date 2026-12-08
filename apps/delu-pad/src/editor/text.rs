@@ -3055,7 +3055,9 @@ impl Element for RichTextElement {
                 }
                 for part in parts {
                     for seg in self.painted_range(layout, reflow, part) {
-                        window.paint_quad(fill(seg.bounds, Theme::selection().opacity(seg.ink)));
+                        // The selection follows its words but keeps its fill: a fading word must
+                        // not take the selection or the caret out of sight with it.
+                        window.paint_quad(fill(seg.bounds, Theme::selection()));
                     }
                 }
             }
