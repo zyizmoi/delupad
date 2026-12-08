@@ -2580,6 +2580,40 @@ fn back_on_a_fresh_note_goes_to_the_library(cx: &mut TestAppContext) {
     );
 }
 
+/// Android's system back (spec 6.3 case 5 then 6): a note whose history is empty goes to the
+/// library as a step, not a move, so the back stack stays empty and the next press is unhandled
+/// and the system leaves the app. The button's `nav_dest` (always Some for Back) must not decide
+/// it: that made every press "history", which bounced between the note and the library.
+#[gpui::test]
+fn android_back_from_a_fresh_note_leaves_after_the_library(cx: &mut TestAppContext) {
+    use crate::nav_history::{BackStep, Dir, Place};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
+    ws.update_in(cx, |w, window, cx| {
+        // a window that opened on the note: one place, nothing behind it
+        w.nav = Default::default();
+        w.nav_here(cx);
+        assert_eq!(w.android_back_step(window, cx), BackStep::Library);
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Default);
+        assert!(
+            w.nav.peek(Dir::Back, |_| true).is_none(),
+            "Back added a back entry: the next press would return to the note"
+        );
+        assert_eq!(
+            w.nav.peek(Dir::Forward, |_| true).cloned(),
+            Some(Place::Note(note.clone())),
+            "Forward returns to the note it left"
+        );
+        assert_eq!(w.android_back_step(window, cx), BackStep::Unhandled);
+        // From here the press leaves: Android moves the task to the background, so nothing in the
+        // app moves (the host test platform has no task to move).
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Default);
+    });
+}
+
 /// The sidebar builds the rows in view, whatever the library's size, and its model is rebuilt
 /// when the library or the unfolded folders change, not by a frame (perf-shell-plan.md, batch 3).
 #[gpui::test]
@@ -16127,6 +16161,37 @@ fn dragging_the_page_thumb_lands_the_page_where_the_thumb_goes(cx: &mut TestAppC
     assert!(
         (f - 0.5).abs() < 0.12,
         "the drag stopped at {f} ({offset:?} of {content:?} less {view_h:?})"
+    );
+}
+
+/// No held text drag must not look up a block's page row: the lookup scans every page row, and
+/// a table cell is never a row, so it ran the whole document per cell per frame on the scroll
+/// path (plan §14 follow-up). Counts lookups, never times.
+#[gpui::test]
+fn a_table_draw_without_a_text_drag_looks_up_no_page_rows(cx: &mut TestAppContext) {
+    let mut text = String::from("# N\n\n| a | b |\n|---|---|\n| c | d |\n\n");
+    for i in 0..400 {
+        text.push_str(&format!("paragraph {i} with a few words on the page\n\n"));
+    }
+    let (ws, cx) = open_with_text(cx, &text);
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            e.cache
+                .borrow()
+                .iter()
+                .any(|(id, _)| e.core.text_of(*id).is_some_and(|t| t.text == "c"))
+        }),
+        "the table's cells were drawn"
+    );
+    let _ = crate::editor::take_row_lookups();
+    draw(cx, &ws, (1200., 800.));
+    draw(cx, &ws, (1200., 800.));
+    let lookups = crate::editor::take_row_lookups();
+    assert_eq!(
+        lookups, 0,
+        "with no text drag the drag paint shift must not resolve a page row"
     );
 }
 
