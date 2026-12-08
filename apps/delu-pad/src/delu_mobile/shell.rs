@@ -187,9 +187,10 @@ impl DrawerFlow {
     pub(crate) fn p(&self) -> f32 {
         self.p
     }
-    /// A finger owns the drawer (frames come from its events, not a settle).
-    pub(crate) fn dragging(&self) -> bool {
-        self.drag.is_some_and(|d| d.claimed)
+    /// A finger's pan is being tracked, claimed or still deciding its axis. The list's vertical
+    /// scroll is tracked too, so the release can forget it.
+    pub(crate) fn has_drag(&self) -> bool {
+        self.drag.is_some()
     }
 
     /// Lands at once: the layout no longer shows a drawer, or Off.
@@ -202,9 +203,12 @@ impl DrawerFlow {
     /// Starts (or retargets) the settle toward `open`. Off lands at once; a settle already going
     /// the same way is left alone.
     pub(crate) fn show(&mut self, open: bool, over: std::time::Duration) {
-        if self.drag.is_some() {
+        // Only a claimed drag owns the drawer. An unclaimed one is the list's vertical scroll:
+        // it must not hold the settle, or a drawer closed after a scroll would never leave.
+        if self.drag.is_some_and(|d| d.claimed) {
             return;
         }
+        self.drag = None;
         let to = if open { 1. } else { 0. };
         if self.run.is_some_and(|r| r.to == to) {
             return;
@@ -226,17 +230,21 @@ impl DrawerFlow {
     /// One frame: advances a settle or lets a still finger's edge settle flat. True when another
     /// frame is due.
     pub(crate) fn tick(&mut self) -> bool {
-        if let Some(d) = self.drag.as_mut() {
+        // A claimed drag owns the drawer until the finger lifts; an unclaimed one (the list's
+        // vertical scroll) owns nothing, even if its release never arrives.
+        if let Some(mut d) = self.drag.filter(|d| d.claimed) {
             let idle = web_time::Instant::now().saturating_duration_since(d.at);
             if idle >= std::time::Duration::from_millis(80) && d.v != 0. {
                 d.v *= 0.5;
                 if d.v.abs() < 0.02 {
                     d.v = 0.;
                 }
+                self.drag = Some(d);
                 return true;
             }
             return false;
         }
+        self.drag = None;
         let Some(run) = self.run else { return false };
         match motion::drawer_flow(run.from, run.to, run.v0, motion::since(run.at), run.over) {
             Some(p) => {
@@ -254,7 +262,7 @@ impl DrawerFlow {
     /// The leading edge's bow this frame, px into the page: T3's arc across a settle, the finger's
     /// speed while it drags. Zero at rest, so no path is built.
     pub(crate) fn bend(&self) -> f32 {
-        if let Some(d) = self.drag {
+        if let Some(d) = self.drag.filter(|d| d.claimed) {
             return motion::drag_bend(d.v);
         }
         let Some(run) = self.run else { return 0. };
@@ -305,13 +313,12 @@ impl DrawerFlow {
     }
 
     /// The finger lifted: the drawer settles open or shut from where it is, carrying the finger's
-    /// speed (clamped so it cannot pass the end). Returns whether it stays open.
-    pub(crate) fn release(&mut self) -> bool {
-        let Some(d) = self.drag.take() else {
-            return self.p >= 0.5;
-        };
+    /// speed (clamped so it cannot pass the end). `Some(open)` for a claimed drag; `None` for a
+    /// pan that was the list's (or none at all): it is forgotten and settles nothing.
+    pub(crate) fn release(&mut self) -> Option<bool> {
+        let d = self.drag.take()?;
         if !d.claimed {
-            return self.p >= 0.5;
+            return None;
         }
         // a flick decides even from the far side of the halfway point
         let open = if d.v.abs() > 1.2 {
@@ -340,7 +347,7 @@ impl DrawerFlow {
                 over,
             });
         }
-        open
+        Some(open)
     }
 }
 
@@ -1704,13 +1711,25 @@ impl Workspace {
                     ev.touch_phase,
                     gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled
                 ) {
-                    if w.mobile.drawer_flow.dragging() {
-                        let open = w.mobile.drawer_flow.release();
-                        if !open {
+                    // The finger is gone: forget its pan even when it was the list's vertical
+                    // scroll (unclaimed). A drag left behind would hold every later settle and
+                    // leave the drawer on screen after it was closed.
+                    let released = if w.mobile.drawer_flow.has_drag() {
+                        w.mobile.drawer_flow.release()
+                    } else {
+                        None
+                    };
+                    match released {
+                        Some(false) => {
                             w.mobile.drawer = false;
+                            window.request_animation_frame();
+                            cx.notify();
                         }
-                        window.request_animation_frame();
-                        cx.notify();
+                        Some(true) => {
+                            window.request_animation_frame();
+                            cx.notify();
+                        }
+                        None => {}
                     }
                 } else if w.mobile.drawer_flow.drag_by(d.0, d.1, width) {
                     cx.stop_propagation();

@@ -1499,6 +1499,61 @@ fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContex
     crate::delu_mobile::set_keyboard(0.);
 }
 
+/// Owner, 8 Dec 2026: after opening the sidebar and making a new note, the sidebar could not be
+/// closed. A finger's vertical scroll over the drawer's list (to find the new note) left an
+/// unclaimed pan in `DrawerFlow`; every later settle was then refused, so the drawer stayed on
+/// screen while the app thought it was shut, and the next page drew it too.
+#[gpui::test]
+fn a_finger_scroll_over_the_phone_drawer_does_not_wedge_it_open(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota.\n\nAnd the cost lands on the rent.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    // Pin the settle at its end: the close lands on the frame that starts it, so this test is
+    // about the pan's bookkeeping, not the curve.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_some(),
+        "the drawer is open"
+    );
+    // A finger pans the list up: scroll steps with no sideways movement, so the drawer never
+    // claims them and they stay the list's.
+    let pan = |phase| gpui::ScrollEvent {
+        position: gpui::point(gpui::px(150.), gpui::px(500.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: phase,
+        source: gpui::ScrollSource::Touch,
+    };
+    for phase in [
+        gpui::TouchPhase::Started,
+        gpui::TouchPhase::Moved,
+        gpui::TouchPhase::Ended,
+    ] {
+        cx.simulate_event(pan(phase));
+        cx.run_until_parked();
+    }
+    // The close, through the toggle the owner tapped.
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the toggle shuts it after a scroll"
+    );
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_none(),
+        "the drawer leaves the screen after a scroll"
+    );
+    crate::design::motion::freeze(None);
+}
+
 /// B4: the palette opens with its field focused. After the phone drawer took the IME down as it
 /// opened (or the system Back hid it), the palette asks for it back inside the opening gesture:
 /// before, the field had the focus and no IME, and `input text`/keyevents reached nothing.
