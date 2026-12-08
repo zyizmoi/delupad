@@ -58,6 +58,10 @@ pub(crate) struct MobileUi {
     /// The platform's own counter lives behind GPUI's window in the test platform, not in the app.
     #[cfg(test)]
     pub(crate) keyboard_hides: u32,
+    /// Test recorder: soft-keyboard show requests (the palette asking for its field's IME when
+    /// the drawer had taken it down). Same reason as [`Self::keyboard_hides`].
+    #[cfg(test)]
+    pub(crate) keyboard_requests: u32,
     /// The drawer was open at the last frame: it opens onto the current note's row once.
     pub(crate) drawer_shown: bool,
     /// The drawer is in its first frame of opening.

@@ -356,12 +356,7 @@ impl Workspace {
                                     crate::design::icon("x", 16., color(Token::Ink2))
                                         .into_any_element()
                                 } else {
-                                    crate::design::Kbd::new(if crate::shortcuts::mac() {
-                                        "\u{2318}."
-                                    } else {
-                                        "\u{2303}\u{21e7}\u{21b5}"
-                                    })
-                                    .into_any_element()
+                                    crate::design::Kbd::new(crate::focus::hint()).into_any_element()
                                 }),
                         ),
                 )
@@ -395,11 +390,7 @@ impl Workspace {
                     .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
                     .on_click(cx.listener(|w, _, window, cx| w.leave_focus(window, cx)))
                     .child("Focus")
-                    .child(crate::design::Kbd::new(if crate::shortcuts::mac() {
-                        "\u{2318}."
-                    } else {
-                        "\u{2303}\u{21e7}\u{21b5}"
-                    })),
+                    .child(crate::design::Kbd::new(crate::focus::hint())),
             )
             .into_any_element()
     }
