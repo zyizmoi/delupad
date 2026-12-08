@@ -186,6 +186,7 @@ fn caption_label(id: BlockId, text: &str) -> RichTextElement {
         scroll: None,
         fit_content: false,
         window_rows: false,
+        overdraw: gpui::px(0.),
     }
 }
 
