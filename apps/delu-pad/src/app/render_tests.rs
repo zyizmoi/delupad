@@ -1494,6 +1494,140 @@ fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContex
     crate::delu_mobile::set_keyboard(0.);
 }
 
+/// B4: the palette opens with its field focused. After the phone drawer took the IME down as it
+/// opened (or the system Back hid it), the palette asks for it back inside the opening gesture:
+/// before, the field had the focus and no IME, and `input text`/keyevents reached nothing.
+#[gpui::test]
+fn the_palette_asks_for_the_keyboard_the_drawer_took_away(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    // the drawer takes the keyboard as it opens over the note
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    let (hides, asks) = ws.read_with(cx, |w, _| {
+        (w.mobile.keyboard_hides, w.mobile.keyboard_requests)
+    });
+    assert_eq!(hides, 1, "the drawer took the IME down");
+    // the drawer's search opens the palette (the path QA's round 2 took)
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.search_open, "the palette opened");
+        assert_eq!(
+            w.mobile.keyboard_requests,
+            asks + 1,
+            "the palette asks for the IME back"
+        );
+    });
+    // and the field takes the keys from the first frame (the desktop test platform's keyboard)
+    cx.simulate_keystrokes("a b c");
+    ws.read_with(cx, |w, cx| assert_eq!(w.search.read(cx).text, "abc"));
+}
+
+/// A render test's touch device: the phone shell, and whether a hardware keyboard has been seen
+/// (a physical key pressed since the on-screen keyboard last opened, design-notes 11.9).
+fn touch_device(cx: &mut TestAppContext, hardware_keyboard: bool) {
+    cx.update(|cx| {
+        crate::delu_mobile::set_touch_for_test(cx, true);
+        if hardware_keyboard {
+            let mut env = *cx.global::<crate::delu_mobile::Env>();
+            env.input.physical_key();
+            cx.set_global(env);
+        }
+    });
+}
+
+/// B3: key hints follow the platform, from one place (`shortcuts::key_hints`). A keyboardless
+/// touch screen draws none — the palette's caps and footer, the library menu's rows and the
+/// drawer's search hint; a phone with a hardware keyboard reads Ctrl+ off a Mac, never ⌘.
+#[gpui::test]
+fn key_hints_follow_the_platform(cx: &mut TestAppContext) {
+    use crate::shortcuts::{KeyHints, set_key_hints_for_test};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    touch_device(cx, false);
+    draw(cx, &ws, (390., 844.));
+    // the drawer's search hint
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("sb-search-hint").is_none(),
+        "a touch screen with no keyboard shows no key hint in the drawer"
+    );
+    // the library menu: Add folder and Settings carry none. Its trigger is in the drawer, which
+    // slides in; open the menu the way the trigger does, from the bounds it recorded.
+    assert!(
+        ws.read_with(cx, |w, _| w.library_trigger_bounds())
+            .is_some(),
+        "the drawer's library switcher is laid out"
+    );
+    ws.update(cx, |w, _| w.shell.lib_open = true);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("library-menu").is_some(),
+        "the library menu opened"
+    );
+    for cap in ["menu-shortcut-Ctrl+,", "menu-shortcut-⌘,"] {
+        assert!(
+            cx.debug_bounds(cap).is_none(),
+            "{cap}: no key hint without a keyboard"
+        );
+    }
+    ws.update(cx, |w, _| w.shell.lib_open = false);
+    draw(cx, &ws, (390., 844.));
+    // the palette: no caps and no teaching footer
+    ws.update_in(cx, |w, window, cx| {
+        w.mobile.drawer = false;
+        w.open_search(window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("pal-footer").is_none(),
+        "no footer hints without a keyboard"
+    );
+    assert!(
+        cx.debug_bounds("pal-cap-Ctrl").is_none() && cx.debug_bounds("pal-cap-⌘").is_none(),
+        "no key caps without a keyboard"
+    );
+
+    // a hardware keyboard: the PC notation, in the palette and the menu alike
+    touch_device(cx, true);
+    set_key_hints_for_test(Some(KeyHints::Pc));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("pal-cap-Ctrl").is_some(),
+        "Ctrl+ in the palette"
+    );
+    assert!(cx.debug_bounds("pal-cap-⌘").is_none(), "no ⌘ off a Mac");
+    assert!(
+        cx.debug_bounds("pal-footer").is_some(),
+        "the footer teaches the keys again"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.close_search(window, cx);
+        w.mobile.drawer = true;
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, _| w.shell.lib_open = true);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("menu-shortcut-Ctrl+,").is_some(),
+        "Ctrl+, in the library menu"
+    );
+    assert!(
+        cx.debug_bounds("menu-shortcut-⌘,").is_none(),
+        "and no ⌘, on the same row"
+    );
+    assert!(
+        cx.debug_bounds("sb-search-hint").is_some(),
+        "the drawer's search hint comes back with the keyboard"
+    );
+    set_key_hints_for_test(None);
+}
+
 #[gpui::test]
 fn trash_graph_and_folder_pages_close_back_to_the_note(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(
