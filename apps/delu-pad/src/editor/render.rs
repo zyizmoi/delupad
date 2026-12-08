@@ -100,6 +100,227 @@ fn outer_ring(color: Hsla) -> Div {
 }
 
 impl Editor {
+    /// Phase 4: the decorations the page element hosts itself, at a page row's origin.
+    /// Returns `(offset from the row's top-left, size, element)`: a page-root block's fold
+    /// button today; the row builder leaves it out for `env.root`.
+    pub(crate) fn page_decorations(
+        &mut self,
+        ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<(Point<Pixels>, Size<Pixels>, AnyElement)> {
+        let Some(Item::Block { path, .. }) = self.items.get(ix) else {
+            return vec![];
+        };
+        let [bi] = path.as_slice() else {
+            return vec![];
+        };
+        let Some(b) = self.core.doc.blocks.get(*bi) else {
+            return vec![];
+        };
+        let env = Env {
+            depth: 0,
+            width: self.layout.content,
+            ..TOP
+        };
+        let mut out = vec![];
+        if let Some((left, top, w, h, el)) = self.fold_button_body(b, env, false, cx) {
+            out.push((point(left, top), size(w, h), el));
+        }
+        // The block menu's plus and grip: hover-only, anchored to the row's top-left by its
+        // own `at()` wrapper, so the page hosts it unchanged at the row origin.
+        if self.handle_block() == Some(b.id) {
+            let first_line = match &b.kind {
+                BlockKind::Text
+                | BlockKind::Heading { .. }
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. } => self.spec_for_block(b, env).line_height,
+                // Level with the toolbar row at the block top.
+                BlockKind::Code { .. } => 32.,
+                _ => 26.,
+            };
+            if let Some(el) = self.handle(b.id, first_line, cx) {
+                out.push((Point::default(), Size::default(), el));
+            }
+        }
+        out
+    }
+
+    /// `.fold-handler`: the element without placement, for the page element to host at a
+    /// block's row (phase 4). Returns (left, top, width, height, element).
+    pub(super) fn fold_button_body(
+        &self,
+        b: &Block,
+        env: Env,
+        ghost: bool,
+        cx: &mut Context<Editor>,
+    ) -> Option<(Pixels, Pixels, Pixels, Pixels, AnyElement)> {
+        if env.cell || env.in_callout || ghost || !self.core.can_fold(b.id) {
+            return None;
+        }
+        if !b.folded && self.handle_block() != Some(b.id) {
+            return None;
+        }
+        let top = (self.spec_for_block(b, env).line_height - 16.) / 2.;
+        // Grid columns drop the padding; a quote's own children sit left of its bar.
+        let (left, pad) = match self.core.parent_of(b.id).map(|p| &p.kind) {
+            Some(BlockKind::Column { .. }) => (-20., 0.),
+            Some(BlockKind::Quote) => (-34., 2.),
+            _ => (-20., 2.),
+        };
+        let k = match self.fold_anim {
+            Some((id, t0)) if id == b.id => (t0.elapsed().as_secs_f32() / 0.2).min(1.),
+            _ => 1.,
+        };
+        let eased = 1. - (1. - k).powi(3);
+        let turn = if b.folded { eased } else { 1. - eased };
+        let id = b.id;
+        let el = div()
+            // A new id per state, so the open tooltip restarts with the new label.
+            .id((if b.folded { "unfold" } else { "fold" }, id.0))
+            .group("fold-handler")
+            .w(px(16. + pad))
+            .h(px(16.))
+            .pl(px(pad))
+            .cursor_default()
+            .child(
+                icon("triangle-down", 16., Theme::icon())
+                    .group_hover("fold-handler", |s| s.text_color(Theme::text()))
+                    .with_transformation(Transformation::rotate(radians(
+                        -std::f32::consts::FRAC_PI_2 * turn,
+                    ))),
+            )
+            .tip_above(
+                if b.folded {
+                    crate::settings::text("展开")
+                } else {
+                    crate::settings::text("收起")
+                },
+                None,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |e, _, window, cx| {
+                    cx.stop_propagation();
+                    let selection = (e.core.sel, e.core.block_sel);
+                    e.core.toggle_fold(id);
+                    e.core.fix_selection();
+                    e.keep_read_only_fold();
+                    e.fold_anim = Some((id, web_time::Instant::now()));
+                    if selection == (e.core.sel, e.core.block_sel) {
+                        e.changed_preserving_viewport(window, cx);
+                    } else {
+                        // A caret hidden by the fold was moved to its heading.
+                        e.changed(window, cx);
+                    }
+                }),
+            )
+            .into_any_element();
+        Some((px(left), px(top), px(16. + pad), px(16.), el))
+    }
+
+    /// The parent's `Shift` element moves a block by the live spring value,
+    /// not its settled target. Unbend exactly that value in the layout cache.
+    pub(super) fn drag_paint_shift(&self, id: BlockId) -> Pixels {
+        self.text_reflow_shift(id)
+            .map_or(px(0.), |((_, dy), _)| px(dy))
+    }
+    pub(super) fn spec_for_block(&self, b: &Block, env: Env) -> TextSpec {
+        if crate::settings::feishu() {
+            let mut spec = self.spec_for_feishu(b, env);
+            spec.drag_shift = self.drag_paint_shift(b.id);
+            return spec;
+        }
+
+        let st = theme::style();
+        let mut spec = TextSpec::body();
+        if env.cell {
+            spec.size = theme::doc_len(st.num("table.size"));
+            spec.line_height = theme::doc_len(st.num("table.line-height"));
+        }
+        if let BlockKind::Heading { level, .. } = b.kind {
+            let m = theme::heading_metrics(level);
+            spec.size = m.size;
+            spec.line_height = m.line_height;
+            spec.weight = theme::heading_weight(level);
+            if let Some(c) = theme::heading_color(level) {
+                spec.color = c;
+            }
+            let f = theme::heading_font(level);
+            if f != theme::body_font() {
+                spec.font = Some(f);
+            }
+        }
+        spec.dim_marks = env.quote;
+        if env.quote {
+            if let Some(c) = st.color("quote.color") {
+                spec.color = c;
+            }
+            spec.italic = st.flag("quote.italic");
+        }
+        if let Some(c) = env.color {
+            spec.color = c;
+        }
+        // design/mockup.html `.todo .prose`: 19 px on 1.55; done ones in ink-3, struck through
+        if let BlockKind::Todo { done } = b.kind {
+            spec.size = theme::doc_len(19.);
+            spec.line_height = theme::doc_len(29.45);
+            if done {
+                spec.color = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
+                spec.strike_all = true;
+            }
+        }
+        footnote_def_style(b, &mut spec, Theme::text_caption());
+        spec.drag_shift = self.drag_paint_shift(b.id);
+        spec
+    }
+    pub(super) fn spec_for_feishu(&self, b: &Block, env: Env) -> TextSpec {
+        // The feishu base only supplies defaults: whatever the theme sets wins, as on craft.
+        let st = theme::style();
+        let mut spec = TextSpec::body();
+        if env.cell {
+            spec.size = theme::doc_len(st.num("table.size"));
+            spec.line_height = theme::doc_len(st.num("table.line-height"));
+        }
+        if let BlockKind::Heading { level, .. } = b.kind {
+            let m = theme::heading_metrics(level);
+            spec.size = m.size;
+            spec.line_height = m.line_height;
+            spec.weight = theme::heading_weight(level);
+            spec.letter_spacing = spec.size * -0.02;
+            if let Some(c) = theme::heading_color(level) {
+                spec.color = c;
+            }
+            let f = theme::heading_font(level);
+            if f != theme::body_font() {
+                spec.font = Some(f);
+            }
+        }
+        // design/mockup.html `.callout .prose`: 18.5 px on 27.75
+        if env.in_callout && matches!(b.kind, BlockKind::Text) {
+            spec.size = theme::doc_len(18.5);
+            spec.line_height = theme::doc_len(27.75);
+        }
+        spec.dim_marks = env.quote;
+        if env.quote {
+            spec.italic = st.flag("quote.italic");
+        }
+        if let Some(c) = env.color {
+            spec.color = c;
+        }
+        // design/mockup.html `.todo .prose`: 19 px on 1.55; done ones in ink-3, struck through
+        if let BlockKind::Todo { done } = b.kind {
+            spec.size = theme::doc_len(19.);
+            spec.line_height = theme::doc_len(29.45);
+            if done {
+                spec.color = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
+                spec.strike_all = true;
+            }
+        }
+        footnote_def_style(b, &mut spec, Theme::text_caption());
+        spec
+    }
     /// Fill and radius of selected blocks: `.block.hovered` while the handle
     /// menu is open, else `.selected-mask`.
     pub(super) fn block_tint(&self) -> (Hsla, f32) {
@@ -306,6 +527,11 @@ pub(crate) fn equation_numbers(doc: &crate::model::Document) -> HashMap<BlockId,
 }
 
 impl R<'_> {
+    /// Delegates to [`Editor::spec_for_block`]: the page's decoration layer needs the same
+    /// look without an `R`.
+    fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
+        self.ed.spec_for_block(b, env)
+    }
     pub(super) fn text_el(
         &self,
         id: BlockId,
@@ -483,63 +709,6 @@ impl R<'_> {
     /// An empty body (a single empty paragraph) keeps its hint even while the caret is in the title.
     fn only_empty_block(&self, b: &Block) -> bool {
         matches!(self.ed.core.doc.blocks.as_slice(), [only] if only.id == b.id && b.text.is_empty() && b.children.is_empty())
-    }
-
-    /// The parent's `Shift` element moves a block by the live spring value,
-    /// not its settled target. Unbend exactly that value in the layout cache.
-    fn drag_paint_shift(&self, id: BlockId) -> Pixels {
-        self.ed
-            .text_reflow_shift(id)
-            .map_or(px(0.), |((_, dy), _)| px(dy))
-    }
-    fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
-        if crate::settings::feishu() {
-            let mut spec = self.spec_for_feishu(b, env);
-            spec.drag_shift = self.drag_paint_shift(b.id);
-            return spec;
-        }
-
-        let st = theme::style();
-        let mut spec = TextSpec::body();
-        if env.cell {
-            spec.size = theme::doc_len(st.num("table.size"));
-            spec.line_height = theme::doc_len(st.num("table.line-height"));
-        }
-        if let BlockKind::Heading { level, .. } = b.kind {
-            let m = theme::heading_metrics(level);
-            spec.size = m.size;
-            spec.line_height = m.line_height;
-            spec.weight = theme::heading_weight(level);
-            if let Some(c) = theme::heading_color(level) {
-                spec.color = c;
-            }
-            let f = theme::heading_font(level);
-            if f != theme::body_font() {
-                spec.font = Some(f);
-            }
-        }
-        spec.dim_marks = env.quote;
-        if env.quote {
-            if let Some(c) = st.color("quote.color") {
-                spec.color = c;
-            }
-            spec.italic = st.flag("quote.italic");
-        }
-        if let Some(c) = env.color {
-            spec.color = c;
-        }
-        // design/mockup.html `.todo .prose`: 19 px on 1.55; done ones in ink-3, struck through
-        if let BlockKind::Todo { done } = b.kind {
-            spec.size = theme::doc_len(19.);
-            spec.line_height = theme::doc_len(29.45);
-            if done {
-                spec.color = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
-                spec.strike_all = true;
-            }
-        }
-        footnote_def_style(b, &mut spec, Theme::text_caption());
-        spec.drag_shift = self.drag_paint_shift(b.id);
-        spec
     }
 
     /// A column of sibling blocks with collapsed margins and heading folding.
@@ -765,22 +934,25 @@ impl R<'_> {
             && self.ed.core.sel.head.block == b.id
             && !self.ed.core.in_block_mode();
         let selected = self.selected.contains(&b.id) || atomic_sel;
-        let handle =
-            (!env.cell && !env.in_callout && !self.ghost && self.ed.handle_block() == Some(b.id))
-                .then(|| {
-                    let first_line = match &b.kind {
-                        BlockKind::Text
-                        | BlockKind::Heading { .. }
-                        | BlockKind::Bullet
-                        | BlockKind::Ordered { .. }
-                        | BlockKind::Todo { .. } => self.spec_for(b, env).line_height,
-                        // Level with the toolbar row at the block top.
-                        BlockKind::Code { .. } => 32.,
-                        _ => 26.,
-                    };
-                    self.ed.handle(b.id, first_line, cx)
-                })
-                .flatten();
+        let handle = (!env.root
+            && !env.cell
+            && !env.in_callout
+            && !self.ghost
+            && self.ed.handle_block() == Some(b.id))
+        .then(|| {
+            let first_line = match &b.kind {
+                BlockKind::Text
+                | BlockKind::Heading { .. }
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. } => self.spec_for(b, env).line_height,
+                // Level with the toolbar row at the block top.
+                BlockKind::Code { .. } => 32.,
+                _ => 26.,
+            };
+            self.ed.handle(b.id, first_line, cx)
+        })
+        .flatten();
         // `.background-mask`: behind the block, inset like the selection
         // mask; a flattened subtree's rows continue it below.
         let bg =
@@ -831,7 +1003,8 @@ impl R<'_> {
             .child(content)
             .child(record_bounds(b.id, self.bounds.clone()))
             .children(handle)
-            .children(self.fold_button(b, env, cx))
+            // A page-root block's fold button is hosted by the page element (phase 4).
+            .children((!env.root).then(|| self.fold_button(b, env, cx)).flatten())
             .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
             .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
             .when(atomic_caret && self.focused, |d| {
@@ -852,71 +1025,15 @@ impl R<'_> {
     /// `.fold-handler`: an 18×16 box (2px left padding) 20px left of the
     /// block, shown while the block is hovered and always once folded. The
     /// triangle turns −90° over .2s ease-out.
+    /// The row places the fold button absolutely; the page element hosts it instead (phase 4).
     fn fold_button(&self, b: &Block, env: Env, cx: &mut Context<Editor>) -> Option<AnyElement> {
-        if env.cell || env.in_callout || self.ghost || !self.ed.core.can_fold(b.id) {
-            return None;
-        }
-        if !b.folded && self.ed.handle_block() != Some(b.id) {
-            return None;
-        }
-        let top = (self.spec_for(b, env).line_height - 16.) / 2.;
-        // Grid columns drop the padding; a quote's own children sit left of its bar.
-        let (left, pad) = match self.ed.core.parent_of(b.id).map(|p| &p.kind) {
-            Some(BlockKind::Column { .. }) => (-20., 0.),
-            Some(BlockKind::Quote) => (-34., 2.),
-            _ => (-20., 2.),
-        };
-        let k = match self.ed.fold_anim {
-            Some((id, t0)) if id == b.id => (t0.elapsed().as_secs_f32() / 0.2).min(1.),
-            _ => 1.,
-        };
-        let eased = 1. - (1. - k).powi(3);
-        let turn = if b.folded { eased } else { 1. - eased };
-        let id = b.id;
+        let (left, top, _w, _h, body) = self.ed.fold_button_body(b, env, self.ghost, cx)?;
         Some(
             div()
-                // A new id per state, so the open tooltip restarts with the new label.
-                .id((if b.folded { "unfold" } else { "fold" }, id.0))
-                .group("fold-handler")
                 .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(16. + pad))
-                .h(px(16.))
-                .pl(px(pad))
-                .cursor_default()
-                .child(
-                    icon("triangle-down", 16., Theme::icon())
-                        .group_hover("fold-handler", |s| s.text_color(Theme::text()))
-                        .with_transformation(Transformation::rotate(radians(
-                            -std::f32::consts::FRAC_PI_2 * turn,
-                        ))),
-                )
-                .tip_above(
-                    if b.folded {
-                        crate::settings::text("展开")
-                    } else {
-                        crate::settings::text("收起")
-                    },
-                    None,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |e, _, window, cx| {
-                        cx.stop_propagation();
-                        let selection = (e.core.sel, e.core.block_sel);
-                        e.core.toggle_fold(id);
-                        e.core.fix_selection();
-                        e.keep_read_only_fold();
-                        e.fold_anim = Some((id, web_time::Instant::now()));
-                        if selection == (e.core.sel, e.core.block_sel) {
-                            e.changed_preserving_viewport(window, cx);
-                        } else {
-                            // A caret hidden by the fold was moved to its heading.
-                            e.changed(window, cx);
-                        }
-                    }),
-                )
+                .left(left)
+                .top(top)
+                .child(body)
                 .into_any_element(),
         )
     }
@@ -3060,8 +3177,12 @@ impl Editor {
                     .on_drag_move(cx.listener(Self::file_drag_move))
                     .on_drop(cx.listener(Self::drop_files))
                     .child(
-                        super::page::note_page(self.page.clone(), cx.processor(Self::render_item))
-                            .size_full(),
+                        super::page::note_page(
+                            self.page.clone(),
+                            cx.processor(Self::render_item),
+                            cx.processor(Self::page_decorations),
+                        )
+                        .size_full(),
                     )
                     .children(caret_glide)
                     .children(hint),
@@ -3221,54 +3342,7 @@ fn divider(height: f32, color: Hsla) -> AnyElement {
 /// How long 放大 / 缩小's percentage stays before it fades (s).
 const ZOOM_BADGE: f32 = 1.;
 
-impl R<'_> {
-    fn spec_for_feishu(&self, b: &Block, env: Env) -> TextSpec {
-        // The feishu base only supplies defaults: whatever the theme sets wins, as on craft.
-        let st = theme::style();
-        let mut spec = TextSpec::body();
-        if env.cell {
-            spec.size = theme::doc_len(st.num("table.size"));
-            spec.line_height = theme::doc_len(st.num("table.line-height"));
-        }
-        if let BlockKind::Heading { level, .. } = b.kind {
-            let m = theme::heading_metrics(level);
-            spec.size = m.size;
-            spec.line_height = m.line_height;
-            spec.weight = theme::heading_weight(level);
-            spec.letter_spacing = spec.size * -0.02;
-            if let Some(c) = theme::heading_color(level) {
-                spec.color = c;
-            }
-            let f = theme::heading_font(level);
-            if f != theme::body_font() {
-                spec.font = Some(f);
-            }
-        }
-        // design/mockup.html `.callout .prose`: 18.5 px on 27.75
-        if env.in_callout && matches!(b.kind, BlockKind::Text) {
-            spec.size = theme::doc_len(18.5);
-            spec.line_height = theme::doc_len(27.75);
-        }
-        spec.dim_marks = env.quote;
-        if env.quote {
-            spec.italic = st.flag("quote.italic");
-        }
-        if let Some(c) = env.color {
-            spec.color = c;
-        }
-        // design/mockup.html `.todo .prose`: 19 px on 1.55; done ones in ink-3, struck through
-        if let BlockKind::Todo { done } = b.kind {
-            spec.size = theme::doc_len(19.);
-            spec.line_height = theme::doc_len(29.45);
-            if done {
-                spec.color = crate::delu_theme::color(crate::delu_theme::Token::Ink3);
-                spec.strike_all = true;
-            }
-        }
-        footnote_def_style(b, &mut spec, Theme::text_caption());
-        spec
-    }
-}
+impl R<'_> {}
 
 /// A Markdown footnote's `[^id]: …` line: as footnotes are set, smaller (.875em) and in the caption colour.
 fn footnote_def_style(b: &Block, spec: &mut TextSpec, caption: Hsla) {
@@ -3479,22 +3553,25 @@ impl R<'_> {
             && self.ed.core.sel.head.block == b.id
             && !self.ed.core.in_block_mode();
         let selected = self.selected.contains(&b.id) || atomic_sel;
-        let handle =
-            (!env.cell && !env.in_callout && !self.ghost && self.ed.handle_block() == Some(b.id))
-                .then(|| {
-                    let first_line = match &b.kind {
-                        BlockKind::Text
-                        | BlockKind::Heading { .. }
-                        | BlockKind::Bullet
-                        | BlockKind::Ordered { .. }
-                        | BlockKind::Todo { .. } => self.spec_for(b, env).line_height,
-                        // Centered on the first code line (3px below the block top).
-                        BlockKind::Code { .. } => 32.,
-                        _ => 26.,
-                    };
-                    self.ed.handle(b.id, first_line, cx)
-                })
-                .flatten();
+        let handle = (!env.root
+            && !env.cell
+            && !env.in_callout
+            && !self.ghost
+            && self.ed.handle_block() == Some(b.id))
+        .then(|| {
+            let first_line = match &b.kind {
+                BlockKind::Text
+                | BlockKind::Heading { .. }
+                | BlockKind::Bullet
+                | BlockKind::Ordered { .. }
+                | BlockKind::Todo { .. } => self.spec_for(b, env).line_height,
+                // Centered on the first code line (3px below the block top).
+                BlockKind::Code { .. } => 32.,
+                _ => 26.,
+            };
+            self.ed.handle(b.id, first_line, cx)
+        })
+        .flatten();
         // `.background-mask`: behind the block, inset like the selection
         // mask; a flattened subtree's rows continue it below.
         let bg =
@@ -3543,7 +3620,8 @@ impl R<'_> {
             .child(content)
             .child(record_bounds(b.id, self.bounds.clone()))
             .children(handle)
-            .children(self.fold_button(b, env, cx))
+            // A page-root block's fold button is hosted by the page element (phase 4).
+            .children((!env.root).then(|| self.fold_button(b, env, cx)).flatten())
             .when(!self.ghost && self.ed.is_dragged(b.id), |d| d.opacity(0.32))
             .children(self.ed.drop_flash_el(b.id).filter(|_| !self.ghost))
             .when(atomic_caret && self.focused, |d| {
