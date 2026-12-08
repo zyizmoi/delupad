@@ -203,6 +203,11 @@ fn pc_binding(binding: KeyBinding) -> Option<KeyBinding> {
         .map(|k| unparse(k).replace("win-", "cmd-").replace("super-", "cmd-"))
         .collect::<Vec<_>>()
         .join(" ");
+    // Code mode's ⌘D is Ctrl+D off the Mac; Cocoa's Ctrl+D delete has no
+    // binding there, so the code context keeps it.
+    if binding.action().name().ends_with("::SelectNextOccurrence") && keys == "ctrl-d" {
+        return load("ctrl-d", &binding);
+    }
     // Cocoa's control-key navigation conflicts with PC editing shortcuts.
     if matches!(
         keys.as_str(),
@@ -549,6 +554,30 @@ mod tests {
             .is_none()
         );
     }
+    /// Code mode's ⌘D is Ctrl+D off the Mac; Cocoa's Ctrl+D delete is not
+    /// bound there, so the code context keeps the key.
+    #[test]
+    fn code_mode_keeps_ctrl_d_on_pcs() {
+        use crate::editor::keymap::SelectNextOccurrence;
+        let keys = |b: KeyBinding| b.keystrokes().iter().map(unparse).collect::<Vec<_>>();
+        let b = pc_binding(KeyBinding::new(
+            "cmd-d",
+            SelectNextOccurrence,
+            Some("EditorCode"),
+        ))
+        .expect("Ctrl+D survives the PC mapping");
+        assert_eq!(keys(b), ["ctrl-d"]);
+        assert!(
+            pc_binding(KeyBinding::new(
+                "ctrl-d",
+                crate::editor::keymap::Delete,
+                Some("Editor")
+            ))
+            .is_none(),
+            "Cocoa's delete stays off the PC keymap"
+        );
+    }
+
     /// Keys the user set are kept by action name: moving 展开 / 收起侧栏 to
     /// ⌘⌥B and giving ⌘[ / ⌘] to 后退 / 前进 leaves them as they were, and a
     /// new default landing on one of them yields.

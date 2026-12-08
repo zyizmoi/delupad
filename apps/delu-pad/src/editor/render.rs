@@ -13,6 +13,7 @@ use rustc_hash::{FxHashSet, FxHasher};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
 
 /// Per-frame render context shared by all blocks.
@@ -334,6 +335,25 @@ impl R<'_> {
             && core.cell_sel.is_none()
             && sel.head.block == id
             && (sel.is_collapsed() || visual);
+        let extra_selections: Vec<Range<usize>> = if bm || covered {
+            vec![]
+        } else {
+            core.extras()
+                .iter()
+                .filter_map(|s| core.range_in_selection(*s, id, &self.units))
+                .filter(|r| !r.is_empty())
+                .collect()
+        };
+        let extra_carets: Vec<usize> = if bm || covered {
+            vec![]
+        } else {
+            core.extras()
+                .iter()
+                .filter(|s| s.head.block == id)
+                .map(|s| s.head.offset)
+                .collect()
+        };
+        let has_extra_carets = !extra_carets.is_empty();
         RichTextElement {
             id,
             text: text.clone(),
@@ -343,7 +363,9 @@ impl R<'_> {
             placeholder_color: None,
             placeholder_dx: 0.,
             selection,
+            extra_selections,
             caret: caret_here.then_some(sel.head.offset),
+            extra_carets,
             caret_row_end: caret_here && self.ed.caret_row_end == Some((id, sel.head.offset)),
             marked: self
                 .ed
@@ -368,7 +390,7 @@ impl R<'_> {
                 self.ed.text_reflow_hidden(id)
             },
             // W2: the gliding caret (the overlay) is the only one drawn while it travels.
-            show_caret: caret_here
+            show_caret: (caret_here || has_extra_carets)
                 && self.focused
                 && self.ed.caret_visible
                 && !self.ed.read_only
