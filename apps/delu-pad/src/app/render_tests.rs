@@ -15962,6 +15962,8 @@ fn code_editor_keys_move_the_line_while_standard_moves_the_block(cx: &mut TestAp
 fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::editor::keymap::bind_keys(cx);
+        // SkipOccurrence's chord lives here, after ⌘K 搜索文档.
+        crate::app::bind_keys(cx);
         let bindings = cx.key_bindings();
         let keymap = bindings.borrow();
         let has = |name: &str| {
@@ -15984,6 +15986,12 @@ fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
             "editor::IndentLines",
             "editor::OutdentLines",
             "editor::ToggleCase",
+            "editor::SelectNextOccurrence",
+            "editor::SelectAllOccurrences",
+            "editor::SkipOccurrence",
+            "editor::UndoSelection",
+            "editor::AddCaretAbove",
+            "editor::AddCaretBelow",
         ] {
             assert!(has(name), "{name} has a code-mode binding");
         }
@@ -16003,4 +16011,65 @@ fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
         assert!(alt_arrow("editor::MoveLinesDown", "down"));
         assert!(alt_arrow("editor::MoveLinesUp", "up"));
     });
+}
+
+/// The code editor's ⌘D family (docs/plans/code-editor-keys.md §4): the word,
+/// then the next occurrence, then typing at both carets as one edit.
+#[gpui::test]
+fn code_editor_keys_select_occurrences_and_type_at_each(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha beta alpha\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = true;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, block, 2, 2);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("cmd-d");
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("cmd-d");
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("X");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "X beta X");
+    // One undo takes both replacements back, with the two carets in place.
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "alpha beta alpha");
+}
+
+/// Alt+click adds a caret where it lands in code mode; typing replaces at both.
+#[gpui::test]
+fn code_mode_alt_click_adds_a_caret(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = true;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, block, 0, 0);
+    draw(cx, &ws, (1200., 800.));
+    let at = caret_point(&ws, cx, block, 4) + point(px(1.), px(6.));
+    let alt = gpui::Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, alt);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, alt);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("X");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "Xone Xtwo");
 }
