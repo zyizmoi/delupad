@@ -11,6 +11,7 @@
 
 use super::core::{Pos, Selection, TITLE, word_at};
 use super::reflow_anim;
+use super::render::Item;
 use super::text::{ReflowPaint, UnitShift};
 use super::text_reflow;
 use super::view::Editor;
@@ -216,6 +217,9 @@ pub(super) struct TextDrag {
     /// The pinnable motion clock's start for this drag (the press): its deadline runs on that
     /// clock, not on real time.
     started: Instant,
+    /// The page's text width when the run was armed. The speculative tables are valid only
+    /// for that wrap; a width change drops them so stale per-unit deltas never paint the new one.
+    pub(super) layout_width: f32,
     pub press: Point<Pixels>,
     pub at: Point<Pixels>,
     pub phase: Phase,
@@ -262,6 +266,7 @@ impl TextDrag {
         TextDrag {
             source,
             started: motion::now(),
+            layout_width: 0.,
             press,
             at: press,
             phase: Phase::Armed,
@@ -316,8 +321,6 @@ struct Reflow {
     old_rows: u16,
     base_rows: u16,
     target_rows: u16,
-    /// Blocks after the paragraph, drawn moved by the rows it opens or closes.
-    after: Vec<BlockId>,
     /// The gap's slots per row, paragraph coordinates.
     gap: Vec<Bounds<Pixels>>,
     /// The rows after the paragraph are drawn moved by this many pixels.
@@ -390,9 +393,6 @@ impl Reflow {
             )),
             carried: hidden,
         });
-        let us = ed.core.units();
-        let at_i = us.iter().position(|u| u.id == block)?;
-        let after = us[at_i + 1..].iter().map(|u| u.id).collect();
         let n = units.len();
         let mut r = Reflow {
             block,
@@ -416,7 +416,6 @@ impl Reflow {
             old_rows,
             base_rows,
             target_rows: base_rows,
-            after,
             gap: vec![],
             shift: 0.,
             shift_vel: 0.,
@@ -644,7 +643,6 @@ struct GapReflow {
     width: Pixels,
     old_rows: u16,
     target_rows: u16,
-    after: Vec<BlockId>,
     gap: Vec<Bounds<Pixels>>,
     insert: usize,
     shift: f32,
@@ -694,9 +692,6 @@ impl GapReflow {
             )),
             carried: 0..0,
         });
-        let us = ed.core.units();
-        let at_i = us.iter().position(|u| u.id == block)?;
-        let after = us[at_i + 1..].iter().map(|u| u.id).collect();
         let n = units.len();
         let mut g = GapReflow {
             block,
@@ -720,7 +715,6 @@ impl GapReflow {
             width,
             old_rows,
             target_rows: old_rows,
-            after,
             gap: vec![],
             insert: 0,
             shift: 0.,
@@ -1051,58 +1045,78 @@ impl Editor {
             .map(|(_, r)| r.clone())
     }
 
-    /// How far a block after the paragraph is drawn moved by the rows the
-    /// reflow opens or closes, on the same spring as the words.
-    pub(super) fn text_reflow_shift(&self, id: BlockId) -> Option<((f32, f32), f32)> {
+    /// The page row of a block, including a container whose children are drawn inside it.
+    pub(super) fn row_of_block(&self, id: BlockId) -> usize {
+        self.items
+            .iter()
+            .position(|item| match item {
+                Item::Block { path, .. } => {
+                    let mut list = self.core.doc.blocks.as_slice();
+                    let mut found = TITLE;
+                    for &i in path {
+                        let Some(b) = list.get(i) else {
+                            return false;
+                        };
+                        found = b.id;
+                        list = &b.children;
+                    }
+                    found == id
+                }
+                _ => false,
+            })
+            .unwrap_or(usize::MAX)
+    }
+
+    /// How far a page row after the held gap is drawn moved, on the same spring as the words.
+    /// Positional, not per-block-id: `core.units()` skips containers, so a Callout and its
+    /// children would otherwise stay behind while the rows around them move (web QA 77 N2).
+    pub(super) fn text_reflow_shift(&self, ix: usize) -> Option<((f32, f32), f32)> {
         let d = self.text_drag.as_ref()?;
-        let mut shift = d
-            .reflow
-            .as_ref()
-            .filter(|r| r.after.contains(&id))
-            .map_or(0., |r| r.shift);
-        shift += d
-            .gap_reflow
-            .as_ref()
-            .filter(|g| g.after.contains(&id))
-            .map_or(0., |g| g.shift);
-        shift += d
-            .closing_gap
-            .as_ref()
-            .filter(|g| g.after.contains(&id))
-            .map_or(0., |g| g.shift);
+        let mut shift = 0.;
+        for (block, at) in [
+            d.reflow.as_ref().map(|r| (r.block, r.shift)),
+            d.gap_reflow.as_ref().map(|g| (g.block, g.shift)),
+            d.closing_gap.as_ref().map(|g| (g.block, g.shift)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if ix > self.row_of_block(block) {
+                shift += at;
+            }
+        }
         (shift.abs() > 0.5).then_some(((0., shift), 0.))
     }
 
-    /// The settled shift a block will have once the rows finish moving. A
-    /// hit test reads this, never the spring's current value: a frame-starved
-    /// tab can leave the spring at zero while the layout has already changed.
-    pub(super) fn text_reflow_shift_to(&self, id: BlockId) -> Pixels {
+    /// The settled shift a row will have once the springs land. A hit test reads this, never
+    /// the spring's current value: a frame-starved tab can leave the spring at zero while the
+    /// layout has already changed.
+    pub(super) fn text_reflow_shift_to(&self, ix: usize) -> Pixels {
         let Some(d) = self.text_drag.as_ref() else {
             return px(0.);
         };
-        let mut shift = d
-            .reflow
-            .as_ref()
-            .filter(|r| r.after.contains(&id))
-            .map_or(0., |r| r.shift_to);
-        shift += d
-            .gap_reflow
-            .as_ref()
-            .filter(|g| g.after.contains(&id))
-            .map_or(0., |g| g.shift_to);
-        shift += d
-            .closing_gap
-            .as_ref()
-            .filter(|g| g.after.contains(&id))
-            .map_or(0., |g| g.shift_to);
+        let mut shift = 0.;
+        for (block, at) in [
+            d.reflow.as_ref().map(|r| (r.block, r.shift_to)),
+            d.gap_reflow.as_ref().map(|g| (g.block, g.shift_to)),
+            d.closing_gap.as_ref().map(|g| (g.block, g.shift_to)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if ix > self.row_of_block(block) {
+                shift += at;
+            }
+        }
         px(shift)
     }
 
     /// A hit test follows the painted words once the spring has landed, and
     /// the settled target when frames stop mid-flight (QA 71 N13).
     pub(super) fn text_reflow_shift_for_hit(&self, id: BlockId) -> Pixels {
-        let animated = self.text_reflow_shift(id).map_or(0., |((_, dy), _)| dy);
-        let settled = f32::from(self.text_reflow_shift_to(id));
+        let ix = self.row_of_block(id);
+        let animated = self.text_reflow_shift(ix).map_or(0., |((_, dy), _)| dy);
+        let settled = f32::from(self.text_reflow_shift_to(ix));
         if (animated - settled).abs() <= 1. {
             px(animated)
         } else {
@@ -1287,6 +1301,7 @@ impl Editor {
         drag.grab = grab;
         drag.grab_word = grab_word;
         drag.grab_in_word = grab_in_word;
+        drag.layout_width = self.layout.content;
         self.text_drag = Some(drag);
         self.restart_blink(window, cx);
     }
@@ -2498,6 +2513,20 @@ impl Editor {
         self.update_text_drag_target(at, window, cx);
         window.request_animation_frame();
     }
+    /// A speculative paint table is valid only for the width it was built at. Re-placing its
+    /// words at a new width with the greedy wrap still misaligns them with the editor's painted
+    /// rows (the 1280 wrap broke at different words, leaving P1 72 px left), so drop the tables
+    /// and use the plain carried run until the next pointer move rebuilds the gap from the
+    /// editor's fresh layout. The drop byte slot and the carried ghost are untouched.
+    pub(super) fn drop_stale_text_drag_tables(&mut self, width: f32) {
+        let Some(d) = self.text_drag.as_mut() else {
+            return;
+        };
+        d.layout_width = width;
+        d.reflow = None;
+        d.gap_reflow = None;
+        d.closing_gap = None;
+    }
 }
 
 #[cfg(test)]
@@ -2561,8 +2590,8 @@ impl Editor {
             })),
             "targetOriginY": self.cache.borrow().get(&f.target.block).map(|l| f32::from(l.bounds.origin.y)),
             "hitOriginY": hit.and_then(|p| self.cache.borrow().get(&p.block).map(|l| f32::from(l.bounds.origin.y))),
-            "targetShift": f32::from(self.text_reflow_shift_to(f.target.block)),
-            "hitShift": hit.map(|p| f32::from(self.text_reflow_shift_to(p.block))),
+            "targetShift": f32::from(self.text_reflow_shift_to(self.row_of_block(f.target.block))),
+            "hitShift": hit.map(|p| f32::from(self.text_reflow_shift_to(self.row_of_block(p.block)))),
             "gapOriginY": f32::from(f.carry.gap_origin.y),
         })
         .to_string()
@@ -2733,11 +2762,30 @@ impl Editor {
         carry || source || gap || closing
     }
 
+    /// The paint-only shift a following row gets from the held drag, for the Callout test.
+    pub(crate) fn text_reflow_shift_debug(&self, id: BlockId) -> f32 {
+        self.text_reflow_shift(self.row_of_block(id))
+            .map_or(0., |((_, dy), _)| dy)
+    }
+
     pub(crate) fn can_arm_debug(&self, at: gpui::Point<gpui::Pixels>) -> (bool, bool) {
         let Some((p, _)) = self.pos_at(at) else {
             return (false, false);
         };
         (self.core.selection_holds(p), self.can_arm_text_drag(p))
+    }
+
+    /// The widths and settled row shift of the drag's speculative tables. Tests use this to
+    /// pin them to the column width they were built at.
+    pub(crate) fn text_drag_spec_debug(&self) -> (f32, f32, f32, f32) {
+        self.text_drag.as_ref().map_or((0., 0., 0., 0.), |d| {
+            (
+                d.reflow.as_ref().map_or(0., |r| f32::from(r.width)),
+                d.gap_reflow.as_ref().map_or(0., |g| f32::from(g.width)),
+                d.gap_reflow.as_ref().map_or(0., |g| g.shift_to),
+                d.frame.as_ref().map_or(0., |f| f.slot as f32),
+            )
+        })
     }
 
     pub(crate) fn text_drag_debug(
