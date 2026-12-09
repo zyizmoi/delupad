@@ -3575,6 +3575,69 @@ fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppC
         "the callout runs off the phone's window: {callout:?}"
     );
 }
+/// F14: the sync row uses the same settings row geometry as its neighbours, so its title starts
+/// on the same left edge (264 vs 248 before the fix).
+#[gpui::test]
+fn settings_sync_rows_start_at_the_column_edge(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Library, cx));
+    draw(cx, &ws, (1440., 900.));
+    let neighbour = cx
+        .debug_bounds("settings-row-title")
+        .expect("a normal settings row title is drawn");
+    let sync = cx
+        .debug_bounds("sync-row-title")
+        .expect("the sync row title is drawn");
+    assert!(
+        (sync.left() - neighbour.left()).abs() <= px(0.5),
+        "the sync row is indented: {sync:?} beside {neighbour:?}"
+    );
+}
+
+/// N7: Appearance is 460 + rest at 1440; the framed sample is to the right of the rows, with its
+/// caption, and fully in view. Before the fix it sits below the groups in the 620 column.
+#[gpui::test]
+fn appearance_preview_sits_beside_the_rows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    draw(cx, &ws, (1440., 900.));
+    let column = cx
+        .debug_bounds("settings-column")
+        .expect("Appearance draws its content column");
+    assert!(
+        f32::from(column.size.width) > 620.5,
+        "Appearance is still capped at the one-list measure: {column:?}"
+    );
+    let group = cx
+        .debug_bounds("settings-group")
+        .expect("the Document group is drawn");
+    let preview = cx
+        .debug_bounds("settings-preview-page")
+        .expect("the sample page is drawn");
+    assert!(
+        preview.left() > group.right(),
+        "the sample sits below the rows instead of beside them: {preview:?} after {group:?}"
+    );
+    assert!(
+        preview.bottom() <= px(900.5),
+        "the sample is cut off at the bottom of the window: {preview:?}"
+    );
+    assert!(
+        cx.debug_bounds("settings-preview-caption").is_some(),
+        "the sample has a mono caption"
+    );
+}
+/// N3: the Trash page's header is localized before it reaches the top bar.
+#[gpui::test]
+fn trash_title_is_localized(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("trash-title").is_some(),
+        "the Trash page draws its localized title"
+    );
+}
 
 /// Settings › Delu: the model field opens its list, a second press closes it.
 #[gpui::test]

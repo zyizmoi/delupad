@@ -300,7 +300,7 @@ impl Workspace {
                     .justify_between()
                     .border_b_1()
                     .border_color(crate::design::color::border())
-                    .child(div().text_size(px(16.)).line_height(px(20.)).child(crate::settings::tr("文档信息", "Document information"))),
+                    .child(div().text_size(px(16.)).line_height(px(20.)).child(crate::settings::tr("文档信息", "Note information"))),
             )
             .child(
                 div()

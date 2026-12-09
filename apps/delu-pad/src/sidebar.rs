@@ -391,7 +391,7 @@ impl Workspace {
                         item(
                             "rm-child",
                             "plus",
-                            crate::settings::tr("新建子文档", "New child page"),
+                            crate::settings::tr("新建子文档", "New child note"),
                         )
                         .on_hover(set_sub(false))
                         .on_click(cx.listener(move |w, _, window, cx| {
@@ -478,7 +478,7 @@ impl Workspace {
                             if markdown {
                                 crate::settings::tr(
                                     "转换为 Delu Pad 文档",
-                                    "Convert to Delu Pad Document",
+                                    "Convert to Delu Pad note",
                                 )
                             } else {
                                 crate::settings::tr("转换为 Markdown", "Convert to Markdown")
