@@ -83,6 +83,10 @@ const TABLET: Rows = Rows {
 /// 16 px line and 6 px below. The drawer counts it to scroll the current note into view.
 const NOTE_LABEL_H: f32 = 16. + 16. + 6.;
 
+/// The recognizer's touch slop: under 8 px a finger is still a tap, so the drawer must not claim
+/// its pan (and must not turn a scrim tap into a swipe). GPUI uses the same distance.
+const TOUCH_SLOP: f32 = 8.;
+
 /// One row of the phone library's list. The quick rows and the "Notes" label scroll with the
 /// notes, in the same order they always had; a frame builds only the rows in view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,7 +294,7 @@ impl DrawerFlow {
             d.spent_x += dx.abs();
             d.spent_y += dy.abs();
             if !d.claimed {
-                if d.spent_x < 8. || d.spent_x < d.spent_y * 1.2 {
+                if d.spent_x < TOUCH_SLOP || d.spent_x < d.spent_y * 1.2 {
                     return false;
                 }
                 d.claimed = true;
@@ -1702,6 +1706,10 @@ impl Workspace {
                     .size_full(),
                 )
         });
+        // An event listener has no rendered view: `window.request_animation_frame()` would call
+        // `current_view()` with an empty stack and panic (Android's swipe-close crash). The
+        // workspace's own id is stable; notifying it asks for the same next frame without a paint.
+        let me = cx.entity_id();
         let drawer = div()
             .id("drawer")
             .debug_selector(|| "mobile-drawer".into())
@@ -1733,18 +1741,12 @@ impl Workspace {
                     } else {
                         None
                     };
-                    match released {
-                        Some(false) => {
-                            w.mobile.drawer = false;
-                            w.mobile.notify_layer(cx);
-                            window.request_animation_frame();
-                            cx.notify();
-                        }
-                        Some(true) => {
-                            window.request_animation_frame();
-                            cx.notify();
-                        }
-                        None => {}
+                    if released == Some(false) {
+                        w.mobile.drawer = false;
+                        w.mobile.notify_layer(cx);
+                    }
+                    if released.is_some() {
+                        App::notify(cx, me);
                     }
                 } else if w.mobile.drawer_flow.drag_by(d.0, d.1, width) {
                     cx.stop_propagation();

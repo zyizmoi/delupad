@@ -21553,6 +21553,33 @@ fn phone_touch(
     });
 }
 
+/// A real finger dragging the drawer sideways: GPUI's recognizer turns these raw touches into
+/// the phased scroll events the drawer receives on a phone. Its scroll events carry the touch's
+/// start position, so the gesture stays over a drawer that follows the finger. `pause` makes the
+/// release a slow drag (settle by distance); zero makes it a flick (settle by velocity).
+fn drawer_swipe(
+    cx: &mut VisualTestContext,
+    id: u64,
+    from: f32,
+    to: f32,
+    y: f32,
+    pause: std::time::Duration,
+) {
+    phone_touch(cx, id, gpui::TouchPhase::Started, point(px(from), px(y)));
+    const STEPS: usize = 6;
+    for step in 1..=STEPS {
+        if !pause.is_zero() {
+            std::thread::sleep(pause);
+        }
+        let x = from + (to - from) * step as f32 / STEPS as f32;
+        phone_touch(cx, id, gpui::TouchPhase::Moved, point(px(x), px(y)));
+    }
+    if !pause.is_zero() {
+        std::thread::sleep(pause);
+    }
+    phone_touch(cx, id, gpui::TouchPhase::Ended, point(px(to), px(y)));
+}
+
 /// The note and the press the jitter tests share: "golf" selected in the middle of a long line.
 fn phone_jitter_setup(
     cx: &mut TestAppContext,
