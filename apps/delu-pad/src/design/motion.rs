@@ -222,6 +222,11 @@ mod dev_clock {
     use std::{cell::Cell, time::Duration};
     use web_time::Instant;
     thread_local! {
+    /// A test-held stand-in for wall time in the leg's first-paint guard.
+    /// Freezing above pins an animation's age; this only decides whether a
+    /// leg has had its same-frame first paint, so tests can step it without
+    /// relying on how long a draw took on a loaded machine.
+    static FRAME_NOW: Cell<Option<(Instant, Duration)>> = const { Cell::new(None) };
         /// The age everything that began after the first freeze is pinned at, and when that was.
         static FROZEN: Cell<Option<(Duration, Instant)>> = const { Cell::new(None) };
     }
@@ -230,6 +235,22 @@ mod dev_clock {
     }
     pub(super) fn set(age: Option<Duration>) {
         FROZEN.set(age.map(|a| (a, FROZEN.get().map_or_else(Instant::now, |(_, at)| at))));
+    }
+    pub(super) fn hold_frame() {
+        FRAME_NOW.set(Some((Instant::now(), Duration::ZERO)));
+    }
+    pub(super) fn advance_frame(by: Duration) {
+        if let Some((at, age)) = FRAME_NOW.get() {
+            FRAME_NOW.set(Some((at, age + by)));
+        }
+    }
+    pub(super) fn release_frame() {
+        FRAME_NOW.set(None);
+    }
+    pub(super) fn frame_now() -> Instant {
+        FRAME_NOW
+            .get()
+            .map_or_else(Instant::now, |(at, age)| at + age)
     }
 }
 
@@ -257,6 +278,37 @@ pub fn now() -> Instant {
 #[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
 pub fn freeze(at: Option<Duration>) {
     dev_clock::set(at);
+}
+/// Test-only: pin the clock a leg's first-paint guard reads, then step it by
+/// hand. The animation clock itself is separate (`freeze`).
+#[cfg(test)]
+pub fn hold_frame_clock() {
+    dev_clock::hold_frame();
+}
+
+/// Advance the held first-paint clock. A no-op when it is not held.
+#[cfg(test)]
+pub fn advance_frame_clock(by: Duration) {
+    dev_clock::advance_frame(by);
+}
+
+/// Return the first-paint guard to wall time.
+#[cfg(test)]
+pub fn release_frame_clock() {
+    dev_clock::release_frame();
+}
+
+/// The clock a leg stamps its first paint with: wall time in the app, the
+/// held test clock when a test has pinned it.
+pub(crate) fn frame_now() -> Instant {
+    #[cfg(test)]
+    {
+        dev_clock::frame_now()
+    }
+    #[cfg(not(test))]
+    {
+        web_time::Instant::now()
+    }
 }
 
 /// Dev builds: the clock is frozen, so animations keep asking for frames (the page can change the
