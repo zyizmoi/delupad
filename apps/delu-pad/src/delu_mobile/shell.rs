@@ -83,6 +83,10 @@ const TABLET: Rows = Rows {
 /// 16 px line and 6 px below. The drawer counts it to scroll the current note into view.
 const NOTE_LABEL_H: f32 = 16. + 16. + 6.;
 
+/// The recognizer's touch slop: under 8 px a finger is still a tap, so the drawer must not claim
+/// its pan (and must not turn a scrim tap into a swipe). GPUI uses the same distance.
+const TOUCH_SLOP: f32 = 8.;
+
 /// One row of the phone library's list. The quick rows and the "Notes" label scroll with the
 /// notes, in the same order they always had; a frame builds only the rows in view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,11 +139,16 @@ impl PhoneLayout {
 /// critically damped curve that turns at most once and never passes its end, so the drawer flows
 /// instead of bouncing. The edge's bow (T3, a page turned down) is read from the same state: the
 /// arc of the settle across the move, the finger's speed while it drags; nothing at rest.
+/// GPUI's fling steps after the finger lifts are not a second drag; the release's speed goes into
+/// the settle instead.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DrawerFlow {
     p: f32,
     run: Option<DrawerRun>,
     drag: Option<DrawerDrag>,
+    /// A fling is still sending scroll steps after the finger lifted; ignore them until the next
+    /// touch's `Started` step, or the drawer would be dragged again by a phantom finger.
+    flinging: bool,
     /// Tests: play at this level without touching the process-wide setting.
     #[cfg(test)]
     forced: Option<motion::Level>,
@@ -198,6 +207,7 @@ impl DrawerFlow {
         self.p = if open { 1. } else { 0. };
         self.run = None;
         self.drag = None;
+        self.flinging = false;
     }
 
     /// Starts (or retargets) the settle toward `open`. Off lands at once; a settle already going
@@ -276,7 +286,13 @@ impl DrawerFlow {
     /// A pan step over the drawer (a touch drag): `dx`/`dy` in px, `width` the drawer's. Claims
     /// the gesture only when it is mostly sideways, so the drawer's list still scrolls. True
     /// while the drawer owns the pan.
-    pub(crate) fn drag_by(&mut self, dx: f32, dy: f32, width: f32) -> bool {
+    pub(crate) fn drag_by(&mut self, dx: f32, dy: f32, width: f32, phase: TouchPhase) -> bool {
+        if phase == TouchPhase::Started {
+            self.flinging = false;
+        }
+        if self.flinging {
+            return false;
+        }
         let width = width.max(1.);
         let (claimed, p) = {
             let d = self.drag.get_or_insert(DrawerDrag {
@@ -290,7 +306,7 @@ impl DrawerFlow {
             d.spent_x += dx.abs();
             d.spent_y += dy.abs();
             if !d.claimed {
-                if d.spent_x < 8. || d.spent_x < d.spent_y * 1.2 {
+                if d.spent_x < TOUCH_SLOP || d.spent_x < d.spent_y * 1.2 {
                     return false;
                 }
                 d.claimed = true;
@@ -320,6 +336,7 @@ impl DrawerFlow {
         if !d.claimed {
             return None;
         }
+        self.flinging = true;
         // a flick decides even from the far side of the halfway point
         let open = if d.v.abs() > 1.2 {
             d.v > 0.
@@ -1702,6 +1719,10 @@ impl Workspace {
                     .size_full(),
                 )
         });
+        // An event listener has no rendered view: `window.request_animation_frame()` would call
+        // `current_view()` with an empty stack and panic (Android's swipe-close crash). The
+        // workspace's own id is stable; notifying it asks for the same next frame without a paint.
+        let me = cx.entity_id();
         let drawer = div()
             .id("drawer")
             .debug_selector(|| "mobile-drawer".into())
@@ -1733,20 +1754,18 @@ impl Workspace {
                     } else {
                         None
                     };
-                    match released {
-                        Some(false) => {
-                            w.mobile.drawer = false;
-                            w.mobile.notify_layer(cx);
-                            window.request_animation_frame();
-                            cx.notify();
-                        }
-                        Some(true) => {
-                            window.request_animation_frame();
-                            cx.notify();
-                        }
-                        None => {}
+                    if released == Some(false) {
+                        w.mobile.drawer = false;
+                        w.mobile.notify_layer(cx);
                     }
-                } else if w.mobile.drawer_flow.drag_by(d.0, d.1, width) {
+                    if released.is_some() {
+                        App::notify(cx, me);
+                    }
+                } else if w
+                    .mobile
+                    .drawer_flow
+                    .drag_by(d.0, d.1, width, ev.touch_phase)
+                {
                     cx.stop_propagation();
                     window.refresh();
                 }
