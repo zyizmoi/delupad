@@ -285,6 +285,14 @@ impl Workspace {
         }
         let mut idx = 0;
         for group in groups {
+            let head = if phone && group.head.chars().count() > 34 {
+                format!(
+                    "{}\u{2026}",
+                    group.head.chars().take(33).collect::<String>()
+                )
+            } else {
+                group.head.clone()
+            };
             col = col.child(
                 div()
                     .w_full()
@@ -307,6 +315,8 @@ impl Workspace {
                     )
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .child(
@@ -318,7 +328,7 @@ impl Workspace {
                                     .text_ellipsis()
                                     .text_size(px(19.))
                                     .font_weight(FontWeight(650.))
-                                    .child(group.head.clone()),
+                                    .child(head),
                             )
                             .children(tension_on_line(&group.keywords).map(|line| {
                                 div()
