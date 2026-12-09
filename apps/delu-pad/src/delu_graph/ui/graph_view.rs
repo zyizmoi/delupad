@@ -487,7 +487,13 @@ impl Workspace {
         let only = self.gx.only_tensions();
         let touch = self.gx_touch();
         let scroll = self.gx.page.chips_scroll.clone();
-        let more = scroll.max_offset().x - (-scroll.offset().x) > px(1.);
+        let size = self.gx.size.get();
+        let side = usize::from(
+            !self.gx_drawer() && self.gx.scene.as_ref().is_some_and(|s| self.gx_has_side(s)),
+        ) * super::panel::PANEL_W as usize;
+        let avail = (size[0] - side as f32).max(0.);
+        let more =
+            scroll.max_offset().x - (-scroll.offset().x) > px(1.) || (avail > 0. && avail < 1160.);
         div()
             .w_full()
             .h(px(super::page::chips_h(touch)))

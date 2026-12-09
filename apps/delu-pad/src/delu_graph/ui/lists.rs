@@ -381,8 +381,8 @@ impl Workspace {
                         .child(
                             div()
                                 .flex()
-                                .when(phone, |d| d.flex_col().items_stretch())
                                 .items_center()
+                                .when(phone, |d| d.flex_col().items_stretch())
                                 .child(well_quote(
                                     &q(&fa),
                                     &title(&e.from),
@@ -617,8 +617,8 @@ impl Workspace {
                         .child(
                             div()
                                 .flex()
-                                .when(phone, |d| d.flex_col().items_stretch())
                                 .items_center()
+                                .when(phone, |d| d.flex_col().items_stretch())
                                 .child(well_quote(
                                     &p.left_quote,
                                     &p.left_title,
@@ -793,7 +793,7 @@ impl Workspace {
             let b = self.gx.table_scroll.0.borrow();
             let base = &b.base_handle;
             let at = -f32::from(base.offset().y);
-            let height = f32::from(base.bounds().size.height);
+            let height = f32::from(base.bounds().size.height).max(self.gx.size.get()[1] - 54.);
             (
                 (at / 28.).floor() as usize,
                 ((at + height) / 28.).ceil() as usize,
@@ -817,7 +817,7 @@ impl Workspace {
             .child(table_foot_line(n, top.min(n), bottom.min(n), sort_label))
             .child(div().flex_1())
             .when(keys, |d| {
-                d.child("\u{2191}\u{2193} move \u{b7} \u{21b5} open \u{b7} \u{2318}\u{21b5} beside")
+                d.child("\u{2191}\u{2193} \u{b7} \u{21b5} open \u{b7} \u{2318}\u{21b5} beside")
             });
         div()
             .id("gx-table")
