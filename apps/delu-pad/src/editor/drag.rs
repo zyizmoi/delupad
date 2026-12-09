@@ -1220,6 +1220,7 @@ impl Editor {
     }
 
     /// Ends the flash once it has run (and keeps frames coming until then).
+    #[allow(dead_code, reason = "retained from the previous drag slice")]
     pub(super) fn tick_drop_flash(&mut self, window: &mut Window) {
         if let Some((_, t0)) = &self.drop_flash {
             if t0.elapsed() >= FLASH {

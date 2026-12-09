@@ -153,11 +153,47 @@ impl Render for MarginView {
             }
         };
         let lines = ed.margin.first_lines.borrow().clone();
+        // While a run is held the frame's mark can move to another line before
+        // the recording canvas publishes `first_lines`. Place the card from
+        // the current painted quad so it never lags one frame behind.
+        let live: HashMap<String, (f32, f32)> = if ed.text_drag_is_moving() {
+            let painted = ed.margin.painted.borrow();
+            let block_of: HashMap<&str, u64> = ed
+                .margin
+                .by_block
+                .iter()
+                .flat_map(|(b, ms)| ms.iter().map(move |m| (m.ann.as_str(), *b)))
+                .map(|(id, b)| (id, ed.mark_painted_block(id).map_or(b, |bid| bid.0)))
+                .collect();
+            let mut next = HashMap::new();
+            for (id, rects) in painted.iter() {
+                if let (Some(r), Some(b)) = (
+                    rects.iter().min_by(|a, b| {
+                        a.top()
+                            .partial_cmp(&b.top())
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    }),
+                    block_of
+                        .get(id.as_str())
+                        .and_then(|b| bounds.get(&BlockId(*b))),
+                ) {
+                    next.insert(
+                        id.clone(),
+                        (f32::from(r.top() - b.top()), f32::from(r.size.height)),
+                    );
+                }
+            }
+            next
+        } else {
+            HashMap::new()
+        };
         // each note wants the top of its quote's first line, else the top of its block
         let placed: Vec<(&Card, f32, bool)> = cards
             .iter()
             .filter_map(|c| {
-                let b = bounds.get(&BlockId(c.block?))?;
+                let source = BlockId(c.block?);
+                let painted = ed.mark_painted_block(&c.id).unwrap_or(source);
+                let b = bounds.get(&painted)?;
                 let open = selected.as_deref() == Some(c.id.as_str())
                     || replying.as_deref() == Some(c.id.as_str());
                 // level with its paragraph (mockup `.mn`: 3 px below the row's top), not with the underlined line
@@ -168,16 +204,22 @@ impl Render for MarginView {
                     0.
                 };
                 let block_top = f32::from(b.top());
-                let mark_top = lines
-                    .get(&c.id)
-                    .map_or(block_top, |(offset, _)| block_top + *offset);
+                let line = live.get(&c.id).or_else(|| lines.get(&c.id));
+                let mark_top = line.map_or(block_top, |(offset, _)| block_top + *offset);
                 let want = mark_top - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. };
                 Some((c, want, open))
             })
             .collect();
         let used: Vec<(String, f32)> = placed
             .iter()
-            .map(|(c, ..)| (c.id.clone(), lines.get(&c.id).map_or(0., |l| l.0)))
+            .map(|(c, ..)| {
+                (
+                    c.id.clone(),
+                    live.get(&c.id)
+                        .or_else(|| lines.get(&c.id))
+                        .map_or(0., |l| l.0),
+                )
+            })
             .collect();
         // phones and tablets: one glyph per note in the gutter beside the text (design-notes 11.4)
         if crate::delu_mobile::metrics::current_shape()
@@ -571,6 +613,7 @@ impl Render for MarginView {
                         .by_block
                         .iter()
                         .flat_map(|(b, ms)| ms.iter().map(move |m| (m.ann.as_str(), *b)))
+                        .map(|(id, b)| (id, ed.mark_painted_block(id).map_or(b, |bid| bid.0)))
                         .collect();
                     let mut next: HashMap<String, (f32, f32)> = HashMap::new();
                     for (id, rects) in painted.iter() {

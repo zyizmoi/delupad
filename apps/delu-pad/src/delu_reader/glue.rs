@@ -1146,7 +1146,41 @@ impl Workspace {
         if let Some((_, marks)) = restore {
             self.reader_restore_move(&path, &marks);
         }
-        let changed = self.reader.bridge.as_mut().map(|b| b.sync_note(&path, &md));
+        let moved = self.reader.pending_move.is_some();
+        let mut updates = self
+            .reader
+            .pending_move
+            .as_ref()
+            .map(|m| m.remapped.clone())
+            .unwrap_or_default();
+        if moved {
+            let annotations = self
+                .reader
+                .bridge
+                .as_ref()
+                .map(|b| b.annotations(&path))
+                .unwrap_or_default();
+            for a in annotations {
+                let id = a.id.to_string();
+                if updates.iter().any(|(seen, _, _, _)| *seen == id) {
+                    continue;
+                }
+                if let Some(at) = md.find(&a.anchor.exact) {
+                    let end = at + a.anchor.exact.len();
+                    updates.push((
+                        id,
+                        a.anchor.exact.clone(),
+                        md[..at].to_owned(),
+                        md[end..].to_owned(),
+                    ));
+                }
+            }
+        }
+        let changed = self
+            .reader
+            .bridge
+            .as_mut()
+            .map(|b| b.sync_note_with_map(&path, &md, &updates));
         match changed {
             Some(Ok(true)) => {
                 if let Some(key) = self.reader.note_key().map(str::to_owned) {
@@ -1174,16 +1208,18 @@ impl Workspace {
         let Some(b) = self.reader.bridge.as_mut() else {
             return;
         };
-        let Some(carried_text) = moved.new.get(moved.carried.clone()) else {
-            return;
-        };
-        let (before, after) = (
-            moved.new[..moved.carried.start].to_owned(),
-            moved.new[moved.carried.end..].to_owned(),
-        );
-        for (id, _, _, _) in &moved.marks {
-            let id = AnnotationId::new(id.as_str());
-            let _ = b.reattach(&path, &id, carried_text, &before, &after);
+        if moved.remapped.is_empty() {
+            let Some(carried_text) = moved.new.get(moved.carried.clone()) else {
+                return;
+            };
+            let (before, after) = (
+                moved.new[..moved.carried.start].to_owned(),
+                moved.new[moved.carried.end..].to_owned(),
+            );
+            for (id, _, _, _) in &moved.marks {
+                let id = AnnotationId::new(id.as_str());
+                let _ = b.reattach(&path, &id, carried_text, &before, &after);
+            }
         }
         if !moved.marks.is_empty() && !moved.old_md.is_empty() {
             self.reader.move_history.push((moved.old_md, moved.marks));
@@ -2435,7 +2471,9 @@ impl Workspace {
         let order = |c: &Card| {
             anchors
                 .get(&c.id)
-                .map_or((usize::MAX, 0), |(i, r)| (*i, r.start))
+                .map_or((usize::MAX, usize::MAX, 1), |(i, r)| {
+                    (*i, r.start, if c.kind == Kind::Comment { 0 } else { 1 })
+                })
         };
         cards.sort_by_key(order);
         self.reader.cards = cards;

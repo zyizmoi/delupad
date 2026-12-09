@@ -39,8 +39,9 @@ const UNKNOWN_BUDGET_NS: u128 = 16_666_667;
 const BUDGET_FLOOR_NS: u128 = 8_333_333;
 
 /// How many lines the overlay can show. The browser has no process to report, so it is one
-/// line shorter there (the frame ring, phases, present and render counts are all available).
-const LINES: usize = if process::SAMPLES { 9 } else { 8 };
+/// line shorter there (the frame ring, phases, present, worst frame and render counts are all
+/// available).
+const LINES: usize = if process::SAMPLES { 10 } else { 9 };
 /// The HUD's natural width and height in logical px. The window moves the HUD; it never sets its
 /// size, so a clamp or a saved position can never shrink it.
 const HUD_W: f32 = 344.;
@@ -146,6 +147,8 @@ pub(crate) struct Hud {
     shown: Option<Point<Pixels>>,
     /// The stored position was read from the preferences.
     loaded: bool,
+    /// The last frame reported to stderr, so one spike is not repeated every refresh.
+    warned: Option<(u32, &'static str)>,
 }
 
 impl Default for Hud {
@@ -160,6 +163,7 @@ impl Default for Hud {
             grab: None,
             shown: None,
             loaded: false,
+            warned: None,
         }
     }
 }
@@ -557,7 +561,12 @@ impl Hud {
 
     /// Double-click or the reset control: back to the default corner.
     fn reset(&mut self) {
+        // ↻ is both "home" and "start a fresh measurement": the QA resets before each step,
+        // which used to keep the previous 240 frames and their input latency.
         self.pos = None;
+        gpui::render_counts::clear_frames();
+        self.lines.clear();
+        self.lines.push("PERF · collecting…".into());
         self.save();
     }
 
@@ -641,6 +650,31 @@ impl Hud {
                 }
                 _ => "input→paint —".into(),
             });
+            if let Some(worst) = self.frames[..frames].iter().max_by_key(|s| s.draw_ns) {
+                let trigger = if worst.trigger.is_empty() {
+                    "other"
+                } else {
+                    worst.trigger
+                };
+                let detail = format!(
+                    "worst {} ms · {} · layout {} prepaint {} paint {} present {} ms",
+                    ms(worst.draw_ns),
+                    trigger,
+                    ms(worst.request_layout_ns),
+                    ms(worst.prepaint_ns),
+                    ms(worst.paint_ns),
+                    ms(worst.present_ns),
+                );
+                lines.push(detail.clone().into());
+                // A dev-only line with the same fields, once per spike: a phone run can grep
+                // the log for the frame that missed twice the budget.
+                if worst.draw_ns > budget_ns.saturating_mul(2)
+                    && self.warned != Some((worst.draw_ns, worst.trigger))
+                {
+                    eprintln!("perf-hud: {detail}");
+                    self.warned = Some((worst.draw_ns, worst.trigger));
+                }
+            }
         }
         lines.extend(self.process_line());
         lines.push(
@@ -672,8 +706,13 @@ impl Hud {
             .map_or_else(|| "—".into(), |rate| format!("{rate:.2}/s"));
         Some(format!("cpu {cpu} · rss {rss} · wake {wake}").into())
     }
-}
 
+    /// Render tests read the overlay's text after a press; no production caller does.
+    #[cfg(test)]
+    pub(crate) fn lines_for_test(&self) -> &[SharedString] {
+        &self.lines
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::{Figures, header, hit_rate};
@@ -690,6 +729,7 @@ mod tests {
             input_to_paint_ns: input_ms * 1_000_000,
             present_interval_ns: interval_ms * 1_000_000,
             scene: Default::default(),
+            trigger: "",
         }
     }
 

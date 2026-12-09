@@ -1336,10 +1336,17 @@ impl Workspace {
             .child(
                 div()
                     .flex_none()
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(10.))
+                    .font_family(crate::theme::NUMERAL_FONT)
+                    .text_size(px(11.))
                     .text_color(ink3)
-                    .child(crate::shortcuts::keys("\u{2318}\u{21e7}G").to_string()),
+                    .child(
+                        crate::shortcuts::keys("\u{2318}\u{21e7}G")
+                            .chars()
+                            .map(|c| c.to_string())
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    )
+                    .debug_selector(|| "sidebar-shortcut-graph".into()),
             )
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                 w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)

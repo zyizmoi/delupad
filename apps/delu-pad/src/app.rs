@@ -2165,6 +2165,8 @@ impl Workspace {
     /// could not be saved first, see [`Self::save_before`]).
     pub fn try_open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let _s = crate::devtools::span("try-open");
+        #[cfg(feature = "perf-hud")]
+        gpui::render_counts::set_trigger("note:open");
         // Another page asked for while a big one is read (the one on screen included): that one
         // is not opened when it is ready.
         if self.opening.as_deref().is_some_and(|o| o != id) {
@@ -2345,15 +2347,28 @@ impl Workspace {
                                     let Some(at) = moved.old.find(&a.anchor.exact) else {
                                         continue;
                                     };
-                                    if at < moved.run.end
-                                        && at + a.anchor.exact.len() > moved.run.start
-                                    {
+                                    let end = at + a.anchor.exact.len();
+                                    if at < moved.run.end && end > moved.run.start {
                                         moved.marks.push((
                                             a.id.to_string(),
                                             a.anchor.exact.clone(),
                                             moved.old[..at].to_owned(),
-                                            moved.old[at + a.anchor.exact.len()..].to_owned(),
+                                            moved.old[end..].to_owned(),
                                         ));
+                                        if let Some(frame) = moved.frame.as_ref()
+                                            && let Some((new_block, range)) =
+                                                frame.map.mark_range(moved.block, at..end)
+                                            && let Some(text) =
+                                                frame.blocks.iter().find(|b| b.id == new_block)
+                                            && let Some(quote) = text.text.text.get(range.clone())
+                                        {
+                                            moved.remapped.push((
+                                                a.id.to_string(),
+                                                quote.to_owned(),
+                                                text.text.text[..range.start].to_owned(),
+                                                text.text.text[range.end..].to_owned(),
+                                            ));
+                                        }
                                     }
                                 }
                             }
@@ -2909,6 +2924,12 @@ impl Workspace {
 
     /// Switch the main pane to a page (the default one, 回收站, 设置) or back to the document.
     pub fn show_view(&mut self, view: View, cx: &mut Context<Self>) {
+        #[cfg(feature = "perf-hud")]
+        gpui::render_counts::set_trigger(if view == View::Settings {
+            "settings:open"
+        } else {
+            "view:switch"
+        });
         self.cancel_shortcut_recording(cx);
         #[cfg(target_family = "wasm")]
         if view != self.view {
