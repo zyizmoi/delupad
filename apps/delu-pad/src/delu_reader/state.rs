@@ -135,12 +135,16 @@ pub(crate) struct Replying {
 pub(crate) struct Run {
     /// The phase words of a Check me or critique run (None for Argue back and the decision gate).
     pub(crate) progress: Option<Progress>,
+    /// The one start instant both logged durations measure from, on the executor clock.
+    pub(crate) started_at: Option<Instant>,
     /// Stops this run: the Check me button on its own note, pressed again.
     pub(crate) cancel: Option<futures::channel::oneshot::Sender<()>>,
     /// The library folder the run's bridge covers (None for a note with no folder).
     pub(crate) top: Option<String>,
     /// Micro-dollars set aside for an automatic run before it was sent, given back when it lands.
     pub(crate) reserved: delu_ai::MicroUsd,
+    /// When the first validated card landed, in ms after this run started (Check me only).
+    pub(crate) first_card_ms: Option<u64>,
 }
 
 /// One reply in a note's thread.

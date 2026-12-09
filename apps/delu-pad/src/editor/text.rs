@@ -3959,7 +3959,7 @@ fn adjust_line(
     };
     let marks: Vec<(usize, bool)> = eqs.iter().map(|e| (e.ix - start, e.display)).collect();
     let wraps = wrap_width
-        .map(|w| wrap_spaced(&text, &layout, w, &marks))
+        .map(|w| wrap_spaced(&text, &layout, w, &marks, pads))
         .unwrap_or_default();
     let wrapped: &mut std::sync::Arc<WrappedLineLayout> = line;
     *wrapped = std::sync::Arc::new(WrappedLineLayout {
@@ -4082,11 +4082,14 @@ fn no_break_after(ch: char) -> bool {
 /// Greedy line breaking close to the browser's: after spaces and around CJK
 /// characters, keeping closing punctuation with what precedes it. Equations
 /// (`eqs`: offset, display) can break on both sides; display ones always do.
+/// Wiki chips (`chips`: byte ranges) are one inline box: no break inside one, and a forced wrap
+/// moves back to the chip's first byte instead of splitting its words.
 pub(crate) fn wrap_spaced(
     text: &str,
     layout: &LineLayout,
     width: Pixels,
     eqs: &[(usize, bool)],
+    chips: &[Range<usize>],
 ) -> Vec<WrapBoundary> {
     let glyphs: Vec<(usize, usize, usize, Pixels)> = layout
         .runs
@@ -4104,6 +4107,7 @@ pub(crate) fn wrap_spaced(
     let mut last_break: Option<usize> = None;
     for k in 0..glyphs.len() {
         let ix = glyphs[k].2;
+        let in_chip = |at: usize| chips.iter().any(|c| c.start < at && at < c.end);
         let ch = text[ix..].chars().next().unwrap_or(' ');
         if k > row_start && glyphs[k - 1].2 != ix {
             let prev = text[..ix].chars().next_back().unwrap_or(' ');
@@ -4120,9 +4124,9 @@ pub(crate) fn wrap_spaced(
                 continue;
             }
             let breakable = if eq_here.is_some() || eq_prev.is_some() {
-                !ch.is_whitespace() && !no_break_before(ch)
+                !ch.is_whitespace() && !no_break_before(ch) && !in_chip(ix)
             } else {
-                can_break(prev, ch)
+                can_break(prev, ch) && !in_chip(ix)
             };
             if breakable {
                 last_break = Some(k);
@@ -4130,7 +4134,14 @@ pub(crate) fn wrap_spaced(
         }
         let end = glyphs.get(k + 1).map(|g| g.3).unwrap_or(layout.width);
         if k > row_start && !ch.is_whitespace() && end - glyphs[row_start].3 > width {
-            let b = last_break.filter(|&b| b > row_start).unwrap_or(k);
+            let mut b = last_break.filter(|&b| b > row_start).unwrap_or(k);
+            if let Some(chip) = chips
+                .iter()
+                .find(|c| c.start < glyphs[b].2 && glyphs[b].2 < c.end)
+                && let Some(first) = (row_start..=k).find(|&j| glyphs[j].2 == chip.start)
+            {
+                b = first;
+            }
             out.push(WrapBoundary {
                 run_ix: glyphs[b].0,
                 glyph_ix: glyphs[b].1,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Live AI in the web build, development only: the dev proxy (scripts/dev-proxy, 127.0.0.1:${PROXY_PORT:-8830}) and the
-# quick web dev build (scripts/web-dev.sh, built with the dev-proxy feature, ${PORT:-8791}) together.
+# Live AI in the web build, development only: the dev proxy (scripts/dev-proxy) and the quick web dev build
+# (scripts/web-dev.sh, built with the dev-proxy feature, ${PORT:-8791}). --dry-run prints the ports and exits.
 # Prints the page address with ?debug&ai=proxy, which preselects "OpenCode Go via dev proxy". It never opens a browser.
 # The page is web-dev.sh's build, so its default library is the demo (libraries/delu-demo, unless ?lib= says otherwise).
 # A delu-dev-proxy that already listens on the port is reused and left running. One this script started stops with it.
@@ -9,6 +9,26 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 pp=${PROXY_PORT:-8830}
 port=${PORT:-8791}
+dry_run=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    PROXY_PORT=*) pp=${arg#PROXY_PORT=} ;;
+    PORT=*) port=${arg#PORT=} ;;
+    *) echo "web-ai: unknown argument '$arg' (try --dry-run PROXY_PORT=8845 PORT=8844)" >&2; exit 2 ;;
+  esac
+done
+for p in "$pp" "$port"; do
+  case "$p" in
+    ''|*[!0-9]*) echo "web-ai: ports must be decimal" >&2; exit 2 ;;
+  esac
+done
+if [ "$dry_run" = 1 ]; then
+  echo "proxy: 127.0.0.1:$pp (page origin http://127.0.0.1:$port)"
+  echo "DELU_PROXY_PORT=$pp"
+  echo "page: http://127.0.0.1:$port/?debug&ai=proxy"
+  exit 0
+fi
 log="target/dev-proxy.log"
 mkdir -p target
 
@@ -34,6 +54,7 @@ trap 'exit 143' TERM
 
 # Resolve the page port first: the proxy allows only that page origin to call it.
 port=$(scripts/port-check.sh "$port" web-ai) || exit 1
+echo "proxy: 127.0.0.1:$pp (page origin http://127.0.0.1:$port)"
 
 if is_proxy; then
   echo "dev proxy already on 127.0.0.1:$pp, reusing it"
@@ -60,6 +81,7 @@ fi
 echo "page: http://127.0.0.1:$port/?debug&ai=proxy   (after the build below finishes; Ctrl-C stops everything)"
 echo "performance overlay: ⌘⇧P, or ⌘⌥⇧P where the browser keeps it (first press turns developer mode on)"
 # Not exec: this shell must outlive web-dev.sh to stop the proxy.
+export DELU_PROXY_PORT="$pp"
 WATCH=$WATCH PORT=$port scripts/web-dev.sh &
 web=$!
 wait "$web"

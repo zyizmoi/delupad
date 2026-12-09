@@ -6,6 +6,8 @@
 # and stays above the retired scheme's floor. Runs in a throwaway git repository: no cargo, no
 # network, no build.
 set -euo pipefail
+# Throwaway repos must not inherit signing keys or an editor from the developer's git config.
+export GIT_EDITOR=true GIT_TERMINAL_PROMPT=0
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(mktemp -d "${TMPDIR:-/tmp}/delu-version-test.XXXXXX")
 trap 'rm -rf "$repo"' EXIT
@@ -16,6 +18,8 @@ cd "$repo"
 git init -q
 git config user.email test@delu.invalid
 git config user.name test
+git config --local tag.gpgsign false
+git config --local commit.gpgsign false
 git add -A
 git commit -qm init
 

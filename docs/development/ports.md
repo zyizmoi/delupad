@@ -6,7 +6,7 @@ Many agents run web builds and servers in parallel worktrees. Every script that 
 | --- | --- | --- |
 | 8791 | main watch build, for the owner and QA | `just web` on main |
 | 8792 | demo: the show-off library (`platforms/web/delu-demo`) as the default library | `just web-demo` on main |
-| 8830 | dev proxy (only the app's endpoints, and only pages on the web dev page's port: 8791 unless `PAGE_PORT` says otherwise) | `just proxy`, `just web-ai` |
+| 8830 | dev proxy (only the app's endpoints, and only pages on the web dev page's port: 8791 unless `PAGE_PORT` says otherwise). `PROXY_PORT` moves it and the page's build-time URL/CSP together | `just proxy`, `just web-ai` |
 | 8099 | Dagu UI | `just ci-ui` |
 | 8819 | fake LLM | `just fake-llm` |
 | 8840 and up | agents, assigned by the coordinator | `just web PORT=8840` |

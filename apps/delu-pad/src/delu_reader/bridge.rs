@@ -689,6 +689,24 @@ impl Bridge {
         let (start, end) = self.mirror_range(&vp, selected, before, after)?;
         let mut new = delu_core::NewAnnotation::new(kind, delu_annot::Author::User, start, end);
         new.body = body.to_owned();
+        let context = |s: &str, from_end: bool| {
+            if from_end {
+                s.chars()
+                    .rev()
+                    .take(32)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<String>()
+            } else {
+                s.chars().take(32).collect()
+            }
+        };
+        new.quote = Some((
+            selected.to_owned(),
+            context(before, true),
+            context(after, false),
+        ));
         Ok(drive(self.ws.add_annotation(&vp, new)).ok_or(BridgeError::NotReady)??)
     }
 

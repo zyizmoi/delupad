@@ -122,6 +122,10 @@ steps:
     description: shellcheck over the sh and bash scripts, warnings and errors (scripts/check-shell.sh)
     run: 'scripts/check-shell.sh'
 
+  - name: proxy-port
+    description: the build-time dev proxy port reaches the page, the CSP and the scripts without binding (scripts/tests/proxy-port.test.sh)
+    run: 'scripts/tests/proxy-port.test.sh'
+
   - name: deny
     description: licences, bans and sources of every dependency (cargo deny check bans licenses sources; deny.toml)
     run: 'cargo deny check bans licenses sources'
@@ -135,7 +139,7 @@ steps:
         expected: "full"
     continue_on:
       skipped: true
-    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, big-files, secrets, check-screenshots, check-links, demo-seed, check-shell, deny]
+    depends: [fmt, version-drift, brand, dev-feature-guard, check-network, big-files, secrets, check-screenshots, check-links, demo-seed, check-shell, proxy-port, deny]
     run: 'cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings'
 
   # Everything below depends only on the gates. max_active_steps caps how many run at once; the file order is the order

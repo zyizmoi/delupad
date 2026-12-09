@@ -342,6 +342,46 @@ impl GraphEngine for PetGraphEngine {
         self.data.edge(id).map(|e| self.view(e))
     }
 
+    fn evidence(&self, id: &EdgeId, texts: &dyn NoteTexts) -> Vec<QuoteView> {
+        let Some(edge) = self.data.edge(id) else {
+            return Vec::new();
+        };
+        if !edge.evidence.is_empty() {
+            return edge.evidence.iter().map(Self::quote).collect();
+        }
+        if edge.ty != EdgeType::SimilarTo {
+            return Vec::new();
+        }
+        let (Some(sim), Some(from), Some(to)) = (
+            &self.similarity,
+            self.data.note(edge.from),
+            self.data.note(edge.to),
+        ) else {
+            return Vec::new();
+        };
+        let Some(pair) = sim.passage_pair(edge.from, edge.to) else {
+            return Vec::new();
+        };
+        let mine = passage_evidence(
+            &from.key,
+            texts.text(&from.key).unwrap_or(""),
+            &pair.a_bytes,
+            pair.a_block,
+            PASSAGE_CHARS,
+        );
+        let theirs = passage_evidence(
+            &to.key,
+            texts.text(&to.key).unwrap_or(""),
+            &pair.b_bytes,
+            pair.b_block,
+            PASSAGE_CHARS,
+        );
+        match (mine, theirs) {
+            (Some(a), Some(b)) => vec![Self::quote(&a), Self::quote(&b)],
+            _ => Vec::new(),
+        }
+    }
+
     fn neighbours(&self, q: &NeighbourQuery) -> Result<Vec<Hop>, GraphError> {
         let start = self.note_node(&q.note)?;
         let depth = q.depth.clamp(1, 4);
@@ -566,7 +606,11 @@ impl GraphEngine for PetGraphEngine {
             .edges()
             .iter()
             .filter(|e| e.ty == EdgeType::PullsAgainst)
+            .filter(|e| e.evidence.len() == 2 && e.evidence.iter().all(|ev| !ev.quote().is_empty()))
             .filter(|e| self.passes(e, None, q.include_dismissed))
+            .filter(|e| {
+                q.include_proposed || !matches!(self.status_at(e, None), Some(Status::Proposed))
+            })
             .filter(|e| only.is_none_or(|n| e.from == n || e.to == n))
             .collect();
         found.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
