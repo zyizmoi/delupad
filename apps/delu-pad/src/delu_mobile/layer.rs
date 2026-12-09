@@ -717,12 +717,27 @@ impl Render for TouchLayer {
                                 }
                             }
                             TouchPhase::Moved => {
-                                let lifting = tt.read(cx).lifting;
+                                let (lifting, lift_at) = {
+                                    let l = tt.read(cx);
+                                    (l.lifting, l.lift_at)
+                                };
                                 if lifting {
+                                    // The run is up: the finger moves it, as after any long press.
                                     let ed = tt.read(cx).ed.clone();
                                     let p = e.position;
                                     ed.update(cx, |ed, cx| ed.text_drag_move(p, true, window, cx));
                                     tt.update(cx, |_, cx| cx.notify());
+                                } else if let Some(start) = lift_at {
+                                    // A lift is armed (the press is on the selected text). A real
+                                    // finger is never still, and once the drag is claimed the
+                                    // recognizer sends every move without its slop: a pixel of
+                                    // jitter would otherwise take the handle. Inside the slop
+                                    // this is still the long press's press — no handle movement,
+                                    // no cancel; past it, the handle takes over from here.
+                                    let slop = f32::from(gpui::GestureTuning::default().touch_slop);
+                                    if (e.position - start).magnitude() > f64::from(slop) {
+                                        tt.update(cx, |l, cx| l.drag_to(e.position, cx));
+                                    }
                                 } else {
                                     tt.update(cx, |l, cx| l.drag_to(e.position, cx));
                                 }
