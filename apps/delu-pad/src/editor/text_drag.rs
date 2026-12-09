@@ -3050,17 +3050,23 @@ impl Editor {
     /// bytes of `text`. Past a row's end it is that row's end; below the last
     /// row it is the last row's (owner decision 4). `old` keeps the slot until
     /// the pointer is more than a pixel closer to another edge.
+    /// Window pointer -> the stable layout's paragraph coordinates. One space
+    /// for the slop and the edge lookup; a deferred re-read makes the layout
+    /// fresh, so the pointer needs nothing else (no second scroll rebase).
+    fn slot_para(&self, at: Point<Pixels>, l: &TextLayout) -> Point<Pixels> {
+        at - l.bounds.origin
+    }
+
     fn edge_near(
         &self,
         l: &TextLayout,
         text: &str,
-        at: Point<Pixels>,
+        p: Point<Pixels>,
         old: Option<usize>,
     ) -> Option<usize> {
-        let top = l.bounds.top();
-        let bottom = l.bounds.bottom();
-        let y = at.y.clamp(top, bottom - px(0.5));
-        let row = l.row_at_y(y - top);
+        let height = l.bounds.size.height;
+        let y = p.y.clamp(px(0.), height - px(0.5));
+        let row = l.row_at_y(y);
         let range = l.row_range(row)?;
         let mut edges = vec![range.start, range.end];
         let slice = text.get(range.clone())?;
@@ -3076,17 +3082,18 @@ impl Editor {
         if edges.is_empty() {
             return None;
         }
+        let origin_x = l.bounds.origin.x;
         let x_of = |o: usize| {
             if o == range.end {
-                l.position_at_row_end(o).x
+                l.position_at_row_end(o).x - origin_x
             } else {
-                l.position_for(o).x
+                l.position_for(o).x - origin_x
             }
         };
         let mut best = edges[0];
-        let mut best_d = (x_of(best) - at.x).abs();
+        let mut best_d = (x_of(best) - p.x).abs();
         for &o in &edges[1..] {
-            let d = (x_of(o) - at.x).abs();
+            let d = (x_of(o) - p.x).abs();
             if d < best_d {
                 best = o;
                 best_d = d;
@@ -3094,7 +3101,7 @@ impl Editor {
         }
         if let Some(old) = old
             && edges.contains(&old)
-            && (x_of(old) - at.x).abs() <= best_d + px(1.)
+            && (x_of(old) - p.x).abs() <= best_d + px(1.)
         {
             return Some(old);
         }
@@ -3109,11 +3116,12 @@ impl Editor {
         let p = d.preview.as_ref()?;
         let cache = self.cache.borrow();
         let l = cache.get(&p.block)?;
-        if (at - l.bounds.origin - d.press_para).magnitude() <= home_slop() {
+        let pp = self.slot_para(at, l);
+        if (pp - d.press_para).magnitude() <= home_slop() {
             return Some(Slot::Home);
         }
         let old = keep_old.then(|| p.real_to_stable(p.slot.offset));
-        let stable = self.edge_near(l, &p.stable.text, at, old)?;
+        let stable = self.edge_near(l, &p.stable.text, pp, old)?;
         let real = p.stable_to_real(stable);
         if p.home_edge(stable) || (real >= p.run.start && real <= p.run.end) {
             return Some(Slot::Home);
@@ -3141,14 +3149,15 @@ impl Editor {
         }
         let cache = self.cache.borrow();
         let l = cache.get(&block)?;
-        if (at - l.bounds.origin - d.press_para).magnitude() <= home_slop() {
+        let pp = self.slot_para(at, l);
+        if (pp - d.press_para).magnitude() <= home_slop() {
             return Some(Slot::Home);
         }
         let text = self.core.text_of(block)?.text.clone();
         let len = text.len();
         let s = source.anchor.offset.min(source.head.offset).min(len);
         let e = source.anchor.offset.max(source.head.offset).min(len);
-        if let Some(o) = self.edge_near(l, &text, at, None) {
+        if let Some(o) = self.edge_near(l, &text, pp, None) {
             // The run's own place, and the spaces the source seam joins to its neighbours,
             // are home: no move, not the nearest accepted neighbour.
             let at_run = o >= s && o <= e;
@@ -4225,7 +4234,10 @@ impl Editor {
             );
             let layout_key = self.look_key(d.source.anchor.block);
             let layout_moved = d.look_layout != layout_key;
-            if look_changed && !look_pending {
+            if (look_changed || size_moved || layout_moved) && !look_pending {
+                // Every layout change gets one frame to settle: a scroll's
+                // fresh layout (the new bounds origin) and a re-wrap must both
+                // be the layout the hit test reads, never the previous one.
                 if let Some(d) = self.text_drag.as_mut() {
                     d.look_refresh_pending = true;
                 }
@@ -4246,7 +4258,7 @@ impl Editor {
                 // change must never hand the run to the cross-block carry.
                 if source.anchor.block == source.head.block
                     && self.pointer_in_block(source.anchor.block, at)
-                    && let Some(slot) = self.preview_slot_at(at, false)
+                    && let Some(slot) = self.preview_slot_at(at, true)
                 {
                     let changed = self.text_drag.as_ref().and_then(|d| {
                         d.preview.as_ref().map(|p| {
