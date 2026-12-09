@@ -102,9 +102,19 @@ pub(crate) struct Call {
     pub(crate) task: &'static str,
     pub(crate) model: String,
     pub(crate) ms: u64,
+    pub(crate) first_card_ms: Option<u64>,
     pub(crate) usage: Usage,
     pub(crate) cost_micro: u64,
     pub(crate) error: Option<String>,
+}
+
+fn call_json(c: &Call) -> serde_json::Value {
+    serde_json::json!({
+        "at": c.at_ms, "task": c.task, "model": c.model, "ms": c.ms,
+        "first_card_ms": c.first_card_ms,
+        "input": c.usage.input, "cache_read": c.usage.cache_read, "cache_write": c.usage.cache_write,
+        "output": c.usage.output, "reasoning": c.usage.reasoning, "cost_micro_usd": c.cost_micro, "error": c.error,
+    })
 }
 
 /// The most calls kept.
@@ -121,18 +131,14 @@ extern "C" {
     fn console_log(s: &str);
 }
 
-/// Adds a call to the ring (the oldest goes first). The web build also prints it to the console
-/// as `delu-usage {...}`, for the live-AI measurements.
+/// Adds a call to the ring. The web build prints it to the console and the native build to logcat
+/// as `delu-usage {...}`, for live-AI measurements on both platforms.
 pub(crate) fn log_call(call: Call) {
+    let line = format!("delu-usage {}", call_json(&call));
     #[cfg(target_family = "wasm")]
-    console_log(&format!(
-        "delu-usage {}",
-        serde_json::json!({
-            "at": call.at_ms, "task": call.task, "model": call.model, "ms": call.ms,
-            "input": call.usage.input, "cache_read": call.usage.cache_read, "cache_write": call.usage.cache_write,
-            "output": call.usage.output, "reasoning": call.usage.reasoning, "cost_micro_usd": call.cost_micro, "error": call.error,
-        })
-    ));
+    console_log(&line);
+    #[cfg(not(target_family = "wasm"))]
+    eprintln!("{line}");
     LOG.with(|l| {
         let mut l = l.borrow_mut();
         if l.len() >= MAX_CALLS {
@@ -140,6 +146,12 @@ pub(crate) fn log_call(call: Call) {
         }
         l.push(call);
     });
+}
+
+/// The newest logged call (tests).
+#[cfg(test)]
+pub(crate) fn last_call_for_test() -> Option<Call> {
+    LOG.with(|l| l.borrow().last().cloned())
 }
 
 /// The log as JSON, for the browser's `__delu.usageLog()` debug API.
@@ -157,4 +169,30 @@ pub(crate) fn log_json() -> String {
             .collect();
         serde_json::Value::Array(rows).to_string()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_usage_line_carries_first_card_and_reasoning() {
+        let call = Call {
+            at_ms: 9,
+            task: "check_me",
+            model: "mock".into(),
+            ms: 4_000,
+            first_card_ms: Some(1_234),
+            usage: Usage {
+                reasoning: 7,
+                ..Usage::default()
+            },
+            cost_micro: 3,
+            error: None,
+        };
+        let line = call_json(&call);
+        assert_eq!(line["first_card_ms"], 1_234);
+        assert_eq!(line["reasoning"], 7);
+        assert!(line.to_string().contains("\"task\":\"check_me\""));
+    }
 }

@@ -1505,6 +1505,7 @@ impl Workspace {
                 cancel: Some(cancel),
                 top: self.reader.top.clone(),
                 reserved: delu_ai::MicroUsd(0),
+                first_card_ms: None,
             },
         );
         self.reader.clear_notice(&key);
@@ -1682,12 +1683,24 @@ impl Workspace {
         if made == 0 {
             return;
         }
+        let now_ms = super::clock::now_ms();
         let first = self
             .reader
             .runs
             .get(key)
             .and_then(|r| r.progress.as_ref())
             .is_some_and(|p| p.cards == 0);
+        if first {
+            let started = self
+                .reader
+                .runs
+                .get(key)
+                .and_then(|r| r.progress.as_ref())
+                .map_or(now_ms, |p| p.started_ms);
+            if let Some(run) = self.reader.runs.get_mut(key) {
+                run.first_card_ms = Some(now_ms.saturating_sub(started));
+            }
+        }
         if let Some(p) = self
             .reader
             .runs
@@ -1757,6 +1770,7 @@ impl Workspace {
             .map_or(0, |p| p.cards);
         let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
         let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
+        let first_card_ms = run_ui.as_ref().and_then(|r| r.first_card_ms);
         forget_interrupted(&CheckKey {
             top: run_top.clone(),
             note: key.to_owned(),
@@ -1765,7 +1779,7 @@ impl Workspace {
             self.reader.spend.borrow_mut().release_auto(reserved);
         }
         let notes_before = self.reader.cards.len();
-        self.reader_log_call(task, model, ms, &result);
+        self.reader_log_call(task, model, ms, first_card_ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
         let spent = match (&result, self.reader.mock) {
             (Ok(r), false) => {
@@ -2109,7 +2123,7 @@ impl Workspace {
         self.reader.end_reply(key);
         let top = reply_top.unwrap_or_else(|| self.reader.top.clone());
         let model = pending.request().model.model.clone();
-        self.reader_log_call("argue_back", &model, ms, &result);
+        self.reader_log_call("argue_back", &model, ms, None, &result);
         if let (Ok(r), false) = (&result, self.reader.mock) {
             self.reader_spend(&model, &r.usage, cx);
         }
@@ -2159,6 +2173,7 @@ impl Workspace {
         task: &'static str,
         model: &str,
         ms: u64,
+        first_card_ms: Option<u64>,
         result: &Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
     ) {
         let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
@@ -2170,6 +2185,7 @@ impl Workspace {
             task,
             model: model.to_owned(),
             ms,
+            first_card_ms,
             usage,
             cost_micro,
             error: result.as_ref().err().map(ToString::to_string),
@@ -2289,6 +2305,7 @@ impl Workspace {
                 task: "gate",
                 model: model.to_owned(),
                 ms: a.ms,
+                first_card_ms: None,
                 usage,
                 cost_micro,
                 error,
