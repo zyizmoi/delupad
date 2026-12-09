@@ -213,6 +213,12 @@ fn resume_on_open() -> bool {
 fn mock_pause(spent: Duration) -> Duration {
     MOCK_STEP.min(MOCK_PACE_BUDGET.saturating_sub(spent))
 }
+
+/// Elapsed milliseconds on the executor clock, truncated the same way for both logged durations.
+fn elapsed_ms(started: Instant, now: Instant) -> u64 {
+    u64::try_from(now.saturating_duration_since(started).as_millis()).unwrap_or(u64::MAX)
+}
+
 /// The status line of a streaming run changes at most this often (Article 4).
 const PROGRESS_TICK: Duration = Duration::from_secs(1);
 /// How long the decision gate may take before the paragraph is let through.
@@ -1497,11 +1503,13 @@ impl Workspace {
         let model = run.request().model.model.clone();
         let mock = self.reader.mock;
         let key = self.reader_key_for(run.path().as_str());
+        let started = cx.background_executor().now();
         let (cancel, cancelled) = futures::channel::oneshot::channel::<()>();
         self.reader.runs.insert(
             key.clone(),
             super::state::Run {
                 progress: Some(super::state::Progress::new(super::clock::now_ms())),
+                started_at: Some(started),
                 cancel: Some(cancel),
                 top: self.reader.top.clone(),
                 reserved: delu_ai::MicroUsd(0),
@@ -1523,7 +1531,6 @@ impl Workspace {
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            let t0 = super::clock::now_ms();
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<StreamEvent>();
             let call = {
                 let r = run.clone();
@@ -1582,7 +1589,8 @@ impl Workspace {
                     futures::future::Either::Right(_) => None,
                 }
             };
-            let ms = super::clock::now_ms().saturating_sub(t0);
+            let ms = elapsed_ms(started, cx.background_executor().now());
+
             match outcome {
                 Some(result) => {
                     let _ = this.update(cx, |w, cx| {
@@ -1683,7 +1691,7 @@ impl Workspace {
         if made == 0 {
             return;
         }
-        let now_ms = super::clock::now_ms();
+        let now = cx.background_executor().now();
         let first = self
             .reader
             .runs
@@ -1691,14 +1699,9 @@ impl Workspace {
             .and_then(|r| r.progress.as_ref())
             .is_some_and(|p| p.cards == 0);
         if first {
-            let started = self
-                .reader
-                .runs
-                .get(key)
-                .and_then(|r| r.progress.as_ref())
-                .map_or(now_ms, |p| p.started_ms);
-            if let Some(run) = self.reader.runs.get_mut(key) {
-                run.first_card_ms = Some(now_ms.saturating_sub(started));
+            let started = self.reader.runs.get(key).and_then(|r| r.started_at);
+            if let (Some(run), Some(started)) = (self.reader.runs.get_mut(key), started) {
+                run.first_card_ms = Some(elapsed_ms(started, now));
             }
         }
         if let Some(p) = self
@@ -2177,6 +2180,8 @@ impl Workspace {
         result: &Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
     ) {
         let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
+        // Cards are stamped before the call ends; keep the log's invariant even with a coarse clock.
+        let first_card_ms = first_card_ms.map(|f| f.min(ms));
         let cost_micro = delu_ai::PriceTable::bundled()
             .price_for(model)
             .map_or(0, |p| p.cost(&usage).0);
