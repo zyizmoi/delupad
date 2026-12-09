@@ -2493,12 +2493,12 @@ impl Workspace {
                 .into_any_element();
         }
         if caps.auth == Auth::None {
-            let note = if p == Provider::Mock {
-                "Delu uses canned rules and makes no network call. Pick a provider and add its key to use a real model."
+            let note: String = if p == Provider::Mock {
+                "Delu uses canned rules and makes no network call. Pick a provider and add its key to use a real model.".into()
             } else if p.is_dev_proxy() {
                 proxy_note()
             } else {
-                "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real provider client to it. The model picks the dialect: Anthropic or OpenAI-compatible."
+                "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real provider client to it. The model picks the dialect: Anthropic or OpenAI-compatible.".into()
             };
             return div()
                 .flex()
