@@ -1302,9 +1302,13 @@ fn declutter(labels: &mut Vec<DrawLabel>, w: f32, h: f32, occupied: &[[f32; 4]])
         [0., 54.],
     ];
     let mut kept: Vec<[f32; 4]> = occupied.to_vec();
+    // The builder emits an area's count before its name, but a later area's count can overlap
+    // an earlier name. Reserve every badge first; names and keywords then give way (N11).
+    for l in labels.iter().filter(|l| l.style == LabelStyle::Count) {
+        kept.push(label_rect(l));
+    }
     labels.retain_mut(|l| {
         if l.style == LabelStyle::Count {
-            kept.push(label_rect(l));
             return true;
         }
         let positions: Vec<[f32; 2]> = if l.scoped {
@@ -1895,6 +1899,39 @@ mod tests {
         declutter(&mut labels, 390., 844., &tile);
         assert_eq!(labels.len(), 1, "the note label gives way");
         assert_eq!(labels[0].style, LabelStyle::Count);
+    }
+
+    #[test]
+    fn count_badges_are_reserved_before_labels() {
+        let mut labels = vec![
+            DrawLabel {
+                text: "Earlier area".into(),
+                p: [100., 100.],
+                style: LabelStyle::Area,
+                scoped: false,
+                alpha: 1.,
+            },
+            DrawLabel {
+                text: "3".into(),
+                p: [104., 104.],
+                style: LabelStyle::Count,
+                scoped: false,
+                alpha: 1.,
+            },
+        ];
+        declutter(&mut labels, 390., 844., &[]);
+        let count = labels
+            .iter()
+            .find(|l| l.style == LabelStyle::Count)
+            .expect("the count stays");
+        let rect = label_rect(count);
+        assert!(
+            labels
+                .iter()
+                .filter(|l| l.style != LabelStyle::Count)
+                .all(|l| !rects_meet(label_rect(l), rect, 1.)),
+            "no area name is kept on top of a count badge: {labels:?}"
+        );
     }
 
     #[test]
