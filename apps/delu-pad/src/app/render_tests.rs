@@ -22755,6 +22755,16 @@ fn phone_a_jittery_tap_and_a_swipe_close_the_drawer_without_a_panic(cx: &mut Tes
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer), "it opened again");
     drawer_swipe(cx, 62, 250., 190., 500., std::time::Duration::ZERO);
     draw(cx, &ws, (390., 844.));
+    // A flick leaves GPUI's fling steps behind. Deliver them: they must not drag the closed
+    // drawer back on screen after the finger has gone.
+    for _ in 0..24 {
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        plain_frame(cx);
+        if ran == 0 {
+            break;
+        }
+    }
     assert!(
         !ws.read_with(cx, |w, _| w.mobile.drawer),
         "the swipe closes it"
