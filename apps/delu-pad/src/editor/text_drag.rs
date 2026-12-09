@@ -195,6 +195,47 @@ impl PreviewFrame {
         }
     }
 
+    /// A document byte as a byte of the preview text: the run's bytes map into
+    /// `carried`; text before the insertion stays, after it shifts by the run.
+    /// At the insertion itself a range's end stays before the run and its start
+    /// follows it, so a word at the slot keeps its mark after the run.
+    pub(super) fn map_real(&self, real: usize, is_end: bool) -> usize {
+        let run_len = self.run.end.saturating_sub(self.run.start);
+        let carried_len = self.carried.end.saturating_sub(self.carried.start);
+        if real >= self.run.start && real <= self.run.end {
+            return self.carried.start + (real - self.run.start).min(carried_len);
+        }
+        let stable = if real < self.run.start {
+            real
+        } else {
+            (real as isize - run_len as isize + self.seam).max(0) as usize
+        };
+        let shifted = (stable as isize + self.insert_len).max(0) as usize;
+        if stable < self.insert_at {
+            stable
+        } else if stable > self.insert_at {
+            shifted
+        } else if is_end {
+            stable
+        } else {
+            shifted
+        }
+    }
+
+    /// Map a document byte range in this block into the preview text. `None`
+    /// when the move split the range into pieces: the drop's quote no longer
+    /// sits there, and the annotation or find hit is lost with it.
+    pub(super) fn map_range(
+        &self,
+        range: Range<usize>,
+        doc: &str,
+        out: &str,
+    ) -> Option<Range<usize>> {
+        let a = self.map_real(range.start, false);
+        let b = self.map_real(range.end, true);
+        (a <= b && out.get(a..b) == doc.get(range)).then_some(a..b)
+    }
+
     /// A byte of `stable` back in the document's text.
     fn stable_to_real(&self, stable: usize) -> usize {
         if stable <= self.run.start {
