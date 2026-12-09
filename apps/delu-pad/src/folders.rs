@@ -181,6 +181,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        #[cfg(feature = "perf-hud")]
+        gpui::render_counts::set_trigger("folder:open");
         // A folder with a 正文 has no page of its own: it is that document (#357).
         if let Some(note) = self
             .entries

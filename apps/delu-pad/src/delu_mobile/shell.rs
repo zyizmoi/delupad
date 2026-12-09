@@ -1620,6 +1620,10 @@ impl Workspace {
     pub(crate) fn sync_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.mobile.drawer;
         let was = std::mem::replace(&mut self.mobile.drawer_shown, open);
+        #[cfg(feature = "perf-hud")]
+        if open != was {
+            gpui::render_counts::set_trigger(if open { "drawer:open" } else { "drawer:close" });
+        }
         self.mobile.opening = open && !was;
         if self.mobile.opening {
             // The drawer takes the keys as it arrives, in this frame: the note cannot be typed

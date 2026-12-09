@@ -1040,6 +1040,42 @@ fn graph_text_stays_inside_its_boxes(cx: &mut TestAppContext) {
     }
 }
 
+/// The ↻ control clears GPUI's frame window, not just the HUD's corner: QA's "reset before each
+/// step" readings were all polluted by the last 240 frames.
+#[cfg(feature = "perf-hud")]
+#[gpui::test]
+fn the_perf_hud_reset_clears_the_window(cx: &mut TestAppContext) {
+    let _hud = crate::perf_hud::test_lock();
+    let (ws, cx) = open_with_note(cx);
+    show_hud(cx, &ws, None);
+    draw(cx, &ws, (1200., 800.));
+    draw(cx, &ws, (1200., 800.));
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    draw(cx, &ws, (1200., 800.));
+    ws.read_with(cx, |w, _| {
+        let lines = w.perf_hud.lines_for_test();
+        assert!(
+            lines.iter().any(|l| l.contains("fps")),
+            "frames before reset: {lines:?}"
+        );
+    });
+    let reset = cx
+        .debug_bounds("perf-hud-reset")
+        .expect("the HUD's reset control");
+    cx.simulate_click(reset.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    ws.read_with(cx, |w, _| {
+        let lines = w.perf_hud.lines_for_test();
+        assert!(
+            lines.iter().any(|l| l.contains("collecting")),
+            "the ring is empty after reset: {lines:?}"
+        );
+    });
+    ws.update(cx, |_, cx| {
+        crate::perf_hud::developer_mode_changed(false, cx)
+    });
+}
+
 /// The Perf HUD starts bottom-left, drags anywhere, stays inside on a resize and can be reset.
 #[cfg(feature = "perf-hud")]
 #[gpui::test]
@@ -1063,7 +1099,7 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     );
     assert_eq!(
         b.size,
-        size(px(344.), px(128.)),
+        size(px(344.), px(156.)),
         "its natural size, not the size it painted: {b:?}"
     );
     // drag it by its body to the middle
@@ -1095,7 +1131,7 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     );
     assert_eq!(
         moved.origin,
-        point(px(700. - 172.), px(360. - 64.)),
+        point(px(700. - 172.), px(360. - 78.)),
         "the second move followed the pointer: {moved:?}"
     );
     // released: a hover move no longer drags it
@@ -1118,7 +1154,7 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     );
     assert_eq!(
         small.size,
-        size(px(344.), px(128.)),
+        size(px(344.), px(156.)),
         "a resize re-clamps the place, never the size: {small:?}"
     );
     ws.update(cx, |_, cx| {
@@ -11383,7 +11419,7 @@ fn show_hud(cx: &mut VisualTestContext, ws: &Entity<Workspace>, pos: Option<(f32
 
 /// The HUD's natural size, in logical px.
 #[cfg(feature = "perf-hud")]
-const HUD: (f32, f32) = (344., 128.);
+const HUD: (f32, f32) = (344., 156.);
 
 /// QA 59: the phone showed the HUD as an empty narrow pill over the dock. The old panel took its
 /// width from the canvas it had painted, lost two pixels a frame to the clamp and collapsed; a
