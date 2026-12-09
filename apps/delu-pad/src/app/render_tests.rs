@@ -12313,6 +12313,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
             // One lift gives the stable paragraph and its slot positions.
             select_text(&ws, cx, block, at, at + run.len());
             draw(cx, &ws, (width, 900.));
+            let original = glyph_map(painted_glyphs_at(&ws, cx, block, (width, 900.)));
             let press = caret_point(&ws, cx, block, at + 1) + point(px(1.), px(6.));
             cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
             cx.simulate_mouse_move(
@@ -12338,10 +12339,8 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
             });
             assert!(!aims.is_empty(), "run {ri} has slots");
             for (ei, aim) in aims.iter().enumerate() {
-                // The slot rule: the nearest word edge on the pointer's row;
-                // the two sides of one space are one visual slot; a move the
-                // source refuses keeps the shown slot. The expected text is
-                // built from the stable paragraph plus the run, never the preview.
+                // The two home cases are explicit: an aim within the shared 8 px slop of the
+                // press, or the run's own seam (its slot maps to a byte inside the run).
                 let old_stable = ws
                     .read_with(cx, |w, cx| {
                         w.editor
@@ -12377,85 +12376,153 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                         delu_doc::editor::core::Pos::new(block, aimed_doc),
                     )
                 });
-                let (preview_stable, slot_pos, preview_texts) = ws.read_with(cx, |w, cx| {
-                    let e = w.editor.as_ref().expect("the note").read(cx);
-                    (
-                        e.text_drag_preview_stable_slot_debug(),
-                        e.text_drag_preview_debug().map(|(_, o, _)| o),
-                        e.text_drag_preview_texts_debug()
-                            .map(|(_, _, t, c)| (t.plain_text(), c)),
-                    )
-                });
-                let actual = preview_stable.expect("the slot");
-                let slot_ok = ws.read_with(cx, |w, cx| {
-                    let e = w.editor.as_ref().expect("the note").read(cx);
-                    let cache = e.cache.borrow();
-                    let l = cache.get(&block).expect("the stable layout");
-                    v4_slot_ok(l, &stable_text, aimed, old_stable, actual, accepted)
-                });
-                assert!(
-                    slot_ok,
-                    "run {ri} slot {ei}: the slot is the aimed edge {aimed}, got {actual} (old {old_stable}, accepted {accepted})"
-                );
-                let actual_doc = ws
+                // The seam's home edges: the stable seam and, when a space sits at it, both
+                // sides of that space. Edges that map back inside the run are its own place too.
+                let seam = ws
                     .read_with(cx, |w, cx| {
                         w.editor
                             .as_ref()
                             .expect("the note")
                             .read(cx)
-                            .text_drag_preview_real_debug(actual)
+                            .text_drag_preview_stable_of_real_debug(at)
                     })
-                    .unwrap_or(actual);
-                assert_eq!(
-                    slot_pos.expect("the drop byte"),
-                    actual_doc,
-                    "run {ri} slot {ei}: the drop byte is the selected edge"
-                );
-                let (preview_plain, _carried) = preview_texts.expect("the preview");
-                assert_eq!(
-                    preview_plain,
-                    v4_expected_with_run(&stable_text, actual, run),
-                    "run {ri} slot {ei}: the held text is the stable text plus the run at the selected edge"
-                );
-                let held = painted_glyphs_at(&ws, cx, block, (width, 900.));
-                v4_assert_rest_ink(&ws, cx, &format!("run {ri} slot {ei}"));
-                assert!(
-                    !held.is_empty(),
-                    "run {ri} slot {ei} paints the held block ({stable_text:?})"
-                );
-                cx.simulate_mouse_up(*aim, gpui::MouseButton::Left, gpui::Modifiers::none());
-                draw(cx, &ws, (width, 900.));
-                assert_eq!(
-                    body_text(&ws, cx, block),
-                    preview_plain,
-                    "run {ri} slot {ei} dropped the held paragraph"
-                );
-                let dropped = painted_glyphs_at(&ws, cx, block, (width, 900.));
-                assert_eq!(
-                    held.len(),
-                    dropped.len(),
-                    "run {ri} slot {ei}: every held glyph is dropped"
-                );
-                let by_index: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
-                    dropped.into_iter().collect();
-                for (index, held) in &held {
-                    let after = by_index.get(index).unwrap_or_else(|| {
-                        panic!("run {ri} slot {ei}: glyph {index} after the drop")
+                    .expect("the seam");
+                let bytes = stable_text.as_bytes();
+                let space = if bytes.get(seam) == Some(&b' ') {
+                    Some(seam)
+                } else if seam > 0 && bytes.get(seam - 1) == Some(&b' ') {
+                    Some(seam - 1)
+                } else {
+                    None
+                };
+                let on_seam = match space {
+                    Some(k) => aimed == k || aimed == k + 1,
+                    None => aimed == seam,
+                } || (aimed_doc >= at && aimed_doc <= at + run.len());
+                let slop = f64::from(f32::from(gpui::GestureTuning::default().touch_slop));
+                let in_slop = (*aim - press).magnitude() <= slop;
+                let (preview_stable, slot_pos, preview_home, preview_texts) =
+                    ws.read_with(cx, |w, cx| {
+                        let e = w.editor.as_ref().expect("the note").read(cx);
+                        (
+                            e.text_drag_preview_stable_slot_debug(),
+                            e.text_drag_preview_debug().map(|(_, o, _)| o),
+                            e.text_drag_preview_home_debug(),
+                            e.text_drag_preview_texts_debug()
+                                .map(|(_, _, t, c)| (t.plain_text(), c)),
+                        )
                     });
+                if in_slop || on_seam {
+                    assert_eq!(
+                        preview_home,
+                        Some(true),
+                        "run {ri} slot {ei}: home (slop {in_slop}, seam {on_seam}; aimed {aimed} -> {aimed_doc})"
+                    );
+                    assert_eq!(
+                        ws.read_with(cx, |w, cx| w
+                            .editor
+                            .as_ref()
+                            .expect("the note")
+                            .read(cx)
+                            .text_drag_target_debug()),
+                        None,
+                        "run {ri} slot {ei}: home is not a move"
+                    );
+                    assert_eq!(
+                        preview_texts.map(|(t, _)| t).as_deref(),
+                        Some(text.as_str()),
+                        "run {ri} slot {ei}: a home frame is the document's own paragraph"
+                    );
+                    assert_eq!(
+                        glyph_map(painted_glyphs_at(&ws, cx, block, (width, 900.))),
+                        original,
+                        "run {ri} slot {ei}: a home frame is the original by glyph"
+                    );
+                    cx.simulate_mouse_up(*aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+                    draw(cx, &ws, (width, 900.));
+                    assert_eq!(
+                        body_text(&ws, cx, block),
+                        text,
+                        "run {ri} slot {ei}: a release at home edits nothing"
+                    );
+                    let undone = ws.update(cx, |w, cx| {
+                        let Some(ed) = w.editor.clone() else {
+                            return false;
+                        };
+                        ed.update(cx, |e, _| e.core.undo())
+                    });
+                    assert!(!undone, "run {ri} slot {ei}: home left no undo step");
+                } else {
                     assert!(
-                        (held.origin.x - after.origin.x).abs() <= px(0.5)
-                            && (held.origin.y - after.origin.y).abs() <= px(0.5),
-                        "run {ri} slot {ei} glyph {index} moved: {held:?} -> {after:?}"
+                        accepted,
+                        "run {ri} slot {ei}: every slot outside the 8 px slop is reachable (aimed {aimed} -> {aimed_doc}, old {old_stable})"
+                    );
+                    assert_eq!(
+                        preview_home,
+                        Some(false),
+                        "run {ri} slot {ei}: an aimed slot is not home"
+                    );
+                    assert_eq!(
+                        preview_stable,
+                        Some(aimed),
+                        "run {ri} slot {ei}: the slot is the aimed edge {aimed} (old {old_stable})"
+                    );
+                    assert_eq!(
+                        slot_pos.expect("the drop byte"),
+                        aimed_doc,
+                        "run {ri} slot {ei}: the drop byte is the aimed edge"
+                    );
+                    let (preview_plain, carried) = preview_texts.expect("the preview");
+                    assert_eq!(
+                        preview_plain,
+                        v4_expected_with_run(&stable_text, aimed, run),
+                        "run {ri} slot {ei}: the held text is the stable text plus the run at the aimed edge"
+                    );
+                    let held = painted_glyphs_at(&ws, cx, block, (width, 900.));
+                    v4_assert_rest_ink(&ws, cx, &format!("run {ri} slot {ei}"));
+                    assert!(
+                        !held.is_empty(),
+                        "run {ri} slot {ei} paints the held block ({stable_text:?})"
+                    );
+                    let held_map = glyph_map(held);
+                    cx.simulate_mouse_up(*aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+                    draw(cx, &ws, (width, 900.));
+                    assert_eq!(
+                        body_text(&ws, cx, block),
+                        preview_plain,
+                        "run {ri} slot {ei} dropped the held paragraph"
+                    );
+                    let dropped = glyph_map(painted_glyphs_at(&ws, cx, block, (width, 900.)));
+                    assert_eq!(
+                        held_map.len(),
+                        dropped.len(),
+                        "run {ri} slot {ei}: every held glyph is dropped"
+                    );
+                    for (index, held) in &held_map {
+                        let after = dropped.get(index).unwrap_or_else(|| {
+                            panic!("run {ri} slot {ei}: glyph {index} after the drop")
+                        });
+                        assert!(
+                            (held.origin.x - after.origin.x).abs() <= px(0.5)
+                                && (held.origin.y - after.origin.y).abs() <= px(0.5),
+                            "run {ri} slot {ei} glyph {index} moved: {held:?} -> {after:?}"
+                        );
+                    }
+                    let _ = carried;
+                    let undone = ws.update(cx, |w, cx| {
+                        let Some(ed) = w.editor.clone() else {
+                            return false;
+                        };
+                        ed.update(cx, |e, _| e.core.undo())
+                    });
+                    assert!(undone, "run {ri} slot {ei}: one undo");
+                    draw(cx, &ws, (width, 900.));
+                    assert_eq!(
+                        body_text(&ws, cx, block),
+                        text,
+                        "run {ri} slot {ei}: one undo restores the paragraph"
                     );
                 }
-                ws.update(cx, |w, cx| {
-                    if let Some(ed) = w.editor.clone() {
-                        ed.update(cx, |e, _| {
-                            assert!(e.core.undo(), "run {ri} slot {ei}: one undo");
-                        });
-                    }
-                });
-                draw(cx, &ws, (width, 900.));
                 // Lift the same run again for the next slot.
                 select_text(&ws, cx, block, at, at + run.len());
                 draw(cx, &ws, (width, 900.));
@@ -12467,19 +12534,18 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                 );
                 draw(cx, &ws, (width, 900.));
             }
-            // Drop the last lift and restore.
-            if let Some(last) = aims.last() {
-                cx.simulate_mouse_up(*last, gpui::MouseButton::Left, gpui::Modifiers::none());
-                draw(cx, &ws, (width, 900.));
-                ws.update(cx, |w, cx| {
-                    if let Some(ed) = w.editor.clone() {
-                        ed.update(cx, |e, _| {
-                            assert!(e.core.undo());
-                        });
-                    }
-                });
-                draw(cx, &ws, (width, 900.));
-            }
+            // The leftover lift is cancelled, never dropped.
+            cx.simulate_keystrokes("escape");
+            draw(cx, &ws, (width, 900.));
+            assert!(
+                !text_drag_active(&ws, cx),
+                "run {ri}: escape ends the leftover lift"
+            );
+            assert_eq!(
+                body_text(&ws, cx, block),
+                text,
+                "run {ri}: the leftover lift never edited"
+            );
         }
     }
     motion::set_test_level(None);
@@ -13466,6 +13532,95 @@ fn text_drag_v4_ink_chain_rows_forward_and_back(cx: &mut TestAppContext) {
     motion::set_test_level(None);
 }
 
+/// Home is a slot like any other: out to a word, back to the run's own
+/// seam, release mid-glide home. The preview is the source text, the drop
+/// edits nothing, undo has no step, and the words paint at their own places.
+#[gpui::test]
+fn text_drag_v4_home_is_a_slot_like_any_other(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    let (ws, cx, block, press, source) = v4_glide_common_start(cx, &note, "Habits are");
+    let source_text = body_text(&ws, cx, block);
+    // Out to a slot: the held preview is an edit.
+    let aim = v4_glide_aim(&ws, cx, block, "matters");
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let away = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .map(|(_, _, text, _)| text.plain_text())
+        .expect("the away preview");
+    assert_ne!(
+        away.trim(),
+        source_text.trim(),
+        "out to a slot is a preview edit"
+    );
+    // Back home: the pointer is on the run's own seam, so the preview is the source.
+    cx.simulate_mouse_move(
+        press,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    motion::freeze(Some(Duration::from_millis(80)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let home = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .map(|(_, _, text, _)| text.plain_text())
+        .expect("the home preview");
+    assert_eq!(
+        home.trim(),
+        source_text.trim(),
+        "home holds the source text"
+    );
+    // Mid-glide home: the words are still between the away place and their own.
+    let mid = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let moving = mid.iter().any(|(index, b)| {
+        source.iter().any(|(j, s)| {
+            *index == *j
+                && ((s.origin.x - b.origin.x).abs() > px(0.5)
+                    || (s.origin.y - b.origin.y).abs() > px(0.5))
+        })
+    });
+    assert!(moving, "the words are still gliding home");
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(!text_drag_active(&ws, cx), "the release ends the drag");
+    assert_eq!(body_text(&ws, cx, block), source_text, "home drops no edit");
+    let undo = ws.update(cx, |w, cx| {
+        let editor = w.editor.clone().expect("the note");
+        editor.update(cx, |e, _| e.core.undo())
+    });
+    assert!(!undo, "home leaves no undo step");
+    let landed = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let landed: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        landed.into_iter().collect();
+    for (index, s) in &source {
+        if let Some(l) = landed.get(index) {
+            assert!(
+                (s.origin.x - l.origin.x).abs() <= px(0.5)
+                    && (s.origin.y - l.origin.y).abs() <= px(0.5),
+                "glyph {index} paints at its own place after home"
+            );
+        }
+    }
+    v4_assert_rest_ink(&ws, cx, "home rest");
+}
+
 /// A scroll and a taller block above move the held words with the page in the
 /// same frame: the words keep their place in the paragraph, never glide back
 /// to an old screen place, and an unchanged slot starts no legs at all.
@@ -14328,19 +14483,21 @@ fn text_drag_v4_a_pointer_at_a_row_start_drops_at_that_row(cx: &mut TestAppConte
     crate::design::motion::set_test_level(None);
 }
 
-/// A slot the move refuses (inside the run's own place) keeps the shown
-/// preview; the release still drops at that one slot, never a second hit test.
+/// The run's own place is a real slot: home. The held paragraph is the document's own and a
+/// release there edits nothing at all — no edit, no undo step, and every glyph stays put.
 #[gpui::test]
-fn text_drag_v4_refused_source_slot_keeps_the_shown_preview(cx: &mut TestAppContext) {
+fn text_drag_v4_the_runs_own_seam_is_home_and_a_release_there_edits_nothing(
+    cx: &mut TestAppContext,
+) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
     draw(cx, &ws, (1200., 800.));
     let (block, _) = text_block(&ws, cx);
     let text = body_text(&ws, cx, block);
     let two = text.find("two").expect("the run");
-    let four = text.find("four").expect("the slot");
     select_text(&ws, cx, block, two, two + 3);
     draw(cx, &ws, (1200., 800.));
+    let before = painted_glyphs_at(&ws, cx, block, (1200., 800.));
     let press = caret_point(&ws, cx, block, two + 1) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
     cx.simulate_mouse_move(
@@ -14362,16 +14519,17 @@ fn text_drag_v4_refused_source_slot_keeps_the_shown_preview(cx: &mut TestAppCont
     });
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
-    let good = ws.read_with(cx, |w, cx| {
-        w.editor
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
             .as_ref()
             .expect("the note")
             .read(cx)
-            .text_drag_preview_debug()
-    });
-    let (_, good_slot, _) = good.expect("the preview");
-    assert_eq!(good_slot, four);
-    // The stable cut at the start of "three" maps to the run's own start: refused.
+            .text_drag_preview_home_debug())
+            == Some(false),
+        "four is an aimed slot, not home"
+    );
+    // The stable cut at the start of "three" maps to the run's own start: home.
     let cut = ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the note").read(cx);
         let (_, stable, _, _) = e.text_drag_preview_texts_debug().unwrap();
@@ -14382,21 +14540,49 @@ fn text_drag_v4_refused_source_slot_keeps_the_shown_preview(cx: &mut TestAppCont
     });
     cx.simulate_mouse_move(cut, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
-    let kept = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_preview_debug()
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert_eq!(
+            e.text_drag_preview_home_debug(),
+            Some(true),
+            "the run's own seam is home"
+        );
+        assert_eq!(e.text_drag_target_debug(), None, "home is not a move");
+        assert_eq!(
+            e.text_drag_preview_texts_debug()
+                .map(|(_, _, t, _)| t.plain_text()),
+            Some(text.clone()),
+            "the held paragraph is the document's own"
+        );
     });
+    let held = painted_glyphs_at(&ws, cx, block, (1200., 800.));
+    let by_index = |v: Vec<(usize, gpui::Bounds<gpui::Pixels>)>| {
+        v.into_iter().collect::<std::collections::HashMap<_, _>>()
+    };
     assert_eq!(
-        kept.expect("the preview").1,
-        good_slot,
-        "a refused slot keeps the shown preview"
+        by_index(held),
+        by_index(before.clone()),
+        "every held glyph is the original's"
     );
     cx.simulate_mouse_up(cut, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
-    assert_eq!(body_text(&ws, cx, block), "one three two four five");
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "a release at home edits nothing"
+    );
+    let undone = ws.update(cx, |w, cx| {
+        let Some(ed) = w.editor.clone() else {
+            return false;
+        };
+        ed.update(cx, |e, _| e.core.undo())
+    });
+    assert!(!undone, "home left no undo step");
+    assert_eq!(
+        by_index(painted_glyphs_at(&ws, cx, block, (1200., 800.))),
+        by_index(before),
+        "nothing moved"
+    );
     crate::design::motion::set_test_level(None);
 }
 
@@ -23078,4 +23264,324 @@ fn phone_a_second_finger_or_cancel_while_the_lift_is_armed_never_lifts(cx: &mut 
         }
     }
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A held frame's glyphs by index, so list order (a HashMap's) never decides a comparison.
+fn glyph_map(
+    glyphs: Vec<(usize, gpui::Bounds<gpui::Pixels>)>,
+) -> std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> {
+    glyphs.into_iter().collect()
+}
+
+/// Home run cases: a word at the start, middle and end of a line (the end is the owner's golf at
+/// a line end), the first and last word of a paragraph, a list item, and a run that wraps two
+/// lines. Each is (the block's own text to find, the run inside it).
+const HOME_CASES: [(&str, &str); 7] = [
+    ("golf alpha bravo charlie delta", "golf"),
+    ("alpha bravo golf charlie delta", "golf"),
+    ("alpha bravo charlie delta golf", "golf"),
+    (
+        "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap",
+        "matters",
+    ),
+    (
+        "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap",
+        "gap",
+    ),
+    (
+        "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap",
+        "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap",
+    ),
+    ("tango alpha bravo charlie", "tango"),
+];
+
+fn home_note() -> String {
+    "# Home\n\ngolf alpha bravo charlie delta\n\nalpha bravo golf charlie delta\n\nalpha bravo charlie delta golf\n\nmatters for drawing, is a set of habits: measuring one thing against another, looking at the gap\n\n- [ ] tango alpha bravo charlie\n".to_owned()
+}
+
+/// Lift a selected run with a real touch long press, jitter it inside the slop and release at
+/// home: the text, the selection and the undo history are exactly as before, and every held
+/// frame is the original paragraph's glyphs. At 390 (1x and 2.75x); all motion levels for the
+/// first case.
+#[gpui::test]
+fn phone_home_lift_with_jitter_changes_nothing(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let layouts = [(390.0f32, 1.0f32), (390., 2.75)];
+    for (width, scale) in layouts {
+        let (ws, cx) = open_files(cx, &[(format!("home-{scale}"), home_note())]);
+        cx.simulate_scale_factor_change(scale);
+        draw(cx, &ws, (width, 844.));
+        let cases: [(&str, &str, Level); 9] = [
+            (HOME_CASES[0].0, HOME_CASES[0].1, Level::Off),
+            (HOME_CASES[0].0, HOME_CASES[0].1, Level::Gentle),
+            (HOME_CASES[0].0, HOME_CASES[0].1, Level::Playful),
+            (HOME_CASES[1].0, HOME_CASES[1].1, Level::Off),
+            (HOME_CASES[2].0, HOME_CASES[2].1, Level::Off),
+            (HOME_CASES[3].0, HOME_CASES[3].1, Level::Off),
+            (HOME_CASES[4].0, HOME_CASES[4].1, Level::Off),
+            (HOME_CASES[5].0, HOME_CASES[5].1, Level::Off),
+            (HOME_CASES[6].0, HOME_CASES[6].1, Level::Off),
+        ];
+        for (i, (needle, run, level)) in cases.iter().enumerate() {
+            motion::set_test_level(Some(*level));
+            draw(cx, &ws, (width, 844.));
+            let block = block_with_text(&ws, cx, needle);
+            let line = body_text(&ws, cx, block);
+            let at = line
+                .find(run)
+                .unwrap_or_else(|| panic!("case {i}: {run:?}"));
+            select_text(&ws, cx, block, at, at + run.len());
+            draw(cx, &ws, (width, 844.));
+            let before = glyph_map(painted_glyphs_at(&ws, cx, block, (width, 844.)));
+            let sel = ws.read_with(cx, |w, cx| {
+                let e = w.editor.as_ref().expect("the note").read(cx);
+                (e.core.sel.anchor, e.core.sel.head)
+            });
+            let press = caret_point(&ws, cx, block, at + 1) + point(px(1.), px(6.));
+            phone_touch(cx, 700 + i as u64, gpui::TouchPhase::Started, press);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(600));
+            cx.run_until_parked();
+            draw(cx, &ws, (width, 844.));
+            assert!(
+                text_drag_active(&ws, cx),
+                "case {i} {run:?}: the long press lifts"
+            );
+            ws.read_with(cx, |w, cx| {
+                let e = w.editor.as_ref().expect("the note").read(cx);
+                assert_eq!(
+                    e.text_drag_preview_home_debug(),
+                    Some(true),
+                    "case {i} {run:?}: the run's own place is home"
+                );
+                assert_eq!(
+                    e.text_drag_target_debug(),
+                    None,
+                    "case {i}: home is not a move"
+                );
+            });
+            // A real finger is never still: jitter inside the slop stays home.
+            for (dx, dy) in [(2., 1.), (-1., 2.), (2., -2.), (1., 1.)] {
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(40));
+                phone_touch(
+                    cx,
+                    700 + i as u64,
+                    gpui::TouchPhase::Moved,
+                    press + point(px(dx), px(dy)),
+                );
+            }
+            draw(cx, &ws, (width, 844.));
+            assert_eq!(
+                glyph_map(painted_glyphs_at(&ws, cx, block, (width, 844.))),
+                before,
+                "case {i} {run:?}: every held frame is the original paragraph by glyph"
+            );
+            phone_touch(
+                cx,
+                700 + i as u64,
+                gpui::TouchPhase::Ended,
+                press + point(px(1.), px(1.)),
+            );
+            draw(cx, &ws, (width, 844.));
+            assert!(
+                !text_drag_active(&ws, cx),
+                "case {i}: the drop ends the drag"
+            );
+            assert_eq!(
+                body_text(&ws, cx, block),
+                line,
+                "case {i} {run:?}: a release at home edits nothing"
+            );
+            ws.read_with(cx, |w, cx| {
+                let e = w.editor.as_ref().expect("the note").read(cx);
+                assert_eq!(
+                    (e.core.sel.anchor, e.core.sel.head),
+                    sel,
+                    "case {i} {run:?}: the selection is as before"
+                );
+            });
+            let undone = ws.update(cx, |w, cx| {
+                let Some(ed) = w.editor.clone() else {
+                    return false;
+                };
+                ed.update(cx, |e, _| e.core.undo())
+            });
+            assert!(!undone, "case {i} {run:?}: home left no undo step");
+            assert_eq!(
+                glyph_map(painted_glyphs_at(&ws, cx, block, (width, 844.))),
+                before,
+                "case {i}: nothing moved"
+            );
+        }
+        motion::set_test_level(None);
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A mouse lift with a sub-slop move is home too: the run is held at its own place and the
+/// release edits nothing. At 1440 and 390 (1x and 2.75x).
+#[gpui::test]
+fn mouse_home_lift_with_a_sub_slop_move_changes_nothing(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    for (width, scale) in [(1440.0f32, 1.0f32), (390., 1.0), (390., 2.75)] {
+        let (ws, cx) = open_files(cx, &[(format!("home-mouse-{scale}"), home_note())]);
+        cx.simulate_scale_factor_change(scale);
+        draw(cx, &ws, (width, 900.));
+        let block = block_with_text(&ws, cx, HOME_CASES[1].0);
+        let line = body_text(&ws, cx, block);
+        let at = line.find("golf").expect("golf");
+        select_text(&ws, cx, block, at, at + 4);
+        draw(cx, &ws, (width, 900.));
+        let before = glyph_map(painted_glyphs_at(&ws, cx, block, (width, 900.)));
+        let press = caret_point(&ws, cx, block, at + 1) + point(px(1.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        // Past ARM_PX, inside the shared 8 px home slop: the lift is home.
+        cx.simulate_mouse_move(
+            press + point(px(5.), px(2.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (width, 900.));
+        assert!(text_drag_active(&ws, cx), "{scale}: the mouse lift is out");
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            assert_eq!(
+                e.text_drag_preview_home_debug(),
+                Some(true),
+                "{scale}: a sub-slop move lifts at home"
+            );
+            assert_eq!(
+                e.text_drag_target_debug(),
+                None,
+                "{scale}: home is not a move"
+            );
+            assert_eq!(
+                e.text_drag_preview_texts_debug()
+                    .map(|(_, _, t, _)| t.plain_text()),
+                Some(line.clone()),
+                "{scale}: the held paragraph is the document's own"
+            );
+        });
+        assert_eq!(
+            glyph_map(painted_glyphs_at(&ws, cx, block, (width, 900.))),
+            before,
+            "{scale}: the held frame is the original by glyph"
+        );
+        cx.simulate_mouse_up(
+            press + point(px(5.), px(2.)),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (width, 900.));
+        assert_eq!(
+            body_text(&ws, cx, block),
+            line,
+            "{scale}: a release at home edits nothing"
+        );
+        let undone = ws.update(cx, |w, cx| {
+            let Some(ed) = w.editor.clone() else {
+                return false;
+            };
+            ed.update(cx, |e, _| e.core.undo())
+        });
+        assert!(!undone, "{scale}: home left no undo step");
+    }
+    crate::design::motion::set_test_level(None);
+}
+
+/// Out to a real slot and back home, release: no change and no undo step. Then the same drag to
+/// that real slot moves the run, and one undo restores the paragraph.
+#[gpui::test]
+fn mouse_drag_out_and_back_home_edits_nothing_then_a_real_slot_undoes_once(
+    cx: &mut TestAppContext,
+) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five\n\nsix seven eight nine ten\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    let line = body_text(&ws, cx, block);
+    let two = line.find("two").expect("two");
+    let five = line.find("five").expect("five");
+    let select_run = |cx: &mut VisualTestContext| {
+        select_text(&ws, cx, block, two, two + 3);
+        draw(cx, &ws, (1200., 800.));
+    };
+    let press = caret_point(&ws, cx, block, two + 1) + point(px(1.), px(6.));
+    let out = caret_point(&ws, cx, block, five) + point(px(1.), px(6.));
+    // Out to a real slot and back to the press point: home, and the release edits nothing.
+    select_run(cx);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(out, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_preview_home_debug()),
+        Some(false),
+        "the far slot is a real one"
+    );
+    cx.simulate_mouse_move(
+        press,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_preview_home_debug()),
+        Some(true),
+        "back at the press point is home"
+    );
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        line,
+        "out and back edits nothing"
+    );
+    let undone = ws.update(cx, |w, cx| {
+        let Some(ed) = w.editor.clone() else {
+            return false;
+        };
+        ed.update(cx, |e, _| e.core.undo())
+    });
+    assert!(!undone, "out and back left no undo step");
+    // The same drag to the real slot moves the run, and one undo restores it.
+    select_run(cx);
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(out, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(out, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_ne!(
+        body_text(&ws, cx, block),
+        line,
+        "the real slot moved the run"
+    );
+    let undone = ws.update(cx, |w, cx| {
+        let Some(ed) = w.editor.clone() else {
+            return false;
+        };
+        ed.update(cx, |e, _| e.core.undo())
+    });
+    assert!(undone, "one undo step restores the move");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        line,
+        "undo restored the paragraph"
+    );
+    crate::design::motion::set_test_level(None);
 }
