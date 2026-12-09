@@ -1761,7 +1761,11 @@ impl Workspace {
                     if released.is_some() {
                         App::notify(cx, me);
                     }
-                } else if w.mobile.drawer_flow.drag_by(d.0, d.1, width) {
+                } else if w
+                    .mobile
+                    .drawer_flow
+                    .drag_by(d.0, d.1, width, ev.touch_phase)
+                {
                     cx.stop_propagation();
                     window.refresh();
                 }
