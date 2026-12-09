@@ -251,32 +251,22 @@ fn insertion_of(stable: &str, out: &str, carried: &Range<usize>) -> (usize, isiz
     (a.len() - suffix, b.len() as isize - a.len() as isize)
 }
 
-/// The dimmed copy's rect in window coordinates. The only placement rule:
-/// while travelling it is `pointer - grab`; a valid slot folds from the last
-/// painted place only while the pointer rests there.
+/// The dimmed copy's rect in window coordinates: it follows the pointer, but
+/// stays inside the editor's viewport. A valid slot has no copy at all; the
+/// held frame already paints the run at its dropped place.
 fn floating_copy_rect(
     at: Point<Pixels>,
     grab: Point<Pixels>,
     run: Size<Pixels>,
-    last: Point<Pixels>,
-    slot: Option<Point<Pixels>>,
-    fold_at: Instant,
+    area: Bounds<Pixels>,
 ) -> Bounds<Pixels> {
-    let travel = Bounds::new(at - grab, run);
-    if let (Some(slot), true) = (slot, motion::animating())
-        && let elapsed = motion::since(fold_at)
-        && elapsed < motion::SHORT
-    {
-        let p = motion::ease_out(elapsed.as_secs_f32() / motion::SHORT.as_secs_f32());
-        return Bounds::new(
-            point(
-                last.x + (slot.x - last.x) * p,
-                last.y + (slot.y - last.y) * p,
-            ),
-            run,
-        );
-    }
-    travel
+    let clamp =
+        |v: Pixels, lo: Pixels, hi: Pixels| px(f32::from(v).clamp(f32::from(lo), f32::from(hi)));
+    let origin = point(
+        clamp(at.x - grab.x, area.left(), area.right() - run.width),
+        clamp(at.y - grab.y, area.top(), area.bottom() - run.height),
+    );
+    Bounds::new(origin, run)
 }
 
 impl PreviewFrame {
@@ -4141,33 +4131,16 @@ impl Editor {
         let d = self.text_drag.as_ref()?;
         let c = d.cross.as_ref()?;
         let valid = c.slot.is_some() && !c.frames.is_empty();
-        let t = if motion::animating() {
-            (motion::since(c.fold_at).as_secs_f32() / motion::SHORT.as_secs_f32()).min(1.)
-        } else {
-            1.
-        };
-        let progress = motion::ease_out(t);
+        if valid {
+            return None;
+        }
         let run = size(
             px(c.run_text.chars().count() as f32 * crate::editor_theme::body_size() * 0.55)
                 .max(px(20.)),
             px(crate::editor_theme::body_line()),
         );
-        let slot_at = if valid {
-            c.slot.and_then(|slot| {
-                self.cache
-                    .borrow()
-                    .get(&slot.block)
-                    .map(|l| l.position_for(slot.offset))
-            })
-        } else {
-            None
-        };
         let o = self.content_origin.get();
-        let rect = floating_copy_rect(d.at, d.grab, run, c.fold_from, slot_at, c.fold_at);
-        let opacity = if valid { 1. - progress } else { 0.62 };
-        if opacity <= 0.01 {
-            return None;
-        }
+        let rect = floating_copy_rect(d.at, d.grab, run, self.page.viewport_bounds());
         let copy = div()
             .absolute()
             .left(rect.origin.x - o.x)
@@ -4179,7 +4152,6 @@ impl Editor {
             .whitespace_normal()
             .text_color(crate::feishu_theme::Theme::text())
             .bg(crate::feishu_theme::Theme::selection().opacity(0.38))
-            .opacity(opacity)
             .child(SharedString::from(c.run_text.clone()))
             .id(ElementId::named_usize(
                 "text-drag-carry",
@@ -4669,18 +4641,7 @@ impl Editor {
     pub(crate) fn text_drag_floating_bounds_debug(&self) -> Option<Bounds<Pixels>> {
         let d = self.text_drag.as_ref()?;
         let c = d.cross.as_ref()?;
-        let valid = c.slot.is_some() && !c.frames.is_empty();
-        let t = if motion::animating() {
-            (motion::since(c.fold_at).as_secs_f32() / motion::SHORT.as_secs_f32()).min(1.)
-        } else {
-            1.
-        };
-        let opacity = if valid {
-            1. - motion::ease_out(t)
-        } else {
-            0.62
-        };
-        if opacity <= 0.01 {
+        if c.slot.is_some() && !c.frames.is_empty() {
             return None;
         }
         let run = size(
@@ -4688,23 +4649,11 @@ impl Editor {
                 .max(px(20.)),
             px(crate::editor_theme::body_line()),
         );
-        let slot_at = if valid {
-            c.slot.and_then(|slot| {
-                self.cache
-                    .borrow()
-                    .get(&slot.block)
-                    .map(|l| l.position_for(slot.offset))
-            })
-        } else {
-            None
-        };
         Some(floating_copy_rect(
             d.at,
             d.grab,
             run,
-            c.fold_from,
-            slot_at,
-            c.fold_at,
+            self.page.viewport_bounds(),
         ))
     }
 
