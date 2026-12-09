@@ -1773,6 +1773,21 @@ impl Editor {
             .filter(|r| r.block == id)
     }
 
+    /// Test-only: the largest painted offset in the preview's table.
+    #[cfg(test)]
+    pub(crate) fn text_drag_preview_by_debug(&self) -> Option<f32> {
+        let d = self.text_drag.as_ref()?;
+        let g = d.preview_glide.as_ref()?;
+        let g = g.borrow();
+        let table = g.paint.units.borrow();
+        Some(
+            table
+                .iter()
+                .map(|u| f32::from(u.by.x).abs() + f32::from(u.by.y).abs())
+                .fold(0f32, f32::max),
+        )
+    }
+
     /// Test-only: the preview's painted word units and their ink. An empty
     /// table is the plain layout; `None` is no same-block preview.
     #[cfg(test)]
