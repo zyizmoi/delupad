@@ -565,8 +565,9 @@ impl PreviewGlide {
 
     /// The words the first preview starts from, and the block height the rows
     /// after it were laid at before the lift.
-    fn capture_source(&mut self, words: Vec<SourceWord>) {
+    fn capture_source(&mut self, words: Vec<SourceWord>, height: Pixels) {
         self.source = words;
+        self.height = height;
         self.source_ready = true;
         self.landing = false;
     }
@@ -717,7 +718,11 @@ impl PreviewGlide {
                 let off = word.start - frame.carried.start;
                 word_index_at(&run_words, off).map(|i| GlideWord::Run(i as u32))
             } else {
-                let stable = preview_to_stable(&frame, word.start);
+                let stable = if frame.home {
+                    frame.real_to_stable(word.start)
+                } else {
+                    preview_to_stable(&frame, word.start)
+                };
                 word_index_at(&stable_words, stable).map(|i| GlideWord::Stable(i as u32))
             };
             ids.push(id);
@@ -1003,6 +1008,9 @@ pub(super) struct TextDrag {
     /// for that wrap; a width change drops them so stale per-unit deltas never paint the new one.
     pub(super) layout_width: f32,
     pub press: Point<Pixels>,
+    /// The press in the paragraph's coordinates: the home slop compares the
+    /// pointer here, so a scroll under an unmoved pointer is not home.
+    pub press_para: Point<Pixels>,
     pub at: Point<Pixels>,
     pub phase: Phase,
     /// The last valid insertion point under the pointer.
@@ -1068,12 +1076,13 @@ pub(super) struct TextDrag {
 }
 
 impl TextDrag {
-    fn new(source: Selection, press: Point<Pixels>) -> Self {
+    fn new(source: Selection, press: Point<Pixels>, press_para: Point<Pixels>) -> Self {
         TextDrag {
             source,
             started: motion::now(),
             layout_width: 0.,
             press,
+            press_para,
             at: press,
             phase: Phase::Armed,
             target: None,
@@ -2306,7 +2315,12 @@ impl Editor {
         self.gap_press = None;
         let sel = self.core.sel;
         let (grab, grab_word, grab_in_word) = self.press_geometry(sel, at);
-        let mut drag = TextDrag::new(sel, at);
+        let origin = self
+            .cache
+            .borrow()
+            .get(&sel.anchor.block)
+            .map_or(Point::default(), |l| l.bounds.origin);
+        let mut drag = TextDrag::new(sel, at, at - origin);
         drag.grab = grab;
         drag.grab_word = grab_word;
         drag.grab_in_word = grab_in_word;
@@ -3093,11 +3107,11 @@ impl Editor {
     fn preview_slot_at(&self, at: Point<Pixels>, keep_old: bool) -> Option<Slot> {
         let d = self.text_drag.as_ref()?;
         let p = d.preview.as_ref()?;
-        if (at - d.press).magnitude() <= home_slop() {
-            return Some(Slot::Home);
-        }
         let cache = self.cache.borrow();
         let l = cache.get(&p.block)?;
+        if (at - l.bounds.origin - d.press_para).magnitude() <= home_slop() {
+            return Some(Slot::Home);
+        }
         let old = keep_old.then(|| p.real_to_stable(p.slot.offset));
         let stable = self.edge_near(l, &p.stable.text, at, old)?;
         let real = p.stable_to_real(stable);
@@ -3125,11 +3139,11 @@ impl Editor {
         if block != source.head.block {
             return None;
         }
-        if (at - d.press).magnitude() <= home_slop() {
-            return Some(Slot::Home);
-        }
         let cache = self.cache.borrow();
         let l = cache.get(&block)?;
+        if (at - l.bounds.origin - d.press_para).magnitude() <= home_slop() {
+            return Some(Slot::Home);
+        }
         let text = self.core.text_of(block)?.text.clone();
         let len = text.len();
         let s = source.anchor.offset.min(source.head.offset).min(len);
@@ -3234,7 +3248,7 @@ impl Editor {
         } else {
             source.head.offset..source.anchor.offset
         };
-        let (_height, words) = {
+        let (height, words) = {
             let Some(d) = self.text_drag.as_ref() else {
                 return;
             };
@@ -3298,7 +3312,7 @@ impl Editor {
             let g = d
                 .preview_glide
                 .get_or_insert_with(|| Rc::new(RefCell::new(PreviewGlide::new(block))));
-            g.borrow_mut().capture_source(words);
+            g.borrow_mut().capture_source(words, height);
         }
     }
 
