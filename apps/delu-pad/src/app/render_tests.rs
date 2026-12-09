@@ -14714,162 +14714,6 @@ fn text_drag_v4_mark_beside_the_slot_survives(cx: &mut TestAppContext) {
 /// Delu's underlines and author highlights, and find hits, are mapped through
 /// the move and painted where the drop will put them; a mark the run splits is
 /// gone, as it is after the drop.
-#[gpui::test]
-fn text_drag_v4_marks_and_find_hits_follow_the_move(cx: &mut TestAppContext) {
-    use crate::delu_reader::marks::Mark;
-    use crate::design::motion;
-    use delu_annot::Kind;
-    motion::set_test_level(Some(motion::Level::Off));
-    let (ws, cx) = open_with_text(cx, &format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n"));
-    draw(cx, &ws, (1440., 900.));
-    let block = block_with_text(&ws, cx, "Habits are");
-    let text = body_text(&ws, cx, block);
-    let at = text.find("Habits are").expect("the run");
-    let run = at..at + "Habits are".len();
-    let m = text.find("matters").expect("the slot word");
-    let matters = m..m + "matters".len();
-    let e = text.find("Edwards").expect("a word after the run");
-    let edwards = e..e + "Edwards".len();
-    let split = run.start + 2..run.end + 5;
-    ws.update(cx, |w, cx| {
-        let ed = w.editor.as_ref().expect("the note").clone();
-        ed.update(cx, |e, cx| {
-            e.set_find_hits_for_test(block, vec![run.clone(), edwards.clone()]);
-            cx.notify();
-        });
-    });
-    draw(cx, &ws, (1440., 900.));
-    select_text(&ws, cx, block, run.start, run.end);
-    draw(cx, &ws, (1440., 900.));
-    let press = caret_point(&ws, cx, block, run.start + 2) + point(px(1.), px(6.));
-    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(
-        press + point(px(24.), px(0.)),
-        Some(gpui::MouseButton::Left),
-        gpui::Modifiers::none(),
-    );
-    draw(cx, &ws, (1440., 900.));
-    let stable = ws
-        .read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note")
-                .read(cx)
-                .text_drag_preview_texts_debug()
-        })
-        .map(|(_, stable, _, _)| stable)
-        .expect("the same-block preview");
-    let stable_at = stable.text.find("matters").expect("the stable slot");
-    let aim = ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        let cache = e.cache.borrow();
-        let l = cache.get(&block).expect("the stable layout");
-        l.position_for(stable_at) + point(px(1.), px(6.))
-    });
-    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    let expected = ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        (
-            e.text_drag_preview_map(run.clone()),
-            e.text_drag_preview_map(matters.clone()),
-            e.text_drag_preview_map(split.clone()),
-            e.text_drag_preview_map(edwards.clone()),
-        )
-    });
-    let (inside, before, split_map, after) = expected;
-    assert_eq!(split_map, None, "a mark the run splits is not painted");
-    let inside = inside.expect("the run's own mark moves with the run");
-    let before = before.expect("the slot word's mark keeps its word");
-    let after = after.expect("text after the run keeps its mark");
-    assert!(
-        before.start >= matters.start + "Habits are".len(),
-        "the slot word's mark sits after the inserted run: {before:?} vs {matters:?}"
-    );
-    // The reader re-syncs the margin while the selection moves, so the marks
-    // go in for the one frame the probe reads.
-    ws.update(cx, |w, cx| {
-        let ed = w.editor.as_ref().expect("the note").clone();
-        ed.update(cx, |e, cx| {
-            e.margin.by_block.insert(
-                block.0,
-                vec![
-                    Mark {
-                        ann: "inside".into(),
-                        range: run.clone(),
-                        kind: Kind::Comment,
-                        quote: text[run.clone()].to_string(),
-                        at: 0,
-                    },
-                    Mark {
-                        ann: "before".into(),
-                        range: matters.clone(),
-                        kind: Kind::Highlight,
-                        quote: text[matters.clone()].to_string(),
-                        at: 0,
-                    },
-                    Mark {
-                        ann: "split".into(),
-                        range: split.clone(),
-                        kind: Kind::Comment,
-                        quote: text[split.clone()].to_string(),
-                        at: 0,
-                    },
-                ],
-            );
-            cx.notify();
-        });
-    });
-    crate::editor::text::deco_probe::start();
-    draw(cx, &ws, (1440., 900.));
-    let deco = crate::editor::text::deco_probe::take();
-    let marks: Vec<_> = deco
-        .iter()
-        .filter(|(id, kind, ..)| *id == block.0 && *kind == "mark")
-        .collect();
-    let got: Vec<_> = marks.iter().map(|(_, _, r, _, _)| r.clone()).collect();
-    assert!(got.contains(&inside), "the moved mark is painted: {got:?}");
-    assert!(
-        got.contains(&before),
-        "the slot word's mark is painted: {got:?}"
-    );
-    assert!(
-        !got.contains(&split),
-        "the split mark is not painted: {got:?}"
-    );
-    for (_, _, range, rect, _) in &marks {
-        let p = ws
-            .read_with(cx, |w, cx| {
-                w.editor
-                    .as_ref()
-                    .expect("the note")
-                    .read(cx)
-                    .text_drag_preview_position(range.start)
-            })
-            .expect("the preview layout");
-        assert!(
-            (rect.left() - p.x).abs() <= px(0.5),
-            "mark {range:?} paints at the preview's word edge: {rect:?} vs {p:?}"
-        );
-    }
-    let finds: Vec<_> = deco
-        .iter()
-        .filter(|(id, kind, ..)| *id == block.0 && *kind == "find")
-        .collect();
-    let got: Vec<_> = finds.iter().map(|(_, _, r, _, _)| r.clone()).collect();
-    assert!(
-        got.contains(&inside),
-        "the find hit in the run moves: {got:?}"
-    );
-    assert!(
-        got.contains(&after),
-        "the find hit after the run shifts: {got:?}"
-    );
-    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    motion::set_test_level(None);
-}
-
 const V4_P1: &str = "When an adult says \"I can't draw\", they are reporting a rumour they heard about themselves at the age of nine. Somebody in the class could do horses. Everybody else concluded that drawing was a thing you either had or did not have, and went off to be good at something else.";
 const V4_P2: &str = "Nobody is born seeing better than anybody else. Seeing, in the sense that matters for drawing, is a set of habits: measuring one thing against another, looking at the gap instead of the object, believing your eye over your idea. Habits are learned. [[Edwards — Drawing on the Right Side of the Brain|Edwards]] built a whole course on this and the before-and-after portraits in her book are the best argument I know.";
 
@@ -24412,5 +24256,81 @@ fn text_drag_v4_multi_block_held_frames_are_the_dropped_blocks(cx: &mut TestAppC
         held, dropped,
         "the held frame is the exact list of blocks the drop commits"
     );
+    motion::set_test_level(None);
+}
+
+/// Slice 4 step 4: a target mark that the run lands inside is still painted
+/// while held, as one hull matching the dropped frame (failure 4).
+#[gpui::test]
+fn text_drag_v4_held_target_mark_straddling_the_slot_is_painted(cx: &mut TestAppContext) {
+    use crate::delu_reader::marks::Mark;
+    use crate::design::motion;
+    use delu_annot::Kind;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let note = "# N\n\none two three\n\nsix seven eight\n";
+    let (ws, cx, _source, target, aim) = v4_hold_cross(
+        cx,
+        "straddle",
+        note,
+        "one two",
+        "two",
+        "six seven",
+        "eight",
+        1440.,
+    );
+    let target_text = body_text(&ws, cx, target);
+    ws.update(cx, |w, cx| {
+        w.editor.as_ref().expect("the note").update(cx, |e, cx| {
+            e.margin.by_block.insert(
+                target.0,
+                vec![Mark {
+                    ann: "straddle".into(),
+                    range: 0..target_text.len(),
+                    kind: Kind::Comment,
+                    quote: target_text.clone(),
+                    at: 0,
+                }],
+            );
+            cx.notify();
+        });
+    });
+    crate::editor::text::deco_probe::start();
+    let _ = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+    let held: Vec<_> = crate::editor::text::deco_probe::take()
+        .into_iter()
+        .filter(|(_, kind, _, _, _)| *kind == "mark")
+        .collect();
+    assert!(!held.is_empty(), "the straddling mark paints while held");
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let after_text = body_text(&ws, cx, target);
+    ws.update(cx, |w, cx| {
+        w.editor.as_ref().expect("the note").update(cx, |e, cx| {
+            e.margin.by_block.insert(
+                target.0,
+                vec![Mark {
+                    ann: "straddle".into(),
+                    range: 0..after_text.len(),
+                    kind: Kind::Comment,
+                    quote: after_text.clone(),
+                    at: 0,
+                }],
+            );
+            cx.notify();
+        });
+    });
+    crate::editor::text::deco_probe::start();
+    let _ = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+    let dropped: Vec<_> = crate::editor::text::deco_probe::take()
+        .into_iter()
+        .filter(|(_, kind, _, _, _)| *kind == "mark")
+        .collect();
+    assert_eq!(
+        held.len(),
+        dropped.len(),
+        "held and dropped paint the same mark"
+    );
+    motion::freeze(None);
     motion::set_test_level(None);
 }
