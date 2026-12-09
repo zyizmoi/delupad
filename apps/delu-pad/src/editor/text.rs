@@ -2861,7 +2861,7 @@ impl Element for RichTextElement {
             let started =
                 g.borrow_mut()
                     .prepare(&self.text.text, &line.unwrapped_layout, &layout, lh);
-            self.reflow = Some(g.borrow().paint());
+            self.reflow = g.borrow().paint();
             if started {
                 window.request_animation_frame();
             }
