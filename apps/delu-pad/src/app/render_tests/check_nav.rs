@@ -1460,12 +1460,12 @@ fn a_check_that_lands_after_a_delete_writes_nothing_to_another_note(cx: &mut Tes
     );
 }
 
-/// The phone case: two checks out, the library shown when their replies land. Each check's end
-/// belongs to its own note, so opening a note later still says what its check did — the short end
-/// of an empty one included, however long the writer was away.
+/// The phone case: two checks out, the library shown when their replies land. Each check belongs
+/// to its own note. An empty result shows no phrase when that note opens, however long the writer
+/// was away.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn an_empty_checks_short_end_waits_for_its_note_on_the_library(cx: &mut TestAppContext) {
+fn two_empty_checks_keep_their_own_results_on_the_library(cx: &mut TestAppContext) {
     use crate::app::View;
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
@@ -1517,27 +1517,29 @@ fn an_empty_checks_short_end_waits_for_its_note_on_the_library(cx: &mut TestAppC
         vec!["NOTE-A".to_owned(), "NOTE-B".to_owned()],
         "one request per check, each for its own note"
     );
-    // B's short end is still B's to say when B opens.
+    // B's empty result is B's alone when B opens.
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
     ws.read_with(cx, |w, _| {
         assert_eq!(
-            w.reader.notice_text(),
-            Some("nothing to add"),
-            "B's empty check says so when B opens: {}",
+            w.reader.live().count(),
+            0,
+            "B landed no notes: {}",
             reader_line(w)
         );
+        assert!(!w.reader.status_text().contains("nothing to add"));
     });
-    // A's waited too, and speaks only on A.
+    // A's result waited too, and is the only one A sees.
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
     ws.read_with(cx, |w, _| {
         assert_eq!(
-            w.reader.notice_text(),
-            Some("nothing to add"),
-            "A's empty check says so when A opens: {}",
+            w.reader.live().count(),
+            0,
+            "A landed no notes: {}",
             reader_line(w)
         );
+        assert!(!w.reader.status_text().contains("nothing to add"));
     });
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

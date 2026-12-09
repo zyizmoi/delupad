@@ -2213,8 +2213,6 @@ impl Workspace {
             cx.notify();
         }
         if self.current.as_deref() == Some(id) {
-            // The library was over this note: a check's short end left there speaks now.
-            self.reader_notice_reveal(cx);
             self.nav_here(cx);
             return true;
         }

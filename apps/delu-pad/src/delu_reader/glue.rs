@@ -803,24 +803,6 @@ impl Workspace {
         // A note opened after an App was torn down may hold the manual check that App had in
         // flight: send it once, as the startup path on Android does.
         self.reader_resume_interrupted(cx);
-        // A check that ended while the library was up left its short end for this frame.
-        self.reader_notice_reveal(cx);
-    }
-
-    /// The note is on screen: a short end its check left while the library was up starts its four
-    /// seconds now. Harmless on every note frame: only a held notice for this note is released.
-    pub(crate) fn reader_notice_reveal(&mut self, cx: &mut Context<Self>) {
-        if self.view != crate::app::View::Doc {
-            return;
-        }
-        let Some(key) = self.reader.note_key().map(str::to_owned) else {
-            return;
-        };
-        let now = super::clock::now_ms();
-        if self.reader.release_notice(&key, now) {
-            self.reader_notice_expire(key, now, cx);
-            cx.notify();
-        }
     }
 
     /// The Delu page changed: the running session follows it (settings, cap, provider).
@@ -1111,10 +1093,6 @@ impl Workspace {
         if self.reader.window_sub.is_none() {
             self.reader.window_sub = Some(cx.observe_window_activation(window, |w, window, cx| {
                 w.reader.window_active = window.is_window_active();
-                if w.reader.window_active {
-                    // A short end held while the app was behind other windows speaks now.
-                    w.reader_notice_reveal(cx);
-                }
                 w.reader_env_changed(cx);
             }));
         }
@@ -1297,8 +1275,6 @@ impl Workspace {
             cx.notify();
             return;
         }
-        // a new check: this note's last end notice is stale
-        self.reader.clear_notice(&key);
         // the press is answered on this frame: the pear button and Delu hop (design/motion.md, "Check me")
         self.shell.check_at.set(Some(web_time::Instant::now()));
         crate::delu_face::play(crate::delu_face::Moment::Hop, cx);
@@ -1454,7 +1430,6 @@ impl Workspace {
             },
         );
         if open {
-            self.reader.clear_notice(&key);
             self.reader_refresh(cx);
         }
         let finish_key = key;
@@ -1516,7 +1491,6 @@ impl Workspace {
                 first_card_ms: None,
             },
         );
-        self.reader.clear_notice(&key);
         self.reader_refresh(cx);
         // The status line changes at most once a second, and only while the run is out.
         let tick_key = key.clone();
@@ -1764,13 +1738,7 @@ impl Workspace {
     ) {
         let manual = run.plan().manual;
         let open = self.note_is_open(key);
-        // A streamed run showed its notes (and Delu peeked) as they came: count them before the
-        // progress is dropped, so a check that landed one does not end by saying "nothing to add".
         let run_ui = self.reader.runs.remove(key);
-        let streamed_cards = run_ui
-            .as_ref()
-            .and_then(|r| r.progress.as_ref())
-            .map_or(0, |p| p.cards);
         let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
         let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
         let first_card_ms = run_ui.as_ref().and_then(|r| r.first_card_ms);
@@ -1797,11 +1765,9 @@ impl Workspace {
         let live = self.entries.iter().any(|e| e.id == key);
         let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
         let mut trouble = None;
-        let mut landed_cards = 0;
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
                 match b.finish(run, result) {
-                    Ok(delu_reader::RunOutcome::Created(v)) => landed_cards = v.len(),
                     Ok(_) => {}
                     Err(e) => trouble = Some(e.friendly()),
                 }
@@ -1869,25 +1835,6 @@ impl Workspace {
         if open && added {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
         }
-        // A note that arrived while the reply streamed is the run's note too: `notes_before`
-        // already holds it, so the streamed count is what tells the two apart.
-        let landed = added || landed_cards > 0 || streamed_cards > 0;
-        // A manual check that landed nothing says so in the status line for a moment; the notes
-        // themselves are the end of one that did (design/motion.md, "Check me", Done). It is that
-        // note's line, so it waits there if the check ran while another note was open.
-        if manual && !failed && !landed && live {
-            let at_ms = super::clock::now_ms();
-            // Its four seconds are the writer's: a check that lands while the library is up, or
-            // while the app is behind another, waits here until its note is on screen (the
-            // phone's count chip says it then).
-            let on_screen = self.view == crate::app::View::Doc && open && self.reader.window_active;
-            self.reader
-                .set_notice(key, "nothing to add", at_ms, on_screen);
-            if on_screen {
-                self.reader_notice_expire(key.to_owned(), at_ms, cx);
-                cx.notify();
-            }
-        }
         self.reader.prune_parked();
         self.reader_evaluate(cx);
     }
@@ -1917,22 +1864,6 @@ impl Workspace {
                 ..super::state::Run::default()
             },
         );
-    }
-
-    /// Clears a check's end notice after [`super::state::NOTICE_MS`]. One timer, and no frame is
-    /// asked for while it waits.
-    fn reader_notice_expire(&mut self, key: String, at_ms: u64, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(super::state::NOTICE_MS))
-                .await;
-            let _ = this.update(cx, |w, cx| {
-                if w.reader.expire_notice(&key, at_ms) {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     /// Fair point, Dismiss or Pin on a note.
