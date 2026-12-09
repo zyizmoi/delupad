@@ -1015,10 +1015,15 @@ fn assert_title_full_ink(ws: &Entity<Workspace>, cx: &mut VisualTestContext, siz
     draw(cx, ws, size);
     let glyphs: Vec<(usize, gpui::Bounds<gpui::Pixels>)> = gpui::take_glyph_probe()
         .into_iter()
-        .filter(|(tag, index, _, _)| {
+        .filter(|(tag, _, _, _, index, _, _, _)| {
             *tag == delu_doc::editor::core::TITLE.0 && *index != usize::MAX
         })
-        .map(|(_, index, origin, size)| (index, gpui::Bounds::new(origin, size)))
+        .map(|(_, _, _, _, index, origin, advance, line_height)| {
+            (
+                index,
+                gpui::Bounds::new(origin, gpui::size(advance, line_height)),
+            )
+        })
         .filter(|(_, at)| overlap(&title_at, at))
         .collect();
     assert!(!glyphs.is_empty(), "the title's glyphs are painted");

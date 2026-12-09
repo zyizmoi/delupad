@@ -8,7 +8,7 @@ Bundled in `assets/fonts/delu/`, with each licence text beside them. The files a
 
 - [Newsreader](https://github.com/productiontype/Newsreader) by the Newsreader Project Authors, from google/fonts `ofl/newsreader`.
 - [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) by the Bricolage Grotesque Project Authors, from google/fonts `ofl/bricolagegrotesque`.
-- [Inter](https://github.com/rsms/inter) by the Inter Project Authors: `DeluSymbols.ttf` is a 3 KB subset (⌘ ⌥ ⌃ ⇧ ↩ ⎋ ⌫ ⌦ ⇥ and the arrows) of Inter Regular, for the key hints; the web build has no system fonts to supply them.
+- [Inter](https://github.com/rsms/inter) by the Inter Project Authors: `DeluSymbols.ttf` is a 3 KB subset (⌘ ⌥ ⌃ ⇧ ↩ ⎋ ⌫ ⌦ ⇥ and the arrows) of Inter Regular, for the key hints; the web build has no system fonts to supply them. Its key glyphs are compressed to a 0.6-em advance and share Geist Mono's line metrics (`python3 tools/fonts/recut-symbols.py`, from the original subset in `tools/fonts/data/`); the OFL notice stays in the font's name table and beside it in `OFL-Inter.txt`.
 - [Geist Mono](https://github.com/vercel/geist-font) by the Geist Project Authors (Vercel).
 
 The web build's `assets/fonts/script/` holds two more fallback faces, embedded for wasm only and registered when a note first shows the script: `DeluArabic.ttf` (127 KB) and `DeluHebrew.ttf` (15 KB), 400 weight static instances subset to the Arabic and Hebrew blocks (keeping GSUB/GPOS shaping, with the ZWNJ, ZWJ and directional marks) and renamed, per the OFL's modification terms.

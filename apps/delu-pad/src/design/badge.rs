@@ -2,8 +2,78 @@
 
 use super::base::{icon, label};
 use super::{chip, color, geo};
+use crate::theme;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+
+/// The one face for every key hint: Geist Mono 500, with the bundled symbol face as its only
+/// explicit fallback. No platform cascade is left to choose a glyph or its advance.
+pub(crate) fn key_hint_font() -> Font {
+    Font {
+        family: theme::MONO_FONT.into(),
+        weight: FontWeight::MEDIUM,
+        fallbacks: Some(FontFallbacks::from_fonts(vec![theme::SYMBOL_FONT.into()])),
+        ..Default::default()
+    }
+}
+
+/// The one text style for every key hint and key cap: the mockup's inline 10 px, a 12 px line
+/// box that keeps the row's height, and `--ink-3` from the caller.
+pub(crate) fn key_hint_style(d: Div) -> Div {
+    d.font(key_hint_font())
+        .text_size(px(10.))
+        .line_height(px(12.))
+        .whitespace_nowrap()
+}
+
+fn is_key_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '⌘' | '⌥' | '⌃' | '⇧' | '↵' | '↩' | '←' | '↑' | '→' | '↓'
+    )
+}
+
+/// Prose whose key sequences keep the hint face without making the sentence mono.
+pub(crate) fn key_hint_prose(text: SharedString, base: &TextStyle) -> StyledText {
+    let string = text.to_string();
+    let mut runs = Vec::new();
+    let mut start = 0;
+    let mut in_keys = false;
+    for (i, ch) in string.char_indices() {
+        let key = is_key_char(ch) || (ch == '/' && in_keys);
+        if key != in_keys {
+            if i > start {
+                let run = if in_keys {
+                    key_style(base)
+                } else {
+                    base.clone()
+                };
+                runs.push(run.to_run(i - start));
+            }
+            start = i;
+            in_keys = key;
+        }
+    }
+    if string.len() > start {
+        let run = if in_keys {
+            key_style(base)
+        } else {
+            base.clone()
+        };
+        runs.push(run.to_run(string.len() - start));
+    }
+    StyledText::new(text).with_runs(runs)
+}
+
+fn key_style(base: &TextStyle) -> TextStyle {
+    let font = key_hint_font();
+    let mut style = base.clone();
+    style.font_family = font.family;
+    style.font_weight = font.weight;
+    style.font_fallbacks = font.fallbacks;
+    style.font_size = AbsoluteLength::Pixels(px(10.));
+    style
+}
 
 /// A badge (h-5, a pill, px-2, gap-1, text-xs): an option's colour (`chip::colors`, ours), or one
 /// of shadcn's variants: `secondary` (`Badge::new`), `primary`, `outline` (a `border` edge),
@@ -117,24 +187,21 @@ impl Kbd {
 }
 impl RenderOnce for Kbd {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        div()
-            .flex_none()
-            .px(px(5.))
-            .py(px(3.))
-            .rounded(px(super::radius::XS))
-            .border_1()
-            .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
-            .bg(color::background())
-            .flex()
-            .items_center()
-            .justify_center()
-            .font_family(crate::theme::MONO_FONT)
-            .font_weight(FontWeight::MEDIUM)
-            .text_size(px(10.5))
-            .line_height(px(10.5))
-            .text_color(color::muted_foreground())
-            .whitespace_nowrap()
-            .child(self.key)
+        key_hint_style(
+            div()
+                .flex_none()
+                .px(px(5.))
+                .py(px(3.))
+                .rounded(px(super::radius::XS))
+                .border_1()
+                .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+                .bg(color::background())
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(color::muted_foreground()),
+        )
+        .child(self.key)
     }
 }
 

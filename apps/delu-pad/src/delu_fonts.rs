@@ -94,8 +94,9 @@ mod tests {
         }
     }
 
-    /// Every key-cap glyph the shortcut hints draw must be in a bundled face: the web build
-    /// has no system fonts to fall back on, so a missing one shows as a box.
+    /// Every non-ASCII glyph a key hint can draw must be in the exact faces the hint asks for:
+    /// Geist Mono, or its one explicit Delu Symbols fallback. "Some bundled face has it" is what
+    /// let the three-face hint through.
     #[test]
     fn every_shortcut_glyph_is_in_a_bundled_font() {
         let mut glyphs: Vec<char> = "⌘⌥⌃⇧↩↵⎋⌫⌦⇥←↑→↓".chars().collect();
@@ -118,15 +119,80 @@ mod tests {
             }
             glyphs.extend(all.iter().flatten().flat_map(|k| k.chars()));
         }
-        let faces: Vec<ttf_parser::Face> = embedded()
-            .filter_map(|b| ttf_parser::Face::parse(b, 0).ok())
+        // The hint's font is the only source of truth; if it changes, this guard follows it.
+        let hint = crate::design::badge::key_hint_font();
+        let hint_faces: Vec<ttf_parser::Face> = FILES
+            .iter()
+            .zip(embedded())
+            .filter(|(path, _)| path.contains("GeistMono") || path.contains("DeluSymbols"))
+            .filter_map(|(_, bytes)| ttf_parser::Face::parse(bytes, 0).ok())
             .collect();
+        assert_eq!(hint_faces.len(), 3, "the mono and symbol faces are bundled");
+        assert_eq!(hint.family, crate::theme::MONO_FONT);
         for c in glyphs.into_iter().filter(|c| !c.is_ascii()) {
             assert!(
-                faces.iter().any(|f| f.glyph_index(c).is_some()),
-                "U+{:04X} {c} is in no bundled font",
+                hint_faces.iter().any(|f| f.glyph_index(c).is_some()),
+                "U+{:04X} {c} is in neither hint face",
                 c as u32
             );
+        }
+    }
+
+    /// The re-cut keeps every fallback symbol inside a mono cell and on the same line box.
+    #[test]
+    fn every_symbol_key_fits_the_hint_cell() {
+        let bytes = crate::assets::get("fonts/delu/DeluSymbols.ttf").expect("symbol face");
+        let face = ttf_parser::Face::parse(bytes, 0).expect("a TrueType face");
+        let upem = face.units_per_em() as f32;
+        for c in "⌘⌥⌃⇧↩↵⎋⌫⌦⇥←↑→↓".chars() {
+            let id = face.glyph_index(c).expect("the glyph is bundled");
+            let advance = face.glyph_hor_advance(id).expect("a horizontal advance") as f32 / upem;
+            assert!(
+                advance <= 0.6,
+                "U+{:04X} {c} is {advance} em wide",
+                c as u32
+            );
+        }
+    }
+
+    /// No caller may hand a key string straight to the numeral or interface face: the hint
+    /// helper is the only way in, on every platform.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn key_strings_only_use_the_hint_helper() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("the app's source directory") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let forbidden = ["NUMERAL_", "UI_FONT", "SYSTEM_FONT"];
+        let keys = ['⌘', '⇧', '⌥', '⌃'];
+        for path in files {
+            if path.file_name().is_some_and(|n| n == "delu_fonts.rs") {
+                continue; // this guard's own literals
+            }
+            let source = std::fs::read_to_string(&path).expect("a Rust source file");
+            for (i, line) in source.lines().enumerate() {
+                if keys.iter().any(|k| line.contains(*k))
+                    && forbidden.iter().any(|f| line.contains(f))
+                {
+                    panic!(
+                        "{}:{} hands a key string to a non-hint face",
+                        path.display(),
+                        i + 1
+                    );
+                }
+            }
         }
     }
 

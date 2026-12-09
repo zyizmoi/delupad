@@ -455,6 +455,10 @@ pub const NUMERAL_FONT: &str = if cfg!(any(target_vendor = "apple", target_os = 
 /// Monospace: paths, code, key caps.
 pub const MONO_FONT: &str = "Geist Mono";
 
+/// The bundled symbol face for the keys no mono face carries (⌘ ⌥ ⌃ ↩ ⎋ ⌫ ⌦ ⇥). Only ever
+/// reached through `design::badge::key_hint_font`, so its metrics stay the same on every platform.
+pub const SYMBOL_FONT: &str = "Delu Symbols";
+
 pub struct Theme;
 
 impl Theme {

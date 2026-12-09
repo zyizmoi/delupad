@@ -26,18 +26,16 @@ fn c(t: Token) -> Hsla {
 
 /// A small key cap, as in the top bar's Check me.
 fn kbd(text: &'static str, color: Hsla) -> gpui::Div {
-    div()
-        .px(px(5.))
-        .py(px(3.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(color)
-        .font_family(crate::theme::MONO_FONT)
-        .font_weight(FontWeight::MEDIUM)
-        .text_size(px(10.5))
-        .line_height(px(10.5))
-        .text_color(color)
-        .child(crate::shortcuts::keys(text).to_string())
+    crate::design::badge::key_hint_style(
+        div()
+            .px(px(5.))
+            .py(px(3.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(color)
+            .text_color(color),
+    )
+    .child(crate::shortcuts::keys(text).to_string())
 }
 
 fn mono(text: impl Into<gpui::SharedString>) -> gpui::Div {
