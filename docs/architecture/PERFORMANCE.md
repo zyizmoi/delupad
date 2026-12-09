@@ -1511,7 +1511,7 @@ Measured by the rows-built counter, 24 wrapping paragraphs at 1280 × 800:
 | Same frame again (scroll, blink) | 166; none built that frame when the test runs alone (the test asserts blocks are reused, since a test running in parallel can change the theme or font generation the key includes) |
 | After narrowing the page to 1000 px | 200, 34 more |
 
-Test: `app::render_tests::an_unchanged_frame_reuses_the_blocks_rows`. This removes the row walk and
+Test: `app::render_tests::navigation::an_unchanged_frame_reuses_the_blocks_rows`. This removes the row walk and
 its allocations from the prepaint phase the web probe found dominant (1.3 ms of a 1.8 ms scroll
 frame); the frame-time change is left to the owner's gate. The per-line tops also remove the
 rows × lines filtering from paint.

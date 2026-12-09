@@ -1,0 +1,984 @@
+//! Palette, command routing, doc menus and second presses.
+//!
+//! Tests moved verbatim from `app::render_tests`; library data is temporary.
+
+use super::{
+    SIZES, draw, note_markdown, open, open_files, open_page, open_with_note, open_with_two_notes,
+    second_press_closes, second_press_closes_by,
+};
+use crate::app::{View, Workspace};
+use crate::delu_graph::ui::Mode;
+use crate::settings::Page;
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
+
+#[gpui::test]
+fn palette_draws(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    for s in SIZES {
+        ws.update(cx, |w, cx| {
+            w.search_open = true;
+            cx.notify();
+        });
+        draw(cx, &ws, s);
+        ws.update(cx, |w, cx| {
+            w.search_open = false;
+            cx.notify();
+        });
+    }
+}
+
+/// ⌘K then typing at once: every letter lands in the palette's field, not in the note behind it
+/// (audit 17: "parkng" arrived as "rkng").
+#[gpui::test]
+fn the_palette_takes_the_keys_from_the_first_frame(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let before = ws.read_with(cx, note_markdown);
+    // the keyboard: ⌘K, then six letters with no frame between them
+    cx.simulate_keystrokes("cmd-k");
+    cx.simulate_keystrokes("p a r k n g");
+    ws.read_with(cx, |w, cx| {
+        assert!(w.search_open, "the palette is open");
+        assert_eq!(w.search.read(cx).text, "parkng", "no keystroke is dropped");
+    });
+    // the sidebar row's search too (it dispatches the same action, from the row's own handler)
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    cx.simulate_keystrokes("p a r k n g");
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.search.read(cx).text, "parkng", "from the row")
+    });
+    // nothing of it reached the note
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    cx.run_until_parked();
+    let after = ws.read_with(cx, note_markdown);
+    assert_eq!(before, after, "the note is untouched");
+}
+
+/// The sidebar's search row is a control: the palette opens on the press, not on a completed click.
+#[gpui::test]
+fn the_sidebar_search_row_opens_the_palette_on_press(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    let row = cx
+        .debug_bounds("dl-search")
+        .expect("the sidebar's search row")
+        .center();
+    cx.simulate_mouse_down(row, gpui::MouseButton::Left, gpui::Modifiers::none());
+    ws.read_with(cx, |w, _| {
+        assert!(w.search_open, "the press opened the palette")
+    });
+    cx.simulate_mouse_up(row, gpui::MouseButton::Left, gpui::Modifiers::none());
+}
+
+/// A press that moves a few pixels still gets the palette: the keys typed in the same tick go to
+/// its field, never to the note under the sidebar.
+#[gpui::test]
+fn a_press_that_moves_still_opens_the_palette_from_the_sidebar(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    let before = ws.read_with(cx, note_markdown);
+    let row = cx
+        .debug_bounds("dl-search")
+        .expect("the sidebar's search row")
+        .center();
+    cx.simulate_mouse_down(row, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let moved = row + gpui::point(px(3.), px(0.));
+    cx.simulate_mouse_move(
+        moved,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(moved, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_keystrokes("w a l k");
+    ws.read_with(cx, |w, cx| {
+        assert!(w.search_open, "the moved press still opened the palette");
+        assert_eq!(
+            w.search.read(cx).text,
+            "walk",
+            "the keys went into the palette"
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, note_markdown),
+        before,
+        "the note is untouched"
+    );
+}
+
+/// QA 52 F1: the palette is a modal layer, so Tab and ⇧Tab stay among its own controls (before,
+/// they walked into the top bar and the sidebar), and Esc closes it from wherever they are.
+#[gpui::test]
+fn the_palette_traps_tab_and_esc_closes_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_keystrokes("cmd-k");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| assert!(w.search_open, "the palette is open"));
+    for step in 0..6 {
+        cx.simulate_keystrokes("tab");
+        let inside = cx.update(|window, cx| {
+            ws.read_with(cx, |w, _| {
+                w.palette_scope.handle.contains_focused(window, cx)
+            })
+        });
+        assert!(inside, "Tab step {step} left the palette");
+    }
+    cx.simulate_keystrokes("shift-tab");
+    let back_inside = cx.update(|window, cx| {
+        ws.read_with(cx, |w, _| {
+            w.palette_scope.handle.contains_focused(window, cx)
+        })
+    });
+    assert!(back_inside, "⇧Tab stayed in the palette too");
+    // Esc, with the focus on a control the field's own Cancel never sees
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| assert!(!w.search_open, "Esc closes the palette"));
+}
+
+/// ⌘K opens the palette whatever has (or lacks) the focus: a stale focus (the toast's Undo button, gone
+/// once clicked) or none at all (a fresh load) leaves the window root as the dispatch path, and the
+/// workspace's own listeners are not on it.
+#[gpui::test]
+fn palette_key_works_with_no_focus_or_a_stale_one(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    // 1. nothing focused
+    cx.update(|window, cx| window.blur(cx));
+    cx.simulate_keystrokes("cmd-k");
+    ws.read_with(cx, |w, _| assert!(w.search_open, "no focus"));
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    // 2. a focus handle nothing draws
+    let stale = cx.update(|window, cx| {
+        let h = cx.focus_handle();
+        window.focus(&h, cx);
+        h
+    });
+    cx.simulate_keystrokes("cmd-k");
+    ws.read_with(cx, |w, _| assert!(w.search_open, "stale focus"));
+    drop(stale);
+}
+
+/// The palette's "New note" makes a note from any page, the Trash included (QA 42).
+#[gpui::test]
+fn the_palettes_new_note_works_on_the_trash_page(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    open_page(&ws, cx, "trash", true);
+    draw(cx, &ws, (1360., 900.));
+    let before = ws.read_with(cx, |w, _| w.entries.len());
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("New note", cx));
+            let ix = w
+                .palette_rows(cx)
+                .iter()
+                .position(|r| matches!(r, Row::Command(c) if crate::delu_palette::COMMANDS[*c].title == "New note"))
+                .expect("the command is listed");
+            w.run_palette_row(ix, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.entries.len(), before + 1, "a note was made");
+        assert!(w.current.is_some(), "and it is open");
+    });
+}
+
+/// Every palette command runs from the Trash, the Graph and Settings: closing the palette gives the
+/// focus to the workspace root (not the hidden editor), so dispatched actions find their handlers.
+#[gpui::test]
+fn every_palette_command_runs_from_trash_graph_and_settings(cx: &mut TestAppContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    for page in ["trash", "graph", "settings"] {
+        for (c, cmd) in COMMANDS.iter().enumerate() {
+            open_page(&ws, cx, page, true);
+            draw(cx, &ws, (1360., 900.));
+            let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
+            let listed = cx.update(|window, cx| {
+                ws.update(cx, |w, cx| {
+                    w.open_search(window, cx);
+                    w.search.update(cx, |f, cx| f.set_text(cmd.title, cx));
+                    let rows = w.palette_rows(cx);
+                    let at = rows
+                        .iter()
+                        .position(|r| matches!(r, Row::Command(i) if *i == c));
+                    if cmd.ctx() == crate::delu_palette::CmdCtx::Note {
+                        assert!(at.is_none(), "{} is a note command, from {page}", cmd.title);
+                        w.close_search(window, cx);
+                        return false;
+                    }
+                    w.run_palette_row(at.expect("the command is listed"), window, cx);
+                    true
+                })
+            });
+            if !listed {
+                continue;
+            }
+            cx.run_until_parked();
+            let at = format!("{} from {page}", cmd.title);
+            ws.read_with(cx, |w, _| match cmd.title {
+                "Toggle sidebar" => assert_ne!(w.sidebar_open, sidebar, "{at}"),
+                "Open settings" | "Settings" => assert_eq!(w.view, View::Settings, "{at}"),
+                _ => {}
+            });
+            // the palette is closed and the focus is not left in the hidden editor
+            ws.read_with(cx, |w, _| assert!(!w.search_open, "{at}"));
+        }
+    }
+}
+
+/// QA 55: the palette has "Go back" and "Go forward", each named by the place it goes to, and
+/// running it is a history step (DESIGN.md 10b).
+#[gpui::test]
+fn the_palette_goes_back_and_forward_by_name(cx: &mut TestAppContext) {
+    use crate::delu_palette::{Act, COMMANDS, Row};
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1440., 900.));
+    // the library opens its first note by name ("Newsletter" sorts before "Parking"); open the
+    // other, so Back has somewhere to go
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("the other note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.palette_dest(Act::Back).as_deref(), Some("Newsletter"));
+        assert_eq!(w.palette_dest(Act::Forward), None);
+        assert!(w.palette_dest(Act::Graph).is_none());
+        let _ = cx;
+    });
+    // typing the command's name lists it, with the place under it
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("go back", cx));
+            let rows = w.palette_rows(cx);
+            let ix = rows
+                .iter()
+                .position(|r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Go back"))
+                .expect("Go back is a command row");
+            w.run_palette_row(ix, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        let open = w
+            .current
+            .as_deref()
+            .and_then(|id| w.entries.iter().find(|e| e.id == id))
+            .map(|e| e.title.as_str());
+        assert_eq!(
+            open,
+            Some("Newsletter"),
+            "Go back returned to the first note"
+        );
+        let _ = cx;
+    });
+    // and Forward now names the note it left
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.palette_dest(Act::Forward).as_deref(), Some("Parking"));
+        let _ = cx;
+    });
+}
+
+/// The note's ⋯ menu, opened with the caret in the note, takes the keys: ↑ ↓ move its highlight, as
+/// the sidebar's right-click menu does (QA 29).
+#[gpui::test]
+fn the_doc_menu_takes_the_arrow_keys_from_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.doc_menu = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(
+        cx.update(|window, _| crate::design::menu_has_focus(window)),
+        "the menu has the focus"
+    );
+}
+
+/// Esc on the ⋯ menu gives the caret back to the note: a typed key inserts (QA 32).
+#[gpui::test]
+fn escape_on_the_doc_menu_returns_the_caret_to_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.doc_menu = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| crate::design::menu_has_focus(window)));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |w, _| w.doc_menu), "Esc shuts the menu");
+    let in_note = cx.update(|window, cx| {
+        ws.read(cx)
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).focus.is_focused(window))
+    });
+    assert!(in_note, "the caret is back in the note");
+}
+
+/// With the Graph open, a key typed into the sidebar's rename field is the field's, not a Graph
+/// shortcut (T, P, A, D, 1 to 8): "Talent" stays "Talent" (QA 32).
+#[gpui::test]
+fn the_graph_shortcuts_leave_a_rename_field_alone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    ws.update(cx, |w, _| w.sidebar_open = true);
+    draw(cx, &ws, (1360., 900.));
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Newsletter")
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.start_rename(&id, window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    let mask = ws.read_with(cx, |w, _| w.gx.mask);
+    cx.simulate_keystrokes("t a l e n t 1");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.gx.mask, mask, "T and 1 did not toggle the Graph's chips");
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let t = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.title.clone())
+    });
+    assert_eq!(t.as_deref(), Some("talent1"));
+}
+
+/// "/" in the Graph puts the caret in "Find a note", and its keys are its own; Esc empties it and
+/// gives the keys back (QA 31).
+#[gpui::test]
+fn the_graph_find_field_takes_the_caret_and_its_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    let mask = ws.read_with(cx, |w, _| w.gx.mask);
+    cx.simulate_keystrokes("/");
+    draw(cx, &ws, (1360., 900.));
+    let on = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.read(cx)
+                .gx
+                .find_field
+                .as_ref()
+                .is_some_and(|f| f.read(cx).is_focused(window))
+        })
+    };
+    assert!(on(&ws, cx), "/ puts the caret in the field");
+    cx.simulate_keystrokes("t");
+    let text = ws.read_with(cx, |w, cx| {
+        w.gx.find_field.as_ref().map(|f| f.read(cx).text.clone())
+    });
+    assert_eq!(text.as_deref(), Some("t"));
+    assert_eq!(ws.read_with(cx, |w, _| w.gx.mask), mask, "T is text here");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let text = ws.read_with(cx, |w, cx| {
+        w.gx.find_field.as_ref().map(|f| f.read(cx).text.clone())
+    });
+    assert_eq!(text.as_deref(), Some(""), "Esc empties it");
+    assert!(!on(&ws, cx), "Esc gives the keys back");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Graph,
+        "and stays on the Graph"
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_doc_menu_trigger_closes_it_on_desktop(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.more_btn_bounds.get(),
+        |w| w.doc_menu,
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_doc_menu_trigger_closes_it_on_a_phone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    second_press_closes(
+        &ws,
+        cx,
+        (390., 800.),
+        |w| w.more_btn_bounds.get(),
+        |w| w.doc_menu,
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_appearance_triggers_closes_them(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.theme_anchor.get(),
+        |w| w.theme_menu.is_some(),
+    );
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.font_anchors.borrow().get("ui").copied(),
+        |w| w.font_menu_open(),
+    );
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.font_anchors.borrow().get("doc").copied(),
+        |w| w.font_menu_open(),
+    );
+}
+
+/// N3: the Trash page's header is localized before it reaches the top bar.
+#[gpui::test]
+fn trash_title_is_localized(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("trash-title").is_some(),
+        "the Trash page draws its localized title"
+    );
+}
+
+/// Settings › Delu: the model field opens its list, a second press closes it.
+#[gpui::test]
+fn a_second_press_on_the_model_field_closes_its_list(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::Anthropic,
+            cx,
+        );
+        w.open_settings(Page::Reader, cx)
+    });
+    second_press_closes_by(
+        &ws,
+        cx,
+        (1360., 900.),
+        |_, cx| crate::delu_settings::model_trigger(cx).0,
+        |_, cx| crate::delu_settings::model_trigger(cx).1,
+    );
+}
+
+/// The folder page's header buttons: "+", the view switch and "…".
+#[gpui::test]
+fn a_second_press_on_the_folder_header_triggers_closes_them(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Project/Alpha".to_owned(), "# Alpha\n\nx\n".to_owned()),
+            ("Project/Beta".to_owned(), "# Beta\n\nx\n".to_owned()),
+        ],
+    );
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some())
+            .map(|e| e.id.clone())
+            .expect("the folder")
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&folder, window, cx)));
+    let size = (1360., 900.);
+    second_press_closes(
+        &ws,
+        cx,
+        size,
+        |w| w.folder_page.anchor("create-folder"),
+        |w| w.create_menu.is_some(),
+    );
+    second_press_closes(
+        &ws,
+        cx,
+        size,
+        |w| w.folder_page.anchor("page-view"),
+        |w| w.folder_page.view_menu,
+    );
+    second_press_closes(
+        &ws,
+        cx,
+        size,
+        |w| w.trigger_bounds(crate::folder_page::header::TB_MORE),
+        |w| w.row_menu.is_some(),
+    );
+}
+
+#[gpui::test]
+fn a_second_press_on_the_trash_days_trigger_closes_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.folder_page.anchor("trash-days"),
+        |w| w.trash_days_menu,
+    );
+}
+
+/// The palette's placeholder is the design's phrase, not the legacy field label (B3-48).
+#[gpui::test]
+fn the_palette_placeholder_is_the_designs_phrase(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(
+            w.search.read(cx).placeholder().as_ref(),
+            "Search or jump to\u{2026}"
+        )
+    });
+}
+
+/// The note's own commands are offered on a note and nowhere else (B3-49): the Graph, Tensions,
+/// Trash and Settings keep the commands that work there.
+#[gpui::test]
+fn the_palette_offers_note_commands_only_on_a_note(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let titles = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| -> Vec<&'static str> {
+        ws.update(cx, |w, cx| {
+            w.search.update(cx, |f, cx| f.set_text("", cx));
+            w.palette_rows(cx)
+                .iter()
+                .filter_map(|r| match r {
+                    Row::Command(c) => Some(crate::delu_palette::COMMANDS[*c].title),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    let note = titles(&ws, cx);
+    for t in ["Check me", "Turn block into to-do", "Add link"] {
+        assert!(note.contains(&t), "{t} on a note");
+    }
+    for (page, view) in [
+        ("graph", View::Graph),
+        ("trash", View::Trash),
+        ("settings", View::Settings),
+    ] {
+        ws.update(cx, |w, cx| w.show_view(view, cx));
+        draw(cx, &ws, (1360., 900.));
+        let away = titles(&ws, cx);
+        for t in ["Check me", "Turn block into to-do", "Add link"] {
+            assert!(!away.contains(&t), "{t} from {page}");
+        }
+        assert!(
+            away.contains(&"Open graph"),
+            "the Graph command from {page}"
+        );
+    }
+}
+
+/// A folder in the palette is a folder row with its count, never a note with a doc icon; running
+/// it opens the folder's page (B3-50).
+#[gpui::test]
+fn a_folder_in_the_palette_is_a_folder_row(cx: &mut TestAppContext) {
+    use crate::delu_palette::Row;
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Essays/Parking".to_owned(),
+                "# Parking\n\nCities copy the same quota.\n".to_owned(),
+            ),
+            ("Journal/Day".to_owned(), "# Day\n".to_owned()),
+        ],
+    );
+    draw(cx, &ws, (1360., 900.));
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the folder")
+    });
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.search.update(cx, |f, cx| f.set_text("Essays", cx));
+        let rows = w.palette_rows(cx).to_vec();
+        let folder = rows
+            .iter()
+            .position(|r| matches!(r, Row::Folder(_)))
+            .expect("a folder row");
+        let i = match rows[folder] {
+            Row::Folder(i) => i,
+            _ => unreachable!(),
+        };
+        assert_eq!(w.entries[i].id, essays);
+        // never a note as well
+        assert!(
+            !rows
+                .iter()
+                .any(|r| matches!(r, Row::Note(n) if w.entries[*n].meta.folder.is_some()))
+        );
+    });
+    // "Parking" is the note only
+    let rows = ws.update(cx, |w, cx| {
+        w.search.update(cx, |f, cx| f.set_text("Parking", cx));
+        w.palette_rows(cx).to_vec()
+    });
+    assert!(rows.iter().any(|r| matches!(r, Row::Note(_))));
+    assert!(!rows.iter().any(|r| matches!(r, Row::Folder(_))));
+    // Enter on the folder row opens its page
+    ws.update_in(cx, |w, window, cx| {
+        w.search.update(cx, |f, cx| f.set_text("Essays", cx));
+        let rows = w.palette_rows(cx);
+        let ix = rows
+            .iter()
+            .position(|r| matches!(r, Row::Folder(_)))
+            .expect("the folder row");
+        w.run_palette_row(ix, window, cx);
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Folder);
+        assert_eq!(w.folder_current.as_deref(), Some(essays.as_str()));
+        assert!(!w.search_open);
+    });
+}
+
+/// The library switcher at the top of the sidebar opens the library menu, on a desktop window and a tablet.
+#[gpui::test]
+fn a_second_press_on_the_library_switcher_closes_its_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    for size in [(1360., 900.), (1100., 800.)] {
+        second_press_closes(
+            &ws,
+            cx,
+            size,
+            |w| w.library_trigger_bounds(),
+            |w| w.shell.lib_open,
+        );
+    }
+}
+
+/// On a phone it sits in the drawer.
+#[gpui::test]
+fn a_second_press_on_the_library_switcher_closes_its_menu_in_the_phone_drawer(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    // it slides in on the real clock (`motion::since`)
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    second_press_closes(
+        &ws,
+        cx,
+        (390., 844.),
+        |w| w.library_trigger_bounds(),
+        |w| w.shell.lib_open,
+    );
+}
+
+/// The Graph's scope button ("All notes") opens its menu, and a second press closes it.
+#[gpui::test]
+fn a_second_press_on_the_graph_scope_button_closes_its_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Essays/Parking".to_owned(), "# Parking\n\nx\n".to_owned()),
+            ("Essays/Kerbs".to_owned(), "# Kerbs\n\nx\n".to_owned()),
+            ("Journal/Monday".to_owned(), "# Monday\n\nx\n".to_owned()),
+        ],
+    );
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.gx.scope.bounds.get(),
+        |w| w.gx.scope.open,
+    );
+}
+
+/// The folder page's breadcrumb "…" and a Trash row's "…".
+#[gpui::test]
+fn a_second_press_on_the_breadcrumb_and_trash_row_triggers_closes_them(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Deep/One/Two/Three/Note".to_owned(),
+                "# Note\n\nx\n".to_owned(),
+            ),
+            ("Deep/Other".to_owned(), "# Other\n\nx\n".to_owned()),
+        ],
+    );
+    let find = |cx: &mut VisualTestContext, title: &str| {
+        ws.read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| e.title == title)
+                .map(|e| e.id.clone())
+                .expect("listed")
+        })
+    };
+    let (three, other) = (find(cx, "Three"), find(cx, "Other"));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&three, window, cx)));
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.folder_page.anchor("folder-crumb-more"),
+        |w| w.crumb_menu.is_some(),
+    );
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.delete_docs(std::slice::from_ref(&other), window, cx)
+        })
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    let slot = format!(
+        "trash-more-{}",
+        ws.read_with(cx, |w, _| w.trash[0].id.clone())
+    );
+    second_press_closes(
+        &ws,
+        cx,
+        (1360., 900.),
+        |w| w.more_bounds.borrow().get(&slot).copied(),
+        |w| w.trash_menu.is_some(),
+    );
+}
+
+/// A menu's exit (design/motion.md, "Slash menu and menus"): on the frame it closes it is still
+/// drawn at its size, it is still drawn mid-fade, and it is gone once `--dur-exit` is up. The
+/// shared presence carries the fade and its 4 px back (unit-tested in `motion`); the position is
+/// not compared here because a menu hangs from its trigger and a parallel test can change the
+/// preferences that move the page under it. The tests run at Playful; Off draws it gone at once.
+fn assert_menu_exit(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+    selector: &'static str,
+    close: impl FnOnce(&mut Workspace, &mut gpui::Context<Workspace>),
+) {
+    use std::time::Duration;
+    // the caller opened it under `freeze(500)`: its entry is at the menu spring's end
+    let open = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn while open"))
+        .size;
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| close(w, cx));
+    draw(cx, ws, size);
+    let first = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn on the close frame"));
+    assert_eq!(first.size, open, "{selector} is not relaid out by its exit");
+    // 60 ms in: still drawn, fading and back through its 4 px
+    crate::design::motion::freeze(Some(Duration::from_millis(60)));
+    draw(cx, ws, size);
+    let mid = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn mid-exit"));
+    assert_eq!(mid.size, open, "{selector} is not relaid out mid-exit");
+    // and gone once --dur-exit is up
+    crate::design::motion::freeze(Some(Duration::from_millis(120)));
+    draw(cx, ws, size);
+    assert_eq!(
+        cx.debug_bounds(selector),
+        None,
+        "{selector} is gone once the exit ends"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// The sidebar's popovers — a row's menu and the library switcher — leave through the shared
+/// menu presence: still drawn on the frame they close, gone after `--dur-exit`.
+#[gpui::test]
+fn sidebar_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.row_menu = Some(crate::app::RowMenu {
+            id,
+            pos: point(px(320.), px(240.)),
+            corner: gpui::Anchor::TopLeft,
+            sub: false,
+            batch: false,
+            from: None,
+        });
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "row-menu", |w, _| w.row_menu = None);
+    // the library switcher under the library's name
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.shell.lib_open = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "library-menu", |w, _| {
+        w.shell.lib_open = false
+    });
+}
+
+/// 回收站's two popovers — a row's menu and the 自动删除 list — share the menu exit.
+#[gpui::test]
+fn trash_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.trash_menu = Some((
+            "gone".to_owned(),
+            point(px(900.), px(300.)),
+            gpui::Anchor::TopLeft,
+        ));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "trash-menu", |w, _| {
+        w.trash_menu = None
+    });
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.trash_days_menu = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "trash-days-menu", |w, _| {
+        w.trash_days_menu = false
+    });
+}
+
+/// A breadcrumb's folded-crumb menu shares the menu exit.
+#[gpui::test]
+fn breadcrumb_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.crumb_menu = Some((
+            vec![("Parking".to_owned(), None)],
+            point(px(360.), px(120.)),
+            gpui::Anchor::TopLeft,
+        ));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "crumb-menu", |w, _| {
+        w.crumb_menu = None
+    });
+}
+
+/// 外观's theme dropdown shares the menu exit.
+#[gpui::test]
+fn theme_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, cx| {
+        w.theme_menu = Some(crate::settings::prefs().theme_id());
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "theme-menu", |w, _| {
+        w.theme_menu = None
+    });
+}
+
+/// 通用's dropdown pickers share the menu exit.
+#[gpui::test]
+fn preference_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, (1440., 900.));
+    let at = ws
+        .read_with(cx, |w, _| {
+            *w.pref_anchors
+                .borrow()
+                .get("browser")
+                .expect("the Open links picker is drawn")
+        })
+        .center();
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "pref-menu", |w, _| {
+        w.pref_menu = None
+    });
+}
+
+/// 外观's font list shares the menu exit, through its own kept state rather than a copy.
+#[gpui::test]
+fn font_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
+    use crate::settings::FontTarget;
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    draw(cx, &ws, (1440., 900.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.toggle_font_menu(FontTarget::Ui, window, cx)));
+    draw(cx, &ws, (1440., 900.));
+    assert_menu_exit(&ws, cx, (1440., 900.), "font-menu", |w, cx| {
+        w.close_font_menu(cx)
+    });
+}

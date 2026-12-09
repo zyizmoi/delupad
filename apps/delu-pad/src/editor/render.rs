@@ -109,6 +109,7 @@ thread_local! {
 
 /// Tests: the row shifts the last paint gave each block.
 #[cfg(test)]
+#[allow(dead_code, reason = "retained for the drag test helpers")]
 pub(crate) fn take_spec_shifts() -> HashMap<BlockId, f32> {
     SPEC_SHIFTS.with(|m| std::mem::take(&mut *m.borrow_mut()))
 }
@@ -806,7 +807,7 @@ impl R<'_> {
             cache_id: preview.map(|_| super::text_drag::preview_cache_id(id)),
             paint_glyphs: true,
             place_equations: true,
-            tint: preview.map(|p| p.carried.clone()),
+            tint: preview.map_or(Vec::new(), |p| p.tints.clone()),
             preview_glide: if preview.is_some() {
                 self.ed.text_drag_preview_glide(id)
             } else {
@@ -824,44 +825,85 @@ impl R<'_> {
             highlight: None,
             found: if self.ghost {
                 vec![]
+            } else if let Some(p) = preview {
+                let map = |block, range| {
+                    if let Some(plan) = p.plan.as_ref() {
+                        plan.map
+                            .mark_range(block, range)
+                            .and_then(|(dest, range)| (dest == id).then_some(range))
+                    } else {
+                        p.map_range(range, doc_text, &p.text.text)
+                    }
+                };
+                let carried_from = p.mark_source.unwrap_or(id);
+                let carried = self
+                    .ed
+                    .find_hits(carried_from)
+                    .into_iter()
+                    .filter_map(|(range, current)| map(carried_from, range).map(|r| (r, current)));
+                let native = if carried_from == id {
+                    Vec::new()
+                } else {
+                    self.ed.find_hits(id)
+                };
+                carried
+                    .chain(native.into_iter().filter_map(|(range, current)| {
+                        map(id, range).map(|range| (range, current))
+                    }))
+                    .collect()
             } else {
-                let hits = self.ed.find_hits(id);
-                match preview {
-                    Some(p) => hits
-                        .into_iter()
-                        .filter_map(|(range, current)| {
-                            p.map_mark(range, doc_text, &p.text.text)
-                                .map(|range| (range, current))
-                        })
-                        .collect(),
-                    None => hits,
-                }
+                self.ed.find_hits(id)
             },
             marks: if self.ghost {
                 vec![]
-            } else {
-                let marks = self.ed.margin.marks(id.0);
-                match preview {
-                    Some(p) => marks
-                        .into_iter()
-                        .filter_map(|m| {
-                            p.map_mark(m.range.clone(), doc_text, &p.text.text)
-                                .and_then(|range| {
-                                    p.text.text.get(range.clone()).map(|quote| {
-                                        crate::delu_reader::marks::Mark {
-                                            range,
-                                            quote: quote.to_owned(),
-                                            ..m
-                                        }
-                                    })
-                                })
+            } else if let Some(p) = preview {
+                let map = |block, range| {
+                    if let Some(plan) = p.plan.as_ref() {
+                        plan.map
+                            .mark_range(block, range)
+                            .and_then(|(dest, range)| (dest == id).then_some(range))
+                    } else {
+                        p.map_range(range, doc_text, &p.text.text)
+                    }
+                };
+                let quote = |m: crate::delu_reader::marks::Mark, range: Range<usize>| {
+                    p.text
+                        .text
+                        .get(range.clone())
+                        .map(|text| crate::delu_reader::marks::Mark {
+                            range,
+                            quote: text.to_owned(),
+                            ..m
                         })
-                        .collect(),
-                    None => marks,
-                }
+                };
+                let carried_from = p.mark_source.unwrap_or(id);
+                let carried = self
+                    .ed
+                    .margin
+                    .marks(carried_from.0)
+                    .into_iter()
+                    .filter_map(|m| {
+                        let range = map(carried_from, m.range.clone())?;
+                        quote(m, range)
+                    });
+                let native = if carried_from == id {
+                    Vec::new()
+                } else {
+                    self.ed.margin.marks(id.0)
+                };
+                carried
+                    .chain(native.into_iter().filter_map(|m| {
+                        let range = map(id, m.range.clone())?;
+                        quote(m, range)
+                    }))
+                    .collect()
+            } else {
+                self.ed.margin.marks(id.0)
             },
             mark_active: self.ed.margin.active.clone(),
             mark_sink: Some(self.ed.margin.painted.clone()),
+            first_line_sink: Some(self.ed.margin.first_lines.clone()),
+            card_block_top: self.ed.block_bounds.borrow().get(&id).map(|b| b.top()),
             eq_counter: self.eqnos.get(&id).copied().unwrap_or(0),
             button_edit: if self.ghost {
                 None
@@ -1300,7 +1342,7 @@ impl R<'_> {
         stable.cache_id = Some(id);
         stable.paint_glyphs = false;
         stable.place_equations = false;
-        stable.tint = None;
+        stable.tint.clear();
         stable.selection = None;
         stable.extra_selections.clear();
         stable.caret = None;

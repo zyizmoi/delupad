@@ -316,6 +316,22 @@ impl Bridge {
         Ok(true)
     }
 
+    /// A move writes the notes the frame mapped, not a diff of the note text.
+    /// The mirror sync still runs for external edits; only the mapped quotes
+    /// are reattached here, with the same primitive a detached note uses.
+    pub(crate) fn sync_note_with_map(
+        &mut self,
+        path: &str,
+        md: &str,
+        updates: &[(String, String, String, String)],
+    ) -> Result<bool, BridgeError> {
+        let changed = self.sync_note(path, md)?;
+        for (id, quote, before, after) in updates {
+            let _ = self.reattach(path, &AnnotationId::new(id.as_str()), quote, before, after);
+        }
+        Ok(changed)
+    }
+
     /// One-time repair of quotes stored with the front matter in them (see `past_front`): the
     /// part of the quote that lies in the body is anchored again there. Without one, the reader's
     /// own note that nobody answered is deleted; whatever the author made (a highlight, a margin
@@ -1622,5 +1638,44 @@ mod tests {
         assert!(!BridgeError::Reader(ReaderError::Llm(LlmError::Auth)).is_not_now());
         assert!(!BridgeError::NotReady.is_not_now());
         assert!(!BridgeError::Path("x".into()).is_not_now());
+    }
+
+    /// Slice 4 step 5: a move is not an ordinary edit. The sidecar takes the
+    /// quotes the frame mapped instead of diffing the note and shrinking them.
+    #[test]
+    fn a_move_writes_the_mapped_quotes_after_the_mirror_sync() {
+        let mut b = bridge();
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        let vp = VaultPath::new("Cars.md").unwrap();
+        let original = b.ws.text(&vp).unwrap().to_owned();
+        let ann = b
+            .annotations("Cars.md")
+            .into_iter()
+            .next()
+            .expect("a mock note");
+        let quote = ann.anchor.exact.clone();
+        let at = original.find(&quote).expect("the quote in the mirror");
+        let new_quote = format!("before {quote}");
+        let moved = original.replacen(&quote, &new_quote, 1);
+        let updates = vec![(
+            ann.id.to_string(),
+            new_quote.clone(),
+            original[..at].to_owned(),
+            original[at + quote.len()..].to_owned(),
+        )];
+        assert!(
+            b.sync_note_with_map("Cars.md", &moved, &updates)
+                .expect("the mapped sync")
+        );
+        let after = b
+            .annotations("Cars.md")
+            .into_iter()
+            .find(|a| a.id == ann.id)
+            .expect("the same annotation");
+        assert_eq!(after.state, State::Open, "the note stays live");
+        assert_eq!(after.anchor.exact, new_quote, "the quote is the whole hull");
     }
 }
