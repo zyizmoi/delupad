@@ -12,7 +12,7 @@
 use super::core::{Pos, Selection, TITLE, word_at};
 use super::reflow_anim;
 use super::render::Item;
-use super::text::{ReflowPaint, UnitShift};
+use super::text::{ReflowPaint, TextLayout, UnitShift};
 use super::text_reflow;
 use super::view::Editor;
 use crate::design::motion;
@@ -140,6 +140,129 @@ struct DragFrame {
     carry: CarryShape,
 }
 
+/// The same-block held frame: one paragraph, laid out as the drop leaves it.
+/// `stable` is that paragraph without the run (the slot hit test's layout, cached
+/// under the block id); `text` is the drop's own text, painted by the block's
+/// normal element under a synthetic cache key; `carried` is the tinted run.
+#[derive(Clone, Debug)]
+pub(super) struct PreviewFrame {
+    pub block: BlockId,
+    /// The drop target, stored verbatim and never re-hit-tested.
+    pub slot: Pos,
+    /// The paragraph with the run removed and the source seam normalized. Its
+    /// bytes are not the document's: `run` and `seam` map them back.
+    pub stable: RichText,
+    /// The paragraph as the drop leaves it.
+    pub text: RichText,
+    /// The carried run's bytes inside `text`.
+    pub carried: Range<usize>,
+    /// The source run's bytes in the document.
+    pub run: Range<usize>,
+    /// `stable.len() - doc.len() + run.len()`: the source seam's byte shift.
+    pub seam: isize,
+    /// The stable index where the drop's inserted span starts (the run plus the
+    /// destination seam), and its byte length: the run may add or remove a
+    /// separating space, so the carried range alone cannot place later text.
+    insert_at: usize,
+    insert_len: isize,
+    /// Built from the pre-lift layout before the stable layout existed; the
+    /// next frame's slot replaces it.
+    pub provisional: bool,
+}
+
+/// The stable index and byte length of the span the drop inserts at the slot.
+/// The common suffix is capped at the carried run's end: without the cap it
+/// can run into the run's own last letters when they match the stable text
+/// before the slot ("the we are cat"), placing the insertion inside that word.
+fn insertion_of(stable: &str, out: &str, carried: &Range<usize>) -> (usize, isize) {
+    let (a, b) = (stable.as_bytes(), out.as_bytes());
+    let mut suffix = 0;
+    let most = a.len().min(b.len());
+    while suffix < most && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix] {
+        suffix += 1;
+    }
+    suffix = suffix.min(out.len().saturating_sub(carried.end));
+    (a.len() - suffix, b.len() as isize - a.len() as isize)
+}
+
+impl PreviewFrame {
+    /// A document byte in the source block as a byte of `stable` (a byte inside
+    /// the lifted run has no place there; the run's cut is used).
+    fn real_to_stable(&self, real: usize) -> usize {
+        let (a, b) = (self.run.start, self.run.end);
+        if real <= a {
+            real
+        } else if real >= b {
+            (real as isize - (b - a) as isize + self.seam).max(0) as usize
+        } else {
+            a
+        }
+    }
+
+    /// A document byte as a byte of the preview text: the run's bytes map into
+    /// `carried`; text before the insertion stays, after it shifts by the run.
+    /// At the insertion itself a range's end stays before the run and its start
+    /// follows it, so a word at the slot keeps its mark after the run.
+    pub(super) fn map_real(&self, real: usize, is_end: bool) -> usize {
+        let run_len = self.run.end.saturating_sub(self.run.start);
+        let carried_len = self.carried.end.saturating_sub(self.carried.start);
+        // A start exactly at the run's end is after it; an end there includes
+        // it. A start at the run's start is inside; an end there is before.
+        let inside = if is_end {
+            real > self.run.start && real <= self.run.end
+        } else {
+            real >= self.run.start && real < self.run.end
+        };
+        if inside {
+            return self.carried.start + (real - self.run.start).min(carried_len);
+        }
+        let stable = if real < self.run.start {
+            real
+        } else {
+            (real as isize - run_len as isize + self.seam).max(0) as usize
+        };
+        let shifted = (stable as isize + self.insert_len).max(0) as usize;
+        if stable < self.insert_at {
+            stable
+        } else if stable > self.insert_at {
+            shifted
+        } else if is_end {
+            stable
+        } else {
+            shifted
+        }
+    }
+
+    /// Map a document byte range in this block into the preview text. `None`
+    /// when the move split the range into pieces: the drop's quote no longer
+    /// sits there, and the annotation or find hit is lost with it.
+    pub(super) fn map_range(
+        &self,
+        range: Range<usize>,
+        doc: &str,
+        out: &str,
+    ) -> Option<Range<usize>> {
+        let a = self.map_real(range.start, false);
+        let b = self.map_real(range.end, true);
+        (a <= b && out.get(a..b) == doc.get(range)).then_some(a..b)
+    }
+
+    /// A byte of `stable` back in the document's text.
+    fn stable_to_real(&self, stable: usize) -> usize {
+        if stable <= self.run.start {
+            stable
+        } else {
+            (stable as isize + (self.run.end - self.run.start) as isize - self.seam).max(0) as usize
+        }
+    }
+}
+
+/// The cache key a preview's painted text uses; the stable companion keeps the
+/// block id, so hit tests read the paragraph without the run.
+pub(super) fn preview_cache_id(id: BlockId) -> BlockId {
+    BlockId(id.0 | (1 << 63))
+}
+
 impl CarryShape {
     /// No would-be shape yet: the old plain single-line carry.
     fn empty() -> Self {
@@ -238,6 +361,9 @@ pub(super) struct TextDrag {
     pub target: Option<Pos>,
     /// The single frame read by paint, overlay and drop while moving.
     frame: Option<DragFrame>,
+    /// The same-block preview (the drop's own paragraph). While it is set the
+    /// old `frame`/`reflow` path is not painted for this block.
+    pub(super) preview: Option<PreviewFrame>,
     /// Pointer minus the run's top-left at the lift (window coordinates).
     pub grab: Point<Pixels>,
     /// Horizontal distance from the grabbed word's left edge to the press:
@@ -297,6 +423,7 @@ impl TextDrag {
             grab: Point::default(),
             reflow: None,
             frame: None,
+            preview: None,
             gap_reflow: None,
             closing_gap: None,
             carried: None,
@@ -1403,6 +1530,16 @@ impl Editor {
         self.text_drag.is_some()
     }
 
+    /// The same-block held frame for `id`, when one is painted: its preview
+    /// text and stable layout replace the document's text for that block.
+    pub(super) fn text_drag_preview(&self, id: BlockId) -> Option<&PreviewFrame> {
+        self.text_drag
+            .as_ref()?
+            .preview
+            .as_ref()
+            .filter(|p| p.block == id)
+    }
+
     /// The run is lifted and following the pointer: the selection handles and
     /// bars are no longer drawn; the tinted carried range is the selection.
     pub(crate) fn text_drag_is_moving(&self) -> bool {
@@ -1609,6 +1746,15 @@ impl Editor {
             return;
         };
         let (source, press) = (d.source, d.press);
+        // One paragraph, one layout: the preview is the drop's own text. The
+        // pre-lift slot is replaced from the stable cache one frame later.
+        if source.anchor.block == source.head.block && self.start_preview(at, window, cx) {
+            // The pointer may already be off the paragraph: switch to the old
+            // cross-block carry in the same event, or the first frame shows a
+            // preview the pointer never asked for.
+            self.update_text_drag_target(at, window, cx);
+            return;
+        }
         let reflow = (source.anchor.block == source.head.block)
             .then(|| Reflow::start(self, source.anchor.block, source, press))
             .flatten();
@@ -2032,6 +2178,352 @@ impl Editor {
         }
     }
 
+    /// The run's bytes in the source block, ordered.
+    fn ordered_run(source: Selection) -> Range<usize> {
+        let a = source.anchor.offset.min(source.head.offset);
+        let b = source.anchor.offset.max(source.head.offset);
+        a..b
+    }
+
+    /// The same-block held frame for `slot`: apply the real move to a copy and
+    /// shape both its result and the source-closed paragraph. `None` when the
+    /// move is refused (the caller keeps the last frame).
+    fn preview_frame_at(
+        &self,
+        source: Selection,
+        slot: Pos,
+        provisional: bool,
+    ) -> Option<PreviewFrame> {
+        let preview = self.core.apply_move((source.anchor, source.head), slot)?;
+        let id = source.anchor.block;
+        let text = preview
+            .blocks
+            .iter()
+            .find(|(b, _, _)| *b == id)
+            .map(|(_, t, _)| t.clone())?;
+        let carried = preview.carried.iter().find(|(b, _)| *b == id)?.1.clone();
+        if carried.is_empty() {
+            return None;
+        }
+        let stable = preview.stable.iter().find(|(b, _)| *b == id)?.1.clone();
+        let raw = Self::ordered_run(source);
+        let len = self.core.len_of(id);
+        let run = raw.start.min(len)..raw.end.min(len);
+        let seam = stable.len() as isize - len as isize + (run.end - run.start) as isize;
+        let (insert_at, insert_len) = insertion_of(&stable.text, &text.text, &carried);
+        Some(PreviewFrame {
+            block: id,
+            slot,
+            stable,
+            text,
+            carried,
+            run,
+            seam,
+            insert_at,
+            insert_len,
+            provisional,
+        })
+    }
+
+    /// The block's painted bounds contain `at` (the preview element's real
+    /// height, not the stable layout's).
+    fn pointer_in_block(&self, id: BlockId, at: Point<Pixels>) -> bool {
+        // The row decides, not the column: a pointer in the margin beside the
+        // paragraph is still on that row, and the slot clamps to the row's end
+        // (F8). Below the last row the stable layout's last row answers.
+        let within = |b: Bounds<Pixels>| at.y >= b.top() && at.y <= b.bottom();
+        if let Some(b) = self.block_bounds.borrow().get(&id) {
+            return within(*b);
+        }
+        self.cache
+            .borrow()
+            .get(&id)
+            .is_some_and(|l| within(l.bounds))
+    }
+
+    /// The nearest word edge to `at` on the pointer's row of `l`, in the
+    /// bytes of `text`. Past a row's end it is that row's end; below the last
+    /// row it is the last row's (owner decision 4). `old` keeps the slot until
+    /// the pointer is more than a pixel closer to another edge.
+    fn edge_near(
+        &self,
+        l: &TextLayout,
+        text: &str,
+        at: Point<Pixels>,
+        old: Option<usize>,
+    ) -> Option<usize> {
+        let top = l.bounds.top();
+        let bottom = l.bounds.bottom();
+        let y = at.y.clamp(top, bottom - px(0.5));
+        let row = l.row_at_y(y - top);
+        let range = l.row_range(row)?;
+        let mut edges = vec![range.start, range.end];
+        let slice = text.get(range.clone())?;
+        for (i, c) in slice.char_indices() {
+            if c.is_whitespace() {
+                edges.push(range.start + i);
+                edges.push(range.start + i + c.len_utf8());
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        edges.retain(|o| text_reflow::is_word_edge(text, *o));
+        if edges.is_empty() {
+            return None;
+        }
+        let x_of = |o: usize| {
+            if o == range.end {
+                l.position_at_row_end(o).x
+            } else {
+                l.position_for(o).x
+            }
+        };
+        let mut best = edges[0];
+        let mut best_d = (x_of(best) - at.x).abs();
+        for &o in &edges[1..] {
+            let d = (x_of(o) - at.x).abs();
+            if d < best_d {
+                best = o;
+                best_d = d;
+            }
+        }
+        if let Some(old) = old
+            && edges.contains(&old)
+            && (x_of(old) - at.x).abs() <= best_d + px(1.)
+        {
+            return Some(old);
+        }
+        Some(best)
+    }
+
+    /// The drop slot for the held same-block preview: the stable layout's word
+    /// edge under the pointer, mapped back to the document's bytes.
+    fn preview_slot_at(&self, at: Point<Pixels>) -> Option<Pos> {
+        let d = self.text_drag.as_ref()?;
+        let p = d.preview.as_ref()?;
+        let cache = self.cache.borrow();
+        let l = cache.get(&p.block)?;
+        let old = p.real_to_stable(p.slot.offset);
+        let stable = self.edge_near(l, &p.stable.text, at, Some(old))?;
+        let pos = Pos::new(p.block, p.stable_to_real(stable));
+        self.core
+            .can_move_range((d.source.anchor, d.source.head), pos)
+            .then_some(pos)
+    }
+
+    /// A first slot for the lift, from the pre-lift layout: the pointer's word
+    /// edge when the move accepts it, else the accepted word edge nearest the
+    /// pointer. The next frame replaces it with the stable layout's slot.
+    fn preview_provisional_slot(&self, at: Point<Pixels>) -> Option<Pos> {
+        let d = self.text_drag.as_ref()?;
+        let source = d.source;
+        let block = source.anchor.block;
+        if block != source.head.block {
+            return None;
+        }
+        let cache = self.cache.borrow();
+        let l = cache.get(&block)?;
+        let text = self.core.text_of(block)?.text.clone();
+        if let Some(o) = self.edge_near(l, &text, at, None) {
+            let pos = Pos::new(block, o);
+            if self.core.can_move_range((source.anchor, source.head), pos) {
+                return Some(pos);
+            }
+        }
+        let mut edges = vec![0, text.len()];
+        for (i, c) in text.char_indices() {
+            if c.is_whitespace() {
+                edges.push(i);
+                edges.push(i + c.len_utf8());
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        edges.retain(|o| text_reflow::is_word_edge(&text, *o));
+        edges
+            .into_iter()
+            .filter(|o| {
+                self.core
+                    .can_move_range((source.anchor, source.head), Pos::new(block, *o))
+            })
+            .min_by(|a, b| {
+                let d = |o: &usize| {
+                    let p = l.position_for(*o);
+                    f32::from(p.x - at.x).abs() + f32::from(p.y - at.y).abs()
+                };
+                d(a).total_cmp(&d(b))
+            })
+            .map(|o| Pos::new(block, o))
+    }
+
+    /// Begin (or return to) the same-block preview at `at`; true when it is
+    /// painted. The first frame uses the pre-lift slot, then the stable cache's.
+    fn start_preview(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((source, slot)) = self.text_drag.as_ref().and_then(|d| {
+            (d.phase == Phase::Moving || d.phase == Phase::Armed)
+                .then_some(d.source)
+                .and_then(|s| {
+                    if s.anchor.block != s.head.block {
+                        return None;
+                    }
+                    d.preview
+                        .as_ref()
+                        .map(|p| p.slot)
+                        .or_else(|| self.preview_provisional_slot(at))
+                        .map(|slot| (s, slot))
+                })
+        }) else {
+            return false;
+        };
+        let Some(frame) = self.preview_frame_at(source, slot, true) else {
+            return false;
+        };
+        let Some(d) = self.text_drag.as_mut() else {
+            return false;
+        };
+        d.at = at;
+        d.phase = Phase::Moving;
+        d.target = Some(slot);
+        d.preview = Some(frame);
+        d.reflow = None;
+        d.gap_reflow = None;
+        d.closing_gap = None;
+        d.carried = None;
+        d.frame = None;
+        d.inline = false;
+        d.shape_calls += 1;
+        self.menu = None;
+        self.slash = None;
+        self.toolbar_hidden = true;
+        self.schedule_preview_refresh(window, cx);
+        cx.notify();
+        true
+    }
+
+    /// One frame after the preview element cached the stable layout, replace
+    /// the provisional slot with the stable layout's. One shape per change.
+    fn refresh_preview_slot(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some((at, source, provisional)) = self
+            .text_drag
+            .as_ref()
+            .and_then(|d| d.preview.as_ref().map(|p| (d.at, d.source, p.provisional)))
+        else {
+            return;
+        };
+        if !self.pointer_in_block(source.anchor.block, at) {
+            return;
+        }
+        let Some(slot) = self.preview_slot_at(at) else {
+            return;
+        };
+        if !provisional
+            && self
+                .text_drag
+                .as_ref()
+                .and_then(|d| d.preview.as_ref())
+                .is_some_and(|p| p.slot == slot)
+        {
+            return;
+        }
+        let Some(frame) = self.preview_frame_at(source, slot, false) else {
+            return;
+        };
+        if let Some(d) = self.text_drag.as_mut() {
+            d.preview = Some(frame);
+            d.target = Some(slot);
+            d.shape_calls += 1;
+        }
+        cx.notify();
+    }
+
+    /// The preview element's stable layout is cached one frame after the frame
+    /// that starts it; this callback reads it then.
+    fn schedule_preview_refresh(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let ed = cx.entity();
+        window.on_next_frame(move |window, cx| {
+            ed.update(cx, |e, cx| e.refresh_preview_slot(window, cx));
+        });
+    }
+
+    /// Leave the preview for main's cross-block carry when the pointer moves
+    /// off the paragraph. The preview paints the source closed; the old
+    /// overlay carries the run. Returning re-enters `start_preview`.
+    fn start_legacy_carry(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((source, press)) = self.text_drag.as_ref().map(|d| (d.source, d.press)) else {
+            return false;
+        };
+        let reflow = (source.anchor.block == source.head.block)
+            .then(|| Reflow::start(self, source.anchor.block, source, press))
+            .flatten();
+        let carried = self.selection_carried();
+        let Some(d) = self.text_drag.as_mut() else {
+            return false;
+        };
+        d.preview = None;
+        d.target = None;
+        d.frame = None;
+        d.gap_reflow = None;
+        d.closing_gap = None;
+        d.reflow = reflow;
+        d.carried = carried;
+        d.inline = false;
+        let _ = (window, cx);
+        true
+    }
+
+    /// While the pointer is on the source paragraph: update the preview's one
+    /// slot (shaping only on a slot change) and return true; off it, switch to
+    /// the old cross-block carry and return false so the old path runs.
+    fn update_preview_target(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((source, active)) = self
+            .text_drag
+            .as_ref()
+            .map(|d| (d.source, d.preview.is_some()))
+        else {
+            return false;
+        };
+        if source.anchor.block != source.head.block {
+            return false;
+        }
+        if !self.pointer_in_block(source.anchor.block, at) {
+            if active {
+                self.start_legacy_carry(window, cx);
+            }
+            return false;
+        }
+        if !active {
+            return self.start_preview(at, window, cx);
+        }
+        let Some(slot) = self.preview_slot_at(at) else {
+            return true;
+        };
+        let changed = self
+            .text_drag
+            .as_ref()
+            .and_then(|d| d.preview.as_ref())
+            .is_some_and(|p| p.slot != slot || p.provisional);
+        if changed
+            && let Some(frame) = self.preview_frame_at(source, slot, false)
+            && let Some(d) = self.text_drag.as_mut()
+        {
+            d.preview = Some(frame);
+            d.target = Some(slot);
+            d.shape_calls += 1;
+            cx.notify();
+        }
+        true
+    }
+
     /// Update the target, the gap and the carried run. The hit test reads the
     /// source-closed base, never the moved words; a pointer inside the open
     /// gap keeps its slot, and past a row's end maps to that row's end.
@@ -2041,6 +2533,14 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .text_drag
+            .as_ref()
+            .is_some_and(|d| d.phase == Phase::Moving)
+            && self.update_preview_target(at, window, cx)
+        {
+            return;
+        }
         let win = window.bounds();
         // Autoscroll changes only the stable origins, read once per event.
         let origins: Vec<(BlockId, Point<Pixels>)> = {
@@ -2396,13 +2896,19 @@ impl Editor {
         let target = match phase {
             Some(Phase::Moving) => {
                 let d = self.text_drag.as_ref().expect("a moving drag");
-                debug_assert!(
-                    d.gap_reflow
-                        .as_ref()
-                        .is_none_or(|g| g.gap.is_empty() || d.target.is_some()),
-                    "a painted gap must always have a drop target"
-                );
-                d.frame.as_ref().map(|f| f.target)
+                // The same-block preview's one slot, verbatim: never a second
+                // hit test on the moved words. Otherwise main's cross-block gap.
+                if let Some(p) = d.preview.as_ref() {
+                    Some(p.slot)
+                } else {
+                    debug_assert!(
+                        d.gap_reflow
+                            .as_ref()
+                            .is_none_or(|g| g.gap.is_empty() || d.target.is_some()),
+                        "a painted gap must always have a drop target"
+                    );
+                    d.frame.as_ref().map(|f| f.target)
+                }
             }
             _ => None,
         };
@@ -2611,6 +3117,59 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The same-block preview's element and its stable companion are laid
+        // out afresh with the new look; re-run the slot hit test against that
+        // legend on the frame after the look lands, so the shown slot follows
+        // the pointer and the drop keeps the frame it showed.
+        if let Some(d) = self.text_drag.as_ref().filter(|d| d.preview.is_some()) {
+            let generation = crate::themes::generation();
+            let size_now = window.bounds().size;
+            let (look_changed, look_pending, at, size_moved) = (
+                d.look_generation != generation,
+                d.look_refresh_pending,
+                d.at,
+                d.window_size != size_now,
+            );
+            if look_changed && !look_pending {
+                if let Some(d) = self.text_drag.as_mut() {
+                    d.look_refresh_pending = true;
+                }
+                window.request_animation_frame();
+                return;
+            }
+            if look_changed || look_pending || size_moved {
+                let source = d.source;
+                if let Some(d) = self.text_drag.as_mut() {
+                    d.look_generation = generation;
+                    d.look_refresh_pending = false;
+                    d.window_size = size_now;
+                }
+                // The pointer has not moved. If the reflow still puts it on the
+                // source paragraph, re-read the one slot on the fresh legend;
+                // otherwise keep the shown frame and its stored drop: a look
+                // change must never hand the run to the cross-block carry.
+                if source.anchor.block == source.head.block
+                    && self.pointer_in_block(source.anchor.block, at)
+                    && let Some(slot) = self.preview_slot_at(at)
+                {
+                    let changed = self
+                        .text_drag
+                        .as_ref()
+                        .and_then(|d| d.preview.as_ref())
+                        .is_some_and(|p| p.slot != slot || p.provisional);
+                    if changed
+                        && let Some(frame) = self.preview_frame_at(source, slot, false)
+                        && let Some(d) = self.text_drag.as_mut()
+                    {
+                        d.preview = Some(frame);
+                        d.target = Some(slot);
+                        d.shape_calls += 1;
+                        cx.notify();
+                    }
+                }
+            }
+            return;
+        }
         let generation = crate::themes::generation();
         let (look_changed, look_pending, layout_pending, at, inline, block, source) = {
             let Some(d) = self.text_drag.as_ref() else {
@@ -2723,6 +3282,43 @@ impl Editor {
         let Some(d) = self.text_drag.as_ref() else {
             return "{}".into();
         };
+        if let Some(p) = d.preview.as_ref() {
+            let text = self
+                .core
+                .text_of(p.block)
+                .map(|t| t.text.as_str())
+                .unwrap_or("");
+            let at = p.slot.offset.min(text.len());
+            let start = text[..at].rfind(' ').map_or(0, |i| i + 1);
+            let end = text[at..].find(' ').map_or(text.len(), |i| at + i);
+            let stable = p.real_to_stable(at);
+            let caret = self
+                .cache
+                .borrow()
+                .get(&p.block)
+                .map(|l| l.position_for(stable));
+            return serde_json::json!({
+                "slot": p.slot.offset,
+                "byteOffset": p.slot.offset,
+                "word": {
+                    "start": start,
+                    "end": end,
+                    "text": &text[start..end],
+                    "prevEdge": start,
+                    "nextEdge": end,
+                    "isWordEdge": text_reflow::is_word_edge(text, at),
+                    "offset": at,
+                },
+                "gapX": caret.map(|q| f32::from(q.x)),
+                "gapY": caret.map(|q| f32::from(q.y)),
+                "caretX": caret.map(|q| f32::from(q.x)),
+                "caretY": caret.map(|q| f32::from(q.y)),
+                "pointer": {"x": f32::from(d.at.x), "y": f32::from(d.at.y)},
+                "target": {"block": p.block.0, "offset": p.slot.offset},
+                "preview": true,
+            })
+            .to_string();
+        }
         let Some(f) = d.frame.as_ref() else {
             return "{}".into();
         };
@@ -2776,6 +3372,76 @@ impl Editor {
 impl Editor {
     pub(crate) fn text_drag_selection_bounds_debug(&self) -> Option<Bounds<Pixels>> {
         self.selection_bounds()
+    }
+
+    /// Test-only: how many would-be layouts the drag has shaped.
+    pub(crate) fn text_drag_shape_calls_debug(&self) -> u32 {
+        self.text_drag.as_ref().map_or(0, |d| d.shape_calls)
+    }
+
+    /// Test-only: the old cross-block overlay owns the run (not just the flag).
+    pub(crate) fn text_drag_legacy_carry_debug(&self) -> bool {
+        self.text_drag.as_ref().is_some_and(|d| d.carried.is_some())
+    }
+
+    /// Test-only: the held frame's slot as a byte of its stable text.
+    pub(crate) fn text_drag_preview_stable_slot_debug(&self) -> Option<usize> {
+        let d = self.text_drag.as_ref()?;
+        let p = d.preview.as_ref()?;
+        Some(p.real_to_stable(p.slot.offset))
+    }
+
+    /// Test-only: a byte of the held frame's stable text in the document's text.
+    pub(crate) fn text_drag_preview_real_debug(&self, stable: usize) -> Option<usize> {
+        self.text_drag
+            .as_ref()?
+            .preview
+            .as_ref()
+            .map(|p| p.stable_to_real(stable))
+    }
+
+    /// The same-block held frame: its block, the drop byte and the tinted run.
+    pub(crate) fn text_drag_preview_debug(&self) -> Option<(BlockId, usize, Range<usize>)> {
+        let d = self.text_drag.as_ref()?;
+        let p = d.preview.as_ref()?;
+        Some((p.block, p.slot.offset, p.carried.clone()))
+    }
+
+    /// The same-block held frame's two paragraphs: the paragraph without the
+    /// run (the slot hit test's text) and the drop's own text.
+    pub(crate) fn text_drag_preview_texts_debug(
+        &self,
+    ) -> Option<(BlockId, RichText, RichText, Range<usize>)> {
+        let d = self.text_drag.as_ref()?;
+        let p = d.preview.as_ref()?;
+        Some((p.block, p.stable.clone(), p.text.clone(), p.carried.clone()))
+    }
+
+    /// Test-only: map a document byte range into the held preview's text.
+    pub(crate) fn text_drag_preview_map(&self, range: Range<usize>) -> Option<Range<usize>> {
+        let p = self.text_drag.as_ref()?.preview.as_ref()?;
+        let doc = self.core.text_of(p.block)?.text.clone();
+        p.map_range(range, &doc, &p.text.text)
+    }
+
+    /// Test-only: a byte of the preview text in window pixels.
+    pub(crate) fn text_drag_preview_position(&self, offset: usize) -> Option<Point<Pixels>> {
+        let p = self.text_drag.as_ref()?.preview.as_ref()?;
+        let cache = self.cache.borrow();
+        let l = cache.get(&preview_cache_id(p.block))?;
+        Some(l.position_for(offset))
+    }
+
+    /// Test-only: find hits in one block, the current one first.
+    pub(crate) fn set_find_hits_for_test(&mut self, block: BlockId, ranges: Vec<Range<usize>>) {
+        self.find = Some(super::find::Find {
+            replace: false,
+            regex: false,
+            invalid: false,
+            capped: false,
+            matches: ranges.into_iter().map(|r| (block, r)).collect(),
+            current: Some(0),
+        });
     }
 
     pub(crate) fn text_drag_target_debug(&self) -> Option<Pos> {
@@ -2860,7 +3526,7 @@ impl Editor {
 
 #[cfg(test)]
 impl Editor {
-    /// Test-only: what the drag reads from `at`, and the target it kept.
+    /// Test-only: the drag's phase and whether a touch long press lifted it.
     pub(crate) fn text_drag_phase_debug(&self) -> (Option<&'static str>, bool) {
         (
             self.text_drag.as_ref().map(|d| match d.phase {
@@ -2884,15 +3550,6 @@ impl Editor {
 
     /// Test-only: the stable insertion slot under `at`, never the animated
     /// positions and never the ordinary `pos_at` fallback.
-    pub(crate) fn text_drag_slot_debug(&self, _at: Point<Pixels>) -> Option<(BlockId, usize)> {
-        let d = self.text_drag.as_ref()?;
-        if d.phase != Phase::Moving {
-            return None;
-        }
-        let f = d.frame.as_ref()?;
-        Some((f.block, f.slot))
-    }
-
     pub(crate) fn text_drag_gap_debug(&self) -> Option<(BlockId, Vec<Bounds<Pixels>>)> {
         let f = self.text_drag.as_ref()?.frame.as_ref()?;
         Some((f.block, f.gap_rects.clone()))
@@ -2913,15 +3570,7 @@ impl Editor {
         ))
     }
 
-    /// Test-only: how many units the last slot shaped. The work is bounded by
-    /// the run, not the note, without a wall-clock measurement under load.
-    pub(crate) fn text_drag_shape_units_debug(&self) -> usize {
-        self.text_drag
-            .as_ref()
-            .and_then(|d| d.frame.as_ref())
-            .map_or(0, |f| f.carry.shaped_units)
-    }
-
+    /// Test-only: whether the carry or either reflow is still moving.
     pub(crate) fn text_drag_moving_debug(&self) -> bool {
         if motion::level() == motion::Level::Off {
             return false;
