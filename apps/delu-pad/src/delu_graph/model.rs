@@ -1092,6 +1092,7 @@ impl GraphModel {
                 task: "relation_check",
                 model: model.model.clone(),
                 ms,
+                first_card_ms: None,
                 usage,
                 cost_micro,
                 error: result.as_ref().err().map(ToString::to_string),

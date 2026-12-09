@@ -25096,3 +25096,153 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
     }
     motion::set_test_level(None);
 }
+
+#[cfg(not(target_family = "wasm"))]
+struct GraphNoticeAndRow(gpui::Entity<Workspace>);
+
+#[cfg(not(target_family = "wasm"))]
+impl gpui::Render for GraphNoticeAndRow {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        self.0.update(cx, |w, cx| {
+            let notice = w.gx_notice(cx);
+            let row = w.sync_search_row(cx);
+            gpui::div()
+                .relative()
+                .size_full()
+                .children(notice)
+                .child(row)
+        })
+    }
+}
+
+/// The graph notice is a way to turn on earlier-note search, so it opens the Delu page where that
+/// row lives, not Vault and files. Today it opens the library page and this test catches it.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_graph_meaning_notice_opens_the_earlier_note_search_row(cx: &mut TestAppContext) {
+    use crate::settings::Page;
+
+    let (ws, cx) = open_with_two_notes(cx);
+    let for_view = ws.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| GraphNoticeAndRow(for_view));
+    cx.simulate_resize(size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    let button = cx
+        .debug_bounds("gx-notice-btn")
+        .expect("the notice is drawn while earlier-note search is off");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.settings_page,
+            Page::Reader,
+            "Turn on leads to the earlier-note search row"
+        );
+    });
+    assert!(
+        cx.debug_bounds("search-meaning").is_some(),
+        "the Delu page draws the earlier-note search row"
+    );
+}
+
+/// The browser build cannot run earlier-note search: the graph switches say so and are inert,
+/// while the saved preference is untouched. Today they draw on and clickable.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_web_capability_shows_similar_rows_as_desktop_only(cx: &mut TestAppContext) {
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+
+    set_for_test(Some(MeaningSearch::DesktopOnly));
+    let (ws, cx) = open_with_note(cx);
+    let before = crate::settings::prefs().graph.similar;
+    ws.update(cx, |w, cx| w.open_settings(Page::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("graph-similar-desktop-only").is_some(),
+        "the row says why the browser cannot search by meaning"
+    );
+    let switch = cx
+        .debug_bounds("graph-similar")
+        .expect("the similar-notes switch is drawn");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(
+        crate::settings::prefs().graph.similar,
+        before,
+        "a disabled row does not write the saved preference"
+    );
+    set_for_test(None);
+}
+
+#[cfg(not(target_family = "wasm"))]
+struct GraphTopReason(gpui::Entity<Workspace>);
+
+#[cfg(not(target_family = "wasm"))]
+impl gpui::Render for GraphTopReason {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        let top = self.0.update(cx, |w, cx| w.gx_cached_top(cx));
+        gpui::div().relative().w(px(1360.)).h(px(60.)).child(top)
+    }
+}
+
+/// Meaning stays disabled until v1.1, but its hover reason is on the control itself.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_meaning_tab_carries_its_reason(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let for_view = ws.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| GraphTopReason(for_view));
+    cx.simulate_resize(size(px(1360.), px(700.)));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("gx-meaning-reason").is_some(),
+        "the disabled Meaning tab has a hover reason"
+    );
+}
+
+/// The sheet preselects the saved cadence while the bar still describes the hold, and the
+/// consequence line under the control comes from the same Cadence table.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &mut TestAppContext) {
+    use crate::delu_settings::Cadence;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::OnAsk, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("consent-cadence-2").is_some(),
+        "the saved On ask row is drawn"
+    );
+    assert!(
+        cx.debug_bounds("consent-cadence-note").is_some(),
+        "the consequence line is under the cadence control"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w
+            .reader
+            .status_text()
+            .contains("held until you choose")),
+        "the bar still describes the hold"
+    );
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
+    assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));
+}

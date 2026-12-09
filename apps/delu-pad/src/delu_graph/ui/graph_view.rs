@@ -13,7 +13,7 @@ use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
 use crate::theme;
-use crate::ui::TitleBarExt;
+use crate::ui::{TipExt, TitleBarExt};
 
 impl Workspace {
     fn gx_chip_button(
@@ -335,6 +335,12 @@ impl Workspace {
             )
             .child(
                 div()
+                    .id("gx-meaning")
+                    .debug_selector(|| "gx-meaning-reason".into())
+                    .tip(
+                        "By meaning, in a later version. The graph draws by links, tags and citations now.",
+                        None,
+                    )
                     .h(px(22.))
                     .px(px(9.))
                     .flex()
@@ -2237,17 +2243,82 @@ impl Workspace {
     }
 
     /// The notice strip when earlier-note search is off (spec 6.5).
-    pub(super) fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.gx.notice_dismissed || self.graph_embedder_on() {
+    pub(crate) fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::delu_sync::capability::{MeaningSearch, meaning_search};
+        let capability = meaning_search(self);
+        if self.gx.notice_dismissed || capability == MeaningSearch::Ready {
             return None;
         }
         let touch = self.gx_touch();
+        let (line, turn_on) = match capability {
+            MeaningSearch::DesktopOnly => (
+                "Similar notes and same questions need the desktop app's earlier-note search. This browser build draws links, tags and citations.",
+                false,
+            ),
+            MeaningSearch::NeedsDownload => (
+                "Similar notes and same questions need earlier-note search (30 MB, on this device).",
+                true,
+            ),
+            MeaningSearch::Ready => ("", false),
+        };
         // the strip is as tall as its button and a margin; the line never wraps (it ends in an ellipsis when the pane is narrow)
-        Some(div().debug_selector(|| "gx-notice".into()).absolute().left_0().right_0().top_0().h(px(super::page::notice_h(touch))).flex().items_center().gap(px(12.)).pl(px(20.)).pr(px(10.)).bg(c(Token::Paper2)).border_b_1().border_color(c(Token::Rule)).text_size(px(12.5)).text_color(c(Token::Ink2)).whitespace_nowrap()
-            .child(div().min_w_0().flex_1().overflow_hidden().text_ellipsis().child("Similar notes and same questions need earlier-note search (30 MB, on this device)."))
-            .child(btn("nt-on", "Turn on").debug_selector(|| "gx-notice-btn".into()).flex_none().h(px(super::page::notice_btn_h(touch))).text_size(px(12.)).on_click(cx.listener(|w, _, _, cx| w.open_settings(crate::settings::Page::Library, cx))))
-            .child(div().id("nt-x").flex_none().size(px(24.)).flex().items_center().justify_center().cursor_pointer().child(icon("dl-x", 16., c(Token::Ink3))).on_click(cx.listener(|w, _, _, cx| { w.gx.notice_dismissed = true; cx.notify(); })))
-            .into_any_element())
+        let mut strip = div()
+            .debug_selector(|| "gx-notice".into())
+            .absolute()
+            .left_0()
+            .right_0()
+            .top_0()
+            .h(px(super::page::notice_h(touch)))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .pl(px(20.))
+            .pr(px(10.))
+            .bg(c(Token::Paper2))
+            .border_b_1()
+            .border_color(c(Token::Rule))
+            .text_size(px(12.5))
+            .text_color(c(Token::Ink2))
+            .whitespace_nowrap()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(line),
+            );
+        if turn_on {
+            strip = strip.child(
+                btn("nt-on", "Turn on")
+                    .debug_selector(|| "gx-notice-btn".into())
+                    .flex_none()
+                    .h(px(super::page::notice_btn_h(touch)))
+                    .text_size(px(12.))
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.open_settings(crate::settings::Page::Reader, cx)
+                    })),
+            );
+        }
+        Some(
+            strip
+                .child(
+                    div()
+                        .id("nt-x")
+                        .flex_none()
+                        .size(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(icon("dl-x", 16., c(Token::Ink3)))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.gx.notice_dismissed = true;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// First open with at least 12 notes (spec 6.16). Shown once: dismissing it is kept in the preferences.
