@@ -643,42 +643,109 @@ pub struct MoveMap {
 #[derive(Clone, Debug)]
 struct BlockTrace {
     id: BlockId,
-    #[allow(
-        dead_code,
-        reason = "the mark-hull rule reads the old and stable text in step 3"
-    )]
+    #[allow(dead_code, reason = "the map records the plan's own text traces")]
     old: RichText,
-    #[allow(
-        dead_code,
-        reason = "the mark-hull rule reads the old and stable text in step 3"
-    )]
+    #[allow(dead_code, reason = "the map records the plan's own text traces")]
     stable: RichText,
     new: RichText,
+    /// The lifted run's old bytes in this block, when this is the source.
+    run: Option<Range<usize>>,
+    /// The source deletion's byte shift; the target insertion uses
+    /// `insert_at` and `insert_len` from the plan's own text.
+    seam: isize,
+    insert_at: usize,
+    insert_len: isize,
+    is_source: bool,
+    is_target: bool,
 }
 
 #[derive(Clone, Debug)]
 struct MarkRehome {
-    id: BlockId,
+    from_block: BlockId,
     from: Range<usize>,
-    to: (BlockId, Range<usize>),
+    to_block: BlockId,
+    to: Range<usize>,
 }
 
 impl MoveMap {
-    /// Map one annotation range from the document before the move to the
-    /// block and range in the frame. The rich rule and its edge cases live in
-    /// the slice that wires the sidecar; until then an untouched mark keeps
-    /// its place and a removed block is refused.
+    fn at_char_boundaries(text: &str, start: usize, end: usize) -> Option<Range<usize>> {
+        let len = text.len();
+        let mut a = start.min(len);
+        while a > 0 && !text.is_char_boundary(a) {
+            a -= 1;
+        }
+        let mut b = end.min(len);
+        while b < len && !text.is_char_boundary(b) {
+            b += 1;
+        }
+        (a <= b && text.get(a..b).is_some()).then_some(a..b)
+    }
+
+    /// The one rule that maps a mark, find hit, link or annotation from the
+    /// document before the move onto the frame. Never detaches: a move only
+    /// relocates text, so one contiguous range always exists.
     #[must_use]
     pub fn mark_range(&self, id: BlockId, range: Range<usize>) -> Option<(BlockId, Range<usize>)> {
-        if let Some(re) = self.rehome.iter().find(|r| r.id == id && r.from == range) {
-            return Some(re.to.clone());
+        if range.start > range.end {
+            return None;
+        }
+        if let Some(re) = self
+            .rehome
+            .iter()
+            .find(|r| r.from_block == id && range.start >= r.from.start && range.end <= r.from.end)
+        {
+            let trace = self.blocks.iter().find(|t| t.id == re.to_block)?;
+            let a = re.to.start + (range.start - re.from.start);
+            let b = re.to.start + (range.end - re.from.start);
+            return Some((
+                re.to_block,
+                Self::at_char_boundaries(&trace.new.text, a, b)?,
+            ));
         }
         let trace = self.blocks.iter().find(|t| t.id == id)?;
-        if range.end <= trace.new.text.len() && trace.new.text.get(range.clone()).is_some() {
-            Some((id, range))
-        } else {
-            None
+        if !trace.is_source && !trace.is_target {
+            return Some((
+                id,
+                Self::at_char_boundaries(&trace.new.text, range.start, range.end)?,
+            ));
         }
+        let edge = |off: usize, is_end: bool| -> usize {
+            if trace.is_source {
+                let run = trace.run.clone().unwrap_or(0..0);
+                let len = run.end.saturating_sub(run.start);
+                if off <= run.start {
+                    off
+                } else if off >= run.end {
+                    (off as isize - len as isize + trace.seam).max(0) as usize
+                } else {
+                    (run.start as isize + trace.seam).max(0) as usize
+                }
+            } else if off < trace.insert_at {
+                off
+            } else if off > trace.insert_at {
+                (off as isize + trace.insert_len).max(0) as usize
+            } else if is_end {
+                off
+            } else {
+                (off as isize + trace.insert_len).max(0) as usize
+            }
+        };
+        let (a, mut b) = (edge(range.start, false), edge(range.end, true));
+        let insertion_split =
+            (a as isize) < trace.insert_at as isize && (b as isize) > trace.insert_at as isize;
+        if trace.is_source {
+            let run = trace.run.clone().unwrap_or(0..0);
+            if (!run.is_empty() && range.start < run.start && range.end > run.end)
+                || insertion_split
+            {
+                // The run is inside the mark in the new text: one hull covers
+                // both surviving sides and the run at its new place.
+                b = (b as isize + trace.insert_len).max(0) as usize;
+            }
+        } else if range.start < trace.insert_at && range.end > trace.insert_at {
+            b = (b as isize + trace.insert_len).max(0) as usize;
+        }
+        Some((id, Self::at_char_boundaries(&trace.new.text, a, b)?))
     }
 }
 
@@ -2558,33 +2625,92 @@ impl Core {
                 anchor = block.id;
             }
         }
+        fn common_prefix(a: &str, b: &str, limit: usize) -> usize {
+            let mut at = 0;
+            while at < limit && at < a.len() && at < b.len() && a.as_bytes()[at] == b.as_bytes()[at]
+            {
+                at += 1;
+            }
+            at
+        }
+        let (s, e) = self.ordered_points(source.0, source.1, &self.units());
+        let source_id = s.block;
+        let source_run = (e.block == source_id).then_some(s.offset..e.offset);
+        let carried_elsewhere = preview
+            .carried
+            .iter()
+            .find(|(id, _)| *id != source_id)
+            .cloned();
         let traces = old_ids
             .iter()
-            .map(|id| BlockTrace {
-                id: *id,
-                old: self.text_of(*id).cloned().unwrap_or_default(),
-                stable: preview
+            .map(|id| {
+                let old = self.text_of(*id).cloned().unwrap_or_default();
+                let stable = preview
                     .stable
                     .iter()
                     .find(|(i, _)| i == id)
                     .map(|(_, t)| t.clone())
-                    .unwrap_or_default(),
-                new: blocks
+                    .unwrap_or_default();
+                let new = blocks
                     .iter()
                     .find(|b| b.id == *id)
                     .map(|b| b.text.clone())
-                    .unwrap_or_default(),
+                    .unwrap_or_default();
+                let carried = preview
+                    .carried
+                    .iter()
+                    .find(|(i, _)| i == id)
+                    .map(|(_, r)| r.clone());
+                let insert_at = carried
+                    .as_ref()
+                    .map(|r| common_prefix(&stable.text, &new.text, r.start))
+                    .unwrap_or(0);
+                let insert_len = new.text.len() as isize - stable.text.len() as isize;
+                let seam = if *id == source_id {
+                    stable.text.len() as isize - old.text.len() as isize
+                        + source_run.as_ref().map_or(0, |r| r.end - r.start) as isize
+                } else {
+                    0
+                };
+                BlockTrace {
+                    id: *id,
+                    old,
+                    stable,
+                    new,
+                    run: if *id == source_id {
+                        source_run.clone()
+                    } else {
+                        None
+                    },
+                    seam,
+                    insert_at,
+                    insert_len,
+                    is_source: *id == source_id,
+                    is_target: carried.is_some() && *id != source_id,
+                }
             })
             .collect();
+        let rehome = source_run
+            .zip(carried_elsewhere)
+            .map(|(from, (to_block, to))| MarkRehome {
+                from_block: source_id,
+                from,
+                to_block,
+                to,
+            })
+            .into_iter()
+            .collect();
+        let stable = preview.stable;
+        let carried = preview.carried;
         Some(MoveFrame {
             blocks,
-            stable: preview.stable,
+            stable,
             edits,
-            carried: preview.carried,
+            carried,
             selection: preview.selection,
             map: MoveMap {
                 blocks: traces,
-                rehome: Vec::new(),
+                rehome,
             },
         })
     }
@@ -11372,5 +11498,67 @@ mod tests {
             ["alpha", "delta", "one", "beta", "gamma", "two"],
             "every paragraph survives the move in order"
         );
+    }
+
+    /// Slice 4 step 3: the run landed strictly inside the mark. The new quote
+    /// is one hull covering both surviving sides and the run, not a shrink.
+    #[test]
+    fn move_map_run_inside_a_mark_is_one_hull() {
+        let base = doc("<title>t</title><p>alpha beta gamma delta</p>");
+        let a = id(&base, 1);
+        let frame = base
+            .plan_move_frame((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(a, 16))
+            .expect("a planned same-block move");
+        let (_, range) = frame.map.mark_range(a, 0..16).expect("the mark maps");
+        let new = &frame.blocks[0].text.plain_text();
+        assert_eq!(&new[range], "alpha gamma beta");
+    }
+
+    /// Slice 4 step 3: the insertion at a mark's edges excludes the run; an
+    /// end at the slot stays before, a start at the slot follows it.
+    #[test]
+    fn move_map_edges_exclude_the_run() {
+        let base = doc("<title>t</title><p>alpha beta gamma</p><p>six seven eight</p>");
+        let (a, b) = (id(&base, 1), id(&base, 2));
+        let frame = base
+            .plan_move_frame((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(b, 4))
+            .expect("a planned cross-block move");
+        let new = frame.blocks[1].text.plain_text();
+        let (_, before) = frame.map.mark_range(b, 0..4).expect("the end edge");
+        let (_, after) = frame.map.mark_range(b, 4..9).expect("the start edge");
+        assert_eq!(&new[before], "six ");
+        assert_eq!(&new[after], "seven");
+    }
+
+    /// Slice 4 step 3: a mark wholly on the run is re-homed to the carried
+    /// words in the target block; it never stays on the source seam.
+    #[test]
+    fn move_map_rehomes_a_mark_on_the_run() {
+        let base = doc("<title>t</title><p>alpha beta gamma</p><p>six seven eight</p>");
+        let (a, b) = (id(&base, 1), id(&base, 2));
+        let frame = base
+            .plan_move_frame((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(b, 4))
+            .expect("a planned cross-block move");
+        let (block, range) = frame
+            .map
+            .mark_range(a, 6..10)
+            .expect("the mark follows the run");
+        assert_eq!(block, b);
+        let target = frame.blocks[1].text.plain_text();
+        assert_eq!(&target[range], "beta");
+    }
+
+    /// Slice 4 step 3: a mark the run leaves closes up around its surviving
+    /// bytes, and keeps them in one range.
+    #[test]
+    fn move_map_a_mark_the_run_leaves_closes_up() {
+        let base = doc("<title>t</title><p>alpha beta gamma delta</p>");
+        let a = id(&base, 1);
+        let frame = base
+            .plan_move_frame((Pos::new(a, 6), Pos::new(a, 10)), Pos::new(a, 16))
+            .expect("a planned same-block move");
+        let (_, range) = frame.map.mark_range(a, 11..22).expect("the mark maps");
+        let new = frame.blocks[0].text.plain_text();
+        assert_eq!(&new[range], "gamma beta delta");
     }
 }
