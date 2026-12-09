@@ -20,6 +20,11 @@ This file is the motion system: principles, tokens, what each surface does, and 
 
 **Three levels, and Off costs nothing.** Playful (the default) plays everything. Gentle plays short ease-outs and a small nudge, with no overshoot. Off is the static end state: every surface is simply there, nothing fades or travels, and no frame is asked for. The OS reduced-motion setting means Off, over any choice in Settings. At every level, things that follow a finger still follow it.
 
+**Text drag.** The held frame is the dropped document with one small tint on
+the carried run; the floating copy follows the pointer while travelling and
+folds into the slot after a short rest. At Off the copy snaps and no frame is
+asked for once the pointer stops.
+
 **On by default.** Every GPU UI idea in [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html) ships on in every build — local dev, test and release alike. The default level is Playful, where W2's glide, W5's hint, A3's pulse, D1's breath, D2's lean, D3's drift, G5's depth planes and T3's bent edge play; W3's paragraph fog, the document outline and typewriter mode default on as well. A person's own switch wins over the default (a stored off stays off), and the effects still obey Settings › Motion Off and the OS's reduced-motion setting. A new idea lands on by default too, with a switch that only turns it off.
 
 ## 2. Tokens
@@ -196,19 +201,19 @@ Paint only: one layout, no second pass, no shaping (`editor/reflow_anim.rs`; the
 
 ### Text drag (a carried run)
 
-The run the finger carries is already laid out in the shape it will have when it is dropped. The
-paragraph opens a gap of that exact shape, row for row: the first line is as wide as the room left
-on the slot's row, and the later lines break at the column, at the same words as the drop. The
-grabbed word stays under the finger; the other words reflow around it. Moving the carry onto the
-opening is then a pure translation — releasing changes nothing on screen but the selection fill
-and the lift settling. One would-be layout per slot change feeds both the opening and the carry;
-a pointer move inside a slot only translates it and shapes nothing. On a slot change the words
-glide from their painted places on the same critically damped spring as a re-wrap (160 ms
-Playful, 110 ms Gentle, never overshooting); Off and reduced motion snap, and the 450 ms deadline
-lands the drag whatever the slot. A word that changes row takes the shared line-change fade
-(`motion::ink_fade`): full on its old or new row, at most 0.05 between them, with its backgrounds
-and underline at the same ink. A refused slot keeps the last valid shape. No shaping per frame,
-no work at rest, one bounded word table per drag.
+The held frame is the drop's document substituted into the page, with one small
+tint on the carried run. A dimmed copy of the run follows the pointer while it
+travels with no valid slot; after the pointer rests on a slot for half a pixel
+of stillness the copy folds into the tinted run over `--dur-short`, and a move
+cancels the fold and resumes travel from the last painted place. The page paints
+the held blocks through the normal item path with their real ids, so held and
+dropped glyphs, marks and margin cards agree by construction. One plan per slot
+change shapes the affected blocks; a pointer move inside a slot only translates
+the copy. Off snaps the copy and asks for no frame at rest. On a slot change the
+words glide from their painted places on the same critically damped spring as a
+re-wrap (160 ms Playful, 110 ms Gentle); a word that changes row takes the
+shared line-change fade (`motion::ink_fade`). A refused slot keeps the last
+valid shape. No shaping per frame, no work at rest, one bounded frame per drag.
 
 ### Highlights and underlines
 
