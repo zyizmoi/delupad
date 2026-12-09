@@ -287,6 +287,8 @@ impl Workspace {
         for group in groups {
             col = col.child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .gap(px(14.))
                     .items_start()
@@ -654,6 +656,7 @@ impl Workspace {
                         )
                         .child(
                             div()
+                                .w_full()
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
@@ -661,7 +664,15 @@ impl Workspace {
                                 .text_size(px(12.))
                                 .text_color(c(Token::Ink3))
                                 .child(icon("dl-check", 12., c(Token::Ink3)))
-                                .child(rel_line),
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(rel_line),
+                                ),
                         )
                         .child(gx_reader_line(
                             p.reason.clone(),
