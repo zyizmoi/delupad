@@ -49,7 +49,7 @@ pub(crate) fn decider(choice: &Choice) -> Option<Decider> {
         Provider::ProxyOpenCodeGo => (
             format!(
                 "{}/opencode-go/systemone/v1/systemone",
-                super::provider::PROXY_ORIGIN
+                super::provider::proxy_origin()
             ),
             SecretValue::new("dev-proxy"),
         ),
