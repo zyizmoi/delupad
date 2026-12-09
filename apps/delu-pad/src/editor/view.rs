@@ -5,7 +5,7 @@
 use super::core::{self, Core, Pos, Selection, TITLE};
 use super::keymap as k;
 use super::menus::{self, SlashKind};
-use super::text::{SharedLayoutCache, hit_test};
+use super::text::{SharedLayoutCache, hit_test, word_ending_row_at};
 use crate::docxml;
 use crate::input::{TextField, TextFieldEvent, clamp_range, from16, live_marked, to16};
 use crate::model::*;
@@ -3726,6 +3726,12 @@ impl Editor {
     /// The text position under `p` during a drag, read from painted bounds.
     /// A speculative gap shifts later blocks in paint only; their cached
     /// origins are stable, so no second shift belongs in the hit test.
+    /// Test-only: where the caret is drawn at a wrapped row's end.
+    #[cfg(test)]
+    pub(crate) fn caret_row_end_debug(&self) -> Option<(BlockId, usize)> {
+        self.caret_row_end
+    }
+
     pub(super) fn pos_at_drag(&self, p: Point<Pixels>) -> Option<(Pos, bool)> {
         let ids: Vec<BlockId> = self
             .core
@@ -3852,7 +3858,12 @@ impl Editor {
             self.set_caret(pos, true);
             self.cell_drag_to(ev.position, cx);
         } else if ev.click_count == 2 && !text.is_empty() {
-            let r = core::word_at(&text, pos.offset);
+            let offset = pos.offset.min(text.len());
+            let r = if at_row_end {
+                word_ending_row_at(&text, offset)
+            } else {
+                core::word_at(&text, offset)
+            };
             self.set_caret(Pos::new(pos.block, r.start), false);
             self.core.sel.head = Pos::new(pos.block, r.end);
         } else if ev.click_count >= 3 {
