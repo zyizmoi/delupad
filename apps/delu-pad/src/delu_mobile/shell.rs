@@ -237,6 +237,13 @@ impl DrawerFlow {
         });
     }
 
+    /// A new press proves the previous gesture is over: drop a release that never arrived, so a
+    /// phantom claim cannot hold the drawer open after the next close.
+    pub(crate) fn let_go(&mut self) {
+        self.drag = None;
+        self.flinging = false;
+    }
+
     /// One frame: advances a settle or lets a still finger's edge settle flat. True when another
     /// frame is due.
     pub(crate) fn tick(&mut self) -> bool {
@@ -288,7 +295,17 @@ impl DrawerFlow {
     /// while the drawer owns the pan.
     pub(crate) fn drag_by(&mut self, dx: f32, dy: f32, width: f32, phase: TouchPhase) -> bool {
         if phase == TouchPhase::Started {
+            // A new gesture's slop and speed are its own: never accumulate onto a drag whose
+            // release was lost.
             self.flinging = false;
+            self.drag = Some(DrawerDrag {
+                spent_x: 0.,
+                spent_y: 0.,
+                claimed: false,
+                last_p: self.p,
+                v: 0.,
+                at: web_time::Instant::now(),
+            });
         }
         if self.flinging {
             return false;
@@ -1734,6 +1751,13 @@ impl Workspace {
             // a press on it is the drawer's own: it never reaches the note beneath
             .occlude()
             .shadow(crate::design::shadow::popover())
+            // A fresh press proves the last touch is over, even if its release was lost.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, _, _| {
+                    w.mobile.drawer_flow.let_go();
+                }),
+            )
             .child(self.drawer_long_press(cx))
             .child(side)
             .children(edge)
@@ -1825,6 +1849,12 @@ impl Workspace {
                         .inset_0()
                         .occlude()
                         .bg(c(Token::Ink).opacity(0.28 * p))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|w, _, _, _| {
+                                w.mobile.drawer_flow.let_go();
+                            }),
+                        )
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.mobile.drawer = false;
                             w.mobile.notify_layer(cx);

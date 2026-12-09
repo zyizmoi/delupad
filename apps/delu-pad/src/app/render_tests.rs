@@ -23179,6 +23179,39 @@ fn phone_a_swipe_whose_edge_passes_the_finger_still_settles(cx: &mut TestAppCont
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// A release that never arrived must not hold the drawer forever: a fresh press proves the old
+/// finger is gone, so the next close can settle.
+#[gpui::test]
+fn a_lost_drag_does_not_hold_the_next_close(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody words here\n");
+    draw(cx, &ws, (390., 844.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()), 1.);
+
+    // The gesture died with its listener: a claimed drag is left behind, with no release.
+    ws.update(cx, |w, _| {
+        let f = &mut w.mobile.drawer_flow;
+        assert!(f.drag_by(60., 0., 320., gpui::TouchPhase::Started));
+        assert!(f.drag_by(-30., 0., 320., gpui::TouchPhase::Moved));
+        assert!(f.has_drag());
+    });
+    // A press on the drawer or the scrim proves the previous gesture is over.
+    let drawer = cx.debug_bounds("mobile-drawer").expect("the drawer");
+    cx.simulate_click(
+        point(drawer.left() + px(20.), drawer.top() + px(20.)),
+        gpui::Modifiers::none(),
+    );
+    ws.update(cx, |w, _| w.mobile.drawer = false);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.mobile.drawer_flow.p(), 0., "the close lands");
+        assert!(!w.mobile.drawer_flow.has_drag(), "the phantom drag is gone");
+    });
+    crate::design::motion::freeze(None);
+}
+
 /// The note and the press the jitter tests share: "golf" selected in the middle of a long line.
 fn phone_jitter_setup(
     cx: &mut TestAppContext,
