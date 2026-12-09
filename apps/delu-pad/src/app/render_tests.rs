@@ -23088,8 +23088,10 @@ fn phone_touch(
 
 /// A real finger dragging the drawer sideways: GPUI's recognizer turns these raw touches into
 /// the phased scroll events the drawer receives on a phone. Its scroll events carry the touch's
-/// start position, so the gesture stays over a drawer that follows the finger. `pause` makes the
-/// release a slow drag (settle by distance); zero makes it a flick (settle by velocity).
+/// start position, so the gesture stays over a drawer that follows the finger. A frame between
+/// steps re-hit-tests the sliding drawer as the app's loop does; without it the stuck drag hid
+/// behind the last painted frame. `pause` makes the release a slow drag (settle by distance);
+/// zero makes it a flick (settle by velocity).
 fn drawer_swipe(
     cx: &mut VisualTestContext,
     id: u64,
@@ -23106,11 +23108,75 @@ fn drawer_swipe(
         }
         let x = from + (to - from) * step as f32 / STEPS as f32;
         phone_touch(cx, id, gpui::TouchPhase::Moved, point(px(x), px(y)));
+        plain_frame(cx);
     }
     if !pause.is_zero() {
         std::thread::sleep(pause);
     }
     phone_touch(cx, id, gpui::TouchPhase::Ended, point(px(to), px(y)));
+    plain_frame(cx);
+}
+
+/// The drawer's edge passes the finger's start point: the old `on_scroll` listener lost the
+/// gesture to a fresh hit test, so the drag was never released and the scrim held every tap.
+#[gpui::test]
+fn phone_a_swipe_whose_edge_passes_the_finger_still_settles(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody words here\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+
+    // 300 → 100 in a 320 px drawer: its edge crosses the finger's start at p≈0.94.
+    drawer_swipe(cx, 91, 300., 100., 500., std::time::Duration::ZERO);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "the fast left flick closes it");
+        assert_eq!(w.mobile.drawer_flow.p(), 0., "it lands fully closed");
+        assert!(
+            !w.mobile.drawer_flow.has_drag(),
+            "the release was delivered"
+        );
+    });
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_none(),
+        "the drawer is gone"
+    );
+    assert_eq!(body_text(&ws, cx, block), before, "the note is intact");
+
+    // Taps work again after the settle.
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer), "it reopens");
+    let drawer_bounds = cx.debug_bounds("mobile-drawer").expect("the drawer");
+    cx.simulate_click(
+        point(
+            drawer_bounds.right() + px(20.),
+            drawer_bounds.top() + px(20.),
+        ),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "a tap outside closes it"
+    );
+
+    crate::design::motion::freeze(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// The note and the press the jitter tests share: "golf" selected in the middle of a long line.
