@@ -90,13 +90,6 @@ pub(crate) fn as_usage(u: &DecisionUsage) -> Usage {
 
 /// One measured call.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(target_family = "wasm"),
-    expect(
-        dead_code,
-        reason = "web-only: the browser logs call metrics to its console from these fields"
-    )
-)]
 pub(crate) struct Call {
     pub(crate) at_ms: u64,
     pub(crate) task: &'static str,
