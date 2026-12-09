@@ -1,6 +1,6 @@
 //! Tensions, the Proposed queue and the Table (spec 6.12, 6.18, 6.19; mockup frames 12, 13, 14, 19).
 
-use delu_graph::{EdgeType, Tension};
+use delu_graph::{EdgeId, EdgeType, Endpoint, Tension};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -8,8 +8,8 @@ use super::Mode;
 use super::atoms::{btn, btn_primary, c, kbd_s, mono, sample};
 use super::compare::Side;
 use super::paint::plum;
-use super::panel::ago;
-use super::scene::{Filter, Scene, rank};
+use super::panel::{ago, gx_reader_line};
+use super::scene::{Filter, Scene};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
@@ -83,6 +83,21 @@ fn well_quote(
                 ),
         )
 }
+
+/// One compact row of the Table. Evidence is fetched only for the rows the list draws.
+#[derive(Debug, Clone)]
+pub(crate) struct TableRow {
+    pub(crate) id: EdgeId,
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) to_path: String,
+    pub(crate) ty: EdgeType,
+    pub(crate) proposed: bool,
+    pub(crate) source: &'static str,
+    pub(crate) strength: Option<f32>,
+}
+
+const TABLE_WIDTHS: [f32; 5] = [160., 146., 166., 70., 82.];
 
 impl Workspace {
     /// A note's date for a well: the same `created` the margin cards show (empty when the note has none).
@@ -211,34 +226,15 @@ impl Workspace {
         self.gx.pairs.clear();
         let scope = self.gx_scope();
         let list = self.gx_tensions_of(scope.as_deref(), cx);
-        #[allow(clippy::type_complexity, reason = "a local grouping tuple, used once")]
-        let mut groups: Vec<(String, Vec<String>, Option<String>, Vec<Tension>)> = Vec::new();
-        for t in list.iter().cloned() {
-            let title = |e: &delu_graph::Endpoint| match e {
-                delu_graph::Endpoint::Note { title, .. } => title.clone(),
-                _ => String::new(),
-            };
-            // The head is the two notes the quotes come from; the areas, when they differ, are a small line under it.
-            let head = format!("{} \u{2260} {}", title(&t.edge.from), title(&t.edge.to));
-            // the folders of the two notes when they differ, muted: never the notes' names again
-            let folder = |e: &delu_graph::Endpoint| {
-                e.note()
-                    .map(|n| n.as_str())
-                    .and_then(|rel| rel.rsplit_once('/'))
-                    .and_then(|(dir, _)| dir.rsplit('/').next())
-                    .filter(|d| !d.is_empty())
-                    .map(str::to_owned)
-            };
-            let area_line = match (folder(&t.edge.from), folder(&t.edge.to)) {
-                (Some(a), Some(b)) if a != b => Some(format!("{a} \u{2260} {b}")),
-                _ => None,
-            };
-            match groups.iter_mut().find(|g| g.0 == head) {
-                Some(g) => g.3.push(t),
-                None => groups.push((head, t.keywords.clone(), area_line, vec![t])),
-            }
-        }
-        let total: usize = groups.iter().map(|g| g.3.len()).sum();
+        let phone = self.gx_touch_phone();
+        let area_labels: std::collections::HashMap<u32, String> = self
+            .gx
+            .scene
+            .as_ref()
+            .map(|s| s.areas.iter().map(|a| (a.id, a.label.clone())).collect())
+            .unwrap_or_default();
+        let groups = group_tensions(&list, &|id| area_labels.get(&id).cloned());
+        let total: usize = groups.iter().map(|g| g.items.len()).sum();
         let mut col = div()
             .flex()
             .flex_col()
@@ -246,22 +242,15 @@ impl Workspace {
             .pt(px(26.))
             .pb(px(30.))
             .gap(px(6.));
-        col = col.child(div().text_size(px(28.)).font_weight(FontWeight(750.)).line_height(px(31.)).text_color(c(Token::Ink)).child("Tensions"))
-            .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Pairs of your own passages that can\u{2019}t both be true. Delu found them while you wrote. Nothing here is rewritten or summarised."));
-        // The count under the intro: cut to the open note, it says how many the library has (the chip agrees).
+        // The count under the intro: the chip and the top bar read the same passage-backed list.
         if total > 0 {
             let all = self.gx_tensions_of(None, cx).len();
-            let pairs = {
-                let mut s: Vec<_> = list.iter().map(|t| t.areas).collect();
-                s.dedup();
-                s.len().max(1)
-            };
             col = col.child(
                 div()
                     .font_family(mono())
                     .text_size(px(11.5))
                     .text_color(c(Token::Ink3))
-                    .child(tension_line(total, pairs, all)),
+                    .child(tension_line(total, groups.len(), all)),
             );
         }
         if total == 0 {
@@ -295,9 +284,19 @@ impl Workspace {
             ));
         }
         let mut idx = 0;
-        for (head, kws, area_line, items) in groups {
+        for group in groups {
+            let head = if phone && group.head.chars().count() > 34 {
+                format!(
+                    "{}\u{2026}",
+                    group.head.chars().take(33).collect::<String>()
+                )
+            } else {
+                group.head.clone()
+            };
             col = col.child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .gap(px(14.))
                     .items_start()
@@ -316,30 +315,32 @@ impl Workspace {
                     )
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .child(
                                 div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .text_size(px(19.))
                                     .font_weight(FontWeight(650.))
                                     .child(head),
                             )
-                            .child(
+                            .children(tension_on_line(&group.keywords).map(|line| {
                                 div()
                                     .font_family(mono())
                                     .text_size(px(13.))
                                     .text_color(c(Token::Ink3))
                                     .mb(px(4.))
-                                    .child(match &area_line {
-                                        Some(a) => {
-                                            format!("{a} \u{b7} on: {}", kws.join(" \u{b7} "))
-                                        }
-                                        None => format!("on: {}", kws.join(" \u{b7} ")),
-                                    }),
-                            ),
+                                    .child(line)
+                            })),
                     ),
             );
-            for t in items {
+            for t in group.items {
                 let focus = idx == self.gx.card;
                 let e = t.edge.clone();
                 let find = |k: &delu_graph::Endpoint| {
@@ -359,6 +360,9 @@ impl Workspace {
                 };
                 let reason = e.reason.clone();
                 let id2 = e.id.clone();
+                let pinned = self.gx.pinned.contains(&e.id);
+                let (pin_id, from_id) = (e.id.clone(), fa.clone());
+                let pin_toggle_id = pin_id.clone();
                 let (side_a, side_b) = (
                     Side {
                         rel: fa.clone(),
@@ -375,6 +379,7 @@ impl Workspace {
                 col = col.child(
                     div()
                         .id(SharedString::from(format!("tn-{idx}")))
+                        .debug_selector(move || format!("gx-tension-card-{idx}"))
                         .ml(px(32.))
                         .max_w(px(960.))
                         .flex()
@@ -389,10 +394,12 @@ impl Workspace {
                         } else {
                             gpui::transparent_black()
                         })
+                        .when(pinned, |d| d.child(icon("pin", 12., c(Token::Ink3))))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
+                                .when(phone, |d| d.flex_col().items_stretch())
                                 .child(well_quote(
                                     &q(&fa),
                                     &title(&e.from),
@@ -404,6 +411,7 @@ impl Workspace {
                                 .child(
                                     div()
                                         .w(px(70.))
+                                        .when(phone, |d| d.h(px(16.)).w_full())
                                         .flex_none()
                                         .flex()
                                         .justify_center()
@@ -425,14 +433,21 @@ impl Workspace {
                                 .flex()
                                 .items_baseline()
                                 .gap(px(10.))
-                                .text_size(px(16.))
+                                .text_size(px(13.5))
                                 .text_color(c(Token::Ink2))
                                 .child(icon("delu-mark", 16., c(Token::Ink3)))
-                                .child(r)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .debug_selector(move || format!("gx-tension-why-{idx}"))
+                                        .child(r),
+                                )
                                 .child(
                                     div()
                                         .font_family(mono())
                                         .text_size(px(12.))
+                                        .flex_none()
                                         .text_color(c(Token::Ink3))
                                         .child(format!("Delu \u{b7} noticed {}", ago(e.at))),
                                 )
@@ -440,6 +455,7 @@ impl Workspace {
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .gap(px(8.))
                                 .child(
                                     btn_primary(
@@ -455,7 +471,10 @@ impl Workspace {
                                 )
                                 .child(
                                     btn(SharedString::from(format!("tn-conf-{idx}")), "Confirm")
-                                        .child(kbd_s("A", c(Token::Ink3))),
+                                        .child(kbd_s("A", c(Token::Ink3)))
+                                        .on_click(cx.listener(move |w, _, window, cx| {
+                                            w.gx_confirm_id(&pin_id, Some(&from_id), window, cx)
+                                        })),
                                 )
                                 .child(
                                     btn(
@@ -469,7 +488,13 @@ impl Workspace {
                                 )
                                 .child(
                                     btn(SharedString::from(format!("tn-pin-{idx}")), "Pin")
-                                        .child(kbd_s("P", c(Token::Ink3))),
+                                        .child(kbd_s("P", c(Token::Ink3)))
+                                        .on_click(cx.listener(move |w, _, _, cx| {
+                                            if !w.gx.pinned.remove(&pin_toggle_id) {
+                                                w.gx.pinned.insert(pin_toggle_id.clone());
+                                            }
+                                            cx.notify();
+                                        })),
                                 ),
                         ),
                 );
@@ -494,6 +519,7 @@ impl Workspace {
         self.gx.pairs.clear();
         let scope = self.gx_scope();
         let list = self.graph.read(cx).proposals(scope.as_deref());
+        let phone = self.gx_touch_phone();
         let mut col = div()
             .flex()
             .flex_col()
@@ -601,16 +627,15 @@ impl Workspace {
                         .p(px(10.))
                         .rounded(px(14.))
                         .mb(px(8.))
-                        .border_2()
-                        .border_color(if focus {
-                            c(Token::Focus)
-                        } else {
-                            gpui::transparent_black()
-                        })
+                        .border_1()
+                        .border_color(c(Token::Ink4))
+                        .border_dashed()
+                        .when(focus, |d| d.border_2().border_color(c(Token::Focus)))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
+                                .when(phone, |d| d.flex_col().items_stretch())
                                 .child(well_quote(
                                     &p.left_quote,
                                     &p.left_title,
@@ -622,6 +647,7 @@ impl Workspace {
                                 .child(
                                     div()
                                         .w(px(70.))
+                                        .when(phone, |d| d.h(px(16.)).w_full())
                                         .flex_none()
                                         .flex()
                                         .justify_center()
@@ -640,6 +666,7 @@ impl Workspace {
                         )
                         .child(
                             div()
+                                .w_full()
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
@@ -647,28 +674,26 @@ impl Workspace {
                                 .text_size(px(12.))
                                 .text_color(c(Token::Ink3))
                                 .child(icon("dl-check", 12., c(Token::Ink3)))
-                                .child(rel_line),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .gap(px(10.))
-                                .text_size(px(16.))
-                                .text_color(c(Token::Ink2))
-                                .child(icon("delu-mark", 16., c(Token::Ink3)))
-                                .child(p.reason.clone())
                                 .child(
                                     div()
-                                        .font_family(mono())
-                                        .text_size(px(12.))
-                                        .text_color(c(Token::Ink3))
-                                        .child("Delu \u{b7} shown here only"),
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(rel_line),
                                 ),
                         )
+                        .child(gx_reader_line(
+                            p.reason.clone(),
+                            "Delu \u{b7} shown here only",
+                            format!("gx-proposal-card-{idx}"),
+                            cx,
+                        ))
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .gap(px(8.))
                                 .child(
@@ -723,81 +748,33 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The Table view: one row per relation (spec 6.18).
-    pub(crate) fn gx_table(&mut self, scene: &Scene, cx: &mut Context<Self>) -> AnyElement {
-        struct Row {
-            from: String,
-            to: String,
-            ty: EdgeType,
-            proposed: bool,
-            source: &'static str,
-            strength: Option<f32>,
-            evidence: String,
-        }
-        let mut rows: Vec<Row> = Vec::new();
-        {
-            let g = self.graph.read(cx);
-            let Some(engine) = g.engine() else {
-                return div().into_any_element();
-            };
-            for e in &scene.edges {
-                if e.mask & self.gx.mask == 0 {
-                    continue;
+    /// The Table view: one compact row per relation, virtualised, with a focused row and a footer.
+    pub(crate) fn gx_table(
+        &mut self,
+        scene: &Scene,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = self.gx_table_rows(scene, cx);
+        let n = rows.len();
+        self.gx.table_row = self.gx.table_row.min(n.saturating_sub(1));
+        let list = uniform_list(
+            "gx-table-list",
+            n,
+            cx.processor({
+                let rows = rows.clone();
+                move |w, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .map(|i| w.gx_table_line(&rows, i, cx))
+                        .collect::<Vec<_>>()
                 }
-                for (ty, id, proposed) in &e.rels {
-                    if Filter::of(*ty).bit() & self.gx.mask == 0 {
-                        continue;
-                    }
-                    let Some(v) = engine.edge(id) else { continue };
-                    let name = |ep: &delu_graph::Endpoint| match ep {
-                        delu_graph::Endpoint::Note { title, .. } => title.clone(),
-                        _ => String::new(),
-                    };
-                    let source = match v.origin {
-                        delu_graph::Origin::Authored if v.key.is_some() => "your key",
-                        delu_graph::Origin::Authored => "you",
-                        delu_graph::Origin::Computed => "Delu",
-                        _ => "Delu",
-                    };
-                    let strength = matches!(ty, EdgeType::SimilarTo | EdgeType::SameQuestion)
-                        .then_some(v.weight);
-                    rows.push(Row {
-                        from: name(&v.from),
-                        to: name(&v.to),
-                        ty: *ty,
-                        proposed: *proposed,
-                        source,
-                        strength,
-                        evidence: v
-                            .quotes
-                            .first()
-                            .map(|q| q.exact.clone())
-                            .unwrap_or_default(),
-                    });
-                }
-            }
-        }
-        let (col, desc) = self.gx.sort;
-        rows.sort_by(|a, b| {
-            let o = match col {
-                0 => a.from.cmp(&b.from),
-                2 => a.to.cmp(&b.to),
-                3 => a.source.cmp(b.source),
-                4 => a
-                    .strength
-                    .partial_cmp(&b.strength)
-                    .unwrap_or(std::cmp::Ordering::Equal),
-                _ => rank(a.ty)
-                    .cmp(&rank(b.ty))
-                    .reverse()
-                    .then(a.from.cmp(&b.from)),
-            };
-            if desc { o.reverse() } else { o }
-        });
-        rows.truncate(200);
-        let widths = [160., 146., 166., 70., 82.];
+            }),
+        )
+        .track_scroll(&self.gx.table_scroll)
+        .flex_1()
+        .min_h_0();
         let head = |i: usize, label: &'static str, cx: &mut Context<Self>| {
-            let on = i == col;
+            let on = i == self.gx.sort.0;
             let d = div()
                 .id(SharedString::from(format!("th-{i}")))
                 .flex_none()
@@ -809,7 +786,7 @@ impl Workspace {
                 .text_color(c(Token::Ink3))
                 .cursor_pointer();
             let d = if i < 5 {
-                d.w(px(widths[i]))
+                d.w(px(TABLE_WIDTHS[i]))
             } else {
                 d.flex_1()
             };
@@ -827,145 +804,289 @@ impl Workspace {
                     cx.notify();
                 }))
         };
-        let table = div()
+        let header = div()
+            .h(px(26.))
+            .flex_none()
             .flex()
-            .flex_col()
-            .w_full()
-            .child(
-                div()
-                    .h(px(26.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .pl(px(20.))
-                    .pr(px(14.))
-                    .border_b_1()
-                    .border_color(c(Token::Rule))
-                    .bg(c(Token::Paper2))
-                    .child(head(0, "From", cx))
-                    .child(head(1, "Relation", cx))
-                    .child(head(2, "To", cx))
-                    .child(head(3, "Source", cx))
-                    .child(head(4, "Strength", cx))
-                    .child(head(5, "Evidence", cx)),
+            .items_center()
+            .pl(px(20.))
+            .pr(px(14.))
+            .border_b_1()
+            .border_color(c(Token::Rule))
+            .bg(c(Token::Paper2))
+            .child(head(0, "From", cx))
+            .child(head(1, "Relation", cx))
+            .child(head(2, "To", cx))
+            .child(head(3, "Source", cx))
+            .child(head(4, "Strength", cx))
+            .child(head(5, "Evidence", cx));
+        let (top, bottom) = {
+            let b = self.gx.table_scroll.0.borrow();
+            let base = &b.base_handle;
+            let at = -f32::from(base.offset().y);
+            let height = f32::from(window.viewport_size().height)
+                - 44.
+                - 28.
+                - super::page::chips_h(self.gx_touch())
+                - 26.
+                - 28.;
+            (
+                (at / 28.).floor() as usize,
+                ((at + height) / 28.).ceil() as usize,
             )
-            .children(rows.into_iter().enumerate().map(|(i, r)| {
-                let f = Filter::of(r.ty);
-                let label = if r.proposed {
-                    format!("{} \u{b7} proposed", r.ty.label())
-                } else {
-                    r.ty.label().to_owned()
-                };
-                div()
-                    .id(SharedString::from(format!("tr-{i}")))
-                    .h(px(28.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .pl(px(20.))
-                    .pr(px(14.))
-                    .border_b_1()
-                    .border_color(c(Token::Rule))
-                    .text_size(px(13.))
-                    .child(
-                        div()
-                            .w(px(widths[0]))
-                            .pr(px(8.))
-                            .flex_none()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .font_weight(FontWeight(600.))
-                            .child(r.from),
-                    )
-                    .child(
-                        div()
-                            .w(px(widths[1]))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .child(sample(f, r.proposed, 28., c(Token::Paper)))
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .w(px(widths[2]))
-                            .pr(px(8.))
-                            .flex_none()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .font_weight(FontWeight(600.))
-                            .child(r.to),
-                    )
-                    .child(
-                        div()
-                            .w(px(widths[3]))
-                            .flex_none()
-                            .font_family(mono())
-                            .text_size(px(11.5))
-                            .text_color(c(Token::Ink3))
-                            .child(r.source),
-                    )
-                    .child(
-                        div()
-                            .w(px(widths[4]))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .font_family(mono())
-                            .text_size(px(11.5))
-                            .text_color(c(Token::Ink3))
-                            .child(match r.strength {
-                                Some(s) => div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(
-                                        div()
-                                            .w(px(40.))
-                                            .h(px(3.))
-                                            .rounded(px(2.))
-                                            .bg(c(Token::Rule))
-                                            .child(
-                                                div()
-                                                    .h_full()
-                                                    .w(relative(s.clamp(0., 1.)))
-                                                    .rounded(px(2.))
-                                                    .bg(c(Token::Ink3)),
-                                            ),
-                                    )
-                                    .child(format!("{s:.2}"))
-                                    .into_any_element(),
-                                None => div().child("\u{2013}").into_any_element(),
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .font_family(serif())
-                            .text_size(px(15.))
-                            .text_color(c(Token::Ink))
-                            .child(r.evidence),
-                    )
-                    .into_any_element()
-            }));
+        };
+        let sort_label = ["From", "Relation", "To", "Source", "Strength"][self.gx.sort.0.min(4)];
+        let keys = table_key_hints(!self.gx_touch());
+        let foot = div()
+            .h(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .pl(px(20.))
+            .pr(px(14.))
+            .border_t_1()
+            .border_color(c(Token::Rule))
+            .font_family(mono())
+            .text_size(px(11.))
+            .text_color(c(Token::Ink3))
+            .debug_selector(|| "gx-table-foot".into())
+            .child(table_foot_line(n, top.min(n), bottom.min(n), sort_label))
+            .child(div().flex_1())
+            .when(keys, |d| {
+                d.child("\u{2191}\u{2193} \u{b7} \u{21b5} open \u{b7} \u{2318}\u{21b5}")
+            });
         div()
             .id("gx-table")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .child(table)
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(list)
+            .child(foot)
             .into_any_element()
     }
+
+    /// One visible Table row. Only here is a Similar edge asked for its evidence.
+    fn gx_table_line(&self, rows: &[TableRow], i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(r) = rows.get(i) else {
+            return div().h(px(28.)).into_any_element();
+        };
+        let focus = i == self.gx.table_row;
+        let f = Filter::of(r.ty);
+        let label = if r.proposed {
+            format!("{} \u{b7} proposed", r.ty.label())
+        } else {
+            r.ty.label().to_owned()
+        };
+        let evidence = self
+            .gx_why(&r.id, cx)
+            .first()
+            .map_or_else(|| "\u{2014}".to_owned(), |q| q.exact.clone());
+        div()
+            .id(SharedString::from(format!("tr-{i}")))
+            .h(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .pl(px(18.))
+            .pr(px(14.))
+            .border_l_2()
+            .border_color(if focus {
+                c(Token::Ink)
+            } else {
+                gpui::transparent_black()
+            })
+            .border_b_1()
+            .border_color(c(Token::Rule))
+            .when(focus, |d| d.bg(c(Token::Paper3)))
+            .text_size(px(13.))
+            .on_click(cx.listener(move |w, _, _, cx| {
+                w.gx.table_row = i;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .w(px(TABLE_WIDTHS[0]))
+                    .pr(px(8.))
+                    .flex_none()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_weight(FontWeight(600.))
+                    .child(r.from.clone()),
+            )
+            .child(
+                div()
+                    .w(px(TABLE_WIDTHS[1]))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .child(sample(f, r.proposed, 28., c(Token::Paper)))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .w(px(TABLE_WIDTHS[2]))
+                    .pr(px(8.))
+                    .flex_none()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_weight(FontWeight(600.))
+                    .child(r.to.clone()),
+            )
+            .child(
+                div()
+                    .w(px(TABLE_WIDTHS[3]))
+                    .flex_none()
+                    .font_family(mono())
+                    .text_size(px(11.5))
+                    .text_color(c(Token::Ink3))
+                    .child(r.source),
+            )
+            .child(
+                div()
+                    .w(px(TABLE_WIDTHS[4]))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .font_family(mono())
+                    .text_size(px(11.5))
+                    .text_color(c(Token::Ink3))
+                    .child(match r.strength {
+                        Some(s) => div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(40.))
+                                    .h(px(3.))
+                                    .rounded(px(2.))
+                                    .bg(c(Token::Rule))
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(s.clamp(0., 1.)))
+                                            .rounded(px(2.))
+                                            .bg(c(Token::Ink3)),
+                                    ),
+                            )
+                            .child(format!("{s:.2}"))
+                            .into_any_element(),
+                        None => div().child("\u{2013}").into_any_element(),
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_family(serif())
+                    .text_size(px(15.))
+                    .text_color(c(Token::Ink))
+                    .child(evidence),
+            )
+            .into_any_element()
+    }
+}
+
+/// One area pair (or one note pair) and the tensions under it.
+#[derive(Debug, Clone)]
+pub(crate) struct TensionGroup {
+    /// The two area names, or the two note titles when an area is missing or shared.
+    pub(crate) head: String,
+    /// Content words both passages use, from the group's first tension.
+    pub(crate) keywords: Vec<String>,
+    /// The cards under this head.
+    pub(crate) items: Vec<Tension>,
+}
+
+/// The mono line only names a subject when there are at least two shared content words.
+fn tension_on_line(keywords: &[String]) -> Option<String> {
+    (keywords.len() >= 2).then(|| format!("on: {}", keywords.join(" \u{b7} ")))
+}
+
+/// Groups tensions by their two areas, falling back to the note-title pair. No GPUI here.
+fn group_tensions(
+    list: &[Tension],
+    area_label: &dyn Fn(u32) -> Option<String>,
+) -> Vec<TensionGroup> {
+    let title = |ep: &Endpoint| match ep {
+        Endpoint::Note { title, .. } => title.clone(),
+        _ => String::new(),
+    };
+    let note = |ep: &Endpoint| {
+        ep.note()
+            .map_or_else(String::new, |k| k.as_str().to_owned())
+    };
+    let mut groups: Vec<(String, TensionGroup)> = Vec::new();
+    for t in list {
+        let areas = t.areas.map(|(a, b)| (a.0, b.0));
+        let (key, head) = match areas {
+            Some((a, b)) if a != b => {
+                let names = area_label(a).zip(area_label(b));
+                let pair = if a < b { (a, b) } else { (b, a) };
+                match names {
+                    Some((x, y)) if !x.is_empty() && !y.is_empty() && a != b => (
+                        format!("area:{}:{}", pair.0, pair.1),
+                        format!("{x} \u{2260} {y}"),
+                    ),
+                    _ => {
+                        let (x, y) = (title(&t.edge.from), title(&t.edge.to));
+                        (
+                            format!("note:{}:{}", pair.0, pair.1),
+                            format!("{x} \u{2260} {y}"),
+                        )
+                    }
+                }
+            }
+            _ => {
+                let (a, b) = (note(&t.edge.from), note(&t.edge.to));
+                let pair = if a < b { (&a, &b) } else { (&b, &a) };
+                (
+                    format!("note:{}:{}", pair.0, pair.1),
+                    format!("{} \u{2260} {}", title(&t.edge.from), title(&t.edge.to)),
+                )
+            }
+        };
+        if let Some((_, g)) = groups.iter_mut().find(|(k, _)| *k == key) {
+            g.items.push(t.clone());
+        } else {
+            groups.push((
+                key,
+                TensionGroup {
+                    head,
+                    keywords: t.keywords.clone(),
+                    items: vec![t.clone()],
+                },
+            ));
+        }
+    }
+    groups.into_iter().map(|(_, g)| g).collect()
+}
+
+/// The Table's left footer line: totals, sort and the rows on screen.
+fn table_foot_line(rows: usize, top: usize, bottom: usize, sort: &str) -> String {
+    format!(
+        "{} connections \u{b7} sorted by {sort} \u{b7} {}\u{2013}{} of {} in view",
+        super::fmt_n(rows),
+        super::fmt_n(top),
+        super::fmt_n(bottom),
+        super::fmt_n(rows)
+    )
+}
+
+/// Key caps are for a keyboard; touch draws the footer without them.
+fn table_key_hints(keyboard: bool) -> bool {
+    keyboard
 }
 
 /// The strip's count of tensions: "7 tensions in 3 pairs of areas", and when the list is cut to one note, how many
@@ -993,5 +1114,91 @@ mod tension_line_tests {
             tension_line(1, 1, 7),
             "1 tension (of 7 in all notes) in 1 pair of areas"
         );
+    }
+}
+
+#[cfg(test)]
+mod group_tensions_tests {
+    use super::{group_tensions, tension_on_line};
+    use delu_graph::{AreaId, EdgeId, EdgeType, Endpoint, NoteKey, Origin, Status, Tension};
+
+    fn one(a: &str, b: &str, areas: Option<(u32, u32)>, kws: &[&str]) -> Tension {
+        let note = |path: &str| Endpoint::Note {
+            path: NoteKey::new(path).unwrap(),
+            title: path.trim_end_matches(".md").to_owned(),
+        };
+        Tension {
+            edge: delu_graph::EdgeView {
+                id: EdgeId::derive(EdgeType::PullsAgainst, a, b, ""),
+                ty: EdgeType::PullsAgainst,
+                label: "pulls against".into(),
+                from: note(a),
+                to: note(b),
+                origin: Origin::Authored,
+                status: Status::Live,
+                weight: 1.,
+                quotes: Vec::new(),
+                reason: None,
+                model: None,
+                at: 0,
+                key: None,
+            },
+            areas: areas.map(|(x, y)| (AreaId(x), AreaId(y))),
+            keywords: kws.iter().map(|s| (*s).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn one_area_pair_groups_two_note_pairs() {
+        let list = vec![
+            one("a.md", "b.md", Some((1, 2)), &["rents", "parking"]),
+            one("c.md", "d.md", Some((2, 1)), &["rents", "parking"]),
+        ];
+        let groups = group_tensions(&list, &|id| {
+            Some(match id {
+                1 => "Essays".into(),
+                2 => "Ines".into(),
+                _ => String::new(),
+            })
+        });
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].head, "Essays \u{2260} Ines");
+        assert_eq!(groups[0].items.len(), 2);
+    }
+
+    #[test]
+    fn a_named_area_head_falls_back_to_note_titles() {
+        let list = vec![one("a.md", "b.md", None, &["rents"])];
+        let groups = group_tensions(&list, &|id| Some(format!("area {id}")));
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].head, "a \u{2260} b");
+    }
+
+    #[test]
+    fn no_on_line_with_one_keyword() {
+        assert_eq!(tension_on_line(&["rents".into()]), None);
+        assert_eq!(
+            tension_on_line(&["parking".into(), "rents".into()]).as_deref(),
+            Some("on: parking \u{b7} rents")
+        );
+    }
+}
+
+#[cfg(test)]
+mod table_foot_tests {
+    use super::table_foot_line;
+
+    #[test]
+    fn the_foot_line_reads_as_the_design() {
+        assert_eq!(
+            table_foot_line(1236, 23, 45, "Relation"),
+            "1,236 connections \u{b7} sorted by Relation \u{b7} 23\u{2013}45 of 1,236 in view"
+        );
+    }
+
+    #[test]
+    fn a_touch_table_hides_the_key_hints() {
+        assert!(!super::table_key_hints(false));
+        assert!(super::table_key_hints(true));
     }
 }

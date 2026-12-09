@@ -220,6 +220,7 @@ impl<'a> ToolBox<'a> {
                 let mut tensions = self.engine.tensions(&TensionQuery {
                     note: note.clone(),
                     include_dismissed: false,
+                    include_proposed: true,
                     limit: limit.unwrap_or(10).clamp(1, 10),
                 })?;
                 for t in &mut tensions {

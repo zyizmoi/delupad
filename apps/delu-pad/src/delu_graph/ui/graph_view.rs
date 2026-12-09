@@ -487,6 +487,13 @@ impl Workspace {
         let only = self.gx.only_tensions();
         let touch = self.gx_touch();
         let scroll = self.gx.page.chips_scroll.clone();
+        let size = self.gx.size.get();
+        let side = usize::from(
+            !self.gx_drawer() && self.gx.scene.as_ref().is_some_and(|s| self.gx_has_side(s)),
+        ) * super::panel::PANEL_W as usize;
+        let avail = (size[0] - side as f32).max(0.);
+        let more =
+            scroll.max_offset().x - (-scroll.offset().x) > px(1.) || (avail > 0. && avail < 1160.);
         div()
             .w_full()
             .h(px(super::page::chips_h(touch)))
@@ -523,7 +530,34 @@ impl Workspace {
                             })),
                     )
                     // a chip is never cut without a sign: the edge that has more behind it fades to the row
-                    .child(edge_fades(scroll.clone())),
+                    .child(edge_fades(scroll.clone()))
+                    // The narrow column cuts chips; a visible control says so and pages the row.
+                    .when(more, |d| {
+                        let s = scroll.clone();
+                        d.child(
+                            div()
+                                .id("gx-chip-more")
+                                .debug_selector(|| "gx-chip-more".into())
+                                .absolute()
+                                .right_0()
+                                .top_0()
+                                .h_full()
+                                .w(px(24.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(c(Token::Paper))
+                                .cursor_pointer()
+                                .child(icon("dl-chev-r", 16., c(Token::Ink3)))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    let at = -s.offset().x;
+                                    let next =
+                                        (f32::from(at) + 220.).min(f32::from(s.max_offset().x));
+                                    s.set_offset(point(px(next), s.offset().y));
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -1911,54 +1945,66 @@ impl Workspace {
             .iter()
             .filter(|f| self.gx.mask & f.bit() == 0)
             .count();
-        let (conn, lines) =
-            scene.map_or((0, 0), |s| (s.connections, s.lines_visible(self.gx.mask)));
+
         let (connected, loose) = scene.map_or((0, 0), |s| (s.connected(), s.loose.len()));
         let building = match st.phase {
             crate::delu_graph::model::Phase::Building { done, total } => Some((done, total)),
             _ => None,
         };
         if !self.reader.consent_held {
-            left.push(format!(
-                "{} note{}",
-                crate::delu_graph::ui::fmt_n(st.notes),
-                if st.notes == 1 { "" } else { "s" }
-            ));
-        }
-        // when loose notes outnumber the connected ones the strip counts both sides
-        if loose > connected && connected > 0 {
-            left.push(format!(
-                "{} connected \u{b7} {} loose",
-                crate::delu_graph::ui::fmt_n(connected),
-                crate::delu_graph::ui::fmt_n(loose)
-            ));
-        }
-        if let Some((d, t)) = building {
-            left.push(format!("Reading notes for meaning \u{b7} {d} of {t}"));
-        } else {
-            if st.areas > 0 {
-                left.push(format!("{} areas", st.areas));
-            }
-            if let Some(line) = self.gx_scope_line() {
-                left.push(line);
-            }
-            if let Some(sel) = &self.gx.selected {
-                let t = self
-                    .entries
-                    .iter()
-                    .find(|e| e.meta.rel.eq_ignore_ascii_case(sel))
-                    .map(|e| crate::settings::display_title(&e.title))
-                    .unwrap_or_else(|| sel.clone());
-                left.push(format!("focus: {t} \u{b7} depth {}", self.gx.depth));
-            }
-            if conn > 0 {
+            // when loose notes outnumber the connected ones the strip counts both sides
+            if loose > connected && connected > 0 {
                 left.push(format!(
-                    "{} connection{} \u{b7} {} line{} drawn",
-                    crate::delu_graph::ui::fmt_n(conn),
-                    if conn == 1 { "" } else { "s" },
-                    crate::delu_graph::ui::fmt_n(lines),
-                    if lines == 1 { "" } else { "s" }
+                    "{} connected \u{b7} {} loose",
+                    fmt_n(connected),
+                    fmt_n(loose)
                 ));
+            }
+            if let Some((d, t)) = building {
+                left.push(format!("Reading notes for meaning \u{b7} {d} of {t}"));
+            } else {
+                let total = scene.map_or(0, |s| s.connections);
+                let shown = scene.map_or(0, |s| s.connections_visible(self.gx.mask));
+                let lines = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
+                let focus = self.gx.selected.as_ref().map(|sel| {
+                    let title = self
+                        .entries
+                        .iter()
+                        .find(|e| e.meta.rel.eq_ignore_ascii_case(sel))
+                        .map(|e| crate::settings::display_title(&e.title))
+                        .unwrap_or_else(|| sel.clone());
+                    let groups = self.gx_connections(sel, cx);
+                    let conn: usize = groups.iter().map(|(_, h)| h.len()).sum();
+                    let notes: std::collections::HashSet<String> = groups
+                        .iter()
+                        .flat_map(|(_, h)| h)
+                        .filter_map(|h| h.other.note().map(|k| k.as_str().to_owned()))
+                        .collect();
+                    (title, self.gx.depth, conn, notes.len())
+                });
+                left.extend(status_line(&StatusLineState {
+                    notes: st.notes,
+                    areas: st.areas,
+                    total,
+                    shown,
+                    lines,
+                    focus,
+                    small_no_areas: st.notes <= 10 && st.areas == 0,
+                }));
+                if let Some(line) = self.gx_scope_line() {
+                    left.push(line);
+                }
+                if self.gx.mode == Mode::Proposed {
+                    left.push(format!(
+                        "{} of {} relation checks this hour",
+                        st.checks_used, st.checks_cap
+                    ));
+                    left.push(format!(
+                        "${:.2} of ${:.2} today, shared with Delu",
+                        st.spent_micro as f64 / 1_000_000.,
+                        st.cap_micro as f64 / 1_000_000.
+                    ));
+                }
             }
         }
         let guard = frame.as_ref().is_some_and(|f| f.guard);
@@ -2119,7 +2165,7 @@ impl Workspace {
         let body: AnyElement = match (mode, scene.clone()) {
             (Mode::Tensions, _) => self.gx_tensions(cx),
             (Mode::Proposed, _) => self.gx_proposed(cx),
-            (Mode::Table, Some(s)) => self.gx_table(&s, cx),
+            (Mode::Table, Some(s)) => self.gx_table(&s, window, cx),
             (_, _) if !ready => self.gx_empty(notes, cx),
             // nothing connects: only the empty state, the notes are not drawn as dots
             (_, Some(s)) if s.connected() == 0 => self.gx_empty(notes, cx),
@@ -2532,5 +2578,140 @@ mod empty_mark_tests {
     fn an_empty_graph_wears_the_worried_mark_and_reading_the_standard_one() {
         assert_eq!(empty_mark(false), crate::delu_face::mark(true));
         assert_eq!(empty_mark(true), crate::delu_face::mark(false));
+    }
+}
+/// The graph strip's factual line, before the caller adds the consent, scope, guard and hidden hints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StatusLineState {
+    pub(crate) notes: usize,
+    pub(crate) areas: usize,
+    pub(crate) total: usize,
+    pub(crate) shown: usize,
+    pub(crate) lines: usize,
+    /// Title, depth, unique neighbours and connections at that depth.
+    pub(crate) focus: Option<(String, u8, usize, usize)>,
+    pub(crate) small_no_areas: bool,
+}
+
+pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
+    let mut left = Vec::new();
+    left.push(format!(
+        "{} note{}",
+        fmt_n(s.notes),
+        if s.notes == 1 { "" } else { "s" }
+    ));
+    if s.areas > 0 {
+        left.push(format!("{} areas", fmt_n(s.areas)));
+    }
+    if let Some((title, depth, conn, notes)) = &s.focus {
+        left.push(format!("focus: {title}"));
+        left.push(format!("depth {depth}"));
+        left.push(format!(
+            "{} connection{}",
+            fmt_n(*conn),
+            if *conn == 1 { "" } else { "s" }
+        ));
+        left.push(format!(
+            "{} note{}",
+            fmt_n(*notes),
+            if *notes == 1 { "" } else { "s" }
+        ));
+        return left;
+    }
+    if s.total > s.shown {
+        left.push(format!(
+            "{} connections shown of {}",
+            fmt_n(s.shown),
+            fmt_n(s.total)
+        ));
+    } else {
+        left.push(format!(
+            "{} connection{}",
+            fmt_n(s.shown),
+            if s.shown == 1 { "" } else { "s" }
+        ));
+    }
+    if s.small_no_areas && s.lines > 0 {
+        left.push(format!(
+            "{} line{} drawn: a pair with several relations shares one line and a count",
+            fmt_n(s.lines),
+            if s.lines == 1 { "" } else { "s" }
+        ));
+    }
+    left
+}
+
+#[cfg(test)]
+mod status_line_tests {
+    use super::{StatusLineState, status_line};
+
+    #[test]
+    fn a_library_with_areas_never_says_lines_drawn() {
+        let line = status_line(&StatusLineState {
+            notes: 412,
+            areas: 9,
+            total: 12,
+            shown: 12,
+            lines: 9,
+            focus: None,
+            small_no_areas: false,
+        })
+        .join(" \u{b7} ");
+        assert_eq!(line, "412 notes \u{b7} 9 areas \u{b7} 12 connections");
+        assert!(!line.contains("lines drawn"));
+    }
+
+    #[test]
+    fn the_ten_note_library_says_lines_drawn_in_full() {
+        let line = status_line(&StatusLineState {
+            notes: 10,
+            areas: 0,
+            total: 14,
+            shown: 14,
+            lines: 12,
+            focus: None,
+            small_no_areas: true,
+        })
+        .join(" \u{b7} ");
+        assert_eq!(
+            line,
+            "10 notes \u{b7} 14 connections \u{b7} 12 lines drawn: a pair with several relations shares one line and a count"
+        );
+    }
+
+    #[test]
+    fn a_focus_names_the_focus_connection_and_note_counts() {
+        let line = status_line(&StatusLineState {
+            notes: 2014,
+            areas: 41,
+            total: 6880,
+            shown: 6880,
+            lines: 1234,
+            focus: Some(("Stop making cities build parking".into(), 1, 12, 9)),
+            small_no_areas: false,
+        })
+        .join(" \u{b7} ");
+        assert_eq!(
+            line,
+            "2,014 notes \u{b7} 41 areas \u{b7} focus: Stop making cities build parking \u{b7} depth 1 \u{b7} 12 connections \u{b7} 9 notes"
+        );
+    }
+
+    #[test]
+    fn a_filter_says_how_many_connections_it_hides() {
+        let line = status_line(&StatusLineState {
+            notes: 2014,
+            areas: 41,
+            total: 19210,
+            shown: 6880,
+            lines: 1234,
+            focus: None,
+            small_no_areas: false,
+        })
+        .join(" \u{b7} ");
+        assert_eq!(
+            line,
+            "2,014 notes \u{b7} 41 areas \u{b7} 6,880 connections shown of 19,210"
+        );
     }
 }
