@@ -4045,6 +4045,31 @@ impl Editor {
                     }
                     cx.notify();
                 } else {
+                    let move_info = if d.source.anchor.block == d.source.head.block {
+                        let id = d.source.anchor.block;
+                        self.core.text_of(id).and_then(|t| {
+                            let old = t.text.clone();
+                            self.core.apply_move(source, target).and_then(|p| {
+                                let carried = p.carried.into_iter().find(|(b, _)| *b == id)?.1;
+                                let new = p
+                                    .blocks
+                                    .into_iter()
+                                    .find(|(b, _, _)| *b == id)?
+                                    .1
+                                    .plain_text();
+                                Some(MovedRun {
+                                    old,
+                                    run: Self::ordered_run(d.source),
+                                    new,
+                                    carried,
+                                    old_md: String::new(),
+                                    marks: Vec::new(),
+                                })
+                            })
+                        })
+                    } else {
+                        None
+                    };
                     let moved = if d.source.anchor.block != d.source.head.block {
                         self.core.move_range_inline(source, target)
                     } else {

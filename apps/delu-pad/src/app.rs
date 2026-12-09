@@ -2328,6 +2328,37 @@ impl Workspace {
                         .clone()
                         .is_some_and(|ed| ed.update(cx, |e, cx| e.reject_read_only_edit(cx)));
                     if !rejected {
+                        if let Some(moved) = this
+                            .editor
+                            .clone()
+                            .and_then(|ed| ed.update(cx, |e, _| e.take_pending_move()))
+                        {
+                            let mut moved = moved;
+                            moved.old_md = this
+                                .reader_note(cx)
+                                .map(|(_, md)| md.replace(&moved.new, &moved.old))
+                                .unwrap_or_default();
+                            if let (Some(path), Some(b)) =
+                                (this.reader.path.clone(), this.reader.bridge.as_ref())
+                            {
+                                for a in b.annotations(&path) {
+                                    let Some(at) = moved.old.find(&a.anchor.exact) else {
+                                        continue;
+                                    };
+                                    if at < moved.run.end
+                                        && at + a.anchor.exact.len() > moved.run.start
+                                    {
+                                        moved.marks.push((
+                                            a.id.to_string(),
+                                            a.anchor.exact.clone(),
+                                            moved.old[..at].to_owned(),
+                                            moved.old[at + a.anchor.exact.len()..].to_owned(),
+                                        ));
+                                    }
+                                }
+                            }
+                            this.reader.pending_move = Some(moved);
+                        }
                         this.reader_changed(window, cx);
                         this.sync_document(window, cx);
                         this.schedule_save(window, cx);
