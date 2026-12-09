@@ -791,7 +791,7 @@ impl Workspace {
                         .on_hover(hover_sub(None))
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.close_doc_menu(cx);
-                            w.gx.panel = true;
+                            w.gx.note_connections = true;
                             cx.notify();
                         }))
                         .into_any_element()

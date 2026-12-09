@@ -3,9 +3,9 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    block_with_text, body_text, draw, long_note, note_markdown, open, open_bytes_with, open_files,
-    open_with_note, open_with_text, overlap, painted_glyphs_at, quotes_of, select_text,
-    select_words, shape_of, utf16,
+    block_with_text, body_text, caret_point, draw, long_note, note_markdown, open, open_bytes_with,
+    open_files, open_with_note, open_with_text, overlap, painted_glyphs_at, quotes_of, select_text,
+    select_words, shape_of, text_block, text_blocks, utf16,
 };
 use crate::app::{View, Workspace};
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
@@ -1416,4 +1416,387 @@ fn writing_surface_the_save_pulse_breathes_once(cx: &mut TestAppContext) {
         "the 160 ms are over; nothing redraws"
     );
     motion::freeze(None);
+}
+
+/// The refused group takes the sidebar's keyboard cursor on the desktop and in the drawer:
+/// the arrows reach it, Enter opens the explanation, Esc closes it (§2.3).
+#[gpui::test]
+fn the_refused_row_takes_the_sidebar_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        true,
+    );
+    let key = ws.read_with(cx, |w, _| crate::tree_keys::refused_key(&w.refused[0]));
+    let path = ws.read_with(cx, |w, _| w.refused[0].path.clone());
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    // F6's route: the keys on the sidebar, the cursor on the open note's row.
+    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
+    draw(cx, &ws, (1360., 900.));
+    // End goes to the group after the tree; its row is ringed while the keys are here.
+    cx.simulate_keystrokes("end");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.tree_cursor.as_deref(), Some(key.as_str()));
+        assert_eq!(w.tree_lit.as_deref(), Some(key.as_str()));
+    });
+    assert!(
+        cx.debug_bounds("sidebar-label-focused").is_some(),
+        "the refused row is ringed"
+    );
+    // Enter: the explanation, with the page behind it unchanged.
+    let current = ws.read_with(cx, |w, _| w.current.clone());
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
+        assert_eq!(w.current, current);
+    });
+    // Esc, with the dialog's keys, closes it back to the row.
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1360., 900.));
+    ws.read_with(cx, |w, _| assert!(w.refused_dialog.is_none()));
+    // The drawer has the same rows and the same keys. The layout change itself closes the
+    // drawer, so it settles first; then it opens over the page. A tablet is a finger even though
+    // the test window's pointer is a mouse.
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    draw(cx, &ws, (820., 1100.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (820., 1100.));
+    assert!(ws.update_in(cx, |w, window, cx| w.enter_tree(window, cx)));
+    draw(cx, &ws, (820., 1100.));
+    cx.simulate_keystrokes("end");
+    draw(cx, &ws, (820., 1100.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.tree_cursor.as_deref(), Some(key.as_str()));
+        assert_eq!(w.tree_lit.as_deref(), Some(key.as_str()));
+    });
+    assert!(
+        cx.debug_bounds("touch-row-ring").is_some(),
+        "the drawer's refused row is ringed"
+    );
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, (820., 1100.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()))
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (820., 1100.));
+    ws.read_with(cx, |w, _| assert!(w.refused_dialog.is_none()));
+}
+
+/// QA 59: the keyboard toolbar rides on the IME (design-notes 11.8). It is drawn whenever the
+/// caret is in the note and the keyboard is up: at cold launch, and after a physical key arrives
+/// while the IME stays up. "Hide keyboard" takes it away until the IME is shown again.
+#[gpui::test]
+fn writing_surface_the_keyboard_toolbar_follows_the_ime(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (390., 844.));
+    // The note is open and the caret sits in the body paragraph, as after opening a note.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    let at = cx
+        .debug_bounds("kb-toolbar")
+        .expect("the IME is up and the caret is in the note: the toolbar rides on it");
+    // A physical key while the IME stays up (Ctrl+Z injected by adb, or a tablet's keyboard with
+    // the on-screen one open): hints come on, and the toolbar stays — the IME is what it sits on.
+    cx.simulate_keystrokes("ctrl-z");
+    draw(cx, &ws, (390., 844.));
+    let after_key = cx
+        .debug_bounds("kb-toolbar")
+        .expect("a physical key does not take the toolbar away while the IME is up");
+    assert_eq!(after_key, at, "it stays where it was");
+    // Hide keyboard (the right-hand key) puts it away; showing the IME again brings it back.
+    cx.simulate_click(
+        point(after_key.right() - px(22.), after_key.center().y),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_none(),
+        "Hide keyboard takes the toolbar away"
+    );
+    // The IME hides, then the next tap in the text shows it again: an inset change, which the
+    // platform reports by refreshing the window.
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_none(),
+        "no IME: there is nothing to sit on"
+    );
+    crate::delu_mobile::set_keyboard(320.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("kb-toolbar").is_some(),
+        "the IME is shown again: the toolbar is back"
+    );
+    crate::delu_mobile::set_keyboard(0.);
+}
+
+/// 代码编辑器快捷键 (docs/plans/code-editor-keys.md): ⌥↑/↓ moves the line in
+/// the code mode and the whole block in the standard mode, as one undoable step.
+#[gpui::test]
+fn code_editor_keys_move_the_line_while_standard_moves_the_block(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none\n\nsecond\n");
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    assert_eq!(blocks.len(), 2, "two body paragraphs: {blocks:?}");
+    let (a, b) = (blocks[0].0, blocks[1].0);
+    // A soft break inside the first paragraph: "one" and "two" are lines of
+    // one block, as the line commands need.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                crate::editor::core::Selection::caret(delu_doc::editor::core::Pos::new(a, 3));
+            e.core.insert_text("\ntwo");
+            e.core.break_coalescing();
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "one\ntwo");
+    assert_eq!(text_blocks(&ws, cx).len(), 2);
+    // Code mode on: the last line of the first block moves into the next block.
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = true;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, a, 5, 5);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("alt-down");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "one");
+    assert_eq!(body_text(&ws, cx, b), "two\nsecond");
+    // One undo brings the line back.
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "one\ntwo");
+    assert_eq!(body_text(&ws, cx, b), "second");
+    // Standard mode: the same key moves the whole block below the next one.
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = false;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, a, 5, 5);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("alt-down");
+    draw(cx, &ws, (1200., 800.));
+    let order: Vec<delu_doc::model::BlockId> =
+        text_blocks(&ws, cx).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(order, vec![b, a], "the block moved, not a line");
+    assert_eq!(body_text(&ws, cx, a), "one\ntwo");
+}
+
+/// The code editor's keys live in their own context, after the standard table:
+/// same depth, later binding, so they win the strokes they share
+/// (docs/plans/code-editor-keys.md §3.1).
+#[gpui::test]
+fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::editor::keymap::bind_keys(cx);
+        // SkipOccurrence's chord lives here, after ⌘K 搜索文档.
+        crate::app::bind_keys(cx);
+        let bindings = cx.key_bindings();
+        let keymap = bindings.borrow();
+        let has = |name: &str| {
+            keymap.bindings().any(|b| {
+                b.action().name() == name
+                    && b.predicate()
+                        .is_some_and(|p| p.to_string().contains("EditorCode"))
+            })
+        };
+        for name in [
+            "editor::MoveLinesUp",
+            "editor::MoveLinesDown",
+            "editor::DuplicateLinesUp",
+            "editor::DuplicateLinesDown",
+            "editor::DeleteLine",
+            "editor::InsertLineBelow",
+            "editor::InsertLineAbove",
+            "editor::SelectLine",
+            "editor::JoinLines",
+            "editor::IndentLines",
+            "editor::OutdentLines",
+            "editor::ToggleCase",
+            "editor::SelectNextOccurrence",
+            "editor::SelectAllOccurrences",
+            "editor::SkipOccurrence",
+            "editor::UndoSelection",
+            "editor::AddCaretAbove",
+            "editor::AddCaretBelow",
+            "editor::ExpandSelection",
+            "editor::ShrinkSelection",
+        ] {
+            assert!(has(name), "{name} has a code-mode binding");
+        }
+        // The plain arrow moves are the strokes the whole mode hinges on.
+        let alt_arrow = |name: &str, key: &str| {
+            keymap.bindings().any(|b| {
+                b.action().name() == name
+                    && b.keystrokes().first().is_some_and(|k| {
+                        k.key() == key
+                            && k.modifiers().alt
+                            && !k.modifiers().shift
+                            && !k.modifiers().control
+                            && !k.modifiers().platform
+                    })
+            })
+        };
+        assert!(alt_arrow("editor::MoveLinesDown", "down"));
+        assert!(alt_arrow("editor::MoveLinesUp", "up"));
+    });
+}
+
+/// The code editor's ⌘D family (docs/plans/code-editor-keys.md §4): the word,
+/// then the next occurrence, then typing at both carets as one edit.
+#[gpui::test]
+fn code_editor_keys_select_occurrences_and_type_at_each(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha beta alpha\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = true;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, block, 2, 2);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("cmd-d");
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("cmd-d");
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("X");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "X beta X");
+    // One undo takes both replacements back, with the two carets in place.
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "alpha beta alpha");
+}
+
+/// Alt+click adds a caret where it lands in code mode; typing replaces at both.
+#[gpui::test]
+fn code_mode_alt_click_adds_a_caret(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = true;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, block, 0, 0);
+    draw(cx, &ws, (1200., 800.));
+    let at = caret_point(&ws, cx, block, 4) + point(px(1.), px(6.));
+    let alt = gpui::Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, alt);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, alt);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("X");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, block), "Xone Xtwo");
+}
+
+/// NF1: a speculative table built at 1000 must not paint the 1280 wrap. The width change drops
+/// it; the carried run and the drop slot survive, and the next pointer move rebuilds from the
+/// editor's fresh layout.
+/// A held drag at a stable width is the control: the per-unit deltas match that wrap.
+/// Smart punctuation runs at every caret in code mode when the carets sit in
+/// different blocks, and one undo takes both dashes back.
+#[gpui::test]
+fn code_mode_smart_punctuation_reaches_every_caret(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha\n\nbeta\n");
+    draw(cx, &ws, (1200., 800.));
+    let blocks = text_blocks(&ws, cx);
+    assert_eq!(blocks.len(), 2, "two paragraphs: {blocks:?}");
+    let (a, b) = (blocks[0].0, blocks[1].0);
+    ws.update(cx, |_, cx| {
+        let mut p = crate::settings::prefs();
+        p.code_keys = true;
+        crate::settings::set_prefs_for_test(p);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    select_text(&ws, cx, a, 5, 5);
+    draw(cx, &ws, (1200., 800.));
+    let at = caret_point(&ws, cx, b, 4) + point(px(1.), px(6.));
+    let alt = gpui::Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, alt);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, alt);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_input("--");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "alpha—");
+    assert_eq!(body_text(&ws, cx, b), "beta—");
+    // As with one caret (W5), the first undo gives the typed dashes back and
+    // the second undoes the typing itself.
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
+    cx.simulate_keystrokes(undo);
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "alpha--");
+    assert_eq!(body_text(&ws, cx, b), "beta--");
+    cx.simulate_keystrokes(undo);
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(body_text(&ws, cx, a), "alpha");
+    assert_eq!(body_text(&ws, cx, b), "beta");
 }

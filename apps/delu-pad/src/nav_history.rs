@@ -1059,6 +1059,7 @@ impl Workspace {
     #[cfg(any(target_family = "wasm", target_os = "android", test))]
     pub(crate) fn nav_layer_open(&self) -> bool {
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        let on_note = self.view == crate::app::View::Doc;
         self.guide.is_some()
             || self.nav_menu.is_some()
             || self.search_open
@@ -1066,8 +1067,8 @@ impl Workspace {
             || self.mode_menu
             || self.mobile.drawer
             || self.confirm.is_some()
-            || connections_sheet_is_layer(self.gx.panel, compact)
-            || (self.reader.selected.is_some() && compact)
+            || (on_note && connections_sheet_is_layer(self.gx.note_connections, compact))
+            || (on_note && self.reader.selected.is_some() && compact)
     }
 
     /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
@@ -1090,19 +1091,19 @@ impl Workspace {
         } else if self.close_connections_sheet(window, cx) {
             // the Connections sheet is the top layer over a phone note; Esc closes it first too
             // (QA 52 F4)
-        } else if self.reader.selected.is_some() {
+        } else if self.view == crate::app::View::Doc && self.reader.selected.is_some() {
             self.reader_select(None, window, cx);
         }
         cx.notify();
     }
 }
 
-/// The Connections panel is a layer only where it is a sheet — the phone layout — and part of the
-/// page where it is the column beside the note. Back closes it before history there, as the
-/// drawer and the settings page close (spec 6.3); on a wide window it stays while the page changes.
+/// The note's Connections sheet is a layer only over a phone note: it belongs to that surface and
+/// `show_view` clears it when the note is left, so no full-page view can inherit a phantom sheet
+/// (N1, Pixel QA 4). On a wide window it is the column beside the note, not a layer at all.
 #[cfg(any(target_family = "wasm", target_os = "android", test))]
-pub(crate) fn connections_sheet_is_layer(panel_open: bool, compact: bool) -> bool {
-    panel_open && compact
+pub(crate) fn connections_sheet_is_layer(sheet_open: bool, compact: bool) -> bool {
+    sheet_open && compact
 }
 
 /// The settings page in an address: an id of the page, never text of the user's.
@@ -1445,7 +1446,7 @@ impl Workspace {
     /// `nav_layer_open` cannot see without the window.
     pub(crate) fn android_back_step(&self, window: &Window, cx: &App) -> BackStep {
         let sheet = self.view == crate::app::View::Doc
-            && self.gx.panel
+            && self.gx.note_connections
             && self.reader.path.is_some()
             && self.gx_panel_is_sheet(window);
         back_step(
