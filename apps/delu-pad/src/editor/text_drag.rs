@@ -459,7 +459,6 @@ pub(crate) struct PreviewGlide {
     landing_prev: Vec<GlideUnit>,
     /// The first preview starts from these painted words.
     source: Vec<SourceWord>,
-    source_height: Pixels,
     source_ready: bool,
     /// The page rows after the block: the preview's height change, painted at
     /// the old place and gliding to zero.
@@ -566,10 +565,8 @@ impl PreviewGlide {
 
     /// The words the first preview starts from, and the block height the rows
     /// after it were laid at before the lift.
-    fn capture_source(&mut self, words: Vec<SourceWord>, height: Pixels) {
+    fn capture_source(&mut self, words: Vec<SourceWord>) {
         self.source = words;
-        self.source_height = height;
-        self.height = height;
         self.source_ready = true;
         self.landing = false;
     }
@@ -985,7 +982,6 @@ fn preview_glide_new(block: BlockId) -> PreviewGlide {
         cur: Vec::new(),
         landing_prev: Vec::new(),
         source: Vec::new(),
-        source_height: px(0.),
         source_ready: false,
         shift: reflow_anim::Leg::default(),
         height: px(0.),
@@ -1057,7 +1053,6 @@ pub(super) struct TextDrag {
     look_refresh_pending: bool,
     /// The text layout (its row storage) the preview's slot was last read on:
     /// a look re-read waits until the new layout has stopped replacing it.
-    look_layout: Option<(usize, u32, u32, u32)>,
     /// The layout key the shown slot was last read on.
     look_read: Option<(usize, u32, u32, u32)>,
     /// A width change dropped the tables inside the frame; rebuild at the start
@@ -1099,7 +1094,6 @@ impl TextDrag {
             forced_frames: 0,
             look_generation: crate::themes::generation(),
             look_refresh_pending: false,
-            look_layout: None,
             look_read: None,
             layout_refresh_pending: false,
             window_size: Size::default(),
@@ -3236,7 +3230,7 @@ impl Editor {
         } else {
             source.head.offset..source.anchor.offset
         };
-        let (height, words) = {
+        let (_height, words) = {
             let Some(d) = self.text_drag.as_ref() else {
                 return;
             };
@@ -3300,7 +3294,7 @@ impl Editor {
             let g = d
                 .preview_glide
                 .get_or_insert_with(|| Rc::new(RefCell::new(PreviewGlide::new(block))));
-            g.borrow_mut().capture_source(words, height);
+            g.borrow_mut().capture_source(words);
         }
     }
 
@@ -3328,6 +3322,7 @@ impl Editor {
         }) else {
             return false;
         };
+        self.capture_preview_glide(source, source.anchor.block);
         let Some(frame) = self.frame_for_slot(source, slot, true) else {
             return false;
         };
@@ -3377,7 +3372,7 @@ impl Editor {
         if !self.pointer_in_block(source.anchor.block, at) {
             return;
         }
-        let Some(slot) = self.preview_slot_at(at, true) else {
+        let Some(slot) = self.preview_slot_at(at, false) else {
             return;
         };
         let now = self.text_drag.as_ref().and_then(|d| {
@@ -3471,7 +3466,7 @@ impl Editor {
         if !active {
             return self.start_preview(at, window, cx);
         }
-        let Some(slot) = self.preview_slot_at(at, true) else {
+        let Some(slot) = self.preview_slot_at(at, false) else {
             return true;
         };
         let changed = self.text_drag.as_ref().and_then(|d| {
@@ -3488,6 +3483,9 @@ impl Editor {
             && let Some(frame) = self.frame_for_slot(source, slot, false)
             && let Some(d) = self.text_drag.as_mut()
         {
+            if let Some(g) = d.preview_glide.as_ref() {
+                g.borrow_mut().set_frame(frame.clone());
+            }
             d.preview = Some(frame);
             d.target = match slot {
                 Slot::At(pos) => Some(pos),
