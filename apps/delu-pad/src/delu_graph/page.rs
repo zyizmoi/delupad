@@ -3,7 +3,8 @@
 //! restyles it against the mockup (legend, relation keys, folder chips).
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
 use crate::app::Workspace;
@@ -13,6 +14,18 @@ impl Workspace {
     /// The page's rows, from the saved preferences and the model's status.
     pub(crate) fn graph_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs().graph;
+        let capability = crate::delu_sync::capability::meaning_search(self);
+        let desktop_only = capability == crate::delu_sync::capability::MeaningSearch::DesktopOnly;
+        let needs_download =
+            capability == crate::delu_sync::capability::MeaningSearch::NeedsDownload;
+        let inert = desktop_only || needs_download;
+        let reason = if desktop_only {
+            "Desktop app only; the browser build does not download the model."
+        } else if needs_download {
+            "Turn on earlier-note search first."
+        } else {
+            "Needs earlier-note search on"
+        };
         let st = self.graph.read(cx).status();
         let (calls, cost) = self.graph.read(cx).library_estimate();
         let counter = |id: &'static str,
