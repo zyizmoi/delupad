@@ -309,9 +309,13 @@ impl Workspace {
                             .flex_col()
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .text_size(px(19.))
                                     .font_weight(FontWeight(650.))
-                                    .child(group.head),
+                                    .child(group.head.clone()),
                             )
                             .children(tension_on_line(&group.keywords).map(|line| {
                                 div()
@@ -723,7 +727,12 @@ impl Workspace {
     }
 
     /// The Table view: one compact row per relation, virtualised, with a focused row and a footer.
-    pub(crate) fn gx_table(&mut self, scene: &Scene, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn gx_table(
+        &mut self,
+        scene: &Scene,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let rows = self.gx_table_rows(scene, cx);
         let n = rows.len();
         self.gx.table_row = self.gx.table_row.min(n.saturating_sub(1));
@@ -793,7 +802,12 @@ impl Workspace {
             let b = self.gx.table_scroll.0.borrow();
             let base = &b.base_handle;
             let at = -f32::from(base.offset().y);
-            let height = f32::from(base.bounds().size.height).max(self.gx.size.get()[1] - 54.);
+            let height = f32::from(window.viewport_size().height)
+                - 44.
+                - 28.
+                - super::page::chips_h(self.gx_touch())
+                - 26.
+                - 28.;
             (
                 (at / 28.).floor() as usize,
                 ((at + height) / 28.).ceil() as usize,

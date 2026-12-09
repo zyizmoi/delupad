@@ -2165,7 +2165,7 @@ impl Workspace {
         let body: AnyElement = match (mode, scene.clone()) {
             (Mode::Tensions, _) => self.gx_tensions(cx),
             (Mode::Proposed, _) => self.gx_proposed(cx),
-            (Mode::Table, Some(s)) => self.gx_table(&s, cx),
+            (Mode::Table, Some(s)) => self.gx_table(&s, window, cx),
             (_, _) if !ready => self.gx_empty(notes, cx),
             // nothing connects: only the empty state, the notes are not drawn as dots
             (_, Some(s)) if s.connected() == 0 => self.gx_empty(notes, cx),
