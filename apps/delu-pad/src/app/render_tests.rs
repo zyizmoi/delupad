@@ -25942,3 +25942,29 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
     assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
     assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));
 }
+
+/// The phone's selection bar is the design's four actions, kept inside the window with the same
+/// margin on both sides; no action is left off screen behind the right edge.
+#[gpui::test]
+fn the_phone_selection_bar_fits_the_window(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities keep copying the same parking quota, and nobody checks the numbers at all.\n",
+    );
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("selection-bar")
+        .expect("the selection bar is drawn on the phone");
+    assert!(
+        b.origin.x >= px(8.) - px(0.5) && b.right() <= px(390. - 8.) + px(0.5),
+        "the bar keeps its 8 px margin on both sides: {b:?}"
+    );
+    assert!(
+        b.origin.y >= px(47.) - px(0.5) && b.bottom() <= px(844. - 8.) + px(0.5),
+        "the bar stays below the top bar and above the dock: {b:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
