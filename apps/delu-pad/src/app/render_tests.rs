@@ -26065,3 +26065,108 @@ fn the_tablet_drawer_keeps_its_own_footer_and_rows(cx: &mut TestAppContext) {
         );
     }
 }
+
+fn open_with_a_tension(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let annotation = r#"{"type":"created","event_id":"ev1","at":1,"annotation":{"id":"01QA48CARD00000000000000001","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{"exact":"Pick the dull tool and keep it for ten years.","prefix":"","suffix":"","start":36,"end":85},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{"note_id":"01QA48SRC","block_id":"b1","quote":"I kept the tool for six weeks."}]}}"#;
+    let files = [
+        (
+            "Essays/In defence of boring software".to_owned(),
+            "---\nid: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. See [[Why I quit tracking habits]].\n"
+                .to_owned(),
+        ),
+        (
+            "Essays/Why I quit tracking habits".to_owned(),
+            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
+                .to_owned(),
+        ),
+        (
+            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+            format!("{annotation}\n"),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "In defence of boring software")
+            .map(|e| e.id.clone())
+            .expect("the note with a tension")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    (ws, cx)
+}
+
+/// The phone's Tensions card uses the whole window width and keeps its actions inside it.
+#[gpui::test]
+fn the_phone_tensions_card_fits_the_window(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
+    for _ in 0..4 {
+        draw(cx, &ws, (390., 844.));
+    }
+    let card = cx
+        .debug_bounds("gx-tension-card-0")
+        .expect("a tension card is drawn");
+    assert!(
+        card.origin.x >= px(20.) - px(0.5)
+            && card.right() <= px(370.) + px(0.5)
+            && card.size.width >= px(300.),
+        "the card fills the phone page with its margins: {card:?}"
+    );
+    let dismiss = cx
+        .debug_bounds("tn-dis-0")
+        .expect("the Dismiss action is drawn");
+    assert!(
+        dismiss.right() <= px(382.) + px(0.5) && f32::from(dismiss.size.height) >= 44.,
+        "Dismiss stays inside and is a touch target: {dismiss:?}"
+    );
+}
+
+/// On the phone the Show/Sorted row lives in the filter sheet, not above the cards.
+struct TensionFilterProbe(Entity<Workspace>);
+
+impl gpui::Render for TensionFilterProbe {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        self.0.update(cx, |w, cx| {
+            gpui::div()
+                .relative()
+                .size_full()
+                .child(w.gx_filter_sheet(true, cx))
+        })
+    }
+}
+#[gpui::test]
+fn the_phone_tensions_view_row_is_in_the_filter_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("vr-All notes").is_none(),
+        "the phone has no Show/Sorted strip above the cards"
+    );
+    let _filters = cx
+        .debug_bounds("gx-filters")
+        .expect("the phone's filter button");
+    let for_sheet = ws.clone();
+    let (_, probe) = cx.add_window_view(move |_, _| TensionFilterProbe(for_sheet));
+    probe.simulate_resize(size(px(390.), px(844.)));
+    probe.run_until_parked();
+    let sheet = probe
+        .debug_bounds("gx-tensions-view-row")
+        .expect("Show/Sorted is in the filter sheet");
+    assert!(
+        probe.debug_bounds("vr-All notes").is_some(),
+        "the sheet carries the Show control"
+    );
+    assert!(
+        sheet.right() <= px(382.) + px(0.5),
+        "the sheet row fits: {sheet:?}"
+    );
+}
