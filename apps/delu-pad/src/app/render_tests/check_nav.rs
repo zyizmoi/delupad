@@ -1910,6 +1910,7 @@ fn a_manual_read_logs_its_first_card(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     let log = recording_bridge(&ws, cx);
     ws.update(cx, |w, cx| w.reader_check_me(cx));
+    // The executor's test clock drives both durations through settle_reader: no real-clock read.
     settle_reader(&ws, cx);
     assert_eq!(log.notes().len(), 1, "one call was sent");
     let call = cx
@@ -1922,4 +1923,5 @@ fn a_manual_read_logs_its_first_card(cx: &mut TestAppContext) {
         call.first_card_ms,
         call.ms
     );
+    assert!(call.ms > 0, "the test clock advanced the read");
 }
