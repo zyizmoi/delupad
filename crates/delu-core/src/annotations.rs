@@ -53,6 +53,9 @@ pub struct NewAnnotation {
     pub question_for_author: Option<String>,
     /// Verbatim quotes from other notes that back the annotation.
     pub sources: Vec<SourceQuote>,
+    /// The quote as it reads, when the Markdown at `start..end` carries inline syntax. Exact,
+    /// prefix and suffix replace those derived from the raw text; the anchor's format is unchanged.
+    pub quote: Option<(String, String, String)>,
 }
 
 impl NewAnnotation {
@@ -71,6 +74,7 @@ impl NewAnnotation {
             fallacy_name: None,
             question_for_author: None,
             sources: Vec::new(),
+            quote: None,
         }
     }
 
@@ -196,8 +200,13 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         let (note_id, at, inserted) = self.ensure_note_id_shift(path).await?;
         let shift = |o: usize| if o >= at { o + inserted } else { o };
         let text = self.text(path).unwrap_or_default();
-        let anchor =
+        let mut anchor =
             Anchor::from_range(text, shift(new.start), shift(new.end)).with_block_hash(text);
+        if let Some((exact, prefix, suffix)) = &new.quote {
+            anchor.exact.clone_from(exact);
+            anchor.prefix.clone_from(prefix);
+            anchor.suffix.clone_from(suffix);
+        }
         let now = self.clock.now_ms();
         let id = AnnotationId::new(self.ids.new_id());
         let mut annotation = Annotation::new(

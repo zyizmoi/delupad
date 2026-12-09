@@ -131,13 +131,7 @@ fn row(
     desc: impl Into<SharedString>,
     control: impl IntoElement,
 ) -> AnyElement {
-    div()
-        .w_full()
-        .child(
-            crate::design::Item::new(title)
-                .description(Some(desc.into()))
-                .child(control),
-        )
+    crate::settings::row_named(title, Some(desc.into()), control, "sync-row-title")
         .into_any_element()
 }
 
@@ -616,7 +610,7 @@ impl Workspace {
             .child(
                 div().flex().items_center().gap(px(10.)).min_h(px(30.)).text_size(px(13.))
                     .child(div().flex().items_baseline().child("Earlier-note search").child(
-                        div().ml(px(8.)).text_size(px(12.)).text_color(ink3).child("finds contradictions in your vault"),
+                        div().ml(px(8.)).text_size(px(12.)).text_color(ink3).child("finds contradictions in your library"),
                     ))
                     .child(div().ml_auto().child(
                         crate::settings::switch("search-meaning", on).on_click(cx.listener(move |w, _, _, cx| w.sync_set_meaning_search(!prefs::get().meaning_search, cx))),

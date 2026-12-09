@@ -311,3 +311,38 @@ fn the_phone_graph_sheet_lists_the_scopes(cx: &mut TestAppContext) {
     assert_eq!(tags, Some(2));
     assert_eq!(note, None, "All notes say nothing in the strip");
 }
+
+/// The chip row on its own, narrow enough that the legend scrolls.
+struct Chips(gpui::Entity<Workspace>);
+impl Render for Chips {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let row = self.0.update(cx, |w, cx| w.gx_filter_row(true, cx));
+        div().relative().w(px(1000.)).h(px(36.)).child(row)
+    }
+}
+
+#[gpui::test]
+fn a_chip_row_that_scrolls_shows_its_control(cx: &mut TestAppContext) {
+    crate::test_state::fresh(cx);
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+    });
+    let (ws, cx) = cx.add_window_view(Workspace::new);
+    let chips = ws.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| Chips(chips));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| {
+        w.gx.page
+            .chips_scroll
+            .set_offset(gpui::point(gpui::px(300.), gpui::px(0.)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let more = cx.debug_bounds("gx-chip-more").expect("visible chevron");
+    let row = cx.debug_bounds("gx-chips-row").expect("chip row");
+    assert!(more.right() <= row.right() + gpui::px(0.5));
+}

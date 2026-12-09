@@ -260,7 +260,7 @@ pub fn open_document(document: Option<String>, opener: Option<Opener>, cx: &mut 
                 }
             });
         }
-        Err(e) => eprintln!("无法打开快速笔记：{e}"),
+        Err(e) => eprintln!("Could not open the quick note: {e}"),
     })
     .detach();
 }
@@ -459,10 +459,10 @@ pub fn hotkey_error(id: u32) -> Option<String> {
 pub fn register(cx: &mut App) -> bool {
     let r = set_hotkey(&crate::shortcuts::global_key(), cx);
     if let Err(e) = &r {
-        eprintln!("全局快捷键注册失败：{e}");
+        eprintln!("Could not register the global shortcut: {e}");
     }
     if let Err(e) = set_last_hotkey(&crate::shortcuts::last_key(), cx) {
-        eprintln!("全局快捷键注册失败：{e}");
+        eprintln!("Could not register the global shortcut: {e}");
     }
     r.is_ok()
 }
@@ -534,7 +534,7 @@ pub fn persist(cx: &mut App) {
         settings.window_display = d;
     }
     if let Err(e) = store.save_settings(&settings) {
-        eprintln!("无法保存窗口尺寸：{e}");
+        eprintln!("Could not save window size: {e}");
     }
 }
 

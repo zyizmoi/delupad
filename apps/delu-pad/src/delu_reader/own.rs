@@ -115,18 +115,45 @@ pub(crate) fn plan_highlight(portions: &[Portion], existing: &[Existing]) -> Pla
     plan
 }
 
-/// Where `selected` sits in the mirrored Markdown `md`, as char offsets. `before` and `after` are
-/// the text around it in its block and pick between repeats. `None` when the Markdown does not
-/// hold the text as written (inline marks such as `**` inside the selection).
+/// Where `selected` (plain text from the editor) sits in the mirrored Markdown `md`, as char
+/// offsets. The quote is found in the **plain** mirror, then mapped back to its Markdown
+/// characters, so inline marks (`*`, wikilinks, links) never shift or block the anchor.
+/// `before` and `after` pick between repeats.
 pub(crate) fn md_range(
     md: &str,
     selected: &str,
     before: &str,
     after: &str,
 ) -> Option<(usize, usize)> {
-    let (_, r) = anchor::locate(&[md], selected, before, after)?;
-    let start = md.get(..r.start)?.chars().count();
-    Some((start, start + selected.chars().count()))
+    let (plain, map) = plain_with_map(md);
+    let (_, r) = anchor::locate(&[plain.as_str()], selected, before, after)?;
+    let from = plain.get(..r.start)?.chars().count();
+    let to = plain.get(..r.end)?.chars().count();
+    let start = *map.get(from)?;
+    let end = if to > from {
+        map.get(to - 1)? + 1
+    } else {
+        start
+    };
+    Some((start, end))
+}
+
+/// [`plain`] with the source char offset of every plain char. The mapping is what lets the
+/// writer take an editor selection (plain text) and store a quote in the Markdown mirror.
+pub(crate) fn plain_with_map(quote: &str) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(quote.len());
+    let mut map = Vec::with_capacity(quote.len());
+    let mut base = 0;
+    for (line_ix, line) in quote.split('\n').enumerate() {
+        if line_ix > 0 {
+            out.push('\n');
+            map.push(base);
+            base += 1;
+        }
+        plain_line_map(line, base, &mut out, &mut map);
+        base += line.chars().count();
+    }
+    (out, map)
 }
 
 /// A quote as plain text, whatever Markdown it came in: emphasis (`*`, `_`), code, strike and
@@ -135,7 +162,7 @@ pub(crate) fn md_range(
 /// quote, list and task markers at a line start dropped; backslash escapes undone
 /// ("*Parking Generation*" reads "Parking Generation").
 pub(crate) fn plain(quote: &str) -> String {
-    quote.lines().map(plain_line).collect::<Vec<_>>().join("\n")
+    plain_with_map(quote).0
 }
 
 /// A block marker at the start of a line: `#`s, `>`s, a bullet or number, a task box.
@@ -190,8 +217,22 @@ fn wikilink_text(inner: &str) -> String {
 }
 
 fn plain_line(line: &str) -> String {
-    let cs: Vec<char> = strip_block_marker(line).chars().collect();
     let mut out = String::with_capacity(line.len());
+    plain_line_map(line, 0, &mut out, &mut Vec::new());
+    out
+}
+
+/// One line as it reads, with the source char offset of each emitted char. Multi-character
+/// constructs (wikilinks, links, autolinks) map their whole text to the construct's first char.
+fn plain_line_map(line: &str, base: usize, out: &mut String, map: &mut Vec<usize>) {
+    let stripped = strip_block_marker(line);
+    let skipped = line.chars().count() - stripped.chars().count();
+    let cs: Vec<char> = stripped.chars().collect();
+    let at = |i: usize| base + skipped + i;
+    let push = |c: char, at: usize, out: &mut String, map: &mut Vec<usize>| {
+        out.push(c);
+        map.push(at);
+    };
     let mut i = 0;
     let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric());
     while i < cs.len() {
@@ -201,17 +242,21 @@ fn plain_line(line: &str) -> String {
             '_' if !(word(i.checked_sub(1).and_then(|p| cs.get(p))) && word(cs.get(i + 1))) => {}
             '\\' => {
                 i += 1;
-                out.extend(cs.get(i));
+                if let Some(&c) = cs.get(i) {
+                    push(c, at(i), out, map);
+                }
             }
             '<' => {
                 // an autolink <https://x.y>: the address, no brackets
                 let end = cs[i + 1..].iter().position(|&x| x == '>');
                 match end {
                     Some(e) if cs[i + 1..i + 1 + e].iter().all(|c| !c.is_whitespace()) && e > 0 => {
-                        out.extend(&cs[i + 1..i + 1 + e]);
+                        for (j, &c) in cs[i + 1..i + 1 + e].iter().enumerate() {
+                            push(c, at(i + 1 + j), out, map);
+                        }
                         i += e + 1;
                     }
-                    _ => out.push('<'),
+                    _ => push('<', at(i), out, map),
                 }
             }
             '!' if cs.get(i + 1) == Some(&'[') => {}
@@ -221,32 +266,34 @@ fn plain_line(line: &str) -> String {
                     // a wikilink: its text
                     if let Some(e) = rest.windows(2).position(|w| w == [']', ']']) {
                         let inner: String = rest[2..e].iter().collect();
-                        out.push_str(&wikilink_text(&inner));
-                        i += e + 1;
-                        i += 1;
+                        for c in wikilink_text(&inner).chars() {
+                            push(c, at(i), out, map);
+                        }
+                        i += e + 2;
                         continue;
                     }
-                    out.push('[');
+                    push('[', at(i), out, map);
                 } else if let Some(c) = rest.iter().position(|&x| x == ']')
                     && matches!(rest.get(c + 1), Some('(' | '['))
                 {
                     // a link or image: keep its text, drop the target or reference
                     let close = if rest[c + 1] == '(' { ')' } else { ']' };
                     if let Some(e) = rest[c + 1..].iter().position(|&x| x == close) {
-                        out.push_str(&plain_line(&rest[1..c].iter().collect::<String>()));
+                        for ch in plain_line(&rest[1..c].iter().collect::<String>()).chars() {
+                            push(ch, at(i + 1), out, map);
+                        }
                         i += c + 1 + e + 1;
                         continue;
                     }
-                    out.push('[');
+                    push('[', at(i), out, map);
                 } else {
-                    out.push('[');
+                    push('[', at(i), out, map);
                 }
             }
-            c => out.push(c),
+            c => push(c, at(i), out, map),
         }
         i += 1;
     }
-    out
 }
 
 /// A short label for a quote: the first words, cut at `max` chars with an ellipsis.
@@ -407,9 +454,14 @@ mod tests {
     }
 
     #[test]
-    fn text_with_inline_marks_is_not_found() {
-        assert_eq!(md_range("a **bold** word", "a bold word", "", ""), None);
+    fn text_with_inline_marks_maps_back_to_the_markdown() {
+        // "a bold word" reads across `**`, and the writer gets offsets into the raw Markdown.
+        assert_eq!(
+            md_range("a **bold** word", "a bold word", "", ""),
+            Some((0, 15))
+        );
         assert_eq!(md_range("abc", "", "", ""), None);
+        assert_eq!(plain_with_map("a **bold** word").0, "a bold word");
     }
 
     #[test]

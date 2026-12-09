@@ -526,7 +526,7 @@ impl Editor {
                 .child(MenuSeparator::new())
                 .child(MenuLabel::new(crate::settings::tr(
                     "本文标题",
-                    "Headings in this document",
+                    "Headings in this note",
                 )))
                 .children(items)
         });

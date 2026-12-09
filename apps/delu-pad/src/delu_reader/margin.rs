@@ -119,12 +119,7 @@ impl Render for MarginView {
             return div().into_any_element();
         };
         let r = &ws.read(cx).reader;
-        let (cards, selected, hover, replying) = (
-            r.cards.clone(),
-            r.selected.clone(),
-            r.hover.clone(),
-            r.replying.clone(),
-        );
+        let (cards, selected, replying) = (r.cards.clone(), r.selected.clone(), r.replying.clone());
         let undo: Vec<(String, web_time::Instant)> = r.undo.clone();
         let (fewer, focus, field, heights) = (
             r.fewer,
@@ -326,7 +321,6 @@ impl Render for MarginView {
             .zip(tops)
             .map(|((c, _, open), top)| {
                 let open = *open;
-                let lit = open || hover.as_deref() == Some(c.id.as_str());
                 let strip_end = undo.iter().find(|(i, _)| *i == c.id).map(|(_, end)| *end);
                 let dismissed = strip_end.is_some() && c.state == State::Dismissed;
                 if c.state != State::Dismissed && !c.is_own() {
@@ -395,7 +389,6 @@ impl Render for MarginView {
                     card(
                         c,
                         open,
-                        lit,
                         replying.as_deref() == Some(c.id.as_str()),
                         field.clone(),
                         (seen_live, n_live),
@@ -472,7 +465,6 @@ impl Render for MarginView {
                         let was = card(
                             c,
                             true,
-                            true,
                             false,
                             field.clone(),
                             (seen_live, n_live),
@@ -503,7 +495,6 @@ impl Render for MarginView {
                     .map(|p| {
                         let old = card(
                             c,
-                            false,
                             false,
                             false,
                             field.clone(),
@@ -1055,7 +1046,6 @@ fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
 fn card(
     c: &Card,
     open: bool,
-    lit: bool,
     replying: bool,
     field: Entity<crate::input::TextField>,
     pos: (usize, usize),
@@ -1123,7 +1113,8 @@ fn card(
             .ml(px(INSET))
             .w(px(margin_w() - 2. * INSET))
             .py(px(2.))
-            .opacity(if lit { 1. } else { 0.9 })
+            // Closed cards are not dimmed: --ink-3 on --well is 5.3:1 light / 5.5:1 dark
+            // (DESIGN.md margin states + §3 token table). A 0.9 fade dropped light to 4.32:1.
             .child(col);
     }
     let mut col = div().pl(px(28.)).flex().flex_col().gap(px(6.));
