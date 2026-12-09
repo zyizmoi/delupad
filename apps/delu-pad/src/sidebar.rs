@@ -478,7 +478,7 @@ impl Workspace {
                             if markdown {
                                 crate::settings::tr(
                                     "转换为 Delu Pad 文档",
-                                    "Convert to Delu Pad Document",
+                                    "Convert to Delu Pad note",
                                 )
                             } else {
                                 crate::settings::tr("转换为 Markdown", "Convert to Markdown")

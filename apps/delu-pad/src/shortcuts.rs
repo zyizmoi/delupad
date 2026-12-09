@@ -1146,7 +1146,7 @@ pub fn rows(cx: &App) -> Vec<(String, String, String)> {
         ),
         (
             LAST_ID.to_string(),
-            tr("打开上次使用的文档", "Open last used document").to_string(),
+            tr("打开上次使用的文档", "Open last used note").to_string(),
             key_of(cx, LAST_ID),
         ),
     ]
@@ -1325,7 +1325,7 @@ fn change(id: &str, key: Option<String>, cx: &mut App) -> anyhow::Result<()> {
                 !overlaps(&parsed, &sequence(last)?),
                 tr(
                     "与全局打开上次文档的快捷键冲突，请先修改那一项",
-                    "Change the shortcut for opening the last document first"
+                    "Change the shortcut for opening the last note first"
                 )
             );
         }
@@ -1692,11 +1692,7 @@ impl Workspace {
         };
         let show_global = cfg!(target_os = "macos")
             && (matches("快速新建笔记", "Quick note", &pretty(&global))
-                || matches(
-                    "打开上次使用的文档",
-                    "Open last used document",
-                    &pretty(&last),
-                ));
+                || matches("打开上次使用的文档", "Open last used note", &pretty(&last)));
         let empty = empty && !show_global;
         let global_row = |id: &'static str,
                           n: u32,
@@ -1795,7 +1791,7 @@ impl Workspace {
                 global_row(
                     LAST_ID,
                     2,
-                    tr("打开上次使用的文档", "Open last used document"),
+                    tr("打开上次使用的文档", "Open last used note"),
                     last,
                     LAST_DEFAULT,
                     cx,

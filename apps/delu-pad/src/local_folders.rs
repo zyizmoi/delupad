@@ -676,7 +676,7 @@ impl Workspace {
         };
         key.and_then(|k| tops.into_iter().find(|r| r.0 == k))
             .map(|r| r.1)
-            .unwrap_or_else(|| tr("我的文档", "My documents").to_string())
+            .unwrap_or_else(|| tr("我的文档", "My library").to_string())
     }
 
     /// What top-level folder `key` is called: its folder's name.

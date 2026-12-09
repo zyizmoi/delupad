@@ -1927,7 +1927,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
             "1",
             vec![
                 tok("# ", syn("comment")),
-                tok(tr("备份文档库", "back up your documents"), syn("comment")),
+                tok(tr("备份文档库", "back up your notes"), syn("comment")),
             ],
         ))
         .child(code_line(
@@ -2012,7 +2012,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
                             false,
                             crate::shortcuts::keys(tr(
                                 "按 ⌘ N 新建一篇文档",
-                                "Press ⌘ N for a new document",
+                                "Press ⌘ N for a new note",
                             )),
                         )),
                 )
@@ -3120,7 +3120,7 @@ impl Workspace {
             .child(group("group-editing", Some(tr("编辑", "Editing")), vec![
                 row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("在正文开头按退格键时回到标题，第一段文字并入标题。关闭后光标留在正文。", "Backspace at the start of the body moves to the title, joining the first paragraph to it. When off the caret stays in the body.")),
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
-                row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the document: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
+                row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the note: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),
                     switch("pref-vim", p.vim).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim = !p.vim, cx)))).into_any_element(),
                 row(tr("快捷键", "Shortcuts"), Some(tr("使用代码编辑器的按键：⌥↑/↓ 移动行、⇧⌥↑/↓ 复制行、⌘⇧K 删除行、⌘↵ 插入行、⌘L 选中整行、⌃J 合并行、⌘[ / ⌘] 缩进、⌘D 选择匹配、⌘⌥↑/↓ 加光标、⌃⇧→/← 扩大/缩小选择。关闭时沿用 Delu 的标准按键。", "Code editor keys: ⌥↑/↓ move lines, ⇧⌥↑/↓ duplicate, ⌘⇧K deletes, ⌘↵ inserts, ⌘L selects the line, ⌃J joins, ⌘[ / ⌘] indent, ⌘D selects matches, ⌘⌥↑/↓ adds cursors, ⌃⇧→/← expands the selection. Off keeps Delu's standard shortcuts.").into()),
                     self.select("code-keys", vec![tr("标准", "Standard"), tr("代码编辑器（VS Code、Zed）", "Code editor (VS Code, Zed)")], if p.code_keys { 1 } else { 0 },
@@ -3186,7 +3186,7 @@ impl Workspace {
                 // The key as bound (Ctrl+N off macOS, or the user's own), in every language's text.
                 row(tr("快捷新建默认类型", "Quick new (⌘N)").replace("⌘N", new_key), Some(tr("⌘N 新建时创建的类型；「记住上次」沿用你上次从新建菜单选的类型。", "What ⌘N creates; “Last used” repeats the type you last picked from the New menu.").replace("⌘N", new_key).into()), {
                     let sel = match p.new_default.as_str() { "doc" => 1, "markdown" => 2, _ => 0 };
-                    self.select("quick-new", vec![tr("记住上次", "Last used"), tr("文档", "Document"), "Markdown"], sel,
+                    self.select("quick-new", vec![tr("记住上次", "Last used"), tr("文档", "Note"), "Markdown"], sel,
                         |w, i, cx| w.set_pref(|p| p.new_default = ["", "doc", "markdown"][i].into(), cx), cx)
                 }).into_any_element(),
             ]))
@@ -3644,10 +3644,10 @@ impl Workspace {
             .children(self.sync_groups(cx))
             .children(self.cli_group(cx))
             .child(group("group-library", None, vec![
-                row(tr("回收站", "Trash"), Some(crate::localized_format!("删除的文档保留 {} 天后自动清除。", "Deleted documents are kept for {} days.", self.store.trash_days()).into()),
+                row(tr("回收站", "Trash"), Some(crate::localized_format!("删除的文档保留 {} 天后自动清除。", "Deleted notes are kept for {} days.", self.store.trash_days()).into()),
                     button("open-trash", tr("打开", "Open")).on_click(cx.listener(|w, _, _, cx| w.show_view(View::Trash, cx)))).into_any_element(),
                 // #237: files no document (the Trash included) mentions.
-                row(tr("未使用资源", "Unused assets"), Some(tr("资源文件夹里没有任何文档（含回收站、版本历史和单独打开过的文件）引用的图片和文件。检查后确认才会移出。", "Images and files in the asset folder that no document mentions, including the Trash, version history and files opened on their own. Nothing is moved until you confirm.").into()),
+                row(tr("未使用资源", "Unused assets"), Some(tr("资源文件夹里没有任何文档（含回收站、版本历史和单独打开过的文件）引用的图片和文件。检查后确认才会移出。", "Images and files in the asset folder that no note mentions, including the Trash, version history and files opened on their own. Nothing is moved until you confirm.").into()),
                     button("sweep-assets", tr("检查", "Check")).on_click(cx.listener(|w, _, window, cx| {
                         let root = crate::store::Store::active_dir();
                         let (live, outside) = w.sweep_inputs(window, cx);
@@ -3661,7 +3661,7 @@ impl Workspace {
                         }).detach();
                     }))).into_any_element(),
                 row(tr("版本历史", "Version history"),
-                    desc(tr("每篇文档保留的历史版本数（1–30 份）", "Snapshots kept for each document (1–30)")),
+                    desc(tr("每篇文档保留的历史版本数（1–30 份）", "Snapshots kept for each note (1–30)")),
                     div().flex_none().flex().items_center().gap(px(12.))
                         .child(button("history-minus", "−").on_click(cx.listener(|w, _, window, cx| w.change_history_limit(-1, window, cx))))
                         .child(div().w(px(40.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(self.history_limit.to_string()))
@@ -3731,7 +3731,7 @@ pub fn text(text: &str) -> &str {
 /// The English text of a UI string keyed by its upstream Chinese original; an unknown key is returned as is.
 pub(crate) fn localize(text: &str) -> &str {
     match text {
-        "我的文档" => "My documents",
+        "我的文档" => "My library",
         "置顶" => "Pinned",
         "收藏" => "Favorites",
         "设置" => "Settings",
@@ -3745,7 +3745,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "最近修改时间" => "Last modified",
         "创建时间" => "Date created",
         "修改时间" => "Date modified",
-        "文档名称" => "Document name",
+        "文档名称" => "Note name",
         "名称" => "Name",
         "回收站" => "Trash",
         "存储管理" => "Storage",
@@ -3773,15 +3773,15 @@ pub(crate) fn localize(text: &str) -> &str {
         "文档信息" => "Note information",
         "快捷键" => "Keyboard shortcuts",
         "最近浏览" => "Recently viewed",
-        "所有文档" => "All documents",
+        "所有文档" => "All notes",
         "按名称" => "By name",
         "上次浏览" => "Last viewed",
         "创建" => "Created",
         "修改" => "Modified",
         "访问" => "Visited",
-        "文档标题" => "Document title",
-        "暂无文档" => "No documents yet",
-        "没有找到相关文档" => "No documents found",
+        "文档标题" => "Note title",
+        "暂无文档" => "No notes yet",
+        "没有找到相关文档" => "No notes found",
         "左对齐" => "Align left",
         "居中对齐" => "Align center",
         "右对齐" => "Align right",
@@ -3859,7 +3859,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "逐字扩选" => "Extend selection by character",
         "逐行扩选" => "Extend selection by line",
         "选到行首 / 行尾" => "Select to start / end of line",
-        "选到文档开头 / 结尾" => "Select to start / end of document",
+        "选到文档开头 / 结尾" => "Select to start / end of note",
         "# 空格" => "# Space",
         "## 空格" => "## Space",
         "### 空格" => "### Space",
@@ -3888,9 +3888,9 @@ pub(crate) fn localize(text: &str) -> &str {
         "已切换为阅读模式" => "Switched to reading mode",
         "已切换为编辑模式" => "Switched to editing mode",
         "编辑" => "Edit",
-        "可编辑文档" => "Edit this document",
+        "可编辑文档" => "Edit this note",
         "阅读" => "Read",
-        "仅查看或评论文档" => "View this document",
+        "仅查看或评论文档" => "View this note",
         "键盘快捷键" => "Keyboard shortcuts",
         "Markdown 是一种快速输入带格式文本的方式，让你书写文档时行云流水，一气呵成，例如输入#空格，即可输入一级标题。" => {
             "Markdown lets you format text as you type. For example, type # followed by Space to create a heading."
@@ -3938,7 +3938,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "退出批量操作" => "Exit selection mode",
         "点击展开" => "Click to expand",
         "点击折叠" => "Click to collapse",
-        "批量操作" => "Select documents",
+        "批量操作" => "Select notes",
         "批量管理" => "Manage",
         "无法选中，选择的页面数已到达上限" => "Selection limit reached",
         "在新窗口中打开" => "Open in new window",
@@ -3949,7 +3949,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "信息与数据" => "Information and data",
         "概览" => "Overview",
         "最近修改" => "Last modified",
-        "文档统计" => "Document statistics",
+        "文档统计" => "Note statistics",
         "总字数" => "Words",
         "总字符数" => "Characters",
         "大小" => "Size",
@@ -3962,7 +3962,7 @@ pub(crate) fn localize(text: &str) -> &str {
             "No results. Try another search term."
         }
         "请先关闭正在编辑这些文档的其他窗口，再删除" => {
-            "Close other windows editing these documents before deleting them."
+            "Close other windows editing these notes before deleting them."
         }
         "删除成功" => "Deleted successfully",
         "资源都在使用中" => "All assets are in use",
@@ -3971,8 +3971,8 @@ pub(crate) fn localize(text: &str) -> &str {
         "保存失败" => "Save failed",
         "搜索(⌘ + J)" => "Search (⌘ + J)",
         "导出失败，请重试" => "Export failed. Please try again.",
-        "正在导出文档" => "Exporting document",
-        "文档打印中" => "Printing document",
+        "正在导出文档" => "Exporting note",
+        "文档打印中" => "Printing note",
         "文件格式不支持" => "Unsupported file format",
         "导入失败，请检查文件格式" => "Import failed. Check the file format.",
         "导出 Markdown 设置" => "Export Markdown",
@@ -3993,37 +3993,35 @@ pub(crate) fn localize(text: &str) -> &str {
         "删除的内容将进入回收站，30 天后自动彻底删除" => {
             "Deleted items will be moved to Trash and permanently deleted after 30 days."
         }
-        "确认恢复？" => "Restore this document?",
-        "确认后将恢复至原位置" => {
-            "The document will be restored to its original location."
-        }
+        "确认恢复？" => "Restore this note?",
+        "确认后将恢复至原位置" => "The note will be restored to its original location.",
         "确认彻底删除？" => "Delete this note for good?",
         "彻底删除后，该页面及其子页面将无法恢复" => {
             "This note and the notes inside it cannot be recovered after you delete them for good."
         }
         "是否隐藏引用列表？" => "Hide references?",
         "选择隐藏后，协作者将无法查看本文的引用列表。如需重新显示，可点击文档右上角的更多按钮“...”，打开“显示引用列表”开关。" => {
-            "The reference list will be hidden. To show it again, open the document’s More menu and turn on Show references."
+            "The reference list will be hidden. To show it again, open the note’s More menu and turn on Show references."
         }
         "隐藏" => "Hide",
         "是否显示引用列表？" => "Show references?",
         "选择显示后，协作者可再次查看本文的引用列表。" => {
-            "The document’s reference list will be visible again."
+            "The note’s reference list will be visible again."
         }
         "显示" => "Show",
-        "文档保存失败" => "Could not save document",
+        "文档保存失败" => "Could not save note",
         "重试" => "Retry",
         "不再提示" => "Do not ask again",
         "放弃修改" => "Discard changes",
         "Delu Pad · 快速笔记" => "Delu Pad · Quick note",
         "没有匹配结果，换个关键词试试吧" => "No results. Try another search term.",
-        "本文被以下文档所引用" => "Referenced by these documents",
+        "本文被以下文档所引用" => "Referenced by these notes",
         "隐藏引用列表" => "Hide references",
         "反向引用" => "Backlinks",
-        "本文引用" => "Links from this document",
-        "此文档已被删除" => "This document was deleted",
+        "本文引用" => "Links from this note",
+        "此文档已被删除" => "This note was deleted",
         "本文暂未被其它文档引用" => "No backlinks yet",
-        "本文暂未引用其它文档" => "No linked documents yet",
+        "本文暂未引用其它文档" => "No linked notes yet",
         "查看更多" => "Show more",
         "表情符号" => "Emoji",
         "动物" => "Animals",
@@ -4044,7 +4042,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "链接已复制到剪贴板" => "Link copied to clipboard",
         "编辑链接" => "Edit link",
         "移除链接" => "Remove link",
-        "展示文档信息" => "Show document information",
+        "展示文档信息" => "Show note information",
         "更换图标" => "Change icon",
         "新增分栏" => "Add column",
         "图片格式仅支持 jpeg、jpg、png、gif、webp、bmp" => {
@@ -4055,7 +4053,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "文件不存在" => "File not found",
         "文件夹不存在" => "Folder not found",
         "这个文件夹在文档库里，它的内容已经在我的文档中" => {
-            "This folder is inside the library; its notes are already in My documents"
+            "This folder is inside the library; its notes are already in My library"
         }
         "加载失败，" => "Could not load. ",
         "点击重试" => "Retry",
@@ -4454,17 +4452,17 @@ pub(crate) fn localize(text: &str) -> &str {
         "重置缩放" => "Reset zoom",
         "缩放到全部内容" => "Zoom to fit all elements",
         "打开超链接" => "Open link",
-        "关注文档更新" => "Follow document updates",
+        "关注文档更新" => "Follow note updates",
         "刚刚" => "just now",
-        "文档不存在" => "Document not found",
+        "文档不存在" => "Note not found",
         "文档文件已不在原处，可能已被移动或删除" => {
-            "The document's file is no longer where it was. It may have been moved or deleted."
+            "The note's file is no longer where it was. It may have been moved or deleted."
         }
         "文档已被另一个实例修改，未覆盖磁盘内容。请另存副本或重新载入磁盘版本" => {
-            "Another instance modified this document. The file was not overwritten. Save a copy or reload the version on disk."
+            "Another instance modified this note. The file was not overwritten. Save a copy or reload the version on disk."
         }
         "这个文档库由更新版本的 Delu Pad 创建，部分内容可能无法正确显示，请升级后再编辑" => {
-            "These documents were created by a newer version of Delu Pad. Update the app before editing them."
+            "These notes were created by a newer version of Delu Pad. Update the app before editing them."
         }
         _ => text,
     }
@@ -4494,11 +4492,11 @@ pub fn display_title(title: &str) -> String {
 /// are translated here; captured paths, document IDs and OS errors are preserved.
 pub fn diagnostic(message: &str) -> String {
     const TEMPLATES: &[(&str, &str)] = &[
-        ("无法读取文档索引：{}", "Could not read document index: {}"),
+        ("无法读取文档索引：{}", "Could not read note index: {}"),
         ("无法读取回收站索引：{}", "Could not read Trash index: {}"),
         (
             "文档索引已损坏，已从备份恢复（原文件保留为 {}）",
-            "Document index was damaged and restored from backup (original retained as {}).",
+            "Note index was damaged and restored from backup (original retained as {}).",
         ),
         (
             "回收站索引已损坏，已从备份恢复（原文件保留为 {}）",
@@ -4506,7 +4504,7 @@ pub fn diagnostic(message: &str) -> String {
         ),
         (
             "文档索引已损坏且没有可用备份，部分文档的置顶、层级等信息已重置（原文件保留为 {}）",
-            "Document index was damaged with no usable backup. Some pins and document hierarchy were reset (original retained as {}).",
+            "Note index was damaged with no usable backup. Some pins and note hierarchy were reset (original retained as {}).",
         ),
         (
             "回收站索引已损坏且没有可用备份，部分文档的置顶、层级等信息已重置（原文件保留为 {}）",
@@ -4514,15 +4512,15 @@ pub fn diagnostic(message: &str) -> String {
         ),
         (
             "回收站已存在同名文档，未覆盖：{}",
-            "A document with this ID already exists in Trash and was not overwritten: {}",
+            "A note with this ID already exists in Trash and was not overwritten: {}",
         ),
         (
             "文档库已存在同名文档，未覆盖：{}",
-            "A document with this ID already exists in Documents and was not overwritten: {}",
+            "A note with this ID already exists in Documents and was not overwritten: {}",
         ),
         (
             "文档已移入回收站，文档索引清理失败：{}",
-            "Document moved to Trash, but the document index could not be cleaned up: {}",
+            "Note moved to Trash, but the note index could not be cleaned up: {}",
         ),
         (
             "回收站目录读取不完整：{}",
@@ -4530,17 +4528,17 @@ pub fn diagnostic(message: &str) -> String {
         ),
         (
             "无法清理过期回收站文档 {}：{}",
-            "Could not remove expired Trash document {}: {}",
+            "Could not remove expired Trash note {}: {}",
         ),
         ("回收站索引保存失败：{}", "Could not save Trash index: {}"),
-        ("无效的文档编号", "Invalid document ID"),
+        ("无效的文档编号", "Invalid note ID"),
         (
             "回收站中的这项内容指向文档库以外，未恢复",
             "This Trash item points outside the library and was not restored",
         ),
         (
             "恢复的文档原是文档库以外的文件，已放进文档库",
-            "The restored document was a file outside the library; it was put in the library",
+            "The restored note was a file outside the library; it was put in the library",
         ),
         (
             "上次未完成的格式升级留下的记录无效，没有按它清理（记录保留为 {}）",
@@ -4556,11 +4554,11 @@ pub fn diagnostic(message: &str) -> String {
         ),
         (
             "恢复文档 {} 失败，已恢复的文档保留在文档库",
-            "Could not restore document {}. Documents already restored remain in Documents.",
+            "Could not restore note {}. Notes already restored remain in Documents.",
         ),
         (
             "文档已恢复，回收站索引清理失败：{}",
-            "Document restored, but the Trash index could not be cleaned up: {}",
+            "Note restored, but the Trash index could not be cleaned up: {}",
         ),
         // 移到另一个顶层文件夹（core across.rs）
         ("已在这个文件夹里", "Already in this folder"),
@@ -4775,11 +4773,11 @@ mod localization_tests {
         let source = "无法清理过期回收站文档 我的笔记.xml：Permission denied";
         assert_eq!(
             diagnostic(source),
-            "Could not remove expired Trash document 我的笔记.xml: Permission denied"
+            "Could not remove expired Trash note 我的笔记.xml: Permission denied"
         );
         assert_eq!(
             diagnostic("文档索引已损坏，已从备份恢复（原文件保留为 index.json.bad）"),
-            "Document index was damaged and restored from backup (original retained as index.json.bad)."
+            "Note index was damaged and restored from backup (original retained as index.json.bad)."
         );
         assert_eq!(
             diagnostic("已存在同名文件：项目/甲.xml"),
@@ -4832,7 +4830,7 @@ mod preference_tests {
         use crate::design::motion::{Level, level_of_setting};
         let p = Preferences::default();
         assert_eq!(p.prefs_schema, PREFS_SCHEMA, "a new file is current");
-        assert!(!p.hide_outline, "the document outline is shown");
+        assert!(!p.hide_outline, "the note outline is shown");
         assert!(p.paragraph_focus, "W3 paragraph fog is on");
         assert!(p.typewriter, "typewriter mode is on");
         assert_eq!(
