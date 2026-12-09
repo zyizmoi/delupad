@@ -24780,3 +24780,210 @@ fn phone_a_swipe_close_returns_the_selection_bar_and_handles(cx: &mut TestAppCon
     crate::design::motion::freeze(None);
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// A long run with the owner's own highlight and margin note on it: the
+/// held tint, the dropped selection and the sidecar marks must all still be
+/// on those same words, and an undo must bring back the annotations too.
+#[gpui::test]
+fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    let note = include_str!(
+        "../../../../platforms/web/delu-demo/Essays/A street is a room without a ceiling.md"
+    );
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    motion::set_test_level(Some(motion::Level::Off));
+    let cases = [
+        (
+            "start",
+            "a street is a room without a ceiling",
+            "street is a room without a ceiling",
+        ),
+        (
+            "end",
+            "street is a room without a ceiling. It",
+            "street is a room without a ceiling",
+        ),
+        ("seam", "street is a ", "street is a "),
+    ];
+    for (case, marked, run) in cases {
+        let (ws, cx) = open_with_text(cx, note);
+        let raw_run = run;
+        let run = run.trim();
+        let _ = case;
+        let block = block_with_text(&ws, cx, run);
+        let original = body_text(&ws, cx, block);
+        select_words(&ws, cx, marked);
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+        select_words(&ws, cx, marked);
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_margin_note(window, cx)));
+        ws.update(cx, |w, cx| {
+            w.reader
+                .note_field
+                .update(cx, |f, cx| f.set_text("mine", cx));
+            w.reader_note_submit(cx);
+        });
+        cx.run_until_parked();
+        for _ in 0..4 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        let before_quotes = quotes_of(&ws, cx);
+        let before_shape = ws.read_with(cx, |w, _| shape_of(w));
+        assert_eq!(before_shape.0, 1, "one author highlight before the move");
+        assert_eq!(before_shape.2, 0, "nothing detached before the move");
+        assert!(
+            before_quotes
+                .iter()
+                .filter(|(_, q)| q.trim() == marked.trim())
+                .count()
+                >= 2,
+            "the highlight and the note are on the run: {before_quotes:?}"
+        );
+
+        let block = block_with_text(&ws, cx, run);
+        let at = body_text(&ws, cx, block).find(raw_run).expect("the run");
+        select_text(&ws, cx, block, at, at + raw_run.len());
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, block, at + 4) + point(px(1.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            press + point(px(24.), px(0.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        let stable_at = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_preview_texts_debug()
+            })
+            .map(|(_, stable, _, _)| stable.text.find("buildings").expect("the slot"))
+            .expect("the preview");
+        let aim = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let cache = e.cache.borrow();
+            cache
+                .get(&block)
+                .expect("the stable layout")
+                .position_for(stable_at)
+        }) + point(px(1.), px(6.));
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        let _ = crate::editor::text::take_tint_probe();
+        draw(cx, &ws, (1440., 900.));
+        let tint = crate::editor::text::take_tint_probe();
+        let (preview_text, sel) = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            (
+                e.text_drag_preview_texts_debug()
+                    .map(|(_, _, text, carried)| (text.plain_text(), carried)),
+                e.text_drag_preview_debug().map(|(_, offset, _)| offset),
+            )
+        });
+        let (preview_text, carried) = preview_text.expect("the held preview");
+        let after_quote = preview_text
+            .get(carried.clone())
+            .expect("the carried run")
+            .to_owned();
+        assert_eq!(
+            preview_text.get(carried.clone()),
+            Some(after_quote.as_str()),
+            "the held tint is on the moved run: {carried:?} in {preview_text:?}"
+        );
+        let mut tinted: Vec<(usize, &str)> = tint
+            .iter()
+            .filter(|(id, _, _)| *id == block.0)
+            .filter_map(|(_, range, _)| preview_text.get(range.clone()).map(|s| (range.start, s)))
+            .collect();
+        tinted.sort_by_key(|(at, _)| *at);
+        let tinted: String = tinted.into_iter().map(|(_, s)| s).collect();
+        assert_eq!(
+            tinted.trim_end(),
+            run,
+            "the painted tint covers the moved run: {tinted:?}"
+        );
+        assert!(sel.is_some(), "the held frame has a drop byte for the run");
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        let dropped = body_text(&ws, cx, block);
+        assert_eq!(
+            drag_polish_selected(&ws, cx).trim(),
+            after_quote.trim(),
+            "the dropped selection is on the moved run"
+        );
+        assert!(
+            dropped.matches(run).count() == 1,
+            "the run is still in the paragraph once: {dropped:?}"
+        );
+        for _ in 0..4 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        let shape = ws.read_with(cx, |w, _| shape_of(w));
+        assert_eq!(shape.2, 0, "the move detaches nothing: {shape:?}");
+        assert_eq!(shape.0, 1, "the author highlight stays");
+        let quotes = quotes_of(&ws, cx);
+        assert!(
+            quotes
+                .iter()
+                .filter(|(_, q)| q.trim() == after_quote.trim())
+                .count()
+                >= 2,
+            "the sidecar quotes the moved run: {quotes:?}"
+        );
+        let mark_quotes = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .margin
+                .by_block
+                .iter()
+                .flat_map(|(_, marks)| marks.iter().map(|m| m.quote.clone()))
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            mark_quotes
+                .iter()
+                .filter(|q| q.trim() == after_quote.trim())
+                .count()
+                >= 2,
+            "the marks in the editor are still on the run: {mark_quotes:?}"
+        );
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note");
+            ed.update(cx, |e, _| {
+                assert!(e.core.undo(), "the move is one undo step");
+            });
+        });
+        ws.update_in(cx, |w, window, cx| w.reader_changed(window, cx));
+        for _ in 0..4 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            body_text(&ws, cx, block),
+            original,
+            "undo restores the text"
+        );
+        assert_eq!(
+            ws.read_with(cx, |w, _| shape_of(w)),
+            before_shape,
+            "undo restores the marks"
+        );
+        assert_eq!(
+            quotes_of(&ws, cx),
+            before_quotes,
+            "undo restores the quotes"
+        );
+    }
+    motion::set_test_level(None);
+}

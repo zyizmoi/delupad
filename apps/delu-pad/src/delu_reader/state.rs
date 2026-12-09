@@ -474,7 +474,11 @@ pub(crate) struct DeluReader {
     /// Set while the mirror is behind the editor: the edit's sync waits for a pause in typing
     /// (`SYNC_PAUSE`) so a keystroke does no work proportional to the whole note.
     pub(crate) sync_due: Option<Task<()>>,
-    /// What the reader has spent today (the daily dollar cap).
+    /// A drop's old/new paragraph, applied to sidecar anchors after the mirror sync.
+    pub(crate) pending_move: Option<crate::editor::MovedRun>,
+    /// Dropped runs and the quotes they took with them, so one undo puts the
+    /// author's marks back on the words they were on. Bounded: the last 8 drags.
+    pub(crate) move_history: Vec<(String, Vec<(String, String, String, String)>)>,
     pub(crate) spend: super::runtime::SharedSpend,
     /// The provider and model the session runs on now (rebuilt when the settings change).
     pub(crate) choice: Option<super::provider::Choice>,
