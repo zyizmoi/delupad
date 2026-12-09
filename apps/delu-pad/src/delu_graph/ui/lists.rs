@@ -115,6 +115,10 @@ impl Workspace {
         let one = |label: &'static str, on: bool, v: bool, cx: &mut Context<Self>| {
             div()
                 .id(SharedString::from(format!("vr-{label}")))
+                .when(cfg!(test), |d| {
+                    let name = format!("vr-{label}");
+                    d.debug_selector(move || name.clone())
+                })
                 .h(px(22.))
                 .px(px(9.))
                 .flex()
@@ -238,7 +242,7 @@ impl Workspace {
         let mut col = div()
             .flex()
             .flex_col()
-            .px(px(40.))
+            .px(px(if phone { 20. } else { 40. }))
             .pt(px(26.))
             .pb(px(30.))
             .gap(px(6.));
@@ -285,14 +289,7 @@ impl Workspace {
         }
         let mut idx = 0;
         for group in groups {
-            let head = if phone && group.head.chars().count() > 34 {
-                format!(
-                    "{}\u{2026}",
-                    group.head.chars().take(33).collect::<String>()
-                )
-            } else {
-                group.head.clone()
-            };
+            let head = group.head.clone();
             col = col.child(
                 div()
                     .w_full()
@@ -322,11 +319,11 @@ impl Workspace {
                             .child(
                                 div()
                                     .w_full()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(19.))
+                                    .when(!phone, |d| {
+                                        d.overflow_hidden().whitespace_nowrap().text_ellipsis()
+                                    })
+                                    .text_size(px(if phone { 17. } else { 19. }))
+                                    .line_height(px(if phone { 22. } else { 23. }))
                                     .font_weight(FontWeight(650.))
                                     .child(head),
                             )
@@ -380,8 +377,8 @@ impl Workspace {
                     div()
                         .id(SharedString::from(format!("tn-{idx}")))
                         .debug_selector(move || format!("gx-tension-card-{idx}"))
-                        .ml(px(32.))
-                        .max_w(px(960.))
+                        .ml(px(if phone { 0. } else { 32. }))
+                        .when(!phone, |d| d.max_w(px(960.)))
                         .flex()
                         .flex_col()
                         .gap(px(10.))
@@ -460,9 +457,14 @@ impl Workspace {
                                 .child(
                                     btn_primary(
                                         SharedString::from(format!("tn-both-{idx}")),
-                                        "Open both side by side",
+                                        if phone {
+                                            "Open both"
+                                        } else {
+                                            "Open both side by side"
+                                        },
                                     )
-                                    .child(kbd_s("\u{21b5}", c(Token::Paper3)))
+                                    .h(px(if phone { 44. } else { 28. }))
+                                    .children((!phone).then(|| kbd_s("\u{21b5}", c(Token::Paper3))))
                                     .on_click(cx.listener(
                                         move |w, _, _, cx| {
                                             w.gx_compare(side_a.clone(), side_b.clone(), cx)
@@ -471,7 +473,8 @@ impl Workspace {
                                 )
                                 .child(
                                     btn(SharedString::from(format!("tn-conf-{idx}")), "Confirm")
-                                        .child(kbd_s("A", c(Token::Ink3)))
+                                        .h(px(if phone { 44. } else { 28. }))
+                                        .children((!phone).then(|| kbd_s("A", c(Token::Ink3))))
                                         .on_click(cx.listener(move |w, _, window, cx| {
                                             w.gx_confirm_id(&pin_id, Some(&from_id), window, cx)
                                         })),
@@ -479,16 +482,22 @@ impl Workspace {
                                 .child(
                                     btn(
                                         SharedString::from(format!("tn-dis-{idx}")),
-                                        "Dismiss tension",
+                                        if phone { "Dismiss" } else { "Dismiss tension" },
                                     )
-                                    .child(kbd_s("D", c(Token::Ink3)))
+                                    .h(px(if phone { 44. } else { 28. }))
+                                    .children((!phone).then(|| kbd_s("D", c(Token::Ink3))))
+                                    .when(cfg!(test), |d| {
+                                        let name = format!("tn-dis-{idx}");
+                                        d.debug_selector(move || name.clone())
+                                    })
                                     .on_click(
                                         cx.listener(move |w, _, _, cx| w.gx_dismiss(&id2, cx)),
                                     ),
                                 )
                                 .child(
                                     btn(SharedString::from(format!("tn-pin-{idx}")), "Pin")
-                                        .child(kbd_s("P", c(Token::Ink3)))
+                                        .h(px(if phone { 44. } else { 28. }))
+                                        .children((!phone).then(|| kbd_s("P", c(Token::Ink3))))
                                         .on_click(cx.listener(move |w, _, _, cx| {
                                             if !w.gx.pinned.remove(&pin_toggle_id) {
                                                 w.gx.pinned.insert(pin_toggle_id.clone());
