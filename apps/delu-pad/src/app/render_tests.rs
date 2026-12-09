@@ -9554,6 +9554,43 @@ fn a_selection_that_reads_plain_gets_a_plain_anchor(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, _| assert_eq!(w.reader.error(), None));
 }
 
+/// F6's decision gate: the writer anchors on the exact words selected in the editor, first glyph
+/// included. The pass-1 browser's "atters for" mark was stale data, not what this code writes.
+#[gpui::test]
+fn a_reader_highlight_anchors_on_the_words_selected(cx: &mut TestAppContext) {
+    use delu_annot::Kind;
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    let (ws, cx) = open_with_text(cx, QA71_TALENT);
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "matters for");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        quotes_of_kind(&ws, cx, Kind::Highlight),
+        vec!["matters for".to_owned()],
+        "the anchor quotes exactly the selected words"
+    );
+    let (block, range) = block_range_of(&ws, cx, "matters for");
+    let (painted, glyphs) = painted_frame(&ws, cx);
+    let mark = painted
+        .iter()
+        .find(|(id, kind, r, _, _)| *id == block && *kind == "mark" && *r == range)
+        .expect("the fill over the selected words");
+    let first = glyphs
+        .iter()
+        .find(|(id, ix, _)| *id == block && *ix == range.start)
+        .expect("the first selected glyph");
+    assert!(
+        (mark.3.left() - first.2.left()).abs() <= px(0.5),
+        "the fill starts on the first glyph: {:?} vs {:?}",
+        mark.3,
+        first.2
+    );
+}
+
 /// Note goes through the same two doors and the same error surface as Highlight (owner's F1
 /// scope): the bar and ⌘⇧K each add one margin note on the selection.
 #[gpui::test]
