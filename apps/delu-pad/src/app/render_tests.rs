@@ -11578,7 +11578,6 @@ fn v4_same_slot(stable: &str, a: usize, b: usize) -> bool {
 enum V4SlotRule {
     Aim,
     Look,
-    Keep,
 }
 
 fn v4_word_edge(text: &str, offset: usize) -> bool {
@@ -11595,14 +11594,14 @@ fn v4_word_edge(text: &str, offset: usize) -> bool {
                 .is_some_and(char::is_whitespace))
 }
 
-/// The slot the editor's hit test reads at `at`, from the stable layout and
-/// text alone: the nearest word edge on the pointer's row, keeping the old
-/// edge when it is within a pixel of the nearest.
-fn v4_edge_near(
+/// The nearest word edge to `at` on the pointer's row of `l`, from the
+/// layout's own positions. The test's aim, not a copy of the editor's hit
+/// test: the two sides of a space are the same place and are checked as a
+/// pair by [`v4_slot_ok`].
+fn v4_nearest_edge(
     l: &crate::editor::text::TextLayout,
     text: &str,
     at: gpui::Point<gpui::Pixels>,
-    old: Option<usize>,
 ) -> Option<usize> {
     let top = l.bounds.top();
     let bottom = l.bounds.bottom();
@@ -11620,9 +11619,6 @@ fn v4_edge_near(
     edges.sort_unstable();
     edges.dedup();
     edges.retain(|o| v4_word_edge(text, *o));
-    if edges.is_empty() {
-        return None;
-    }
     let x_of = |o: usize| {
         if o == range.end {
             l.position_at_row_end(o).x
@@ -11630,22 +11626,48 @@ fn v4_edge_near(
             l.position_for(o).x
         }
     };
-    let mut best = edges[0];
-    let mut best_d = (x_of(best) - at.x).abs();
-    for &o in &edges[1..] {
-        let d = (x_of(o) - at.x).abs();
-        if d < best_d {
-            best = o;
-            best_d = d;
+    let d = |o: usize| f32::from((x_of(o) - at.x).abs());
+    edges.into_iter().min_by(|a, b| d(*a).total_cmp(&d(*b)))
+}
+
+/// At rest the held preview must paint every word at full ink.
+fn v4_assert_rest_ink(ws: &Entity<Workspace>, cx: &mut VisualTestContext, what: &str) {
+    let ink = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_preview_ink_debug()
+    });
+    if let Some(units) = ink {
+        for (range, opacity) in units {
+            assert!(
+                (opacity - 1.).abs() < 1e-3,
+                "{what}: the word at {range:?} rests at ink {opacity}"
+            );
         }
     }
-    if let Some(old) = old
-        && edges.contains(&old)
-        && (x_of(old) - at.x).abs() <= best_d + px(1.)
-    {
-        return Some(old);
+}
+
+/// The slot rule: the aimed edge, or the other side of its one space; a move
+/// the source refuses keeps the shown slot.
+fn v4_slot_ok(
+    l: &crate::editor::text::TextLayout,
+    stable: &str,
+    aimed: usize,
+    old: usize,
+    actual: usize,
+    accepted: bool,
+) -> bool {
+    if !accepted {
+        return actual == old;
     }
-    Some(best)
+    // The two sides of one space, or the other edge within the app's one-pixel
+    // hold (the pointer-move rule the look/scroll re-read uses), are the same
+    // visual slot. Every other edge must be the aimed one.
+    actual == aimed
+        || v4_same_slot(stable, actual, aimed)
+        || (l.position_for(actual).x - l.position_for(aimed).x).abs() <= px(1.)
 }
 
 /// The editor's `pointer_in_block`: the block's painted row decides.
@@ -11685,6 +11707,11 @@ fn v4_accept_move(
     use crate::design::motion;
     motion::set_test_level(Some(level));
     let (ws, cx) = open_files(cx, &[(title.to_owned(), note.to_owned())]);
+    // The held frame glides: run the app's real motion (the test switch)
+    // frozen past the longest glide, so the frame the test measures is the
+    // settled preview. The glide's own tests step it frame by frame.
+    motion::set_reflow_for_test(true);
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
     draw(cx, &ws, (width, 900.));
     let block = block_with_text(&ws, cx, run);
     let text = body_text(&ws, cx, block);
@@ -11745,48 +11772,42 @@ fn v4_accept_move(
     let (width, rule) = change(&ws, cx, width);
     draw(cx, &ws, (width, 900.));
     let in_block = v4_pointer_in_block(&ws, cx, block, aim);
-    let base_old = if rule == V4SlotRule::Aim {
-        old_stable
-    } else {
-        pre_change_stable
+    let base_old = match rule {
+        V4SlotRule::Aim => old_stable,
+        V4SlotRule::Look => pre_change_stable,
     };
-    let desired = if rule == V4SlotRule::Aim || (rule == V4SlotRule::Look && in_block) {
-        ws.read_with(cx, |w, cx| {
+    let aimed = match rule {
+        V4SlotRule::Aim => Some(stable_at),
+        V4SlotRule::Look if in_block => ws.read_with(cx, |w, cx| {
             let e = w.editor.as_ref().expect("the note").read(cx);
             let cache = e.cache.borrow();
             let l = cache.get(&block).expect("the stable layout");
-            v4_edge_near(l, &stable.text, aim, Some(base_old))
-        })
-    } else {
-        Some(base_old)
-    }
-    .unwrap_or(base_old);
-    let desired_doc = ws
-        .read_with(cx, |w, cx| {
+            v4_nearest_edge(l, &stable.text, aim)
+        }),
+        V4SlotRule::Look => None,
+    };
+    let aimed_doc = aimed.map(|edge| {
+        ws.read_with(cx, |w, cx| {
             w.editor
                 .as_ref()
                 .expect("the note")
                 .read(cx)
-                .text_drag_preview_real_debug(desired)
+                .text_drag_preview_real_debug(edge)
         })
-        .unwrap_or(desired);
-    let accepted = ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note").read(cx);
-        e.core.can_move_range(
-            (
-                delu_doc::editor::core::Pos::new(block, at),
-                delu_doc::editor::core::Pos::new(block, at + run_len),
-            ),
-            delu_doc::editor::core::Pos::new(block, desired_doc),
-        )
+        .unwrap_or(edge)
     });
-    let selected = if rule == V4SlotRule::Keep {
-        pre_change_stable
-    } else if accepted {
-        desired
-    } else {
-        base_old
-    };
+    let accepted = aimed_doc.is_some_and(|edge| {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            e.core.can_move_range(
+                (
+                    delu_doc::editor::core::Pos::new(block, at),
+                    delu_doc::editor::core::Pos::new(block, at + run_len),
+                ),
+                delu_doc::editor::core::Pos::new(block, edge),
+            )
+        })
+    });
     let (preview_stable, slot_pos, preview_texts) = ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the note").read(cx);
         (
@@ -11796,31 +11817,59 @@ fn v4_accept_move(
                 .map(|(_, _, text, carried)| (text, carried)),
         )
     });
-    let (preview_text, carried) = preview_texts.expect("the same-block preview");
+    let (preview_text, _carried) = preview_texts.expect("the same-block preview");
+    let actual = preview_stable.expect("the same-block preview");
     let slot_pos = slot_pos.expect("the same-block preview");
     let preview_plain = preview_text.plain_text();
     if check_slot {
-        assert_eq!(
-            preview_stable,
-            Some(selected),
-            "the slot is the aimed edge {desired} (old {base_old}, accepted {accepted})"
+        let aimed_edge = aimed.unwrap_or(base_old);
+        let slot_ok = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&block).expect("the stable layout");
+            v4_slot_ok(l, &stable.text, aimed_edge, base_old, actual, accepted)
+        });
+        assert!(
+            slot_ok,
+            "the slot is the aimed edge {aimed_edge} (actual {actual}, old {base_old}, accepted {accepted}, in_block {in_block})"
         );
-        let selected_doc = ws
+        let actual_doc = ws
             .read_with(cx, |w, cx| {
                 w.editor
                     .as_ref()
                     .expect("the note")
                     .read(cx)
-                    .text_drag_preview_real_debug(selected)
+                    .text_drag_preview_real_debug(actual)
             })
-            .unwrap_or(selected);
-        assert_eq!(slot_pos, selected_doc, "the drop byte is the selected edge");
-        let expected_plain = v4_expected_with_run(&stable.text, selected, run);
+            .unwrap_or(actual);
+        assert_eq!(slot_pos, actual_doc, "the drop byte is the selected edge");
+        let expected_plain = v4_expected_with_run(&stable.text, actual, run);
         assert_eq!(
             preview_plain, expected_plain,
             "the held text is the stable text plus the run at the selected edge"
         );
     }
+    let _ = crate::editor::text::take_tint_probe();
+    let held = painted_glyphs_at(&ws, cx, block, (width, 900.));
+    let tint = crate::editor::text::take_tint_probe();
+    // A look's settle may re-read the slot while this frame is drawn; the
+    // drop and the tint probe are the frame that was just painted, so read
+    // the preview again here rather than trusting the earlier snapshot.
+    let (preview_text, carried, slot_pos) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let p = e.text_drag_preview_debug();
+        let t = e
+            .text_drag_preview_texts_debug()
+            .map(|(_, _, text, carried)| (text, carried));
+        match t {
+            Some((text, carried)) => (Some(text), Some(carried), p.map(|(_, o, _)| o)),
+            None => (None, None, None),
+        }
+    });
+    let preview_text = preview_text.expect("the same-block preview");
+    let carried = carried.expect("the same-block preview");
+    let slot_pos = slot_pos.expect("the same-block preview");
+    let preview_plain = preview_text.plain_text();
     let doc_text = body_text(&ws, cx, block);
     let slot_pos = slot_pos.min(doc_text.len());
     let at_edge = slot_pos == 0
@@ -11837,10 +11886,8 @@ fn v4_accept_move(
         at_edge,
         "the slot is a word edge in the document text: {slot_pos:?}"
     );
-    let _ = crate::editor::text::take_tint_probe();
-    let held = painted_glyphs_at(&ws, cx, block, (width, 900.));
-    let tint = crate::editor::text::take_tint_probe();
     assert!(!held.is_empty(), "the held frame paints the block");
+    v4_assert_rest_ink(&ws, cx, &format!("{title} at {width}"));
     // The big heading's glyph boxes are taller than its line spacing, so the
     // paragraph's no-overlap check is its own; every kind still compares glyphs.
     let plain = ws.read_with(cx, |w, cx| {
@@ -11905,6 +11952,8 @@ fn v4_accept_move(
         original,
         "the undo restores the note"
     );
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
     motion::set_test_level(None);
 }
 
@@ -12026,14 +12075,25 @@ fn text_drag_v4_phone_emulator_cases_compare_glyphs(cx: &mut TestAppContext) {
                 position: aim,
             });
             draw(cx, &ws, (390., 844.));
-            let desired = ws
+            let aimed_doc = ws
                 .read_with(cx, |w, cx| {
-                    let e = w.editor.as_ref().expect("the note").read(cx);
-                    let cache = e.cache.borrow();
-                    let l = cache.get(&block).expect("the stable layout");
-                    v4_edge_near(l, &stable.text, aim, Some(old_stable))
+                    w.editor
+                        .as_ref()
+                        .expect("the note")
+                        .read(cx)
+                        .text_drag_preview_real_debug(stable_at)
                 })
-                .unwrap_or(old_stable);
+                .unwrap_or(stable_at);
+            let accepted = ws.read_with(cx, |w, cx| {
+                let e = w.editor.as_ref().expect("the note").read(cx);
+                e.core.can_move_range(
+                    (
+                        delu_doc::editor::core::Pos::new(block, at),
+                        delu_doc::editor::core::Pos::new(block, at + run.len()),
+                    ),
+                    delu_doc::editor::core::Pos::new(block, aimed_doc),
+                )
+            });
             let (preview_stable, slot_pos, preview_texts) = ws.read_with(cx, |w, cx| {
                 let e = w.editor.as_ref().expect("the note").read(cx);
                 (
@@ -12045,36 +12105,34 @@ fn text_drag_v4_phone_emulator_cases_compare_glyphs(cx: &mut TestAppContext) {
             });
             let (preview_text, _) = preview_texts.expect("the preview");
             let preview_plain = preview_text.plain_text();
-            // The aimed edge, unless the move refuses it; the same place's
-            // other side (one space) may answer. The expected text is built
-            // from the stable paragraph plus the run at the selected edge.
-            let selected = if preview_stable.is_some_and(|s| v4_same_slot(&stable.text, s, desired))
-            {
-                preview_stable.expect("the slot")
-            } else {
-                old_stable
-            };
+            let actual = preview_stable.expect("the slot");
+            let slot_ok = ws.read_with(cx, |w, cx| {
+                let e = w.editor.as_ref().expect("the note").read(cx);
+                let cache = e.cache.borrow();
+                let l = cache.get(&block).expect("the stable layout");
+                v4_slot_ok(l, &stable.text, stable_at, old_stable, actual, accepted)
+            });
             assert!(
-                v4_same_slot(&stable.text, preview_stable.expect("the slot"), desired),
-                "{run:?} at {scale}x: the slot is the aimed edge {desired}, got {preview_stable:?}"
+                slot_ok,
+                "{run:?} at {scale}x: the slot is the aimed edge {stable_at}, got {actual} (old {old_stable}, accepted {accepted})"
             );
-            let selected_doc = ws
+            let actual_doc = ws
                 .read_with(cx, |w, cx| {
                     w.editor
                         .as_ref()
                         .expect("the note")
                         .read(cx)
-                        .text_drag_preview_real_debug(selected)
+                        .text_drag_preview_real_debug(actual)
                 })
-                .unwrap_or(selected);
+                .unwrap_or(actual);
             assert_eq!(
                 slot_pos.expect("the drop byte"),
-                selected_doc,
+                actual_doc,
                 "{run:?} at {scale}x: the drop byte is the selected edge"
             );
             assert_eq!(
                 preview_plain,
-                v4_expected_with_run(&stable.text, selected, run),
+                v4_expected_with_run(&stable.text, actual, run),
                 "{run:?} at {scale}x: the held text is the stable text plus the run"
             );
             let held = painted_glyphs_at(&ws, cx, block, (390., 844.));
@@ -12082,6 +12140,7 @@ fn text_drag_v4_phone_emulator_cases_compare_glyphs(cx: &mut TestAppContext) {
                 !held.is_empty(),
                 "{run:?} at {scale}x paints the held frame"
             );
+            v4_assert_rest_ink(&ws, cx, &format!("{run:?} at {scale}x"));
             cx.simulate_event(gpui::LongPressEvent {
                 phase: gpui::TouchPhase::Ended,
                 start_position: press,
@@ -12263,7 +12322,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                 gpui::Modifiers::none(),
             );
             draw(cx, &ws, (width, 900.));
-            let (stable_text, aims) = ws.read_with(cx, |w, cx| {
+            let (stable_text, aims, aimed_bytes) = ws.read_with(cx, |w, cx| {
                 let e = w.editor.as_ref().expect("the note").read(cx);
                 let stable = e
                     .text_drag_preview_texts_debug()
@@ -12271,11 +12330,12 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                     .expect("the preview");
                 let cache = e.cache.borrow();
                 let l = cache.get(&block).expect("the stable layout");
-                let aims: Vec<_> = edges(&stable.text)
-                    .into_iter()
-                    .map(|o| l.position_for(o) + point(px(1.), px(6.)))
+                let aimed_bytes = edges(&stable.text);
+                let aims: Vec<_> = aimed_bytes
+                    .iter()
+                    .map(|o| l.position_for(*o) + point(px(1.), px(6.)))
                     .collect();
-                (stable.text, aims)
+                (stable.text, aims, aimed_bytes)
             });
             assert!(!aims.is_empty(), "run {ri} has slots");
             for (ei, aim) in aims.iter().enumerate() {
@@ -12296,23 +12356,16 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                     gpui::Modifiers::none(),
                 );
                 draw(cx, &ws, (width, 900.));
-                let desired = ws
-                    .read_with(cx, |w, cx| {
-                        let e = w.editor.as_ref().expect("the note").read(cx);
-                        let cache = e.cache.borrow();
-                        let l = cache.get(&block).expect("the stable layout");
-                        v4_edge_near(l, &stable_text, *aim, Some(old_stable))
-                    })
-                    .unwrap_or(old_stable);
-                let desired_doc = ws
+                let aimed = aimed_bytes[ei];
+                let aimed_doc = ws
                     .read_with(cx, |w, cx| {
                         w.editor
                             .as_ref()
                             .expect("the note")
                             .read(cx)
-                            .text_drag_preview_real_debug(desired)
+                            .text_drag_preview_real_debug(aimed)
                     })
-                    .unwrap_or(desired);
+                    .unwrap_or(aimed);
                 let accepted = ws.read_with(cx, |w, cx| {
                     let e = w.editor.as_ref().expect("the note").read(cx);
                     e.core.can_move_range(
@@ -12320,7 +12373,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                             delu_doc::editor::core::Pos::new(block, at),
                             delu_doc::editor::core::Pos::new(block, at + run.len()),
                         ),
-                        delu_doc::editor::core::Pos::new(block, desired_doc),
+                        delu_doc::editor::core::Pos::new(block, aimed_doc),
                     )
                 });
                 // The seam's home edges: the stable seam and, when a space sits at it, both
@@ -12343,9 +12396,9 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                     None
                 };
                 let on_seam = match space {
-                    Some(k) => desired == k || desired == k + 1,
-                    None => desired == seam,
-                } || (desired_doc >= at && desired_doc <= at + run.len());
+                    Some(k) => aimed == k || aimed == k + 1,
+                    None => aimed == seam,
+                } || (aimed_doc >= at && aimed_doc <= at + run.len());
                 let slop = f64::from(f32::from(gpui::GestureTuning::default().touch_slop));
                 let in_slop = (*aim - press).magnitude() <= slop;
                 let (preview_stable, slot_pos, preview_home, preview_texts) =
@@ -12363,7 +12416,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                     assert_eq!(
                         preview_home,
                         Some(true),
-                        "run {ri} slot {ei}: home (slop {in_slop}, seam {on_seam}; desired {desired} -> {desired_doc})"
+                        "run {ri} slot {ei}: home (slop {in_slop}, seam {on_seam}; aimed {aimed} -> {aimed_doc})"
                     );
                     assert_eq!(
                         ws.read_with(cx, |w, cx| w
@@ -12402,7 +12455,7 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                 } else {
                     assert!(
                         accepted,
-                        "run {ri} slot {ei}: every slot outside the 8 px slop is reachable (desired {desired} -> {desired_doc}, old {old_stable})"
+                        "run {ri} slot {ei}: every slot outside the 8 px slop is reachable (aimed {aimed} -> {aimed_doc}, old {old_stable})"
                     );
                     assert_eq!(
                         preview_home,
@@ -12411,21 +12464,22 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                     );
                     assert_eq!(
                         preview_stable,
-                        Some(desired),
-                        "run {ri} slot {ei}: the slot is the aimed edge {desired} (old {old_stable})"
+                        Some(aimed),
+                        "run {ri} slot {ei}: the slot is the aimed edge {aimed} (old {old_stable})"
                     );
                     assert_eq!(
                         slot_pos.expect("the drop byte"),
-                        desired_doc,
+                        aimed_doc,
                         "run {ri} slot {ei}: the drop byte is the aimed edge"
                     );
                     let (preview_plain, carried) = preview_texts.expect("the preview");
                     assert_eq!(
                         preview_plain,
-                        v4_expected_with_run(&stable_text, desired, run),
+                        v4_expected_with_run(&stable_text, aimed, run),
                         "run {ri} slot {ei}: the held text is the stable text plus the run at the aimed edge"
                     );
                     let held = painted_glyphs_at(&ws, cx, block, (width, 900.));
+                    v4_assert_rest_ink(&ws, cx, &format!("run {ri} slot {ei}"));
                     assert!(
                         !held.is_empty(),
                         "run {ri} slot {ei} paints the held block ({stable_text:?})"
@@ -12613,7 +12667,82 @@ fn text_drag_v4_held_is_dropped_after_look_changes(cx: &mut TestAppContext) {
                     ed.update(cx, |e, _| e.page.scroll_by(px(40.)));
                 }
             });
-            (w, V4SlotRule::Keep)
+            (w, V4SlotRule::Look)
+        },
+    );
+}
+
+/// The pointer stays on the settled paragraph through a look change: the slot
+/// is re-read to the nearest edge there, not the edge the old legend held.
+#[gpui::test]
+fn text_drag_v4_look_inside_re_reads_the_settled_slot(cx: &mut TestAppContext) {
+    use crate::design::motion::Level;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    v4_accept_move(
+        cx,
+        "look-inside",
+        &note,
+        "Habits are",
+        "matters",
+        1440.,
+        Level::Off,
+        true,
+        |_, _, w| {
+            crate::themes::set_doc_size("large");
+            (w, V4SlotRule::Look)
+        },
+    );
+    crate::themes::set_doc_size("");
+}
+
+/// The pointer is off the paragraph after the change: the shown slot and the
+/// drop stay exactly where the held frame left them.
+#[gpui::test]
+fn text_drag_v4_look_outside_keeps_the_shown_slot(cx: &mut TestAppContext) {
+    use crate::design::motion::Level;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    v4_accept_move(
+        cx,
+        "look-outside",
+        &note,
+        "Habits are",
+        "matters",
+        1440.,
+        Level::Off,
+        true,
+        |ws, cx, w| {
+            ws.update(cx, |w, cx| {
+                if let Some(ed) = w.editor.clone() {
+                    ed.update(cx, |e, _| e.page.scroll_by(px(600.)));
+                }
+            });
+            (w, V4SlotRule::Look)
+        },
+    );
+}
+
+/// A scroll moves the content under the unmoved pointer: the slot is re-read
+/// from the scrolled legend after the scroll's frame.
+#[gpui::test]
+fn text_drag_v4_scroll_re_reads_the_slot(cx: &mut TestAppContext) {
+    use crate::design::motion::Level;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    v4_accept_move(
+        cx,
+        "scroll-read",
+        &note,
+        "Habits are",
+        "matters",
+        1440.,
+        Level::Off,
+        true,
+        |ws, cx, w| {
+            ws.update(cx, |w, cx| {
+                if let Some(ed) = w.editor.clone() {
+                    ed.update(cx, |e, _| e.page.scroll_by(px(40.)));
+                }
+            });
+            (w, V4SlotRule::Look)
         },
     );
 }
@@ -13045,6 +13174,1405 @@ fn text_drag_v4_held_is_dropped_1000_off(cx: &mut TestAppContext) {
 fn text_drag_v4_held_is_dropped_1000_gentle(cx: &mut TestAppContext) {
     v4_held_frame_is_the_dropped_paragraph(cx, crate::design::motion::Level::Gentle, 1000.);
 }
+/// A slot change glides every word from where it was painted to its place in
+/// the new preview: at half the Playful glide each glyph is between its start
+/// and end places, and the landed frame is the drop.
+#[gpui::test]
+fn text_drag_v4_glide_words_travel_between_their_places(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    use std::time::Duration;
+    motion::set_test_level(Some(Level::Playful));
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    let (run, slot) = ("Habits are", "matters");
+    let (ws, cx) = open_files(cx, &[("glide".to_owned(), note)]);
+    // Settle the opening's layout with the width re-wrap off, so the frozen
+    // clock the glide is stepped on carries only the drag's motion.
+    draw(cx, &ws, (1440., 900.));
+    motion::set_reflow_for_test(true);
+    motion::freeze(Some(Duration::ZERO));
+    draw(cx, &ws, (1440., 900.));
+    let block = block_with_text(&ws, cx, run);
+    let text = body_text(&ws, cx, block);
+    let at = text.find(run).expect("the run");
+    select_text(&ws, cx, block, at, at + run.len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(24.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    let stable = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .map(|(_, stable, _, _)| stable)
+        .expect("the same-block preview");
+    let stable_at = stable.text.find(slot).expect("the aim word");
+    let aim = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the stable layout");
+        l.position_for(stable_at) + point(px(1.), px(6.))
+    });
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    // The slot change registers the legs; at 0 the frame still paints the
+    // places the words had before the change.
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let start = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    // Half the Playful glide (160 ms).
+    motion::freeze(Some(Duration::from_millis(80)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let mid = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    // The landing: every leg past its end.
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let end = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let starts: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        start.into_iter().collect();
+    let mids: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        mid.into_iter().collect();
+    let ends: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        end.into_iter().collect();
+    assert!(starts.len() > 10, "the paragraph paints its glyphs");
+    let mut moved = 0;
+    for (index, a) in &starts {
+        let Some(b) = ends.get(index) else {
+            continue;
+        };
+        let m = mids.get(index).expect("the mid frame paints the glyph");
+        assert!(
+            m.origin.x >= a.origin.x.min(b.origin.x) - px(0.5)
+                && m.origin.x <= a.origin.x.max(b.origin.x) + px(0.5)
+                && m.origin.y >= a.origin.y.min(b.origin.y) - px(0.5)
+                && m.origin.y <= a.origin.y.max(b.origin.y) + px(0.5),
+            "glyph {index} is not between its start and end: {a:?} -> {m:?} -> {b:?}"
+        );
+        if (a.origin.x - b.origin.x).abs() > px(1.) || (a.origin.y - b.origin.y).abs() > px(1.) {
+            moved += 1;
+        }
+    }
+    assert!(moved > 0, "the slot change moved some words");
+    // The landed frame is the drop, by glyph.
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let dropped = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let dropped: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        dropped.into_iter().collect();
+    assert_eq!(ends.len(), dropped.len(), "every held glyph is dropped");
+    for (index, b) in &ends {
+        let d = dropped.get(index).expect("the glyph after the drop");
+        assert!(
+            (b.origin.x - d.origin.x).abs() <= px(0.5)
+                && (b.origin.y - d.origin.y).abs() <= px(0.5),
+            "glyph {index} jumped at the drop: {b:?} -> {d:?}"
+        );
+    }
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// The glyphs of one drawn frame (no extra frames): for a first frame after an
+/// event, where `painted_glyphs_at`'s draw loop would already run the glide on.
+fn v4_glyphs_frame(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
+    gpui::start_glyph_probe();
+    frame(ws, cx);
+    let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
+        std::collections::HashMap::new();
+    for (tag, index, origin, size) in gpui::take_glyph_probe() {
+        if tag != block.0 || index == usize::MAX {
+            continue;
+        }
+        last.insert(index, (index, gpui::Bounds::new(origin, size)));
+    }
+    last.into_values().collect()
+}
+
+fn v4_sorted_positions(glyphs: &[(usize, gpui::Bounds<gpui::Pixels>)]) -> Vec<(f32, f32)> {
+    let mut out: Vec<(f32, f32)> = glyphs
+        .iter()
+        .map(|(_, b)| (f32::from(b.origin.x), f32::from(b.origin.y)))
+        .collect();
+    out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+fn v4_glide_common_start<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+    run: &str,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    delu_doc::model::BlockId,
+    gpui::Point<gpui::Pixels>,
+    Vec<(usize, gpui::Bounds<gpui::Pixels>)>,
+) {
+    use crate::design::motion::{self, Level};
+    use std::time::Duration;
+    motion::set_test_level(Some(Level::Playful));
+    let (ws, cx) = open_files(cx, &[("glide-common".to_owned(), note.to_owned())]);
+    draw(cx, &ws, (1440., 900.));
+    motion::set_reflow_for_test(true);
+    motion::freeze(Some(Duration::ZERO));
+    draw(cx, &ws, (1440., 900.));
+    let block = block_with_text(&ws, cx, run);
+    let text = body_text(&ws, cx, block);
+    let at = text.find(run).expect("the run");
+    let source_glyphs = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    select_text(&ws, cx, block, at, at + run.len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(24.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    (ws, cx, block, press, source_glyphs)
+}
+
+fn v4_glide_aim(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    slot: &str,
+) -> gpui::Point<gpui::Pixels> {
+    let stable_at = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let stable = e
+            .text_drag_preview_texts_debug()
+            .map(|(_, stable, _, _)| stable)
+            .expect("the preview");
+        stable.text.find(slot).expect("the aim word")
+    });
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the stable layout");
+        l.position_for(stable_at) + point(px(1.), px(6.))
+    })
+}
+
+/// Hold `run` at `width` and `level`: open, settle the look, select, press
+/// inside and lift. Shared by the ink and scroll tests.
+fn v4_hold_run_at_named<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+    name: &str,
+    run: &str,
+    width: f32,
+    level: crate::design::motion::Level,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    delu_doc::model::BlockId,
+) {
+    use crate::design::motion;
+    use std::time::Duration;
+    motion::set_test_level(Some(level));
+    let (ws, cx) = open_files(cx, &[(name.to_owned(), note.to_owned())]);
+    draw(cx, &ws, (width, 900.));
+    motion::set_reflow_for_test(true);
+    motion::freeze(Some(Duration::ZERO));
+    draw(cx, &ws, (width, 900.));
+    let block = block_with_text(&ws, cx, run);
+    let text = body_text(&ws, cx, block);
+    let at = text.find(run).expect("the run");
+    select_text(&ws, cx, block, at, at + run.len());
+    draw(cx, &ws, (width, 900.));
+    let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(24.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (width, 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    (ws, cx, block)
+}
+
+fn v4_hold_run_at<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+    run: &str,
+    width: f32,
+    level: crate::design::motion::Level,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    delu_doc::model::BlockId,
+) {
+    v4_hold_run_at_named(cx, note, &format!("hold-{width}"), run, width, level)
+}
+
+/// The first word edge on each of `rows` of the stable paragraph, as aims.
+fn v4_row_aims(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    rows: &[usize],
+) -> Vec<gpui::Point<gpui::Pixels>> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let stable = e
+            .text_drag_preview_texts_debug()
+            .map(|(_, stable, _, _)| stable)
+            .expect("the preview");
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the stable layout");
+        rows.iter()
+            .filter_map(|row| {
+                let range = l.row_range(*row)?;
+                let text = stable.text.as_str();
+                let mut edges = vec![range.start, range.end];
+                for (i, c) in text.get(range.clone())?.char_indices() {
+                    if c.is_whitespace() {
+                        edges.push(range.start + i);
+                        edges.push(range.start + i + c.len_utf8());
+                    }
+                }
+                edges.sort_unstable();
+                edges.dedup();
+                edges.retain(|o| v4_word_edge(text, *o));
+                let edge = edges.into_iter().find(|o| {
+                    text.get(*o..)
+                        .and_then(|s| s.chars().next())
+                        .is_some_and(|c| !c.is_whitespace())
+                })?;
+                Some(l.position_for(edge) + point(px(1.), px(6.)))
+            })
+            .collect()
+    })
+}
+
+/// The ink the carried run's first word is painted with this frame.
+fn v4_carried_ink(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<f32> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let carried = e
+            .text_drag_preview_texts_debug()
+            .map(|(_, _, _, carried)| carried)?;
+        let units = e.text_drag_preview_ink_debug()?;
+        units
+            .iter()
+            .find(|(range, _)| range.start <= carried.start && carried.start < range.end)
+            .map(|(_, opacity)| *opacity)
+    })
+}
+
+/// Row 1 to row 2 to row 3 and back, at Gentle and Playful: every step lands
+/// at full ink, and a step made mid-glide continues the ink it was painted
+/// with instead of flashing to full.
+#[gpui::test]
+fn text_drag_v4_ink_chain_rows_forward_and_back(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    motion::hold_frame_clock();
+    for level in [Level::Off, Level::Gentle, Level::Playful] {
+        for mid in [false, true] {
+            for back in [false, true] {
+                let (ws, cx, block) = v4_hold_run_at(cx, &note, "Habits are", 700., level);
+                let aims = v4_row_aims(&ws, cx, block, &[1, 2, 3]);
+                assert_eq!(aims.len(), 3, "{level:?} mid {mid} back {back}: three rows");
+                let mut seq = aims;
+                if back {
+                    seq.reverse();
+                }
+                // A leg's first paint ignores the frozen clock for 2 ms of
+                // wall time. Hold that guard's clock here and step it by hand:
+                // one draw registers the new legs at the held time, the next
+                // draw reads the frozen age. A real sleep would make the
+                // result depend on how fast the build queue drew the frame.
+                let mut prev_ink: Option<f32> = None;
+                for (i, aim) in seq.iter().enumerate() {
+                    cx.simulate_mouse_move(
+                        *aim,
+                        Some(gpui::MouseButton::Left),
+                        gpui::Modifiers::none(),
+                    );
+                    // The registering frame: its ink must be the ink painted
+                    // before the move, not the fade's floor.
+                    draw(cx, &ws, (700., 900.));
+                    let registered = v4_carried_ink(&ws, cx);
+                    if mid
+                        && i > 0
+                        && let (Some(before), Some(now)) = (prev_ink, registered)
+                    {
+                        assert!(
+                            (now - before).abs() <= 0.2,
+                            "{level:?} back {back} step {i}: the retarget flashed ink {before:.3} -> {now:.3}"
+                        );
+                    }
+                    let last = i + 1 == seq.len();
+                    let age = if last { 160 } else { 80 };
+                    motion::freeze(Some(Duration::from_millis(age)));
+                    motion::advance_frame_clock(Duration::from_millis(3));
+                    draw(cx, &ws, (700., 900.));
+                    if last {
+                        v4_assert_rest_ink(&ws, cx, &format!("{level:?} back {back} step {i}"));
+                        let rest = v4_carried_ink(&ws, cx);
+                        if let Some(rest) = rest {
+                            assert!(
+                                (rest - 1.).abs() < 1e-3,
+                                "{level:?} back {back} step {i}: the landed word rests at ink {rest}"
+                            );
+                        }
+                    }
+                    prev_ink = v4_carried_ink(&ws, cx);
+                }
+            }
+        }
+    }
+    motion::release_frame_clock();
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// Home is a slot like any other: out to a word, back to the run's own
+/// seam, release mid-glide home. The preview is the source text, the drop
+/// edits nothing, undo has no step, and the words paint at their own places.
+#[gpui::test]
+fn text_drag_v4_home_is_a_slot_like_any_other(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    let (ws, cx, block, press, source) = v4_glide_common_start(cx, &note, "Habits are");
+    let source_text = body_text(&ws, cx, block);
+    // Out to a slot: the held preview is an edit.
+    let aim = v4_glide_aim(&ws, cx, block, "matters");
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let away = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .map(|(_, _, text, _)| text.plain_text())
+        .expect("the away preview");
+    assert_ne!(
+        away.trim(),
+        source_text.trim(),
+        "out to a slot is a preview edit"
+    );
+    // Back home: the pointer is on the run's own seam, so the preview is the source.
+    cx.simulate_mouse_move(
+        press,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    motion::freeze(Some(Duration::from_millis(80)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let home = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+        })
+        .map(|(_, _, text, _)| text.plain_text())
+        .expect("the home preview");
+    assert_eq!(
+        home.trim(),
+        source_text.trim(),
+        "home holds the source text"
+    );
+    // Mid-glide home: the words are still between the away place and their own.
+    let mid = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let moving = mid.iter().any(|(index, b)| {
+        source.iter().any(|(j, s)| {
+            *index == *j
+                && ((s.origin.x - b.origin.x).abs() > px(0.5)
+                    || (s.origin.y - b.origin.y).abs() > px(0.5))
+        })
+    });
+    assert!(moving, "the words are still gliding home");
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(!text_drag_active(&ws, cx), "the release ends the drag");
+    // The landing is its own 160 ms glide; the settled frame is what must
+    // paint every word at its own place.
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(body_text(&ws, cx, block), source_text, "home drops no edit");
+    let undo = ws.update(cx, |w, cx| {
+        let editor = w.editor.clone().expect("the note");
+        editor.update(cx, |e, _| e.core.undo())
+    });
+    assert!(!undo, "home leaves no undo step");
+    let landed = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let landed: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        landed.into_iter().collect();
+    for (index, s) in &source {
+        if let Some(l) = landed.get(index) {
+            assert!(
+                (s.origin.x - l.origin.x).abs() <= px(0.5)
+                    && (s.origin.y - l.origin.y).abs() <= px(0.5),
+                "glyph {index} paints at its own place after home"
+            );
+        }
+    }
+    v4_assert_rest_ink(&ws, cx, "home rest");
+}
+
+/// At -> Home -> At, with the first glide landed before the return: each
+/// retarget pairs from the painted places, Home holds the source text, and
+/// the final drop is one edit. Off has no glide but must still land on the
+/// same slot.
+#[gpui::test]
+fn text_drag_v4_at_home_at_chain(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    motion::hold_frame_clock();
+    for level in [Level::Off, Level::Gentle, Level::Playful] {
+        let (ws, cx, block) = v4_hold_run_at_named(
+            cx,
+            &note,
+            &format!("chain-{level:?}"),
+            "Habits are",
+            1440.,
+            level,
+        );
+        let source = body_text(&ws, cx, block);
+        let at = source.find("Habits are").expect("the run");
+        let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+        // At: the preview is the moved paragraph.
+        let away = v4_glide_aim(&ws, cx, block, "matters");
+        cx.simulate_mouse_move(away, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        motion::freeze(Some(Duration::from_millis(80)));
+        motion::advance_frame_clock(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        let away_text = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_preview_texts_debug()
+                    .map(|(_, _, text, _)| text.plain_text())
+            })
+            .expect("the away preview");
+        assert_ne!(
+            away_text.trim(),
+            source.trim(),
+            "{level:?}: the first At slot changes the preview text"
+        );
+
+        // Home: the run is back at its own seam and the first glide has
+        // landed, so this is the retarget after a landing.
+        cx.simulate_mouse_move(
+            press,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        motion::freeze(Some(Duration::from_millis(300)));
+        motion::advance_frame_clock(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        let home_text = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_preview_texts_debug()
+                    .map(|(_, _, text, _)| text.plain_text())
+            })
+            .expect("the home preview");
+        assert_eq!(
+            home_text.trim(),
+            source.trim(),
+            "{level:?}: Home holds the source text"
+        );
+        v4_assert_rest_ink(&ws, cx, &format!("{level:?} home rest"));
+
+        // At again: a second slot after the Home landing.
+        let back = v4_glide_aim(&ws, cx, block, "matters");
+        cx.simulate_mouse_move(back, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        motion::freeze(Some(Duration::from_millis(80)));
+        motion::advance_frame_clock(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        let second = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_preview_texts_debug()
+                    .map(|(_, _, text, _)| text.plain_text())
+            })
+            .expect("the second At preview");
+        assert_ne!(
+            second.trim(),
+            source.trim(),
+            "{level:?}: the second At slot changes the preview text"
+        );
+        cx.simulate_mouse_up(back, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        motion::freeze(Some(Duration::from_millis(300)));
+        motion::advance_frame_clock(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            body_text(&ws, cx, block).trim(),
+            second.trim(),
+            "{level:?}: the drop writes only the shown preview"
+        );
+        let undo = ws.update(cx, |w, cx| {
+            w.editor
+                .clone()
+                .expect("the note")
+                .update(cx, |e, _| e.core.undo())
+        });
+        assert!(undo, "{level:?}: the At drop is one undoable edit");
+        v4_assert_rest_ink(&ws, cx, &format!("{level:?} final rest"));
+    }
+    motion::release_frame_clock();
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// A scroll and a taller block above move the held words with the page in the
+/// same frame: the words keep their place in the paragraph, never glide back
+/// to an old screen place, and an unchanged slot starts no legs at all.
+#[gpui::test]
+fn text_drag_v4_scroll_and_above_height_do_not_start_a_glide(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    let (ws, cx, block) = v4_hold_run_at(cx, &note, "Habits are", 1440., motion::Level::Playful);
+    let aim = v4_glide_aim(&ws, cx, block, "matters");
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    v4_assert_rest_ink(&ws, cx, "before the scroll");
+    let carried_at = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_texts_debug()
+                .map(|(_, _, _, carried)| carried.start)
+        })
+    };
+    let carried_y = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, at: Option<usize>| {
+        let at = at?;
+        painted_glyphs_at(ws, cx, block, (1440., 900.))
+            .into_iter()
+            .find(|(i, _)| *i == at)
+            .map(|(_, b)| f32::from(b.origin.y))
+    };
+    let origin_top = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .cache
+                .borrow()
+                .get(&block)
+                .map(|l| f32::from(l.bounds.top()))
+        })
+    };
+    let requests = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_glide_requests()
+        })
+    };
+    // A 2 px scroll keeps the pointer's slot; only the page origin moves.
+    motion::freeze(Some(Duration::ZERO));
+    let before_at = carried_at(&ws, cx);
+    let before_y = carried_y(&ws, cx, before_at);
+    let before_top = origin_top(&ws, cx);
+    let req = requests(&ws, cx);
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, _| e.page.scroll_by(px(2.)));
+        }
+    });
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let after_at = carried_at(&ws, cx);
+    let after_y = carried_y(&ws, cx, after_at);
+    let after_top = origin_top(&ws, cx);
+    assert_eq!(
+        requests(&ws, cx),
+        req,
+        "a scroll with the same slot starts no glide of the held paragraph"
+    );
+    assert_eq!(
+        before_y.zip(after_y).map(|(a, b)| b - a),
+        before_top.zip(after_top).map(|(a, b)| b - a),
+        "the held words move with the page in the same frame"
+    );
+    // A block above changes height by two lines; any slot re-read must still
+    // carry the old paragraph place, not the old screen place.
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let above = block_with_text(&ws, cx, "When an adult says");
+    motion::freeze(Some(Duration::ZERO));
+    let before_at = carried_at(&ws, cx);
+    let before_y = carried_y(&ws, cx, before_at);
+    let before_top = origin_top(&ws, cx);
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, cx| {
+                e.core.sel = delu_doc::editor::core::Selection::caret(
+                    delu_doc::editor::core::Pos::new(above, 0),
+                );
+                e.core.insert_text("\n\n");
+                cx.notify();
+            });
+        }
+    });
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let after_at = carried_at(&ws, cx);
+    let after_y = carried_y(&ws, cx, after_at);
+    let after_top = origin_top(&ws, cx);
+    assert_eq!(
+        before_y.zip(after_y).map(|(a, b)| b - a),
+        before_top.zip(after_top).map(|(a, b)| b - a),
+        "a taller block above moves the held words with their paragraph, not the old screen"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (1440., 900.));
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// A landing whose block is not painted (scrolled out) ends on the motion
+/// clock instead of asking for frames forever.
+#[gpui::test]
+fn text_drag_v4_landing_ends_when_not_painted(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    for level in [
+        motion::Level::Off,
+        motion::Level::Gentle,
+        motion::Level::Playful,
+    ] {
+        let (ws, cx, block) = v4_hold_run_at_named(
+            cx,
+            &note,
+            &format!("gone-{level:?}"),
+            "Habits are",
+            1440.,
+            level,
+        );
+        let _ = block;
+        let aim = v4_glide_aim(&ws, cx, block, "matters");
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        motion::freeze(Some(Duration::from_millis(80)));
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        // The paragraph leaves the painted window before the landing's first
+        // prepared frame.
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                ed.update(cx, |e, _| e.page.scroll_by(px(4000.)));
+            }
+        });
+        motion::freeze(Some(Duration::from_millis(300)));
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        for _ in 0..3 {
+            frame(&ws, cx);
+        }
+        assert!(
+            !ws.read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_landing_present()
+            }),
+            "a landing whose block is not painted ends by its deadline ({level:?})"
+        );
+    }
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// An outside edit under a landing must not paint the old byte ranges over the
+/// new text: the table is dropped and the text paints plainly.
+#[gpui::test]
+fn text_drag_v4_landing_drops_stale_ranges_after_an_edit(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    for level in [
+        motion::Level::Off,
+        motion::Level::Gentle,
+        motion::Level::Playful,
+    ] {
+        let (ws, cx, block) = v4_hold_run_at_named(
+            cx,
+            &note,
+            &format!("typing-{level:?}"),
+            "Habits are",
+            1440.,
+            level,
+        );
+        let aim = v4_glide_aim(&ws, cx, block, "matters");
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        motion::freeze(Some(Duration::from_millis(80)));
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        // Type at the paragraph before the landing's first prepared frame.
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                ed.update(cx, |e, cx| {
+                    e.core.sel = delu_doc::editor::core::Selection::caret(
+                        delu_doc::editor::core::Pos::new(block, 0),
+                    );
+                    e.core.insert_text("X");
+                    cx.notify();
+                });
+            }
+        });
+        motion::freeze(Some(Duration::from_millis(50)));
+        std::thread::sleep(Duration::from_millis(3));
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            !ws.read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_landing_present()
+            }),
+            "an edit under the landing ends it at once ({level:?})"
+        );
+        let ink = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_landing_ink_debug()
+        });
+        assert!(
+            ink.as_ref().is_none_or(|units| units.is_empty()),
+            "the stale ranges are dropped, not painted over the new text: {ink:?}"
+        );
+        // The first glyph paints at the new layout's place, not a stale offset.
+        let glyphs = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+        let first = glyphs.iter().find(|(i, _)| *i == 0).map(|(_, b)| *b);
+        let place = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let cache = e.cache.borrow();
+            cache
+                .get(&block)
+                .and_then(|l| l.rects_for(0..1).first().copied())
+        });
+        if let (Some(first), Some(place)) = (first, place) {
+            assert!(
+                (first.origin.x - place.origin.x).abs() <= px(0.5),
+                "the new text paints where it is laid out: {first:?} vs {place:?}"
+            );
+        }
+    }
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// A new drag started 50 ms after a drop ends the landing, on the dropped
+/// paragraph and on another one.
+#[gpui::test]
+fn text_drag_v4_new_drag_after_a_drop_ends_the_landing(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!(
+        "# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n\nA short last paragraph below the moved one.\n"
+    );
+    for level in [
+        motion::Level::Off,
+        motion::Level::Gentle,
+        motion::Level::Playful,
+    ] {
+        for same in [true, false] {
+            let (ws, cx, block) = v4_hold_run_at_named(
+                cx,
+                &note,
+                &format!("newdrag-{same}-{level:?}"),
+                "Habits are",
+                1440.,
+                level,
+            );
+            let aim = v4_glide_aim(&ws, cx, block, "matters");
+            cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+            std::thread::sleep(Duration::from_millis(3));
+            draw(cx, &ws, (1440., 900.));
+            motion::freeze(Some(Duration::from_millis(80)));
+            std::thread::sleep(Duration::from_millis(3));
+            draw(cx, &ws, (1440., 900.));
+            cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+            motion::freeze(Some(Duration::from_millis(50)));
+            std::thread::sleep(Duration::from_millis(3));
+            draw(cx, &ws, (1440., 900.));
+            let target = if same {
+                block
+            } else {
+                block_with_text(&ws, cx, "A short last paragraph")
+            };
+            let text = body_text(&ws, cx, target);
+            let needle = if same { "Nobody" } else { "short" };
+            let at = text.find(needle).expect("the new run");
+            select_text(&ws, cx, target, at, at + needle.len());
+            draw(cx, &ws, (1440., 900.));
+            let press = caret_point(&ws, cx, target, at + 2) + point(px(1.), px(6.));
+            cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+            assert!(
+                !ws.read_with(cx, |w, cx| {
+                    w.editor
+                        .as_ref()
+                        .expect("the note")
+                        .read(cx)
+                        .text_landing_present()
+                }),
+                "the press ends the previous landing (same {same}, {level:?})"
+            );
+            cx.simulate_mouse_move(
+                press + point(px(24.), px(0.)),
+                Some(gpui::MouseButton::Left),
+                gpui::Modifiers::none(),
+            );
+            draw(cx, &ws, (1440., 900.));
+            assert!(
+                text_drag_active(&ws, cx),
+                "a new drag starts during the landing (same {same}, {level:?})"
+            );
+            cx.simulate_keystrokes("escape");
+            draw(cx, &ws, (1440., 900.));
+        }
+    }
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// Releasing mid-glide drops at the shown slot and lands on the shown places:
+/// the first frame after the release is the held frame, and the landing ends
+/// on the drop.
+#[gpui::test]
+fn text_drag_v4_release_mid_glide_lands_on_the_shown_slot(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    let (ws, cx, block, _press, source_glyphs) = v4_glide_common_start(cx, &note, "Habits are");
+    let aim = v4_glide_aim(&ws, cx, block, "matters");
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    motion::freeze(Some(Duration::from_millis(80)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let held = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let preview_text = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_preview_texts_debug()
+            .map(|(_, _, text, _)| text.plain_text())
+            .expect("the preview")
+    });
+    // The shown slot moved the words away from their source places.
+    let a = v4_sorted_positions(&source_glyphs);
+    let b = v4_sorted_positions(&held);
+    let away = a
+        .iter()
+        .zip(&b)
+        .filter(|(s, h)| (s.0 - h.0).abs() > 1. || (s.1 - h.1).abs() > 1.)
+        .count();
+    assert!(
+        away > 0,
+        "the slot change moved the words before the release"
+    );
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let first = v4_glyphs_frame(&ws, cx, block);
+    // No jump at the release: the first normal frame paints the held places.
+    let held: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        held.into_iter().collect();
+    assert_eq!(
+        first.len(),
+        held.len(),
+        "the first frame paints the same glyphs"
+    );
+    for (index, b) in &first {
+        let h = held.get(index).expect("the held glyph");
+        assert!(
+            (b.origin.x - h.origin.x).abs() <= px(0.5)
+                && (b.origin.y - h.origin.y).abs() <= px(0.5),
+            "glyph {index} jumped at the release: {h:?} -> {b:?}"
+        );
+    }
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let settled = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let settled: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        settled.into_iter().collect();
+    let mut moved = 0;
+    for (index, b) in &first {
+        let s = settled.get(index).expect("the landed glyph");
+        if (b.origin.x - s.origin.x).abs() > px(0.5) || (b.origin.y - s.origin.y).abs() > px(0.5) {
+            moved += 1;
+        }
+    }
+    assert!(
+        moved > 0,
+        "the release interrupted a moving glide: the landing finished it"
+    );
+    assert_eq!(
+        body_text(&ws, cx, block),
+        preview_text,
+        "the drop is the shown slot's text"
+    );
+    assert!(!text_drag_active(&ws, cx), "the release ends the drag");
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// Back (Esc) mid-glide returns the words to the source places, starting from
+/// the held places: no jump, and the run is at its source again.
+#[gpui::test]
+fn text_drag_v4_back_mid_glide_returns_home(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    let (ws, cx, block, _press, source_glyphs) = v4_glide_common_start(cx, &note, "Habits are");
+    let original = body_text(&ws, cx, block);
+    let aim = v4_glide_aim(&ws, cx, block, "matters");
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    motion::freeze(Some(Duration::from_millis(80)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let held = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    cx.simulate_keystrokes("escape");
+    let first = v4_glyphs_frame(&ws, cx, block);
+    // The cancel restores the source text, whose byte indexes differ from the
+    // preview's; the words' painted places are what must not jump.
+    let a = v4_sorted_positions(&held);
+    let b = v4_sorted_positions(&first);
+    assert_eq!(a.len(), b.len(), "the glide home paints the same glyphs");
+    for (i, (h, f)) in a.iter().zip(&b).enumerate() {
+        assert!(
+            (h.0 - f.0).abs() <= 0.5 && (h.1 - f.1).abs() <= 0.5,
+            "glyph {i} jumped when the drag cleared: {h:?} -> {f:?}"
+        );
+    }
+    motion::freeze(Some(Duration::from_millis(240)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        original,
+        "the source text is back"
+    );
+    let home = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let home: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        home.into_iter().collect();
+    let source: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        source_glyphs.into_iter().collect();
+    for (index, b) in &source {
+        let h = home.get(index).expect("the source glyph");
+        assert!(
+            (b.origin.x - h.origin.x).abs() <= px(0.5)
+                && (b.origin.y - h.origin.y).abs() <= px(0.5),
+            "glyph {index} did not come home: {b:?} -> {h:?}"
+        );
+    }
+    assert!(!text_drag_active(&ws, cx), "Esc clears the drag");
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// A second slot mid-glide starts from the painted places: the first frame
+/// after the retarget is the frame before it, and the new place is reached.
+#[gpui::test]
+fn text_drag_v4_retarget_mid_glide_does_not_jump(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    let (ws, cx, block, _press, _source_glyphs) = v4_glide_common_start(cx, &note, "Habits are");
+    let aim = v4_glide_aim(&ws, cx, block, "matters");
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    motion::freeze(Some(Duration::from_millis(80)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let held = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    // A second slot, still in the same paragraph. The slot moves the run, so
+    // the preview text's byte indexes change; compare the painted places.
+    let aim2 = v4_glide_aim(&ws, cx, block, "drawing");
+    cx.simulate_mouse_move(aim2, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    let first = v4_glyphs_frame(&ws, cx, block);
+    let a = v4_sorted_positions(&held);
+    let b = v4_sorted_positions(&first);
+    assert_eq!(a.len(), b.len(), "the retarget paints the same glyphs");
+    for (i, (h, f)) in a.iter().zip(&b).enumerate() {
+        assert!(
+            (h.0 - f.0).abs() <= 0.5 && (h.1 - f.1).abs() <= 0.5,
+            "glyph {i} jumped on the retarget: {h:?} -> {f:?}"
+        );
+    }
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    let end = painted_glyphs_at(&ws, cx, block, (1440., 900.));
+    let c = v4_sorted_positions(&end);
+    let d = v4_sorted_positions(&first);
+    assert_eq!(c.len(), d.len(), "the landed frame paints the same glyphs");
+    let mut moved = 0;
+    for (e, f) in c.iter().zip(&d) {
+        if (e.0 - f.0).abs() > 1. || (e.1 - f.1).abs() > 1. {
+            moved += 1;
+        }
+    }
+    assert!(moved > 0, "the retarget glided to the second slot");
+    // The shown slot is a drop the paragraph accepts.
+    cx.simulate_mouse_up(aim2, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(!text_drag_active(&ws, cx), "the drag ends");
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// A slot change that adds or removes a line moves the rows below by one
+/// painted row shift, gliding with the words; the second paragraph's glyphs
+/// all carry the same offset, and land on the drop's layout.
+#[gpui::test]
+fn text_drag_v4_row_shift_moves_the_blocks_below_together(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!(
+        "# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n\nA short last paragraph below the moved one.\n"
+    );
+    let run = "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap";
+    motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    let (ws, cx) = open_files(cx, &[("row-shift".to_owned(), note)]);
+    draw(cx, &ws, (390., 1800.));
+    motion::set_reflow_for_test(true);
+    motion::freeze(Some(Duration::ZERO));
+    draw(cx, &ws, (390., 1800.));
+    let first = block_with_text(&ws, cx, run);
+    let below = block_with_text(&ws, cx, "A short last paragraph");
+    let text = body_text(&ws, cx, first);
+    let at = text.find(run).expect("the run");
+    let source_height = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        cache
+            .get(&first)
+            .expect("the source layout")
+            .bounds
+            .size
+            .height
+    });
+    let before = painted_glyphs_at(&ws, cx, below, (390., 1800.));
+    select_text(&ws, cx, first, at, at + run.len());
+    draw(cx, &ws, (390., 1800.));
+    let press = caret_point(&ws, cx, first, at + 2) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(24.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 1800.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    // Find a slot whose preview gains or loses a line: only then do the rows
+    // below move.
+    let candidates = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let stable = e
+            .text_drag_preview_texts_debug()
+            .map(|(_, stable, _, _)| stable)
+            .expect("the preview");
+        let cache = e.cache.borrow();
+        let l = cache.get(&first).expect("the stable layout");
+        let mut starts = vec![];
+        for (i, c) in stable.text.char_indices() {
+            if c.is_whitespace() {
+                let s = i + c.len_utf8();
+                if s < stable.text.len() && !stable.text[s..].trim().is_empty() {
+                    starts.push(s);
+                }
+            }
+        }
+        starts
+            .iter()
+            .map(|s| l.position_for(*s) + point(px(1.), px(6.)))
+            .collect::<Vec<_>>()
+    });
+    let mut chosen = None;
+    for aim in &candidates {
+        cx.simulate_mouse_move(*aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        draw(cx, &ws, (390., 1800.));
+        let height = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_height_debug()
+        });
+        if let Some(h) = height
+            && (h - source_height).abs() > px(0.5)
+        {
+            chosen = Some(*aim);
+            break;
+        }
+    }
+    let aim = chosen.expect("a slot that changes the paragraph's height");
+    // Already aimed: the glide started at the previous frame's place.
+    std::thread::sleep(Duration::from_millis(3));
+    motion::freeze(Some(Duration::from_millis(80)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (390., 1800.));
+    let mid = painted_glyphs_at(&ws, cx, below, (390., 1800.));
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (390., 1800.));
+    let end = painted_glyphs_at(&ws, cx, below, (390., 1800.));
+    let before: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        before.into_iter().collect();
+    let mid: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        mid.into_iter().collect();
+    let end: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        end.into_iter().collect();
+    let mut shift: Option<f32> = None;
+    let mut moved = 0;
+    for (index, b) in &before {
+        let m = mid
+            .get(index)
+            .expect("the mid frame paints the last paragraph");
+        let e = end
+            .get(index)
+            .expect("the landing paints the last paragraph");
+        let dy = f32::from(m.origin.y) - f32::from(b.origin.y);
+        let total = f32::from(e.origin.y) - f32::from(b.origin.y);
+        if total.abs() > 1. {
+            moved += 1;
+            assert!(
+                dy.abs() < total.abs() - 0.5,
+                "the last paragraph jumped with the row shift: {dy:.1} of {total:.1}"
+            );
+        }
+        match shift {
+            Some(prev) => assert!(
+                (dy - prev).abs() <= 0.5,
+                "the last paragraph's words move by different offsets: {prev:.1} vs {dy:.1}"
+            ),
+            None => shift = Some(dy),
+        }
+    }
+    assert!(moved > 0, "the slot change moved the last paragraph");
+    // The landing is the drop: the below rows at the new paragraph's height.
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (390., 1800.));
+    let dropped = painted_glyphs_at(&ws, cx, below, (390., 1800.));
+    let dropped: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        dropped.into_iter().collect();
+    for (index, e) in &end {
+        let d = dropped.get(index).expect("the dropped glyph");
+        assert!(
+            (e.origin.x - d.origin.x).abs() <= px(0.5)
+                && (e.origin.y - d.origin.y).abs() <= px(0.5),
+            "the below rows jumped at the drop: glyph {index} {e:?} -> {d:?}"
+        );
+    }
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
+/// Wall-clock bench: the frame a slot change costs, on a normal paragraph
+/// and a 30k-character one. Run with `--ignored --nocapture`.
+#[gpui::test]
+#[ignore = "wall-clock bench: run with --ignored --nocapture"]
+fn frame_cost_of_a_slot_change(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::{Duration, Instant};
+    let big = "alpha beta gamma delta ".repeat(1500);
+    for (name, body) in [("normal", V4_P2.to_owned()), ("30k", big)] {
+        motion::set_test_level(Some(motion::Level::Playful));
+        let note = format!("# N\n\n{body}\n");
+        let (ws, cx) = open_files(cx, &[(format!("slot-cost-{name}"), note)]);
+        draw(cx, &ws, (1440., 900.));
+        motion::set_reflow_for_test(true);
+        motion::freeze(Some(Duration::ZERO));
+        let needle = if name == "normal" { "Nobody" } else { "alpha" };
+        let block = block_with_text(&ws, cx, needle);
+        let text = body_text(&ws, cx, block);
+        let at = text.find(needle).expect("the run");
+        let run = at..(at + needle.len() + 10).min(text.len());
+        select_text(&ws, cx, block, run.start, run.end);
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            press + point(px(24.), px(0.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        let aims = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let stable = e
+                .text_drag_preview_texts_debug()
+                .map(|(_, stable, _, _)| stable)
+                .expect("the preview");
+            let cache = e.cache.borrow();
+            let l = cache.get(&block).expect("the stable layout");
+            let mut starts = vec![];
+            for (i, c) in stable.text.char_indices().take(2000) {
+                if c.is_whitespace() {
+                    let s = i + c.len_utf8();
+                    if s < stable.text.len() {
+                        starts.push(s);
+                    }
+                }
+            }
+            let band = (l.bounds.top() + px(4.))..(l.bounds.top() + px(160.));
+            let mut out: Vec<_> = starts
+                .iter()
+                .filter_map(|s| {
+                    let p = l.position_for(*s);
+                    band.contains(&p.y).then(|| p + point(px(1.), px(6.)))
+                })
+                .collect();
+            out.truncate(12);
+            out
+        });
+        let mut times = Vec::new();
+        for aim in aims {
+            cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+            let t = Instant::now();
+            frame(&ws, cx);
+            times.push(t.elapsed().as_secs_f64() * 1000.);
+        }
+        assert!(!times.is_empty(), "{name}: no slots were timed");
+        times.sort_by(|a, b| a.total_cmp(b));
+        let p50 = times[times.len() / 2];
+        let p95 = times[(times.len() * 95 / 100).min(times.len() - 1)];
+        let max = times[times.len() - 1];
+        println!(
+            "slot change {name}: {} frames, p50 {p50:.2} ms, p95 {p95:.2} ms, max {max:.2} ms",
+            times.len()
+        );
+        motion::freeze(None);
+        motion::set_reflow_for_test(false);
+        motion::set_test_level(None);
+    }
+}
+
+/// Once the glide lands nothing asks for a frame.
+#[gpui::test]
+fn text_drag_v4_glide_frames_stop_after_landing(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    use std::time::Duration;
+    let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
+    let (ws, cx, block, _press, _source_glyphs) = v4_glide_common_start(cx, &note, "Habits are");
+    let aim = v4_glide_aim(&ws, cx, block, "matters");
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_moving_debug()
+        }),
+        "the glide has landed"
+    );
+    // A landed glide starts no leg and asks for no frame of its own. (The
+    // window may still have unrelated rest timers; count the glide's starts.)
+    let before = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_glide_requests()
+        })
+        .expect("the held preview");
+    frame(&ws, cx);
+    let after = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_glide_requests()
+        })
+        .expect("the held preview");
+    assert_eq!(after, before, "a landed glide starts no frame");
+    motion::freeze(None);
+    motion::set_reflow_for_test(false);
+    motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn text_drag_v4_held_is_dropped_1000_playful(cx: &mut TestAppContext) {
     v4_held_frame_is_the_dropped_paragraph(cx, crate::design::motion::Level::Playful, 1000.);

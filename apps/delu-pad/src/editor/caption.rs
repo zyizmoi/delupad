@@ -179,6 +179,8 @@ fn caption_label(id: BlockId, text: &str) -> RichTextElement {
         paint_glyphs: true,
         place_equations: true,
         tint: None,
+        preview_glide: None,
+        landing_glide: None,
         show_caret: false,
         block_caret: false,
         line_select: false,
