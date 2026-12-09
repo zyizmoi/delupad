@@ -88,6 +88,7 @@ impl RenderOnce for Separator {
 pub struct Item {
     base: Div,
     title: SharedString,
+    title_selector: Option<&'static str>,
     description: Option<SharedString>,
     actions: Vec<AnyElement>,
 }
@@ -106,9 +107,16 @@ impl Item {
         Item {
             base: div(),
             title: title.into(),
+            title_selector: None,
             description: None,
             actions: vec![],
         }
+    }
+    /// A debug selector on the title text, so render tests can compare a row's left edge with
+    /// another row's (the Item's own box includes padding and would hide a padding bug).
+    pub fn title_debug_selector(mut self, selector: &'static str) -> Self {
+        self.title_selector = Some(selector);
+        self
     }
     pub fn description(mut self, s: Option<impl Into<SharedString>>) -> Self {
         self.description = s.map(Into::into);
@@ -121,9 +129,19 @@ impl RenderOnce for Item {
         let Item {
             base: mut d,
             title,
+            title_selector,
             description,
             actions,
         } = self;
+        let title_row = div()
+            .text_size(px(g.text))
+            .line_height(px(g.text * 1.375))
+            .text_color(color::foreground())
+            .child(label(title));
+        let title_row = match title_selector {
+            Some(selector) => title_row.debug_selector(move || selector.into()),
+            None => title_row,
+        };
         let caller = std::mem::take(d.style());
         let mut d = d
             .w_full()
@@ -142,13 +160,7 @@ impl RenderOnce for Item {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(g.text))
-                            .line_height(px(g.text * 1.375))
-                            .text_color(color::foreground())
-                            .child(label(title)),
-                    )
+                    .child(title_row)
                     .when_some(description, |d, s| {
                         d.child(
                             div()

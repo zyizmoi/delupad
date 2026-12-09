@@ -191,7 +191,7 @@ impl Workspace {
                         self,
                         tr(
                             "找不到这篇文档：它可能已被移走或删除，或者所在的文件夹不在侧栏里",
-                            "Document not found: it may have been moved or deleted, or its folder isn't in the sidebar",
+                            "Note not found: it may have been moved or deleted, or its folder isn't in the sidebar",
                         ),
                         cx,
                     );
@@ -213,7 +213,7 @@ impl Workspace {
                         self,
                         tr(
                             "已打开文档，但找不到那个块：文档可能已经改过",
-                            "Opened the document, but the block wasn't found: the document may have changed",
+                            "Opened the note, but the block wasn't found: the note may have changed",
                         ),
                         cx,
                     )

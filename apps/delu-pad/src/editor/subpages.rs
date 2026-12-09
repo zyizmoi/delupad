@@ -104,7 +104,7 @@ impl R<'_> {
                     .text_color(Theme::text_caption())
                     .child(crate::settings::tr(
                         "此文件夹中没有其他文档",
-                        "No other documents in this folder",
+                        "No other notes in this folder",
                     )),
             );
         }

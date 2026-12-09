@@ -312,7 +312,7 @@ impl Editor {
                 .font_weight(FontWeight::LIGHT)
                 .text_color(Theme::caption())
                 .text_center()
-                .child(caption_placeholder(kind).to_string())
+                .child(crate::settings::text(caption_placeholder(kind)).to_string())
                 .into_any_element()
         } else {
             let parts = caption_parts(&text);
@@ -460,6 +460,24 @@ impl Editor {
     }
 }
 
+#[cfg(test)]
+mod english_caption_tests {
+    use super::{CaptionKind, caption_placeholder};
+
+    /// N3: an empty code/image block's caption is app copy, so it goes through the localizer before
+    /// it reaches the read-only label.
+    #[test]
+    fn empty_captions_are_english() {
+        assert_eq!(
+            crate::settings::text(caption_placeholder(CaptionKind::Code)),
+            "Enter code block name"
+        );
+        assert_eq!(
+            crate::settings::text(caption_placeholder(CaptionKind::Image)),
+            "Enter image caption"
+        );
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::{CaptionKind, CaptionPart, caption_parts, caption_rich, captions_in};

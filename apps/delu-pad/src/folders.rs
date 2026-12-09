@@ -116,7 +116,7 @@ impl Workspace {
             Err(e) => {
                 self.status = crate::app::SaveStatus::Failed(crate::localized_format!(
                     "新建失败：{}",
-                    "Could not create document: {}",
+                    "Could not create note: {}",
                     crate::settings::diagnostic(&e.to_string())
                 ))
             }
@@ -133,11 +133,7 @@ impl Workspace {
                 } else {
                     "新建文档"
                 },
-                if markdown {
-                    "New Markdown"
-                } else {
-                    "New document"
-                },
+                if markdown { "New Markdown" } else { "New note" },
             ),
         );
         cx.notify();
@@ -521,7 +517,7 @@ impl Workspace {
     /// The kinds the 新建 menu makes, in order: id, illustration, label, what it makes.
     fn create_list() -> Vec<(&'static str, &'static str, &'static str, Make)> {
         vec![
-            ("create-document", "doc", tr("文档", "Document"), Make::Doc),
+            ("create-document", "doc", tr("文档", "Note"), Make::Doc),
             ("create-markdown", "markdown", "Markdown", Make::Markdown),
             (
                 "create-folder",
@@ -899,11 +895,12 @@ impl Workspace {
                             })
                             .when(create, |d| {
                                 d.child(
-                                    row("fr-new-doc", "doc", tr("新建文档", "New document"))
-                                        .on_click(cx.listener(move |w, _, window, cx| {
+                                    row("fr-new-doc", "doc", tr("新建文档", "New note")).on_click(
+                                        cx.listener(move |w, _, window, cx| {
                                             w.row_menu = None;
                                             w.new_child(&doc, window, cx);
-                                        })),
+                                        }),
+                                    ),
                                 )
                                 .child(
                                     row("fr-new-folder", "folder", tr("新建文件夹", "New folder"))

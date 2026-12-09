@@ -819,7 +819,7 @@ impl Workspace {
                         .sized(crate::design::ButtonSize::Tool)
                         .rounded_full()
                         .opacity(reveal)
-                        .tip(crate::settings::tr("新建文档", "New document"), None)
+                        .tip(crate::settings::tr("新建文档", "New note"), None)
                         .child(
                             crate::design::icon(
                                 "plus",
