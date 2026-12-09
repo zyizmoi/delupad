@@ -549,6 +549,16 @@ impl Cadence {
         }
     }
 
+    /// One line under the cadence control: the consequence of the selected row.
+    #[must_use]
+    pub fn consequence(self) -> &'static str {
+        match self {
+            Cadence::Paragraph => "Reads after each paragraph. You can change this later.",
+            Cadence::FiveMinutes => "Reads while you write, at most every 5 minutes.",
+            Cadence::OnAsk => "Reads only when you press Check me.",
+        }
+    }
+
     /// The reader mode this cadence runs. One table: the top bar's menu, the settings control and
     /// the bridge all go through it (B2-10).
     #[must_use]
