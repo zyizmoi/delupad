@@ -23,26 +23,7 @@ fn c(t: Token) -> gpui::Hsla {
 
 /// "2 min ago", "yesterday" or "28 Nov" for a library row, from the file's modified time.
 pub(crate) fn when_at(m: u64) -> String {
-    let now = delu_doc::time::now();
-    if m == 0 {
-        return String::new();
-    }
-    let day = |s: u64| {
-        let (y, mo, d, ..) = delu_doc::time::civil(s);
-        (y, mo, d)
-    };
-    let age = now.saturating_sub(m);
-    if age < 3600 * 24 && day(m) == day(now) {
-        return crate::delu_reader::state::ago((now * 1000) as i64, (m * 1000) as i64);
-    }
-    if age < 3600 * 48 && now.saturating_sub(86_400) / 86_400 == m / 86_400 {
-        return "yesterday".into();
-    }
-    let (_, mo, d, ..) = delu_doc::time::civil(m);
-    const MON: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    format!("{d} {}", MON[(mo.clamp(1, 12) - 1) as usize])
+    crate::ui::when(m)
 }
 
 /// Row metrics: the phone's library rows and the tablet sidebar's, both at touch density.
@@ -237,6 +218,13 @@ impl DrawerFlow {
         });
     }
 
+    /// A new press proves the previous gesture is over: drop a release that never arrived, so a
+    /// phantom claim cannot hold the drawer open after the next close.
+    pub(crate) fn let_go(&mut self) {
+        self.drag = None;
+        self.flinging = false;
+    }
+
     /// One frame: advances a settle or lets a still finger's edge settle flat. True when another
     /// frame is due.
     pub(crate) fn tick(&mut self) -> bool {
@@ -288,7 +276,17 @@ impl DrawerFlow {
     /// while the drawer owns the pan.
     pub(crate) fn drag_by(&mut self, dx: f32, dy: f32, width: f32, phase: TouchPhase) -> bool {
         if phase == TouchPhase::Started {
+            // A new gesture's slop and speed are its own: never accumulate onto a drag whose
+            // release was lost.
             self.flinging = false;
+            self.drag = Some(DrawerDrag {
+                spent_x: 0.,
+                spent_y: 0.,
+                claimed: false,
+                last_p: self.p,
+                v: 0.,
+                at: web_time::Instant::now(),
+            });
         }
         if self.flinging {
             return false;
@@ -1214,6 +1212,7 @@ impl Workspace {
             );
         let search = div()
             .id("lib-search")
+            .debug_selector(|| "lib-search".into())
             .flex_none()
             .mx(px(14.))
             .mt(px(2.))
@@ -1232,9 +1231,10 @@ impl Workspace {
             .cursor_text()
             .child(icon("dl-search", 18., ink3))
             .child("Search or jump to\u{2026}")
-            .on_click(cx.listener(|_, _, window, cx| {
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                cx.stop_propagation();
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
-            }));
+            });
         let footer = div()
             .flex_none()
             .debug_selector(|| "lib-footer".into())
@@ -1453,6 +1453,7 @@ impl Workspace {
             );
         let search = div()
             .id("sb-search")
+            .debug_selector(|| "sb-search".into())
             .flex_none()
             .mx(px(12.))
             .mt(px(4.))
@@ -1486,11 +1487,15 @@ impl Workspace {
                     .line_height(px(10.5))
                     .child(crate::shortcuts::keys("\u{2318} + K"))
             }))
-            .on_click(cx.listener(|w, _, window, cx| {
-                w.mobile.drawer = false;
-                w.mobile.notify_layer(cx);
-                window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
-            }));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, window, cx| {
+                    cx.stop_propagation();
+                    w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
+                    window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
+                }),
+            );
         let foot = div()
             .flex_none()
             .debug_selector(|| "sb-footer".into())
@@ -1603,6 +1608,10 @@ impl Workspace {
     pub(crate) fn sync_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.mobile.drawer;
         let was = std::mem::replace(&mut self.mobile.drawer_shown, open);
+        #[cfg(feature = "perf-hud")]
+        if open != was {
+            gpui::render_counts::set_trigger(if open { "drawer:open" } else { "drawer:close" });
+        }
         self.mobile.opening = open && !was;
         if self.mobile.opening {
             // The drawer takes the keys as it arrives, in this frame: the note cannot be typed
@@ -1722,7 +1731,7 @@ impl Workspace {
         // An event listener has no rendered view: `window.request_animation_frame()` would call
         // `current_view()` with an empty stack and panic (Android's swipe-close crash). The
         // workspace's own id is stable; notifying it asks for the same next frame without a paint.
-        let me = cx.entity_id();
+        let me = cx.entity().downgrade();
         let drawer = div()
             .id("drawer")
             .debug_selector(|| "mobile-drawer".into())
@@ -1734,44 +1743,91 @@ impl Workspace {
             // a press on it is the drawer's own: it never reaches the note beneath
             .occlude()
             .shadow(crate::design::shadow::popover())
+            // A fresh press proves the last touch is over, even if its release was lost.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, _, _| {
+                    w.mobile.drawer_flow.let_go();
+                }),
+            )
             .child(self.drawer_long_press(cx))
-            // a finger's pan: the drawer follows it, and a flick past halfway settles it shut
-            // (touch pans arrive as scroll events)
-            .on_scroll(cx.listener(move |w, ev: &gpui::ScrollEvent, window, cx| {
-                let d = match ev.delta {
-                    gpui::ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
-                    gpui::ScrollDelta::Lines(l) => (l.x * 16., l.y * 16.),
-                };
-                if matches!(
-                    ev.touch_phase,
-                    gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled
-                ) {
-                    // The finger is gone: forget its pan even when it was the list's vertical
-                    // scroll (unclaimed). A drag left behind would hold every later settle and
-                    // leave the drawer on screen after it was closed.
-                    let released = if w.mobile.drawer_flow.has_drag() {
-                        w.mobile.drawer_flow.release()
-                    } else {
-                        None
-                    };
-                    if released == Some(false) {
-                        w.mobile.drawer = false;
-                        w.mobile.notify_layer(cx);
-                    }
-                    if released.is_some() {
-                        App::notify(cx, me);
-                    }
-                } else if w
-                    .mobile
-                    .drawer_flow
-                    .drag_by(d.0, d.1, width, ev.touch_phase)
-                {
-                    cx.stop_propagation();
-                    window.refresh();
-                }
-            }))
             .child(side)
-            .children(edge);
+            .children(edge)
+            .child(
+                canvas(
+                    |bounds, _, _| bounds,
+                    move |_, _, window, _cx| {
+                        // A raw listener is not filtered by the live hit test: the drawer slides
+                        // out from under a touch's start point, but every step of that gesture
+                        // must still reach it. Painted last, its bubble listener runs before the
+                        // list's, so a claimed horizontal pan never scrolls the list.
+                        let me = me.clone();
+                        window.on_mouse_event(move |ev: &gpui::ScrollEvent, phase, window, cx| {
+                            if !phase.bubble() || ev.source != gpui::ScrollSource::Touch {
+                                return;
+                            }
+                            // Touch pans carry their start point in every phase; the gate is
+                            // checked once at Started, then remembered in `drawer_pan`.
+                            let start = ev.position;
+                            let inside = start.x >= px(0.) && start.x <= px(width * p);
+                            let d = match ev.delta {
+                                gpui::ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
+                                gpui::ScrollDelta::Lines(l) => (l.x * 16., l.y * 16.),
+                            };
+                            let (mut claimed, mut refresh, mut notice) = (false, false, false);
+                            let _ = me.clone().update(cx, |w, cx| {
+                                let tracked = &mut w.mobile.drawer_pan;
+                                match ev.touch_phase {
+                                    gpui::TouchPhase::Started => {
+                                        *tracked = None;
+                                        if !inside {
+                                            return;
+                                        }
+                                        *tracked = Some(start);
+                                    }
+                                    gpui::TouchPhase::Moved if *tracked == Some(start) => {}
+                                    gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled => {
+                                        if tracked.take().is_none() {
+                                            return;
+                                        }
+                                        // A finger that lifted (or a cancelled gesture) can never
+                                        // hold the drawer: an unclaimed pan is forgotten too.
+                                        let released = if w.mobile.drawer_flow.has_drag() {
+                                            w.mobile.drawer_flow.release()
+                                        } else {
+                                            None
+                                        };
+                                        if released == Some(false) {
+                                            w.mobile.drawer = false;
+                                            w.mobile.notify_layer(cx);
+                                        }
+                                        notice = released.is_some();
+                                        return;
+                                    }
+                                    _ => return,
+                                }
+                                if w.mobile
+                                    .drawer_flow
+                                    .drag_by(d.0, d.1, width, ev.touch_phase)
+                                {
+                                    claimed = true;
+                                    refresh = true;
+                                }
+                            });
+                            if claimed {
+                                cx.stop_propagation();
+                            }
+                            if refresh {
+                                window.refresh();
+                            }
+                            if notice {
+                                App::notify(cx, me.entity_id());
+                            }
+                        });
+                    },
+                )
+                .size(px(0.)),
+            );
         Some(
             div()
                 .absolute()
@@ -1785,6 +1841,12 @@ impl Workspace {
                         .inset_0()
                         .occlude()
                         .bg(c(Token::Ink).opacity(0.28 * p))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|w, _, _, _| {
+                                w.mobile.drawer_flow.let_go();
+                            }),
+                        )
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.mobile.drawer = false;
                             w.mobile.notify_layer(cx);

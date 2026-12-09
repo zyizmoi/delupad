@@ -1,0 +1,1414 @@
+//! Undo, save, the writing surface, IME and refused files.
+//!
+//! Tests moved verbatim from `app::render_tests`; library data is temporary.
+
+use super::{
+    block_with_text, body_text, draw, long_note, note_markdown, open, open_bytes_with, open_files,
+    open_with_note, open_with_text, overlap, painted_glyphs_at, quotes_of, select_text,
+    select_words, shape_of, utf16,
+};
+use crate::app::{View, Workspace};
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
+
+/// Filing a voice note into the open note reloads it from inside a click or a key handler, with this
+/// window on GPUI's stack: it must not read that window again ("already on the stack", then RefCell
+/// panics, and the app froze).
+#[gpui::test]
+fn refreshing_the_open_note_inside_an_update_does_not_re_enter(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|_window, cx| {
+        ws.update(cx, |w, cx| {
+            w.unsaved = false;
+            assert!(w.current.is_some());
+            assert!(w.refresh_external(None, cx));
+        })
+    });
+}
+
+/// A window coming forward catches up with an external edit even when the OS event stream missed
+/// it; the stat stamp keeps an unchanged note from being read again on every focus.
+#[gpui::test]
+fn a_focus_refresh_reads_the_open_note_only_when_its_stamp_moves(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let (path, blocks_before) = ws.read_with(cx, |w, cx| {
+        let id = w.current.clone().expect("the note is open");
+        let path = w.store.file_path(&id).expect("the note's file");
+        let blocks = w
+            .editor
+            .as_ref()
+            .expect("the editor")
+            .read(cx)
+            .core
+            .doc
+            .blocks
+            .len();
+        (path, blocks)
+    });
+    // The first focus records the stamp; a second one, with the file untouched, reads nothing.
+    assert!(ws.update(cx, |w, cx| w.refresh_external_on_focus(None, cx)));
+    assert!(ws.update(cx, |w, cx| w.refresh_external_on_focus(None, cx)));
+    // Another program edits the file while the watcher is silent: the next focus takes it in.
+    let mut edited = std::fs::read_to_string(&path).expect("the note");
+    edited.push_str("\nAn outside paragraph.\n");
+    std::fs::write(&path, edited).expect("written by another program");
+    assert!(ws.update(cx, |w, cx| w.refresh_external_on_focus(None, cx)));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.core.doc.blocks.len() > blocks_before,
+            "the editor shows the outside paragraph"
+        );
+    });
+}
+
+/// Backspace at the start of the first paragraph merges it into the title (with that setting
+/// on); Undo brings the text back, and the highlight and the margin note on it with it: the
+/// annotations of a byte-identical text sit where they sat, however the edit got there.
+#[gpui::test]
+fn undo_after_merging_a_paragraph_into_the_title_brings_the_marks_back(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    let mut prefs = crate::settings::prefs();
+    prefs.backspace_to_title = true;
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1360., 900.));
+    // a highlight on some words and a margin note of the author's on others
+    select_words(
+        &ws,
+        cx,
+        "everyone pays for parking whether or not they drive",
+    );
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    select_words(&ws, cx, "folklore, copied from one city");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_margin_note(window, cx)));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("mine", cx));
+        w.reader_note_submit(cx);
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..60 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+    }
+    cx.run_until_parked();
+    let (before, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
+    let shape_before = shape;
+    assert_eq!(shape.0, 1, "a highlight");
+    assert_eq!(shape.2, 0, "none detached");
+    assert!(
+        shape.1 >= 3,
+        "a note and a Delu card on each paragraph: {shape:?}"
+    );
+    let quotes_before = quotes_of(&ws, cx);
+
+    // the caret at the start of the first paragraph, and the real Backspace
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut first = None;
+            e.core.doc.for_each_block(|b| {
+                first = first.or(Some(b.id));
+            });
+            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
+        });
+    });
+    cx.update(|window, cx| {
+        let f = ws
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .focus
+            .clone();
+        window.focus(&f, cx);
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
+    let merged = ws.read_with(cx, note_markdown);
+    assert_ne!(
+        merged, before,
+        "Backspace merged the paragraph into the title"
+    );
+
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert!(
+        ws.read_with(cx, |w, _| shape_of(w).2) >= 3,
+        "the marks on the merged paragraph wait in the detached list"
+    );
+    // the save ran between the two edits: the file is named after the title, so it was renamed
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let (after, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
+    assert_eq!(after, before, "Undo brings the text back byte for byte");
+    assert_eq!(
+        shape, shape_before,
+        "and the highlight and the note with it"
+    );
+
+    // Redo and Undo again: the round trip holds
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let (after, shape) = ws.read_with(cx, |w, cx| (note_markdown(w, cx), shape_of(w)));
+    assert_eq!(after, before);
+    assert_eq!(shape, shape_before, "after Redo and Undo again");
+    assert_eq!(
+        quotes_of(&ws, cx),
+        quotes_before,
+        "every note on the words it was on"
+    );
+}
+
+/// A burst of keys schedules a save each time. Only the first changes what the shell shows
+/// ("saving…"), so only it notifies the Workspace: the top bar and status bar do not render per key.
+#[gpui::test]
+fn save_scheduling_notifies_the_shell_once_per_burst(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (1360., 900.));
+    let hits = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let seen = hits.clone();
+    cx.update(|_, cx| {
+        cx.observe(&ws, move |_, _| seen.set(seen.get() + 1))
+            .detach();
+    });
+    for _ in 0..5 {
+        ws.update_in(cx, |w, window, cx| w.schedule_save(window, cx));
+    }
+    assert_eq!(hits.get(), 1, "one notify for five keys");
+    // a save lands: the next key shows "saving…" again
+    ws.update(cx, |w, _| {
+        w.unsaved = false;
+        w.status = super::SaveStatus::Saved;
+    });
+    ws.update_in(cx, |w, window, cx| w.schedule_save(window, cx));
+    assert_eq!(hits.get(), 2);
+}
+
+/// P0 (web QA log, entry 21): with 退格键回到标题 on, Backspace at the start of a long first
+/// paragraph joined it into the title, and the file name (120 bytes at most) took the title's
+/// place on a reload: the rest of the paragraph was in neither the title nor the body. The title
+/// keeps every character, saved and loaded back from the disk; only the file name is shortened.
+#[gpui::test]
+fn backspace_joining_a_long_paragraph_into_the_title_loses_no_text(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let text = include_str!(
+        "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+    );
+    let (_, body) = delu_doc::markdown::front_matter(text);
+    let first = body.split("\n\n").next().expect("a first paragraph").trim();
+    let rest = body
+        .split("\n\n")
+        .nth(1)
+        .expect("a second block")
+        .trim_start_matches('#')
+        .trim();
+    assert!(first.chars().count() > 300, "a long first paragraph");
+    let (ws, cx) = open_with_text(cx, text);
+    let mut prefs = crate::settings::prefs();
+    prefs.backspace_to_title = true;
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut first = None;
+            e.core.doc.for_each_block(|b| {
+                first = first.or(Some(b.id));
+            });
+            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
+        });
+    });
+    cx.update(|window, cx| {
+        let f = ws
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .focus
+            .clone();
+        window.focus(&f, cx);
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    // what the editor holds, and what a fresh library read of the folder holds
+    let (shown, dir) = ws.read_with(cx, |w, cx| {
+        let id = w.current.clone().expect("open");
+        let dir = w
+            .store
+            .file_path(&id)
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .expect("a folder");
+        let title = w
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .core
+            .doc
+            .title
+            .text
+            .clone();
+        (title, dir)
+    });
+    let want = format!("Parking{first}");
+    assert_eq!(shown, want, "the editor's title holds the whole paragraph");
+    let mut store = delu_doc::store::Store::open_at(dir).expect("reopened");
+    let all = store.list();
+    assert_eq!(all.len(), 1, "one note");
+    let doc = store.load(&all[0].id).expect("loaded");
+    assert_eq!(
+        doc.title.text, want,
+        "after a reload the title still holds every character"
+    );
+    assert!(
+        doc.plain_text().contains(rest),
+        "and the body is the rest: {:?}",
+        doc.plain_text()
+    );
+    // the file name is the shortened slug; the whole title is in the file
+    let path = store.file_path(&all[0].id).expect("a file");
+    let stem = path
+        .file_stem()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    assert!(stem.len() <= 120, "a shortened file name: {stem}");
+    let on_disk = std::fs::read_to_string(&path).expect("read");
+    assert!(on_disk.contains(&want), "the title is in the file");
+    assert!(
+        on_disk.contains("tags: [cities, housing]"),
+        "the properties stay"
+    );
+}
+
+/// The autosave writes off the window's thread, one save at a time and in the order of the edits: text typed
+/// while one is on its way is not written by it, is not marked saved, and goes out in the next.
+#[gpui::test]
+fn a_background_save_lands_in_order_with_the_edits_typed_meanwhile(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    fn type_text(ws: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str) {
+        ws.update_in(cx, |w, window, cx| {
+            let ed = w.editor.clone().expect("editor");
+            ed.update(cx, |e, _| {
+                let mut last = None;
+                e.core.doc.for_each_block(|b| {
+                    if b.kind.has_text() {
+                        last = Some((b.id, b.text.len()));
+                    }
+                });
+                let (id, n) = last.expect("a paragraph");
+                e.core.sel = Selection::caret(Pos::new(id, n));
+                e.core.insert_text(text);
+            });
+            w.schedule_save(window, cx);
+        });
+    }
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    type_text(&ws, cx, "AAA");
+    ws.update_in(cx, |w, _window, cx| {
+        w.autosave(cx);
+        assert!(w.autosave.is_some(), "the save is on its way");
+    });
+    // typed while it is written
+    type_text(&ws, cx, "BBB");
+    cx.run_until_parked();
+    let first = std::fs::read_to_string(&path).expect("read");
+    assert!(first.contains("AAA") && !first.contains("BBB"), "{first}");
+    ws.read_with(cx, |w, _| {
+        assert!(w.autosave.is_none(), "it landed");
+        assert!(w.unsaved, "the later edit is not saved yet");
+        assert!(w.save_task.is_some(), "and the next save is due");
+    });
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let second = std::fs::read_to_string(&path).expect("read");
+    assert!(second.contains("AAABBB"), "{second}");
+    ws.read_with(cx, |w, _| {
+        assert!(!w.unsaved && w.autosave.is_none());
+        assert_eq!(w.status, super::SaveStatus::Saved);
+    });
+    // what the library holds is what the file says: a save from the window again changes nothing
+    ws.update(cx, |w, cx| assert!(w.flush(cx)));
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), second);
+}
+
+/// Two windows on one note (#488): the first has a background save on its way holding the text so far, types
+/// more (which the second shows), and the second saves that before the first one's write is made. The older
+/// text must not be written over the newer, neither window may read as saved while the disk is stale, and
+/// quitting then loses nothing.
+#[gpui::test]
+async fn a_background_save_never_writes_older_text_over_a_sibling_windows_newer_save(
+    cx: &mut TestAppContext,
+) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (a, cx) = open_with_note(cx);
+    draw(cx, &a, (1360., 900.));
+    let id = a.read_with(cx, |w, _| w.current.clone().expect("open"));
+    let path = a.read_with(cx, |w, _| w.store.file_path(&id).expect("a file"));
+    // the second window, on the same note
+    let b = cx
+        .update(|_window, app| {
+            app.open_window(gpui::WindowOptions::default(), |window, app| {
+                gpui::AppContext::new(app, |cx| Workspace::new(window, cx))
+            })
+        })
+        .await
+        .expect("a second window");
+    b.update(cx, |w, window, cx| w.open(&id, window, cx))
+        .expect("opened");
+    cx.run_until_parked();
+    let type_text = |cx: &mut VisualTestContext, text: &str| {
+        a.update_in(cx, |w, window, cx| {
+            let ed = w.editor.clone().expect("editor");
+            ed.update(cx, |e, _| {
+                let mut last = None;
+                e.core.doc.for_each_block(|b| {
+                    if b.kind.has_text() {
+                        last = Some((b.id, b.text.len()));
+                    }
+                });
+                let (id, n) = last.expect("a paragraph");
+                e.core.sel = Selection::caret(Pos::new(id, n));
+                e.core.insert_text(text);
+            });
+            w.schedule_save(window, cx);
+            w.sync_document(window, cx);
+        });
+    };
+    type_text(cx, "AAA");
+    a.update_in(cx, |w, _window, cx| {
+        w.autosave(cx);
+        assert!(w.autosave.is_some(), "the save is on its way");
+    });
+    // typed while it is on its way, and shown in the second window
+    type_text(cx, "BBB");
+    // the second window saves it first
+    b.update(cx, |w, _window, cx| {
+        assert!(w.unsaved, "the second window holds the edit");
+        assert!(w.flush(cx));
+    })
+    .expect("flushed");
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("read")
+            .contains("AAABBB"),
+        "the second window wrote it"
+    );
+    a.read_with(cx, |w, _| {
+        assert!(
+            w.unsaved,
+            "a window whose own save is on its way is not made clean by a sibling's"
+        );
+    });
+    cx.run_until_parked();
+    let text = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        text.contains("AAABBB"),
+        "the older text was written over the newer: {text}"
+    );
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("read")
+            .contains("AAABBB"),
+        "still the newer text"
+    );
+    a.read_with(cx, |w, _| {
+        assert!(!w.unsaved && w.autosave.is_none(), "settled");
+        assert_eq!(w.status, super::SaveStatus::Saved);
+    });
+    // quitting writes nothing older either
+    a.update(cx, |w, cx| assert!(w.flush(cx)));
+    b.update(cx, |w, _window, cx| assert!(w.flush(cx)))
+        .expect("flushed");
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("read")
+            .contains("AAABBB"),
+        "after both windows closed their saves"
+    );
+}
+
+/// Typing in a paragraph leaves the outline, the heading numbers and the cursor units as they were; a heading
+/// edit or a new block moves them (`catalogue::structure_key`).
+#[gpui::test]
+fn typing_in_a_paragraph_keeps_the_structure_and_a_heading_edit_moves_it(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\n## Quota\n\nCities copy the quota.\n\nSecond one.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("editor"));
+    let gen_of = |cx: &mut VisualTestContext| ed.read_with(cx, |e, _| e.struct_gen());
+    let before = gen_of(cx);
+    let at = |cx: &mut VisualTestContext, heading: bool| {
+        ed.update(cx, |e, cx| {
+            let mut pick = None;
+            e.core.doc.for_each_block(|b| {
+                let is_heading = matches!(b.kind, delu_doc::model::BlockKind::Heading { .. });
+                if is_heading == heading {
+                    pick = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = pick.expect("a block");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            e.core.insert_text("x");
+            cx.notify();
+        });
+    };
+    at(cx, false);
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(gen_of(cx), before, "a paragraph edit keeps the structure");
+    at(cx, true);
+    draw(cx, &ws, (1360., 900.));
+    assert!(gen_of(cx) > before, "a heading edit moves it");
+}
+
+/// A Hugo-style note: the author's `title: My Post` is theirs. Joining a long first paragraph
+/// into the title keeps every character through a reload (in Delu's own `delu-title:` key, as the
+/// file name is cut), leaves `title: My Post` and `date:` as they were, and Undo restores the
+/// file's exact bytes.
+#[gpui::test]
+fn a_long_title_beside_an_authors_title_key_keeps_every_character_and_undoes_exactly(
+    cx: &mut TestAppContext,
+) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let para = "Almost every new building in an American city arrives with a legal quota of parking spaces attached, and the numbers look like engineering, though they are closer to folklore. "
+        .repeat(2);
+    let para = para.trim();
+    let text = format!("---\ntitle: My Post\ndate: 2024-01-01\n---\n\n{para}\n\nSecond block.\n");
+    let (ws, cx) = open_with_text(cx, &text);
+    let mut prefs = crate::settings::prefs();
+    prefs.backspace_to_title = true;
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    draw(cx, &ws, (1360., 900.));
+    let path_now = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let id = w.current.clone().expect("open");
+            w.store.file_path(&id).expect("a file")
+        })
+    };
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..8 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(2));
+            cx.run_until_parked();
+        }
+    };
+    assert_eq!(
+        std::fs::read_to_string(path_now(&ws, cx)).expect("read"),
+        text,
+        "the file as the author wrote it"
+    );
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut first = None;
+            e.core.doc.for_each_block(|b| {
+                first = first.or(Some(b.id));
+            });
+            e.core.sel = Selection::caret(Pos::new(first.expect("a paragraph"), 0));
+        });
+    });
+    cx.update(|window, cx| {
+        let f = ws
+            .read(cx)
+            .editor
+            .as_ref()
+            .expect("editor")
+            .read(cx)
+            .focus
+            .clone();
+        window.focus(&f, cx);
+    });
+    cx.dispatch_action(crate::editor::keymap::Backspace);
+    cx.run_until_parked();
+    settle(cx);
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    let want = format!("Parking{para}");
+    let path = path_now(&ws, cx);
+    let dir = path.parent().expect("a folder").to_path_buf();
+    let on_disk = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        on_disk.contains("\ntitle: My Post\n"),
+        "the author's key: {on_disk}"
+    );
+    assert!(on_disk.contains("\ndate: 2024-01-01\n"), "{on_disk}");
+    let mut store = delu_doc::store::Store::open_at(dir).expect("reopened");
+    let all = store.list();
+    assert_eq!(all.len(), 1, "one note");
+    let doc = store.load(&all[0].id).expect("loaded");
+    assert_eq!(doc.title.text, want, "every character, after a reload");
+    drop(store);
+
+    // Undo: the title and the file are as they were, byte for byte
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    settle(cx);
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(path_now(&ws, cx)).expect("read"),
+        text,
+        "Undo restores the exact bytes"
+    );
+}
+
+/// QA 48 C12: the margin card's earlier note is drawn with its date when the library's file has
+/// one (the bundled fixture had lost it; the browser keeps a saved copy across builds, which the
+/// sample refresh in web.rs replaces). The drawn source line is asserted, not the lookup.
+#[gpui::test]
+fn a_dated_margin_source_is_drawn_with_its_date(cx: &mut TestAppContext) {
+    let note = "# In defence of boring software\n\nPick the dull tool and keep it for ten years.\n";
+    let annotation = r#"{"type":"created","event_id":"ev1","at":1,"annotation":{"id":"01QA48CARD00000000000000001","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{"exact":"Pick the dull tool and keep it for ten years.","prefix":"","suffix":"","start":36,"end":85},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{"note_id":"01QA48SRC","block_id":"b1","quote":"I kept the tool for six weeks."}]}}"#;
+    let files = [
+        (
+            "Essays/In defence of boring software".to_owned(),
+            format!("---\nid: 01QA48SELF\n---\n{note}"),
+        ),
+        (
+            "Essays/Why I quit tracking habits".to_owned(),
+            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
+                .to_owned(),
+        ),
+        (
+            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+            format!("{annotation}\n"),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "In defence of boring software")
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(
+        cx.debug_bounds("margin-source-dated").is_some(),
+        "the card's earlier note is drawn with its date"
+    );
+}
+
+/// A refused file is in the snapshot the rows read, the sidebar and the phone library draw
+/// with it, its row opens the explanation rather than a document, and its bytes never move.
+#[gpui::test]
+fn a_refused_file_is_badged_and_opens_the_explanation(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            (
+                "Parking.md",
+                b"# Parking\n\nCities copy the same parking quota.\n",
+            ),
+            ("Essays/Draft.md", &utf16("# Draft\n")),
+        ],
+        true,
+    );
+    let (path, before) = ws.read_with(cx, |w, _| {
+        assert_eq!(w.refused.len(), 1, "{:?}", w.refused);
+        assert_eq!(w.refused[0].rel, "Essays/Draft.md");
+        let p = w.refused[0].path.clone();
+        let bytes = std::fs::read(&p).expect("the refused file");
+        (p, bytes)
+    });
+    assert_eq!(before, utf16("# Draft\n"));
+    // The desktop tree draws with the group in it (§2), and its click opens the dialog.
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("refused-row").is_some(),
+        "the refused row is drawn"
+    );
+    ws.update_in(cx, |w, _window, cx| {
+        let current = w.current.clone();
+        w.open_refused(&path, cx);
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
+        // §4.2: the page behind it does not change.
+        assert_eq!(w.current, current);
+    });
+    // The dialog draws over the page without a GPUI debug assert, then closes back to it.
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.close_refused(cx);
+        assert!(w.refused_dialog.is_none());
+    });
+    // The phone's library draws too, with the group at the end of its list. The layout must be
+    // Compact before the view changes: at a wider one `shell_home` reopens a note on the next
+    // frame, and the phone library is never drawn.
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.view = View::Default;
+        w.mobile.drawer = false;
+        // A sidebar open in a narrow window widens it (`render_root`): the phone's library has none.
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("refused-row").is_some(),
+        "the phone row is drawn"
+    );
+    assert!(
+        cx.debug_bounds("refused-sentence").is_some(),
+        "the phone's sentence is drawn"
+    );
+    assert_eq!(std::fs::read(&path).expect("still there"), before);
+    assert_eq!(
+        delu_doc::not_utf8::NOT_UTF8_LABEL,
+        "Not UTF-8 — left untouched"
+    );
+    // Owner decision 3: the folder's own page shows the group too.
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == "Essays")
+            .map(|e| e.id.clone())
+            .expect("the folder is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&folder, window, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("folder-refusals").is_some(),
+        "the folder page shows the group"
+    );
+    assert_eq!(std::fs::read(&path).expect("still there"), before);
+}
+
+/// The notice is one toast per file per window session, and one toast for a batch (§3).
+#[gpui::test]
+fn the_notice_is_shown_once_per_file(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        true,
+    );
+    let count = |cx: &mut TestAppContext| {
+        let shown = cx.update(crate::design::toast::titles);
+        shown
+            .iter()
+            .filter(|t| *t == delu_doc::not_utf8::NOT_UTF8_LABEL)
+            .count()
+    };
+    assert_eq!(count(cx), 1, "the first list announces it");
+    // A second list with the same file says nothing new.
+    ws.update(cx, |w, cx| {
+        w.entries.set(w.store.list());
+        w.sort();
+        w.refresh_refusals(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(count(cx), 1);
+    // A second refused file is a second announcement.
+    let dir = ws.read_with(cx, |w, _| w.refused[0].path.parent().unwrap().to_path_buf());
+    std::fs::create_dir_all(dir.join("Letters")).expect("folder");
+    std::fs::write(dir.join("Letters/Old.md"), utf16("Old")).expect("second refusal");
+    ws.update(cx, |w, cx| {
+        w.entries.set(w.store.list());
+        w.sort();
+        w.refresh_refusals(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |w, _| w.refused.len()), 2);
+    assert_eq!(count(cx), 2);
+}
+
+/// Opening a refused id (a stale wikilink, a kept row) lands on the explanation, not the
+/// editor; the open note stays.
+#[gpui::test]
+fn try_open_on_a_refused_note_does_not_open_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        false,
+    );
+    let (id, path, before, current) = ws.read_with(cx, |w, _| {
+        let f = &w.refused[0];
+        (
+            f.id.clone(),
+            f.path.clone(),
+            std::fs::read(&f.path).unwrap(),
+            w.current.clone(),
+        )
+    });
+    let opened = ws.update_in(cx, |w, window, cx| w.try_open(&id, window, cx));
+    assert!(!opened);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.current, current, "nothing was opened instead");
+        assert_eq!(w.refused_dialog.as_deref(), Some(path.as_path()));
+    });
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+/// A note open while its file turns non-UTF-8: read-only, the unsaved text in 版本历史, and
+/// no save — ⌘S or otherwise — writes over the other program's bytes.
+#[gpui::test]
+fn an_open_note_that_turns_utf16_goes_read_only(cx: &mut TestAppContext) {
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[(
+            "Parking.md",
+            b"# Parking\n\nCities copy the same parking quota.\n",
+        )],
+        true,
+    );
+    cx.simulate_keystrokes("x");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| assert!(w.unsaved, "a change is pending"));
+    let path = ws.read_with(cx, |w, _| {
+        w.current
+            .as_deref()
+            .and_then(|id| w.store.file_path(id))
+            .expect("the open note's file")
+    });
+    let bytes = utf16("Parking");
+    std::fs::write(&path, &bytes).expect("another program wrote it");
+    // Even a save asked for now (`flush`) refuses: nothing is written.
+    assert!(ws.update(cx, |w, cx| w.flush(cx)));
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert!(ed.read_only && ed.locked, "the editor is read only");
+        assert!(!w.unsaved, "the buffer is parked, not pending");
+        let id = w.current.clone().unwrap();
+        let versions = w.store.with(Some(&id), |s| Ok(s.versions(&id))).unwrap();
+        assert!(!versions.is_empty(), "the unsaved text is in 版本历史");
+        assert!(w.refused.iter().any(|f| f.id == id));
+    });
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        bytes,
+        "the file is untouched"
+    );
+    // The watcher's look lands on the same place, and says so once.
+    let settled = ws.update(cx, |w, cx| w.refresh_external(None, cx));
+    assert!(!settled);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let shown = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        shown
+            .iter()
+            .any(|t| t == delu_doc::not_utf8::NOT_UTF8_LABEL),
+        "{shown:?}"
+    );
+}
+
+/// The four effects have a Playful path and an instant one; these tests take the
+/// Playful path. Another test running beside this one may leave the process-wide
+/// level elsewhere, so each sets it here.
+fn effect_test_playful() {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+}
+
+/// W2 "A caret that lands": a jump over a line glides on the frozen clock, from
+/// where the caret was through a point between, and lands exactly with no
+/// overlay left. The pure start/middle/end and Gentle/Off cases are in
+/// `editor::effects`; here the real editor paints it.
+#[gpui::test]
+fn writing_surface_a_caret_jump_glides_and_lands(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    let (near, far) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let ids: Vec<_> = e.core.units().iter().map(|u| u.id).collect();
+        (ids[1], ids[5])
+    });
+    // The caret on the first paragraph, placed without a jump of its own.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                delu_doc::editor::core::Selection::caret(delu_doc::editor::core::Pos::new(near, 0));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| e.scroll_to_block(far, cx));
+    });
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("caret-glide")
+        .expect("the caret starts at the paragraph it left");
+    motion::freeze(Some(motion::CARET_GLIDE / 2));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx
+        .debug_bounds("caret-glide")
+        .expect("the caret is on its way");
+    assert!(
+        mid.origin.y > start.origin.y && mid.origin.y < start.origin.y + px(400.),
+        "the glide travels down the page: {start:?} -> {mid:?}"
+    );
+    motion::freeze(Some(motion::CARET_GLIDE + Duration::from_millis(20)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("caret-glide").is_none(),
+        "the glide is over and the exact caret is drawn"
+    );
+    motion::freeze(None);
+}
+
+/// W3 "Paragraph fog": turning it on draws the paper veil over the rest of the
+/// page; off (on the settled clock) removes it at once and leaves no overlay.
+#[gpui::test]
+fn writing_surface_paragraph_fog_draws_outside_the_caret_and_off_clears_it(
+    cx: &mut TestAppContext,
+) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("paragraph-fog").is_some(),
+        "the page outside the paragraph carries the paper fog"
+    );
+    // Let the 240 ms crossfade settle, then turn it off: the fog is gone at once.
+    motion::freeze(Some(Duration::from_millis(300)));
+    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("paragraph-fog").is_none(),
+        "Off is the instant state: no fog at all"
+    );
+    motion::freeze(None);
+}
+
+/// W3's veils in the last frame: paper at the fog's alpha. The page's own paper
+/// is drawn at full alpha, so the two never collide.
+fn fog_veils(cx: &mut VisualTestContext) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    let veil = gpui::solid_background(
+        crate::theme::Theme::bg_body().opacity(crate::design::motion::FOG_ALPHA),
+    );
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|q| q.background == veil)
+            .map(|q| {
+                let (o, s) = (q.bounds.origin, q.bounds.size);
+                gpui::Bounds::new(
+                    point(px(o.x.as_f32() / scale), px(o.y.as_f32() / scale)),
+                    size(px(s.width.as_f32() / scale), px(s.height.as_f32() / scale)),
+                )
+            })
+            .collect()
+    })
+}
+
+/// The page at the note's top, its header shown.
+fn top_of_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        });
+    });
+    ws.update(cx, |_, cx| cx.notify());
+}
+
+/// Render the open note again: its cached view replays the last frame until its
+/// entity is notified, and the glyph probe records only glyphs a real paint walks.
+fn repaint_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = &w.editor {
+            ed.update(cx, |_, cx| cx.notify());
+        }
+    });
+}
+
+/// W3: the title is the header row, not a body block, so no veil covers its
+/// glyphs (design/motion.md, "W3 Paragraph fog": the veil lies over "the blocks
+/// outside the caret's paragraph"). Its placeholder and chips ride in the same
+/// row and are clear with it.
+fn assert_title_full_ink(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {
+    // The probe's tag is the block id, and the title's is 0, the tag every
+    // text element without one gets back: keep the glyphs inside the title's
+    // own line (the page's foot text is painted untagged).
+    let title_at = ws
+        .read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            e.cache
+                .borrow()
+                .get(&delu_doc::editor::core::TITLE)
+                .map(|l| l.bounds)
+        })
+        .expect("the title is laid out");
+    repaint_note(ws, cx);
+    // Not `painted_glyphs_at`: its per-index map keeps one glyph per byte index,
+    // and the page's untagged foot text paints over the title's indices after it.
+    gpui::start_glyph_probe();
+    draw(cx, ws, size);
+    let glyphs: Vec<(usize, gpui::Bounds<gpui::Pixels>)> = gpui::take_glyph_probe()
+        .into_iter()
+        .filter(|(tag, index, _, _)| {
+            *tag == delu_doc::editor::core::TITLE.0 && *index != usize::MAX
+        })
+        .map(|(_, index, origin, size)| (index, gpui::Bounds::new(origin, size)))
+        .filter(|(_, at)| overlap(&title_at, at))
+        .collect();
+    assert!(!glyphs.is_empty(), "the title's glyphs are painted");
+    let veils = fog_veils(cx);
+    for (index, at) in &glyphs {
+        assert!(
+            !veils.iter().any(|v| overlap(v, at)),
+            "the title's glyph {index} at {at:?} is under the fog"
+        );
+    }
+}
+
+/// W3: a body block outside the caret's paragraph still recedes into paper.
+fn assert_body_fogged(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    size: (f32, f32),
+) {
+    repaint_note(ws, cx);
+    let glyphs = painted_glyphs_at(ws, cx, block, size);
+    assert!(!glyphs.is_empty(), "the paragraph's glyphs are painted");
+    let veils = fog_veils(cx);
+    assert!(
+        glyphs
+            .iter()
+            .any(|(_, at)| veils.iter().any(|v| overlap(v, at))),
+        "the paragraph outside the caret's keeps the paper fog"
+    );
+}
+
+/// W3 "Paragraph fog": the veil is over body blocks only. With the caret writing
+/// a paragraph below the header, the title's glyphs stay at full ink through the
+/// settled veil and at Gentle, which jumps to the same state.
+#[gpui::test]
+fn writing_surface_paragraph_fog_leaves_the_title_at_full_ink(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use delu_doc::editor::core::{Pos, Selection};
+    use std::time::Duration;
+    const SIZE: (f32, f32) = (1360., 1000.);
+    let (ws, cx) = open_with_text(cx, &long_note());
+    // The note's own opening fade is over first: at full opacity the veil's
+    // paper is exactly the fog's colour, which is how the test finds it.
+    std::thread::sleep(Duration::from_millis(200));
+    draw(cx, &ws, SIZE);
+    // Start from no fog at all, then light it under the frozen clock: the
+    // crossfade's start lands after the freeze and settles on demand.
+    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
+    draw(cx, &ws, SIZE);
+    motion::freeze(Some(Duration::ZERO));
+    let (caret, fogged) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let units = e.core.units();
+        (
+            units.get(3).expect("a body paragraph").id,
+            units.get(2).expect("a body paragraph").id,
+        )
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(caret, 0));
+            e.changed(window, cx);
+        });
+    });
+    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
+    draw(cx, &ws, SIZE);
+    // Playful: settle the 240 ms crossfade with the caret already in the body.
+    motion::freeze(Some(motion::FOG_FADE + Duration::from_millis(16)));
+    draw(cx, &ws, SIZE);
+    draw(cx, &ws, SIZE);
+    // The caret's reveal may have moved the page; the header is what is read here.
+    top_of_note(&ws, cx);
+    draw(cx, &ws, SIZE);
+    assert_title_full_ink(&ws, cx, SIZE);
+    assert_body_fogged(&ws, cx, fogged, SIZE);
+    // Gentle jumps to the same state: the title is still not part of the veil.
+    motion::set_test_level(Some(motion::Level::Gentle));
+    draw(cx, &ws, SIZE);
+    draw(cx, &ws, SIZE);
+    assert_title_full_ink(&ws, cx, SIZE);
+    assert_body_fogged(&ws, cx, fogged, SIZE);
+    motion::freeze(None);
+}
+
+/// W3 "Paragraph fog": with the caret in the title itself, the title is at full
+/// ink and the body still fogs. The title being lit must not be what keeps the
+/// veil off it.
+#[gpui::test]
+fn writing_surface_paragraph_fog_leaves_the_title_at_full_ink_from_the_title(
+    cx: &mut TestAppContext,
+) {
+    effect_test_playful();
+    use crate::design::motion;
+    use delu_doc::editor::core::{Pos, Selection, TITLE};
+    use std::time::Duration;
+    const SIZE: (f32, f32) = (1360., 1000.);
+    let (ws, cx) = open_with_text(cx, &long_note());
+    std::thread::sleep(Duration::from_millis(200));
+    draw(cx, &ws, SIZE);
+    ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
+    draw(cx, &ws, SIZE);
+    motion::freeze(Some(Duration::ZERO));
+    let fogged = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core.units().get(2).expect("a body paragraph").id
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(TITLE, 0));
+            e.changed(window, cx);
+        });
+    });
+    ws.update(cx, |w, cx| w.set_paragraph_focus(true, false, cx));
+    draw(cx, &ws, SIZE);
+    motion::freeze(Some(motion::FOG_FADE + Duration::from_millis(16)));
+    draw(cx, &ws, SIZE);
+    draw(cx, &ws, SIZE);
+    top_of_note(&ws, cx);
+    draw(cx, &ws, SIZE);
+    assert_title_full_ink(&ws, cx, SIZE);
+    assert_body_fogged(&ws, cx, fogged, SIZE);
+    motion::freeze(None);
+}
+
+/// W5 "The typographer's blink": after a pause the mono hint appears beside the
+/// substituted em dash, and after its 700 ms it is gone.
+#[gpui::test]
+fn writing_surface_the_typographers_hint_waits_then_shows_and_goes(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use gpui::EntityInputHandler as _;
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (1360., 900.));
+    // The caret goes to the end of the body paragraph: an opening quote in the
+    // title would have text after it, and the hint never appears mid-word.
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = e.core.text_of(block).map_or(0, |t| t.len());
+        (block, end)
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = delu_doc::editor::core::Selection::caret(
+                delu_doc::editor::core::Pos::new(block, end),
+            );
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(None, "He said --", window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    let text = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        e.core
+            .text_of(e.core.sel.head.block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default()
+    });
+    assert!(
+        text.ends_with('\u{2014}'),
+        "the dashes became an em dash: {text:?}"
+    );
+    assert!(
+        cx.debug_bounds("typography-hint").is_none(),
+        "no hint before the writer pauses"
+    );
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    motion::freeze(Some(motion::MICRO));
+    // One frame may still be the one the timer landed after; the next draws the hint.
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    let probe = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.read(cx).typography_probe()
+    });
+    assert!(
+        cx.debug_bounds("typography-hint").is_some(),
+        "the pause passed: the hint is beside the glyph; probe {probe:?}"
+    );
+    motion::freeze(Some(motion::HINT + Duration::from_millis(20)));
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("typography-hint").is_none(),
+        "the hint has had its 700 ms and is gone"
+    );
+    motion::freeze(None);
+}
+
+/// QA 59: a composition the IME finishes without a text edit is committed text, and the smart
+/// punctuation runs on it then — Gboard's "..." stayed three dots. The commit also opens no undo
+/// step that does nothing: one Undo is one visible change, and Redo puts the glyph back.
+#[gpui::test]
+fn writing_surface_a_finalised_composition_runs_the_shortcuts(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (1360., 900.));
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = e.core.text_of(block).map_or(0, |t| t.len());
+        (block, end)
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+            e.replace_text_in_range(None, "He said ", window, cx);
+            // Gboard composes the three dots: they are in the document and marked. The IME
+            // finishes by clearing the composition, with no text edit.
+            e.replace_and_mark_text_in_range(None, "...", None, window, cx);
+            e.unmark_text(window, cx);
+        });
+    });
+    draw(cx, &ws, (1360., 900.));
+    let read = |cx: &mut VisualTestContext| -> String {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.read(cx)
+                .core
+                .text_of(block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default()
+        })
+    };
+    let after_commit = read(cx);
+    assert_eq!(
+        after_commit, "A paragraph.He said \u{2026}",
+        "the committed composition took the ellipsis"
+    );
+    // One tap, one visible change: the substitution's step first (the typed dots come back)...
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    let one = read(cx);
+    assert_eq!(
+        one, "A paragraph.He said ...",
+        "one Undo restores the typed dots"
+    );
+    // ...then the run that led to it; the commit left no step of its own.
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    let two = read(cx);
+    assert_eq!(two, "A paragraph.", "the next Undo takes the whole run");
+    // Redo is the mirror: the typed run, then the glyph.
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    let back = read(cx);
+    assert_eq!(back, one, "the first Redo restores the typed dots");
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    let again = read(cx);
+    assert_eq!(
+        again, after_commit,
+        "the next Redo restores the glyph, not the dots"
+    );
+}
+
+/// An InputConnection reset with the keyboard up reported the body paragraph's 281 UTF-16
+/// units while the caret was in a 13-unit heading. The old clamp turned that into a full-block
+/// delete; a range the editor never reported must leave both text and caret alone.
+#[gpui::test]
+fn an_ime_delete_past_the_heading_keeps_it(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# N\n\n## Where to look\n\nbody\n");
+    draw(cx, &ws, (390., 844.));
+    let heading = block_with_text(&ws, cx, "Where to look");
+    select_text(&ws, cx, heading, 0, 0);
+    draw(cx, &ws, (390., 844.));
+    let before = body_text(&ws, cx, heading);
+    assert_eq!(before, "Where to look");
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..281), "", window, cx)
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(body_text(&ws, cx, heading), before, "the heading is intact");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert_eq!(e.core.sel.head.block, heading, "the caret stayed put");
+        assert_eq!(e.core.sel.head.offset, 0);
+    });
+}
+
+/// The guard must refuse only ranges past the reported text, not a real select-all delete.
+#[gpui::test]
+fn select_all_then_delete_still_empties_the_block(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# N\n\n## Where to look\n\nbody\n");
+    draw(cx, &ws, (390., 844.));
+    let heading = block_with_text(&ws, cx, "Where to look");
+    select_text(&ws, cx, heading, 0, 13);
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..13), "", window, cx)
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, heading),
+        "",
+        "a real select-all delete lands"
+    );
+}
+
+/// The range is in UTF-16 units: one past an astral character's two units is stale, the exact
+/// length is the whole heading.
+#[gpui::test]
+fn an_ime_delete_counts_utf16_units(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# N\n\n## Hi 😀 there\n\nbody\n");
+    draw(cx, &ws, (390., 844.));
+    let heading = block_with_text(&ws, cx, "Hi 😀 there");
+    select_text(&ws, cx, heading, 0, 0);
+    let before = body_text(&ws, cx, heading);
+    assert_eq!(before.encode_utf16().count(), 11);
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..12), "", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, heading),
+        before,
+        "12 is one past the end"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..11), "", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(body_text(&ws, cx, heading), "", "11 is the whole heading");
+}
+
+/// A3 "The save pulse": one pear line sweeps along the status hairline over its
+/// 160 ms and is gone; the status word alone carries the state after.
+#[gpui::test]
+fn writing_surface_the_save_pulse_breathes_once(cx: &mut TestAppContext) {
+    effect_test_playful();
+    use crate::design::motion;
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| {
+        w.unsaved = false;
+        w.status = super::SaveStatus::Saved;
+        w.save_pulse = Some(motion::now());
+        w.last_save_pulse = Some(motion::now());
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    if let Some(start) = cx.debug_bounds("save-pulse") {
+        assert!(
+            start.size.width <= px(1.),
+            "it starts as a point: {start:?}"
+        );
+    }
+    motion::freeze(Some(Duration::from_millis(80)));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx.debug_bounds("save-pulse").expect("the breath is out");
+    assert!(
+        mid.size.width > px(100.),
+        "the pear line swept along the hairline: {mid:?}"
+    );
+    motion::freeze(Some(Duration::from_millis(200)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("save-pulse").is_none(),
+        "the 160 ms are over; nothing redraws"
+    );
+    motion::freeze(None);
+}

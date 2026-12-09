@@ -845,6 +845,16 @@ impl Workspace {
                             .on_click(cx.listener(move |_, _, _, cx| pick(cad, cx))),
                     );
             }
+            col = col.child(
+                div()
+                    .px(px(10.))
+                    .pb(px(8.))
+                    .text_size(px(12.5))
+                    .line_height(px(17.))
+                    .text_color(c(Token::Ink3))
+                    .debug_selector(|| "consent-cadence-note".into())
+                    .child(cadence.consequence()),
+            );
             return col;
         }
         let mut seg = div()
@@ -890,7 +900,14 @@ impl Workspace {
                     .on_click(cx.listener(move |_, _, _, cx| pick(cad, cx))),
             );
         }
-        seg
+        div().flex().flex_col().gap(px(6.)).child(seg).child(
+            div()
+                .text_size(px(12.5))
+                .line_height(px(17.))
+                .text_color(c(Token::Ink3))
+                .debug_selector(|| "consent-cadence-note".into())
+                .child(cadence.consequence()),
+        )
     }
 }
 

@@ -503,13 +503,13 @@ impl Workspace {
             menu = menu
                 .when(create, |menu| {
                     menu.child(
-                        row("rr-new-doc", "doc", tr("新建文档", "New document")).on_click(
-                            cx.listener(move |w, _, window, cx| {
+                        row("rr-new-doc", "doc", tr("新建文档", "New note")).on_click(cx.listener(
+                            move |w, _, window, cx| {
                                 w.row_menu = None;
                                 let md = w.quick_markdown(Some(&doc));
                                 w.create_doc(md, Some(doc.clone()), window, cx);
-                            }),
-                        ),
+                            },
+                        )),
                     )
                     .child(
                         row("rr-new-folder", "folder", tr("新建文件夹", "New folder")).on_click(
@@ -676,7 +676,7 @@ impl Workspace {
         };
         key.and_then(|k| tops.into_iter().find(|r| r.0 == k))
             .map(|r| r.1)
-            .unwrap_or_else(|| tr("我的文档", "My documents").to_string())
+            .unwrap_or_else(|| tr("我的文档", "My library").to_string())
     }
 
     /// What top-level folder `key` is called: its folder's name.

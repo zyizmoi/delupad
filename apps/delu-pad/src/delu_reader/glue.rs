@@ -213,6 +213,12 @@ fn resume_on_open() -> bool {
 fn mock_pause(spent: Duration) -> Duration {
     MOCK_STEP.min(MOCK_PACE_BUDGET.saturating_sub(spent))
 }
+
+/// Elapsed milliseconds on the executor clock, truncated the same way for both logged durations.
+fn elapsed_ms(started: Instant, now: Instant) -> u64 {
+    u64::try_from(now.saturating_duration_since(started).as_millis()).unwrap_or(u64::MAX)
+}
+
 /// The status line of a streaming run changes at most this often (Article 4).
 const PROGRESS_TICK: Duration = Duration::from_secs(1);
 /// How long the decision gate may take before the paragraph is let through.
@@ -1532,17 +1538,18 @@ impl Workspace {
         };
         let model = run.request().model.model.clone();
         let mock = self.reader.mock;
-        let Some(key) = self.reader.note_key().map(str::to_owned) else {
-            return;
-        };
+        let key = self.reader_key_for(run.path().as_str());
+        let started = cx.background_executor().now();
         let (cancel, cancelled) = futures::channel::oneshot::channel::<()>();
         self.reader.runs.insert(
             key.clone(),
             super::state::Run {
                 progress: Some(super::state::Progress::new(super::clock::now_ms())),
+                started_at: Some(started),
                 cancel: Some(cancel),
                 top: self.reader.top.clone(),
                 reserved: delu_ai::MicroUsd(0),
+                first_card_ms: None,
             },
         );
         self.reader.clear_notice(&key);
@@ -1560,7 +1567,6 @@ impl Workspace {
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            let t0 = super::clock::now_ms();
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<StreamEvent>();
             let call = {
                 let r = run.clone();
@@ -1619,7 +1625,8 @@ impl Workspace {
                     futures::future::Either::Right(_) => None,
                 }
             };
-            let ms = super::clock::now_ms().saturating_sub(t0);
+            let ms = elapsed_ms(started, cx.background_executor().now());
+
             match outcome {
                 Some(result) => {
                     let _ = this.update(cx, |w, cx| {
@@ -1720,12 +1727,19 @@ impl Workspace {
         if made == 0 {
             return;
         }
+        let now = cx.background_executor().now();
         let first = self
             .reader
             .runs
             .get(key)
             .and_then(|r| r.progress.as_ref())
             .is_some_and(|p| p.cards == 0);
+        if first {
+            let started = self.reader.runs.get(key).and_then(|r| r.started_at);
+            if let (Some(run), Some(started)) = (self.reader.runs.get_mut(key), started) {
+                run.first_card_ms = Some(elapsed_ms(started, now));
+            }
+        }
         if let Some(p) = self
             .reader
             .runs
@@ -1795,6 +1809,7 @@ impl Workspace {
             .map_or(0, |p| p.cards);
         let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
         let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
+        let first_card_ms = run_ui.as_ref().and_then(|r| r.first_card_ms);
         forget_interrupted(&CheckKey {
             top: run_top.clone(),
             note: key.to_owned(),
@@ -1803,7 +1818,7 @@ impl Workspace {
             self.reader.spend.borrow_mut().release_auto(reserved);
         }
         let notes_before = self.reader.cards.len();
-        self.reader_log_call(task, model, ms, &result);
+        self.reader_log_call(task, model, ms, first_card_ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
         let spent = match (&result, self.reader.mock) {
             (Ok(r), false) => {
@@ -1816,6 +1831,7 @@ impl Workspace {
         // A note deleted while its check was out has no line left and no result to store: the run
         // is settled as failed (nothing is written, no note file is made again).
         let live = self.entries.iter().any(|e| e.id == key);
+        let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
         let mut trouble = None;
         let mut landed_cards = 0;
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
@@ -1834,11 +1850,30 @@ impl Workspace {
         } else if live {
             trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
         }
+        if trouble.is_none()
+            && let Some(why) = failed_call.as_deref()
+        {
+            trouble = Some(why.to_owned());
+        }
         // The line is the run's own note's: a failure waits for that note on return, and a note
         // that is not on screen never shows this run as its own.
         match &trouble {
             Some(why) => self.reader_trouble_at(key, why.clone(), cx),
             None => self.reader.set_line_at(key, None),
+        }
+        // A manual failure is also a toast with one action the person can choose. Nothing retries
+        // on its own: a background read failing while someone writes stays on its note's line.
+        if manual
+            && live
+            && let Some(why) = trouble.clone()
+        {
+            let ws = cx.entity().downgrade();
+            let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why)
+                .worried()
+                .action("Try again", move |_window, cx| {
+                    let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));
+                });
+            self.show_toast_with(toast, cx);
         }
         let failed = trouble.is_some();
         if open {
@@ -1891,6 +1926,33 @@ impl Workspace {
         }
         self.reader.prune_parked();
         self.reader_evaluate(cx);
+    }
+
+    /// Test seam: settle a run the engine has already dropped, to pin the failure line.
+    #[cfg(test)]
+    pub(crate) fn reader_finish_for_test(
+        &mut self,
+        key: &str,
+        run: delu_reader::PendingRun,
+        model: &str,
+        task: &'static str,
+        ms: u64,
+        result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.reader_finish(key, run, model, task, ms, result, cx);
+    }
+
+    /// Test seam: put a run in flight so the engine settles it as discarded rather than lost.
+    #[cfg(test)]
+    pub(crate) fn seed_run_for_test(&mut self, key: &str) {
+        self.reader.runs.insert(
+            key.to_owned(),
+            super::state::Run {
+                top: self.reader.top.clone(),
+                ..super::state::Run::default()
+            },
+        );
     }
 
     /// Clears a check's end notice after [`super::state::NOTICE_MS`]. One timer, and no frame is
@@ -2100,7 +2162,7 @@ impl Workspace {
         self.reader.end_reply(key);
         let top = reply_top.unwrap_or_else(|| self.reader.top.clone());
         let model = pending.request().model.model.clone();
-        self.reader_log_call("argue_back", &model, ms, &result);
+        self.reader_log_call("argue_back", &model, ms, None, &result);
         if let (Ok(r), false) = (&result, self.reader.mock) {
             self.reader_spend(&model, &r.usage, cx);
         }
@@ -2150,9 +2212,12 @@ impl Workspace {
         task: &'static str,
         model: &str,
         ms: u64,
+        first_card_ms: Option<u64>,
         result: &Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
     ) {
         let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
+        // Cards are stamped before the call ends; keep the log's invariant even with a coarse clock.
+        let first_card_ms = first_card_ms.map(|f| f.min(ms));
         let cost_micro = delu_ai::PriceTable::bundled()
             .price_for(model)
             .map_or(0, |p| p.cost(&usage).0);
@@ -2161,6 +2226,7 @@ impl Workspace {
             task,
             model: model.to_owned(),
             ms,
+            first_card_ms,
             usage,
             cost_micro,
             error: result.as_ref().err().map(ToString::to_string),
@@ -2280,6 +2346,7 @@ impl Workspace {
                 task: "gate",
                 model: model.to_owned(),
                 ms: a.ms,
+                first_card_ms: None,
                 usage,
                 cost_micro,
                 error,
@@ -2712,101 +2779,122 @@ impl Workspace {
         Some((m.ann.clone(), s.block.0, m.range.clone(), text?))
     }
 
-    /// ⌘⇧Y: highlight the selection in pear yellow, or take the highlight off when the whole
-    /// selection is already highlighted.
-    pub(crate) fn reader_highlight(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    /// ⌘⇧Y and ⌘⇧K are the same action on the author's own marks. Every exit has a reason: a
+    /// failure goes to the worried mark on this note, not to a status line the shell can fold away.
+    pub(crate) fn reader_highlight(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reader_annotate(Kind::Highlight, window, cx);
+    }
+
+    /// ⌘⇧K: a margin note of your own on the selection, or on the highlight under the caret; on a
+    /// note under the caret it opens that note for editing.
+    pub(crate) fn reader_margin_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reader_annotate(Kind::Comment, window, cx);
+    }
+
+    fn reader_annotate(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(why) = self.reader_annotate_once(kind, window, cx) {
+            self.reader_trouble(why, cx);
+        }
+        self.reader_refresh(cx);
+    }
+
+    fn reader_annotate_once(
+        &mut self,
+        kind: Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let Some(path) = self.reader.path.clone() else {
-            return;
+            return Some("Open a note first".into());
         };
         self.reader_sync_now(cx);
+        if kind == Kind::Comment
+            && let Some((id, ..)) = self.reader_mark_at_caret(Kind::Comment, cx)
+        {
+            self.reader_edit_note(&id, window, cx);
+            return None;
+        }
         let spans = self.reader_selection(cx);
-        let portions: Vec<Portion> = spans
+        let mut targets = spans.clone();
+        if kind == Kind::Comment && targets.iter().all(|(_, r, _)| r.is_empty()) {
+            targets = self
+                .reader_mark_at_caret(Kind::Highlight, cx)
+                .map(|(_, b, r, t)| vec![(b, r, t)])
+                .unwrap_or_default();
+            if targets.is_empty() {
+                return Some("Select the words the note is about first".into());
+            }
+        }
+        let portions: Vec<Portion> = targets
             .iter()
             .map(|(b, r, _)| Portion {
                 block: *b,
                 range: r.clone(),
             })
             .collect();
-        let plan = own::plan_highlight(&portions, &self.reader_existing_highlights(cx));
-        let Some(b) = self.reader.bridge.as_mut() else {
-            return;
+        let plan = if kind == Kind::Highlight {
+            own::plan_highlight(&portions, &self.reader_existing_highlights(cx))
+        } else {
+            own::Plan {
+                add: portions,
+                remove: vec![],
+            }
         };
-        let mut err = None;
-        for id in &plan.remove {
-            if let Err(e) = b.remove(&path, &AnnotationId::new(id.as_str())) {
-                err = Some(e.to_string());
-            }
-        }
-        for p in &plan.add {
-            let Some((_, _, text)) = spans
-                .iter()
-                .find(|(blk, r, _)| *blk == p.block && *r == p.range)
-            else {
-                continue;
+        let mut why = None;
+        let mut made = None;
+        {
+            let Some(b) = self.reader.bridge.as_mut() else {
+                return Some("The reader is not ready yet".into());
             };
-            let (sel, before, after) = (
-                &text[p.range.clone()],
-                &text[..p.range.start],
-                &text[p.range.end..],
-            );
-            if let Err(e) = b.annotate_user(&path, Kind::Highlight, sel, before, after, "") {
-                err = Some(e.to_string());
+            for id in &plan.remove {
+                if let Err(e) = b.remove(&path, &AnnotationId::new(id.as_str())) {
+                    why = Some(e.friendly());
+                }
+            }
+            for p in &plan.add {
+                // A plan range is not necessarily a whole selected span: an overlap adds only its
+                for (range, block_text) in Self::annotation_spans(&targets, p) {
+                    let (sel, before, after) = (
+                        &block_text[range.clone()],
+                        &block_text[..range.start],
+                        &block_text[range.end..],
+                    );
+                    match b.annotate_user(&path, kind, sel, before, after, "") {
+                        Ok(id) if kind == Kind::Comment => made = Some(id),
+                        Ok(_) => {}
+                        Err(e) => why = Some(e.friendly()),
+                    }
+                }
             }
         }
-        if let Some(key) = self.reader.note_key().map(str::to_owned) {
-            self.reader.set_line_at(&key, err);
+        if let Some(id) = made {
+            self.reader.fresh = true;
+            self.reader_begin_edit(id.as_str(), "", window, cx);
         }
-        self.reader_refresh(cx);
+        why
     }
 
-    /// ⌘⇧K: a margin note of your own on the selection, or on the highlight under the caret; on a
-    /// note under the caret it opens that note for editing.
-    pub(crate) fn reader_margin_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.reader.path.clone() else {
-            return;
-        };
-        self.reader_sync_now(cx);
-        if let Some((id, ..)) = self.reader_mark_at_caret(Kind::Comment, cx) {
-            return self.reader_edit_note(&id, window, cx);
-        }
-        let target = self
-            .reader_selection(cx)
-            .into_iter()
-            .find(|(_, r, _)| !r.is_empty())
-            .or_else(|| {
-                self.reader_mark_at_caret(Kind::Highlight, cx)
-                    .map(|(_, b, r, t)| (b, r, t))
-            });
-        let Some((_, r, text)) = target else {
-            if let Some(key) = self.reader.note_key().map(str::to_owned) {
-                self.reader.set_line_at(
-                    &key,
-                    Some("Select the words the note is about first".into()),
-                );
+    /// The spans of `targets` covered by a plan portion: a containing span is sliced, and a portion
+    /// that crosses spans becomes one annotation per span, never a skipped gap.
+    fn annotation_spans<'a>(
+        targets: &'a [(u64, Range<usize>, String)],
+        p: &Portion,
+    ) -> Vec<(Range<usize>, &'a str)> {
+        let mut out = vec![];
+        for (block, r, text) in targets {
+            if *block != p.block {
+                continue;
             }
-            cx.notify();
-            return;
-        };
-        let Some(b) = self.reader.bridge.as_mut() else {
-            return;
-        };
-        match b.annotate_user(
-            &path,
-            Kind::Comment,
-            &text[r.clone()],
-            &text[..r.start],
-            &text[r.end..],
-            "",
-        ) {
-            Ok(id) => {
-                self.reader.fresh = true;
-                self.reader_begin_edit(id.as_str(), "", window, cx);
-            }
-            Err(e) => {
-                self.reader_trouble(e.friendly(), cx);
-                cx.notify();
+            let (mut start, mut end) = (r.start.max(p.range.start), r.end.min(p.range.end));
+            if let Some(words) = text.get(start..end) {
+                start += words.len() - words.trim_start().len();
+                end -= words.len() - words.trim_end().len();
+                if start < end {
+                    out.push((start..end, text.as_str()));
+                }
             }
         }
+        out
     }
 
     /// Opens a note of your own for rewriting.
