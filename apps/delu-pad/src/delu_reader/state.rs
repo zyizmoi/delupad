@@ -551,6 +551,8 @@ impl DeluReader {
             heights: Rc::default(),
             wake: None,
             sync_due: None,
+            pending_move: None,
+            move_history: Vec::new(),
             spend: {
                 let p = crate::settings::prefs().reader;
                 let mut s =

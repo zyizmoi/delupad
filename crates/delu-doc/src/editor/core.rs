@@ -9466,6 +9466,18 @@ mod tests {
             .find(|(id, _, _)| *id == a)
             .map(|(_, t, _)| t.plain_text())
             .expect("the source block");
+        let carried = preview
+            .carried
+            .iter()
+            .find(|(b, _)| *b == a)
+            .map(|(_, r)| r.clone())
+            .expect("the carried run");
+        eprintln!(
+            "carried {:?} = {:?}; selection {:?}",
+            carried,
+            held.get(carried.clone()),
+            preview.selection
+        );
         eprintln!("held {held:?}");
         assert_eq!(
             held,
