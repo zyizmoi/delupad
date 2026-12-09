@@ -185,6 +185,14 @@ pub(crate) fn handle_hit(p: (f32, f32), c: (f32, f32)) -> bool {
     (p.0 - c.0).abs() <= HANDLE_HIT / 2. && (p.1 - c.1).abs() <= HANDLE_HIT / 2.
 }
 
+/// Whether `p` is on the drawn knob at `c`: its 14 px circle with a finger's slack. A press here
+/// is the handle's whatever is painted under it, so a still finger never waits for a lift.
+pub(crate) fn knob_hit(p: (f32, f32), c: (f32, f32)) -> bool {
+    let r = KNOB / 2. + 2.;
+    let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+    dx * dx + dy * dy <= r * r
+}
+
 /// The knob centres for a selection: the start knob sits above the first line, the end knob
 /// below the last. `start` and `end` are caret (x, top) and line heights.
 pub(crate) fn knob_centres(

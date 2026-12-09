@@ -20,6 +20,13 @@ pub(crate) struct TouchGeometry {
 }
 
 impl Editor {
+    /// Whether `p` is on the selected text itself: the run a finger held there would lift. A
+    /// press on the selection's handle squares but off its glyphs is the handle's, not the text's.
+    pub(crate) fn touch_on_selection(&self, p: Point<Pixels>) -> bool {
+        self.pos_at(p)
+            .is_some_and(|(pos, _)| self.core.selection_holds(pos))
+    }
+
     /// A touch long press on already selected text lifts it for a move.
     /// Returns false when the press is not on a selection (the layer selects
     /// the word instead).

@@ -60,10 +60,11 @@ pub(crate) const NOTICE_MS: u64 = 4_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Notice {
     pub(crate) text: &'static str,
-    /// When it was set, ms on the app clock.
+    /// When its four seconds started (or ended, for a held one: the clock of the run's end).
     pub(crate) at_ms: u64,
-    /// The note it is about: another note takes it away at once.
-    pub(crate) path: Option<String>,
+    /// Its note was not on screen when the run ended: the four seconds start on the first frame
+    /// the note is, so a check that lands on the library still speaks when its writer returns.
+    pub(crate) held: bool,
 }
 
 /// What a Check me run has seen of its reply, for the status text. The text it shows is a snapshot
@@ -461,7 +462,9 @@ pub(crate) struct DeluReader {
     pub(crate) failures: HashMap<String, String>,
     /// The short end of a manual Check me that landed nothing ("nothing to add"), for a few
     /// seconds. One timer clears it; no frame is requested while it waits.
-    pub(crate) notice: Option<Notice>,
+    /// Each note's short end of a check, by note key: "nothing to add" belongs to the note it
+    /// was said on, so two checks that land on the library each keep their own.
+    pub(crate) notices: HashMap<String, Notice>,
     /// A newer Delu Pad changed this vault's data format: the reader reads, and writes nothing.
     pub(crate) read_only: bool,
     /// Measured card heights, by id.
@@ -543,7 +546,7 @@ impl DeluReader {
             window_sub: None,
             errors: HashMap::new(),
             failures: HashMap::new(),
-            notice: None,
+            notices: HashMap::new(),
             read_only: false,
             heights: Rc::default(),
             wake: None,
@@ -770,16 +773,59 @@ impl DeluReader {
     }
 
     /// The short end of a check, while the status line may show it: not during a read, not over a
-    /// failure or a hold, and never on another note than the one it is about.
+    /// failure or a hold, and never on another note than the note it was said on. A held notice
+    /// (its note was away when the check ended) waits for [`DeluReader::release_notice`].
     pub(crate) fn notice_text(&self) -> Option<&str> {
-        let n = self.notice.as_ref()?;
-        if self.reading() || self.read_only || self.consent_held {
-            return None;
-        }
-        if n.path.as_deref() != self.path.as_deref() {
+        let n = self.notices.get(self.note_key()?)?;
+        if n.held || self.reading() || self.read_only || self.consent_held {
             return None;
         }
         Some(n.text)
+    }
+
+    /// A check on `key` ended without a note: its line says so for four seconds, starting now if
+    /// the note is on screen, else when it is.
+    pub(crate) fn set_notice(
+        &mut self,
+        key: &str,
+        text: &'static str,
+        at_ms: u64,
+        on_screen: bool,
+    ) {
+        self.notices.insert(
+            key.to_owned(),
+            Notice {
+                text,
+                at_ms,
+                held: !on_screen,
+            },
+        );
+    }
+
+    /// Its note is on screen: a held notice starts its four seconds now. True when it did.
+    pub(crate) fn release_notice(&mut self, key: &str, at_ms: u64) -> bool {
+        match self.notices.get_mut(key) {
+            Some(n) if n.held => {
+                n.held = false;
+                n.at_ms = at_ms;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The four seconds are up (and no newer notice took this one's place). True when it went.
+    pub(crate) fn expire_notice(&mut self, key: &str, at_ms: u64) -> bool {
+        if self.notices.get(key).is_some_and(|n| n.at_ms == at_ms) {
+            self.notices.remove(key);
+            return true;
+        }
+        false
+    }
+
+    /// A new check on this note: its last short end is stale.
+    pub(crate) fn clear_notice(&mut self, key: &str) {
+        self.notices.remove(key);
     }
 
     /// The status line is saying that something Delu tried went wrong (a failed read, a model that
