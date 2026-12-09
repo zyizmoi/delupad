@@ -1150,6 +1150,9 @@ impl Workspace {
         let Some((path, md)) = self.reader_note(cx) else {
             return;
         };
+        if !self.reader_follow_rename(&path) {
+            return;
+        }
         let restore = self
             .reader
             .move_history
