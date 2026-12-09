@@ -54,6 +54,15 @@ fn draw(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) 
     }
 }
 
+/// One frame as the app's loop draws it: only the views that were told they changed. No resize,
+/// so a cached child that was never notified keeps last frame's paint (the phone's handles).
+fn plain_frame(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+}
+
 /// Draw until the workspace shows `view`, bounded. A surface's close is a Back deferred to after
 /// the event (navigation spec 9.2 and 9.3), so one frame is not a guarantee on a loaded machine
 /// (QA 56 follow-up: the Graph close was still one step behind under CI load).
@@ -10104,6 +10113,8 @@ fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut Test
     use std::time::Duration;
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    // The phone in a hand: the note is on screen and the window is the active one.
+    ws.update(cx, |w, _| w.reader.window_active = true);
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     let before = cx
@@ -22179,4 +22190,892 @@ fn text_drag_visits_blocks_on_gentle(cx: &mut TestAppContext) {
 #[gpui::test]
 fn text_drag_visits_blocks_off(cx: &mut TestAppContext) {
     text_drag_visits_blocks(cx, crate::design::motion::Level::Off);
+}
+
+/// Item 3 of the phone QA: the two handles are the selection's ends, so dragging one moves that
+/// knob with the finger and both sit on the selection after the release.
+#[gpui::test]
+fn phone_handles_follow_a_handle_drag_and_stay_after_it(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\none two three four five six seven eight nine ten\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let text = "one two three four five six seven eight nine ten";
+    let four = text.find("four").expect("four") + 2;
+    let ten = text.len();
+    // A real long press on "four" selects it (the handles appear).
+    let press = caret_point(&ws, cx, block, four) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(21),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(21),
+        phase: gpui::TouchPhase::Ended,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx, &ws, (390., 844.));
+    let knob = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} is drawn"));
+        point(b.left() + b.size.width / 2., b.top() + b.size.height / 2.)
+    };
+    let hs_before = knob(cx, "hs");
+    let he_before = knob(cx, "he");
+    // The end knob is dragged to "ten": its aim is the knob's height above the finger.
+    let target_line = caret_point(&ws, cx, block, ten);
+    let target = point(target_line.x, target_line.y + px(24.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(22),
+        phase: gpui::TouchPhase::Started,
+        position: he_before,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(22),
+        phase: gpui::TouchPhase::Moved,
+        position: target,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx, &ws, (390., 844.));
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert!(
+        selected.ends_with("ten"),
+        "the handle drag reached ten: {selected:?}"
+    );
+    let head = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .ordered()
+            .1
+    });
+    let line_height = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.cache
+            .borrow()
+            .get(&head.block)
+            .expect("the line")
+            .line_height
+    });
+    let expected_end =
+        caret_point(&ws, cx, block, head.offset) + point(px(0.), px(f32::from(line_height) + 8.));
+    let he_held = knob(cx, "he");
+    assert!(
+        (f32::from(he_held.x) - f32::from(expected_end.x)).abs() <= 2.
+            && (f32::from(he_held.y) - f32::from(expected_end.y)).abs() <= 2.,
+        "the end knob follows the selection while held: knob={he_held:?} end={expected_end:?} selected={selected:?}"
+    );
+    assert_eq!(knob(cx, "hs"), hs_before, "the start knob stays at four");
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(22),
+        phase: gpui::TouchPhase::Ended,
+        position: target,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx, &ws, (390., 844.));
+    let he_after = knob(cx, "he");
+    assert!(
+        (f32::from(he_after.x) - f32::from(expected_end.x)).abs() <= 2.
+            && (f32::from(he_after.y) - f32::from(expected_end.y)).abs() <= 2.,
+        "the end knob stays on the selection after the release: knob={he_after:?} end={expected_end:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Item 3 of the phone QA (020/021): a word selection is extended with the finger still down.
+/// The knobs are the selection's ends, so they move with it — while held and after the release.
+#[gpui::test]
+fn phone_knobs_follow_a_long_press_extend_and_stay_after_it(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let body = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november tango uniform victor whiskey";
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{body}\n"));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let golf = body.find("golf").expect("golf") + 2;
+    let tango = body.find("tango").expect("tango") + 3;
+    let press = caret_point(&ws, cx, block, golf) + point(px(1.), px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(41),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    let knob = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} is drawn"));
+        point(b.left() + b.size.width / 2., b.top() + b.size.height / 2.)
+    };
+    let hs_before = knob(cx, "hs");
+    let he_before = knob(cx, "he");
+    let target_line = caret_point(&ws, cx, block, tango);
+    let target = point(target_line.x, target_line.y + px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(41),
+        phase: gpui::TouchPhase::Moved,
+        position: target,
+        predicted_position: None,
+        force: None,
+    });
+    // A plain frame: the app's own loop draws only what was told it changed. A resize would
+    // refresh the window and hide a layer that was never told its selection moved.
+    plain_frame(cx);
+    let (selected, head) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.selected_text(), e.core.ordered().1.offset)
+    });
+    assert!(
+        selected.contains("tango"),
+        "the held finger extended the selection: {selected:?}"
+    );
+    let lh = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.cache.borrow().get(&block).expect("the line").line_height
+    });
+    let expected_end = caret_point(&ws, cx, block, head) + point(px(0.), px(f32::from(lh) + 8.));
+    let he_held = knob(cx, "he");
+    assert!(
+        (f32::from(he_held.x) - f32::from(expected_end.x)).abs() <= 2.
+            && (f32::from(he_held.y) - f32::from(expected_end.y)).abs() <= 2.,
+        "the end knob follows the extended selection while held: knob={he_held:?} end={expected_end:?} selected={selected:?}"
+    );
+    assert_eq!(knob(cx, "hs"), hs_before, "the start knob stays at golf");
+    assert_ne!(he_before, he_held, "the end knob left golf");
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(41),
+        phase: gpui::TouchPhase::Ended,
+        position: target,
+        predicted_position: None,
+        force: None,
+    });
+    plain_frame(cx);
+    let he_after = knob(cx, "he");
+    assert!(
+        (f32::from(he_after.x) - f32::from(expected_end.x)).abs() <= 2.
+            && (f32::from(he_after.y) - f32::from(expected_end.y)).abs() <= 2.,
+        "the end knob stays on the selection after the release: knob={he_after:?} end={expected_end:?}"
+    );
+    // The finger crosses the anchor: the knobs swap ends with the selection's order.
+    ws.update(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").clone();
+        e.update(cx, |e, cx| e.touch_collapse(cx));
+    });
+    cx.run_until_parked();
+    let charlie = body.find("charlie").expect("charlie") + 2;
+    let press = caret_point(&ws, cx, block, golf) + point(px(1.), px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(42),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    let target_line = caret_point(&ws, cx, block, charlie);
+    let target = point(target_line.x, target_line.y + px(6.));
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(42),
+        phase: gpui::TouchPhase::Moved,
+        position: target,
+        predicted_position: None,
+        force: None,
+    });
+    plain_frame(cx);
+    let (a, b) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let (a, b) = e.core.ordered();
+        (a.offset, b.offset)
+    });
+    assert!(a < golf, "the selection crossed the anchor: {a}..{b}");
+    let expected_start = caret_point(&ws, cx, block, a) + point(px(0.), px(8.) * -1.);
+    let expected_end = caret_point(&ws, cx, block, b) + point(px(0.), px(f32::from(lh) + 8.0));
+    let hs_cross = knob(cx, "hs");
+    let he_cross = knob(cx, "he");
+    assert!(
+        (f32::from(hs_cross.x) - f32::from(expected_start.x)).abs() <= 2.
+            && (f32::from(hs_cross.y) - f32::from(expected_start.y)).abs() <= 2.,
+        "the start knob follows the crossed selection: knob={hs_cross:?} start={expected_start:?}"
+    );
+    assert!(
+        (f32::from(he_cross.x) - f32::from(expected_end.x)).abs() <= 2.
+            && (f32::from(he_cross.y) - f32::from(expected_end.y)).abs() <= 2.,
+        "the end knob follows the crossed selection: knob={he_cross:?} end={expected_end:?}"
+    );
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(42),
+        phase: gpui::TouchPhase::Ended,
+        position: target,
+        predicted_position: None,
+        force: None,
+    });
+    plain_frame(cx);
+    let hs_after = knob(cx, "hs");
+    assert!(
+        (f32::from(hs_after.x) - f32::from(expected_start.x)).abs() <= 2.
+            && (f32::from(hs_after.y) - f32::from(expected_start.y)).abs() <= 2.,
+        "the crossed knobs stay after the release: knob={hs_after:?} start={expected_start:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Item 2 of the phone QA: a finger that goes down on the selected text and stays still lifts the
+/// run at the long press, even inside a handle's 44 px square; one that moves first drags the
+/// handle. The knob itself, or the square off the glyphs, is always the handle. Golf and a
+/// two-letter word at the start, middle and end of a line, at 1x and 2.75x, by real touches.
+#[gpui::test]
+fn phone_a_still_finger_on_selected_text_lifts_it_inside_a_handle_square(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let lines = [
+        ("golf", "golf alpha bravo charlie delta"),
+        ("golf", "alpha bravo golf charlie delta"),
+        ("golf", "alpha bravo charlie delta golf"),
+        ("to", "to alpha bravo charlie delta"),
+        ("to", "alpha bravo to charlie delta"),
+        ("to", "alpha bravo charlie delta to"),
+    ];
+    for scale in [1.0f32, 2.75] {
+        let note = format!(
+            "# N\n\n{}\n",
+            lines
+                .iter()
+                .map(|(_, line)| *line)
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        );
+        let (ws, cx) = open_files(cx, &[(format!("word-{scale}"), note)]);
+        cx.simulate_scale_factor_change(scale);
+        draw(cx, &ws, (390., 844.));
+        let selected_text = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            ws.read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .core
+                    .selected_text()
+            })
+        };
+        let touch = |cx: &mut VisualTestContext,
+                     id: u64,
+                     phase: gpui::TouchPhase,
+                     position: gpui::Point<gpui::Pixels>| {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(id),
+                phase,
+                position,
+                predicted_position: None,
+                force: None,
+            });
+        };
+        let knob = |cx: &mut VisualTestContext, id: &'static str| {
+            let b = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("{id} is drawn"));
+            point(b.left() + b.size.width / 2., b.top() + b.size.height / 2.)
+        };
+        let mut id = 0u64;
+        // A fresh selection for each gesture (setup only: the gestures themselves are touches).
+        let collapse = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            ws.update(cx, |w, cx| {
+                let e = w.editor.as_ref().expect("the note").clone();
+                e.update(cx, |e, cx| e.touch_collapse(cx));
+            });
+            cx.run_until_parked();
+        };
+        for (word, line) in lines {
+            let block = block_with_text(&ws, cx, line);
+            let at = line.find(word).expect("the word");
+            let press = caret_point(&ws, cx, block, at + word.len() / 2) + point(px(1.), px(6.));
+            let select = |cx: &mut VisualTestContext, id: u64| {
+                touch(cx, id, gpui::TouchPhase::Started, press);
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(600));
+                cx.run_until_parked();
+                cx.simulate_event(gpui::TouchEvent {
+                    id: gpui::TouchId(id),
+                    phase: gpui::TouchPhase::Ended,
+                    position: press,
+                    predicted_position: None,
+                    force: None,
+                });
+                draw(cx, &ws, (390., 844.));
+            };
+            // The word is selected: its handles are around it, their squares on the glyphs.
+            collapse(&ws, cx);
+            id += 1;
+            select(cx, id);
+            assert_eq!(selected_text(&ws, cx), word, "{scale} {line:?}: selected");
+            // A still finger on the text inside the square is the lift's, after the delay.
+            id += 1;
+            touch(cx, id, gpui::TouchPhase::Started, press);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(600));
+            cx.run_until_parked();
+            draw(cx, &ws, (390., 844.));
+            assert!(
+                text_drag_active(&ws, cx),
+                "{scale} {line:?}: a still finger lifts inside the square"
+            );
+            assert!(
+                cx.debug_bounds("hs").is_none() && cx.debug_bounds("he").is_none(),
+                "{scale} {line:?}: a lifted run hides the handles"
+            );
+            touch(cx, id, gpui::TouchPhase::Ended, press);
+            draw(cx, &ws, (390., 844.));
+            assert!(
+                !text_drag_active(&ws, cx),
+                "{scale} {line:?}: the drop ends it"
+            );
+            assert_eq!(
+                body_text(&ws, cx, block),
+                line,
+                "{scale} {line:?}: a still press and release changes nothing"
+            );
+            // Moving before the delay is the handle's: the selection changes, nothing lifts.
+            collapse(&ws, cx);
+            id += 1;
+            select(cx, id);
+            let later = caret_point(&ws, cx, block, at + word.len() + 3) + point(px(1.), px(6.));
+            id += 1;
+            touch(cx, id, gpui::TouchPhase::Started, press);
+            touch(cx, id, gpui::TouchPhase::Moved, later);
+            draw(cx, &ws, (390., 844.));
+            assert!(
+                !text_drag_active(&ws, cx),
+                "{scale} {line:?}: a finger that moves first never lifts"
+            );
+            assert_ne!(
+                selected_text(&ws, cx),
+                word,
+                "{scale} {line:?}: the move dragged a handle"
+            );
+            touch(cx, id, gpui::TouchPhase::Ended, later);
+            draw(cx, &ws, (390., 844.));
+            // The knob itself is the handle, however long it is held.
+            collapse(&ws, cx);
+            id += 1;
+            select(cx, id);
+            let knob_centre = knob(cx, "he");
+            id += 1;
+            touch(cx, id, gpui::TouchPhase::Started, knob_centre);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(700));
+            cx.run_until_parked();
+            draw(cx, &ws, (390., 844.));
+            assert!(
+                !text_drag_active(&ws, cx),
+                "{scale} {line:?}: a finger on the knob never lifts"
+            );
+            touch(cx, id, gpui::TouchPhase::Ended, knob_centre);
+            draw(cx, &ws, (390., 844.));
+            // Inside the square but off the glyphs is the handle too.
+            collapse(&ws, cx);
+            id += 1;
+            select(cx, id);
+            let off = knob(cx, "hs") + point(px(-18.), px(0.));
+            id += 1;
+            touch(cx, id, gpui::TouchPhase::Started, off);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(700));
+            cx.run_until_parked();
+            draw(cx, &ws, (390., 844.));
+            assert!(
+                !text_drag_active(&ws, cx),
+                "{scale} {line:?}: a finger in the square off the text never lifts"
+            );
+            touch(cx, id, gpui::TouchPhase::Ended, off);
+            draw(cx, &ws, (390., 844.));
+        }
+        // Both handles of the two-letter word still drag: the selection's start and end move.
+        let line = "alpha bravo to charlie delta";
+        let block = block_with_text(&ws, cx, line);
+        let at = line.find("to").expect("to");
+        let press = caret_point(&ws, cx, block, at + 1) + point(px(1.), px(6.));
+        for (id_base, edge) in [(90u64, "hs"), (96, "he")] {
+            collapse(&ws, cx);
+            let press2 = press;
+            touch(cx, id_base, gpui::TouchPhase::Started, press2);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(600));
+            cx.run_until_parked();
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(id_base),
+                phase: gpui::TouchPhase::Ended,
+                position: press2,
+                predicted_position: None,
+                force: None,
+            });
+            draw(cx, &ws, (390., 844.));
+            assert_eq!(selected_text(&ws, cx), "to", "{scale}: to is selected");
+            let start = knob(cx, edge);
+            let line_top = caret_point(&ws, cx, block, at);
+            let (x, by) = if edge == "hs" {
+                (caret_point(&ws, cx, block, at - 3).x, px(-24.))
+            } else {
+                (caret_point(&ws, cx, block, at + 4).x, px(24.))
+            };
+            let target = point(x, line_top.y + by);
+            touch(cx, id_base + 1, gpui::TouchPhase::Started, start);
+            touch(cx, id_base + 1, gpui::TouchPhase::Moved, target);
+            draw(cx, &ws, (390., 844.));
+            let (a, b) = ws.read_with(cx, |w, cx| {
+                let e = w.editor.as_ref().expect("the note").read(cx);
+                let (a, b) = e.core.ordered();
+                (a.offset, b.offset)
+            });
+            assert!(
+                (a < at || b > at + 2),
+                "{scale}: the {edge} handle drags on a short word: {a}..{b} at {at}"
+            );
+            touch(cx, id_base + 1, gpui::TouchPhase::Ended, target);
+            draw(cx, &ws, (390., 844.));
+        }
+        // The deferred lift is a whole drag: the same still finger moves the run and drops it.
+        collapse(&ws, cx);
+        let line = "alpha bravo to charlie delta";
+        let block = block_with_text(&ws, cx, line);
+        let at = line.find("to").expect("to");
+        let press = caret_point(&ws, cx, block, at + 1) + point(px(1.), px(6.));
+        // A long press selects the word first (its handles are then around it).
+        touch(cx, 121, gpui::TouchPhase::Started, press);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        touch(cx, 121, gpui::TouchPhase::Ended, press);
+        draw(cx, &ws, (390., 844.));
+        assert_eq!(selected_text(&ws, cx), "to", "{scale}: to is selected");
+        // A second still finger inside its handle square lifts it.
+        touch(cx, 120, gpui::TouchPhase::Started, press);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        assert!(
+            text_drag_active(&ws, cx),
+            "{scale}: the still finger on the square lifted the run"
+        );
+        let end = caret_point(&ws, cx, block, line.len()) + point(px(1.), px(6.));
+        touch(cx, 120, gpui::TouchPhase::Moved, end);
+        draw(cx, &ws, (390., 844.));
+        touch(cx, 120, gpui::TouchPhase::Ended, end);
+        draw(cx, &ws, (390., 844.));
+        assert_eq!(
+            body_text(&ws, cx, block),
+            "alpha bravo charlie delta to",
+            "{scale}: the deferred lift dropped the run where the finger went"
+        );
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A real touch (the recognizer runs, as on the phone), unlike `finger`'s synthesized drag.
+fn phone_touch(
+    cx: &mut VisualTestContext,
+    id: u64,
+    phase: gpui::TouchPhase,
+    at: gpui::Point<gpui::Pixels>,
+) {
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(id),
+        phase,
+        position: at,
+        predicted_position: None,
+        force: None,
+    });
+}
+
+/// The note and the press the jitter tests share: "golf" selected in the middle of a long line.
+fn phone_jitter_setup(
+    cx: &mut TestAppContext,
+    scale: f32,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    delu_doc::model::BlockId,
+    String,
+) {
+    let line = "alpha bravo charlie delta golf hotel india juliet kilo lima mike november tango";
+    let (ws, cx) = open_files(
+        cx,
+        &[(format!("jitter-{scale}"), format!("# N\n\n{line}\n"))],
+    );
+    cx.simulate_scale_factor_change(scale);
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let at = line.find("golf").expect("golf") + 2;
+    let press = caret_point(&ws, cx, block, at) + point(px(1.), px(6.));
+    phone_touch(cx, 300, gpui::TouchPhase::Started, press);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    phone_touch(cx, 300, gpui::TouchPhase::Ended, press);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()),
+        "golf",
+        "{scale}: the word is selected first"
+    );
+    (ws, cx, block, line.to_owned())
+}
+
+/// The selection's two ends, to prove jitter never moved it.
+fn phone_selection(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (crate::editor::core::Pos, crate::editor::core::Pos) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.sel.anchor, e.core.sel.head)
+    })
+}
+
+/// The owner's phone case: a finger is never still. 1–3 px of jitter in both axes during the
+/// 500 ms must not take the handle; the lift comes, the selection never moved, and the run then
+/// moves as it does after any long press.
+#[gpui::test]
+fn phone_jitter_inside_the_slop_still_lifts_and_leaves_the_selection_alone(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+        let press = caret_point(&ws, cx, block, line.find("golf").expect("golf") + 2)
+            + point(px(1.), px(6.));
+        let before = phone_selection(&ws, cx);
+        phone_touch(cx, 301, gpui::TouchPhase::Started, press);
+        let jitter = [
+            (2., 0.),
+            (1., 3.),
+            (3., 1.),
+            (-2., 2.),
+            (2., -1.),
+            (1., 1.),
+            (-1., -2.),
+            (2., 2.),
+        ];
+        for (dx, dy) in jitter {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+            phone_touch(
+                cx,
+                301,
+                gpui::TouchPhase::Moved,
+                press + point(px(dx), px(dy)),
+            );
+            assert!(
+                !text_drag_active(&ws, cx),
+                "{scale}: jitter does not lift before the delay"
+            );
+            assert_eq!(
+                phone_selection(&ws, cx),
+                before,
+                "{scale}: jitter inside the slop never moved the selection"
+            );
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            text_drag_active(&ws, cx),
+            "{scale}: the lift comes through the jitter"
+        );
+        assert_eq!(
+            phone_selection(&ws, cx),
+            before,
+            "{scale}: the lift never moved the selection"
+        );
+        // The lifted run follows the finger, as after any long press.
+        let end = caret_point(&ws, cx, block, line.len()) + point(px(1.), px(6.));
+        phone_touch(cx, 301, gpui::TouchPhase::Moved, end);
+        draw(cx, &ws, (390., 844.));
+        phone_touch(cx, 301, gpui::TouchPhase::Ended, end);
+        draw(cx, &ws, (390., 844.));
+        assert_ne!(
+            body_text(&ws, cx, block),
+            line,
+            "{scale}: the deferred lift is a whole drag"
+        );
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A slow drift that stays under the slop is still a still finger: the lift comes.
+#[gpui::test]
+fn phone_a_drift_under_the_slop_still_lifts(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+        let press = caret_point(&ws, cx, block, line.find("golf").expect("golf") + 2)
+            + point(px(1.), px(6.));
+        let before = phone_selection(&ws, cx);
+        phone_touch(cx, 310, gpui::TouchPhase::Started, press);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        phone_touch(
+            cx,
+            310,
+            gpui::TouchPhase::Moved,
+            press + point(px(5.), px(4.)),
+        );
+        assert_eq!(
+            phone_selection(&ws, cx),
+            before,
+            "{scale}: a sub-slop drift never moved the selection"
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            text_drag_active(&ws, cx),
+            "{scale}: a drift under 8 px still lifts"
+        );
+        phone_touch(cx, 310, gpui::TouchPhase::Ended, press);
+        draw(cx, &ws, (390., 844.));
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Past the slop the handle takes over from where the finger is, and the lift never happens.
+#[gpui::test]
+fn phone_a_move_past_the_slop_drags_the_handle_and_no_lift_follows(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+        let at = line.find("golf").expect("golf");
+        let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+        let far = caret_point(&ws, cx, block, at + 6) + point(px(1.), px(6.));
+        phone_touch(cx, 320, gpui::TouchPhase::Started, press);
+        phone_touch(cx, 320, gpui::TouchPhase::Moved, far);
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            !text_drag_active(&ws, cx),
+            "{scale}: past the slop the handle has the press"
+        );
+        assert_ne!(
+            ws.read_with(cx, |w, cx| w
+                .editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .selected_text()),
+            "golf",
+            "{scale}: the handle drag moved the selection"
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(700));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            !text_drag_active(&ws, cx),
+            "{scale}: no lift comes after the handle took over"
+        );
+        phone_touch(cx, 320, gpui::TouchPhase::Ended, far);
+        draw(cx, &ws, (390., 844.));
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Jitter and a release before the delay: the handle never moved and nothing was edited.
+#[gpui::test]
+fn phone_jitter_and_release_before_the_delay_changes_nothing(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+        let press = caret_point(&ws, cx, block, line.find("golf").expect("golf") + 2)
+            + point(px(1.), px(6.));
+        let before = phone_selection(&ws, cx);
+        phone_touch(cx, 330, gpui::TouchPhase::Started, press);
+        for (dx, dy) in [(2., 1.), (-1., 2.), (3., -1.)] {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(60));
+            phone_touch(
+                cx,
+                330,
+                gpui::TouchPhase::Moved,
+                press + point(px(dx), px(dy)),
+            );
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        phone_touch(cx, 330, gpui::TouchPhase::Ended, press);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        assert!(!text_drag_active(&ws, cx), "{scale}: no late lift");
+        assert_eq!(body_text(&ws, cx, block), line, "{scale}: no edit");
+        assert_eq!(
+            phone_selection(&ws, cx),
+            before,
+            "{scale}: the selection did not move"
+        );
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Back during a jittered lift: no edit when the finger moves and lifts, and the next press still
+/// selects a word.
+#[gpui::test]
+fn phone_back_during_a_jittered_lift_leaves_no_edit_and_the_next_press_works(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::View;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+        let press = caret_point(&ws, cx, block, line.find("golf").expect("golf") + 2)
+            + point(px(1.), px(6.));
+        phone_touch(cx, 340, gpui::TouchPhase::Started, press);
+        for (dx, dy) in [(2., 1.), (-2., 2.), (1., -2.)] {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(60));
+            phone_touch(
+                cx,
+                340,
+                gpui::TouchPhase::Moved,
+                press + point(px(dx), px(dy)),
+            );
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        assert!(text_drag_active(&ws, cx), "{scale}: the lift is up");
+        ws.update_in(cx, |w, window, cx| {
+            w.nav = Default::default();
+            w.nav_here(cx);
+            w.android_back(window, cx);
+            assert_eq!(w.view, View::Doc, "Back cancels the run, not the note");
+        });
+        let end = caret_point(&ws, cx, block, line.len()) + point(px(1.), px(6.));
+        phone_touch(cx, 340, gpui::TouchPhase::Moved, end);
+        phone_touch(cx, 340, gpui::TouchPhase::Ended, end);
+        draw(cx, &ws, (390., 844.));
+        assert_eq!(
+            body_text(&ws, cx, block),
+            line,
+            "{scale}: the release after Back made no edit"
+        );
+        // The next press still selects a word.
+        ws.update(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").clone();
+            e.update(cx, |e, cx| e.touch_collapse(cx));
+        });
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        let charlie = caret_point(&ws, cx, block, line.find("charlie").expect("charlie") + 2)
+            + point(px(1.), px(6.));
+        phone_touch(cx, 341, gpui::TouchPhase::Started, charlie);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        phone_touch(cx, 341, gpui::TouchPhase::Ended, charlie);
+        draw(cx, &ws, (390., 844.));
+        assert_eq!(
+            ws.read_with(cx, |w, cx| w
+                .editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .selected_text()),
+            "charlie",
+            "{scale}: the next press selects its word"
+        );
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A second finger or a cancelled touch while the lift is armed: the timer never lifts late.
+#[gpui::test]
+fn phone_a_second_finger_or_cancel_while_the_lift_is_armed_never_lifts(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        for cancel in [false, true] {
+            let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+            let press = caret_point(&ws, cx, block, line.find("golf").expect("golf") + 2)
+                + point(px(1.), px(6.));
+            phone_touch(cx, 350, gpui::TouchPhase::Started, press);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(80));
+            phone_touch(
+                cx,
+                350,
+                gpui::TouchPhase::Moved,
+                press + point(px(2.), px(1.)),
+            );
+            if cancel {
+                phone_touch(cx, 350, gpui::TouchPhase::Cancelled, press);
+            } else {
+                // A second finger: the recognizer cancels the first touch's drag for the pinch.
+                phone_touch(
+                    cx,
+                    351,
+                    gpui::TouchPhase::Started,
+                    press + point(px(90.), px(60.)),
+                );
+            }
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(600));
+            cx.run_until_parked();
+            draw(cx, &ws, (390., 844.));
+            assert!(
+                !text_drag_active(&ws, cx),
+                "{scale} cancel={cancel}: no late lift"
+            );
+            assert_eq!(body_text(&ws, cx, block), line, "no edit");
+            phone_touch(cx, 350, gpui::TouchPhase::Ended, press);
+            if !cancel {
+                phone_touch(
+                    cx,
+                    351,
+                    gpui::TouchPhase::Ended,
+                    press + point(px(90.), px(60.)),
+                );
+            }
+            draw(cx, &ws, (390., 844.));
+        }
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
