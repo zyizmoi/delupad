@@ -24944,8 +24944,8 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
                 .read(cx)
                 .margin
                 .by_block
-                .iter()
-                .flat_map(|(_, marks)| marks.iter().map(|m| m.quote.clone()))
+                .values()
+                .flat_map(|marks| marks.iter().map(|m| m.quote.clone()))
                 .collect::<Vec<_>>()
         });
         assert!(
