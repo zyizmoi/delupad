@@ -1640,3 +1640,176 @@ fn f6_lands_on_the_open_notes_row_then_leaves_the_tree(cx: &mut TestAppContext) 
     assert!(header.0, "the header part has the keys");
     assert_eq!(header.1, None, "and the tree shows no lit row");
 }
+
+/// B2-23: a `Folder/*` line still hides the notes it does not name, but the folder now ends with
+/// "Show all n"; the click reveals them, and a reload hides them again. The count still says 3.
+#[gpui::test]
+fn a_folder_says_how_many_notes_it_hides(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned()),
+            ("Essays/B".to_owned(), "# B\n\nTwo.\n".to_owned()),
+            ("Essays/C".to_owned(), "# C\n\nThree.\n".to_owned()),
+            (
+                ".delu/folder-order".to_owned(),
+                "Essays\nEssays/*\nEssays/A.md\n".to_owned(),
+            ),
+        ],
+    );
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the folder")
+    });
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.expanded.insert(essays.clone());
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.sidebar_model.counts.get(&essays), Some(&3), "the count");
+        let rows = &w.sidebar_model.rows;
+        let more = rows
+            .iter()
+            .find(|r| r.hidden.is_some())
+            .expect("a Show all row");
+        assert_eq!(more.title.as_ref(), "Show all 2");
+        let a = rows
+            .iter()
+            .position(|r| r.title == "A")
+            .expect("A is listed");
+        let at = rows
+            .iter()
+            .position(|r| r.hidden.is_some())
+            .expect("the row");
+        assert!(at > a, "the row sits at the folder's foot");
+        assert!(!rows.iter().any(|r| r.title == "B" || r.title == "C"));
+    });
+    let b = cx.debug_bounds("dl-show-all").expect("the Show all row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        let rows = &w.sidebar_model.rows;
+        assert!(rows.iter().all(|r| r.hidden.is_none()), "the row is gone");
+        let names: Vec<&str> = rows.iter().map(|r| r.title.as_ref()).collect();
+        assert!(names.contains(&"B") && names.contains(&"C"), "{names:?}");
+        // A keeps its first place among the children
+        let kids: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.depth == 1)
+            .map(|r| r.title.as_ref())
+            .collect();
+        assert_eq!(kids.first(), Some(&"A"), "{kids:?}");
+    });
+    // a reload: the window's reveal is gone (nothing is saved), the hiding returns, the count holds
+    ws.update(cx, |w, cx| {
+        w.show_all_folders.clear();
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.sidebar_model.rows.iter().any(|r| r.hidden == Some(2)),
+            "hidden again"
+        );
+        assert_eq!(w.sidebar_model.counts.get(&essays), Some(&3));
+    });
+}
+
+/// B2-25: Today, Inbox and Pinned are pages: the sidebar row moves to a place with a header and a
+/// list of notes, nothing unfolds under the nav, and Back returns to the note.
+#[gpui::test]
+fn today_is_a_page_not_a_disclosure_row(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
+    let (ws, cx) = open_with_note(cx);
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    draw(cx, &ws, (1440., 900.));
+    let tree = ws.read_with(cx, |w, _| w.sidebar_model.rows.len());
+    let b = cx.debug_bounds("dl-quick-Today").expect("the Today row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::List(Quick::Today));
+        assert_eq!(
+            w.sidebar_model.rows.len(),
+            tree,
+            "no note rows unfold under the nav"
+        );
+        assert!(!w.sidebar_model.quick[0].is_empty(), "Today has notes");
+    });
+    // the page draws its notes
+    assert!(
+        cx.debug_bounds("quick-row").is_some(),
+        "the page lists notes"
+    );
+    // Back returns to the note
+    cx.simulate_keystrokes("cmd-[");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.current, Some(note));
+    });
+}
+
+/// The three pages' routes: `#/today`, `#/inbox`, `#/pinned`, each a place with a name.
+#[gpui::test]
+fn the_quick_pages_are_history_places(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
+    use crate::nav_history::{Place, Route, hash_for, route_from_hash};
+    let _ = open(cx);
+    for (q, place, hash) in [
+        (Quick::Today, Place::Today, "#/today"),
+        (Quick::Inbox, Place::Inbox, "#/inbox"),
+        (Quick::Pinned, Place::Pinned, "#/pinned"),
+    ] {
+        assert_eq!(hash_for(&place, "general"), hash);
+        assert_eq!(
+            route_from_hash(hash, |_| true),
+            Route::Open(place.clone()),
+            "{hash}"
+        );
+        assert_eq!(q.slug(), hash.trim_start_matches("#/"));
+    }
+}
+
+/// Trash at 390: its header ends inside the window, and its sidebar control opens the same drawer.
+#[gpui::test]
+fn the_trash_header_fits_a_phone_and_opens_the_drawer(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_view(View::Trash, cx));
+    draw(cx, &ws, (390., 844.));
+    let head = cx.debug_bounds("page-header").expect("the header is drawn");
+    assert!(
+        head.origin.x + head.size.width <= px(390.) + px(0.5),
+        "header {head:?}"
+    );
+    for id in ["trash-days-box", "trash-tools", "trash-search-box"] {
+        if let Some(b) = cx.debug_bounds(id) {
+            assert!(
+                b.origin.x + b.size.width <= px(390.) + px(0.5),
+                "{id} {b:?} runs off the right edge"
+            );
+        }
+    }
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar control");
+    cx.simulate_click(
+        point(
+            b.origin.x + b.size.width / 2.,
+            b.origin.y + b.size.height / 2.,
+        ),
+        Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer && w.view == View::Trash));
+}

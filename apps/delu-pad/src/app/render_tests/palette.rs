@@ -982,3 +982,33 @@ fn font_menu_exits_fade_from_where_they_were(cx: &mut TestAppContext) {
         w.close_font_menu(cx)
     });
 }
+
+/// B4: the palette opens with its field focused. After the phone drawer took the IME down as it
+/// opened (or the system Back hid it), the palette asks for it back inside the opening gesture:
+/// before, the field had the focus and no IME, and `input text`/keyevents reached nothing.
+#[gpui::test]
+fn the_palette_asks_for_the_keyboard_the_drawer_took_away(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    // the drawer takes the keyboard as it opens over the note
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    let (hides, asks) = ws.read_with(cx, |w, _| {
+        (w.mobile.keyboard_hides, w.mobile.keyboard_requests)
+    });
+    assert_eq!(hides, 1, "the drawer took the IME down");
+    // the drawer's search opens the palette (the path QA's round 2 took)
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.search_open, "the palette opened");
+        assert_eq!(
+            w.mobile.keyboard_requests,
+            asks + 1,
+            "the palette asks for the IME back"
+        );
+    });
+    // and the field takes the keys from the first frame (the desktop test platform's keyboard)
+    cx.simulate_keystrokes("a b c");
+    ws.read_with(cx, |w, cx| assert_eq!(w.search.read(cx).text, "abc"));
+}

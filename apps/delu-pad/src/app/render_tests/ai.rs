@@ -3,11 +3,12 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, long_note,
-    open_with_note, open_with_text, ready_remote, ready_remote_as,
+    SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, finger, long_note,
+    open_with_note, open_with_text, ready_remote, ready_remote_as, select_words,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
+use crate::settings::Page;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
 /// Esc, 1 to 3 and Enter reach the voice card while the caret is in the note.
@@ -982,3 +983,938 @@ fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppCont
 }
 
 // ---- The writing surface's small effects (docs/plans/gpu-ui-ideas.html W2, W3, W5, A3)
+
+/// QA 50 P2-3: on a phone the open margin sheet and the consent sheet were both drawn, the
+/// margin's over Turn on Delu and Not now. Only the consent sheet is drawn, and its buttons work.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_consent_sheet_is_the_only_sheet_on_a_phone_and_its_buttons_work(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    let id = a_card(&ws, cx);
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(id.clone()), window, cx)
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("touch-sheet").is_some(),
+        "the margin sheet is up"
+    );
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (390., 844.));
+    // a deferred layer takes the window's size from the frame before; the second draw is the one
+    // that lays the sheet out for this window (a person sees the settled frame too)
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("consent-sheet").is_some(),
+        "the consent sheet is up"
+    );
+    assert!(
+        cx.debug_bounds("touch-sheet").is_none(),
+        "the margin sheet is not drawn under it"
+    );
+    // The sheet's own place in the frame, and a pointer on it, are the browser's to confirm (the
+    // test window lays a deferred layer against the page it draws, not the 390 x 844 viewport);
+    // here both buttons are drawn in order, and the choice closes the sheet and hands the window
+    // back to the margin.
+    let b = cx
+        .debug_bounds("consent-turn-on")
+        .expect("Turn on Delu is drawn");
+    let n = cx
+        .debug_bounds("consent-not-now")
+        .expect("Not now is drawn");
+    assert!(
+        b.bottom() <= n.origin.y,
+        "Not now sits under Turn on Delu: {b:?} {n:?}"
+    );
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(!consent_open(&ws, cx), "the choice closed the sheet");
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.consent_held),
+        "Turn on Delu confirmed the provider"
+    );
+    assert!(
+        cx.debug_bounds("touch-sheet").is_some(),
+        "the margin sheet is back after the choice"
+    );
+}
+
+/// A phone's safe area can arrive after the sheet's first frame (a browser bar collapsing, a home
+/// indicator appearing). The sheet must reflow to it, and its hitboxes must move with the paint: a
+/// tap at the old painted center then lands on Not now, 58 px below, never on the primary; the new
+/// painted center confirms.
+#[gpui::test]
+fn a_phone_consent_sheet_refits_when_the_safe_area_arrives(cx: &mut TestAppContext) {
+    // The paint offsets come from the arrival animation, which a test's clock does not advance:
+    // pin it settled so the bounds are the final frame's.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(300)));
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let before = cx
+        .debug_bounds("consent-turn-on")
+        .expect("Turn on Delu is drawn");
+    let before_not_now = cx
+        .debug_bounds("consent-not-now")
+        .expect("Not now is drawn");
+    crate::delu_mobile::set_safe(crate::delu_mobile::Insets {
+        bottom: 58.,
+        ..Default::default()
+    });
+    // gpui_web's safe-area observer calls window.refresh() when the probe's box changes.
+    ws.update(cx, |_, cx| cx.notify());
+    draw(cx, &ws, (390., 844.));
+    let after = cx
+        .debug_bounds("consent-turn-on")
+        .expect("Turn on Delu is still drawn");
+    let after_not_now = cx
+        .debug_bounds("consent-not-now")
+        .expect("Not now is still drawn");
+    assert_eq!(
+        before.origin.y - after.origin.y,
+        px(58.),
+        "the sheet moved up by the new safe inset: {before:?} -> {after:?}"
+    );
+    assert_eq!(
+        before_not_now.origin.y - after_not_now.origin.y,
+        px(58.),
+        "both buttons move together: {before_not_now:?} -> {after_not_now:?}"
+    );
+    assert!(
+        before.center().y > after.bottom()
+            && after_not_now.origin.y <= before.center().y
+            && before.center().y <= after_not_now.bottom(),
+        "the old painted center is on Not now, not the primary: new {after:?} {after_not_now:?}, old center {:?}",
+        before.center()
+    );
+    // The pointer path uses the same geometry as the paint: the new center confirms, once.
+    cx.simulate_click(after.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !consent_open(&ws, cx),
+        "a click at the painted center closed the sheet"
+    );
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.consent_held),
+        "it was Turn on Delu that confirmed"
+    );
+    crate::delu_mobile::clear_safe();
+    crate::design::motion::freeze(None);
+}
+
+/// The phone's Check me presses on touch down, runs on release, dims while the mock is out, and
+/// leaves the count on the chip when a read lands nothing.
+#[gpui::test]
+fn phone_check_presses_on_touch_down_reads_and_keeps_the_count(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    // The phone in a hand: the note is on screen and the window is the active one.
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let before = cx
+        .debug_bounds("bb-check")
+        .expect("the phone's Check me pill is drawn");
+    let at = before.center();
+    // touch down: the press shows on this frame, and nothing has run yet
+    assert!(
+        finger(cx, gpui::TouchPhase::Started, at, at),
+        "the touch layer claims a touch that starts on Check me"
+    );
+    draw(cx, &ws, (390., 844.));
+    let pressed = cx
+        .debug_bounds("bb-check")
+        .expect("the pill is still drawn");
+    assert!(
+        (f32::from(pressed.origin.y) - f32::from(before.origin.y) - 1.).abs() < 0.01,
+        "the design's press: 1 px down on touch down ({before:?} -> {pressed:?})"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "the check waits for the finger to lift"
+        )
+    });
+    // release on the pill: the check runs, and the mock's answer is still on its way
+    finger(cx, gpui::TouchPhase::Ended, at, at);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.shell.check_at.get().is_some(), "the release ran Check me");
+        assert!(
+            w.reader.reading(),
+            "the mock read is out, so the pill dims and says reading"
+        );
+    });
+    // the mock's whole pace budget is 1.5 s; a step at a time until the run lands
+    for _ in 0..6 {
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading(), "the read is done");
+    });
+    assert!(
+        cx.debug_bounds("phone-count-label").is_some(),
+        "the count chip still says the count, not a word"
+    );
+    assert!(
+        cx.debug_bounds("phone-count-notice").is_none(),
+        "no notice surface takes its place"
+    );
+}
+
+/// The end notice is for a check that landed nothing. A streamed reply's notes arrive before the
+/// stream ends, so counting them as "already there" made a check that landed two fresh notes end
+/// by saying "nothing to add" (the owner's live run on the phone, 8 Dec 2026).
+#[gpui::test]
+fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone hates sitting in traffic, and nobody has ever defended a parking lot in a town square. The evidence is all around us.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    // The mock's whole pace budget: the reply streams a note and then ends.
+    for _ in 0..12 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading(), "the read is done");
+        assert!(!w.reader.cards.is_empty(), "the check landed a note");
+        assert!(
+            !w.reader.status_text().contains("nothing to add"),
+            "notes are the end of the check, not a phrase"
+        );
+    });
+}
+
+/// A finger that slides off Check me is not a tap: the pill comes back up and no read starts.
+#[gpui::test]
+fn phone_check_is_not_pressed_or_run_when_the_finger_slides_off(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let before = cx.debug_bounds("bb-check").expect("Check me is drawn");
+    let at = before.center();
+    assert!(finger(cx, gpui::TouchPhase::Started, at, at));
+    let away = gpui::point(at.x + px(40.), at.y);
+    finger(cx, gpui::TouchPhase::Moved, at, away);
+    draw(cx, &ws, (390., 844.));
+    let up = cx.debug_bounds("bb-check").expect("still drawn");
+    assert_eq!(
+        up.origin.y, before.origin.y,
+        "the pill is back at rest while the finger is off it"
+    );
+    finger(cx, gpui::TouchPhase::Ended, at, away);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "no check from a slide-off"
+        );
+        assert!(!w.reader.reading());
+    });
+}
+
+/// The keyboard toolbar's Delu mark is the check while the keyboard is up (the dock is under it).
+/// It shows the press on touch down, thinks (the held Ponder pose, still) while the mock reads,
+/// and a second tap while the read is out stops it, as the design's Check me does.
+#[gpui::test]
+fn phone_check_key_thinks_while_it_reads_and_a_second_tap_stops_it(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let end = e.core.text_of(block).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    let before = cx
+        .debug_bounds("tb-check")
+        .expect("the toolbar's Delu key is drawn");
+    let at = before.center();
+    assert!(
+        finger(cx, gpui::TouchPhase::Started, at, at),
+        "the touch layer claims a touch that starts on the Delu key"
+    );
+    draw(cx, &ws, (390., 844.));
+    let pressed = cx.debug_bounds("tb-check").expect("the key is still drawn");
+    assert!(
+        (f32::from(pressed.origin.y) - f32::from(before.origin.y) - 1.).abs() < 0.01,
+        "1 px down on touch down ({before:?} -> {pressed:?})"
+    );
+    finger(cx, gpui::TouchPhase::Ended, at, at);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| assert!(w.reader.reading()));
+    assert!(
+        cx.debug_bounds("tb-check-thinking").is_some(),
+        "the Delu key thinks while the read is out (the design's Ponder, still)"
+    );
+    // a second tap stops the read, as the dimmed Check me does on the desktop
+    let again = cx.debug_bounds("tb-check").expect("still drawn").center();
+    assert!(finger(cx, gpui::TouchPhase::Started, again, again));
+    finger(cx, gpui::TouchPhase::Ended, again, again);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.reading(), "the second tap stopped it");
+        assert_eq!(w.reader.error(), Some("stopped"));
+    });
+    assert!(
+        cx.debug_bounds("tb-check-thinking").is_none(),
+        "the thinking face is gone once the read is over"
+    );
+    // hiding the keyboard takes the key away: its last box must not run a check from the text
+    // under it (the layer clears the box when the toolbar is not drawn)
+    let old = cx
+        .debug_bounds("tb-check")
+        .expect("the key is drawn")
+        .center();
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("tb-check").is_none(),
+        "the key is gone with the keyboard"
+    );
+    assert!(
+        !finger(cx, gpui::TouchPhase::Started, old, old),
+        "a touch on the text under the key is not the check's"
+    );
+    finger(cx, gpui::TouchPhase::Ended, old, old);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        // the first tap's hop stamp is beside the point; a second check would be Reading again
+        assert!(!w.reader.reading(), "no check runs from the key's last box");
+        assert_eq!(w.reader.error(), Some("stopped"));
+    });
+}
+
+/// Android's soft keyboard sends Return as a text commit (`commitText("\n")`), not a key event:
+/// Gboard's Return reached the editor as `inserted="\n"` and `type_text` dropped the newline, so
+/// nothing happened on the phone. The commit now runs the shared `enter` command the desktop
+/// keymap binds, so the title, a list item and a code block answer as they do to a desktop Enter.
+#[gpui::test]
+fn phone_return_from_the_ime_runs_the_shared_enter_command(cx: &mut TestAppContext) {
+    use crate::model::BlockKind;
+    use delu_doc::editor::core::{Pos, Selection, TITLE};
+    use gpui::EntityInputHandler as _;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nRent lands on the tenants.\n\n- [ ] Buy milk.\n\n```rust\n  let x = 1;\n```\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    // The title: Return moves into the body, as the desktop key does, and keeps the title's text.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let end = e.core.doc.title.text.len();
+            e.core.sel = Selection::caret(Pos::new(TITLE, end));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        assert_eq!(e.core.doc.title.text, "Parking", "the title keeps its text");
+        assert_ne!(
+            e.core.sel.head.block, TITLE,
+            "Return in the title moves into the body"
+        );
+        assert!(
+            matches!(e.core.kind_of(e.core.sel.head.block), Some(BlockKind::Text)),
+            "the body block under the caret is a paragraph"
+        );
+        assert_eq!(e.core.sel.head.offset, 0, "the caret starts the paragraph");
+    });
+    // A paragraph: Return makes the next paragraph and inserts no newline character.
+    let body = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| {
+                e.core
+                    .text_of(u.id)
+                    .is_some_and(|t| t.text == "Rent lands on the tenants.")
+            })
+            .map(|u| u.id)
+            .expect("the paragraph")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            let end = e.core.text_of(body).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(body, end));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let here = e
+            .core
+            .text_of(body)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        assert_eq!(
+            here, "Rent lands on the tenants.",
+            "the paragraph keeps its text: no newline character was inserted"
+        );
+        assert_ne!(e.core.sel.head.block, body, "the caret is in a new block");
+        assert_eq!(
+            e.core
+                .text_of(e.core.sel.head.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            "",
+            "the new paragraph is empty"
+        );
+    });
+    // A list item: Return splits it into the next item of the same kind, empty and undone.
+    let todo = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| matches!(e.core.kind_of(u.id), Some(BlockKind::Todo { .. })))
+            .map(|u| u.id)
+            .expect("the list item")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            let end = e.core.text_of(todo).map_or(0, |t| t.len());
+            e.core.sel = Selection::caret(Pos::new(todo, end));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        assert_eq!(
+            e.core
+                .text_of(todo)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            "Buy milk.",
+            "the list item keeps its words"
+        );
+        assert_ne!(e.core.sel.head.block, todo, "the caret is in the next item");
+        assert!(
+            matches!(
+                e.core.kind_of(e.core.sel.head.block),
+                Some(BlockKind::Todo { done: false })
+            ),
+            "the next item is a to-do, as the desktop Enter makes it"
+        );
+        assert_eq!(
+            e.core
+                .text_of(e.core.sel.head.block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            "",
+            "the next item is empty"
+        );
+    });
+    // A code block: Return stays in the block and carries the line's indentation, as desktop does.
+    let code = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| matches!(e.core.kind_of(u.id), Some(BlockKind::Code { .. })))
+            .map(|u| u.id)
+            .expect("the code block")
+    });
+    let (before, at) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let text = e
+            .core
+            .text_of(code)
+            .map(|t| t.text.clone())
+            .expect("the code's text");
+        let at = text.find("x = 1;").expect("the code line") + "x = 1;".len();
+        (text, at)
+    });
+    let blocks_before = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note is open")
+            .read(cx)
+            .core
+            .units()
+            .len()
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(code, at));
+            e.replace_text_in_range(None, "\n", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let after = e
+            .core
+            .text_of(code)
+            .map(|t| t.text.clone())
+            .expect("the code's text");
+        let line_start = before[..at].rfind('\n').map_or(0, |i| i + 1);
+        let indent: String = before[line_start..at]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        assert!(
+            after[at..].starts_with(&format!("\n{indent}")),
+            "the code's new line keeps the indent: {after:?}"
+        );
+        assert_eq!(
+            e.core.sel.head.block, code,
+            "the caret stays in the code block: the break is inside it"
+        );
+        assert_eq!(e.core.units().len(), blocks_before, "no block was added");
+    });
+}
+
+// ---- QA 53: what Turn on Delu sends, and Back closing the guide (Web QA 53, 5 Dec 2026)
+
+/// QA 53 step 5: after Turn on Delu, three proxy POSTs where one held action was expected. Two of
+/// them are the automatic read that was due before the choice: its Jev decision (a provider call),
+/// then the read. The held reply is one send, once. This counts all three on a typical note.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn confirming_sends_the_held_reply_once_and_the_read_that_was_due(cx: &mut TestAppContext) {
+    const TEXT: &str = "# Parking\n\n\
+Cities keep copying the same parking quota from each other and nobody checks the numbers, so \
+every new café opens with more spaces than seats and the rent carries the bill for all of us.\n\
+\n\
+A second paragraph also has enough words for the reader's engine to consider it as a paragraph \
+worth reading on its own, which keeps the note typical rather than special; it says nothing much, \
+and that is the point of a typical note.\n";
+    let (ws, cx) = open_with_text(cx, TEXT);
+    draw(cx, &ws, (1360., 900.));
+    let id = a_card(&ws, cx);
+    ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    // the QA's window was focused; the test platform reports its window inactive
+    ws.update(cx, |w, _| w.reader.window_active = true);
+
+    // Replace most of a sentence and leave the paragraph while held: the engine settles it at once
+    // (the caret moved on), which is the automatic read the sheet is holding when the reply goes.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    select_words(
+        &ws,
+        cx,
+        "it says nothing much, and that is the point of a typical note",
+    );
+    cx.simulate_input(
+        "the point of a typical note is that it says very little about anything at all",
+    );
+    draw(cx, &ws, (1360., 900.));
+    select_words(&ws, cx, "Cities keep copying the same parking quota");
+    for _ in 0..6 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    assert!(
+        consent_open(&ws, cx),
+        "the due read opened the sheet while held"
+    );
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::AutoRead)
+    );
+
+    // Argue back while that read is due: the sheet holds the reply instead (the person's send).
+    ws.update(cx, |w, cx| w.reader_reply(&id, "my own words", cx));
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::Reply {
+            id: id.clone(),
+            body: "my own words".to_owned(),
+        })
+    );
+    let (calls_before, http_before) = (mock.calls(), http.seen().len());
+
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    for _ in 0..12 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+    }
+    cx.run_until_parked();
+
+    let seen = http.seen();
+    assert_eq!(
+        seen.len() - http_before,
+        1,
+        "one decision call for the read: {seen:?}"
+    );
+    assert!(
+        seen.last().is_some_and(|r| r.url.contains("/systemone")),
+        "the decision endpoint, and no other host: {seen:?}"
+    );
+    assert_eq!(
+        mock.calls() - calls_before,
+        2,
+        "the held reply and the read, once each: no duplicate"
+    );
+    assert_eq!(
+        (mock.calls() - calls_before) + (seen.len() - http_before),
+        3,
+        "the three sends of QA 53: the held reply, the decision for the due read, then the read"
+    );
+    ws.read_with(cx, |w, _| {
+        let card = w
+            .reader
+            .cards
+            .iter()
+            .find(|c| c.id == id)
+            .expect("the card the reply answered");
+        assert_eq!(
+            card.thread.iter().filter(|l| l.mine).count(),
+            1,
+            "the author's words join the thread once"
+        );
+    });
+}
+
+/// QA 53 finding 2: browser Back closes the top overlay first, as Esc and Android Back do. The
+/// read-only guide is part of that order at every width (owner decision): the layer closes and the
+/// Settings page under it stays, so Back does not step the route behind the guide.
+#[gpui::test]
+fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        ws.update(cx, |w, cx| {
+            // A note sheet left over from before Settings must not become a Settings layer.
+            w.gx.note_connections = true;
+            w.open_settings(Page::General, cx);
+        });
+        draw(cx, &ws, (w, h));
+        assert!(
+            !ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{w}: the Settings page alone is no layer"
+        );
+        ws.update_in(cx, |w, window, cx| w.open_network_guide(window, cx));
+        draw(cx, &ws, (w, h));
+        assert!(
+            ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{w}: the guide is the layer Back closes"
+        );
+        ws.update_in(cx, |w, window, cx| w.nav_close_layer(window, cx));
+        draw(cx, &ws, (w, h));
+        assert!(
+            ws.read_with(cx, |w, _| w.guide.is_none()),
+            "{w}: Back closed the guide"
+        );
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Settings,
+            "{w}: and left the page under it"
+        );
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.settings_page),
+            Page::General,
+            "{w}: the page did not step behind the guide"
+        );
+        assert!(
+            !ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{w}: the layer is gone"
+        );
+        ws.update(cx, |w, _| w.gx.note_connections = false);
+    }
+}
+
+// ---- QA 54 F1: nothing leaves the hold without Turn on Delu (Web QA 54, 5 Dec 2026)
+
+/// QA 54 F1: after stray clicks on a shifted layout the Delu page showed another provider, a
+/// cadence and a limit, and the top bar read idle instead of held. Every Delu control and the
+/// Delu palette commands are exercised while held: none confirms consent, changes the stored
+/// cadence, or sends. A provider switch is the one legitimate change: a local or keyless provider
+/// has nothing to send, so the hold does not apply (the state QA 54 saw); switching back to the
+/// keyed remote holds again, and only the sheet's Turn on Delu confirms.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    // a second remote with a key: picking it must hold too, not drop the sheet
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
+    });
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1360., 900.));
+    }
+
+    let held = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.reader.consent_held);
+    let sends = |_cx: &mut VisualTestContext| (mock.calls(), http.seen().len());
+    let stored = || crate::settings::prefs().reader.cadence;
+    let assert_still_held = |cx: &mut VisualTestContext, at: &str| {
+        assert!(held(cx), "{at}: the hold is still on");
+        let status = ws.read_with(cx, |w, _| w.reader.status_text());
+        assert!(
+            status.contains("held until you choose"),
+            "{at}: the bar says the hold, not idle ({status})"
+        );
+        let (calls, http_seen) = sends(cx);
+        assert_eq!((calls, http_seen), (0, 0), "{at}: nothing was sent");
+    };
+    let click = |cx: &mut VisualTestContext, name: &'static str, at: &str| {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{at}: {name} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+    };
+
+    let cadence_before = stored();
+    // (whatever the saved cadence is, no control below may write it while held)
+
+    // Settings cadence: each segment is the sheet's trigger, never a silent write.
+    for (name, at) in [
+        ("reader-cadence-paragraph", "settings Paragraph"),
+        ("reader-cadence-five", "settings Every 5 minutes"),
+        ("reader-cadence-ask", "settings Only when I ask"),
+    ] {
+        click(cx, name, at);
+        assert!(consent_open(&ws, cx), "{at}: the sheet opens");
+        assert_eq!(
+            consent_pending(&ws, cx),
+            None,
+            "{at}: Review, nothing queued"
+        );
+        assert_eq!(
+            stored(),
+            cadence_before,
+            "{at}: the stored cadence did not move"
+        );
+        assert_still_held(cx, at);
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1360., 900.));
+        assert_still_held(cx, at);
+    }
+
+    // The sheet's own cadence rows save only with Turn on Delu (a dismiss writes nothing).
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (1360., 900.));
+    for (name, at) in [
+        ("consent-cadence-0", "sheet Paragraph"),
+        ("consent-cadence-1", "sheet Every 5 minutes"),
+    ] {
+        click(cx, name, at);
+        assert_eq!(stored(), cadence_before, "{at}: no write before the choice");
+        assert_eq!(consent_pending(&ws, cx), None, "{at}: no request queued");
+        assert_still_held(cx, at);
+    }
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
+    assert_still_held(cx, "sheet Not now");
+
+    // Limits, kinds, battery, the privacy block's Review and guide: settings, never consent.
+    for (name, at) in [
+        ("reader-less", "at most -"),
+        ("reader-more", "at most +"),
+        ("reader-battery", "battery switch"),
+    ] {
+        click(cx, name, at);
+        assert_still_held(cx, at);
+    }
+    // The held hint's Review (the privacy block's own copy is below the left column's fold at this
+    // height; both call the same review): it opens the sheet, never confirms.
+    click(cx, "cadence-review", "held hint Review");
+    assert!(consent_open(&ws, cx), "Review opens the sheet");
+    assert_still_held(cx, "held hint Review");
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_still_held(cx, "held hint Review, dismissed");
+
+    // Every provider row: a keyed remote keeps the hold; a local or keyless one has nothing to
+    // send, so the hold does not apply (the QA 54 state); returning to the keyed remote re-holds.
+    for p in Provider::ALL {
+        let at = format!("provider {}", p.name());
+        let Some(b) = cx.debug_bounds(p.name()) else {
+            continue;
+        };
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+        assert_eq!(mock.calls(), 0, "{at}: nothing sent");
+        assert!(http.seen().is_empty(), "{at}: nothing sent");
+        if p == Provider::Anthropic {
+            assert!(held(cx), "{at}: the keyed remote holds");
+            if consent_open(&ws, cx) {
+                ws.update(cx, |w, cx| w.consent_dismiss(cx));
+                draw(cx, &ws, (1360., 900.));
+            }
+        } else if p.is_remote() && cx.update(|_, app| crate::delu_settings::provider_ready(app, p))
+        {
+            assert!(held(cx), "{at}: another keyed remote holds too");
+            if consent_open(&ws, cx) {
+                ws.update(cx, |w, cx| w.consent_dismiss(cx));
+                draw(cx, &ws, (1360., 900.));
+            }
+        } else {
+            assert!(
+                !held(cx),
+                "{at}: local or keyless, so the hold does not apply"
+            );
+        }
+        assert_eq!(crate::settings::prefs().reader.provider, p, "{at}: picked");
+    }
+    // back to the keyed remote: held again, with its sheet if a key save opened it
+    let b = cx
+        .debug_bounds(Provider::Anthropic.name())
+        .expect("Anthropic row");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1360., 900.));
+    assert!(held(cx), "the keyed remote holds again");
+    if consent_open(&ws, cx) {
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1360., 900.));
+    }
+    let _ = fake_bridge_http(&ws, cx);
+
+    // The Delu palette commands: Check me (both wordings) opens the sheet, never sends; nothing
+    // else touches the hold.
+    for cmd in crate::delu_palette::COMMANDS {
+        let at = format!("palette {}", cmd.title);
+        if cmd.ctx() == crate::delu_palette::CmdCtx::Note
+            && ws.read_with(cx, |w, _| w.current.is_none())
+        {
+            continue;
+        }
+        ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
+        draw(cx, &ws, (1360., 900.));
+        let ran = cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text(cmd.title, cx));
+                let ix = w
+                    .palette_rows(cx)
+                    .iter()
+                    .position(|r| matches!(r, crate::delu_palette::Row::Command(c) if crate::delu_palette::COMMANDS[*c].title == cmd.title));
+                let Some(ix) = ix else { return false };
+                w.run_palette_row(ix, window, cx);
+                true
+            })
+        });
+        draw(cx, &ws, (1360., 900.));
+        assert!(ran, "{at}: the command is in the palette");
+        if consent_open(&ws, cx) {
+            assert_still_held(cx, &at);
+            ws.update(cx, |w, cx| w.consent_dismiss(cx));
+            draw(cx, &ws, (1360., 900.));
+        } else {
+            assert_still_held(cx, &at);
+        }
+    }
+
+    assert!(held(cx), "after everything, the hold is still on");
+    assert_eq!(
+        stored(),
+        cadence_before,
+        "and the stored cadence never moved"
+    );
+    assert_eq!(
+        (mock.calls(), http.seen().len()),
+        (0, 0),
+        "nothing was sent"
+    );
+}
+
+/// The sheet preselects the saved cadence while the bar still describes the hold, and the
+/// consequence line under the control comes from the same Cadence table.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &mut TestAppContext) {
+    use crate::delu_settings::Cadence;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::OnAsk, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("consent-cadence-2").is_some(),
+        "the saved On ask row is drawn"
+    );
+    assert!(
+        cx.debug_bounds("consent-cadence-note").is_some(),
+        "the consequence line is under the cadence control"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w
+            .reader
+            .status_text()
+            .contains("held until you choose")),
+        "the bar still describes the hold"
+    );
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
+    assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));
+}
+
+/// "Nothing to add" is a normal result and shows nothing: no per-note phrase map and no timer.
+#[gpui::test]
+fn an_empty_check_keeps_no_status_phrase(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to add")),
+        "a check that landed nothing left no phrase behind"
+    );
+}
