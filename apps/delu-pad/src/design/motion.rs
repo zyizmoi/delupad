@@ -222,6 +222,7 @@ mod dev_clock {
     use std::{cell::Cell, time::Duration};
     use web_time::Instant;
     thread_local! {
+    #[cfg(test)]
     /// A test-held stand-in for wall time in the leg's first-paint guard.
     /// Freezing above pins an animation's age; this only decides whether a
     /// leg has had its same-frame first paint, so tests can step it without
@@ -236,17 +237,21 @@ mod dev_clock {
     pub(super) fn set(age: Option<Duration>) {
         FROZEN.set(age.map(|a| (a, FROZEN.get().map_or_else(Instant::now, |(_, at)| at))));
     }
+    #[cfg(test)]
     pub(super) fn hold_frame() {
         FRAME_NOW.set(Some((Instant::now(), Duration::ZERO)));
     }
+    #[cfg(test)]
     pub(super) fn advance_frame(by: Duration) {
         if let Some((at, age)) = FRAME_NOW.get() {
             FRAME_NOW.set(Some((at, age + by)));
         }
     }
+    #[cfg(test)]
     pub(super) fn release_frame() {
         FRAME_NOW.set(None);
     }
+    #[cfg(test)]
     pub(super) fn frame_now() -> Instant {
         FRAME_NOW
             .get()
