@@ -621,3 +621,77 @@ fn a_graph_loaded_again_from_its_saved_state_is_the_graph_the_first_load_made(
     assert_eq!(first.places, again.places, "where the notes sit");
     let _ = std::fs::remove_dir_all(lib);
 }
+
+/// Every tension the page can show has the two passages its wells promise.
+#[gpui::test]
+fn the_tensions_page_lists_only_evidence(cx: &mut TestAppContext) {
+    let lib = demo_copy();
+    let (ws, vcx) = graph_open(cx, &lib);
+    let list = ws.read_with(vcx, |w, cx| {
+        w.gx_tensions_of(None, cx)
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    });
+
+    for t in list {
+        assert_eq!(t.edge.quotes.len(), 2);
+        assert!(t.edge.quotes.iter().all(|q| !q.exact.is_empty()));
+    }
+    let _ = std::fs::remove_dir_all(lib);
+}
+
+/// Computed Similar edges answer `why` from note text without storing the quotes.
+#[test]
+fn every_computed_relation_answers_why() {
+    let lib = demo_copy();
+    let cache = delu_doc::vfs::temp_dir().join(format!("delu-why-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&cache).unwrap();
+    let mut core = GraphCore::new(lib.clone(), cache.clone(), "why", Seq::boxed());
+    let spec = core.spec(
+        &GraphPrefs::default(),
+        Some((embedder(), "static-model-v1")),
+        (Vec::new(), std::collections::HashMap::new()),
+        1,
+    );
+    core.install(BuildJob::new(spec).run());
+    let ids: Vec<_> = core
+        .petgraph()
+        .unwrap()
+        .data()
+        .edges()
+        .iter()
+        .filter(|e| e.ty == delu_graph::EdgeType::SimilarTo)
+        .map(|e| e.id.clone())
+        .collect();
+    assert!(!ids.is_empty(), "the demo has similar edges");
+    for id in ids {
+        let quotes = core.why(&id);
+        assert_eq!(quotes.len(), 2, "{id}: one passage from each note");
+        assert!(quotes.iter().all(|q| !q.exact.is_empty()));
+    }
+    let _ = std::fs::remove_dir_all(cache);
+    let _ = std::fs::remove_dir_all(lib);
+}
+
+/// The Table's evidence cell asks the same `why` for a visible Similar row.
+#[gpui::test]
+fn the_table_can_fill_evidence_for_a_similar_row(cx: &mut TestAppContext) {
+    let lib = demo_copy();
+    let (ws, vcx) = graph_open(cx, &lib);
+    let found = ws.update(vcx, |w, cx| {
+        w.gx.mode = super::ui::Mode::Table;
+        let Some(scene) = w.gx_scene(cx) else {
+            return false;
+        };
+        let rows = w.gx_table_rows(&scene, cx);
+        let query = std::collections::HashSet::from([delu_graph::EdgeType::SimilarTo]);
+        rows.iter().filter(|r| query.contains(&r.ty)).any(|r| {
+            w.gx_why(&r.id, cx)
+                .first()
+                .is_some_and(|q| !q.exact.is_empty())
+        })
+    });
+    assert!(found, "a similar row in the Table has serif evidence");
+    let _ = std::fs::remove_dir_all(lib);
+}

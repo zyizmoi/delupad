@@ -1337,6 +1337,11 @@ impl GraphModel {
             .unwrap_or_default()
     }
 
+    /// Lazy explanations of computed relations, asked for by the Table and the panel.
+    pub(crate) fn why(&self, id: &delu_graph::EdgeId) -> Vec<delu_graph::QuoteView> {
+        self.core.as_ref().map_or_else(Vec::new, |c| c.why(id))
+    }
+
     /// The status for the chip and the queue's strip.
     pub(crate) fn status(&self) -> GraphStatus {
         let stats = self.engine().map(GraphEngine::stats);
