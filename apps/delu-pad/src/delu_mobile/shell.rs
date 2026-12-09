@@ -139,11 +139,16 @@ impl PhoneLayout {
 /// critically damped curve that turns at most once and never passes its end, so the drawer flows
 /// instead of bouncing. The edge's bow (T3, a page turned down) is read from the same state: the
 /// arc of the settle across the move, the finger's speed while it drags; nothing at rest.
+/// GPUI's fling steps after the finger lifts are not a second drag; the release's speed goes into
+/// the settle instead.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DrawerFlow {
     p: f32,
     run: Option<DrawerRun>,
     drag: Option<DrawerDrag>,
+    /// A fling is still sending scroll steps after the finger lifted; ignore them until the next
+    /// touch's `Started` step, or the drawer would be dragged again by a phantom finger.
+    flinging: bool,
     /// Tests: play at this level without touching the process-wide setting.
     #[cfg(test)]
     forced: Option<motion::Level>,
@@ -202,6 +207,7 @@ impl DrawerFlow {
         self.p = if open { 1. } else { 0. };
         self.run = None;
         self.drag = None;
+        self.flinging = false;
     }
 
     /// Starts (or retargets) the settle toward `open`. Off lands at once; a settle already going
@@ -280,7 +286,13 @@ impl DrawerFlow {
     /// A pan step over the drawer (a touch drag): `dx`/`dy` in px, `width` the drawer's. Claims
     /// the gesture only when it is mostly sideways, so the drawer's list still scrolls. True
     /// while the drawer owns the pan.
-    pub(crate) fn drag_by(&mut self, dx: f32, dy: f32, width: f32) -> bool {
+    pub(crate) fn drag_by(&mut self, dx: f32, dy: f32, width: f32, phase: TouchPhase) -> bool {
+        if phase == TouchPhase::Started {
+            self.flinging = false;
+        }
+        if self.flinging {
+            return false;
+        }
         let width = width.max(1.);
         let (claimed, p) = {
             let d = self.drag.get_or_insert(DrawerDrag {
@@ -324,6 +336,7 @@ impl DrawerFlow {
         if !d.claimed {
             return None;
         }
+        self.flinging = true;
         // a flick decides even from the far side of the halfway point
         let open = if d.v.abs() > 1.2 {
             d.v > 0.
