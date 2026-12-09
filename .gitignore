@@ -27,7 +27,7 @@ target/
 .idea/
 .vscode/
 node_modules/
-internal-worktrees/
+/.claude/
 __pycache__/
 *.pyc
 
