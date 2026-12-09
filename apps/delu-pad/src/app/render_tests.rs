@@ -22241,10 +22241,13 @@ fn mouse_drag_out_and_back_home_edits_nothing_then_a_real_slot_undoes_once(
 /// its right half, and the space the row ends with.
 struct WrapProbe {
     word: String,
+    word_range: std::ops::Range<usize>,
     left: gpui::Point<gpui::Pixels>,
     right: gpui::Point<gpui::Pixels>,
     space: gpui::Point<gpui::Pixels>,
     end: gpui::Point<gpui::Pixels>,
+    row_point: gpui::Point<gpui::Pixels>,
+    line_height: gpui::Pixels,
     row_end: usize,
 }
 
@@ -22270,10 +22273,13 @@ fn wrap_probe(
         let y = a.y + l.line_height / 2.;
         WrapProbe {
             word: text[word.clone()].to_string(),
+            word_range: word,
             left: point(a.x + (b.x - a.x) * 0.25, y),
             right: point(a.x + (b.x - a.x) * 0.75, y),
             space: point(b.x + (row.x - b.x) * 0.75, y),
             end: point(row.x - px(1.), y),
+            row_point: row,
+            line_height: l.line_height,
             row_end: range.end,
         }
     })
@@ -22515,4 +22521,57 @@ fn the_drawer_hides_the_selection_bar_and_handles_and_keeps_their_touches_out(
         "the selection survived the drawer"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A handle drag to the end of a wrapped row: the end knob sits at the selection's end (the
+/// row's end the editor draws the caret at), not at the next row's start.
+#[gpui::test]
+fn a_handle_drag_to_a_wrap_leaves_the_end_knob_at_the_selections_end(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for (n, scale) in [(1u64, 1.0f32), (2, 2.75)] {
+        let (ws, cx) = open_files(
+            cx,
+            &[(
+                format!("wrap-knob-{scale}"),
+                format!("# N\n\n{WRAP_LINE}\n"),
+            )],
+        );
+        cx.simulate_scale_factor_change(scale);
+        draw(cx, &ws, (390., 844.));
+        let (block, _) = text_block(&ws, cx);
+        let p = wrap_probe(&ws, cx, block);
+        select_text(&ws, cx, block, p.word_range.start, p.word_range.end);
+        draw(cx, &ws, (390., 844.));
+        let he = cx.debug_bounds("he").expect("the end handle").center();
+        // The knob hangs below the caret; its aim is the caret line, so the finger goes 24 down.
+        let target = p.row_point + point(px(0.), px(24.));
+        phone_touch(cx, n * 10 + 1, gpui::TouchPhase::Started, he);
+        draw(cx, &ws, (390., 844.));
+        phone_touch(cx, n * 10 + 1, gpui::TouchPhase::Moved, target);
+        draw(cx, &ws, (390., 844.));
+        phone_touch(cx, n * 10 + 1, gpui::TouchPhase::Ended, target);
+        draw(cx, &ws, (390., 844.));
+        let head = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .ordered()
+                .1
+                .offset
+        });
+        assert_eq!(
+            head, p.row_end,
+            "scale {scale}: the drag reached the row's end"
+        );
+        let he2 = cx.debug_bounds("he").expect("the end handle").center();
+        let expected = p.row_point + point(px(0.), p.line_height + px(8.));
+        assert!(
+            (f32::from(he2.x) - f32::from(expected.x)).abs() <= 2.
+                && (f32::from(he2.y) - f32::from(expected.y)).abs() <= 2.,
+            "scale {scale}: the end knob is at the selection's end: knob={he2:?} expected={expected:?}"
+        );
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
