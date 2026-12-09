@@ -2014,6 +2014,58 @@ fn the_palette_takes_the_keys_from_the_first_frame(cx: &mut TestAppContext) {
     assert_eq!(before, after, "the note is untouched");
 }
 
+/// The sidebar's search row is a control: the palette opens on the press, not on a completed click.
+#[gpui::test]
+fn the_sidebar_search_row_opens_the_palette_on_press(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    let row = cx
+        .debug_bounds("dl-search")
+        .expect("the sidebar's search row")
+        .center();
+    cx.simulate_mouse_down(row, gpui::MouseButton::Left, gpui::Modifiers::none());
+    ws.read_with(cx, |w, _| {
+        assert!(w.search_open, "the press opened the palette")
+    });
+    cx.simulate_mouse_up(row, gpui::MouseButton::Left, gpui::Modifiers::none());
+}
+
+/// A press that moves a few pixels still gets the palette: the keys typed in the same tick go to
+/// its field, never to the note under the sidebar.
+#[gpui::test]
+fn a_press_that_moves_still_opens_the_palette_from_the_sidebar(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    let before = ws.read_with(cx, note_markdown);
+    let row = cx
+        .debug_bounds("dl-search")
+        .expect("the sidebar's search row")
+        .center();
+    cx.simulate_mouse_down(row, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let moved = row + gpui::point(px(3.), px(0.));
+    cx.simulate_mouse_move(
+        moved,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(moved, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_keystrokes("w a l k");
+    ws.read_with(cx, |w, cx| {
+        assert!(w.search_open, "the moved press still opened the palette");
+        assert_eq!(
+            w.search.read(cx).text,
+            "walk",
+            "the keys went into the palette"
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, note_markdown),
+        before,
+        "the note is untouched"
+    );
+}
+
 /// QA 52 F1: the palette is a modal layer, so Tab and ⇧Tab stay among its own controls (before,
 /// they walked into the top bar and the sidebar), and Esc closes it from wherever they are.
 #[gpui::test]

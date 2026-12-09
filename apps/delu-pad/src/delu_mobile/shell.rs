@@ -1214,6 +1214,7 @@ impl Workspace {
             );
         let search = div()
             .id("lib-search")
+            .debug_selector(|| "lib-search".into())
             .flex_none()
             .mx(px(14.))
             .mt(px(2.))
@@ -1232,9 +1233,10 @@ impl Workspace {
             .cursor_text()
             .child(icon("dl-search", 18., ink3))
             .child("Search or jump to\u{2026}")
-            .on_click(cx.listener(|_, _, window, cx| {
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                cx.stop_propagation();
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
-            }));
+            });
         let footer = div()
             .flex_none()
             .debug_selector(|| "lib-footer".into())
@@ -1453,6 +1455,7 @@ impl Workspace {
             );
         let search = div()
             .id("sb-search")
+            .debug_selector(|| "sb-search".into())
             .flex_none()
             .mx(px(12.))
             .mt(px(4.))
@@ -1486,11 +1489,15 @@ impl Workspace {
                     .line_height(px(10.5))
                     .child(crate::shortcuts::keys("\u{2318} + K"))
             }))
-            .on_click(cx.listener(|w, _, window, cx| {
-                w.mobile.drawer = false;
-                w.mobile.notify_layer(cx);
-                window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
-            }));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, window, cx| {
+                    cx.stop_propagation();
+                    w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
+                    window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
+                }),
+            );
         let foot = div()
             .flex_none()
             .debug_selector(|| "sb-footer".into())
