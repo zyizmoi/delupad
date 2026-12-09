@@ -214,11 +214,15 @@ pub(crate) fn phone_bottom_bar(
                 .cursor_pointer()
                 .on_click(move |_, w, cx| n(w, cx))
                 .when(width >= TIGHT_BELOW, |d| {
-                    d.child(crate::design::icon(
-                        delu_mark,
-                        if width >= NARROW_BELOW { 16. } else { 18. },
-                        delu::color(Token::Ink),
-                    ))
+                    d.child(
+                        div()
+                            .when(cfg!(test), |d| d.debug_selector(|| "bb-notes-mark".into()))
+                            .child(crate::design::icon(
+                                delu_mark,
+                                if width >= NARROW_BELOW { 16. } else { 18. },
+                                delu::color(Token::Ink),
+                            )),
+                    )
                 })
                 .child(
                     div()
@@ -226,6 +230,7 @@ pub(crate) fn phone_bottom_bar(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
+                        .when(cfg!(test), |d| d.debug_selector(|| "bb-notes-label".into()))
                         .child(label),
                 )
                 .child(
@@ -233,6 +238,7 @@ pub(crate) fn phone_bottom_bar(
                         .flex()
                         .gap(px(if width >= NARROW_BELOW { 2. } else { 3. }))
                         .ml_auto()
+                        .when(cfg!(test), |d| d.debug_selector(|| "bb-notes-tiles".into()))
                         .children(tiles),
                 ),
         )
