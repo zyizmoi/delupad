@@ -248,6 +248,34 @@ fn insertion_of(stable: &str, out: &str, carried: &Range<usize>) -> (usize, isiz
     (a.len() - suffix, b.len() as isize - a.len() as isize)
 }
 
+/// The dimmed copy's rect in window coordinates. The only placement rule:
+/// while travelling it is `pointer - grab`; a valid slot folds from the last
+/// painted place only while the pointer rests there.
+fn floating_copy_rect(
+    at: Point<Pixels>,
+    grab: Point<Pixels>,
+    run: Size<Pixels>,
+    last: Point<Pixels>,
+    slot: Option<Point<Pixels>>,
+    fold_at: Instant,
+) -> Bounds<Pixels> {
+    let travel = Bounds::new(at - grab, run);
+    if let (Some(slot), true) = (slot, motion::animating())
+        && let elapsed = motion::since(fold_at)
+        && elapsed < motion::SHORT
+    {
+        let p = motion::ease_out(elapsed.as_secs_f32() / motion::SHORT.as_secs_f32());
+        return Bounds::new(
+            point(
+                last.x + (slot.x - last.x) * p,
+                last.y + (slot.y - last.y) * p,
+            ),
+            run,
+        );
+    }
+    travel
+}
+
 impl PreviewFrame {
     /// A document byte in the source block as a byte of `stable` (a byte inside
     /// the lifted run has no place there; the run's cut is used).
@@ -3298,15 +3326,7 @@ impl Editor {
             .map(|(m, s)| self.cross_frames(source, s, m))
             .unwrap_or_default();
         let changed = old != slot;
-        let (fold_from, fold_at) = if changed {
-            (at - grab, motion::now())
-        } else {
-            self.text_drag
-                .as_ref()
-                .and_then(|d| d.cross.as_ref())
-                .map(|c| (c.fold_from, c.fold_at))
-                .unwrap_or((at - grab, motion::now()))
-        };
+        let (fold_from, fold_at) = (at - grab, motion::now());
         let Some(d) = self.text_drag.as_mut() else {
             return false;
         };
@@ -4132,21 +4152,22 @@ impl Editor {
             1.
         };
         let progress = motion::ease_out(t);
-        // Pointer and layout positions are window coordinates; the deferred
-        // layer uses the same space. Subtracting the content origin would
-        // place the copy under the sidebar.
-        let mut at = c.fold_from;
-        if valid
-            && progress < 1.
-            && let Some(slot) = c.slot
-            && let Some(l) = self.cache.borrow().get(&slot.block)
-        {
-            let to = l.position_for(slot.offset);
-            at = point(
-                c.fold_from.x + (to.x - c.fold_from.x) * progress,
-                c.fold_from.y + (to.y - c.fold_from.y) * progress,
-            );
-        }
+        let run = size(
+            px(c.run_text.chars().count() as f32 * crate::editor_theme::body_size() * 0.55)
+                .max(px(20.)),
+            px(crate::editor_theme::body_line()),
+        );
+        let slot_at = if valid {
+            c.slot.and_then(|slot| {
+                self.cache
+                    .borrow()
+                    .get(&slot.block)
+                    .map(|l| l.position_for(slot.offset))
+            })
+        } else {
+            None
+        };
+        let at = floating_copy_rect(d.at, d.grab, run, c.fold_from, slot_at, c.fold_at).origin;
         let opacity = if valid { 1. - progress } else { 0.62 };
         if opacity <= 0.01 {
             return None;
@@ -4164,8 +4185,13 @@ impl Editor {
             .bg(crate::feishu_theme::Theme::selection().opacity(0.38))
             .opacity(opacity)
             .child(SharedString::from(c.run_text.clone()))
+            .id(ElementId::named_usize(
+                "text-drag-carry",
+                (f32::from(d.at.x).to_bits() as usize)
+                    ^ (f32::from(d.at.y).to_bits() as usize).rotate_left(16),
+            ))
             .debug_selector(|| "text-drag-carry".into());
-        Some(deferred(copy).with_priority(4).into_any_element())
+        Some(copy.into_any_element())
     }
 
     /// A window that lost focus cannot animate; drop the drag state at once.
@@ -4645,35 +4671,44 @@ impl Editor {
 
     /// The floating copy's painted bounds in window coordinates.
     pub(crate) fn text_drag_floating_bounds_debug(&self) -> Option<Bounds<Pixels>> {
-        let c = self.text_drag.as_ref()?.cross.as_ref()?;
+        let d = self.text_drag.as_ref()?;
+        let c = d.cross.as_ref()?;
         let valid = c.slot.is_some() && !c.frames.is_empty();
         let t = if motion::animating() {
             (motion::since(c.fold_at).as_secs_f32() / motion::SHORT.as_secs_f32()).min(1.)
         } else {
             1.
         };
-        let progress = motion::ease_out(t);
-        let opacity = if valid { 1. - progress } else { 0.62 };
+        let opacity = if valid {
+            1. - motion::ease_out(t)
+        } else {
+            0.62
+        };
         if opacity <= 0.01 {
             return None;
         }
-        let mut at = c.fold_from;
-        if valid
-            && progress < 1.
-            && let Some(slot) = c.slot
-            && let Some(l) = self.cache.borrow().get(&slot.block)
-        {
-            let to = l.position_for(slot.offset);
-            at = point(
-                c.fold_from.x + (to.x - c.fold_from.x) * progress,
-                c.fold_from.y + (to.y - c.fold_from.y) * progress,
-            );
-        }
-        let width = px(c.run_text.chars().count() as f32 * crate::editor_theme::body_size() * 0.55)
-            .max(px(20.));
-        Some(Bounds::new(
-            at,
-            size(width, px(crate::editor_theme::body_line())),
+        let run = size(
+            px(c.run_text.chars().count() as f32 * crate::editor_theme::body_size() * 0.55)
+                .max(px(20.)),
+            px(crate::editor_theme::body_line()),
+        );
+        let slot_at = if valid {
+            c.slot.and_then(|slot| {
+                self.cache
+                    .borrow()
+                    .get(&slot.block)
+                    .map(|l| l.position_for(slot.offset))
+            })
+        } else {
+            None
+        };
+        Some(floating_copy_rect(
+            d.at,
+            d.grab,
+            run,
+            c.fold_from,
+            slot_at,
+            c.fold_at,
         ))
     }
 

@@ -24334,3 +24334,42 @@ fn text_drag_v4_held_target_mark_straddling_the_slot_is_painted(cx: &mut TestApp
     motion::freeze(None);
     motion::set_test_level(None);
 }
+
+/// Slice 4 step 6: the dimmed copy is under the pointer while travelling,
+/// even after the slot changed earlier (failure 5). Reads the painted div.
+#[gpui::test]
+fn text_drag_v4_floating_copy_follows_the_pointer_off_the_column(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let note = "# N\n\none two three four\n\nsix seven eight\n";
+    let (ws, cx, _, _, aim) = v4_hold_cross(
+        cx,
+        "float-travel",
+        note,
+        "one two",
+        "two",
+        "six seven",
+        "eight",
+        1440.,
+    );
+    let outside = point(px(18.), aim.y);
+    cx.simulate_mouse_move(
+        outside,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    plain_frame(cx);
+    let bounds = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_floating_bounds_debug()
+            .expect("the floating copy is placed while travelling")
+    });
+    assert!(
+        bounds.contains(&outside),
+        "the painted copy follows the pointer: {bounds:?} does not contain {outside:?}"
+    );
+    motion::set_test_level(None);
+}
