@@ -24449,7 +24449,7 @@ fn drag_polish_still_press_on_a_short_word_lifts(cx: &mut TestAppContext) {
     let at = text[..word.1].rfind(' ').map_or(0, |i| i + 1);
     select_text(&ws, cx, block, at, word.1);
     draw(cx, &ws, (390., 844.));
-    let press = caret_point(&ws, cx, block, (at + word.1) / 2) + point(px(1.), px(6.));
+    let press = caret_point(&ws, cx, block, word.1) + point(px(-3.), px(6.));
     let geo = ws.read_with(cx, |w, cx| {
         w.editor
             .as_ref()
@@ -24464,10 +24464,20 @@ fn drag_polish_still_press_on_a_short_word_lifts(cx: &mut TestAppContext) {
         (f(geo.end.0), f32::from(geo.end.1)),
     );
     let q = (f32::from(press.x), f32::from(press.y));
-    eprintln!(
-        "short word {:?} press {q:?} end knob {end:?} on knob {}",
-        &text[at..word.1],
-        crate::delu_mobile::selection::knob_hit(q, end)
+    assert!(
+        !crate::delu_mobile::selection::handle_hit(q, end)
+            && !crate::delu_mobile::selection::knob_hit(q, end),
+        "the press is outside the end handle's drawn square: {q:?} vs {end:?}"
+    );
+    assert!(
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .touch_on_selection(press)
+        }),
+        "a press on the selected glyphs reads as the run, not the next word"
     );
     phone_touch(cx, 71, gpui::TouchPhase::Started, press);
     cx.executor()
