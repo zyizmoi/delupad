@@ -13,7 +13,7 @@ use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
 use crate::theme;
-use crate::ui::TitleBarExt;
+use crate::ui::{TipExt, TitleBarExt};
 
 impl Workspace {
     fn gx_chip_button(
@@ -335,6 +335,12 @@ impl Workspace {
             )
             .child(
                 div()
+                    .id("gx-meaning")
+                    .debug_selector(|| "gx-meaning-reason".into())
+                    .tip(
+                        "By meaning, in a later version. The graph draws by links, tags and citations now.",
+                        None,
+                    )
                     .h(px(22.))
                     .px(px(9.))
                     .flex()

@@ -25178,3 +25178,34 @@ fn the_web_capability_shows_similar_rows_as_desktop_only(cx: &mut TestAppContext
     );
     set_for_test(None);
 }
+
+#[cfg(not(target_family = "wasm"))]
+struct GraphTopReason(gpui::Entity<Workspace>);
+
+#[cfg(not(target_family = "wasm"))]
+impl gpui::Render for GraphTopReason {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        let top = self.0.update(cx, |w, cx| w.gx_cached_top(cx));
+        gpui::div().relative().w(px(1360.)).h(px(60.)).child(top)
+    }
+}
+
+/// Meaning stays disabled until v1.1, but its hover reason is on the control itself.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_meaning_tab_carries_its_reason(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let for_view = ws.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| GraphTopReason(for_view));
+    cx.simulate_resize(size(px(1360.), px(700.)));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("gx-meaning-reason").is_some(),
+        "the disabled Meaning tab has a hover reason"
+    );
+}
