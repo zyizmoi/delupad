@@ -22236,3 +22236,440 @@ fn mouse_drag_out_and_back_home_edits_nothing_then_a_real_slot_undoes_once(
     );
     crate::design::motion::set_test_level(None);
 }
+
+/// A wrapped row's last word and three press points on the finger's row: the word's left half,
+/// its right half, and the space the row ends with.
+struct WrapProbe {
+    word: String,
+    word_range: std::ops::Range<usize>,
+    left: gpui::Point<gpui::Pixels>,
+    right: gpui::Point<gpui::Pixels>,
+    space: gpui::Point<gpui::Pixels>,
+    end: gpui::Point<gpui::Pixels>,
+    row_point: gpui::Point<gpui::Pixels>,
+    line_height: gpui::Pixels,
+    row_end: usize,
+}
+
+fn wrap_probe(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> WrapProbe {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let text = e.core.text_of(block).expect("text").text.clone();
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("layout");
+        let ri = (0..256).find(|ri| l.row_wraps(*ri)).expect("a wrapped row");
+        let range = l.row_range(ri).expect("row");
+        let trimmed = text[range.clone()].trim_end();
+        let last = trimmed.char_indices().last().expect("a word in the row").0;
+        let rel = crate::editor::core::word_at(trimmed, last);
+        let word = range.start + rel.start..range.start + rel.end;
+        let a = l.position_for(word.start);
+        let b = l.position_at_row_end(word.end);
+        let row = l.position_at_row_end(range.end);
+        let y = a.y + l.line_height / 2.;
+        WrapProbe {
+            word: text[word.clone()].to_string(),
+            word_range: word,
+            left: point(a.x + (b.x - a.x) * 0.25, y),
+            right: point(a.x + (b.x - a.x) * 0.75, y),
+            space: point(b.x + (row.x - b.x) * 0.75, y),
+            end: point(row.x - px(1.), y),
+            row_point: row,
+            line_height: l.line_height,
+            row_end: range.end,
+        }
+    })
+}
+
+fn clear_selection(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) {
+    ws.update(cx, |w, cx| {
+        let Some(ed) = w.editor.clone() else {
+            return;
+        };
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                crate::editor::core::Selection::caret(crate::editor::core::Pos::new(block, 0));
+            cx.notify();
+        });
+    });
+}
+
+fn selected_text(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    })
+}
+
+const WRAP_LINE: &str = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu";
+
+/// A long press at a wrapped line's end: the word under the finger on the finger's own row.
+/// Left half, right half and the space after it, at 390 in both scales. The right half and the
+/// space used to select the next row's first word.
+#[gpui::test]
+fn phone_long_press_at_a_wrap_selects_the_line_end_word(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for (n, scale) in [(1u64, 1.0f32), (2, 2.75)] {
+        let (ws, cx) = open_files(
+            cx,
+            &[(
+                format!("wrap-press-{scale}"),
+                format!("# N\n\n{WRAP_LINE}\n"),
+            )],
+        );
+        cx.simulate_scale_factor_change(scale);
+        draw(cx, &ws, (390., 844.));
+        let (block, _) = text_block(&ws, cx);
+        let p = wrap_probe(&ws, cx, block);
+        for (i, (which, at)) in [("left", p.left), ("right", p.right), ("space", p.space)]
+            .into_iter()
+            .enumerate()
+        {
+            clear_selection(&ws, cx, block);
+            draw(cx, &ws, (390., 844.));
+            phone_touch(cx, n * 10 + i as u64, gpui::TouchPhase::Started, at);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(600));
+            cx.run_until_parked();
+            draw(cx, &ws, (390., 844.));
+            assert_eq!(
+                selected_text(&ws, cx),
+                p.word,
+                "scale {scale} {which} half: the line-end word is selected, not the next row's"
+            );
+            phone_touch(cx, n * 10 + i as u64, gpui::TouchPhase::Ended, at);
+            draw(cx, &ws, (390., 844.));
+        }
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The same rule for the desktop's double click, which shares the point-to-word code.
+#[gpui::test]
+fn mouse_double_click_at_a_wrap_selects_the_line_end_word(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{WRAP_LINE}\n"));
+    draw(cx, &ws, (1440., 900.));
+    let (block, _) = text_block(&ws, cx);
+    let p = wrap_probe(&ws, cx, block);
+    for (i, (which, at)) in [("left", p.left), ("right", p.right), ("space", p.space)]
+        .into_iter()
+        .enumerate()
+    {
+        clear_selection(&ws, cx, block);
+        draw(cx, &ws, (1440., 900.));
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 2,
+            first_mouse: i == 0,
+        });
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            selected_text(&ws, cx),
+            p.word,
+            "{which} half: the double click selects the line-end word"
+        );
+    }
+}
+
+/// The tap caret at a wrap stays on the finger's row: the caret is stored at the row's end and
+/// flagged so the editor draws it there, not at the next row's start.
+#[gpui::test]
+fn a_tap_at_a_wrap_puts_the_caret_at_the_row_end(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{WRAP_LINE}\n"));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let p = wrap_probe(&ws, cx, block);
+    // A tap on the word's right half lands at the word's end, on the finger's row.
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: p.right,
+        modifiers: gpui::Modifiers::none(),
+        click_count: 1,
+        first_mouse: true,
+    });
+    draw(cx, &ws, (390., 844.));
+    let head = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .sel
+            .head
+            .offset
+    });
+    assert!(
+        head < p.row_end,
+        "the right half's caret stays on the row: {head} < {}",
+        p.row_end
+    );
+    // A tap at the row's end keeps the caret on the finger's row: stored at the row end and
+    // drawn there (the flag), not at the next row's start.
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: p.end,
+        modifiers: gpui::Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    draw(cx, &ws, (390., 844.));
+    let (head, row_end) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.sel.head, e.caret_row_end_debug())
+    });
+    assert!(ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.core.sel.is_collapsed()
+    }));
+    assert_eq!(head.offset, p.row_end, "the caret is at the row's end");
+    assert_eq!(
+        row_end,
+        Some((block, p.row_end)),
+        "the caret is drawn at the row's end"
+    );
+}
+
+/// The drawer is over the note: the selection's bar and handles hide while it is open, a touch
+/// over the drawer never reaches them, and closing gives them back with the selection.
+#[gpui::test]
+fn the_drawer_hides_the_selection_bar_and_handles_and_keeps_their_touches_out(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie delta\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 5);
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("hs").is_some(), "the start handle is drawn");
+    assert!(cx.debug_bounds("he").is_some(), "the end handle is drawn");
+    let sel = ws.read_with(cx, |w, cx| {
+        w.editor.as_ref().expect("the note").read(cx).core.sel
+    });
+    let he = cx.debug_bounds("he").expect("the end handle").center();
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    assert!(
+        cx.debug_bounds("hs").is_none(),
+        "the start handle hides under the drawer"
+    );
+    assert!(
+        cx.debug_bounds("he").is_none(),
+        "the end handle hides under the drawer"
+    );
+    assert!(
+        cx.debug_bounds("selection-bar").is_none(),
+        "the selection bar hides under the drawer"
+    );
+    // A touch where the end handle was: the drawer's, never the selection's.
+    phone_touch(cx, 71, gpui::TouchPhase::Started, he);
+    phone_touch(cx, 71, gpui::TouchPhase::Moved, he + point(px(60.), px(0.)));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).core.sel
+        }),
+        sel,
+        "the drawer's touch never reaches the handle"
+    );
+    assert!(
+        !text_drag_active(&ws, cx),
+        "no text drag starts under the drawer"
+    );
+    // Closing gives them back, with the selection.
+    cx.simulate_click(point(px(350.), px(400.)), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the scrim closes the drawer"
+    );
+    assert!(cx.debug_bounds("hs").is_some(), "the start handle is back");
+    assert!(cx.debug_bounds("he").is_some(), "the end handle is back");
+    assert!(
+        cx.debug_bounds("selection-bar").is_some(),
+        "the selection bar is back"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).core.sel
+        }),
+        sel,
+        "the selection survived the drawer"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A handle drag to the end of a wrapped row: the end knob sits at the selection's end (the
+/// row's end the editor draws the caret at), not at the next row's start.
+#[gpui::test]
+fn a_handle_drag_to_a_wrap_leaves_the_end_knob_at_the_selections_end(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for (n, scale) in [(1u64, 1.0f32), (2, 2.75)] {
+        let (ws, cx) = open_files(
+            cx,
+            &[(
+                format!("wrap-knob-{scale}"),
+                format!("# N\n\n{WRAP_LINE}\n"),
+            )],
+        );
+        cx.simulate_scale_factor_change(scale);
+        draw(cx, &ws, (390., 844.));
+        let (block, _) = text_block(&ws, cx);
+        let p = wrap_probe(&ws, cx, block);
+        select_text(&ws, cx, block, p.word_range.start, p.word_range.end);
+        draw(cx, &ws, (390., 844.));
+        let he = cx.debug_bounds("he").expect("the end handle").center();
+        // The knob hangs below the caret; its aim is the caret line, so the finger goes 24 down.
+        let target = p.row_point + point(px(0.), px(24.));
+        phone_touch(cx, n * 10 + 1, gpui::TouchPhase::Started, he);
+        draw(cx, &ws, (390., 844.));
+        phone_touch(cx, n * 10 + 1, gpui::TouchPhase::Moved, target);
+        draw(cx, &ws, (390., 844.));
+        phone_touch(cx, n * 10 + 1, gpui::TouchPhase::Ended, target);
+        draw(cx, &ws, (390., 844.));
+        let head = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .ordered()
+                .1
+                .offset
+        });
+        assert_eq!(
+            head, p.row_end,
+            "scale {scale}: the drag reached the row's end"
+        );
+        let he2 = cx.debug_bounds("he").expect("the end handle").center();
+        let expected = p.row_point + point(px(0.), p.line_height + px(8.));
+        assert!(
+            (f32::from(he2.x) - f32::from(expected.x)).abs() <= 2.
+                && (f32::from(he2.y) - f32::from(expected.y)).abs() <= 2.,
+            "scale {scale}: the end knob is at the selection's end: knob={he2:?} expected={expected:?}"
+        );
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The sidebar's pencil, touched for real with the drawer open: the new note opens with the
+/// drawer closed, the library gains exactly one note, and the empty note stays (the only
+/// deliberate empty-note drop is a quick-note window's, `drop_blank_quick_note`).
+#[gpui::test]
+fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie\n");
+    draw(cx, &ws, (390., 844.));
+    let (before, old) = ws.update(cx, |w, _| (w.store.list().len(), w.current.clone()));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    let pencil = cx.debug_bounds("sb-new").expect("the sidebar's pencil");
+    phone_touch(cx, 81, gpui::TouchPhase::Started, pencil.center());
+    phone_touch(cx, 81, gpui::TouchPhase::Ended, pencil.center());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    draw(cx, &ws, (390., 844.));
+    let (after, opened, drawer) = ws.update(cx, |w, _| {
+        (w.store.list().len(), w.current.clone(), w.mobile.drawer)
+    });
+    assert!(!drawer, "the pencil closes the drawer");
+    assert_ne!(opened, old, "a new note is open");
+    assert_eq!(after, before + 1, "exactly one note was added");
+    let title = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|ed| ed.read(cx).core.doc.title.text.clone())
+    });
+    assert_eq!(title.as_deref(), Some("Untitled"), "the new note's title");
+    // The empty note is not dropped: a redraw and a close keep the count.
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_click(point(px(350.), px(400.)), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        after,
+        "the new note persists"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// With the drawer open the touch layer is not in the window at all, so an Android tap lands
+/// on the drawer's button: a real touch on the pencil closes the drawer and opens the note.
+#[gpui::test]
+fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 5);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("hs").is_some(),
+        "the layer is in the window"
+    );
+    let (before, old) = ws.update(cx, |w, _| (w.store.list().len(), w.current.clone()));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    // The layer is out of the window: nothing of it is painted or can take a touch.
+    assert!(
+        cx.debug_bounds("hs").is_none() && cx.debug_bounds("he").is_none(),
+        "the layer's handles are not in the window"
+    );
+    assert!(
+        cx.debug_bounds("selection-bar").is_none(),
+        "the layer's bar is not in the window"
+    );
+    let pencil = cx.debug_bounds("sb-new").expect("the sidebar's pencil");
+    phone_touch(cx, 91, gpui::TouchPhase::Started, pencil.center());
+    phone_touch(cx, 91, gpui::TouchPhase::Ended, pencil.center());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    draw(cx, &ws, (390., 844.));
+    let (after, opened, drawer) = ws.update(cx, |w, _| {
+        (w.store.list().len(), w.current.clone(), w.mobile.drawer)
+    });
+    assert!(!drawer, "the pencil's touch closes the drawer");
+    assert_ne!(opened, old, "the pencil's touch opens the new note");
+    assert_eq!(after, before + 1, "exactly one note was added");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
