@@ -25149,3 +25149,32 @@ fn the_graph_meaning_notice_opens_the_earlier_note_search_row(cx: &mut TestAppCo
         "the Delu page draws the earlier-note search row"
     );
 }
+
+/// The browser build cannot run earlier-note search: the graph switches say so and are inert,
+/// while the saved preference is untouched. Today they draw on and clickable.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_web_capability_shows_similar_rows_as_desktop_only(cx: &mut TestAppContext) {
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+
+    set_for_test(Some(MeaningSearch::DesktopOnly));
+    let (ws, cx) = open_with_note(cx);
+    let before = crate::settings::prefs().graph.similar;
+    ws.update(cx, |w, cx| w.open_settings(Page::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("graph-similar-desktop-only").is_some(),
+        "the row says why the browser cannot search by meaning"
+    );
+    let switch = cx
+        .debug_bounds("graph-similar")
+        .expect("the similar-notes switch is drawn");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(
+        crate::settings::prefs().graph.similar,
+        before,
+        "a disabled row does not write the saved preference"
+    );
+    set_for_test(None);
+}
