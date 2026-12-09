@@ -23995,17 +23995,6 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
         let held_card = cx
             .update(|window, _| window.debug_bounds(&format!("mn-card-{own_card}")))
             .expect("the author's card is on screen while held");
-        let oy = ws.read_with(cx, |w, cx| {
-            f32::from(
-                w.editor
-                    .as_ref()
-                    .expect("e")
-                    .read(cx)
-                    .content_origin
-                    .get()
-                    .y,
-            )
-        });
         let block_top = ws.read_with(cx, |w, cx| {
             f32::from(
                 w.editor
@@ -24019,10 +24008,12 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
                     .top(),
             )
         });
-        let card_top = f32::from(held_card.top()) + oy;
+        // `debug_bounds` is already in window coordinates; adding the content
+        // origin here would measure a second offset and call a level card low.
+        let card_top = f32::from(held_card.top());
         assert!(
-            (card_top - held_mark_top).abs() < (card_top - block_top).abs(),
-            "the held card sits with the mark's line, not the block top: card {card_top}, mark {held_mark_top}, block {block_top}"
+            (card_top - held_mark_top).abs() <= 32.,
+            "the held card sits on the mark's row: card {card_top}, mark {held_mark_top}, block {block_top}"
         );
         cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
         let dropped = body_text(&ws, cx, block);
@@ -24080,10 +24071,10 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
         let dropped_card = cx
             .update(|window, _| window.debug_bounds(&format!("mn-card-{own_card}")))
             .expect("the author's card is on screen after the drop");
-        let dropped_card_top = f32::from(dropped_card.top()) + oy;
+        let dropped_card_top = f32::from(dropped_card.top());
         assert!(
-            (dropped_card_top - dropped_mark_top).abs() < (dropped_card_top - block_top).abs(),
-            "the dropped card sits with the mark's line: card {dropped_card_top}, mark {dropped_mark_top}, block {block_top}"
+            (dropped_card_top - dropped_mark_top).abs() <= 32.,
+            "the dropped card sits on the mark's row: card {dropped_card_top}, mark {dropped_mark_top}, block {block_top}"
         );
         let shape = ws.read_with(cx, |w, _| shape_of(w));
         assert_eq!(shape.2, 0, "the move detaches nothing: {shape:?}");
@@ -24371,5 +24362,69 @@ fn text_drag_v4_floating_copy_follows_the_pointer_off_the_column(cx: &mut TestAp
         bounds.contains(&outside),
         "the painted copy follows the pointer: {bounds:?} does not contain {outside:?}"
     );
+    motion::set_test_level(None);
+}
+
+/// Slice 4 follow-up: a cross-block drop must keep both sidecar notes live.
+/// The core map alone is not enough: the reader's cards and quotes must agree.
+#[gpui::test]
+fn text_drag_cross_drop_keeps_both_notes_live(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let note = "# N\n\none two three four\n\nsix seven eight nine\n";
+    let (ws, cx) = open_with_text(cx, note);
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "one two");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    select_words(&ws, cx, "six seven");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_margin_note(window, cx)));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("mine", cx));
+        w.reader_note_submit(cx);
+    });
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    let before_shape = ws.read_with(cx, |w, _| shape_of(w));
+    let before_cards = ws.read_with(cx, |w, _| w.reader.cards.len());
+    assert_eq!(before_shape.2, 0, "no note detaches before the drag");
+
+    let source = block_with_text(&ws, cx, "one two");
+    let target = block_with_text(&ws, cx, "six seven");
+    let at = body_text(&ws, cx, source).find("one two").expect("the run");
+    select_text(&ws, cx, source, at, at + "one two".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let slot = body_text(&ws, cx, target).find("six").expect("the slot");
+    let aim = caret_point(&ws, cx, target, slot) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1440., 900.));
+    let shape = ws.read_with(cx, |w, _| shape_of(w));
+    let cards = ws.read_with(cx, |w, _| w.reader.cards.len());
+    assert_eq!(shape.2, 0, "the cross drop detaches no note: {shape:?}");
+    assert_eq!(cards, before_cards, "both margin cards stay live");
+    assert!(
+        !body_text(&ws, cx, target).contains("  "),
+        "the moved run joins the target once"
+    );
+    motion::freeze(None);
     motion::set_test_level(None);
 }

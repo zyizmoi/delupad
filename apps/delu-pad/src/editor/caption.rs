@@ -189,6 +189,8 @@ fn caption_label(id: BlockId, text: &str) -> RichTextElement {
         marks: vec![],
         mark_active: None,
         mark_sink: None,
+        first_line_sink: None,
+        card_block_top: None,
         eq_counter: 0,
         button_edit: None,
         scroll: None,

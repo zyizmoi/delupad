@@ -4073,13 +4073,33 @@ impl Editor {
                     };
                     let mut move_info = move_info;
                     if let (Some(info), Some(frame)) = (move_info.as_mut(), stored.as_ref()) {
+                        let source_id = d.source.anchor.block;
+                        let run = if source_id == d.source.head.block {
+                            Self::ordered_run(d.source)
+                        } else {
+                            d.cross.as_ref().map(|c| c.run.clone()).unwrap_or(0..0)
+                        };
+                        let carried = frame
+                            .carried
+                            .iter()
+                            .find(|(id, _)| *id != source_id)
+                            .or_else(|| frame.carried.first())
+                            .cloned();
                         for (block, marks) in &self.margin.by_block {
                             for mark in marks {
-                                if let Some((new_block, range)) = frame.map.mark_range(
-                                    delu_doc::model::BlockId(*block),
-                                    mark.range.clone(),
-                                ) && let Some(text) =
-                                    frame.blocks.iter().find(|b| b.id == new_block)
+                                let on_run = *block == source_id.0
+                                    && mark.range.start < run.end
+                                    && mark.range.end > run.start;
+                                let mapped =
+                                    if on_run { carried.clone() } else { None }.or_else(|| {
+                                        frame.map.mark_range(
+                                            delu_doc::model::BlockId(*block),
+                                            mark.range.clone(),
+                                        )
+                                    });
+                                if let Some((new_block, range)) = mapped
+                                    && let Some(text) =
+                                        frame.blocks.iter().find(|b| b.id == new_block)
                                     && let Some(quote) = text.text.text.get(range.clone())
                                 {
                                     info.remapped.push((
