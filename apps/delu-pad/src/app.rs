@@ -2349,15 +2349,28 @@ impl Workspace {
                                     let Some(at) = moved.old.find(&a.anchor.exact) else {
                                         continue;
                                     };
-                                    if at < moved.run.end
-                                        && at + a.anchor.exact.len() > moved.run.start
-                                    {
+                                    let end = at + a.anchor.exact.len();
+                                    if at < moved.run.end && end > moved.run.start {
                                         moved.marks.push((
                                             a.id.to_string(),
                                             a.anchor.exact.clone(),
                                             moved.old[..at].to_owned(),
-                                            moved.old[at + a.anchor.exact.len()..].to_owned(),
+                                            moved.old[end..].to_owned(),
                                         ));
+                                        if let Some(frame) = moved.frame.as_ref()
+                                            && let Some((new_block, range)) =
+                                                frame.map.mark_range(moved.block, at..end)
+                                            && let Some(text) =
+                                                frame.blocks.iter().find(|b| b.id == new_block)
+                                            && let Some(quote) = text.text.text.get(range.clone())
+                                        {
+                                            moved.remapped.push((
+                                                a.id.to_string(),
+                                                quote.to_owned(),
+                                                text.text.text[..range.start].to_owned(),
+                                                text.text.text[range.end..].to_owned(),
+                                            ));
+                                        }
                                     }
                                 }
                             }

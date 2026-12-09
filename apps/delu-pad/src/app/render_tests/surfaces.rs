@@ -664,3 +664,47 @@ fn the_title_stays_whole_at_medium_widths(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// The Graph row's key hint is three separate glyphs: no fallback face may
+/// overdraw `⌘`, `⇧` and `G` on top of each other.
+#[gpui::test]
+fn graph_sidebar_shortcut_glyphs_are_separate(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (1440., 900.));
+    let cap = cx
+        .debug_bounds("sidebar-shortcut-graph")
+        .expect("the Graph row draws its key hint");
+    gpui::start_glyph_probe();
+    draw(cx, &ws, (1440., 900.));
+    let mut positions: Vec<(f32, f32, f32)> = gpui::take_glyph_probe()
+        .into_iter()
+        .filter(|(_, _, origin, _)| {
+            f32::from(origin.x) >= f32::from(cap.left()) - 2.
+                && f32::from(origin.x) <= f32::from(cap.right()) + 2.
+                && f32::from(origin.y) >= f32::from(cap.top()) - 2.
+                && f32::from(origin.y) <= f32::from(cap.bottom()) + 2.
+        })
+        .map(|(_, _, origin, size)| {
+            (
+                f32::from(origin.x),
+                f32::from(origin.y),
+                f32::from(size.width),
+            )
+        })
+        .collect();
+    positions.sort_by(|a, b| a.0.total_cmp(&b.0));
+    positions.dedup();
+    positions.retain(|(_, _, width)| *width > 0.1);
+    assert!(
+        positions.len() >= 3,
+        "the hint has at least three drawn glyphs: {positions:?}"
+    );
+    for pair in positions.windows(2) {
+        assert!(
+            pair[0].0 + pair[0].2 <= pair[1].0 + 0.5,
+            "key glyphs must not overdraw: {:?} then {:?}",
+            pair[0],
+            pair[1]
+        );
+    }
+}
