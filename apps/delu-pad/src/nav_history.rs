@@ -1059,6 +1059,7 @@ impl Workspace {
     #[cfg(any(target_family = "wasm", target_os = "android", test))]
     pub(crate) fn nav_layer_open(&self) -> bool {
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        let on_note = self.view == crate::app::View::Doc;
         self.guide.is_some()
             || self.nav_menu.is_some()
             || self.search_open
@@ -1066,8 +1067,8 @@ impl Workspace {
             || self.mode_menu
             || self.mobile.drawer
             || self.confirm.is_some()
-            || connections_sheet_is_layer(self.gx.panel, compact)
-            || (self.reader.selected.is_some() && compact)
+            || (on_note && connections_sheet_is_layer(self.gx.panel, compact))
+            || (on_note && self.reader.selected.is_some() && compact)
     }
 
     /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
@@ -1090,16 +1091,17 @@ impl Workspace {
         } else if self.close_connections_sheet(window, cx) {
             // the Connections sheet is the top layer over a phone note; Esc closes it first too
             // (QA 52 F4)
-        } else if self.reader.selected.is_some() {
+        } else if self.view == crate::app::View::Doc && self.reader.selected.is_some() {
             self.reader_select(None, window, cx);
         }
         cx.notify();
     }
 }
 
-/// The Connections panel is a layer only where it is a sheet — the phone layout — and part of the
-/// page where it is the column beside the note. Back closes it before history there, as the
-/// drawer and the settings page close (spec 6.3); on a wide window it stays while the page changes.
+/// The Connections panel is a layer only over a phone note, where it is a sheet: it belongs to that
+/// surface. The caller gates the view, so a flag left set when a full-page view replaced the note
+/// cannot become a phantom layer that swallows every close (N1, Pixel QA 4). On a wide window it
+/// is the column beside the note, not a layer at all.
 #[cfg(any(target_family = "wasm", target_os = "android", test))]
 pub(crate) fn connections_sheet_is_layer(panel_open: bool, compact: bool) -> bool {
     panel_open && compact
