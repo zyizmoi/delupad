@@ -1978,11 +1978,14 @@ fn v4_glyphs_frame(
     frame(ws, cx);
     let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
         std::collections::HashMap::new();
-    for (tag, index, origin, size) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
         if tag != block.0 || index == usize::MAX {
             continue;
         }
-        last.insert(index, (index, gpui::Bounds::new(origin, size)));
+        last.insert(
+            index,
+            (index, gpui::Bounds::new(origin, size(advance, line_height))),
+        );
     }
     last.into_values().collect()
 }
@@ -2230,11 +2233,17 @@ fn painted_glyphs_at(
     draw(cx, ws, size);
     let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
         std::collections::HashMap::new();
-    for (tag, index, origin, size) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
         if tag != block.0 || index == usize::MAX {
             continue;
         }
-        last.insert(index, (index, gpui::Bounds::new(origin, size)));
+        last.insert(
+            index,
+            (
+                index,
+                gpui::Bounds::new(origin, gpui::size(advance, line_height)),
+            ),
+        );
     }
     last.into_values().collect()
 }
@@ -2903,11 +2912,18 @@ fn painted_frame(
         (u64, usize),
         (u64, usize, gpui::Bounds<gpui::Pixels>),
     > = std::collections::HashMap::new();
-    for (tag, index, origin, size) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
         if index == usize::MAX {
             continue;
         }
-        last.insert((tag, index), (tag, index, gpui::Bounds::new(origin, size)));
+        last.insert(
+            (tag, index),
+            (
+                tag,
+                index,
+                gpui::Bounds::new(origin, size(advance, line_height)),
+            ),
+        );
     }
     (painted, last.into_values().collect())
 }

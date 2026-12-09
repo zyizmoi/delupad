@@ -506,7 +506,7 @@ fn a_wrapped_line_paints_one_row_at_the_whole_lines_origins(cx: &mut TestAppCont
                 let origin = gpui::point(gpui::px(10.), gpui::px(10.));
                 let collected = || {
                     let mut out = std::collections::HashMap::new();
-                    for (_, index, at, _) in gpui::take_glyph_probe() {
+                    for (_, _, _, _, index, at, _, _) in gpui::take_glyph_probe() {
                         if index != usize::MAX {
                             out.insert(index, at);
                         }

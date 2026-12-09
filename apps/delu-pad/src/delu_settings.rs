@@ -1393,21 +1393,18 @@ fn step_button(id: &'static str, text: &'static str) -> Stateful<Div> {
 }
 
 pub(crate) fn kbd(text: impl Into<SharedString>) -> Div {
-    div()
-        .flex_none()
-        .px(px(5.))
-        .py(px(3.))
-        .border_1()
-        .border_color(ink(Token::Rule2))
-        .rounded(px(4.))
-        .bg(ink(Token::Paper))
-        .font_family(theme::MONO_FONT)
-        .font_weight(FontWeight::MEDIUM)
-        .text_size(px(10.5))
-        .line_height(px(10.5))
-        .text_color(ink(Token::Ink3))
-        .whitespace_nowrap()
-        .child(text.into())
+    crate::design::badge::key_hint_style(
+        div()
+            .flex_none()
+            .px(px(5.))
+            .py(px(3.))
+            .border_1()
+            .border_color(ink(Token::Rule2))
+            .rounded(px(4.))
+            .bg(ink(Token::Paper))
+            .text_color(ink(Token::Ink3)),
+    )
+    .child(text.into())
 }
 
 fn button(id: &'static str, label: &'static str, h: f32) -> Stateful<Div> {
