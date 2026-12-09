@@ -1406,7 +1406,7 @@ impl Workspace {
                 Some(icon("dl-graph", 18., ink3).into_any_element()),
                 Some(n),
                 false,
-                self.gx.panel,
+                self.gx.note_connections,
                 false,
                 None,
                 TABLET,
@@ -1911,7 +1911,7 @@ impl Workspace {
                             .items_center()
                             .gap(px(6.))
                             .rounded_full()
-                            .bg(if self.gx.panel {
+                            .bg(if self.gx.note_connections {
                                 c(Token::Rule2)
                             } else {
                                 c(Token::Paper3)

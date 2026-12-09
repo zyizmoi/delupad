@@ -1067,7 +1067,7 @@ impl Workspace {
             || self.mode_menu
             || self.mobile.drawer
             || self.confirm.is_some()
-            || (on_note && connections_sheet_is_layer(self.gx.panel, compact))
+            || (on_note && connections_sheet_is_layer(self.gx.note_connections, compact))
             || (on_note && self.reader.selected.is_some() && compact)
     }
 
@@ -1098,13 +1098,12 @@ impl Workspace {
     }
 }
 
-/// The Connections panel is a layer only over a phone note, where it is a sheet: it belongs to that
-/// surface. The caller gates the view, so a flag left set when a full-page view replaced the note
-/// cannot become a phantom layer that swallows every close (N1, Pixel QA 4). On a wide window it
-/// is the column beside the note, not a layer at all.
+/// The note's Connections sheet is a layer only over a phone note: it belongs to that surface and
+/// `show_view` clears it when the note is left, so no full-page view can inherit a phantom sheet
+/// (N1, Pixel QA 4). On a wide window it is the column beside the note, not a layer at all.
 #[cfg(any(target_family = "wasm", target_os = "android", test))]
-pub(crate) fn connections_sheet_is_layer(panel_open: bool, compact: bool) -> bool {
-    panel_open && compact
+pub(crate) fn connections_sheet_is_layer(sheet_open: bool, compact: bool) -> bool {
+    sheet_open && compact
 }
 
 /// The settings page in an address: an id of the page, never text of the user's.
@@ -1447,7 +1446,7 @@ impl Workspace {
     /// `nav_layer_open` cannot see without the window.
     pub(crate) fn android_back_step(&self, window: &Window, cx: &App) -> BackStep {
         let sheet = self.view == crate::app::View::Doc
-            && self.gx.panel
+            && self.gx.note_connections
             && self.reader.path.is_some()
             && self.gx_panel_is_sheet(window);
         back_step(
