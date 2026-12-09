@@ -31,7 +31,7 @@ use crate::model::BlockId;
 
 /// Units (a word with its spaces) in one paragraph that may glide; past it the paragraph snaps.
 /// Prose runs about nine units a line, so this is a column of text a screen tall.
-const MAX_UNITS: usize = 480;
+pub(crate) const MAX_UNITS: usize = 480;
 /// Paragraphs that may glide at once: the visible rows of a few screens, never the whole note.
 const MAX_BLOCKS: usize = 240;
 
@@ -63,7 +63,7 @@ pub(crate) fn spring(from: f32, velocity: f32, over: Duration, t: Duration) -> (
 /// that moves it away from the new end first. A retarget takes the previous leg's velocity; when
 /// that velocity points back across the start it is dropped to rest, so the glide is monotonic
 /// from its first frame and a 1–2 px back-step at the seam is gone. Position stays continuous.
-fn toward(from: gpui::Point<Pixels>, vel: gpui::Point<Pixels>) -> gpui::Point<Pixels> {
+pub(crate) fn toward(from: gpui::Point<Pixels>, vel: gpui::Point<Pixels>) -> gpui::Point<Pixels> {
     let axis = |f: Pixels, v: Pixels| {
         let (f, v) = (f32::from(f), f32::from(v));
         px(if f > 0. {
@@ -75,6 +75,16 @@ fn toward(from: gpui::Point<Pixels>, vel: gpui::Point<Pixels>) -> gpui::Point<Pi
         })
     };
     point(axis(from.x, vel.x), axis(from.y, vel.y))
+}
+
+/// The fade anchors for a word whose target row changed mid-glide: keep the
+/// anchor that was painting it (the nearer of its two rows) as the row it
+/// leaves, and make its new target row the row it arrives on. The ink at the
+/// current painted row is then the value it already had, and rest is full ink.
+pub(crate) fn ink_anchors(painted_y: f32, y_old: f32, y_new: f32, target_y: f32) -> (f32, f32) {
+    let d_old = (painted_y - y_old).abs();
+    let d_new = (painted_y - y_new).abs();
+    (if d_old <= d_new { y_old } else { y_new }, target_y)
 }
 
 /// One leg of a glide: where it started, with what velocity, and when it began. `at` is set by
@@ -95,7 +105,7 @@ impl Leg {
     /// and the frozen test clock would read the landing's age on the second one, ending the glide
     /// before it was ever painted. Two real milliseconds cover a same-frame render.
     fn age(at: Instant) -> Duration {
-        if Instant::now().saturating_duration_since(at) < Duration::from_millis(2) {
+        if motion::frame_now().saturating_duration_since(at) < Duration::from_millis(2) {
             Duration::ZERO
         } else {
             motion::since(at)
@@ -440,7 +450,7 @@ impl ReflowAnim {
             self.clear();
             return false;
         }
-        let now = motion::now();
+        let now = motion::frame_now();
         let mut moving = false;
         let (column_carries, width_carries) = (self.column.carries(), self.width_leg.carries());
         if self.column.at.is_none() && column_carries {
@@ -680,17 +690,20 @@ impl ReflowAnim {
             // and velocity from here.
             let at = if have_prev { None } else { self.width_leg.at };
             let leg = Leg { from, vel, at };
-            // The fade's anchors are the row the word leaves and the row it arrives on. A
-            // retarget keeps the ones the glide already had, so the ink it painted carries on
-            // from the same value instead of flashing back to full.
+            // The fade's anchors are the row the word leaves and the row it arrives on.
+            // A retarget keeps the anchor that is painting it and makes its new row the
+            // arrival, so the ink carries on and rests at full ink on the target row.
             let (y_old, y_new) = if have_prev {
-                (prev[i].y_old, prev[i].y_new)
+                let was = &prev[i];
+                let painted_y = f32::from(was.laid.y) + f32::from(was.leg.value(over).y);
+                ink_anchors(painted_y, was.y_old, was.y_new, f32::from(laid.y))
             } else {
                 (
                     f32::from(old.as_ref().map_or(laid, |o| o[i].at).y),
                     f32::from(laid.y),
                 )
             };
+            let by = leg.value(over);
             prev[i] = Unit {
                 laid,
                 leg,
@@ -699,8 +712,13 @@ impl ReflowAnim {
             };
             table.push(UnitShift {
                 range: u.range.clone(),
-                by: leg.value(over),
-                opacity: 1.,
+                by,
+                opacity: motion::ink_fade(
+                    f32::from(laid.y) + f32::from(by.y),
+                    y_old,
+                    y_new,
+                    f32::from(lh),
+                ),
             });
         }
         entry.units = prev;
