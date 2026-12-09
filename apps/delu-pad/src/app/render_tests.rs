@@ -13514,13 +13514,14 @@ fn text_drag_v4_ink_chain_rows_forward_and_back(cx: &mut TestAppContext) {
                     // before the move, not the fade's floor.
                     draw(cx, &ws, (700., 900.));
                     let registered = v4_carried_ink(&ws, cx);
-                    if mid && i > 0 {
-                        if let (Some(before), Some(now)) = (prev_ink, registered) {
-                            assert!(
-                                (now - before).abs() <= 0.2,
-                                "{level:?} back {back} step {i}: the retarget flashed ink {before:.3} -> {now:.3}"
-                            );
-                        }
+                    if mid
+                        && i > 0
+                        && let (Some(before), Some(now)) = (prev_ink, registered)
+                    {
+                        assert!(
+                            (now - before).abs() <= 0.2,
+                            "{level:?} back {back} step {i}: the retarget flashed ink {before:.3} -> {now:.3}"
+                        );
                     }
                     let last = i + 1 == seq.len();
                     let age = if last { 160 } else { 80 };
