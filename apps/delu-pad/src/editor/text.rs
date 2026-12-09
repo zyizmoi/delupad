@@ -4099,6 +4099,18 @@ pub(crate) fn wrap_spaced(
     out
 }
 
+/// The word a press at `offset` selects when the layout put it at the end of a wrapped row.
+/// The word under the finger is the last word on that row; the offset is also the next row's
+/// first caret, so `word_at` alone would pick the next row's first word. Never cross the row.
+pub(crate) fn word_ending_row_at(text: &str, offset: usize) -> Range<usize> {
+    let before = text.get(..offset.min(text.len())).unwrap_or_default();
+    let trimmed = before.trim_end();
+    let Some((last, _)) = trimmed.char_indices().last() else {
+        return offset..offset;
+    };
+    crate::editor::core::word_at(trimmed, last)
+}
+
 /// Pos helper for callers that hit-test across blocks. The cache holds the
 /// stable origin during a text drag; a speculative gap's paint shift must not
 /// be added again here (QA 73 N13).

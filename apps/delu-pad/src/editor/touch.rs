@@ -56,7 +56,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((pos, _)) = self.pos_at(p) else {
+        let Some((pos, at_row_end)) = self.pos_at(p) else {
             return false;
         };
         let Some(text) = self.core.text_of(pos.block).map(|t| t.text.clone()) else {
@@ -65,7 +65,12 @@ impl Editor {
         if text.is_empty() {
             return false;
         }
-        let r = core::word_at(&text, pos.offset.min(text.len()));
+        let offset = pos.offset.min(text.len());
+        let r = if at_row_end {
+            super::text::word_ending_row_at(&text, offset)
+        } else {
+            core::word_at(&text, offset)
+        };
         if r.is_empty() {
             return false;
         }
