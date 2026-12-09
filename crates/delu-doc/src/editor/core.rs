@@ -2338,79 +2338,187 @@ impl Core {
         if op.s.block != op.e.block {
             return None;
         }
-        let source_id = op.s.block;
-        let run = op.s.offset..op.e.offset;
-        let mut ids = vec![source_id];
-        if to.block != source_id {
-            ids.push(to.block);
+        let si = self.unit_index(&us, s.block)?;
+        let ei = self.unit_index(&us, e.block)?;
+        let ti = self.unit_index(&us, to.block)?;
+        if us[si].scope.is_some()
+            || us[si].scope != us[ei].scope
+            || us[si..=ei].iter().any(|u| !u.text || self.is_code(u.id))
+            || [s.block, e.block, to.block]
+                .iter()
+                .any(|id| self.is_code(*id) || self.is_in_table(*id) || *id == TITLE)
+        {
+            return None;
         }
-        let us = self.units();
-        ids.sort_by_key(|id| self.unit_index(&us, *id).unwrap_or(usize::MAX));
-        // Copy each affected block once: an ancestor's clone already holds a
-        // nested child, and two copies with one id would duplicate it in the
-        // scratch document. The results are still read for every affected id.
-        let mut copy_ids: Vec<(BlockId, Path)> = ids
-            .iter()
-            .filter_map(|id| self.path(*id).map(|p| (*id, p)))
-            .collect();
-        copy_ids.sort_by_key(|(_, p)| p.len());
-        let mut kept: Vec<(BlockId, Path)> = Vec::with_capacity(copy_ids.len());
-        for (id, path) in copy_ids {
-            if kept.iter().any(|(_, outer)| path.starts_with(outer)) {
+        self.text_of(to.block)?;
+        let before = ti < si || (ti == si && to.offset < s.offset);
+        let after = ti > ei || (ti == ei && to.offset > e.offset);
+        if !before && !after {
+            return None;
+        }
+        let mapped = if ti == ei && to.offset > e.offset {
+            Pos::new(e.block, to.offset - e.offset)
+        } else {
+            to
+        };
+        let blocks = self.selected_blocks_content_of(Selection { anchor: s, head: e });
+        if blocks.len() < 2 || blocks.iter().any(|b| !b.children.is_empty()) {
+            return None;
+        }
+        let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
+        let source_space = self.char_at(s.block, s.offset) == Some(' ')
+            || self.char_before(e.block, e.offset) == Some(' ');
+        let source_seam = if source_space {
+            Seam::RestoreOne
+        } else if source_mid {
+            Seam::NoChange
+        } else {
+            Seam::InsertOne
+        };
+        Some(InlineMove {
+            s,
+            e,
+            mapped,
+            source_seam,
+            blocks,
+        })
+    }
+
+    fn inline_delete(&mut self, op: &mut InlineMove) -> Option<()> {
+        self.sel = Selection {
+            anchor: op.s,
+            head: op.e,
+        };
+        self.delete_selection_keep_break(op.s, op.e);
+        // A whole-block source leaves an empty paragraph where the run was;
+        // that band is not a paragraph the writer kept.
+        for id in [op.s.block, op.e.block] {
+            if id == op.mapped.block
+                || !self.text_of(id).is_some_and(|t| t.text.is_empty())
+                || !self.block(id).is_some_and(|b| b.children.is_empty())
+            {
                 continue;
             }
-            kept.push((id, path));
+            self.remove_lift(id);
         }
-        kept.sort_by_key(|(id, _)| self.unit_index(&us, *id).unwrap_or(usize::MAX));
-        let mut blocks = Vec::with_capacity(kept.len());
-        for (id, _) in &kept {
-            blocks.push(self.block(*id)?.clone());
+        let _ = self.join_seam(op.s.block, op.s.offset, op.source_seam);
+        let shift = self.join_seam(op.e.block, 0, op.source_seam);
+        if shift < 0 && op.mapped.block == op.e.block {
+            op.mapped.offset = op.mapped.offset.saturating_sub((-shift) as usize);
         }
-        // A scratch document of the affected blocks, in their document order,
-        // keeps the unit indexes and container order the commit reads. Only
-        // these copies are made, never the note.
+        Some(())
+    }
+
+    fn inline_paste(&mut self, op: &InlineMove) -> Option<(Pos, Pos)> {
+        let target = self.block(op.mapped.block)?;
+        let kind = target.kind.clone();
+        let t = target.text.clone();
+        let off = op.mapped.offset.min(t.len());
+        let head = {
+            let end = t.text[..off].trim_end().len();
+            t.slice(0..end)
+        };
+        let tail = {
+            let start = off + (t.text[off..].len() - t.text[off..].trim_start().len());
+            t.slice(start..t.len())
+        };
+        self.text_mut(op.mapped.block)?.replace(0..t.len(), &head);
+        let mut inserted: Vec<Block> = op
+            .blocks
+            .iter()
+            .filter(|b| !b.text.text.is_empty())
+            .map(|b| {
+                let mut block = Block::new(b.kind.clone(), b.text.clone());
+                block.bg = b.bg.clone();
+                block
+            })
+            .collect();
+        if !tail.text.is_empty() {
+            inserted.push(Block::new(kind, tail));
+        }
+        let first = inserted.first()?.id;
+        let last = if inserted.len() > op.blocks.len() || op.blocks.len() == 1 {
+            inserted[op.blocks.len().saturating_sub(1)].id
+        } else {
+            inserted.last()?.id
+        };
+        self.insert_all_after(op.mapped.block, inserted);
+        self.normalize();
+        let anchor = Pos::new(first, 0);
+        let head = Pos::new(last, self.len_of(last));
+        self.sel = Selection { anchor, head };
+        self.fix_selection();
+        Some((self.sel.anchor, self.sel.head))
+    }
+
+    fn commit_inline_move(&mut self, mut op: InlineMove) -> Option<(Pos, Pos)> {
+        self.inline_delete(&mut op)?;
+        self.inline_paste(&op)
+    }
+
+    /// The pure result of a multi-block move, on copies of the affected
+    /// blocks. The held preview and the drop execute the same two halves.
+    fn apply_inline_move(&self, source: (Pos, Pos), to: Pos) -> Option<MovePreview> {
+        let op = self.plan_inline_move(source, to)?;
+        let us = self.units();
+        let first = self.unit_index(&us, op.s.block)?;
+        let last = self.unit_index(&us, op.e.block)?;
+        let dest = self.unit_index(&us, op.mapped.block)?;
+        let lo = first.min(last).min(dest);
+        let hi = first.max(last).max(dest);
+        let ids: Vec<BlockId> = us[lo..=hi].iter().map(|u| u.id).collect();
+        let mut kept: Vec<BlockId> = Vec::new();
+        for id in ids {
+            if !kept.contains(&id) {
+                kept.push(id);
+            }
+        }
+        let blocks: Vec<Block> = kept
+            .iter()
+            .filter_map(|id| self.block(*id))
+            .cloned()
+            .collect();
         let doc = Document {
             title: RichText::default(),
             blocks,
             ..Default::default()
         };
         let mut scratch = Core::new(doc);
-        let mapped = scratch.delete_move_op(&op)?;
-        let mut stable = Vec::with_capacity(ids.len());
-        for id in &ids {
-            if let Some(b) = scratch.block(*id) {
-                stable.push((*id, b.text.clone()));
+        let mut op = op;
+        scratch.inline_delete(&mut op)?;
+        let mut stable = Vec::new();
+        for id in [op.s.block, op.e.block, op.mapped.block] {
+            if let Some(b) = scratch.block(id)
+                && !stable.iter().any(|(i, _)| *i == id)
+            {
+                stable.push((id, b.text.clone()));
             }
         }
-        scratch.paste_move_op(op, mapped)?;
+        scratch.inline_paste(&op)?;
         let units = scratch.units();
-        let mut out = Vec::with_capacity(ids.len());
+        let mut out = Vec::new();
         let mut carried = Vec::new();
-        for id in ids {
-            let Some(b) = scratch.block(id) else {
-                continue;
-            };
-            out.push((id, b.text.clone(), Some(b.kind.clone())));
-            if let Some(r) = scratch.range_in_selection(scratch.sel, id, &units)
+        scratch.doc.for_each_block(|b| {
+            out.push((b.id, b.text.clone(), Some(b.kind.clone())));
+        });
+        for (id, _, _) in &out {
+            if let Some(r) = scratch.range_in_selection(scratch.sel, *id, &units)
                 && !r.is_empty()
             {
-                carried.push((id, r));
+                carried.push((*id, r));
             }
         }
-        let offset_map = carried
-            .iter()
-            .find(|(id, _)| *id == source_id)
-            .map(|(_, r)| vec![(run.clone(), r.start as isize - run.start as isize)])
-            .unwrap_or_default();
         Some(MovePreview {
             blocks: out,
             carried,
             stable,
             selection: (scratch.sel.anchor, scratch.sel.head),
-            offset_map,
+            offset_map: Vec::new(),
         })
     }
 
+}
+impl Core {
     fn char_at(&self, id: BlockId, at: usize) -> Option<char> {
         let t = self.text_of(id)?;
         t.text.get(at..)?.chars().next()
@@ -2525,105 +2633,6 @@ impl Core {
         if carried.len() < 2 || carried.iter().any(|b| !b.children.is_empty()) {
             return None;
         }
-
-        let source_mid = self.mid_word_at(s.block, s.offset) || self.mid_word_at(e.block, e.offset);
-        let dest_mid = self.mid_word_at(mapped.block, mapped.offset);
-        let source_space = self.char_at(s.block, s.offset) == Some(' ')
-            || self.char_before(e.block, e.offset) == Some(' ');
-        let source_seam = if source_space {
-            Seam::RestoreOne
-        } else if source_mid {
-            Seam::NoChange
-        } else {
-            Seam::InsertOne
-        };
-        // The kept-break path maps the target into the end block. That
-        // mapped offset can look mid-word, but the paste seam must still be
-        // decided by the characters actually adjacent after the paste:
-        // `append_word_text` inserts a space only when they need one.
-        let dest_seam = if keep_break {
-            Seam::InsertOne
-        } else if dest_mid {
-            Seam::NoChange
-        } else {
-            Seam::InsertOne
-        };
-        self.checkpoint(EditKind::Other);
-        if keep_break {
-            self.delete_selection_keep_break(s, e);
-            // A whole-block source leaves an empty paragraph where the run
-            // was; that band is not a paragraph the writer kept (QA 75 N36).
-            for id in [s.block, e.block] {
-                if id == mapped.block
-                    || !self.text_of(id).is_some_and(|t| t.text.is_empty())
-                    || !self.block(id).is_some_and(|b| b.children.is_empty())
-                {
-                    continue;
-                }
-                self.remove_lift(id);
-            }
-        } else {
-            self.sel = Selection { anchor: s, head: e };
-            self.delete_selection_inner();
-        }
-        // A kept paragraph break leaves two independent source edges: the
-        // start block can end in the consumed space and the end block's tail
-        // can begin with it (QA 76 N37). Normalize both before the paste;
-        // a negative shift in the tail moves a target in that block with it.
-        if keep_break {
-            let _ = self.join_seam(s.block, s.offset, source_seam);
-            let shift = self.join_seam(e.block, 0, source_seam);
-            if shift < 0 && mapped.block == e.block {
-                mapped.offset = mapped.offset.saturating_sub((-shift) as usize);
-            }
-        } else {
-            let shift = self.join_seam(s.block, s.offset, source_seam);
-            if mapped.block == s.block && mapped.offset >= s.offset {
-                mapped.offset = (mapped.offset as isize + shift).max(0) as usize;
-            }
-        }
-
-        let target = self.block(mapped.block)?;
-        let kind = target.kind.clone();
-        let t = target.text.clone();
-        let off = mapped.offset.min(t.len());
-        let head = t.slice(0..off);
-        let tail = t.slice(off..t.len());
-        let first = carried.first()?.text.clone();
-        let last = carried.last()?.text.clone();
-        let middle: Vec<Block> = carried[1..carried.len() - 1].to_vec();
-
-        let mut new_target = head.clone();
-        append_word_text(&mut new_target, &first, dest_seam);
-        self.text_mut(mapped.block)
-            .unwrap()
-            .replace(0..t.len(), &new_target);
-        let start = Pos::new(mapped.block, head.len());
-
-        let mut after = middle;
-        let last_middle = after.last().map(|b| b.id);
-        let mut tail_block = None;
-        if !last.is_empty() || !tail.is_empty() {
-            let mut merged = last.clone();
-            append_word_text(&mut merged, &tail, dest_seam);
-            let b = Block::new(kind, merged);
-            tail_block = Some((b.id, last.len()));
-            after.push(b);
-        }
-        self.insert_all_after(mapped.block, after);
-        self.normalize();
-
-        let end = tail_block
-            .map(|(id, len)| Pos::new(id, len))
-            .or_else(|| last_middle.map(|id| Pos::new(id, self.len_of(id))))
-            .unwrap_or(start);
-        self.sel = Selection {
-            anchor: start,
-            head: end,
-        };
-        self.fix_selection();
-        Some((self.sel.anchor, self.sel.head))
-    }
 
     /// The keyboard alternative to a drag: move the selected text into the
     /// previous or next text paragraph, keeping it selected. No-op at the
@@ -9721,18 +9730,17 @@ mod tests {
             "the paragraph blocks come back"
         );
     }
-
     #[test]
-    fn move_range_inline_keeps_a_space_at_the_block_join() {
+    fn move_range_inline_splits_the_target_instead_of_joining_blocks() {
         let mut c =
             doc("<title>T</title><p>one two</p><p>Nobody is born</p><p>thirty-four.I know</p>");
         let (b, t) = (id(&c, 2), id(&c, 3));
         let source = (Pos::new(b, 0), Pos::new(t, 0));
         assert!(c.move_range_inline(source, Pos::new(t, 12)).is_some());
-        let joined = c.text_of(t).map_or_else(String::new, |t| t.text.clone());
-        assert!(
-            joined.starts_with("thirty-four. Nobody is born"),
-            "a block join takes one space: {joined:?}"
+        assert_eq!(
+            text_blocks(&c),
+            ["one two", "thirty-four.", "Nobody is born", "I know"],
+            "the target is split and the carried block keeps its own paragraph"
         );
         assert!(c.undo());
     }
@@ -9747,7 +9755,7 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 16)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one", "five six", "seven eight nine two three", "four"]
+            ["one", "five six", "seven eight nine", "two three", "four"]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -9783,9 +9791,11 @@ mod tests {
             [
                 "one",
                 "seven",
-                "eight nine two three",
+                "eight nine",
+                "two three",
                 "four five",
-                "six ten"
+                "six",
+                "ten"
             ]
         );
         assert!(c.undo());
@@ -9806,9 +9816,11 @@ mod tests {
             [
                 "one",
                 "seven",
-                "eight two three",
+                "eight",
+                "two three",
                 "four five",
-                "six nine ten"
+                "six",
+                "nine ten"
             ]
         );
         assert!(c.undo());
@@ -9829,7 +9841,8 @@ mod tests {
             [
                 "one",
                 "seven",
-                "eight nine ten two three",
+                "eight nine ten",
+                "two three",
                 "four five",
                 "six"
             ]

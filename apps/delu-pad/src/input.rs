@@ -914,7 +914,7 @@ impl Render for TextField {
             cache_id: None,
             paint_glyphs: true,
             place_equations: true,
-            tint: None,
+            tint: Vec::new(),
             preview_glide: None,
             landing_glide: None,
             show_caret: focused && !self.hide_caret && self.sel.is_empty(),

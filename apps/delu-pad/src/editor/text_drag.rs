@@ -185,6 +185,11 @@ pub(super) struct PreviewFrame {
     /// The run is at its own place: the preview is the document's own paragraph with the run
     /// tinted where it was, and the drop makes no edit.
     pub home: bool,
+    /// Marks and find hits belong to the source block even when another block is painted.
+    pub mark_source_text: Option<String>,
+    pub mark_source: Option<BlockId>,
+    /// Every carried byte range painted in this block.
+    pub tints: Vec<Range<usize>>,
 }
 
 /// The one paragraph a text drag edited, as the reader needs it to keep the
@@ -200,6 +205,19 @@ pub(crate) struct MovedRun {
     pub old_md: String,
     /// Annotations that sat on the run, as (id, quote, before, after) in `old`.
     pub marks: Vec<(String, String, String, String)>,
+}
+
+/// The floating copy and the paragraphs a cross-block drag paints. At a valid
+/// slot the frames are the dropped document; the copy folds into the tint.
+#[derive(Clone, Debug)]
+pub(super) struct CrossDrag {
+    pub frames: Vec<PreviewFrame>,
+    pub slot: Option<Pos>,
+    pub source: BlockId,
+    pub run: Range<usize>,
+    pub run_text: String,
+    pub fold_from: Point<Pixels>,
+    pub fold_at: Instant,
 }
 
 /// The stable index and byte length of the span the drop inserts at the slot.
@@ -1121,6 +1139,8 @@ pub(super) struct TextDrag {
     window_size: Size<Pixels>,
     /// A resize is due its post-layout frame before the rebuild.
     size_refresh_pending: bool,
+    /// The cross-paragraph held frames and their floating copy.
+    pub(super) cross: Option<CrossDrag>,
 }
 
 impl TextDrag {
@@ -1159,6 +1179,7 @@ impl TextDrag {
             layout_refresh_pending: false,
             window_size: Size::default(),
             size_refresh_pending: false,
+            cross: None,
         }
     }
 }
@@ -2607,9 +2628,6 @@ impl Editor {
         // One paragraph, one layout: the preview is the drop's own text. The
         // pre-lift slot is replaced from the stable cache one frame later.
         if source.anchor.block == source.head.block && self.start_preview(at, window, cx) {
-            // The pointer may already be off the paragraph: switch to the old
-            // cross-block carry in the same event, or the first frame shows a
-            // preview the pointer never asked for.
             self.update_text_drag_target(at, window, cx);
             return;
         }
@@ -3075,12 +3093,15 @@ impl Editor {
             slot,
             stable,
             text,
-            carried,
+            carried: carried.clone(),
             run,
             seam,
             insert_at,
             insert_len,
             provisional,
+            mark_source_text: None,
+            mark_source: None,
+            tints: vec![carried.clone()],
         })
     }
 
@@ -3273,12 +3294,15 @@ impl Editor {
             stable,
             text,
             carried: run.clone(),
-            run,
+            run: run.clone(),
             seam,
             insert_at: 0,
             insert_len: 0,
             provisional,
             home: true,
+            mark_source_text: None,
+            mark_source: None,
+            tints: vec![run.clone()],
         })
     }
 
@@ -3542,7 +3566,7 @@ impl Editor {
             if active {
                 self.start_legacy_carry(window, cx);
             }
-            return false;
+            return true;
         }
         if !active {
             return self.start_preview(at, window, cx);
@@ -3578,337 +3602,7 @@ impl Editor {
         true
     }
 
-    /// Update the target, the gap and the carried run. The hit test reads the
-    /// source-closed base, never the moved words; a pointer inside the open
-    /// gap keeps its slot, and past a row's end maps to that row's end.
-    pub(super) fn update_text_drag_target(
-        &mut self,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .text_drag
-            .as_ref()
-            .is_some_and(|d| d.phase == Phase::Moving)
-            && self.update_preview_target(at, window, cx)
-        {
-            return;
-        }
-        let win = window.bounds();
-        // Autoscroll changes only the stable origins, read once per event.
-        let origins: Vec<(BlockId, Point<Pixels>)> = {
-            let Some(d) = self.text_drag.as_ref() else {
-                return;
-            };
-            let mut blocks = vec![];
-            if let Some(r) = d.reflow.as_ref() {
-                blocks.push(r.block);
-            }
-            if let Some(g) = d.gap_reflow.as_ref() {
-                blocks.push(g.block);
-            }
-            blocks
-                .into_iter()
-                .filter_map(|block| {
-                    self.cache
-                        .borrow()
-                        .get(&block)
-                        .map(|l| (block, l.bounds.origin))
-                })
-                .collect()
-        };
-        if let Some(d) = self.text_drag.as_mut() {
-            for (block, origin) in origins {
-                if let Some(r) = d.reflow.as_mut().filter(|r| r.block == block) {
-                    r.origin = origin;
-                }
-                if let Some(g) = d.gap_reflow.as_mut().filter(|g| g.block == block) {
-                    g.origin = origin;
-                }
-            }
-        }
 
-        let (source_block, can_inline, mut inline) = {
-            let Some(d) = self.text_drag.as_ref() else {
-                return;
-            };
-            (d.source.anchor.block, d.reflow.is_some(), d.inline)
-        };
-        let hit = self.pos_at_drag(at).map(|(p, _)| p.block);
-        if inline && hit != Some(source_block) {
-            inline = false;
-        }
-        if !inline && can_inline && hit == Some(source_block) {
-            inline = true;
-        }
-        if let Some(d) = self.text_drag.as_mut() {
-            let was_inline = d.inline;
-            d.inline = inline;
-            if inline {
-                let old = d.gap_reflow.take();
-                if let Some(mut old) = old {
-                    old.close();
-                    d.closing_gap = Some(old);
-                }
-            } else if was_inline && let Some(r) = d.reflow.as_mut() {
-                r.retarget(None, None);
-            }
-        }
-
-        let mut target = None;
-        let mut frame_slot = 0;
-        let mut frame_offset = 0;
-        let mut plain = false;
-        if !inline && self.text_drag.as_ref().is_some_and(|d| d.carried.is_some()) {
-            let mut block = hit.filter(|b| {
-                *b != TITLE
-                    && self.core.text_of(*b).is_some()
-                    && !self.core.is_code(*b)
-                    && !self.core.is_in_table(*b)
-            });
-            if block.is_none() {
-                // Outside the text column, the nearest text block on this row
-                // answers; the slot still comes from its painted word edges.
-                let bb = self.block_bounds.borrow();
-                block = bb
-                    .iter()
-                    .filter_map(|(id, b)| {
-                        let dy = self.text_reflow_shift_for_hit(*id);
-                        let b = Bounds::new(b.origin + point(px(0.), dy), b.size);
-                        (b.top() <= at.y
-                            && at.y <= b.bottom()
-                            && *id != TITLE
-                            && self.core.text_of(*id).is_some()
-                            && !self.core.is_code(*id)
-                            && !self.core.is_in_table(*id))
-                        .then_some((*id, b))
-                    })
-                    .min_by_key(|(_, b)| {
-                        let d = at.y - b.center().y;
-                        f32::from(d).abs() as i32
-                    })
-                    .map(|(id, _)| id);
-            }
-            if let Some(block) = block {
-                let need_start = self
-                    .text_drag
-                    .as_ref()
-                    .and_then(|d| d.gap_reflow.as_ref())
-                    .is_none_or(|g| g.block != block);
-                if need_start {
-                    let rows = self
-                        .text_drag
-                        .as_ref()
-                        .and_then(|d| d.carried.as_ref())
-                        .map_or(vec![px(48.)], |c| c.rows.clone());
-                    let g = GapReflow::start(self, block, rows);
-                    if let Some(d) = self.text_drag.as_mut() {
-                        let old = d.gap_reflow.take();
-                        if let Some(mut old) = old {
-                            old.close();
-                            d.closing_gap = Some(old);
-                        }
-                        d.gap_reflow = g;
-                    }
-                }
-                if let Some(g) = self.text_drag.as_ref().and_then(|d| d.gap_reflow.as_ref()) {
-                    let local = at - g.origin;
-                    let mut slot = g.slot_at(local).unwrap_or(0);
-                    // The first few pixels are the column's left padding, not
-                    // the interior of a one-letter word (QA 73 P5 start).
-                    if local.x <= px(6.) && local.y < g.line_height {
-                        slot = 0;
-                    }
-                    let g_block = g.block;
-                    let text_len = self.core.text_of(g_block).map_or(0, |t| t.text.len());
-                    let byte_offset = text_reflow::offset_at(&g.units, text_len, slot);
-                    if let Some(g) = self.text_drag.as_mut().and_then(|d| d.gap_reflow.as_mut())
-                        && (g.insert != slot || g.gap.is_empty())
-                    {
-                        g.retarget(slot);
-                    }
-                    target = Some(Pos::new(g_block, byte_offset));
-                    frame_slot = slot;
-                    frame_offset = byte_offset;
-                } else {
-                    // A hard break (or another ungapable target) has no gap
-                    // preview, but the pointer still names a plain-text drop.
-                    let offset = self
-                        .pos_at_drag(at)
-                        .or_else(|| self.pos_at(at))
-                        .map(|(p, _)| {
-                            let text = self
-                                .core
-                                .text_of(block)
-                                .map_or_else(String::new, |t| t.text.clone());
-                            nearest_word_edge(&text, p.offset.min(text.len()))
-                        });
-                    frame_offset = offset.unwrap_or(0);
-                    target = offset.map(|o| Pos::new(block, o));
-                    plain = target.is_some();
-                }
-            } else if let Some(d) = self.text_drag.as_mut()
-                && let Some(mut old) = d.gap_reflow.take()
-            {
-                old.close();
-                d.closing_gap = Some(old);
-            }
-        } else if let Some(d) = self.text_drag.as_mut()
-            && d.phase == Phase::Moving
-        {
-            let local = at - d.reflow.as_ref().map_or(d.press, |r| r.origin);
-            if let Some(r) = d.reflow.as_mut() {
-                let slot = r
-                    .slot_at(local)
-                    .unwrap_or_else(|| text_reflow::insertion(&r.base, r.source_byte));
-                let base_offset = text_reflow::offset_at(&r.base, r.base_text.len(), slot);
-                let byte_offset = r.original_offset(base_offset);
-                let insert = text_reflow::insertion(&r.units, byte_offset);
-                if r.insert != insert || r.gap.is_empty() {
-                    r.retarget(Some(insert), Some(at));
-                }
-                target = Some(Pos::new(r.block, byte_offset));
-                frame_slot = slot;
-                frame_offset = byte_offset;
-            }
-        }
-        // A wrap-cut unit boundary is snapped to the nearest word edge before
-        // it reaches the document; the paste seam may then never split a word
-        // (QA 71 X1). A genuinely refused move keeps the last valid shape.
-        if let Some(mut t) = target {
-            let word_edge = self
-                .core
-                .text_of(t.block)
-                .is_some_and(|text| text_reflow::is_word_edge(&text.text, t.offset));
-            if !word_edge {
-                let len = self.core.text_of(t.block).map_or(0, |text| text.text.len());
-                t.offset = nearest_word_edge(
-                    self.core.text_of(t.block).map_or("", |text| &text.text),
-                    t.offset.min(len),
-                );
-                frame_offset = t.offset;
-                target = Some(t);
-            }
-        }
-        let refused = target.is_some_and(|t| {
-            let source = self
-                .text_drag
-                .as_ref()
-                .map(|d| (d.source.anchor, d.source.head));
-            source.is_some_and(|s| !self.core.can_move_range(s, t))
-        });
-        if refused && let Some(old) = self.text_drag.as_ref().and_then(|d| d.frame.as_ref()) {
-            target = Some(old.target);
-            frame_slot = old.slot;
-            frame_offset = old.byte_offset;
-            plain = old.carry.key.2;
-        }
-        if let Some(d) = self.text_drag.as_mut() {
-            d.plain = plain;
-            d.target = target;
-        }
-        let mut shape = None;
-        if let Some(t) = target {
-            let old = self.text_drag.as_ref().and_then(|d| d.frame.as_ref());
-            let origin_y = self
-                .cache
-                .borrow()
-                .get(&t.block)
-                .map_or(px(0.), |l| l.bounds.origin.y);
-            let inside = self
-                .cache
-                .borrow()
-                .get(&t.block)
-                .is_some_and(|l| at.x >= l.bounds.left() && at.x <= l.bounds.right());
-            let key = (
-                t.block,
-                frame_offset,
-                plain,
-                inline && !plain && inside,
-                origin_y,
-            );
-            if !refused && old.is_none_or(|f| f.carry.key != key) {
-                if let Some(mut s) = self.shape_carry(at, win, t.block, frame_offset) {
-                    if plain {
-                        s.gap.clear();
-                        s.gap_widths.clear();
-                    } else if !inline {
-                        // Cross-block: the opening starts at the caret of the
-                        // word edge in the painted layout, not at a wrap-cut
-                        // unit boundary.
-                        s.gap = self.painted_gap_rects(t.block, t.offset, &s.gap_widths, false);
-                    }
-                    // Same-block: the shape's opening is the drop's own rows. It
-                    // already starts at the slot's row-end caret and wraps at
-                    // the column, so re-deriving a first row from the caret
-                    // would undo a first word that wrapped to the next row.
-                    if !plain && let Some(d) = self.text_drag.as_mut() {
-                        if let Some(r) = d.reflow.as_mut().filter(|r| r.block == t.block) {
-                            r.gap = s.gap.clone();
-                        }
-                        if let Some(g) = d.gap_reflow.as_mut().filter(|g| g.block == t.block) {
-                            if g.gap_rows != s.gap_widths {
-                                g.gap_rows = s.gap_widths.clone();
-                                g.gap.clear();
-                                let slot = g.insert;
-                                g.retarget(slot);
-                            }
-                            g.gap = s.gap.clone();
-                        }
-                        d.shape_calls += 1;
-                    }
-                    shape = Some(s);
-                }
-            } else if let Some(old) = old {
-                let mut s = old.carry.clone();
-                // A pinned same-block carry lives in the opening, not under
-                // the pointer: a pointer move within one slot keeps it there.
-                if !old.carry.key.3 {
-                    let in_word = self.text_drag.as_ref().map_or(px(0.), |d| d.grab_in_word);
-                    s.at_pointer(
-                        self.carried_bounds_for(at, win).origin,
-                        point(old.grab.x - in_word, old.grab.y),
-                    );
-                }
-                shape = Some(s);
-            }
-        }
-        // A block with no would-be shape still opens at the painted word edge.
-        if shape.is_none()
-            && let Some(t) = target.filter(|_| !plain)
-        {
-            let widths: Vec<Pixels> = self
-                .text_drag
-                .as_ref()
-                .and_then(|d| {
-                    if inline {
-                        d.reflow
-                            .as_ref()
-                            .filter(|r| r.block == t.block)
-                            .map(|r| r.gap.iter().map(|b| b.size.width).collect())
-                    } else {
-                        d.gap_reflow
-                            .as_ref()
-                            .filter(|g| g.block == t.block)
-                            .map(|g| g.gap.iter().map(|b| b.size.width).collect())
-                    }
-                })
-                .unwrap_or_default();
-            let painted = self.painted_gap_rects(t.block, t.offset, &widths, inline);
-            if let Some(d) = self.text_drag.as_mut() {
-                if let Some(r) = d.reflow.as_mut().filter(|r| r.block == t.block) {
-                    r.gap = painted.clone();
-                }
-                if let Some(g) = d.gap_reflow.as_mut().filter(|g| g.block == t.block) {
-                    g.gap = painted;
-                }
-            }
-        }
-        self.set_drag_frame(at, win, frame_slot, frame_offset, shape);
-        self.arm_snap(cx);
-        cx.notify();
-    }
 
     /// A key before a possible drag has moved finishes the press as a click:
     /// the caret lands at the press point and no run stays armed. This is what
@@ -3963,12 +3657,15 @@ impl Editor {
             slot: Pos::new(p.block, run.start),
             stable,
             text,
-            carried,
-            run,
+            carried: carried.clone(),
+            run: run.clone(),
             seam,
             insert_at,
             insert_len,
             provisional: false,
+            mark_source_text: None,
+            mark_source: None,
+            tints: vec![run.clone()],
         })
     }
 
@@ -4019,13 +3716,9 @@ impl Editor {
                     } else {
                         Some(p.slot)
                     }
+                } else if let Some(c) = d.cross.as_ref() {
+                    c.slot
                 } else {
-                    debug_assert!(
-                        d.gap_reflow
-                            .as_ref()
-                            .is_none_or(|g| g.gap.is_empty() || d.target.is_some()),
-                        "a painted gap must always have a drop target"
-                    );
                     d.frame.as_ref().map(|f| f.target)
                 }
             }

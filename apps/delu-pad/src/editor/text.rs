@@ -883,7 +883,7 @@ pub struct RichTextElement {
     pub place_equations: bool,
     /// The carried run inside `text`, tinted behind its glyphs: the one layout
     /// that is both the held frame and the dropped paragraph.
-    pub tint: Option<Range<usize>>,
+    pub tint: Vec<Range<usize>>,
     /// The held preview's per-word glide (paint only).
     pub(crate) preview_glide: Option<Rc<RefCell<super::text_drag::PreviewGlide>>>,
     /// The glide home after the held state ends.
@@ -3062,7 +3062,7 @@ impl Element for RichTextElement {
         }
         // The held run: the selection's own fill, painted by this one layout's
         // glyphs (never a second element), and below them.
-        if let Some(tint) = &self.tint {
+        for tint in &self.tint {
             for seg in self.painted_range(layout, reflow, tint.clone()) {
                 window.paint_quad(fill(seg.bounds, Theme::selection().opacity(0.38 * seg.ink)));
                 #[cfg(test)]
