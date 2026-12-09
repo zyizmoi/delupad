@@ -208,26 +208,19 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     set("drag", drag.as_ref().clone());
     drag.forget();
     let lp = Closure::<dyn Fn(f64, f64) -> bool>::new(|x: f64, y: f64| {
-        let Some((_, cx)) = HANDLE.with(|h| h.borrow().clone()) else {
-            return false;
-        };
-        cx.update(|a| {
-            let Some(h) = a
-                .windows()
-                .into_iter()
-                .find_map(|w| w.downcast::<Workspace>())
-            else {
+        with_window_and_app(|window, app| {
+            let Some(Some(ws)) = window.root::<Workspace>() else {
                 return false;
             };
-            h.update(a, |w, window, cx| {
+            ws.update(app, |w, cx| {
                 w.mobile_long_press(
                     gpui::point(gpui::px(x as f32), gpui::px(y as f32)),
                     window,
                     cx,
                 )
             })
-            .unwrap_or(false)
         })
+        .unwrap_or(false)
     });
     set("longPress", lp.as_ref().clone());
     lp.forget();
