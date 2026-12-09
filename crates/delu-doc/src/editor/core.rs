@@ -650,6 +650,8 @@ struct BlockTrace {
     new: RichText,
     /// The lifted run's old bytes in this block, when this is the source.
     run: Option<Range<usize>>,
+    /// The carried run's bytes in the new block, for a mark wholly on it.
+    carried_new: Option<Range<usize>>,
     /// The source deletion's byte shift; the target insertion uses
     /// `insert_at` and `insert_len` from the plan's own text.
     seam: isize,
@@ -708,6 +710,14 @@ impl MoveMap {
                 id,
                 Self::at_char_boundaries(&trace.new.text, range.start, range.end)?,
             ));
+        }
+        if let (Some(run), Some(carried)) = (&trace.run, &trace.carried_new)
+            && range.start >= run.start
+            && range.end <= run.end
+        {
+            let a = carried.start + (range.start - run.start);
+            let b = carried.start + (range.end - run.start);
+            return Some((id, Self::at_char_boundaries(&trace.new.text, a, b)?));
         }
         let edge = |off: usize, is_end: bool| -> usize {
             if trace.is_source {
@@ -2682,6 +2692,7 @@ impl Core {
                     } else {
                         None
                     },
+                    carried_new: carried.clone(),
                     seam,
                     insert_at,
                     insert_len,
