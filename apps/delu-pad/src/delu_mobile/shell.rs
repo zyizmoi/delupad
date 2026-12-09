@@ -1855,9 +1855,7 @@ impl Workspace {
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
             .unwrap_or_default();
         let count = self.reader.live().count();
-        // a check that landed nothing says so here for a moment, where the phone keeps Delu's
-        // status (the dock is under the keyboard while the toolbar is up)
-        let notice = self.reader.notice_text();
+        // The count is the phone's status: "nothing to add" is a normal result and shows nothing.
         let (ink, ink2) = (c(Token::Ink), c(Token::Ink2));
         let record_more = self.more_btn_bounds.clone();
         div()
@@ -1900,31 +1898,37 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .flex_none()
-                    .children(self.gx_chip(cx).map(|(n, t, _)| {
-                        div()
-                            .id("phone-conn")
-                            .no_drag()
-                            .h(px(36.))
-                            .px(px(12.))
-                            .mr(px(6.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .rounded_full()
-                            .bg(if self.gx.note_connections {
-                                c(Token::Rule2)
-                            } else {
-                                c(Token::Paper3)
-                            })
-                            .font_weight(FontWeight(650.))
-                            .text_size(px(14.))
-                            .text_color(ink)
-                            .cursor_pointer()
-                            .child(icon("dl-graph", 18., ink))
-                            .child(n.to_string())
-                            .children((t > 0).then(|| crate::delu_graph::ui::atoms::kg_plum(22.)))
-                            .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
-                    }))
+                    .children(self.gx_chip(cx).filter(|(n, t, p)| n + t + p > 0).map(
+                        |(n, t, _)| {
+                            div()
+                                .id("phone-conn")
+                                .when(cfg!(test), |d| d.debug_selector(|| "phone-conn".into()))
+                                .no_drag()
+                                .h(px(36.))
+                                .flex_none()
+                                .px(px(12.))
+                                .mr(px(6.))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .rounded_full()
+                                .bg(if self.gx.note_connections {
+                                    c(Token::Rule2)
+                                } else {
+                                    c(Token::Paper3)
+                                })
+                                .font_weight(FontWeight(650.))
+                                .text_size(px(14.))
+                                .text_color(ink)
+                                .cursor_pointer()
+                                .child(icon("dl-graph", 18., ink))
+                                .child(n.to_string())
+                                .children(
+                                    (t > 0).then(|| crate::delu_graph::ui::atoms::kg_plum(22.)),
+                                )
+                                .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+                        },
+                    ))
                     .children(
                         (self.current.is_some()
                             && self.reader.path.is_some()
@@ -1932,8 +1936,10 @@ impl Workspace {
                         .then(|| {
                             div()
                                 .id("phone-count")
+                                .when(cfg!(test), |d| d.debug_selector(|| "phone-count".into()))
                                 .no_drag()
                                 .h(px(36.))
+                                .flex_none()
                                 .px(px(12.))
                                 .flex()
                                 .items_center()
@@ -1949,10 +1955,13 @@ impl Workspace {
                                     18.,
                                     ink,
                                 ))
-                                .when(notice.is_some(), |d| {
-                                    d.debug_selector(|| "phone-count-notice".into())
-                                })
-                                .child(notice.map_or_else(|| count.to_string(), str::to_owned))
+                                .child(
+                                    div()
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(|| "phone-count-label".into())
+                                        })
+                                        .child(count.to_string()),
+                                )
                                 .on_click(
                                     cx.listener(|w, _, window, cx| {
                                         w.reader_toggle_notes(window, cx)
@@ -2046,7 +2055,6 @@ impl Workspace {
             count,
             &kinds,
             reading,
-            self.reader.consent_held,
             safe,
             super::env(cx).size.0,
             self.shell.check_hop(window),

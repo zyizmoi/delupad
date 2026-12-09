@@ -10197,12 +10197,10 @@ fn finger(
     })
 }
 
-/// The owner's report: the phone's Check me showed nothing when tapped. The dock's pear pill now
-/// shows the design's 1 px press on touch down, runs the check on release, dims and says
-/// "reading ¶N" while the mock is out, and the count chip says "nothing to add" for a moment when
-/// the read lands nothing (that chip is the phone's status while the dock is under the keyboard).
+/// The phone's Check me presses on touch down, runs on release, dims while the mock is out, and
+/// leaves the count on the chip when a read lands nothing.
 #[gpui::test]
-fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut TestAppContext) {
+fn phone_check_presses_on_touch_down_reads_and_keeps_the_count(cx: &mut TestAppContext) {
     use std::time::Duration;
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
@@ -10251,25 +10249,14 @@ fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut Test
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(!w.reader.reading(), "the read is done");
-        assert_eq!(
-            w.reader.notice_text(),
-            Some("nothing to add"),
-            "the note holds no sentence long enough for the mock to flag"
-        );
     });
     assert!(
-        cx.debug_bounds("phone-count-notice").is_some(),
-        "the end shows in the phone's status: the count chip carries the notice"
+        cx.debug_bounds("phone-count-label").is_some(),
+        "the count chip still says the count, not a word"
     );
-    // its few seconds pass, then the count speaks again
-    cx.executor()
-        .advance_clock(Duration::from_millis(crate::delu_reader::state::NOTICE_MS));
-    cx.run_until_parked();
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| assert_eq!(w.reader.notice_text(), None));
     assert!(
         cx.debug_bounds("phone-count-notice").is_none(),
-        "the notice is gone after its few seconds"
+        "no notice surface takes its place"
     );
 }
 
@@ -25237,4 +25224,45 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
         );
     }
     motion::set_test_level(None);
+}
+
+/// A Check me that lands nothing leaves the count on the phone chip. The old notice phrase was
+/// squeezed to one character in a 36 px pill; a count never is.
+#[gpui::test]
+fn the_phone_count_chip_never_shows_a_word(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("phone-count-label").is_some(),
+        "the chip still says the note count"
+    );
+    assert!(
+        cx.debug_bounds("phone-count-notice").is_none(),
+        "no word takes the count's place"
+    );
+    let b = cx
+        .debug_bounds("phone-count")
+        .expect("the count chip is drawn");
+    assert!(b.right() <= px(390.), "the chip stays in the bar: {b:?}");
+}
+
+/// The Connections chip is the sheet's entry: with nothing to show, the phone bar has no chip.
+#[gpui::test]
+fn the_connections_chip_is_absent_with_no_connections(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("phone-conn").is_none(),
+        "an unconnected note has no Connections chip"
+    );
 }
