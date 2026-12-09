@@ -5613,6 +5613,84 @@ fn escape_on_the_block_menu_closes_it_and_deselects(cx: &mut TestAppContext) {
     });
 }
 
+/// Undo is a deliberate command: the Connections pill must show the restored note's graph as soon
+/// as its save lands, not the discarded edit's count until the three-second debounce expires.
+#[gpui::test]
+fn undo_restores_the_connections_pill(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::Mode;
+    let files: Vec<_> = [
+        ("A", "# A\n\nA note about A.\n"),
+        ("B", "# B\n\nA note about B.\n"),
+        ("C", "# C\n\nSee [[A]] and [[B]].\n"),
+        ("D", "# D\n\nA note about D.\n"),
+    ]
+    .iter()
+    .map(|(n, text)| ((*n).to_owned(), (*text).to_owned()))
+    .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
+    draw(cx, &ws, (1440., 900.));
+    let before = ws.read_with(cx, |w, cx| w.gx_chip(cx).expect("a chip").0);
+
+    // Type a new link into A, let the save and the debounce land, and see one more connection.
+    let (block, len) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let mut found = None;
+        e.core.doc.for_each_block(|b| {
+            if found.is_none() && b.text.text.contains("See ") {
+                found = Some((b.id, b.text.text.len()));
+            }
+        });
+        found.expect("the body block")
+    });
+    select_text(&ws, cx, block, len, len);
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    cx.simulate_keystrokes(" [[D]]");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(900));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let edited = ws.read_with(cx, |w, cx| w.gx_chip(cx).expect("a chip").0);
+    assert!(
+        edited > before,
+        "the new link arrived: {before} -> {edited}"
+    );
+
+    // Undo, save, and read the pill before a fresh debounce could have run.
+    cx.dispatch_action(crate::editor::keymap::Undo);
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(900));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.gx_chip(cx).expect("a chip").0),
+        before,
+        "undo restored the count on the save, not three seconds later"
+    );
+    cx.dispatch_action(crate::editor::keymap::Redo);
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(900));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.gx_chip(cx).expect("a chip").0),
+        edited,
+        "redo brings the count back on its save"
+    );
+}
+
 /// B2-42: the Connections pill is 26 high and shows its open state as an inset outline.
 #[gpui::test]
 fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
