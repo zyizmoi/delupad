@@ -884,6 +884,10 @@ pub struct RichTextElement {
     /// The carried run inside `text`, tinted behind its glyphs: the one layout
     /// that is both the held frame and the dropped paragraph.
     pub tint: Option<Range<usize>>,
+    /// The held preview's per-word glide (paint only).
+    pub(crate) preview_glide: Option<Rc<RefCell<super::text_drag::PreviewGlide>>>,
+    /// The glide home after the held state ends.
+    pub(crate) landing_glide: Option<Rc<RefCell<super::text_drag::PreviewGlide>>>,
     /// Vim outside Insert: the caret covers the character under it.
     pub block_caret: bool,
     /// Vim 整行可视 (`V`): selected rows fill the block's width.
@@ -2842,6 +2846,24 @@ impl Element for RichTextElement {
                     hitbox,
                     geom: e,
                 });
+            }
+        }
+        // A held drag's words glide: the freshly laid text is handed to the
+        // per-word table (the preview), or to the glide home after the drag
+        // cleared. The element's paint then reads the shared table.
+        let glide = self
+            .preview_glide
+            .clone()
+            .or_else(|| self.landing_glide.clone());
+        if let Some(g) = glide
+            && let Some((_, line)) = p.lines.first()
+        {
+            let started =
+                g.borrow_mut()
+                    .prepare(&self.text.text, &line.unwrapped_layout, &layout, lh);
+            self.reflow = g.borrow().paint();
+            if started {
+                window.request_animation_frame();
             }
         }
         self.cache.borrow_mut().insert(cache_block, layout);

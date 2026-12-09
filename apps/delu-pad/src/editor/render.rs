@@ -807,6 +807,12 @@ impl R<'_> {
             paint_glyphs: true,
             place_equations: true,
             tint: preview.map(|p| p.carried.clone()),
+            preview_glide: if preview.is_some() {
+                self.ed.text_drag_preview_glide(id)
+            } else {
+                None
+            },
+            landing_glide: self.ed.text_landing_glide(id),
             // W2: the gliding caret (the overlay) is the only one drawn while it travels.
             show_caret: (caret_here || has_extra_carets)
                 && self.focused
@@ -1294,6 +1300,8 @@ impl R<'_> {
         stable.show_caret = false;
         stable.reflow = None;
         stable.reflow_anim = None;
+        stable.preview_glide = None;
+        stable.landing_glide = None;
         stable.hidden = None;
         stable.marked = None;
         stable.found.clear();
