@@ -1040,6 +1040,42 @@ fn graph_text_stays_inside_its_boxes(cx: &mut TestAppContext) {
     }
 }
 
+/// The ↻ control clears GPUI's frame window, not just the HUD's corner: QA's "reset before each
+/// step" readings were all polluted by the last 240 frames.
+#[cfg(feature = "perf-hud")]
+#[gpui::test]
+fn the_perf_hud_reset_clears_the_window(cx: &mut TestAppContext) {
+    let _hud = crate::perf_hud::test_lock();
+    let (ws, cx) = open_with_note(cx);
+    show_hud(cx, &ws, None);
+    draw(cx, &ws, (1200., 800.));
+    draw(cx, &ws, (1200., 800.));
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    draw(cx, &ws, (1200., 800.));
+    ws.read_with(cx, |w, _| {
+        let lines = w.perf_hud.lines_for_test();
+        assert!(
+            lines.iter().any(|l| l.contains("fps")),
+            "frames before reset: {lines:?}"
+        );
+    });
+    let reset = cx
+        .debug_bounds("perf-hud-reset")
+        .expect("the HUD's reset control");
+    cx.simulate_click(reset.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    ws.read_with(cx, |w, _| {
+        let lines = w.perf_hud.lines_for_test();
+        assert!(
+            lines.iter().any(|l| l.contains("collecting")),
+            "the ring is empty after reset: {lines:?}"
+        );
+    });
+    ws.update(cx, |_, cx| {
+        crate::perf_hud::developer_mode_changed(false, cx)
+    });
+}
+
 /// The Perf HUD starts bottom-left, drags anywhere, stays inside on a resize and can be reset.
 #[cfg(feature = "perf-hud")]
 #[gpui::test]
@@ -1063,7 +1099,7 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     );
     assert_eq!(
         b.size,
-        size(px(344.), px(128.)),
+        size(px(344.), px(156.)),
         "its natural size, not the size it painted: {b:?}"
     );
     // drag it by its body to the middle
@@ -1095,7 +1131,7 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     );
     assert_eq!(
         moved.origin,
-        point(px(700. - 172.), px(360. - 64.)),
+        point(px(700. - 172.), px(360. - 78.)),
         "the second move followed the pointer: {moved:?}"
     );
     // released: a hover move no longer drags it
@@ -1118,7 +1154,7 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     );
     assert_eq!(
         small.size,
-        size(px(344.), px(128.)),
+        size(px(344.), px(156.)),
         "a resize re-clamps the place, never the size: {small:?}"
     );
     ws.update(cx, |_, cx| {
@@ -11072,6 +11108,85 @@ fn writing_surface_a_finalised_composition_runs_the_shortcuts(cx: &mut TestAppCo
     );
 }
 
+/// An InputConnection reset with the keyboard up reported the body paragraph's 281 UTF-16
+/// units while the caret was in a 13-unit heading. The old clamp turned that into a full-block
+/// delete; a range the editor never reported must leave both text and caret alone.
+#[gpui::test]
+fn an_ime_delete_past_the_heading_keeps_it(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# N\n\n## Where to look\n\nbody\n");
+    draw(cx, &ws, (390., 844.));
+    let heading = block_with_text(&ws, cx, "Where to look");
+    select_text(&ws, cx, heading, 0, 0);
+    draw(cx, &ws, (390., 844.));
+    let before = body_text(&ws, cx, heading);
+    assert_eq!(before, "Where to look");
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..281), "", window, cx)
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(body_text(&ws, cx, heading), before, "the heading is intact");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert_eq!(e.core.sel.head.block, heading, "the caret stayed put");
+        assert_eq!(e.core.sel.head.offset, 0);
+    });
+}
+
+/// The guard must refuse only ranges past the reported text, not a real select-all delete.
+#[gpui::test]
+fn select_all_then_delete_still_empties_the_block(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# N\n\n## Where to look\n\nbody\n");
+    draw(cx, &ws, (390., 844.));
+    let heading = block_with_text(&ws, cx, "Where to look");
+    select_text(&ws, cx, heading, 0, 13);
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..13), "", window, cx)
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, heading),
+        "",
+        "a real select-all delete lands"
+    );
+}
+
+/// The range is in UTF-16 units: one past an astral character's two units is stale, the exact
+/// length is the whole heading.
+#[gpui::test]
+fn an_ime_delete_counts_utf16_units(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# N\n\n## Hi 😀 there\n\nbody\n");
+    draw(cx, &ws, (390., 844.));
+    let heading = block_with_text(&ws, cx, "Hi 😀 there");
+    select_text(&ws, cx, heading, 0, 0);
+    let before = body_text(&ws, cx, heading);
+    assert_eq!(before.encode_utf16().count(), 11);
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..12), "", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, heading),
+        before,
+        "12 is one past the end"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..11), "", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(body_text(&ws, cx, heading), "", "11 is the whole heading");
+}
+
 /// A3 "The save pulse": one pear line sweeps along the status hairline over its
 /// 160 ms and is gone; the status word alone carries the state after.
 #[gpui::test]
@@ -11795,7 +11910,7 @@ fn show_hud(cx: &mut VisualTestContext, ws: &Entity<Workspace>, pos: Option<(f32
 
 /// The HUD's natural size, in logical px.
 #[cfg(feature = "perf-hud")]
-const HUD: (f32, f32) = (344., 128.);
+const HUD: (f32, f32) = (344., 156.);
 
 /// QA 59: the phone showed the HUD as an empty narrow pill over the dock. The old panel took its
 /// width from the canvas it had painted, lost two pixels a frame to the clamp and collapsed; a
@@ -23615,8 +23730,10 @@ fn phone_touch(
 
 /// A real finger dragging the drawer sideways: GPUI's recognizer turns these raw touches into
 /// the phased scroll events the drawer receives on a phone. Its scroll events carry the touch's
-/// start position, so the gesture stays over a drawer that follows the finger. `pause` makes the
-/// release a slow drag (settle by distance); zero makes it a flick (settle by velocity).
+/// start position, so the gesture stays over a drawer that follows the finger. A frame between
+/// steps re-hit-tests the sliding drawer as the app's loop does; without it the stuck drag hid
+/// behind the last painted frame. `pause` makes the release a slow drag (settle by distance);
+/// zero makes it a flick (settle by velocity).
 fn drawer_swipe(
     cx: &mut VisualTestContext,
     id: u64,
@@ -23633,11 +23750,108 @@ fn drawer_swipe(
         }
         let x = from + (to - from) * step as f32 / STEPS as f32;
         phone_touch(cx, id, gpui::TouchPhase::Moved, point(px(x), px(y)));
+        plain_frame(cx);
     }
     if !pause.is_zero() {
         std::thread::sleep(pause);
     }
     phone_touch(cx, id, gpui::TouchPhase::Ended, point(px(to), px(y)));
+    plain_frame(cx);
+}
+
+/// The drawer's edge passes the finger's start point: the old `on_scroll` listener lost the
+/// gesture to a fresh hit test, so the drag was never released and the scrim held every tap.
+#[gpui::test]
+fn phone_a_swipe_whose_edge_passes_the_finger_still_settles(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody words here\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+
+    // 300 → 100 in a 320 px drawer: its edge crosses the finger's start at p≈0.94.
+    drawer_swipe(cx, 91, 300., 100., 500., std::time::Duration::ZERO);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "the fast left flick closes it");
+        assert_eq!(w.mobile.drawer_flow.p(), 0., "it lands fully closed");
+        assert!(
+            !w.mobile.drawer_flow.has_drag(),
+            "the release was delivered"
+        );
+    });
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_none(),
+        "the drawer is gone"
+    );
+    assert_eq!(body_text(&ws, cx, block), before, "the note is intact");
+
+    // Taps work again after the settle.
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer), "it reopens");
+    let drawer_bounds = cx.debug_bounds("mobile-drawer").expect("the drawer");
+    cx.simulate_click(
+        point(
+            drawer_bounds.right() + px(20.),
+            drawer_bounds.top() + px(20.),
+        ),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "a tap outside closes it"
+    );
+
+    crate::design::motion::freeze(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A release that never arrived must not hold the drawer forever: a fresh press proves the old
+/// finger is gone, so the next close can settle.
+#[gpui::test]
+fn a_lost_drag_does_not_hold_the_next_close(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody words here\n");
+    draw(cx, &ws, (390., 844.));
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()), 1.);
+
+    // The gesture died with its listener: a claimed drag is left behind, with no release.
+    ws.update(cx, |w, _| {
+        let f = &mut w.mobile.drawer_flow;
+        assert!(f.drag_by(60., 0., 320., gpui::TouchPhase::Started));
+        assert!(f.drag_by(-30., 0., 320., gpui::TouchPhase::Moved));
+        assert!(f.has_drag());
+    });
+    // A press on the drawer or the scrim proves the previous gesture is over.
+    let drawer = cx.debug_bounds("mobile-drawer").expect("the drawer");
+    cx.simulate_click(
+        point(drawer.left() + px(20.), drawer.top() + px(20.)),
+        gpui::Modifiers::none(),
+    );
+    ws.update(cx, |w, _| w.mobile.drawer = false);
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.mobile.drawer_flow.p(), 0., "the close lands");
+        assert!(!w.mobile.drawer_flow.has_drag(), "the phantom drag is gone");
+    });
+    crate::design::motion::freeze(None);
 }
 
 /// The note and the press the jitter tests share: "golf" selected in the middle of a long line.

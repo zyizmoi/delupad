@@ -95,6 +95,9 @@ pub(crate) struct MobileUi {
     /// The drawer's position and settle: a finger moves it, a tap flows it in or out with no
     /// bounce (`super::shell::DrawerFlow`).
     pub(crate) drawer_flow: super::shell::DrawerFlow,
+    /// The touch start of the drawer's tracked pan. A raw listener keeps this across frames,
+    /// so sliding the drawer off the start point cannot lose the gesture.
+    pub(crate) drawer_pan: Option<gpui::Point<gpui::Pixels>>,
     /// Each library row of the drawer as last painted: (row id, its box). The drawer's one long-press
     /// listener asks which row the finger is on, and the `__delu.longPress()` probe asks the same.
     pub(crate) press_rows:

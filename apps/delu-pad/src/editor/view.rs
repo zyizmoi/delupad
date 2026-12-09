@@ -4619,6 +4619,28 @@ impl Editor {
             .map(|t| t.text.clone())
     }
 
+    /// An empty edit whose UTF-16 range lies past the focused block is not a range this editor
+    /// ever reported: an InputConnection reset can bring one with the keyboard up, and clamping
+    /// it would delete the whole block (F2). A live composition owns its range, so it is exempt.
+    fn stale_empty_ime_range(&self, text: &str, range: Option<&Range<usize>>) -> bool {
+        let Some(r) = range else { return false };
+        let units = text.encode_utf16().count();
+        if r.start <= units && r.end <= units {
+            return false;
+        }
+        if self.marked.as_ref().is_some_and(|(b, m)| {
+            *b == self.core.sel.head.block && live_marked(text, Some(m.clone())).is_some()
+        }) {
+            return false;
+        }
+        log::debug!(
+            "editor: refused IME empty range {:?} past {} UTF-16 units",
+            r,
+            units
+        );
+        true
+    }
+
     /// Selection reported to the platform: within the head block only.
     fn reported_range(&self, text: &str) -> (Range<usize>, bool) {
         let s = self.core.sel;
@@ -4774,6 +4796,14 @@ impl EntityInputHandler for Editor {
             self.on_enter(&k::Enter, window, cx);
             return;
         }
+        // A connection reset with the keyboard up can send the whole note's range at a caret
+        // in one block. Refuse it before it becomes a selection and a delete.
+        if text.is_empty()
+            && let Some(t) = self.head_text()
+            && self.stale_empty_ime_range(&t, range.as_ref())
+        {
+            return;
+        }
         let head = self.core.sel.head.block;
         if let Some((b, r)) = self.marked.take()
             && let Some(r) = self
@@ -4831,6 +4861,9 @@ impl EntityInputHandler for Editor {
             .text_of(head)
             .map(|t| t.text.clone())
             .unwrap_or_default();
+        if text.is_empty() && self.stale_empty_ime_range(&t, range.as_ref()) {
+            return;
+        }
         let marked = self
             .marked
             .as_ref()
