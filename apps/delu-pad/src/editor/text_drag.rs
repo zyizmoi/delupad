@@ -701,10 +701,15 @@ impl PreviewGlide {
         // the landing's snapshot, or the pre-lift source.
         let mut prev: Vec<PrevWord> = Vec::new();
         if !self.cur.is_empty() {
-            for u in &self.cur {
+            // Start from what the last frame painted, not from the leg's value
+            // at this clock: a retarget must continue the painted ink exactly,
+            // or a word painted at full ink flashes to the fade's floor.
+            let painted_by: Vec<Point<Pixels>> =
+                self.paint.units.borrow().iter().map(|u| u.by).collect();
+            for (u, by) in self.cur.iter().zip(painted_by) {
                 prev.push(PrevWord {
                     id: u.id,
-                    painted: u.laid + u.leg.value(over),
+                    painted: u.laid + by,
                     vel: u.leg.velocity(over),
                     y_old: u.y_old,
                     y_new: u.y_new,
