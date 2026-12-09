@@ -929,7 +929,7 @@ impl PreviewGlide {
             }
             return true;
         }
-        let now = motion::now();
+        let now = motion::frame_now();
         let mut moving = false;
         {
             let mut table = self.paint.units.borrow_mut();
