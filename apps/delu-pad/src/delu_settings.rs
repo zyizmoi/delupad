@@ -549,6 +549,16 @@ impl Cadence {
         }
     }
 
+    /// One line under the cadence control: the consequence of the selected row.
+    #[must_use]
+    pub fn consequence(self) -> &'static str {
+        match self {
+            Cadence::Paragraph => "Reads after each paragraph. You can change this later.",
+            Cadence::FiveMinutes => "Reads while you write, at most every 5 minutes.",
+            Cadence::OnAsk => "Reads only when you press Check me.",
+        }
+    }
+
     /// The reader mode this cadence runs. One table: the top bar's menu, the settings control and
     /// the bridge all go through it (B2-10).
     #[must_use]
@@ -1051,13 +1061,16 @@ fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> 
 
 /// The note on a "via dev proxy" entry (only that build lists one).
 #[cfg(feature = "dev-proxy")]
-fn proxy_note() -> &'static str {
-    "Development only. Run scripts/dev-proxy (port 8830) after adding the key with scripts/keys.sh. The proxy adds the key; this page never holds it."
+fn proxy_note() -> String {
+    format!(
+        "Development only. Run scripts/dev-proxy on port {} after adding the key with scripts/keys.sh. The proxy adds the key; this page never holds it.",
+        crate::delu_reader::provider::PROXY_PORT
+    )
 }
 
 #[cfg(not(feature = "dev-proxy"))]
-fn proxy_note() -> &'static str {
-    ""
+fn proxy_note() -> String {
+    String::new()
 }
 
 /// What the reader should run on now: the saved provider and model, and its key from the store.
@@ -2490,12 +2503,12 @@ impl Workspace {
                 .into_any_element();
         }
         if caps.auth == Auth::None {
-            let note = if p == Provider::Mock {
-                "Delu uses canned rules and makes no network call. Pick a provider and add its key to use a real model."
+            let note: String = if p == Provider::Mock {
+                "Delu uses canned rules and makes no network call. Pick a provider and add its key to use a real model.".into()
             } else if p.is_dev_proxy() {
                 proxy_note()
             } else {
-                "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real provider client to it. The model picks the dialect: Anthropic or OpenAI-compatible."
+                "Development only. Run scripts/fake-llm-server.py (port 8819); requests go through the real provider client to it. The model picks the dialect: Anthropic or OpenAI-compatible.".into()
             };
             return div()
                 .flex()
@@ -3126,8 +3139,8 @@ impl Workspace {
                     "Off. No passages from earlier notes are sent.".to_owned()
                 } else if p == Provider::Mock {
                     "Canned notes. No network.".to_owned()
-                } else if p.is_local() {
-                    "Runs on this machine. Nothing leaves this device.".to_owned()
+                } else if !crate::delu_sync::capability::contradiction_copy().is_empty() {
+                    crate::delu_sync::capability::contradiction_copy().to_owned()
                 } else if held {
                     "Held until you choose where your draft goes.".to_owned()
                 } else if !keyed {

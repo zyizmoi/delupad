@@ -1496,9 +1496,7 @@ impl Workspace {
         };
         let model = run.request().model.model.clone();
         let mock = self.reader.mock;
-        let Some(key) = self.reader.note_key().map(str::to_owned) else {
-            return;
-        };
+        let key = self.reader_key_for(run.path().as_str());
         let (cancel, cancelled) = futures::channel::oneshot::channel::<()>();
         self.reader.runs.insert(
             key.clone(),
@@ -1507,6 +1505,7 @@ impl Workspace {
                 cancel: Some(cancel),
                 top: self.reader.top.clone(),
                 reserved: delu_ai::MicroUsd(0),
+                first_card_ms: None,
             },
         );
         self.reader.clear_notice(&key);
@@ -1684,12 +1683,24 @@ impl Workspace {
         if made == 0 {
             return;
         }
+        let now_ms = super::clock::now_ms();
         let first = self
             .reader
             .runs
             .get(key)
             .and_then(|r| r.progress.as_ref())
             .is_some_and(|p| p.cards == 0);
+        if first {
+            let started = self
+                .reader
+                .runs
+                .get(key)
+                .and_then(|r| r.progress.as_ref())
+                .map_or(now_ms, |p| p.started_ms);
+            if let Some(run) = self.reader.runs.get_mut(key) {
+                run.first_card_ms = Some(now_ms.saturating_sub(started));
+            }
+        }
         if let Some(p) = self
             .reader
             .runs
@@ -1759,6 +1770,7 @@ impl Workspace {
             .map_or(0, |p| p.cards);
         let streamed = run_ui.as_ref().is_some_and(|r| r.progress.is_some());
         let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
+        let first_card_ms = run_ui.as_ref().and_then(|r| r.first_card_ms);
         forget_interrupted(&CheckKey {
             top: run_top.clone(),
             note: key.to_owned(),
@@ -1767,7 +1779,7 @@ impl Workspace {
             self.reader.spend.borrow_mut().release_auto(reserved);
         }
         let notes_before = self.reader.cards.len();
-        self.reader_log_call(task, model, ms, &result);
+        self.reader_log_call(task, model, ms, first_card_ms, &result);
         // Whatever the run cost counts toward today's cap, even when its notes are discarded.
         let spent = match (&result, self.reader.mock) {
             (Ok(r), false) => {
@@ -1780,6 +1792,7 @@ impl Workspace {
         // A note deleted while its check was out has no line left and no result to store: the run
         // is settled as failed (nothing is written, no note file is made again).
         let live = self.entries.iter().any(|e| e.id == key);
+        let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
         let mut trouble = None;
         let mut landed_cards = 0;
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
@@ -1798,11 +1811,30 @@ impl Workspace {
         } else if live {
             trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
         }
+        if trouble.is_none()
+            && let Some(why) = failed_call.as_deref()
+        {
+            trouble = Some(why.to_owned());
+        }
         // The line is the run's own note's: a failure waits for that note on return, and a note
         // that is not on screen never shows this run as its own.
         match &trouble {
             Some(why) => self.reader_trouble_at(key, why.clone(), cx),
             None => self.reader.set_line_at(key, None),
+        }
+        // A manual failure is also a toast with one action the person can choose. Nothing retries
+        // on its own: a background read failing while someone writes stays on its note's line.
+        if manual
+            && live
+            && let Some(why) = trouble.clone()
+        {
+            let ws = cx.entity().downgrade();
+            let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why)
+                .worried()
+                .action("Try again", move |_window, cx| {
+                    let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));
+                });
+            self.show_toast_with(toast, cx);
         }
         let failed = trouble.is_some();
         if open {
@@ -1855,6 +1887,33 @@ impl Workspace {
         }
         self.reader.prune_parked();
         self.reader_evaluate(cx);
+    }
+
+    /// Test seam: settle a run the engine has already dropped, to pin the failure line.
+    #[cfg(test)]
+    pub(crate) fn reader_finish_for_test(
+        &mut self,
+        key: &str,
+        run: delu_reader::PendingRun,
+        model: &str,
+        task: &'static str,
+        ms: u64,
+        result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.reader_finish(key, run, model, task, ms, result, cx);
+    }
+
+    /// Test seam: put a run in flight so the engine settles it as discarded rather than lost.
+    #[cfg(test)]
+    pub(crate) fn seed_run_for_test(&mut self, key: &str) {
+        self.reader.runs.insert(
+            key.to_owned(),
+            super::state::Run {
+                top: self.reader.top.clone(),
+                ..super::state::Run::default()
+            },
+        );
     }
 
     /// Clears a check's end notice after [`super::state::NOTICE_MS`]. One timer, and no frame is
@@ -2064,7 +2123,7 @@ impl Workspace {
         self.reader.end_reply(key);
         let top = reply_top.unwrap_or_else(|| self.reader.top.clone());
         let model = pending.request().model.model.clone();
-        self.reader_log_call("argue_back", &model, ms, &result);
+        self.reader_log_call("argue_back", &model, ms, None, &result);
         if let (Ok(r), false) = (&result, self.reader.mock) {
             self.reader_spend(&model, &r.usage, cx);
         }
@@ -2114,6 +2173,7 @@ impl Workspace {
         task: &'static str,
         model: &str,
         ms: u64,
+        first_card_ms: Option<u64>,
         result: &Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
     ) {
         let usage = result.as_ref().map(|r| r.usage).unwrap_or_default();
@@ -2125,6 +2185,7 @@ impl Workspace {
             task,
             model: model.to_owned(),
             ms,
+            first_card_ms,
             usage,
             cost_micro,
             error: result.as_ref().err().map(ToString::to_string),
@@ -2244,6 +2305,7 @@ impl Workspace {
                 task: "gate",
                 model: model.to_owned(),
                 ms: a.ms,
+                first_card_ms: None,
                 usage,
                 cost_micro,
                 error,

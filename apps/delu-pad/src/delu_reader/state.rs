@@ -141,6 +141,8 @@ pub(crate) struct Run {
     pub(crate) top: Option<String>,
     /// Micro-dollars set aside for an automatic run before it was sent, given back when it lands.
     pub(crate) reserved: delu_ai::MicroUsd,
+    /// When the first validated card landed, in ms after this run started (Check me only).
+    pub(crate) first_card_ms: Option<u64>,
 }
 
 /// One reply in a note's thread.
