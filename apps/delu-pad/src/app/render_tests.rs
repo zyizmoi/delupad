@@ -25096,3 +25096,56 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
     }
     motion::set_test_level(None);
 }
+
+#[cfg(not(target_family = "wasm"))]
+struct GraphNoticeAndRow(gpui::Entity<Workspace>);
+
+#[cfg(not(target_family = "wasm"))]
+impl gpui::Render for GraphNoticeAndRow {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        self.0.update(cx, |w, cx| {
+            let notice = w.gx_notice(cx);
+            let row = w.sync_search_row(cx);
+            gpui::div()
+                .relative()
+                .size_full()
+                .children(notice)
+                .child(row)
+        })
+    }
+}
+
+/// The graph notice is a way to turn on earlier-note search, so it opens the Delu page where that
+/// row lives, not Vault and files. Today it opens the library page and this test catches it.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_graph_meaning_notice_opens_the_earlier_note_search_row(cx: &mut TestAppContext) {
+    use crate::settings::Page;
+
+    let (ws, cx) = open_with_two_notes(cx);
+    let for_view = ws.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| GraphNoticeAndRow(for_view));
+    cx.simulate_resize(size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    let button = cx
+        .debug_bounds("gx-notice-btn")
+        .expect("the notice is drawn while earlier-note search is off");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.settings_page,
+            Page::Reader,
+            "Turn on leads to the earlier-note search row"
+        );
+    });
+    assert!(
+        cx.debug_bounds("search-meaning").is_some(),
+        "the Delu page draws the earlier-note search row"
+    );
+}
