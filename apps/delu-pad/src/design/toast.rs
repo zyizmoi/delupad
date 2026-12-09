@@ -698,7 +698,7 @@ pub(crate) fn click_action(window: &mut Window, cx: &mut App, label: &str) -> bo
                 l.toast
                     .action
                     .as_ref()
-                    .filter(|a| a.0.to_string() == label)
+                    .filter(|a| a.0.as_ref() == label)
                     .map(|a| a.1.clone())
             })
         })
