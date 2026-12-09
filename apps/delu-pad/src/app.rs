@@ -894,6 +894,9 @@ pub struct Workspace {
     /// The open document has changes not yet on disk (cleared only by a
     /// successful save or by 放弃修改).
     pub(crate) unsaved: bool,
+    /// Undo or Redo in the document: its next save refreshes the graph without waiting for the
+    /// debounce, so the pill never sits on the discarded edit's count.
+    pub(crate) graph_undo_pending: bool,
     /// Counts the edits (and mirrored edits) that left `unsaved` set: a save that landed clears it only if none came since its text was taken.
     pub(crate) edits: u64,
     /// A3 "The save pulse": when the pear breath along the status hairline
@@ -1443,6 +1446,7 @@ impl Workspace {
             view_state_task: None,
             dirty_since: None,
             unsaved: false,
+            graph_undo_pending: false,
             edits: 0,
             save_pulse: None,
             last_save_pulse: None,
@@ -3516,6 +3520,9 @@ impl Workspace {
         let id = &id;
         self.shell.note_saved_wiki(id, meta.modified, wiki);
         self.graph_saved(cx);
+        if std::mem::take(&mut self.graph_undo_pending) {
+            self.graph.update(cx, |g, cx| g.ensure_fresh(cx));
+        }
         // The file's name follows the new title off this thread (links to it are rewritten, a 正文's folder moves).
         if name_due {
             self.queue_tree_write(

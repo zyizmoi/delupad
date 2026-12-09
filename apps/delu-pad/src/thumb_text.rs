@@ -158,7 +158,7 @@ fn widen(line: &mut WrappedLine, equations: &[Rc<Equation>], start: usize, width
         .filter(|e| e.ix >= start && e.ix < start + line.len())
         .map(|e| (e.ix - start, e.display))
         .collect();
-    let boundaries = wrap_spaced(&line.text, &layout, width, &marks);
+    let boundaries = wrap_spaced(&line.text, &layout, width, &marks, &[]);
     let target: &mut Arc<WrappedLineLayout> = line;
     *target = Arc::new(WrappedLineLayout {
         unwrapped_layout: Arc::new(layout),
