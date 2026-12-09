@@ -20,11 +20,41 @@ pub(crate) struct TouchGeometry {
 }
 
 impl Editor {
-    /// Whether `p` is on the selected text itself: the run a finger held there would lift. A
-    /// press on the selection's handle squares but off its glyphs is the handle's, not the text's.
+    /// The selected text under `p`, by its painted selection rects. The caret
+    /// hit test snaps to the nearest word edge, so a finger on the last glyph
+    /// of a short word can read as the word after it; the fill is what the
+    /// finger sees, and a press on it is the run's until the finger moves.
+    pub(crate) fn touch_selection_pos(&self, p: Point<Pixels>) -> Option<Pos> {
+        if self.core.sel.is_collapsed()
+            || self.core.block_sel.is_some()
+            || self.core.cell_sel.is_some()
+        {
+            return None;
+        }
+        let us = self.core.units();
+        let cache = self.cache.borrow();
+        for u in us.iter().filter(|u| u.text) {
+            let Some(r) = self.core.range_in(u.id, &us) else {
+                continue;
+            };
+            if r.is_empty() {
+                continue;
+            }
+            let Some(l) = cache.get(&u.id) else {
+                continue;
+            };
+            if l.rects_for(r.clone()).iter().any(|b| b.contains(&p)) {
+                return Some(Pos::new(u.id, r.start));
+            }
+        }
+        None
+    }
+
+    /// Whether `p` is on the selected text itself: the run a finger held there
+    /// would lift. A press on a handle square but off its glyphs is the
+    /// handle's, not the text's.
     pub(crate) fn touch_on_selection(&self, p: Point<Pixels>) -> bool {
-        self.pos_at(p)
-            .is_some_and(|(pos, _)| self.core.selection_holds(pos))
+        self.touch_selection_pos(p).is_some()
     }
 
     /// A touch long press on already selected text lifts it for a move.
@@ -36,10 +66,10 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((pos, _)) = self.pos_at(p) else {
+        let Some(pos) = self.touch_selection_pos(p) else {
             return false;
         };
-        if !self.core.selection_holds(pos) || !self.can_arm_text_drag(pos) {
+        if !self.can_arm_text_drag(pos) {
             return false;
         }
         window.focus(&self.focus, cx);

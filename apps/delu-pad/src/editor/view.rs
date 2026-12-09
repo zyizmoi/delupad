@@ -264,6 +264,8 @@ pub struct Editor {
     pub dragging: bool,
     /// A run lifted by a pointer press inside the selection (`text_drag`).
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
+    /// A drop's old/new paragraph, handed to the reader once the mirror sees the edit.
+    pub(super) pending_move: Option<super::text_drag::MovedRun>,
     /// The glide home after a held drag ended (paint only).
     pub(super) text_landing: Option<super::text_drag::TextLanding>,
     /// The animated re-wrap of a width change (`reflow_anim`): the visible rows' per-word glide.
@@ -667,6 +669,7 @@ impl Editor {
             marked: None,
             dragging: false,
             text_drag: None,
+            pending_move: None,
             text_landing: None,
             reflow: Rc::new(RefCell::new(super::reflow_anim::ReflowAnim::default())),
             paint_gap_rows: std::cell::Cell::new([usize::MAX; 4]),
