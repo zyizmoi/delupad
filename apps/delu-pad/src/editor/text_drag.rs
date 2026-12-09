@@ -214,6 +214,8 @@ pub(crate) struct MovedRun {
     pub old_md: String,
     /// Annotations that sat on the run, as (id, quote, before, after) in `old`.
     pub marks: Vec<(String, String, String, String)>,
+    /// The same annotations mapped by the frame: (id, new quote, before, after).
+    pub remapped: Vec<(String, String, String, String)>,
 }
 
 /// The floating copy and the paragraphs a cross-block drag paints. At a valid
@@ -4000,6 +4002,11 @@ impl Editor {
                     }
                     cx.notify();
                 } else {
+                    let stored = d
+                        .preview
+                        .as_ref()
+                        .and_then(|p| p.plan.clone())
+                        .or_else(|| d.cross.as_ref().and_then(|c| c.plan.clone()));
                     let move_info = if d.source.anchor.block == d.source.head.block {
                         let id = d.source.anchor.block;
                         self.core.text_of(id).and_then(|t| {
@@ -4019,6 +4026,7 @@ impl Editor {
                                     carried,
                                     old_md: String::new(),
                                     marks: Vec::new(),
+                                    remapped: Vec::new(),
                                 })
                             })
                         })
@@ -4038,15 +4046,32 @@ impl Editor {
                                 carried: p.carried.clone(),
                                 old_md: String::new(),
                                 marks: Vec::new(),
+                                remapped: Vec::new(),
                             })
                     } else {
                         None
                     };
-                    let stored = d
-                        .preview
-                        .as_ref()
-                        .and_then(|p| p.plan.clone())
-                        .or_else(|| d.cross.as_ref().and_then(|c| c.plan.clone()));
+                    let mut move_info = move_info;
+                    if let (Some(info), Some(frame)) = (move_info.as_mut(), stored.as_ref()) {
+                        for (block, marks) in &self.margin.by_block {
+                            for mark in marks {
+                                if let Some((new_block, range)) = frame.map.mark_range(
+                                    delu_doc::model::BlockId(*block),
+                                    mark.range.clone(),
+                                ) && let Some(text) =
+                                    frame.blocks.iter().find(|b| b.id == new_block)
+                                    && let Some(quote) = text.text.text.get(range.clone())
+                                {
+                                    info.remapped.push((
+                                        mark.ann.clone(),
+                                        quote.to_owned(),
+                                        text.text.text[..range.start].to_owned(),
+                                        text.text.text[range.end..].to_owned(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     let moved = match stored {
                         Some(frame) => self.core.commit_move_frame(&frame),
                         None if d.source.anchor.block != d.source.head.block => {

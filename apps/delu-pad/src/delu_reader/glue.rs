@@ -1162,7 +1162,17 @@ impl Workspace {
         if let Some((_, marks)) = restore {
             self.reader_restore_move(&path, &marks);
         }
-        let changed = self.reader.bridge.as_mut().map(|b| b.sync_note(&path, &md));
+        let remapped = self
+            .reader
+            .pending_move
+            .as_ref()
+            .map(|m| m.remapped.clone())
+            .unwrap_or_default();
+        let changed = self
+            .reader
+            .bridge
+            .as_mut()
+            .map(|b| b.sync_note_with_map(&path, &md, &remapped));
         match changed {
             Some(Ok(true)) => {
                 if let Some(key) = self.reader.note_key().map(str::to_owned) {
@@ -1190,16 +1200,18 @@ impl Workspace {
         let Some(b) = self.reader.bridge.as_mut() else {
             return;
         };
-        let Some(carried_text) = moved.new.get(moved.carried.clone()) else {
-            return;
-        };
-        let (before, after) = (
-            moved.new[..moved.carried.start].to_owned(),
-            moved.new[moved.carried.end..].to_owned(),
-        );
-        for (id, _, _, _) in &moved.marks {
-            let id = AnnotationId::new(id.as_str());
-            let _ = b.reattach(&path, &id, carried_text, &before, &after);
+        if moved.remapped.is_empty() {
+            let Some(carried_text) = moved.new.get(moved.carried.clone()) else {
+                return;
+            };
+            let (before, after) = (
+                moved.new[..moved.carried.start].to_owned(),
+                moved.new[moved.carried.end..].to_owned(),
+            );
+            for (id, _, _, _) in &moved.marks {
+                let id = AnnotationId::new(id.as_str());
+                let _ = b.reattach(&path, &id, carried_text, &before, &after);
+            }
         }
         if !moved.marks.is_empty() && !moved.old_md.is_empty() {
             self.reader.move_history.push((moved.old_md, moved.marks));
