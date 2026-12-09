@@ -10581,6 +10581,85 @@ fn writing_surface_a_finalised_composition_runs_the_shortcuts(cx: &mut TestAppCo
     );
 }
 
+/// An InputConnection reset with the keyboard up reported the body paragraph's 281 UTF-16
+/// units while the caret was in a 13-unit heading. The old clamp turned that into a full-block
+/// delete; a range the editor never reported must leave both text and caret alone.
+#[gpui::test]
+fn an_ime_delete_past_the_heading_keeps_it(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# N\n\n## Where to look\n\nbody\n");
+    draw(cx, &ws, (390., 844.));
+    let heading = block_with_text(&ws, cx, "Where to look");
+    select_text(&ws, cx, heading, 0, 0);
+    draw(cx, &ws, (390., 844.));
+    let before = body_text(&ws, cx, heading);
+    assert_eq!(before, "Where to look");
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..281), "", window, cx)
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(body_text(&ws, cx, heading), before, "the heading is intact");
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert_eq!(e.core.sel.head.block, heading, "the caret stayed put");
+        assert_eq!(e.core.sel.head.offset, 0);
+    });
+}
+
+/// The guard must refuse only ranges past the reported text, not a real select-all delete.
+#[gpui::test]
+fn select_all_then_delete_still_empties_the_block(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# N\n\n## Where to look\n\nbody\n");
+    draw(cx, &ws, (390., 844.));
+    let heading = block_with_text(&ws, cx, "Where to look");
+    select_text(&ws, cx, heading, 0, 13);
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..13), "", window, cx)
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, heading),
+        "",
+        "a real select-all delete lands"
+    );
+}
+
+/// The range is in UTF-16 units: one past an astral character's two units is stale, the exact
+/// length is the whole heading.
+#[gpui::test]
+fn an_ime_delete_counts_utf16_units(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# N\n\n## Hi 😀 there\n\nbody\n");
+    draw(cx, &ws, (390., 844.));
+    let heading = block_with_text(&ws, cx, "Hi 😀 there");
+    select_text(&ws, cx, heading, 0, 0);
+    let before = body_text(&ws, cx, heading);
+    assert_eq!(before.encode_utf16().count(), 11);
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..12), "", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        body_text(&ws, cx, heading),
+        before,
+        "12 is one past the end"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.editor.clone().expect("the note").update(cx, |e, cx| {
+            e.replace_text_in_range(Some(0..11), "", window, cx);
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(body_text(&ws, cx, heading), "", "11 is the whole heading");
+}
+
 /// A3 "The save pulse": one pear line sweeps along the status hairline over its
 /// 160 ms and is gone; the status word alone carries the state after.
 #[gpui::test]
