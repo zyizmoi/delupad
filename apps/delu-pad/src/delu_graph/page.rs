@@ -20,19 +20,25 @@ impl Workspace {
                        minus: fn(&mut crate::settings::Preferences),
                        plus: fn(&mut crate::settings::Preferences),
                        cx: &mut Context<Self>| {
+            let less = button(format!("{id}-minus"), "\u{2212}");
+            let more = button(format!("{id}-plus"), "+");
+            let less = if inert {
+                less
+            } else {
+                less.on_click(cx.listener(move |w, _, _, cx| w.set_pref(minus, cx)))
+            };
+            let more = if inert {
+                more
+            } else {
+                more.on_click(cx.listener(move |w, _, _, cx| w.set_pref(plus, cx)))
+            };
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(
-                    button(format!("{id}-minus"), "\u{2212}")
-                        .on_click(cx.listener(move |w, _, _, cx| w.set_pref(minus, cx))),
-                )
+                .child(less)
                 .child(div().min_w(px(20.)).flex().justify_center().child(n))
-                .child(
-                    button(format!("{id}-plus"), "+")
-                        .on_click(cx.listener(move |w, _, _, cx| w.set_pref(plus, cx))),
-                )
+                .child(more)
         };
         // Nothing to say, nothing shown: no "0 areas", no "Held: off".
         let areas = if st.areas > 0 {
@@ -72,13 +78,26 @@ impl Workspace {
                     switch("graph-count", p.show_count).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.show_count = !p.graph.show_count, cx)))).into_any_element(),
             ]))
             .child(group("group-graph-looks", Some("What Delu looks for"), vec![
-                row("Find similar notes", desc("Uses the earlier-note search model. Needs earlier-note search on"),
-                    switch("graph-similar", p.similar).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.similar = !p.graph.similar, cx)))).into_any_element(),
-                row("Same-question detection", desc("Sentences ending in a question mark, compared by meaning"),
-                    switch("graph-question", p.same_question).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.same_question = !p.graph.same_question, cx)))).into_any_element(),
-                row("How many similar notes per note", desc("3 to 10"),
+                row("Find similar notes", Some(format!("Uses the earlier-note search model. {reason}").into()),
+                    if desktop_only {
+                        div().debug_selector(|| "graph-similar-desktop-only".into())
+                            .child(switch("graph-similar", false)).into_any_element()
+                    } else {
+                        switch("graph-similar", p.similar && !inert)
+                            .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.similar = !p.graph.similar, cx)))
+                            .into_any_element()
+                    }).into_any_element(),
+                row("Same-question detection", Some(format!("Uses the earlier-note search model. Sentences ending in a question mark, compared by meaning. {reason}").into()),
+                    if inert {
+                        switch("graph-question", false).into_any_element()
+                    } else {
+                        switch("graph-question", p.same_question)
+                            .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.same_question = !p.graph.same_question, cx)))
+                            .into_any_element()
+                    }).into_any_element(),
+                row("How many similar notes per note", Some(format!("3 to 10. {reason}").into()),
                     counter("graph-per-note", p.per_note().to_string(), |p| p.graph.step_per_note(-1), |p| p.graph.step_per_note(1), cx)).into_any_element(),
-                row("Folders left out of similar and same question", desc("Notes stay on the graph, with links only"),
+                row("Folders left out of similar and same question", Some(format!("Notes stay on the graph, with links only. {reason}").into()),
                     div().text_size(px(12.5)).child(p.ignore_folders.iter().map(|f| format!("{f}/")).collect::<Vec<_>>().join(", "))).into_any_element(),
             ]))
             .child(group("group-graph-model", Some("Relations from your model"), vec![

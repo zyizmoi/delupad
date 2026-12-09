@@ -3129,8 +3129,8 @@ impl Workspace {
                     "Off. No passages from earlier notes are sent.".to_owned()
                 } else if p == Provider::Mock {
                     "Canned notes. No network.".to_owned()
-                } else if p.is_local() {
-                    "Runs on this machine. Nothing leaves this device.".to_owned()
+                } else if !crate::delu_sync::capability::contradiction_copy().is_empty() {
+                    crate::delu_sync::capability::contradiction_copy().to_owned()
                 } else if held {
                     "Held until you choose where your draft goes.".to_owned()
                 } else if !keyed {

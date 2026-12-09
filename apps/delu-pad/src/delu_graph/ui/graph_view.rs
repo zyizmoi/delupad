@@ -2192,10 +2192,23 @@ impl Workspace {
 
     /// The notice strip when earlier-note search is off (spec 6.5).
     pub(crate) fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.gx.notice_dismissed || self.graph_embedder_on() {
+        use crate::delu_sync::capability::{MeaningSearch, meaning_search};
+        let capability = meaning_search(self);
+        if self.gx.notice_dismissed || capability == MeaningSearch::Ready {
             return None;
         }
         let touch = self.gx_touch();
+        let (line, turn_on) = match capability {
+            MeaningSearch::DesktopOnly => (
+                "Similar notes and same questions need the desktop app's earlier-note search. This browser build draws links, tags and citations.",
+                false,
+            ),
+            MeaningSearch::NeedsDownload => (
+                "Similar notes and same questions need earlier-note search (30 MB, on this device).",
+                true,
+            ),
+            MeaningSearch::Ready => ("", false),
+        };
         // the strip is as tall as its button and a margin; the line never wraps (it ends in an ellipsis when the pane is narrow)
         Some(div().debug_selector(|| "gx-notice".into()).absolute().left_0().right_0().top_0().h(px(super::page::notice_h(touch))).flex().items_center().gap(px(12.)).pl(px(20.)).pr(px(10.)).bg(c(Token::Paper2)).border_b_1().border_color(c(Token::Rule)).text_size(px(12.5)).text_color(c(Token::Ink2)).whitespace_nowrap()
             .child(div().min_w_0().flex_1().overflow_hidden().text_ellipsis().child("Similar notes and same questions need earlier-note search (30 MB, on this device)."))
