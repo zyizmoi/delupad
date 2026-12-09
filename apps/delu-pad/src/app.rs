@@ -121,16 +121,16 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
         Menu {
             name: tr("文件", "File").into(),
             items: vec![
-                MenuItem::action(tr("新建文档", "New Document"), NewDoc),
+                MenuItem::action(tr("新建文档", "New note"), NewDoc),
                 MenuItem::action(
-                    tr("新建笔记窗口", "New Note Window"),
+                    tr("新建笔记窗口", "New note window"),
                     crate::quick_note::QuickNew,
                 ),
                 MenuItem::action(tr("打开 Markdown 文件…", "Open Markdown File…"), OpenFile),
                 MenuItem::action(tr("添加文件夹…", "Add Folder…"), OpenFolder),
                 // 打开 uses things where they are; 导入 copies them in: two groups.
                 MenuItem::separator(),
-                MenuItem::action(tr("导入为文档…", "Import as Document…"), ImportDoc),
+                MenuItem::action(tr("导入为文档…", "Import notes…"), ImportDoc),
                 MenuItem::action(tr("导入文件夹…", "Import Folder…"), ImportFolder),
                 MenuItem::action(
                     tr("从其他应用导入…", "Import from Another App…"),
@@ -384,7 +384,7 @@ pub fn bind_keys(cx: &mut App) {
             // Key dispatch already borrows this window; close after it returns.
             cx.defer(move |cx| {
                 if let Err(e) = handle.update(cx, |ws, window, cx| ws.close_window(window, cx)) {
-                    eprintln!("无法关闭笔记窗口：{e}");
+                    eprintln!("Could not close the note window: {e}");
                 }
             });
         }
@@ -5620,7 +5620,7 @@ mod menu_tests {
         );
         assert_eq!(
             at(tr("导入文件夹…", "Import Folder…")),
-            at(tr("导入为文档…", "Import as Document…")) + 1
+            at(tr("导入为文档…", "Import notes…")) + 1
         );
     }
 

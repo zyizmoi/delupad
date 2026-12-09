@@ -943,6 +943,7 @@ pub(crate) fn group(
     }
     div()
         .w_full()
+        .debug_selector(|| "settings-group".into())
         .flex()
         .flex_col()
         .gap(px(8.))
@@ -973,14 +974,43 @@ pub(crate) fn row(
     desc: Option<SharedString>,
     control: impl IntoElement,
 ) -> Div {
+    row_named(title, desc, control, "settings-row-title")
+}
+
+/// The same row with an addressable title, for tests that compare left edges across row helpers.
+pub(crate) fn row_named(
+    title: impl Into<SharedString>,
+    desc: Option<SharedString>,
+    control: impl IntoElement,
+    selector: &'static str,
+) -> Div {
     let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
     div().w_full().child(
         crate::design::Item::new(title)
+            .title_debug_selector(selector)
             .description(desc)
             .px(px(0.))
             .py(px(7.))
             .min_h(px(44.))
             .when(compact, |i| i.flex_wrap())
+            .child(control),
+    )
+}
+/// A row whose control drops under the label when it cannot fit (the Appearance text-size presets
+/// are wider than the 460 px rows column).
+pub(crate) fn row_wrapped(
+    title: impl Into<SharedString>,
+    desc: Option<SharedString>,
+    control: impl IntoElement,
+) -> Div {
+    div().w_full().child(
+        crate::design::Item::new(title)
+            .title_debug_selector("settings-row-title")
+            .description(desc)
+            .px(px(0.))
+            .py(px(7.))
+            .min_h(px(44.))
+            .flex_wrap()
             .child(control),
     )
 }
@@ -1799,13 +1829,13 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
         .child(row(tr("按键", "Keys"), tr("作用", "Does"), true, false))
         .child(row(
             crate::shortcuts::keys("⌘ N"),
-            tr("新建文档", "New document"),
+            tr("新建文档", "New note"),
             false,
             false,
         ))
         .child(row(
             crate::shortcuts::keys("⌘ J"),
-            tr("搜索所有文档", "Search documents"),
+            tr("搜索所有文档", "Search notes"),
             false,
             true,
         ));
@@ -2998,7 +3028,7 @@ impl Workspace {
                                     d.debug_selector(|| "settings-column".into())
                                 })
                                 .w_full()
-                                .max_w(px(COLUMN_W))
+                                .when(page != Page::Appearance, |d| d.max_w(px(COLUMN_W)))
                                 .flex()
                                 .flex_col()
                                 .gap(px(28.))
@@ -3150,8 +3180,8 @@ impl Workspace {
         let g = crate::design::geo();
         div().w_full().flex().flex_col().gap(px(g.section_gap))
             .child(group("group-general", Some(tr("基本", "Basics")), vec![
-                row(tr("启动时打开", "On launch"), desc(tr("上次阅读的文档，或文档文件夹。", "The document read last, or the documents folder.")),
-                    segmented("pref-start", &[tr("上次文档", "Last document"), tr("文档文件夹", "Documents folder")], p.start_folder as usize,
+                row(tr("启动时打开", "On launch"), desc(tr("上次阅读的文档，或文档文件夹。", "The note read last, or the Documents folder.")),
+                    segmented("pref-start", &[tr("上次文档", "Last note"), tr("文档文件夹", "Documents folder")], p.start_folder as usize,
                         |w, i, cx| w.set_pref(|p| p.start_folder = i == 1, cx), cx)).into_any_element(),
                 // The key as bound (Ctrl+N off macOS, or the user's own), in every language's text.
                 row(tr("快捷新建默认类型", "Quick new (⌘N)").replace("⌘N", new_key), Some(tr("⌘N 新建时创建的类型；「记住上次」沿用你上次从新建菜单选的类型。", "What ⌘N creates; “Last used” repeats the type you last picked from the New menu.").replace("⌘N", new_key).into()), {
@@ -3315,7 +3345,7 @@ impl Workspace {
         let (edit_id, dup_id, rm_id, open_id) =
             (sel_id.clone(), sel_id.clone(), sel_id.clone(), sel_id);
         let anchor = self.theme_anchor.clone();
-        let picker = popup_button("theme-picker", sel_name, self.theme_menu.is_some())
+        let picker = popup_button("theme-picker", sel_name.clone(), self.theme_menu.is_some())
             .child(
                 canvas(move |b, _, _| anchor.set(Some(b)), |_, _, _, _| {})
                     .absolute()
@@ -3335,9 +3365,9 @@ impl Workspace {
                 };
                 cx.notify();
             }));
-        // One group, top to bottom: the choice, how it looks, its stylesheet.
-        // The preview is a page of the theme on a calm band, like a sheet on a desk.
-        // The page itself, the group's last row: no frame around it.
+        // Rows left, sample right (DESIGN.md §7: 460 + rest, gap 48). On touch they stack and
+        // the page scrolls; on the desktop only the rows scroll, so the picture stays in view.
+        let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let shown = {
             let list = themes::themes();
             list.iter()
@@ -3345,90 +3375,133 @@ impl Workspace {
                 .or_else(|| list.first())
                 .map(|t| sample_page(t, PAGE_S))
         };
+        let size_label = if prefs().doc_size.is_empty() || prefs().doc_size == "default" {
+            "default".to_owned()
+        } else {
+            format!(
+                "{} pt",
+                themes::doc_size_pt(&prefs().doc_size, themes::active().num("page.size"))
+            )
+        };
         let sample = div()
             .debug_selector(|| "settings-preview-page".into())
             .w_full()
-            .h(px(640.))
-            .children(shown);
-        div().w_full().flex().flex_col().gap(px(SECTION_GAP))
-            .child(div().w_full().flex().flex_col().gap(px(SECTION_GAP))
-                .child(group("group-appearance", None, vec![
-                    row(tr("外观", "Appearance"), None, {
-                        let at = match prefs().appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
-                        segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
-                            |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
-                    }).into_any_element(),
-                    row(tr("动画", "Motion"), Some(tr("关闭：界面不动，直接到终态。柔和：短暂的淡入淡出和一点点位移，没有弹簧。活泼：有弹簧、错落的入场，Delu 也会有反应。", "Off: nothing moves, surfaces are simply there. Gentle: short fades and a small nudge, no springs. Playful: springs, staggered entrances, and Delu reacts to what you do.").into()),
-                        segmented("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
-                            |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
-                ]))
-                // 界面, then 文档: each font before its size, and the document theme last, right above
-                // the sample it shapes (the user's order, 2026-11-25)
-                .child(group("group-interface", Some(tr("界面", "Interface")), vec![
-                    // 界面字体: the chrome — sidebar, menus, this page.
-                    self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"),
-                        tr("侧栏、菜单和设置页用这个字体；文档用下面的「文档字体」。", "The sidebar, menus and settings use it; the note has its own below."), cx).into_any_element(),
-                    // 界面字号: the sidebar and this page together, so the pairs
-                    // (label, description) stay in proportion.
-                    row(tr("界面字号", "Interface size"), None, {
-                        let sel = match prefs().ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
-                        segmented("ui-font", &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large")], sel,
-                            |w, i, cx| w.set_pref(|p| p.ui_font = ["small", "", "large"][i].into(), cx), cx)
-                    }).into_any_element(),
-                ]))
-                .child(group("group-document", Some(tr("文档", "Document")), vec![
-                    // 文档字体: every family the system has, for the note's
-                    // body text and headings (code keeps the theme's).
-                    self.font_row(FontTarget::Doc, tr("文档字体", "Document font"),
-                        tr("正文和标题用这个字体，代码块仍用主题的等宽字体。", "Body text and headings use it; code keeps the theme's monospace face."), cx).into_any_element(),
-                    // 正文字号: the note's text, headings and code together (themes::doc_len).
-                    // Presets and 自定义: a custom size (12–28pt) steps by 1 under the presets; a size that
-                    // is a preset's lights that preset unless 自定义 was picked this time.
-                    row(tr("正文字号", "Text size"), None, {
-                        let body = themes::active().num("page.size");
-                        let pref = prefs().doc_size.clone();
-                        let pt = themes::doc_size_pt(&pref, body);
-                        let preset = themes::DOC_PRESETS.iter().position(|n| themes::doc_size_pt(n, body) == pt);
-                        let custom = DOC_CUSTOM.with(|c| c.get()) || preset.is_none();
-                        let sel = if custom { 4 } else { preset.unwrap_or(1) };
-                        let step = move |d: f32| move |w: &mut Workspace, _: &ClickEvent, _: &mut Window, cx: &mut Context<Workspace>| {
-                            let next = (pt + d).clamp(themes::DOC_MIN, themes::DOC_MAX);
-                            if next != pt { w.set_doc_size_soon(format!("{next}"), cx) }
-                        };
-                        div().flex_none().flex().flex_col().items_end().gap(px(10.))
-                            .child(segmented("doc-size", &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large"), tr("特大", "Extra large"), tr("自定义", "Custom")], sel,
-                                move |w, i, cx| {
-                                    DOC_CUSTOM.with(|c| c.set(i == 4));
-                                    // 自定义 starts at the size in force; a preset brings its own
-                                    w.set_pref(|p| p.doc_size = if i == 4 { format!("{pt}") } else { themes::DOC_PRESETS[i].into() }, cx)
-                                }, cx))
-                            .when(custom, |d| d.child(div().flex_none().flex().items_center().gap(px(12.))
-                                .child(button("doc-size-minus", "−").on_click(cx.listener(step(-1.))))
-                                .child(div().w(px(56.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(format!("{pt} pt")))
-                                .child(button("doc-size-plus", "+").on_click(cx.listener(step(1.))))))
-                    }).into_any_element(),
-                    row(tr("文档大纲", "Outline"), desc(tr("在正文左侧显示标题目录。", "Shows the headings beside the text.")),
-                        switch("pref-outline", !prefs().hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
-                    // W3 段落雾: the paragraph being written stays at full ink, the rest
-                    // recedes into paper. The "…" menu's switch and ⌘⇧F set the same pref.
-                    row(tr("段落雾", "Paragraph fog"), desc(tr("正在写的段落保持全墨，其余文字退到纸色后面。", "The paragraph you are in stays at full ink; the rest recedes into the paper.")),
-                        switch("pref-fog", crate::settings::paragraph_focus()).on_click(cx.listener(|w, _, _, cx| {
-                            let on = !crate::settings::paragraph_focus();
-                            w.set_paragraph_focus(on, false, cx);
-                        }))).into_any_element(),
-                    row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
-                    sample.into_any_element(),
-                ].into_iter().chain(THEME_CSS.then(|| {
-                    row(tr("主题 CSS", "Theme CSS"), Some(where_),
-                        div().flex().items_center().gap(px(8.))
-                            .when(customized || own, |d| d.child(link_button("theme-remove", if customized { tr("恢复默认", "Restore") } else { tr("删除", "Delete") })
-                                .on_click(cx.listener(move |w, _, _, cx| w.remove_theme(&rm_id, cx)))))
-                            .child(button("theme-duplicate", tr("复制为新主题", "Duplicate")).on_click(cx.listener(move |w, _, _, cx| w.duplicate_theme(&dup_id, cx))))
-                            .child(button("theme-edit", tr("编辑 CSS", "Edit CSS")).on_click(cx.listener(move |w, _, _, cx| w.edit_theme(&edit_id, cx))))).into_any_element()
-                })).collect()))
-                .children(errors.into_iter().chain(warnings.into_iter().take(8).map(|w| format!("{}：{w}", tr("未生效", "Ignored")))).map(|e| div().px(px(4.)).text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 6.)).text_color(Theme::danger()).child(e)))
+            .child(
+                div()
+                    .id("settings-preview-frame")
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(crate::delu_theme::color(crate::delu_theme::Token::Rule2))
+                    .bg(crate::delu_theme::color(crate::delu_theme::Token::Paper))
+                    .h(px(620.))
+                    .overflow_y_scroll()
+                    .children(shown),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "settings-preview-caption".into())
+                    .pt(px(8.))
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(11.))
+                    .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
+                    .child(format!(
+                        "document theme {sel_name} · text size {size_label}"
+                    )),
+            );
+        let rows = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(SECTION_GAP))
+            .child(group("group-appearance", None, vec![
+                row(tr("外观", "Appearance"), None, {
+                    let at = match prefs().appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
+                    segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,
+                        |w, i, cx| w.set_pref(|p| p.appearance = ["", "light", "dark"][i].into(), cx), cx)
+                }).into_any_element(),
+                row(tr("动画", "Motion"), Some(tr("关闭：界面不动，直接到终态。柔和：短暂的淡入淡出和一点点位移，没有弹簧。活泼：有弹簧、错落的入场，Delu 也会有反应。", "Off: nothing moves, surfaces are simply there. Gentle: short fades and a small nudge, no springs. Playful: springs, staggered entrances, and Delu reacts to what you do.").into()),
+                    segmented("motion", &[tr("关闭", "Off"), tr("柔和", "Gentle"), tr("活泼", "Playful")], match prefs().motion.as_str() { "off" => 0, "low" => 1, _ => 2 },
+                        |w, i, cx| w.set_pref(|p| p.motion = ["off", "low", ""][i].into(), cx), cx)).into_any_element(),
+            ]))
+            // 界面, then 文档: each font before its size, and the document theme last.
+            .child(group("group-interface", Some(tr("界面", "Interface")), vec![
+                self.font_row(FontTarget::Ui, tr("界面字体", "Interface font"),
+                    tr("侧栏、菜单和设置页用这个字体；文档用下面的「文档字体」。", "The sidebar, menus and settings use it; the note has its own below."), cx).into_any_element(),
+                row(tr("界面字号", "Interface size"), None, {
+                    let sel = match prefs().ui_font.as_str() { "small" => 0, "large" => 2, _ => 1 };
+                    segmented("ui-font", &[tr("小", "Small"), tr("标准", "System font"), tr("大", "Large")], sel,
+                        |w, i, cx| w.set_pref(|p| p.ui_font = ["small", "", "large"][i].into(), cx), cx)
+                }).into_any_element(),
+            ]))
+            .child(group("group-document", Some(tr("文档", "Document")), vec![
+                self.font_row(FontTarget::Doc, tr("文档字体", "Document font"),
+                    tr("正文和标题用这个字体，代码块仍用主题的等宽字体。", "Body text and headings use it; code keeps the theme's monospace face."), cx).into_any_element(),
+                row(tr("段落雾", "Paragraph fog"), desc(tr("正在写的段落保持全墨，其余文字退到纸色后面。", "The paragraph you are in stays at full ink; the rest recedes into the paper.")),
+                    switch("pref-fog", crate::settings::paragraph_focus()).on_click(cx.listener(|w, _, _, cx| {
+                        let on = !crate::settings::paragraph_focus();
+                        w.set_paragraph_focus(on, false, cx);
+                    }))).into_any_element(),
+                row(tr("文档主题", "Document theme"), None, picker).into_any_element(),
+                row_wrapped(tr("正文字号", "Text size"), None, {
+                    let body = themes::active().num("page.size");
+                    let pref = prefs().doc_size.clone();
+                    let pt = themes::doc_size_pt(&pref, body);
+                    let preset = themes::DOC_PRESETS.iter().position(|n| themes::doc_size_pt(n, body) == pt);
+                    let custom = DOC_CUSTOM.with(|c| c.get()) || preset.is_none();
+                    let sel = if custom { 4 } else { preset.unwrap_or(1) };
+                    let step = move |d: f32| move |w: &mut Workspace, _: &ClickEvent, _: &mut Window, cx: &mut Context<Workspace>| {
+                        let next = (pt + d).clamp(themes::DOC_MIN, themes::DOC_MAX);
+                        if next != pt { w.set_doc_size_soon(format!("{next}"), cx) }
+                    };
+                    div().flex_none().flex().flex_col().items_end().gap(px(10.))
+                        .child(segmented("doc-size", &[tr("小", "Small"), tr("标准", "Default"), tr("大", "Large"), tr("特大", "Extra large"), tr("自定义", "Custom")], sel,
+                            move |w, i, cx| {
+                                DOC_CUSTOM.with(|c| c.set(i == 4));
+                                w.set_pref(|p| p.doc_size = if i == 4 { format!("{pt}") } else { themes::DOC_PRESETS[i].into() }, cx)
+                            }, cx))
+                        .when(custom, |d| d.child(div().flex_none().flex().items_center().gap(px(12.))
+                            .child(button("doc-size-minus", "−").on_click(cx.listener(step(-1.))))
+                            .child(div().w(px(56.)).flex().items_center().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text()).child(format!("{pt} pt")))
+                            .child(button("doc-size-plus", "+").on_click(cx.listener(step(1.))))))
+                }).into_any_element(),
+                row(tr("文档大纲", "Outline"), desc(tr("在正文左侧显示标题目录。", "Shows the headings beside the text.")),
+                    switch("pref-outline", !prefs().hide_outline).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_outline = !p.hide_outline, cx)))).into_any_element(),
+            ].into_iter().chain(THEME_CSS.then(|| {
+                row(tr("主题 CSS", "Theme CSS"), Some(where_),
+                    div().flex().items_center().gap(px(8.))
+                        .when(customized || own, |d| d.child(link_button("theme-remove", if customized { tr("恢复默认", "Restore") } else { tr("删除", "Delete") })
+                            .on_click(cx.listener(move |w, _, _, cx| w.remove_theme(&rm_id, cx)))))
+                        .child(button("theme-duplicate", tr("复制为新主题", "Duplicate")).on_click(cx.listener(move |w, _, _, cx| w.duplicate_theme(&dup_id, cx))))
+                        .child(button("theme-edit", tr("编辑 CSS", "Edit CSS")).on_click(cx.listener(move |w, _, _, cx| w.edit_theme(&edit_id, cx))))).into_any_element()
+            })).collect()))
+            .children(errors.into_iter().chain(warnings.into_iter().take(8).map(|w| format!("{}：{w}", tr("未生效", "Ignored")))).map(|e| div().px(px(4.)).text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 6.)).text_color(Theme::danger()).child(e)));
+        if compact {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(SECTION_GAP))
+                .child(rows)
+                .child(sample)
+                .into_any_element()
+        } else {
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .gap(px(48.))
+                .child(
+                    div()
+                        .id("appearance-rows-scroll")
+                        .w(px(460.))
+                        .flex_none()
+                        .h(px(1000.))
+                        .overflow_y_scroll()
+                        .child(rows),
                 )
-            .into_any_element()
+                .child(div().flex_1().min_w_0().child(sample))
+                .into_any_element()
+        }
     }
 
     /// 版本历史: the retention count is stored in the library, so every
@@ -3663,10 +3736,10 @@ pub(crate) fn localize(text: &str) -> &str {
         "收藏" => "Favorites",
         "设置" => "Settings",
         "新建" => "New",
-        "新建文档" => "New document",
+        "新建文档" => "New note",
         "搜索" => "Search",
-        "搜索文档…" => "Search documents…",
-        "搜索文档..." => "Search documents...",
+        "搜索文档…" => "Search notes…",
+        "搜索文档..." => "Search notes...",
         "最近访问" => "Recently visited",
         "最近访问时间" => "Last visited",
         "最近修改时间" => "Last modified",
@@ -3697,7 +3770,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "下载" => "Download",
         "移动到" => "Move to",
         "取消置顶" => "Unpin",
-        "文档信息" => "Document information",
+        "文档信息" => "Note information",
         "快捷键" => "Keyboard shortcuts",
         "最近浏览" => "Recently viewed",
         "所有文档" => "All documents",
@@ -3745,7 +3818,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "添加图标" => "Add icon",
         "自动换行" => "Wrap lines",
         "取消换行" => "Unwrap lines",
-        "文档库内搜索" => "Search documents",
+        "文档库内搜索" => "Search notes",
         "网页搜索" => "Search the web",
         "展开" => "Expand",
         "收起" => "Collapse",
@@ -3810,6 +3883,7 @@ pub(crate) fn localize(text: &str) -> &str {
             "Only text within one paragraph can become an equation"
         }
         "--- 或 ***" => "--- or ***",
+        "⌥ 点击" => "Alt+click",
         "阅读模式" => "Reading mode",
         "已切换为阅读模式" => "Switched to reading mode",
         "已切换为编辑模式" => "Switched to editing mode",
@@ -3848,7 +3922,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "几秒前" => "a few seconds ago",
         "今天" => "Today",
         "昨天" => "Yesterday",
-        "前天" => "Two days ago",
         "天" => "d",
         "时" => "h",
         "分" => "min",
@@ -4100,7 +4173,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "均分列宽" => "Distribute columns evenly",
         "粘贴或输入链接" => "Paste or enter a link",
         "输入文本" => "Enter text",
-        "在文档内查找" => "Find in document",
+        "在文档内查找" => "Find in note",
         "请输入文字" => "Enter text",
         "编号" => "Number",
         "请输入公式" => "Enter an equation",
@@ -4604,6 +4677,97 @@ mod localization_tests {
             english(group.title);
             group.keywords.iter().for_each(|k| english(k));
         }
+    }
+    /// N3: raw CJK in a UI sink or a log macro is a launch-language bug. Source keys in `tr` /
+    /// `text` / `label` / `localized_*` maps, comments, tests and the developer gallery are not.
+    #[test]
+    fn no_raw_cjk_in_ui_sinks_or_logs() {
+        fn has_cjk(s: &str) -> bool {
+            s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+        }
+        fn literals(line: &str) -> Vec<&str> {
+            let mut out = Vec::new();
+            let bytes = line.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'"' {
+                    let start = i + 1;
+                    i += 1;
+                    while i < bytes.len() && bytes[i] != b'"' {
+                        i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    }
+                    if i <= bytes.len() && start < i {
+                        out.push(&line[start..i]);
+                    }
+                }
+                i += 1;
+            }
+            out
+        }
+        fn wrapped(line: &str, lit: &str) -> bool {
+            let at = line.find(lit).unwrap_or(0);
+            let before = &line[..at];
+            [
+                "tr(",
+                "text(",
+                "label(",
+                "localized_format!(",
+                "localized_count!(",
+            ]
+            .iter()
+            .any(|w| before.ends_with(w))
+        }
+        fn scan(dir: &std::path::Path) {
+            for entry in delu_doc::vfs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.fs_is_dir() {
+                    if !path.ends_with("gallery") {
+                        scan(&path);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let source = delu_doc::vfs::read_to_string(&path).unwrap();
+                    for line in source.split("#[cfg(test)]").next().unwrap().lines() {
+                        let code = line.split("//").next().unwrap_or("");
+                        let raw = literals(code)
+                            .into_iter()
+                            .any(|lit| has_cjk(lit) && !wrapped(code, lit));
+                        if !raw {
+                            continue;
+                        }
+                        let ui = [
+                            "page_header(",
+                            ".child(\"",
+                            ".label(\"",
+                            ".title(\"",
+                            "Toast::new(",
+                            "Button::new(",
+                        ]
+                        .iter()
+                        .any(|sink| code.contains(sink));
+                        let log = [
+                            "eprintln!(",
+                            "println!(",
+                            "log::error!(",
+                            "log::warn!(",
+                            "log::info!(",
+                            "log::debug!(",
+                            "error!(",
+                            "warn!(",
+                            "info!(",
+                        ]
+                        .iter()
+                        .any(|sink| code.contains(sink));
+                        assert!(
+                            !(ui || log),
+                            "raw CJK in a UI or log sink: {}: {code}",
+                            path.display()
+                        );
+                    }
+                }
+            }
+        }
+        scan(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+        assert_eq!(crate::settings::text("回收站"), "Trash");
     }
 
     #[test]

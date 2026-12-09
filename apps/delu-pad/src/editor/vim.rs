@@ -517,7 +517,7 @@ impl Editor {
                 PendingPrefix::Space => (
                     tr("空格", "Space"),
                     vec![
-                        (tr("搜索文档", "Search documents"), "b"),
+                        (tr("搜索文档", "Search notes"), "b"),
                         (tr("展开 / 收起目录", "Show / hide outline"), "o"),
                         (tr("展开 / 收起侧栏", "Show / hide sidebar"), "e"),
                         (tr("查看快捷键", "Show shortcuts"), "?"),

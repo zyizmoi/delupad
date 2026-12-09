@@ -76,7 +76,11 @@ pub(crate) fn page_header(
     title: &'static str,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
-    page_header_with(ws, crate::shell::chrome::title(title), cx)
+    page_header_with(
+        ws,
+        crate::shell::chrome::crumb_title_named(crate::settings::text(title), "trash-title"),
+        cx,
+    )
 }
 
 /// `page_header` with any title element (a folder page puts its breadcrumbs there). The caller
@@ -243,7 +247,7 @@ impl Workspace {
         let close = self.surface_close("trash-close", cx);
         let (header, tools) = if phone {
             (
-                page_header(self, "回收站", cx).child(search).child(close),
+                page_header(self, "Trash", cx).child(search).child(close),
                 Some(
                     div()
                         .id("trash-tools")
@@ -261,7 +265,7 @@ impl Workspace {
             )
         } else {
             (
-                page_header(self, "回收站", cx)
+                page_header(self, "Trash", cx)
                     .child(auto)
                     .children(empty)
                     .child(search)

@@ -11,7 +11,6 @@ use super::scene::Filter;
 use super::{Mode, UndoToast, day_month};
 use crate::app::Workspace;
 use crate::delu_graph::core::ProposalCard;
-use crate::delu_reader::clock::now_ms;
 use crate::delu_theme::Token;
 use crate::design::icon;
 
@@ -71,13 +70,7 @@ pub(crate) fn folder_of(path: &str) -> String {
 }
 
 pub(crate) fn ago(at: i64) -> String {
-    let m = (now_ms() as i64 - at).max(0) / 60_000;
-    match m {
-        0 => "just now".into(),
-        1..=59 => format!("{m} min ago"),
-        60..=1439 => format!("{} h ago", m / 60),
-        _ => day_month(at),
-    }
+    crate::ui::when_at(delu_doc::time::now(), (at.max(0) as u64) / 1000)
 }
 
 impl Workspace {

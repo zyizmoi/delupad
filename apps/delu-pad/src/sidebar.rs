@@ -391,7 +391,7 @@ impl Workspace {
                         item(
                             "rm-child",
                             "plus",
-                            crate::settings::tr("新建子文档", "New child page"),
+                            crate::settings::tr("新建子文档", "New child note"),
                         )
                         .on_hover(set_sub(false))
                         .on_click(cx.listener(move |w, _, window, cx| {
