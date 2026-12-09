@@ -1087,6 +1087,7 @@ impl Editor {
     }
 
     pub(super) fn set_caret(&mut self, p: Pos, extend: bool) {
+        self.end_text_landing();
         self.core.clear_extras();
         self.core.cell_sel = None;
         self.caret_row_end = None;
@@ -3747,6 +3748,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        // A new press lands the previous drop: its glide home ends and the
+        // next frame paints the settled layout.
+        self.end_text_landing();
         // A second press is the release for a drag whose pointerup was lost.
         if self.text_drag.is_some() {
             return self.drop_text_drag(Some(ev.position), window, cx);

@@ -424,6 +424,9 @@ pub(crate) struct PreviewGlide {
     over: Duration,
     line_height: Pixels,
     landing: bool,
+    /// When the glide home began, on the motion clock: a landing whose block
+    /// is never painted gives up at this deadline instead of asking forever.
+    landing_since: Option<Instant>,
     /// Glides started (tests: a landed glide starts none).
     #[cfg(test)]
     requests: std::cell::Cell<u32>,
@@ -510,9 +513,11 @@ impl PreviewGlide {
         self.frame = Some(frame);
     }
 
-    /// The table the preview element paints its words with.
-    pub(super) fn paint(&self) -> Rc<ReflowPaint> {
-        self.paint.clone()
+    /// The table the preview element paints its words with; `None` once the
+    /// legs land, so the element paints the plain layout.
+    pub(super) fn paint(&self) -> Option<Rc<ReflowPaint>> {
+        let units = self.paint.units.borrow();
+        (!units.is_empty()).then(|| self.paint.clone())
     }
 
     /// The words the first preview starts from, and the block height the rows
@@ -540,6 +545,7 @@ impl PreviewGlide {
         self.source.clear();
         self.source_ready = false;
         self.landing = true;
+        self.landing_since = Some(motion::now());
         self.frame = Some(frame);
         self.cur.clear();
     }
@@ -551,12 +557,38 @@ impl PreviewGlide {
             return false;
         }
         if self.landing && self.cur.is_empty() {
-            return !self.landing_prev.is_empty();
+            return !self.landing_prev.is_empty() && !self.landing_overdue();
         }
         self.cur
             .iter()
             .any(|u| u.leg.carries() && !u.leg.landed(over))
             || (self.shift.carries() && !self.shift.landed(over))
+    }
+
+    /// A glide home whose first prepared frame never came (the block is not
+    /// painted, folded, gone or its text changed) ends on the motion clock.
+    fn landing_overdue(&self) -> bool {
+        self.landing_since
+            .is_some_and(|at| motion::since(at) >= self.landing_deadline())
+    }
+
+    fn landing_deadline(&self) -> Duration {
+        self.over.max(Duration::from_millis(32))
+    }
+
+    /// Whether the frame's text is still the block's: a glide whose block was
+    /// edited or removed must paint plainly at once, never its old ranges.
+    pub(super) fn frame_text_matches(&self, text: &str) -> bool {
+        self.frame.as_ref().is_some_and(|f| f.text.text == text)
+    }
+
+    /// Drop every table now and paint the plain layout. The prepared words are
+    /// kept for the next retarget only when the text still maps.
+    fn clear_plain(&mut self) {
+        self.paint.units.borrow_mut().clear();
+        self.cur.clear();
+        self.landing_prev.clear();
+        self.shift = reflow_anim::Leg::default();
     }
 
     /// The painted row offset of the page rows after this block this frame.
@@ -581,6 +613,10 @@ impl PreviewGlide {
             return false;
         };
         if frame.text.text != text {
+            // The block's text changed under the glide (typed, undone, pasted,
+            // an outside edit). The table's ranges are for the old text; drop
+            // it at once and paint the plain layout.
+            self.clear_plain();
             return false;
         }
         let text_has_break = text.contains('\n') || text.contains('\u{fffc}');
@@ -607,8 +643,10 @@ impl PreviewGlide {
             self.height = layout.bounds.size.height;
             return false;
         }
-        let new_laid: Vec<Point<Pixels>> =
-            units.iter().map(|u| layout.bounds.origin + u.at).collect();
+        // Paragraph coordinates: a scroll or a taller block above moves the
+        // page origin, and the words must move with it without a glide. Only a
+        // changed word row (or a new slot) starts legs.
+        let new_laid: Vec<Point<Pixels>> = units.iter().map(|u| u.at).collect();
         let same = !self.cur.is_empty()
             && self.cur.len() == units.len()
             && self
@@ -755,12 +793,12 @@ impl PreviewGlide {
                 (Point::default(), Point::default(), y, y)
             } else if let Some(p) = best {
                 let from = p.painted - laid;
-                (
-                    from,
-                    reflow_anim::toward(from, p.vel),
-                    p.y_old,
-                    if from_source { y } else { p.y_new },
-                )
+                let (y_old, y_new) = if from_source {
+                    (p.y_old, y)
+                } else {
+                    reflow_anim::ink_anchors(f32::from(p.painted.y), p.y_old, p.y_new, y)
+                };
+                (from, reflow_anim::toward(from, p.vel), y_old, y_new)
             } else {
                 (Point::default(), Point::default(), y, y)
             };
@@ -772,10 +810,11 @@ impl PreviewGlide {
             if !over.is_zero() && leg.carries() {
                 started = true;
             }
+            let by = leg.value(over);
             table.push(UnitShift {
                 range: u.range.clone(),
-                by: leg.value(over),
-                opacity: 1.,
+                by,
+                opacity: motion::ink_fade(y + f32::from(by.y), y_old, y_new, f32::from(lh)),
             });
             cur.push(GlideUnit {
                 id,
@@ -818,6 +857,7 @@ impl PreviewGlide {
         self.cur.clear();
         self.landing_prev.clear();
         self.shift = reflow_anim::Leg::default();
+        self.landing_since = None;
     }
 
     /// Step the legs and write their offsets and ink into the paint table.
@@ -828,7 +868,12 @@ impl PreviewGlide {
             return false;
         }
         if self.landing && self.cur.is_empty() {
-            return !self.landing_prev.is_empty();
+            if self.landing_prev.is_empty() || self.landing_overdue() {
+                self.snap_units();
+                self.landing = false;
+                return false;
+            }
+            return true;
         }
         let now = motion::now();
         let mut moving = false;
@@ -864,6 +909,12 @@ impl PreviewGlide {
                 moving = true;
             }
         }
+        if !moving {
+            // Landed: paint the plain layout at the target, and keep the
+            // prepared words only as the next retarget's start places.
+            self.paint.units.borrow_mut().clear();
+            self.shift = reflow_anim::Leg::default();
+        }
         moving
     }
 }
@@ -892,6 +943,7 @@ fn preview_glide_new(block: BlockId) -> PreviewGlide {
         over: Duration::ZERO,
         line_height: px(0.),
         landing: false,
+        landing_since: None,
         #[cfg(test)]
         requests: std::cell::Cell::new(0),
     }
@@ -954,11 +1006,6 @@ pub(super) struct TextDrag {
     /// A look changed under the held drag; rebuild after the frame that shapes
     /// the new look, so the rebuild reads the fresh line layouts.
     look_refresh_pending: bool,
-    /// The page scroll the preview's slot was last read at: content moved under
-    /// the pointer re-reads the slot after the frame that paints the scroll.
-    scroll_anchor: Pixels,
-    /// A scroll moved the content under the held pointer; re-read next frame.
-    scroll_refresh_pending: bool,
     /// The text layout (its row storage) the preview's slot was last read on:
     /// a look re-read waits until the new layout has stopped replacing it.
     look_layout: Option<(usize, u32, u32, u32)>,
@@ -1003,8 +1050,6 @@ impl TextDrag {
             forced_frames: 0,
             look_generation: crate::themes::generation(),
             look_refresh_pending: false,
-            scroll_anchor: px(0.),
-            scroll_refresh_pending: false,
             look_layout: None,
             look_read: None,
             layout_refresh_pending: false,
@@ -1728,6 +1773,33 @@ impl Editor {
             .filter(|r| r.block == id)
     }
 
+    /// Test-only: the preview's painted word units and their ink. An empty
+    /// table is the plain layout; `None` is no same-block preview.
+    #[cfg(test)]
+    pub(crate) fn text_drag_preview_ink_debug(&self) -> Option<Vec<(Range<usize>, f32)>> {
+        let d = self.text_drag.as_ref()?;
+        d.preview.as_ref()?;
+        let g = d.preview_glide.as_ref()?;
+        let g = g.borrow();
+        let table = g.paint.units.borrow();
+        Some(table.iter().map(|u| (u.range.clone(), u.opacity)).collect())
+    }
+
+    /// Test-only: the glide home is present and still owns the block's paint.
+    #[cfg(test)]
+    pub(crate) fn text_landing_present(&self) -> bool {
+        self.text_landing.is_some()
+    }
+
+    /// Test-only: the glide home's painted units and ink.
+    #[cfg(test)]
+    pub(crate) fn text_landing_ink_debug(&self) -> Option<Vec<(Range<usize>, f32)>> {
+        let l = self.text_landing.as_ref()?;
+        let g = l.glide.borrow();
+        let table = g.paint.units.borrow();
+        Some(table.iter().map(|u| (u.range.clone(), u.opacity)).collect())
+    }
+
     /// Test-only: the held preview element's laid height.
     #[cfg(test)]
     pub(crate) fn text_drag_preview_height_debug(&self) -> Option<Pixels> {
@@ -2067,12 +2139,26 @@ impl Editor {
             moving |= forced;
         }
         let mut landing_moving = false;
+        let mut landing_stale = false;
         if let Some(l) = self.text_landing.as_ref() {
+            // A glide home whose block text changed (typed, undo, paste, an
+            // outside edit) or whose block left the note must paint plainly at
+            // once; its old ranges no longer describe the text.
+            let stale = self
+                .core
+                .text_of(l.block)
+                .is_none_or(|t| !l.glide.borrow().frame_text_matches(&t.text));
             let mut g = l.glide.borrow_mut();
-            landing_moving = g.frame();
+            if stale {
+                g.snap_units();
+                g.landing = false;
+                landing_stale = true;
+            } else {
+                landing_moving = g.frame();
+            }
             let still = g.moving();
             drop(g);
-            if !landing_moving && !still {
+            if landing_stale || (!landing_moving && !still) {
                 self.text_landing = None;
             }
         }
@@ -3048,18 +3134,18 @@ impl Editor {
                     let word = trim_ws(text, u.range.clone());
                     words.push(SourceWord {
                         word,
-                        place: l.bounds.origin + u.at,
+                        place: u.at,
                         y: f32::from(u.at.y),
                     });
                 }
-                let origin_y = l.bounds.origin.y;
+                let origin = l.bounds.origin;
                 for (i, w) in fr.carry.words.iter().enumerate() {
-                    let place = fr.carry.word_at(i);
+                    let place = fr.carry.word_at(i) - origin;
                     let range = run.start + w.range.start..run.start + w.range.end;
                     words.push(SourceWord {
                         word: range,
                         place,
-                        y: f32::from(place.y - origin_y),
+                        y: f32::from(place.y),
                     });
                 }
             } else {
@@ -3067,7 +3153,7 @@ impl Editor {
                     let word = trim_ws(text, u.range.clone());
                     words.push(SourceWord {
                         word,
-                        place: l.bounds.origin + u.at,
+                        place: u.at,
                         y: f32::from(u.at.y),
                     });
                 }
@@ -3124,8 +3210,6 @@ impl Editor {
         d.phase = Phase::Moving;
         d.target = Some(slot);
         d.preview = Some(frame);
-        d.scroll_anchor = self.page.scroll_top_px();
-        d.scroll_refresh_pending = false;
         d.look_read = look_key;
         d.reflow = None;
         d.gap_reflow = None;
@@ -3629,10 +3713,17 @@ impl Editor {
         cx.notify();
     }
 
-    /// Pointer up (or a cancel with `None`). A valid target is one edit; an
-    /// armed press that never moved collapses to a caret. The target is the
-    /// same stable slot the gap showed, not a second hit test on the moved
-    /// words.
+    /// A new press or selection during a glide home: the landing ends at once
+    /// and the next frame paints the settled layout. Hit tests already read the
+    /// settled cache; this removes the painted table.
+    pub(super) fn end_text_landing(&mut self) {
+        if let Some(l) = self.text_landing.take() {
+            let mut g = l.glide.borrow_mut();
+            g.snap_units();
+            g.landing = false;
+        }
+    }
+
     /// The block's text with the run back at its source seam: the glide home's
     /// target frame after a cancel.
     fn source_preview_frame(&self, p: &PreviewFrame) -> Option<PreviewFrame> {
@@ -3681,6 +3772,10 @@ impl Editor {
         });
     }
 
+    /// Pointer up (or a cancel with `None`). A valid target is one edit; an
+    /// armed press that never moved collapses to a caret. The target is the
+    /// same stable slot the gap showed, not a second hit test on the moved
+    /// words.
     pub(crate) fn drop_text_drag(
         &mut self,
         at: Option<Point<Pixels>>,
@@ -3925,11 +4020,6 @@ impl Editor {
         self.update_text_drag_target(at, window, cx);
         window.request_animation_frame();
     }
-    /// A look change (zoom, theme, font) reshapes every line. The drag's tables
-    /// and frame were built from the old lines, so on the frame that sees the
-    /// new generation: ask for one more frame, then rebuild from that frame's
-    /// fresh cache (the current one still holds the old look). `at` is the
-    /// pointer the user has not moved; the shown slot may change with the look.
     /// The stable layout's identity under the held pointer: its row storage,
     /// width, painted top and the page scroll. A change means the slot's
     /// legend moved; the preview re-reads once this holds still for a frame.
@@ -3944,6 +4034,11 @@ impl Editor {
         ))
     }
 
+    /// A look change (zoom, theme, font) reshapes every line. The drag's tables
+    /// and frame were built from the old lines, so on the frame that sees the
+    /// new generation: ask for one more frame, then rebuild from that frame's
+    /// fresh cache (the current one still holds the old look). `at` is the
+    /// pointer the user has not moved; the shown slot may change with the look.
     pub(super) fn refresh_text_drag_after_look_change(
         &mut self,
         window: &mut Window,
