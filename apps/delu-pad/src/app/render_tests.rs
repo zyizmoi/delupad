@@ -1126,6 +1126,62 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     });
 }
 
+/// A note's sheet or selected card is a layer on that note only. Once a full-page surface replaces
+/// it, neither can swallow the close: the X leaves Settings and two Escs step page, list, note.
+#[gpui::test]
+fn a_note_layer_is_no_layer_on_settings_or_the_graph(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for card in [false, true] {
+        let what = if card {
+            "selected card"
+        } else {
+            "Connections sheet"
+        };
+        ws.update(cx, |w, cx| {
+            w.gx.panel = true;
+            if card {
+                w.reader.selected = Some("qa-note-layer".into());
+            }
+            w.open_settings(Page::Reader, cx);
+        });
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            !ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{what}: a note's layer is no layer on Settings"
+        );
+        let b = cx
+            .debug_bounds("settings-close")
+            .unwrap_or_else(|| panic!("{what}: the close is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw_until_view(
+            cx,
+            &ws,
+            (390., 844.),
+            View::Doc,
+            &format!("{what}: X leaves"),
+        );
+
+        ws.update(cx, |w, cx| {
+            w.open_settings(Page::Reader, cx);
+            crate::delu_settings::set_phone_list(false, cx);
+        });
+        draw(cx, &ws, (390., 844.));
+        for _ in 0..2 {
+            cx.simulate_keystrokes("escape");
+            draw(cx, &ws, (390., 844.));
+        }
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Doc,
+            "{what}: two Escs leave Settings"
+        );
+        ws.update(cx, |w, _| {
+            w.gx.panel = false;
+            w.reader.selected = None;
+        });
+    }
+}
+
 #[gpui::test]
 fn settings_close_is_drawn_at_every_width(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -10817,6 +10873,8 @@ fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     for (w, h) in [(1440., 900.), (390., 844.)] {
         ws.update(cx, |w, cx| {
+            // A note sheet left over from before Settings must not become a Settings layer.
+            w.gx.panel = true;
             w.open_settings(Page::General, cx);
         });
         draw(cx, &ws, (w, h));
@@ -10850,6 +10908,7 @@ fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
             !ws.read_with(cx, |w, _| w.nav_layer_open()),
             "{w}: the layer is gone"
         );
+        ws.update(cx, |w, _| w.gx.panel = false);
     }
 }
 
@@ -22281,6 +22340,52 @@ fn android_back_while_holding_with_empty_history_stays_in_the_note(cx: &mut Test
         "the release after Back made an edit"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Pixel QA 4: with the note's Connections sheet still set, Android Back steps the Graph's
+/// views and then leaves for the note. It must not be consumed as closing an invisible layer.
+#[gpui::test]
+fn android_back_leaves_tensions_then_the_graph(cx: &mut TestAppContext) {
+    use crate::nav_history::{BackStep, Dir};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.gx.panel = true;
+        w.gx_open(Mode::Graph, cx);
+        w.gx_set_mode(Mode::Tensions, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(w.gx.mode, Mode::Tensions, "the Tensions page is open");
+        assert_eq!(
+            w.android_back_step(window, cx),
+            BackStep::History,
+            "the note's sheet is no layer on Tensions"
+        );
+        w.go(Dir::Back, window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| (w.view, w.gx.mode)),
+        (View::Graph, Mode::Graph),
+        "the first Back leaves Tensions for the Graph"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(
+            w.android_back_step(window, cx),
+            BackStep::History,
+            "the note's sheet is no layer on the Graph"
+        );
+        w.go(Dir::Back, window, cx);
+    });
+    draw_until_view(
+        cx,
+        &ws,
+        (390., 844.),
+        View::Doc,
+        "the second Back leaves the Graph",
+    );
+    ws.update(cx, |w, _| w.gx.panel = false);
 }
 
 #[gpui::test]

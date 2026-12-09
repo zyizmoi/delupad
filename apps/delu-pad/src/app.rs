@@ -5051,7 +5051,8 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
-                    if w.reader.selected.is_some()
+                    if w.view == View::Doc
+                        && w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
                         w.reader_select(None, window, cx);
@@ -5192,7 +5193,8 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
-                    if w.reader.selected.is_some()
+                    if w.view == View::Doc
+                        && w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
                         w.reader_select(None, window, cx);
