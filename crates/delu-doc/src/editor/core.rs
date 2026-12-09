@@ -2432,46 +2432,45 @@ impl Core {
         before.is_some_and(char::is_alphanumeric) && after.is_some_and(char::is_alphanumeric)
     }
 
-    /// Normalize the seam at `at` in `id`: collapse a double space, remove a
-    /// block-edge space, or add the one space the adjacent characters need.
-    /// Returns the byte shift.
+    /// Normalize the seam at `at` in `id`: the neighbours get exactly one
+    /// space when words meet (none at a block edge, before closing
+    /// punctuation, after opening punctuation or between CJK), and no doubled
+    /// or edge spaces otherwise. Preview and drop both reach this through
+    /// [`Self::apply_move`] / [`Self::commit_move_op`], so a run that carried
+    /// a space cannot leave a second one behind.
     fn join_seam(&mut self, id: BlockId, at: usize, seam: Seam) -> isize {
         let Some(t) = self.text_of(id).map(|t| t.text.clone()) else {
             return 0;
         };
-        let at = at.min(t.len());
-        let before = t[..at].chars().next_back();
-        let after = t[at..].chars().next();
         if seam == Seam::NoChange {
             return 0;
         }
-        match (before, after) {
-            (Some(' '), Some(' ')) => {
-                self.text_mut(id)
-                    .unwrap()
-                    .replace(at..at + 1, &RichText::default());
-                -1
-            }
-            (None, Some(' ')) if at == 0 => {
-                self.text_mut(id)
-                    .unwrap()
-                    .replace(0..1, &RichText::default());
-                -1
-            }
-            (Some(' '), None) => {
-                self.text_mut(id)
-                    .unwrap()
-                    .replace(at - 1..at, &RichText::default());
-                -1
-            }
-            (Some(b), Some(a)) if seam == Seam::RestoreOne || seam_space(b, a) => {
-                let marks = self.text_of(id).map(|t| t.marks_at(at));
-                self.text_mut(id)
-                    .unwrap()
-                    .insert_plain(at, " ", marks.unwrap_or_default());
-                1
-            }
-            _ => 0,
+        let at = at.min(t.len());
+        let left = &t[..at];
+        let right = &t[at..];
+        let before_spaces = left.len() - left.trim_end_matches(' ').len();
+        let after_spaces = right.len() - right.trim_start_matches(' ').len();
+        let want = left[..left.len() - before_spaces]
+            .chars()
+            .next_back()
+            .zip(right[after_spaces..].chars().next())
+            .is_some_and(|(b, a)| seam_space(b, a));
+        let spaces = before_spaces + after_spaces;
+        if (want && spaces == 1) || (!want && spaces == 0) {
+            return 0;
+        }
+        let start = at - before_spaces;
+        let end = at + after_spaces;
+        let marks = self.text_of(id).map(|t| t.marks_at(at)).unwrap_or_default();
+        let t = self.text_mut(id).expect("the block was just read");
+        t.replace(start..end, &RichText::default());
+        if want {
+            t.insert_plain(start, " ", marks);
+        }
+        if want {
+            1 - spaces as isize
+        } else {
+            -(spaces as isize)
         }
     }
 
@@ -9398,6 +9397,80 @@ mod tests {
         across.move_range(source, to).expect("the cross-block drop");
         assert_eq!(text(&across, a), at(a), "the source joins the same way");
         assert_eq!(text(&across, b), at(b), "the target joins the same way");
+    }
+
+    /// Owner's seam rule: lifting a run must leave the source with exactly
+    /// one space between words, whether or not the selection included the
+    /// space after the run. The preview and the committed move agree, and
+    /// the moved run is selected at its new place.
+    #[test]
+    fn move_seam_keeps_one_space_with_a_trailing_space_in_the_run() {
+        let base = doc(
+            "<title>t</title><p>I have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.</p>",
+        );
+        let a = id(&base, 1);
+        let at = base.text_of(a).unwrap().text.find("street is a").unwrap();
+        let plain = base.text_of(a).unwrap().text.clone();
+        for end in [at + "street is a".len(), at + "street is a ".len()] {
+            for to in [
+                0,
+                plain.find("walls").expect("a later slot"),
+                plain.find("which").expect("another slot"),
+                plain.find("are").expect("the web slot"),
+            ] {
+                let mut c = base.clone();
+                let preview = c
+                    .apply_move((Pos::new(a, at), Pos::new(a, end)), Pos::new(a, to))
+                    .expect("the preview");
+                let held = preview
+                    .blocks
+                    .iter()
+                    .find(|(id, _, _)| *id == a)
+                    .map(|(_, t, _)| t.plain_text())
+                    .expect("the source block");
+                eprintln!("run {:?} to {to} held {:?}", &plain[at..end], held);
+                assert!(!held.contains("  "), "double space in {held:?}");
+                let (start, stop) = c
+                    .move_range((Pos::new(a, at), Pos::new(a, end)), Pos::new(a, to))
+                    .expect("the drop");
+                let now = text(&c, a);
+                let selected = now.get(start.offset..stop.offset).unwrap_or("??");
+                eprintln!("run {:?} to {to} sel {:?}", &plain[at..end], selected);
+                assert_eq!(now, held, "the drop is the held paragraph");
+            }
+        }
+    }
+
+    /// The owner's web case: a long phrase ending just before a period,
+    /// moved to a word edge in the same paragraph. Both seams keep one space
+    /// where words meet and none before the period.
+    #[test]
+    fn move_a_long_phrase_keeps_the_sentence_and_destination_seams() {
+        let base = doc(
+            "<title>t</title><p>I have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.</p>",
+        );
+        let a = id(&base, 1);
+        let plain = text(&base, a);
+        let run = "street is a room without a ceiling";
+        let at = plain.find(run).expect("the run");
+        let to = plain.find("buildings").expect("the slot");
+        let preview = base
+            .apply_move(
+                (Pos::new(a, at), Pos::new(a, at + run.len())),
+                Pos::new(a, to),
+            )
+            .expect("the preview");
+        let held = preview
+            .blocks
+            .iter()
+            .find(|(id, _, _)| *id == a)
+            .map(|(_, t, _)| t.plain_text())
+            .expect("the source block");
+        eprintln!("held {held:?}");
+        assert_eq!(
+            held,
+            "I have started to think that a. It has walls, which are the fronts of the street is a room without a ceiling buildings."
+        );
     }
 
     /// Word-edge offsets in `text`: 0, the end, and each side of a space.

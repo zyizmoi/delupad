@@ -24201,3 +24201,355 @@ fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppCon
     assert_eq!(after, before + 1, "exactly one note was added");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// Hold `run` in one note at `width` and `scale`, with the motion clock frozen
+/// so a settled held frame is the preview's own layout, not a mid-glide one.
+fn drag_polish_hold<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+    name: &str,
+    run: &str,
+    width: f32,
+    scale: f32,
+    level: crate::design::motion::Level,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    delu_doc::model::BlockId,
+    usize,
+) {
+    use crate::design::motion;
+    use std::time::Duration;
+    motion::set_test_level(Some(level));
+    motion::freeze(Some(Duration::from_millis(400)));
+    let (ws, cx) = open_files(cx, &[(name.to_owned(), note.to_owned())]);
+    cx.simulate_scale_factor_change(scale);
+    draw(cx, &ws, (width, 900.));
+    let block = block_with_text(&ws, cx, run.trim());
+    let at = body_text(&ws, cx, block)
+        .find(run)
+        .unwrap_or_else(|| panic!("the run {run:?}"));
+    select_text(&ws, cx, block, at, at + run.len());
+    draw(cx, &ws, (width, 900.));
+    let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(24.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (width, 900.));
+    assert!(text_drag_active(&ws, cx), "the run is held");
+    (ws, cx, block, at)
+}
+
+fn drag_polish_selected(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    let (block, a, b) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let (a, b) = e.core.ordered();
+        (a.block, a.offset, b.offset)
+    });
+    body_text(ws, cx, block)
+        .get(a..b)
+        .unwrap_or("??")
+        .to_owned()
+}
+
+/// Bug 1 and 2: a run that carried the space after it must leave one space
+/// behind in both the held and the dropped paragraph, and after the drop the
+/// moved run — not the source tail — is selected. One undo restores both.
+#[gpui::test]
+fn drag_polish_seam_and_dropped_selection(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    let note = "# N\n\nI have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings.\n";
+    let run = "street is a ";
+    for (width, scale) in [(1440., 1.), (390., 2.75)] {
+        let (ws, cx, block, at) = drag_polish_hold(cx, note, "seam", run, width, scale, Level::Off);
+        let aim = v4_glide_aim(&ws, cx, block, "which");
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        draw(cx, &ws, (width, 900.));
+        let held = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_preview_texts_debug()
+            })
+            .map(|(_, _, text, _)| text.plain_text())
+            .expect("the preview");
+        assert!(
+            !held.contains("  "),
+            "{width}@{scale}: the held seam is double-spaced: {held:?}"
+        );
+        assert!(
+            held.contains("think that a room without a ceiling"),
+            "{width}@{scale}: the source seam lost a word: {held:?}"
+        );
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (width, 900.));
+        let dropped = body_text(&ws, cx, block);
+        assert_eq!(dropped, held, "{width}@{scale}: the drop is the held frame");
+        assert!(
+            !dropped.contains("  "),
+            "{width}@{scale}: the dropped seam is double-spaced: {dropped:?}"
+        );
+        assert_eq!(
+            drag_polish_selected(&ws, cx),
+            run,
+            "{width}@{scale}: the moved run is selected"
+        );
+        let undone = ws.update(cx, |w, cx| {
+            w.editor
+                .clone()
+                .expect("the note")
+                .update(cx, |e, _| e.core.undo())
+        });
+        assert!(undone, "{width}@{scale}: the drop is one undo step");
+        draw(cx, &ws, (width, 900.));
+        assert_eq!(
+            body_text(&ws, cx, block),
+            note.split("\n\n").nth(1).unwrap_or("").trim(),
+            "{width}@{scale}: undo restores the text"
+        );
+        assert_eq!(
+            drag_polish_selected(&ws, cx),
+            run,
+            "{width}@{scale}: undo restores the old selection"
+        );
+        motion::freeze(None);
+        motion::set_test_level(None);
+        let _ = at;
+    }
+}
+
+/// Bug 3: at home the held frame is the document's own paragraph. At the
+/// phone's width and pixel density every painted glyph must stay where the
+/// document painted it — no blank after the run, no indented second row.
+#[gpui::test]
+fn drag_polish_phone_home_frame_is_the_document(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    use std::time::Duration;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    motion::set_test_level(Some(Level::Playful));
+    motion::freeze(Some(Duration::from_millis(400)));
+    let note = "# Long scroll test\n\nsmall forge software plain plain harbour rust software files format.\n";
+    let (ws, cx) = open_files(cx, &[("phone-home".to_owned(), note.to_owned())]);
+    cx.simulate_scale_factor_change(2.625);
+    draw(cx, &ws, (390., 844.));
+    let block = block_with_text(&ws, cx, "small forge");
+    let source = painted_glyphs_at(&ws, cx, block, (390., 844.));
+    let run = "small forge software plain";
+    let at = body_text(&ws, cx, block).find(run).expect("the run");
+    select_text(&ws, cx, block, at, at + run.len());
+    draw(cx, &ws, (390., 844.));
+    let press = caret_point(&ws, cx, block, at + 4) + point(px(1.), px(6.));
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(text_drag_active(&ws, cx), "the long press holds at home");
+    let held = painted_glyphs_at(&ws, cx, block, (390., 844.));
+    assert_eq!(held.len(), source.len(), "every glyph is painted at home");
+    let after: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+        source.into_iter().collect();
+    for (index, b) in &held {
+        let doc = after
+            .get(index)
+            .unwrap_or_else(|| panic!("glyph {index} at home"));
+        assert!(
+            (b.origin.x - doc.origin.x).abs() <= px(0.5)
+                && (b.origin.y - doc.origin.y).abs() <= px(0.5),
+            "glyph {index} moved at home: {b:?} vs {doc:?}"
+        );
+    }
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Ended,
+        start_position: press,
+        position: press,
+    });
+    draw(cx, &ws, (390., 844.));
+    motion::freeze(None);
+    motion::set_test_level(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Bug 4: a word short enough that its middle lies in the end knob's hit
+/// square still lifts on a still touch (8723d1b9); f9d0583c moved that knob
+/// to the row's end, so the square now covers more of the word.
+#[gpui::test]
+fn drag_polish_still_press_on_a_short_word_lifts(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    motion::set_test_level(Some(motion::Level::Off));
+    let words: Vec<&str> = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu"
+        .split(' ')
+        .collect();
+    let line = words.join(" ");
+    let note = format!("# N\n\n{line}\n");
+    let (ws, cx) = open_files(cx, &[("short-word".to_owned(), note)]);
+    cx.simulate_scale_factor_change(2.625);
+    draw(cx, &ws, (390., 844.));
+    let block = block_with_text(&ws, cx, &line);
+    let text = body_text(&ws, cx, block);
+    let (row_start, row_end) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("the laid paragraph");
+        let range = l.row_range(0).expect("the first row");
+        (range.start, range.end)
+    });
+    eprintln!(
+        "row 0 = {row_start}..{row_end} in {:?}",
+        &text[..row_end.min(text.len())]
+    );
+    let word = words
+        .iter()
+        .scan(0, |at, w| {
+            let start = *at;
+            *at += w.len() + 1;
+            Some((start, start + w.len()))
+        })
+        .find(|(s, e)| (*e == row_end || e + 1 == row_end) && row_start < *s)
+        .expect("a short word at a wrapped row's end");
+    let at = text[..word.1].rfind(' ').map_or(0, |i| i + 1);
+    select_text(&ws, cx, block, at, word.1);
+    draw(cx, &ws, (390., 844.));
+    let press = caret_point(&ws, cx, block, (at + word.1) / 2) + point(px(1.), px(6.));
+    let geo = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .touch_geometry()
+            .expect("the selected word")
+    });
+    let f = |p: gpui::Point<gpui::Pixels>| (f32::from(p.x), f32::from(p.y));
+    let (_start, end) = crate::delu_mobile::selection::knob_centres(
+        (f(geo.start.0), f32::from(geo.start.1)),
+        (f(geo.end.0), f32::from(geo.end.1)),
+    );
+    let q = (f32::from(press.x), f32::from(press.y));
+    eprintln!(
+        "short word {:?} press {q:?} end knob {end:?} on knob {}",
+        &text[at..word.1],
+        crate::delu_mobile::selection::knob_hit(q, end)
+    );
+    phone_touch(cx, 71, gpui::TouchPhase::Started, press);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        text_drag_active(&ws, cx),
+        "a still finger on the short word lifts it"
+    );
+    phone_touch(cx, 71, gpui::TouchPhase::Ended, press);
+    draw(cx, &ws, (390., 844.));
+    motion::set_test_level(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The owner's matrix: a mid-line word, a line-end word, the first word, a
+/// list item, a two-line run and a run held at home. At 1440 and at 390 px
+/// with the phone's 2.75x density, the settled held frame's painted glyphs
+/// are the dropped frame's within half a pixel.
+#[gpui::test]
+fn drag_polish_held_equals_dropped_matrix(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    let long = "Morning light reaches the harbor while gulls wheel above the tide. The boats come back with the catch, and it is not noon in the village yet. The bell rings for the fishermen. Fishermen mend their nets while the tide turns in the afternoon.";
+    let two_line = "gulls wheel above the tide. The boats come back with the catch, and it is not noon in the village yet. The bell rings for the fishermen. Fishermen";
+    let cases = [
+        (
+            "mid",
+            format!("# N\n\none two three four five six seven eight nine ten\n"),
+            "three",
+            "nine",
+        ),
+        (
+            "line-end",
+            format!("# N\n\n{long}\n"),
+            "fishermen.",
+            "Morning",
+        ),
+        (
+            "first",
+            format!("# N\n\none two three four five six seven eight\n"),
+            "one",
+            "seven",
+        ),
+        (
+            "list",
+            format!("# N\n\n- one two three four five six seven\n"),
+            "two",
+            "seven",
+        ),
+        ("two-line", format!("# N\n\n{long}\n"), two_line, "light"),
+        (
+            "home",
+            format!("# N\n\none two three four five six seven eight\n"),
+            "three",
+            "",
+        ),
+    ];
+    for (width, scale) in [(1440., 1.), (390., 2.75)] {
+        for (i, (name, note, run, slot)) in cases.iter().enumerate() {
+            let (ws, cx, block, at) = drag_polish_hold(
+                cx,
+                note,
+                &format!("matrix-{i}"),
+                run,
+                width,
+                scale,
+                crate::design::motion::Level::Off,
+            );
+            let aim = if slot.is_empty() {
+                caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.))
+            } else {
+                v4_glide_aim(&ws, cx, block, slot)
+            };
+            cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+            draw(cx, &ws, (width, 900.));
+            let held = painted_glyphs_at(&ws, cx, block, (width, 900.));
+            let preview = ws
+                .read_with(cx, |w, cx| {
+                    w.editor
+                        .as_ref()
+                        .expect("the note")
+                        .read(cx)
+                        .text_drag_preview_texts_debug()
+                })
+                .map(|(_, _, text, _)| text.plain_text())
+                .expect("the held preview");
+            cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+            draw(cx, &ws, (width, 900.));
+            assert_eq!(
+                body_text(&ws, cx, block),
+                preview,
+                "{name} at {width}@{scale}: the drop is the held text"
+            );
+            let dropped = painted_glyphs_at(&ws, cx, block, (width, 900.));
+            let by_index: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
+                dropped.into_iter().collect();
+            assert_eq!(
+                held.len(),
+                by_index.len(),
+                "{name} at {width}@{scale}: every glyph is dropped"
+            );
+            for (index, b) in &held {
+                let after = by_index.get(index).unwrap_or_else(|| {
+                    panic!("{name} at {width}@{scale}: glyph {index} after the drop")
+                });
+                assert!(
+                    (b.origin.x - after.origin.x).abs() <= px(0.5)
+                        && (b.origin.y - after.origin.y).abs() <= px(0.5),
+                    "{name} at {width}@{scale} glyph {index} moved: {b:?} -> {after:?}"
+                );
+            }
+            motion::freeze(None);
+            motion::set_test_level(None);
+        }
+    }
+}
