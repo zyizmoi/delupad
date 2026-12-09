@@ -22236,3 +22236,203 @@ fn mouse_drag_out_and_back_home_edits_nothing_then_a_real_slot_undoes_once(
     );
     crate::design::motion::set_test_level(None);
 }
+
+/// A wrapped row's last word and three press points on the finger's row: the word's left half,
+/// its right half, and the space the row ends with.
+struct WrapProbe {
+    word: String,
+    left: gpui::Point<gpui::Pixels>,
+    right: gpui::Point<gpui::Pixels>,
+    space: gpui::Point<gpui::Pixels>,
+    end: gpui::Point<gpui::Pixels>,
+    row_end: usize,
+}
+
+fn wrap_probe(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) -> WrapProbe {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let text = e.core.text_of(block).expect("text").text.clone();
+        let cache = e.cache.borrow();
+        let l = cache.get(&block).expect("layout");
+        let ri = (0..256).find(|ri| l.row_wraps(*ri)).expect("a wrapped row");
+        let range = l.row_range(ri).expect("row");
+        let trimmed = text[range.clone()].trim_end();
+        let last = trimmed.char_indices().last().expect("a word in the row").0;
+        let rel = crate::editor::core::word_at(trimmed, last);
+        let word = range.start + rel.start..range.start + rel.end;
+        let a = l.position_for(word.start);
+        let b = l.position_at_row_end(word.end);
+        let row = l.position_at_row_end(range.end);
+        let y = a.y + l.line_height / 2.;
+        WrapProbe {
+            word: text[word.clone()].to_string(),
+            left: point(a.x + (b.x - a.x) * 0.25, y),
+            right: point(a.x + (b.x - a.x) * 0.75, y),
+            space: point(b.x + (row.x - b.x) * 0.75, y),
+            end: point(row.x - px(1.), y),
+            row_end: range.end,
+        }
+    })
+}
+
+fn clear_selection(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+) {
+    ws.update(cx, |w, cx| {
+        let Some(ed) = w.editor.clone() else {
+            return;
+        };
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                crate::editor::core::Selection::caret(crate::editor::core::Pos::new(block, 0));
+            cx.notify();
+        });
+    });
+}
+
+fn selected_text(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    })
+}
+
+const WRAP_LINE: &str = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu";
+
+/// A long press at a wrapped line's end: the word under the finger on the finger's own row.
+/// Left half, right half and the space after it, at 390 in both scales. The right half and the
+/// space used to select the next row's first word.
+#[gpui::test]
+fn phone_long_press_at_a_wrap_selects_the_line_end_word(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for (n, scale) in [(1u64, 1.0f32), (2, 2.75)] {
+        let (ws, cx) = open_files(
+            cx,
+            &[(
+                format!("wrap-press-{scale}"),
+                format!("# N\n\n{WRAP_LINE}\n"),
+            )],
+        );
+        cx.simulate_scale_factor_change(scale);
+        draw(cx, &ws, (390., 844.));
+        let (block, _) = text_block(&ws, cx);
+        let p = wrap_probe(&ws, cx, block);
+        for (i, (which, at)) in [("left", p.left), ("right", p.right), ("space", p.space)]
+            .into_iter()
+            .enumerate()
+        {
+            clear_selection(&ws, cx, block);
+            draw(cx, &ws, (390., 844.));
+            phone_touch(cx, n * 10 + i as u64, gpui::TouchPhase::Started, at);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(600));
+            cx.run_until_parked();
+            draw(cx, &ws, (390., 844.));
+            assert_eq!(
+                selected_text(&ws, cx),
+                p.word,
+                "scale {scale} {which} half: the line-end word is selected, not the next row's"
+            );
+            phone_touch(cx, n * 10 + i as u64, gpui::TouchPhase::Ended, at);
+            draw(cx, &ws, (390., 844.));
+        }
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The same rule for the desktop's double click, which shares the point-to-word code.
+#[gpui::test]
+fn mouse_double_click_at_a_wrap_selects_the_line_end_word(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{WRAP_LINE}\n"));
+    draw(cx, &ws, (1440., 900.));
+    let (block, _) = text_block(&ws, cx);
+    let p = wrap_probe(&ws, cx, block);
+    for (i, (which, at)) in [("left", p.left), ("right", p.right), ("space", p.space)]
+        .into_iter()
+        .enumerate()
+    {
+        clear_selection(&ws, cx, block);
+        draw(cx, &ws, (1440., 900.));
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 2,
+            first_mouse: i == 0,
+        });
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            selected_text(&ws, cx),
+            p.word,
+            "{which} half: the double click selects the line-end word"
+        );
+    }
+}
+
+/// The tap caret at a wrap stays on the finger's row: the caret is stored at the row's end and
+/// flagged so the editor draws it there, not at the next row's start.
+#[gpui::test]
+fn a_tap_at_a_wrap_puts_the_caret_at_the_row_end(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{WRAP_LINE}\n"));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let p = wrap_probe(&ws, cx, block);
+    // A tap on the word's right half lands at the word's end, on the finger's row.
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: p.right,
+        modifiers: gpui::Modifiers::none(),
+        click_count: 1,
+        first_mouse: true,
+    });
+    draw(cx, &ws, (390., 844.));
+    let head = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .sel
+            .head
+            .offset
+    });
+    assert!(
+        head < p.row_end,
+        "the right half's caret stays on the row: {head} < {}",
+        p.row_end
+    );
+    // A tap at the row's end keeps the caret on the finger's row: stored at the row end and
+    // drawn there (the flag), not at the next row's start.
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: p.end,
+        modifiers: gpui::Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    draw(cx, &ws, (390., 844.));
+    let (head, row_end) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.sel.head, e.caret_row_end_debug())
+    });
+    assert!(ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.core.sel.is_collapsed()
+    }));
+    assert_eq!(head.offset, p.row_end, "the caret is at the row's end");
+    assert_eq!(
+        row_end,
+        Some((block, p.row_end)),
+        "the caret is drawn at the row's end"
+    );
+}
