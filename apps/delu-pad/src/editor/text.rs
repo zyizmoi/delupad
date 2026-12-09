@@ -883,7 +883,7 @@ pub struct RichTextElement {
     pub place_equations: bool,
     /// The carried run inside `text`, tinted behind its glyphs: the one layout
     /// that is both the held frame and the dropped paragraph.
-    pub tint: Option<Range<usize>>,
+    pub tint: Vec<Range<usize>>,
     /// The held preview's per-word glide (paint only).
     pub(crate) preview_glide: Option<Rc<RefCell<super::text_drag::PreviewGlide>>>,
     /// The glide home after the held state ends.
@@ -900,6 +900,12 @@ pub struct RichTextElement {
     pub marks: Vec<crate::delu_reader::marks::Mark>,
     pub mark_active: Option<String>,
     pub mark_sink: Option<crate::delu_reader::marks::Painted>,
+    /// The margin's card line map, written as marks are painted so a held
+    /// frame's moved underline moves its card on the same frame.
+    pub first_line_sink:
+        Option<std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, (f32, f32)>>>>,
+    /// The page row's top, not the text element's inset box, used for card lines.
+    pub card_block_top: Option<Pixels>,
     /// Equation numbers shown before this block (`katexEqnNo`).
     pub eq_counter: u32,
     /// The button whose 按钮设置 panel is open (`.editing`), shown with
@@ -3062,7 +3068,7 @@ impl Element for RichTextElement {
         }
         // The held run: the selection's own fill, painted by this one layout's
         // glyphs (never a second element), and below them.
-        if let Some(tint) = &self.tint {
+        for tint in &self.tint {
             for seg in self.painted_range(layout, reflow, tint.clone()) {
                 window.paint_quad(fill(seg.bounds, Theme::selection().opacity(0.38 * seg.ink)));
                 #[cfg(test)]
@@ -3385,6 +3391,21 @@ impl Element for RichTextElement {
                 }
             }
             // highlights are plain text for the pointer: only notes take clicks
+            if let Some(first) = &self.first_line_sink
+                && let Some(r) = all.iter().min_by(|a, b| {
+                    a.top()
+                        .partial_cmp(&b.top())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+            {
+                first.borrow_mut().insert(
+                    m.ann.clone(),
+                    (
+                        f32::from(r.top() - self.card_block_top.unwrap_or(bounds.top())),
+                        f32::from(r.size.height),
+                    ),
+                );
+            }
             if m.kind != delu_annot::Kind::Highlight
                 && let Some(sink) = &self.mark_sink
             {

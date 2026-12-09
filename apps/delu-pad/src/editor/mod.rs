@@ -36,8 +36,6 @@ pub use delu_doc::editor::table_ops;
 mod reflow_anim;
 pub mod text;
 mod text_drag;
-#[cfg(test)]
-pub(crate) use render::take_spec_shifts;
 pub(crate) use text_drag::MovedRun;
 #[cfg(test)]
 pub(crate) use text_drag::take_row_lookups;

@@ -9,7 +9,12 @@
 //! The speculative paragraph layout, the exact-width gap and the per-word
 //! spring live in this module; no glyph is shaped while the drag animates.
 
-use super::core::{Pos, Selection, TITLE, word_at};
+#![allow(
+    dead_code,
+    reason = "legacy drag geometry retained until the last slice removes it"
+)]
+
+use super::core::{MoveFrame, Pos, Selection, TITLE, word_at};
 use super::reflow_anim;
 use super::render::Item;
 use super::text::{ReflowPaint, TextLayout, UnitShift};
@@ -185,6 +190,15 @@ pub(super) struct PreviewFrame {
     /// The run is at its own place: the preview is the document's own paragraph with the run
     /// tinted where it was, and the drop makes no edit.
     pub home: bool,
+    /// Marks and find hits belong to the source block even when another block is painted.
+    pub mark_source_text: Option<String>,
+    pub mark_source: Option<BlockId>,
+    /// Every carried byte range painted in this block.
+    pub tints: Vec<Range<usize>>,
+    /// A target frame in a cross-block move: the run was inserted here, not removed.
+    pub cross_target: bool,
+    /// The exact frame the drop commits, saved when the slot was built.
+    pub plan: Option<MoveFrame>,
 }
 
 /// The one paragraph a text drag edited, as the reader needs it to keep the
@@ -198,8 +212,28 @@ pub(crate) struct MovedRun {
     pub carried: Range<usize>,
     /// Filled by the workspace, which can read the note and its sidecar.
     pub old_md: String,
+    /// The committed frame: the same map the held paint used.
+    pub frame: Option<MoveFrame>,
+    /// The source block the quote offsets are in.
+    pub block: BlockId,
     /// Annotations that sat on the run, as (id, quote, before, after) in `old`.
     pub marks: Vec<(String, String, String, String)>,
+    /// The same annotations mapped by the frame: (id, new quote, before, after).
+    pub remapped: Vec<(String, String, String, String)>,
+}
+/// The floating copy and the paragraphs a cross-block drag paints. At a valid
+/// slot the frames are the dropped document; the copy folds into the tint.
+#[derive(Clone, Debug)]
+pub(super) struct CrossDrag {
+    pub frames: Vec<PreviewFrame>,
+    pub slot: Option<Pos>,
+    pub source: BlockId,
+    pub run: Range<usize>,
+    pub run_text: String,
+    pub fold_from: Point<Pixels>,
+    pub fold_at: Instant,
+    /// The same stored frame the drop commits: the held blocks are its blocks.
+    pub plan: Option<MoveFrame>,
 }
 
 /// The stable index and byte length of the span the drop inserts at the slot.
@@ -215,6 +249,24 @@ fn insertion_of(stable: &str, out: &str, carried: &Range<usize>) -> (usize, isiz
     }
     suffix = suffix.min(out.len().saturating_sub(carried.end));
     (a.len() - suffix, b.len() as isize - a.len() as isize)
+}
+
+/// The dimmed copy's rect in window coordinates: it follows the pointer, but
+/// stays inside the editor's viewport. A valid slot has no copy at all; the
+/// held frame already paints the run at its dropped place.
+fn floating_copy_rect(
+    at: Point<Pixels>,
+    grab: Point<Pixels>,
+    run: Size<Pixels>,
+    area: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let clamp =
+        |v: Pixels, lo: Pixels, hi: Pixels| px(f32::from(v).clamp(f32::from(lo), f32::from(hi)));
+    let origin = point(
+        clamp(at.x - grab.x, area.left(), area.right() - run.width),
+        clamp(at.y - grab.y, area.top(), area.bottom() - run.height),
+    );
+    Bounds::new(origin, run)
 }
 
 impl PreviewFrame {
@@ -259,6 +311,13 @@ impl PreviewFrame {
         if self.home {
             // The preview is the document's own paragraph: every byte is where it was.
             return real;
+        }
+        if self.cross_target {
+            return if real >= self.insert_at {
+                (real as isize + self.insert_len).max(0) as usize
+            } else {
+                real
+            };
         }
         let run_len = self.run.end.saturating_sub(self.run.start);
         let carried_len = self.carried.end.saturating_sub(self.carried.start);
@@ -1121,6 +1180,8 @@ pub(super) struct TextDrag {
     window_size: Size<Pixels>,
     /// A resize is due its post-layout frame before the rebuild.
     size_refresh_pending: bool,
+    /// The cross-paragraph held frames and their floating copy.
+    pub(super) cross: Option<CrossDrag>,
 }
 
 impl TextDrag {
@@ -1159,6 +1220,7 @@ impl TextDrag {
             layout_refresh_pending: false,
             window_size: Size::default(),
             size_refresh_pending: false,
+            cross: None,
         }
     }
 }
@@ -2390,12 +2452,30 @@ impl Editor {
 
     /// The same-block held frame for `id`, when one is painted: its preview
     /// text and stable layout replace the document's text for that block.
+    /// The block whose preview paints an annotation while a cross-block drag is held.
+    /// Margin cards read this so their first-line offset is measured against the
+    /// block the underline is painted in, not the source block the quote came from.
+    pub(crate) fn mark_painted_block(&self, ann: &str) -> Option<BlockId> {
+        let c = self.text_drag.as_ref()?.cross.as_ref()?;
+        let (source, range) = self.margin.by_block.iter().find_map(|(id, marks)| {
+            marks
+                .iter()
+                .find(|m| m.ann == ann)
+                .map(|m| (*id, m.range.clone()))
+        })?;
+        if source == c.source.0 && range.start < c.run.end && range.end > c.run.start {
+            c.slot.map(|s| s.block)
+        } else {
+            Some(BlockId(source))
+        }
+    }
+
     pub(super) fn text_drag_preview(&self, id: BlockId) -> Option<&PreviewFrame> {
-        self.text_drag
-            .as_ref()?
-            .preview
+        let d = self.text_drag.as_ref()?;
+        d.preview
             .as_ref()
             .filter(|p| p.block == id)
+            .or_else(|| d.cross.as_ref()?.frames.iter().find(|p| p.block == id))
     }
 
     /// The run is lifted and following the pointer: the selection handles and
@@ -2409,11 +2489,12 @@ impl Editor {
     /// The carried run keeps its selection fill in its own paragraph; the
     /// per-word offsets move that fill with the glyphs.
     pub(super) fn text_drag_covers(&self, id: BlockId) -> bool {
-        self.text_drag
-            .as_ref()
-            .filter(|d| !d.inline)
-            .and_then(|d| d.carried.as_ref())
-            .is_some_and(|c| c.ranges.iter().any(|(b, _)| *b == id))
+        self.text_drag.as_ref().is_some_and(|d| {
+            d.preview.as_ref().is_some_and(|p| p.block == id)
+                || d.cross
+                    .as_ref()
+                    .is_some_and(|c| c.frames.iter().any(|p| p.block == id))
+        })
     }
 
     /// The source run's painted window bounds before the lift.
@@ -2600,38 +2681,32 @@ impl Editor {
         {
             return;
         }
-        let Some(d) = self.text_drag.as_ref() else {
-            return;
-        };
-        let (source, press) = (d.source, d.press);
-        // One paragraph, one layout: the preview is the drop's own text. The
-        // pre-lift slot is replaced from the stable cache one frame later.
+        let source = self.text_drag.as_ref().expect("an armed drag").source;
         if source.anchor.block == source.head.block && self.start_preview(at, window, cx) {
-            // The pointer may already be off the paragraph: switch to the old
-            // cross-block carry in the same event, or the first frame shows a
-            // preview the pointer never asked for.
             self.update_text_drag_target(at, window, cx);
             return;
         }
-        let reflow = (source.anchor.block == source.head.block)
-            .then(|| Reflow::start(self, source.anchor.block, source, press))
-            .flatten();
-        let carried = self.selection_carried();
-        let inline = reflow.is_some() && carried.as_ref().is_none_or(|c| c.rows.len() <= 1);
-        if let Some(d) = self.text_drag.as_mut() {
-            d.at = at;
-            d.phase = Phase::Moving;
-            d.reflow = reflow;
-            d.carried = carried;
-            d.inline = inline;
-            d.gap_reflow = None;
-            d.plain = false;
-            d.closing_gap = None;
-        }
+        self.start_cross_preview(at, window, cx);
         self.menu = None;
         self.slash = None;
         self.toolbar_hidden = true;
-        self.update_text_drag_target(at, window, cx);
+    }
+
+    /// The one target rule: the same-block preview on the source, the cross-block
+    /// frames and floating copy everywhere else. No second gap, no second hit test.
+    pub(super) fn update_text_drag_target(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .text_drag
+            .as_ref()
+            .is_some_and(|d| d.phase == Phase::Moving)
+        {
+            self.update_preview_target(at, window, cx);
+        }
     }
 
     pub(crate) fn text_drag_move(
@@ -3052,6 +3127,9 @@ impl Editor {
         slot: Pos,
         provisional: bool,
     ) -> Option<PreviewFrame> {
+        let plan = self
+            .core
+            .plan_move_frame((source.anchor, source.head), slot);
         let preview = self.core.apply_move((source.anchor, source.head), slot)?;
         let id = source.anchor.block;
         let text = preview
@@ -3075,13 +3153,204 @@ impl Editor {
             slot,
             stable,
             text,
-            carried,
+            carried: carried.clone(),
             run,
             seam,
             insert_at,
             insert_len,
             provisional,
+            mark_source_text: None,
+            mark_source: None,
+            tints: vec![carried.clone()],
+            cross_target: false,
+            plan,
         })
+    }
+
+    /// The post-move blocks from one plan: one frame per block, in document
+    /// order. There is no separate source/target pair and no `\n` splice, so
+    /// the held list is the value the drop commits.
+    fn cross_frames(&self, source: Selection, slot: Pos, moved: &MoveFrame) -> Vec<PreviewFrame> {
+        let src = source.anchor.block;
+        let run = Self::ordered_run(source);
+        let src_doc = self.core.text_of(src).cloned().unwrap_or_default();
+        let src_stable = moved
+            .stable
+            .iter()
+            .find(|(id, _)| *id == src)
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default();
+        moved
+            .blocks
+            .iter()
+            .map(|block| {
+                let (stable, is_target) = if block.id == src {
+                    (src_stable.clone(), false)
+                } else if block.id == slot.block {
+                    (
+                        self.core.text_of(slot.block).cloned().unwrap_or_default(),
+                        true,
+                    )
+                } else {
+                    (block.text.clone(), true)
+                };
+                let carried = moved
+                    .carried
+                    .iter()
+                    .find(|(id, _)| *id == block.id)
+                    .map(|(_, range)| range.clone())
+                    .unwrap_or(0..0);
+                let (insert_at, insert_len) = if is_target && block.id != src {
+                    insertion_of(&stable.text, &block.text.text, &carried)
+                } else {
+                    (0, 0)
+                };
+                PreviewFrame {
+                    block: block.id,
+                    slot,
+                    stable,
+                    text: block.text.clone(),
+                    carried: carried.clone(),
+                    run: run.clone(),
+                    seam: 0,
+                    insert_at,
+                    insert_len,
+                    provisional: false,
+                    home: false,
+                    mark_source_text: if is_target && src != block.id {
+                        Some(src_doc.text.clone())
+                    } else {
+                        None
+                    },
+                    mark_source: if is_target && src != block.id {
+                        Some(src)
+                    } else {
+                        None
+                    },
+                    tints: if carried.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![carried]
+                    },
+                    cross_target: is_target,
+                    plan: Some(moved.clone()),
+                }
+            })
+            .collect()
+    }
+
+    fn cross_slot_at(&self, at: Point<Pixels>) -> Option<Pos> {
+        let d = self.text_drag.as_ref()?;
+        // Outside the text column there is no slot: the release cancels.
+        let column_left = self.block_bounds.borrow().values().map(|b| b.left()).min();
+        if column_left.is_some_and(|left| at.x < left) {
+            return None;
+        }
+        let mut id = self.pos_at_drag(at).map(|(p, _)| p.block);
+        if id.is_none() {
+            let bb = self.block_bounds.borrow();
+            id = bb
+                .iter()
+                .filter(|(b, bounds)| {
+                    **b != TITLE
+                        && bounds.top() <= at.y
+                        && at.y <= bounds.bottom()
+                        && self.core.text_of(**b).is_some()
+                        && !self.core.is_code(**b)
+                        && !self.core.is_in_table(**b)
+                })
+                .min_by_key(|(_, b)| f32::from(at.y - b.center().y).abs() as i32)
+                .map(|(b, _)| *b);
+        }
+        let id = id?;
+        if id == TITLE || self.core.is_code(id) || self.core.is_in_table(id) {
+            return None;
+        }
+        let cache = self.cache.borrow();
+        let l = cache.get(&id)?;
+        let text = self.core.text_of(id)?.text.clone();
+        let offset = self.edge_near(l, &text, at - l.bounds.origin, None)?;
+        let pos = Pos::new(id, offset);
+        self.core
+            .apply_move((d.source.anchor, d.source.head), pos)
+            .is_some()
+            .then_some(pos)
+    }
+
+    fn start_cross_preview(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((source, grab, old)) = self
+            .text_drag
+            .as_ref()
+            .map(|d| (d.source, d.grab, d.cross.as_ref().and_then(|c| c.slot)))
+        else {
+            return false;
+        };
+        let run = Self::ordered_run(source);
+        let slot = self.cross_slot_at(at);
+        let plan = slot.and_then(|s| self.core.plan_move_frame((source.anchor, source.head), s));
+        let run_text = plan
+            .as_ref()
+            .map(|m| {
+                m.carried
+                    .iter()
+                    .filter_map(|(id, range)| {
+                        m.blocks
+                            .iter()
+                            .find(|b| b.id == *id)
+                            .and_then(|b| b.text.text.get(range.clone()))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_else(|| {
+                self.core
+                    .text_of(source.anchor.block)
+                    .map(|t| t.slice(run.clone()).plain_text())
+                    .unwrap_or_default()
+            });
+        let frames = plan
+            .as_ref()
+            .zip(slot)
+            .map(|(m, s)| self.cross_frames(source, s, m))
+            .unwrap_or_default();
+        let changed = old != slot;
+        let (fold_from, fold_at) = (at - grab, motion::now());
+        let Some(d) = self.text_drag.as_mut() else {
+            return false;
+        };
+        d.cross = Some(CrossDrag {
+            frames: frames.clone(),
+            slot,
+            source: source.anchor.block,
+            run,
+            run_text,
+            fold_from,
+            fold_at,
+            plan,
+        });
+        d.at = at;
+        d.phase = Phase::Moving;
+        d.target = slot;
+        d.preview = None;
+        d.preview_glide = None;
+        d.reflow = None;
+        d.frame = None;
+        d.gap_reflow = None;
+        d.closing_gap = None;
+        d.carried = None;
+        d.inline = false;
+        d.shape_calls += u32::from(changed && !frames.is_empty());
+        self.menu = None;
+        self.slash = None;
+        self.toolbar_hidden = true;
+        let _ = window;
+        cx.notify();
+        !frames.is_empty()
     }
 
     /// The block's painted bounds contain `at` (the preview element's real
@@ -3273,12 +3542,17 @@ impl Editor {
             stable,
             text,
             carried: run.clone(),
-            run,
+            run: run.clone(),
             seam,
             insert_at: 0,
             insert_len: 0,
             provisional,
             home: true,
+            mark_source_text: None,
+            mark_source: None,
+            tints: vec![run.clone()],
+            cross_target: false,
+            plan: None,
         })
     }
 
@@ -3535,14 +3809,19 @@ impl Editor {
         else {
             return false;
         };
-        if source.anchor.block != source.head.block {
-            return false;
-        }
-        if !self.pointer_in_block(source.anchor.block, at) {
-            if active {
-                self.start_legacy_carry(window, cx);
+        let cross_active = self.text_drag.as_ref().is_some_and(|d| d.cross.is_some());
+        if source.anchor.block != source.head.block
+            || cross_active
+            || !self.pointer_in_block(source.anchor.block, at)
+        {
+            if source.anchor.block != source.head.block
+                || !self.pointer_in_block(source.anchor.block, at)
+            {
+                self.start_cross_preview(at, window, cx);
+            } else {
+                self.start_preview(at, window, cx);
             }
-            return false;
+            return true;
         }
         if !active {
             return self.start_preview(at, window, cx);
@@ -3576,338 +3855,6 @@ impl Editor {
             cx.notify();
         }
         true
-    }
-
-    /// Update the target, the gap and the carried run. The hit test reads the
-    /// source-closed base, never the moved words; a pointer inside the open
-    /// gap keeps its slot, and past a row's end maps to that row's end.
-    pub(super) fn update_text_drag_target(
-        &mut self,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .text_drag
-            .as_ref()
-            .is_some_and(|d| d.phase == Phase::Moving)
-            && self.update_preview_target(at, window, cx)
-        {
-            return;
-        }
-        let win = window.bounds();
-        // Autoscroll changes only the stable origins, read once per event.
-        let origins: Vec<(BlockId, Point<Pixels>)> = {
-            let Some(d) = self.text_drag.as_ref() else {
-                return;
-            };
-            let mut blocks = vec![];
-            if let Some(r) = d.reflow.as_ref() {
-                blocks.push(r.block);
-            }
-            if let Some(g) = d.gap_reflow.as_ref() {
-                blocks.push(g.block);
-            }
-            blocks
-                .into_iter()
-                .filter_map(|block| {
-                    self.cache
-                        .borrow()
-                        .get(&block)
-                        .map(|l| (block, l.bounds.origin))
-                })
-                .collect()
-        };
-        if let Some(d) = self.text_drag.as_mut() {
-            for (block, origin) in origins {
-                if let Some(r) = d.reflow.as_mut().filter(|r| r.block == block) {
-                    r.origin = origin;
-                }
-                if let Some(g) = d.gap_reflow.as_mut().filter(|g| g.block == block) {
-                    g.origin = origin;
-                }
-            }
-        }
-
-        let (source_block, can_inline, mut inline) = {
-            let Some(d) = self.text_drag.as_ref() else {
-                return;
-            };
-            (d.source.anchor.block, d.reflow.is_some(), d.inline)
-        };
-        let hit = self.pos_at_drag(at).map(|(p, _)| p.block);
-        if inline && hit != Some(source_block) {
-            inline = false;
-        }
-        if !inline && can_inline && hit == Some(source_block) {
-            inline = true;
-        }
-        if let Some(d) = self.text_drag.as_mut() {
-            let was_inline = d.inline;
-            d.inline = inline;
-            if inline {
-                let old = d.gap_reflow.take();
-                if let Some(mut old) = old {
-                    old.close();
-                    d.closing_gap = Some(old);
-                }
-            } else if was_inline && let Some(r) = d.reflow.as_mut() {
-                r.retarget(None, None);
-            }
-        }
-
-        let mut target = None;
-        let mut frame_slot = 0;
-        let mut frame_offset = 0;
-        let mut plain = false;
-        if !inline && self.text_drag.as_ref().is_some_and(|d| d.carried.is_some()) {
-            let mut block = hit.filter(|b| {
-                *b != TITLE
-                    && self.core.text_of(*b).is_some()
-                    && !self.core.is_code(*b)
-                    && !self.core.is_in_table(*b)
-            });
-            if block.is_none() {
-                // Outside the text column, the nearest text block on this row
-                // answers; the slot still comes from its painted word edges.
-                let bb = self.block_bounds.borrow();
-                block = bb
-                    .iter()
-                    .filter_map(|(id, b)| {
-                        let dy = self.text_reflow_shift_for_hit(*id);
-                        let b = Bounds::new(b.origin + point(px(0.), dy), b.size);
-                        (b.top() <= at.y
-                            && at.y <= b.bottom()
-                            && *id != TITLE
-                            && self.core.text_of(*id).is_some()
-                            && !self.core.is_code(*id)
-                            && !self.core.is_in_table(*id))
-                        .then_some((*id, b))
-                    })
-                    .min_by_key(|(_, b)| {
-                        let d = at.y - b.center().y;
-                        f32::from(d).abs() as i32
-                    })
-                    .map(|(id, _)| id);
-            }
-            if let Some(block) = block {
-                let need_start = self
-                    .text_drag
-                    .as_ref()
-                    .and_then(|d| d.gap_reflow.as_ref())
-                    .is_none_or(|g| g.block != block);
-                if need_start {
-                    let rows = self
-                        .text_drag
-                        .as_ref()
-                        .and_then(|d| d.carried.as_ref())
-                        .map_or(vec![px(48.)], |c| c.rows.clone());
-                    let g = GapReflow::start(self, block, rows);
-                    if let Some(d) = self.text_drag.as_mut() {
-                        let old = d.gap_reflow.take();
-                        if let Some(mut old) = old {
-                            old.close();
-                            d.closing_gap = Some(old);
-                        }
-                        d.gap_reflow = g;
-                    }
-                }
-                if let Some(g) = self.text_drag.as_ref().and_then(|d| d.gap_reflow.as_ref()) {
-                    let local = at - g.origin;
-                    let mut slot = g.slot_at(local).unwrap_or(0);
-                    // The first few pixels are the column's left padding, not
-                    // the interior of a one-letter word (QA 73 P5 start).
-                    if local.x <= px(6.) && local.y < g.line_height {
-                        slot = 0;
-                    }
-                    let g_block = g.block;
-                    let text_len = self.core.text_of(g_block).map_or(0, |t| t.text.len());
-                    let byte_offset = text_reflow::offset_at(&g.units, text_len, slot);
-                    if let Some(g) = self.text_drag.as_mut().and_then(|d| d.gap_reflow.as_mut())
-                        && (g.insert != slot || g.gap.is_empty())
-                    {
-                        g.retarget(slot);
-                    }
-                    target = Some(Pos::new(g_block, byte_offset));
-                    frame_slot = slot;
-                    frame_offset = byte_offset;
-                } else {
-                    // A hard break (or another ungapable target) has no gap
-                    // preview, but the pointer still names a plain-text drop.
-                    let offset = self
-                        .pos_at_drag(at)
-                        .or_else(|| self.pos_at(at))
-                        .map(|(p, _)| {
-                            let text = self
-                                .core
-                                .text_of(block)
-                                .map_or_else(String::new, |t| t.text.clone());
-                            nearest_word_edge(&text, p.offset.min(text.len()))
-                        });
-                    frame_offset = offset.unwrap_or(0);
-                    target = offset.map(|o| Pos::new(block, o));
-                    plain = target.is_some();
-                }
-            } else if let Some(d) = self.text_drag.as_mut()
-                && let Some(mut old) = d.gap_reflow.take()
-            {
-                old.close();
-                d.closing_gap = Some(old);
-            }
-        } else if let Some(d) = self.text_drag.as_mut()
-            && d.phase == Phase::Moving
-        {
-            let local = at - d.reflow.as_ref().map_or(d.press, |r| r.origin);
-            if let Some(r) = d.reflow.as_mut() {
-                let slot = r
-                    .slot_at(local)
-                    .unwrap_or_else(|| text_reflow::insertion(&r.base, r.source_byte));
-                let base_offset = text_reflow::offset_at(&r.base, r.base_text.len(), slot);
-                let byte_offset = r.original_offset(base_offset);
-                let insert = text_reflow::insertion(&r.units, byte_offset);
-                if r.insert != insert || r.gap.is_empty() {
-                    r.retarget(Some(insert), Some(at));
-                }
-                target = Some(Pos::new(r.block, byte_offset));
-                frame_slot = slot;
-                frame_offset = byte_offset;
-            }
-        }
-        // A wrap-cut unit boundary is snapped to the nearest word edge before
-        // it reaches the document; the paste seam may then never split a word
-        // (QA 71 X1). A genuinely refused move keeps the last valid shape.
-        if let Some(mut t) = target {
-            let word_edge = self
-                .core
-                .text_of(t.block)
-                .is_some_and(|text| text_reflow::is_word_edge(&text.text, t.offset));
-            if !word_edge {
-                let len = self.core.text_of(t.block).map_or(0, |text| text.text.len());
-                t.offset = nearest_word_edge(
-                    self.core.text_of(t.block).map_or("", |text| &text.text),
-                    t.offset.min(len),
-                );
-                frame_offset = t.offset;
-                target = Some(t);
-            }
-        }
-        let refused = target.is_some_and(|t| {
-            let source = self
-                .text_drag
-                .as_ref()
-                .map(|d| (d.source.anchor, d.source.head));
-            source.is_some_and(|s| !self.core.can_move_range(s, t))
-        });
-        if refused && let Some(old) = self.text_drag.as_ref().and_then(|d| d.frame.as_ref()) {
-            target = Some(old.target);
-            frame_slot = old.slot;
-            frame_offset = old.byte_offset;
-            plain = old.carry.key.2;
-        }
-        if let Some(d) = self.text_drag.as_mut() {
-            d.plain = plain;
-            d.target = target;
-        }
-        let mut shape = None;
-        if let Some(t) = target {
-            let old = self.text_drag.as_ref().and_then(|d| d.frame.as_ref());
-            let origin_y = self
-                .cache
-                .borrow()
-                .get(&t.block)
-                .map_or(px(0.), |l| l.bounds.origin.y);
-            let inside = self
-                .cache
-                .borrow()
-                .get(&t.block)
-                .is_some_and(|l| at.x >= l.bounds.left() && at.x <= l.bounds.right());
-            let key = (
-                t.block,
-                frame_offset,
-                plain,
-                inline && !plain && inside,
-                origin_y,
-            );
-            if !refused && old.is_none_or(|f| f.carry.key != key) {
-                if let Some(mut s) = self.shape_carry(at, win, t.block, frame_offset) {
-                    if plain {
-                        s.gap.clear();
-                        s.gap_widths.clear();
-                    } else if !inline {
-                        // Cross-block: the opening starts at the caret of the
-                        // word edge in the painted layout, not at a wrap-cut
-                        // unit boundary.
-                        s.gap = self.painted_gap_rects(t.block, t.offset, &s.gap_widths, false);
-                    }
-                    // Same-block: the shape's opening is the drop's own rows. It
-                    // already starts at the slot's row-end caret and wraps at
-                    // the column, so re-deriving a first row from the caret
-                    // would undo a first word that wrapped to the next row.
-                    if !plain && let Some(d) = self.text_drag.as_mut() {
-                        if let Some(r) = d.reflow.as_mut().filter(|r| r.block == t.block) {
-                            r.gap = s.gap.clone();
-                        }
-                        if let Some(g) = d.gap_reflow.as_mut().filter(|g| g.block == t.block) {
-                            if g.gap_rows != s.gap_widths {
-                                g.gap_rows = s.gap_widths.clone();
-                                g.gap.clear();
-                                let slot = g.insert;
-                                g.retarget(slot);
-                            }
-                            g.gap = s.gap.clone();
-                        }
-                        d.shape_calls += 1;
-                    }
-                    shape = Some(s);
-                }
-            } else if let Some(old) = old {
-                let mut s = old.carry.clone();
-                // A pinned same-block carry lives in the opening, not under
-                // the pointer: a pointer move within one slot keeps it there.
-                if !old.carry.key.3 {
-                    let in_word = self.text_drag.as_ref().map_or(px(0.), |d| d.grab_in_word);
-                    s.at_pointer(
-                        self.carried_bounds_for(at, win).origin,
-                        point(old.grab.x - in_word, old.grab.y),
-                    );
-                }
-                shape = Some(s);
-            }
-        }
-        // A block with no would-be shape still opens at the painted word edge.
-        if shape.is_none()
-            && let Some(t) = target.filter(|_| !plain)
-        {
-            let widths: Vec<Pixels> = self
-                .text_drag
-                .as_ref()
-                .and_then(|d| {
-                    if inline {
-                        d.reflow
-                            .as_ref()
-                            .filter(|r| r.block == t.block)
-                            .map(|r| r.gap.iter().map(|b| b.size.width).collect())
-                    } else {
-                        d.gap_reflow
-                            .as_ref()
-                            .filter(|g| g.block == t.block)
-                            .map(|g| g.gap.iter().map(|b| b.size.width).collect())
-                    }
-                })
-                .unwrap_or_default();
-            let painted = self.painted_gap_rects(t.block, t.offset, &widths, inline);
-            if let Some(d) = self.text_drag.as_mut() {
-                if let Some(r) = d.reflow.as_mut().filter(|r| r.block == t.block) {
-                    r.gap = painted.clone();
-                }
-                if let Some(g) = d.gap_reflow.as_mut().filter(|g| g.block == t.block) {
-                    g.gap = painted;
-                }
-            }
-        }
-        self.set_drag_frame(at, win, frame_slot, frame_offset, shape);
-        self.arm_snap(cx);
-        cx.notify();
     }
 
     /// A key before a possible drag has moved finishes the press as a click:
@@ -3963,12 +3910,17 @@ impl Editor {
             slot: Pos::new(p.block, run.start),
             stable,
             text,
-            carried,
-            run,
+            carried: carried.clone(),
+            run: run.clone(),
             seam,
             insert_at,
             insert_len,
             provisional: false,
+            mark_source_text: None,
+            mark_source: None,
+            tints: vec![run.clone()],
+            cross_target: false,
+            plan: None,
         })
     }
 
@@ -4019,13 +3971,9 @@ impl Editor {
                     } else {
                         Some(p.slot)
                     }
+                } else if let Some(c) = d.cross.as_ref() {
+                    c.slot
                 } else {
-                    debug_assert!(
-                        d.gap_reflow
-                            .as_ref()
-                            .is_none_or(|g| g.gap.is_empty() || d.target.is_some()),
-                        "a painted gap must always have a drop target"
-                    );
                     d.frame.as_ref().map(|f| f.target)
                 }
             }
@@ -4067,35 +4015,74 @@ impl Editor {
                     }
                     cx.notify();
                 } else {
-                    let move_info = if d.source.anchor.block == d.source.head.block {
-                        let id = d.source.anchor.block;
-                        self.core.text_of(id).and_then(|t| {
-                            let old = t.text.clone();
-                            self.core.apply_move(source, target).and_then(|p| {
-                                let carried = p.carried.into_iter().find(|(b, _)| *b == id)?.1;
-                                let new = p
-                                    .blocks
-                                    .into_iter()
-                                    .find(|(b, _, _)| *b == id)?
-                                    .1
-                                    .plain_text();
-                                Some(MovedRun {
-                                    old,
-                                    run: Self::ordered_run(d.source),
-                                    new,
-                                    carried,
-                                    old_md: String::new(),
-                                    marks: Vec::new(),
-                                })
-                            })
+                    let stored = d
+                        .preview
+                        .as_ref()
+                        .and_then(|p| p.plan.clone())
+                        .or_else(|| d.cross.as_ref().and_then(|c| c.plan.clone()));
+                    let move_info = stored.as_ref().and_then(|frame| {
+                        let src = d.source.anchor.block;
+                        let old = self.core.text_of(src)?.text.clone();
+                        let carried = if src == d.source.head.block {
+                            frame
+                                .carried
+                                .iter()
+                                .find(|(id, _)| *id == src)
+                                .or_else(|| frame.carried.first())
+                        } else {
+                            frame
+                                .carried
+                                .iter()
+                                .find(|(id, _)| *id != src)
+                                .or_else(|| frame.carried.first())
+                        }?;
+                        let new = frame
+                            .blocks
+                            .iter()
+                            .find(|b| b.id == carried.0)?
+                            .text
+                            .plain_text();
+                        Some(MovedRun {
+                            old,
+                            run: Self::ordered_run(d.source),
+                            new,
+                            carried: carried.1.clone(),
+                            old_md: String::new(),
+                            frame: Some(frame.clone()),
+                            block: src,
+                            marks: Vec::new(),
+                            remapped: Vec::new(),
                         })
-                    } else {
-                        None
-                    };
-                    let moved = if d.source.anchor.block != d.source.head.block {
-                        self.core.move_range_inline(source, target)
-                    } else {
-                        self.core.move_range(source, target)
+                    });
+                    let mut move_info = move_info;
+                    if let (Some(info), Some(frame)) = (move_info.as_mut(), stored.as_ref()) {
+                        for (block, marks) in &self.margin.by_block {
+                            for mark in marks {
+                                let mapped = frame.map.mark_range(
+                                    delu_doc::model::BlockId(*block),
+                                    mark.range.clone(),
+                                );
+                                if let Some((new_block, range)) = mapped
+                                    && let Some(text) =
+                                        frame.blocks.iter().find(|b| b.id == new_block)
+                                    && let Some(quote) = text.text.text.get(range.clone())
+                                {
+                                    info.remapped.push((
+                                        mark.ann.clone(),
+                                        quote.to_owned(),
+                                        text.text.text[..range.start].to_owned(),
+                                        text.text.text[range.end..].to_owned(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    let moved = match stored {
+                        Some(frame) => self.core.commit_move_frame(&frame),
+                        None if d.source.anchor.block != d.source.head.block => {
+                            self.core.move_range_inline(source, target)
+                        }
+                        None => self.core.move_range(source, target),
                     };
                     if moved.is_some() {
                         self.pending_move = move_info;
@@ -4142,58 +4129,37 @@ impl Editor {
     /// at the place the drop will give it, translated by pointer minus grab.
     pub(super) fn text_drag_overlay(&self, _window: &Window) -> Option<AnyElement> {
         let d = self.text_drag.as_ref()?;
-        let c = d.carried.as_ref()?;
-        let f = d.frame.as_ref()?;
-        let b = f.carried_bounds;
-        let origin = self.content_origin.get();
-        let carry = &f.carry;
-        let mut right = b.right();
-        let mut bottom = b.bottom();
-        for i in 0..carry.words.len() {
-            let p = carry.word_at(i);
-            right = right.max(p.x + carry.words[i].width);
-            bottom = bottom.max(p.y + carry.line_height);
+        let c = d.cross.as_ref()?;
+        let valid = c.slot.is_some() && !c.frames.is_empty();
+        if valid {
+            return None;
         }
-        let mut layer = div()
+        let run = size(
+            px(c.run_text.chars().count() as f32 * crate::editor_theme::body_size() * 0.55)
+                .max(px(20.)),
+            px(crate::editor_theme::body_line()),
+        );
+        let o = self.content_origin.get();
+        let rect = floating_copy_rect(d.at, d.grab, run, self.page.viewport_bounds());
+        let copy = div()
             .absolute()
-            .left(b.left() - origin.x)
-            .top(b.top() - origin.y)
-            .w(right - b.left())
-            .h(bottom - b.top())
+            .left(rect.origin.x - o.x)
+            .top(rect.origin.y - o.y)
+            .max_w(px(360.))
+            .font_family(crate::editor_theme::body_font())
+            .text_size(px(crate::editor_theme::body_size()))
+            .line_height(px(crate::editor_theme::body_line()))
+            .whitespace_normal()
+            .text_color(crate::feishu_theme::Theme::text())
+            .bg(crate::feishu_theme::Theme::selection().opacity(0.38))
+            .child(SharedString::from(c.run_text.clone()))
+            .id(ElementId::named_usize(
+                "text-drag-carry",
+                (f32::from(d.at.x).to_bits() as usize)
+                    ^ (f32::from(d.at.y).to_bits() as usize).rotate_left(16),
+            ))
             .debug_selector(|| "text-drag-carry".into());
-        if carry.words.is_empty() {
-            layer = layer
-                .font_family(crate::editor_theme::body_font())
-                .text_size(px(crate::editor_theme::body_size()))
-                .line_height(px(crate::editor_theme::body_line()))
-                .whitespace_normal()
-                .text_color(crate::feishu_theme::Theme::text())
-                .bg(crate::feishu_theme::Theme::selection().opacity(0.38))
-                .child(SharedString::from(c.text.clone()));
-        } else {
-            for (i, w) in carry.words.iter().enumerate() {
-                let p = carry.word_at(i);
-                let mut word = div()
-                    .absolute()
-                    .left(p.x - b.left())
-                    .top(p.y - b.top())
-                    .w(w.width)
-                    .h(carry.line_height)
-                    .font_family(carry.font.family.clone())
-                    .text_size(carry.font_size)
-                    .line_height(carry.line_height)
-                    .whitespace_nowrap()
-                    .text_color(crate::feishu_theme::Theme::text())
-                    .bg(crate::feishu_theme::Theme::selection().opacity(0.38));
-                if let Some(selector) = CARRY_WORD_SELECTORS.get(i) {
-                    let selector = *selector;
-                    word = word.debug_selector(move || selector.into());
-                }
-                let text = c.text.get(w.range.clone()).unwrap_or("");
-                layer = layer.child(word.child(SharedString::from(text.to_owned())));
-            }
-        }
-        Some(deferred(layer).with_priority(4).into_any_element())
+        Some(copy.into_any_element())
     }
 
     /// A window that lost focus cannot animate; drop the drag state at once.
@@ -4643,6 +4609,81 @@ impl Editor {
         let cache = self.cache.borrow();
         let l = cache.get(&preview_cache_id(p.block))?;
         Some(l.position_for(offset))
+    }
+
+    /// The floating copy's text, anchor, opacity and whether it is folded into a slot.
+    pub(crate) fn text_drag_floating_debug(&self) -> Option<(String, Point<Pixels>, f32, bool)> {
+        let c = self.text_drag.as_ref()?.cross.as_ref()?;
+        let valid = c.slot.is_some() && !c.frames.is_empty();
+        let t = if motion::animating() {
+            (motion::since(c.fold_at).as_secs_f32() / motion::SHORT.as_secs_f32()).min(1.)
+        } else {
+            1.
+        };
+        let opacity = if valid {
+            1. - motion::ease_out(t)
+        } else {
+            0.62
+        };
+        Some((c.run_text.clone(), c.fold_from, opacity, valid))
+    }
+
+    /// Whether the floating copy is folding into the slot on this frame.
+    pub(crate) fn text_drag_cross_glide_debug(&self) -> bool {
+        let c = self.text_drag.as_ref().and_then(|d| d.cross.as_ref());
+        c.is_some_and(|c| {
+            let valid = c.slot.is_some() && !c.frames.is_empty();
+            valid && motion::animating() && motion::since(c.fold_at) < motion::SHORT
+        })
+    }
+
+    /// The floating copy's painted bounds in window coordinates.
+    pub(crate) fn text_drag_floating_bounds_debug(&self) -> Option<Bounds<Pixels>> {
+        let d = self.text_drag.as_ref()?;
+        let c = d.cross.as_ref()?;
+        if c.slot.is_some() && !c.frames.is_empty() {
+            return None;
+        }
+        let run = size(
+            px(c.run_text.chars().count() as f32 * crate::editor_theme::body_size() * 0.55)
+                .max(px(20.)),
+            px(crate::editor_theme::body_line()),
+        );
+        Some(floating_copy_rect(
+            d.at,
+            d.grab,
+            run,
+            self.page.viewport_bounds(),
+        ))
+    }
+
+    /// Held cross-block frames, slot and floating copy text.
+    pub(crate) fn text_drag_cross_debug(
+        &self,
+    ) -> Option<(
+        Vec<(BlockId, String, Vec<Range<usize>>)>,
+        Option<Pos>,
+        String,
+    )> {
+        let c = self.text_drag.as_ref()?.cross.as_ref()?;
+        Some((
+            c.frames
+                .iter()
+                .map(|p| (p.block, p.text.text.clone(), p.tints.clone()))
+                .collect(),
+            c.slot,
+            c.run_text.clone(),
+        ))
+    }
+
+    /// A source byte range mapped into the cross-block preview.
+    pub(crate) fn text_drag_cross_map(&self, range: Range<usize>) -> Option<Range<usize>> {
+        let c = self.text_drag.as_ref()?.cross.as_ref()?;
+        let source = self.core.text_of(c.source)?.text.clone();
+        c.frames
+            .iter()
+            .find(|p| p.block == c.slot.map_or(c.source, |s| s.block))
+            .and_then(|p| p.map_mark(range, &source, &p.text.text))
     }
 
     /// Test-only: find hits in one block, the current one first.
