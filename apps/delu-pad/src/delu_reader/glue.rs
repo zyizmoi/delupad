@@ -2741,101 +2741,122 @@ impl Workspace {
         Some((m.ann.clone(), s.block.0, m.range.clone(), text?))
     }
 
-    /// ⌘⇧Y: highlight the selection in pear yellow, or take the highlight off when the whole
-    /// selection is already highlighted.
-    pub(crate) fn reader_highlight(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    /// ⌘⇧Y and ⌘⇧K are the same action on the author's own marks. Every exit has a reason: a
+    /// failure goes to the worried mark on this note, not to a status line the shell can fold away.
+    pub(crate) fn reader_highlight(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reader_annotate(Kind::Highlight, window, cx);
+    }
+
+    /// ⌘⇧K: a margin note of your own on the selection, or on the highlight under the caret; on a
+    /// note under the caret it opens that note for editing.
+    pub(crate) fn reader_margin_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reader_annotate(Kind::Comment, window, cx);
+    }
+
+    fn reader_annotate(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(why) = self.reader_annotate_once(kind, window, cx) {
+            self.reader_trouble(why, cx);
+        }
+        self.reader_refresh(cx);
+    }
+
+    fn reader_annotate_once(
+        &mut self,
+        kind: Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let Some(path) = self.reader.path.clone() else {
-            return;
+            return Some("Open a note first".into());
         };
         self.reader_sync_now(cx);
+        if kind == Kind::Comment
+            && let Some((id, ..)) = self.reader_mark_at_caret(Kind::Comment, cx)
+        {
+            self.reader_edit_note(&id, window, cx);
+            return None;
+        }
         let spans = self.reader_selection(cx);
-        let portions: Vec<Portion> = spans
+        let mut targets = spans.clone();
+        if kind == Kind::Comment && targets.iter().all(|(_, r, _)| r.is_empty()) {
+            targets = self
+                .reader_mark_at_caret(Kind::Highlight, cx)
+                .map(|(_, b, r, t)| vec![(b, r, t)])
+                .unwrap_or_default();
+            if targets.is_empty() {
+                return Some("Select the words the note is about first".into());
+            }
+        }
+        let portions: Vec<Portion> = targets
             .iter()
             .map(|(b, r, _)| Portion {
                 block: *b,
                 range: r.clone(),
             })
             .collect();
-        let plan = own::plan_highlight(&portions, &self.reader_existing_highlights(cx));
-        let Some(b) = self.reader.bridge.as_mut() else {
-            return;
+        let plan = if kind == Kind::Highlight {
+            own::plan_highlight(&portions, &self.reader_existing_highlights(cx))
+        } else {
+            own::Plan {
+                add: portions,
+                remove: vec![],
+            }
         };
-        let mut err = None;
-        for id in &plan.remove {
-            if let Err(e) = b.remove(&path, &AnnotationId::new(id.as_str())) {
-                err = Some(e.to_string());
-            }
-        }
-        for p in &plan.add {
-            let Some((_, _, text)) = spans
-                .iter()
-                .find(|(blk, r, _)| *blk == p.block && *r == p.range)
-            else {
-                continue;
+        let mut why = None;
+        let mut made = None;
+        {
+            let Some(b) = self.reader.bridge.as_mut() else {
+                return Some("The reader is not ready yet".into());
             };
-            let (sel, before, after) = (
-                &text[p.range.clone()],
-                &text[..p.range.start],
-                &text[p.range.end..],
-            );
-            if let Err(e) = b.annotate_user(&path, Kind::Highlight, sel, before, after, "") {
-                err = Some(e.to_string());
+            for id in &plan.remove {
+                if let Err(e) = b.remove(&path, &AnnotationId::new(id.as_str())) {
+                    why = Some(e.friendly());
+                }
+            }
+            for p in &plan.add {
+                // A plan range is not necessarily a whole selected span: an overlap adds only its
+                for (range, block_text) in Self::annotation_spans(&targets, p) {
+                    let (sel, before, after) = (
+                        &block_text[range.clone()],
+                        &block_text[..range.start],
+                        &block_text[range.end..],
+                    );
+                    match b.annotate_user(&path, kind, sel, before, after, "") {
+                        Ok(id) if kind == Kind::Comment => made = Some(id),
+                        Ok(_) => {}
+                        Err(e) => why = Some(e.friendly()),
+                    }
+                }
             }
         }
-        if let Some(key) = self.reader.note_key().map(str::to_owned) {
-            self.reader.set_line_at(&key, err);
+        if let Some(id) = made {
+            self.reader.fresh = true;
+            self.reader_begin_edit(id.as_str(), "", window, cx);
         }
-        self.reader_refresh(cx);
+        why
     }
 
-    /// ⌘⇧K: a margin note of your own on the selection, or on the highlight under the caret; on a
-    /// note under the caret it opens that note for editing.
-    pub(crate) fn reader_margin_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.reader.path.clone() else {
-            return;
-        };
-        self.reader_sync_now(cx);
-        if let Some((id, ..)) = self.reader_mark_at_caret(Kind::Comment, cx) {
-            return self.reader_edit_note(&id, window, cx);
-        }
-        let target = self
-            .reader_selection(cx)
-            .into_iter()
-            .find(|(_, r, _)| !r.is_empty())
-            .or_else(|| {
-                self.reader_mark_at_caret(Kind::Highlight, cx)
-                    .map(|(_, b, r, t)| (b, r, t))
-            });
-        let Some((_, r, text)) = target else {
-            if let Some(key) = self.reader.note_key().map(str::to_owned) {
-                self.reader.set_line_at(
-                    &key,
-                    Some("Select the words the note is about first".into()),
-                );
+    /// The spans of `targets` covered by a plan portion: a containing span is sliced, and a portion
+    /// that crosses spans becomes one annotation per span, never a skipped gap.
+    fn annotation_spans<'a>(
+        targets: &'a [(u64, Range<usize>, String)],
+        p: &Portion,
+    ) -> Vec<(Range<usize>, &'a str)> {
+        let mut out = vec![];
+        for (block, r, text) in targets {
+            if *block != p.block {
+                continue;
             }
-            cx.notify();
-            return;
-        };
-        let Some(b) = self.reader.bridge.as_mut() else {
-            return;
-        };
-        match b.annotate_user(
-            &path,
-            Kind::Comment,
-            &text[r.clone()],
-            &text[..r.start],
-            &text[r.end..],
-            "",
-        ) {
-            Ok(id) => {
-                self.reader.fresh = true;
-                self.reader_begin_edit(id.as_str(), "", window, cx);
-            }
-            Err(e) => {
-                self.reader_trouble(e.friendly(), cx);
-                cx.notify();
+            let (mut start, mut end) = (r.start.max(p.range.start), r.end.min(p.range.end));
+            if let Some(words) = text.get(start..end) {
+                start += words.len() - words.trim_start().len();
+                end -= words.len() - words.trim_end().len();
+                if start < end {
+                    out.push((start..end, text.as_str()));
+                }
             }
         }
+        out
     }
 
     /// Opens a note of your own for rewriting.
