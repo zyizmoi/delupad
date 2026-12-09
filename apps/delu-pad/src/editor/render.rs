@@ -826,13 +826,19 @@ impl R<'_> {
             found: if self.ghost {
                 vec![]
             } else {
-                let hits = self.ed.find_hits(id);
+                let hits = self
+                    .ed
+                    .find_hits(preview.and_then(|p| p.mark_source).unwrap_or(id));
                 match preview {
                     Some(p) => hits
                         .into_iter()
                         .filter_map(|(range, current)| {
-                            p.map_mark(range, doc_text, &p.text.text)
-                                .map(|range| (range, current))
+                            p.map_mark(
+                                range,
+                                p.mark_source_text.as_deref().unwrap_or(doc_text),
+                                &p.text.text,
+                            )
+                            .map(|range| (range, current))
                         })
                         .collect(),
                     None => hits,
@@ -841,21 +847,28 @@ impl R<'_> {
             marks: if self.ghost {
                 vec![]
             } else {
-                let marks = self.ed.margin.marks(id.0);
+                let marks = self
+                    .ed
+                    .margin
+                    .marks(preview.and_then(|p| p.mark_source).unwrap_or(id).0);
                 match preview {
                     Some(p) => marks
                         .into_iter()
                         .filter_map(|m| {
-                            p.map_mark(m.range.clone(), doc_text, &p.text.text)
-                                .and_then(|range| {
-                                    p.text.text.get(range.clone()).map(|quote| {
-                                        crate::delu_reader::marks::Mark {
-                                            range,
-                                            quote: quote.to_owned(),
-                                            ..m
-                                        }
-                                    })
+                            p.map_mark(
+                                m.range.clone(),
+                                p.mark_source_text.as_deref().unwrap_or(doc_text),
+                                &p.text.text,
+                            )
+                            .and_then(|range| {
+                                p.text.text.get(range.clone()).map(|quote| {
+                                    crate::delu_reader::marks::Mark {
+                                        range,
+                                        quote: quote.to_owned(),
+                                        ..m
+                                    }
                                 })
+                            })
                         })
                         .collect(),
                     None => marks,

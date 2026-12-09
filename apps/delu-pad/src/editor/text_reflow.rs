@@ -1,3 +1,8 @@
+#![allow(
+    dead_code,
+    reason = "legacy drag helper retained for the preview word table"
+)]
+
 //! Layout-only reflow for the text drag: units (words with their trailing
 //! spaces), their advances from the shaped line, and a greedy row break at a
 //! width. No shaping, no document edit: the drag paints these positions and
