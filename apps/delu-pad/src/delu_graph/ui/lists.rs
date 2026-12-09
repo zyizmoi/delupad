@@ -309,6 +309,7 @@ impl Workspace {
                             .flex_col()
                             .child(
                                 div()
+                                    .w_full()
                                     .min_w_0()
                                     .overflow_hidden()
                                     .whitespace_nowrap()
@@ -831,7 +832,7 @@ impl Workspace {
             .child(table_foot_line(n, top.min(n), bottom.min(n), sort_label))
             .child(div().flex_1())
             .when(keys, |d| {
-                d.child("\u{2191}\u{2193} \u{b7} \u{21b5} open \u{b7} \u{2318}\u{21b5} beside")
+                d.child("\u{2191}\u{2193} \u{b7} \u{21b5} open \u{b7} \u{2318}\u{21b5}")
             });
         div()
             .id("gx-table")
