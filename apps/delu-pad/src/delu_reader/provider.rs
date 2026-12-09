@@ -20,9 +20,17 @@ use crate::delu_settings::Provider;
 pub(crate) const FAKE_ORIGIN: &str = "http://127.0.0.1:8819";
 /// The key sent to the fake server. Not a secret.
 const FAKE_KEY: &str = "sk-fake-local";
-/// Where the dev proxy listens (scripts/dev-proxy). It adds the real key from the developer's keychain.
+/// The port `scripts/dev-proxy` listens on. `scripts/web-ai.sh` passes it at build time; the release build has no proxy.
 #[cfg(feature = "dev-proxy")]
-pub(crate) const PROXY_ORIGIN: &str = "http://127.0.0.1:8830";
+pub(crate) const PROXY_PORT: &str = match option_env!("DELU_PROXY_PORT") {
+    Some(p) => p,
+    None => "8830",
+};
+/// The dev proxy origin, from the one build-time port.
+#[cfg(feature = "dev-proxy")]
+pub(crate) fn proxy_origin() -> String {
+    format!("http://127.0.0.1:{PROXY_PORT}")
+}
 /// What the page sends in place of a key. The proxy discards it. Not a secret.
 #[cfg(feature = "dev-proxy")]
 pub(crate) const PROXY_KEY: &str = "dev-proxy";
@@ -91,10 +99,11 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
             };
             let mut auth = ProviderAuth::api_key(PROXY_KEY);
             // OpenCode Go's base is the account root; its client adds `/openai/v1` itself.
+            let origin = proxy_origin();
             auth.base_url = Some(if route == "opencode-go" {
-                format!("{PROXY_ORIGIN}/{route}")
+                format!("{origin}/{route}")
             } else {
-                format!("{PROXY_ORIGIN}/{route}/v1")
+                format!("{origin}/{route}/v1")
             });
             return Ok(Some(Target { kind, auth }));
         }
@@ -155,9 +164,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(t.kind, ProviderKind::Anthropic);
+        let origin = proxy_origin();
         assert_eq!(
             t.auth.base_url.as_deref(),
-            Some("http://127.0.0.1:8830/anthropic/v1")
+            Some(format!("{origin}/anthropic/v1").as_str())
         );
         assert_eq!(
             t.auth.api_key.as_ref().map(SecretValue::expose),
@@ -169,7 +179,14 @@ mod tests {
         assert_eq!(g.kind, ProviderKind::VercelAiGateway);
         assert_eq!(
             g.auth.base_url.as_deref(),
-            Some("http://127.0.0.1:8830/vercel-ai-gateway/v1")
+            Some(format!("{origin}/vercel-ai-gateway/v1").as_str())
+        );
+        let go = target(&choice(Provider::ProxyOpenCodeGo, None))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            go.auth.base_url.as_deref(),
+            Some(format!("{origin}/opencode-go").as_str())
         );
         assert!(!build(&choice(Provider::ProxyOpenAi, None), None, HoldFlag::new()).mock);
     }

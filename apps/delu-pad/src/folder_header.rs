@@ -56,7 +56,7 @@ impl Workspace {
         let search = icon_btn("tb-search", "search")
             .has_popup()
             .tip(
-                tr("搜索文档", "Search documents"),
+                tr("搜索文档", "Search notes"),
                 Some(crate::shortcuts::hint("workspace::FocusSearch", "⌘ + K")),
             )
             .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)));

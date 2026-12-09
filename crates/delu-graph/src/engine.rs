@@ -254,7 +254,8 @@ pub struct SimilarHit {
     pub quotes: Vec<QuoteView>,
 }
 
-/// Asks for tensions.
+/// Asks for tensions. A tension is a `PullsAgainst` edge with two non-empty passages; named
+/// frontmatter relations and unconfirmed proposals are not returned unless asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TensionQuery {
     /// Only tensions that involve this note.
@@ -263,12 +264,16 @@ pub struct TensionQuery {
     /// Also return dismissed tensions.
     #[serde(default)]
     pub include_dismissed: bool,
+    /// Also return unconfirmed proposals. Off by default: they belong in the Proposed queue.
+    #[serde(default)]
+    pub include_proposed: bool,
     /// At most this many (0 means 50).
     #[serde(default)]
     pub limit: usize,
 }
 
-/// Two passages that pull against each other.
+/// Two grounded passages that pull against each other. `areas` and `keywords` come from the
+/// passages and the notes' areas; an edge with no two quotes is not a tension.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tension {
     /// The edge, with both quotes.
@@ -460,11 +465,19 @@ pub trait GraphEngine {
         texts: Option<&dyn NoteTexts>,
     ) -> Result<Vec<SimilarHit>, GraphError>;
 
-    /// Tensions, most recent first.
+    /// Tensions, most recent first. Only edges with two grounded passages qualify; unconfirmed
+    /// proposals are excluded unless [`TensionQuery::include_proposed`] is set.
     ///
     /// # Errors
     /// [`GraphError::UnknownNote`] if the filter names an unknown note.
     fn tensions(&self, q: &TensionQuery) -> Result<Vec<Tension>, GraphError>;
+
+    /// The passages that show why an edge exists. Derived edges compute them on request; the
+    /// default is the stored evidence.
+    fn evidence(&self, id: &EdgeId, texts: &dyn NoteTexts) -> Vec<QuoteView> {
+        let _ = texts;
+        self.edge(id).map_or_else(Vec::new, |e| e.quotes)
+    }
 
     /// The decision log: what you and the reader did to relations, oldest first.
     ///

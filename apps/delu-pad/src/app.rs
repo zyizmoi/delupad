@@ -121,16 +121,16 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
         Menu {
             name: tr("文件", "File").into(),
             items: vec![
-                MenuItem::action(tr("新建文档", "New Document"), NewDoc),
+                MenuItem::action(tr("新建文档", "New note"), NewDoc),
                 MenuItem::action(
-                    tr("新建笔记窗口", "New Note Window"),
+                    tr("新建笔记窗口", "New note window"),
                     crate::quick_note::QuickNew,
                 ),
                 MenuItem::action(tr("打开 Markdown 文件…", "Open Markdown File…"), OpenFile),
                 MenuItem::action(tr("添加文件夹…", "Add Folder…"), OpenFolder),
                 // 打开 uses things where they are; 导入 copies them in: two groups.
                 MenuItem::separator(),
-                MenuItem::action(tr("导入为文档…", "Import as Document…"), ImportDoc),
+                MenuItem::action(tr("导入为文档…", "Import notes…"), ImportDoc),
                 MenuItem::action(tr("导入文件夹…", "Import Folder…"), ImportFolder),
                 MenuItem::action(
                     tr("从其他应用导入…", "Import from Another App…"),
@@ -384,7 +384,7 @@ pub fn bind_keys(cx: &mut App) {
             // Key dispatch already borrows this window; close after it returns.
             cx.defer(move |cx| {
                 if let Err(e) = handle.update(cx, |ws, window, cx| ws.close_window(window, cx)) {
-                    eprintln!("无法关闭笔记窗口：{e}");
+                    eprintln!("Could not close the note window: {e}");
                 }
             });
         }
@@ -894,6 +894,9 @@ pub struct Workspace {
     /// The open document has changes not yet on disk (cleared only by a
     /// successful save or by 放弃修改).
     pub(crate) unsaved: bool,
+    /// Undo or Redo in the document: its next save refreshes the graph without waiting for the
+    /// debounce, so the pill never sits on the discarded edit's count.
+    pub(crate) graph_undo_pending: bool,
     /// Counts the edits (and mirrored edits) that left `unsaved` set: a save that landed clears it only if none came since its text was taken.
     pub(crate) edits: u64,
     /// A3 "The save pulse": when the pear breath along the status hairline
@@ -1241,9 +1244,7 @@ impl Workspace {
                     && let Some(ed) = &this.editor
                     && let Err(error) = this.store.recover_later(&ed.read(cx).core.doc)
                 {
-                    crate::logging::write(&format!(
-                        "Could not preserve unsaved document: {error:#}"
-                    ));
+                    crate::logging::write(&format!("Could not preserve unsaved note: {error:#}"));
                 }
                 // What was written last stays a version, as when the page is left (#488).
                 if !this.unsaved
@@ -1445,6 +1446,7 @@ impl Workspace {
             view_state_task: None,
             dirty_since: None,
             unsaved: false,
+            graph_undo_pending: false,
             edits: 0,
             save_pulse: None,
             last_save_pulse: None,
@@ -2073,7 +2075,7 @@ impl Workspace {
                         ToastKind::Error,
                         crate::settings::tr(
                             "这篇文档仍在从 iCloud 下载",
-                            "This document is still downloading from iCloud",
+                            "This note is still downloading from iCloud",
                         ),
                         cx,
                     ),
@@ -2281,7 +2283,7 @@ impl Workspace {
                 self.show_toast_with(
                     crate::design::Toast::new(
                         ToastKind::Error,
-                        crate::settings::tr("打开文档失败", "Opening the document failed"),
+                        crate::settings::tr("打开文档失败", "Opening the note failed"),
                     )
                     .description(crate::settings::diagnostic(&e.to_string())),
                     cx,
@@ -2722,7 +2724,7 @@ impl Workspace {
                 done.errors.extend(result.err().map(|e| {
                     crate::localized_format!(
                         "删除失败：{}",
-                        "Could not delete document: {}",
+                        "Could not delete note: {}",
                         crate::settings::diagnostic(&e.to_string())
                     )
                 }));
@@ -3521,6 +3523,9 @@ impl Workspace {
         let id = &id;
         self.shell.note_saved_wiki(id, meta.modified, wiki);
         self.graph_saved(cx);
+        if std::mem::take(&mut self.graph_undo_pending) {
+            self.graph.update(cx, |g, cx| g.ensure_fresh(cx));
+        }
         // The file's name follows the new title off this thread (links to it are rewritten, a 正文's folder moves).
         if name_due {
             self.queue_tree_write(
@@ -5625,7 +5630,7 @@ mod menu_tests {
         );
         assert_eq!(
             at(tr("导入文件夹…", "Import Folder…")),
-            at(tr("导入为文档…", "Import as Document…")) + 1
+            at(tr("导入为文档…", "Import notes…")) + 1
         );
     }
 

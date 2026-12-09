@@ -1219,6 +1219,7 @@ impl Workspace {
         // search
         let search = div()
             .id("dl-search")
+            .debug_selector(|| "dl-search".into())
             .flex_none()
             .mx(px(12.))
             .mb(px(8.))
@@ -1253,9 +1254,19 @@ impl Workspace {
                     .text_color(ink3)
                     .child(crate::shortcuts::keys("\u{2318}K").to_string()),
             )
-            .on_click(cx.listener(|_, _, window, cx| {
-                window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
-            }));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, window, cx| {
+                    // A press that moves or loses its release still opens the palette; the editor
+                    // under the sidebar must never take the keys meant for search.
+                    cx.stop_propagation();
+                    window.dispatch_action(Box::new(crate::app::FocusSearch), cx);
+                }),
+            )
+            .on_click(crate::design::focus::keyboard_click(cx.listener(
+                |_, _, window, cx| window.dispatch_action(Box::new(crate::app::FocusSearch), cx),
+            )));
+        let search = crate::design::focus::control(search, 6., true, false, window, cx);
 
         // Today, Inbox, Pinned: destinations (navigation spec 5.1), each its own page, so the nav
         // never grows a list under itself (B2-25). The Inbox count stays.
@@ -1868,7 +1879,7 @@ impl Workspace {
                     .text_size(px(11.))
                     .text_color(ink3)
                     .whitespace_nowrap()
-                    .child(crate::ui::format_visit(e.meta.modified)),
+                    .child(crate::ui::when(e.meta.modified)),
             )
             .into_any_element()
     }
@@ -2953,10 +2964,7 @@ impl crate::editor::view::Editor {
             format!(
                 "{}{}",
                 if phone { "" } else { "edited " },
-                crate::delu_reader::state::ago(
-                    (delu_doc::time::now() * 1000) as i64,
-                    (s * 1000) as i64
-                )
+                crate::ui::when(s)
             )
         });
         if p.chips.is_empty() && edited.is_none() {

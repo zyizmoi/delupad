@@ -1773,10 +1773,12 @@ impl Editor {
         // above the first line box (below the last one when there is no room).
         let viewport = self.page.viewport_bounds();
         let view_top = viewport.top();
-        let pane_left = self.rel(point(viewport.left() + px(8.), px(0.))).x;
-        let pane_right = self.rel(point(viewport.right() - px(8.), px(0.))).x;
-        // Keep the bar inside the pane on both sides: a selection near the right
-        // edge used to push it, and its dropdowns, past the window (#95).
+        let pane_left = viewport.left() + px(8.);
+        let pane_right = viewport.right() - px(8.);
+        // Keep the bar inside the text column: the sidebar is another surface, so a bar centred
+        // on words at the paragraph's start must not cover its list. The margin column is part of
+        // the reading surface; when the column is narrower than the bar, fall back to the pane
+        // but never to the sidebar.
         let g = crate::design::geo();
         let weight = FontWeight::MEDIUM;
         let hl_w = 10.
@@ -1787,9 +1789,18 @@ impl Editor {
         let note_w =
             10. + 16. + 6. + crate::delu_shell::bar_text_w(window, "Note", g.text, weight) + 10.;
         let (at_x, tw) = toolbar_layout(&toolbar_widths(self.markdown, hl_w, note_w));
-        let x = (hp.x - px(tw / 2.))
-            .max(pane_left)
-            .min((pane_right - px(tw)).max(pane_left));
+        // `hp` and the point-of probes are window coordinates, as is the `at` position below;
+        // the column's left is the canvas origin plus the layout's own left margin.
+        let origin_x = self.content_origin.get().x;
+        let left_edge = pane_left.max(origin_x + px(self.layout.ml));
+        let col_left = left_edge + px(8.);
+        let col_right = origin_x + px(self.layout.ml + self.layout.content) - px(8.);
+        let (min_x, max_x) = if col_right >= col_left + px(tw) {
+            (col_left, col_right - px(tw))
+        } else {
+            (col_left, (pane_right - px(tw)).max(col_left))
+        };
+        let x = (hp.x - px(tw / 2.)).max(min_x).min(max_x);
         let above = sp.y - px(45.) >= view_top;
         let pos = if above {
             point(x, sp.y - px(45.))

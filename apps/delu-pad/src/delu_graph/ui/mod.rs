@@ -19,7 +19,7 @@ pub(crate) mod scope;
 pub(crate) use graph_view::fmt_n;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{AppContext as _, Context, ScrollHandle, Window};
@@ -165,6 +165,10 @@ pub(crate) struct Memo {
     proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
     /// The loose notes, newest first, for the scene (by address) and the library listing (by length).
     pub(crate) loose: Option<((u64, usize, u64), Rc<Vec<loose::LooseRow>>)>,
+    /// Lazy similar-edge evidence, only for rows the writer has opened. Cleared with the model.
+    why: HashMap<delu_graph::EdgeId, Rc<Vec<delu_graph::QuoteView>>>,
+    /// The sorted Table rows, keyed by scene, chip mask and sort.
+    table: Option<(u64, u16, (usize, bool), Rc<Vec<lists::TableRow>>)>,
 }
 
 /// The Graph's view state, one per window.
@@ -193,6 +197,12 @@ pub(crate) struct GraphUi {
     pub(crate) loose_scroll: gpui::UniformListScrollHandle,
     /// Which card of Tensions or Proposed has the keyboard.
     pub(crate) card: usize,
+    /// Tensions the writer pinned: they stay at the top of the page and survive a narrow scope.
+    pub(crate) pinned: HashSet<delu_graph::EdgeId>,
+    /// The focused row of the Table (0-based).
+    pub(crate) table_row: usize,
+    /// The Table's virtualised list scroll, for the visible range and arrow navigation.
+    pub(crate) table_scroll: gpui::UniformListScrollHandle,
     /// The scope of Tensions and Proposed: only the open note.
     pub(crate) only_this: bool,
     /// The scope button and its menu.
@@ -252,6 +262,7 @@ impl Default for GraphUi {
     fn default() -> Self {
         Self {
             memo: RefCell::default(),
+            loose_sel: 0,
             mode: Mode::Graph,
             note_connections: false,
             panel_graph: false,
@@ -264,9 +275,11 @@ impl Default for GraphUi {
             notice_dismissed: false,
             onboarding_dismissed: false,
             loose_open: false,
-            loose_sel: 0,
-            loose_scroll: gpui::UniformListScrollHandle::new(),
             card: 0,
+            loose_scroll: gpui::UniformListScrollHandle::new(),
+            pinned: HashSet::new(),
+            table_row: 0,
+            table_scroll: gpui::UniformListScrollHandle::new(),
             only_this: false,
             scope: scope::ScopeUi::default(),
             days: RefCell::default(),
@@ -638,6 +651,103 @@ impl Workspace {
         v
     }
 
+    /// Why an edge exists. Similar evidence is derived once per model change, for rows actually drawn.
+    pub(crate) fn gx_why(
+        &self,
+        id: &delu_graph::EdgeId,
+        cx: &gpui::App,
+    ) -> Rc<Vec<delu_graph::QuoteView>> {
+        if let Some(v) = self.gx.memo.borrow().why.get(id) {
+            return v.clone();
+        }
+        let quotes = Rc::new(self.graph.read(cx).why(id));
+        let mut memo = self.gx.memo.borrow_mut();
+        // Only visible rows ask; a cap keeps a long scroll session bounded until the model changes.
+        if memo.why.len() >= 256 {
+            memo.why.clear();
+        }
+        memo.why.insert(id.clone(), quotes.clone());
+        quotes
+    }
+
+    /// The sorted Table rows, keyed by the scene, chip mask and sort. Rows hold ids and short
+    /// strings only; quotes are fetched separately for the rows the list draws.
+    pub(crate) fn gx_table_rows(&self, scene: &Scene, cx: &gpui::App) -> Rc<Vec<lists::TableRow>> {
+        let key = (scene.id, self.gx.mask, self.gx.sort);
+        if let Some((id, mask, sort, rows)) = &self.gx.memo.borrow().table
+            && *id == scene.id
+            && *mask == self.gx.mask
+            && *sort == self.gx.sort
+        {
+            return rows.clone();
+        }
+        let mut rows = Vec::new();
+        {
+            let g = self.graph.read(cx);
+            let Some(engine) = g.engine() else {
+                return Rc::new(Vec::new());
+            };
+            for e in &scene.edges {
+                if e.mask & self.gx.mask == 0 {
+                    continue;
+                }
+                for (ty, id, proposed) in &e.rels {
+                    if scene::Filter::of(*ty).bit() & self.gx.mask == 0 {
+                        continue;
+                    }
+                    let Some(v) = engine.edge(id) else { continue };
+                    let name = |ep: &delu_graph::Endpoint| match ep {
+                        delu_graph::Endpoint::Note { title, .. } => title.clone(),
+                        _ => String::new(),
+                    };
+                    let source = match v.origin {
+                        delu_graph::Origin::Authored if v.key.is_some() => "your key",
+                        delu_graph::Origin::Authored => "you",
+                        delu_graph::Origin::Computed => "Delu",
+                        _ => "Delu",
+                    };
+                    rows.push(lists::TableRow {
+                        id: id.clone(),
+                        from: name(&v.from),
+                        to: name(&v.to),
+                        to_path: v
+                            .to
+                            .note()
+                            .map_or_else(String::new, |k| k.as_str().to_owned()),
+                        ty: *ty,
+                        proposed: *proposed,
+                        source,
+                        strength: matches!(
+                            ty,
+                            delu_graph::EdgeType::SimilarTo | delu_graph::EdgeType::SameQuestion
+                        )
+                        .then_some(v.weight),
+                    });
+                }
+            }
+        }
+        let (col, desc) = self.gx.sort;
+        rows.sort_by(|a, b| {
+            let o = match col {
+                0 => a.from.cmp(&b.from),
+                2 => a.to.cmp(&b.to),
+                3 => a.source.cmp(b.source),
+                4 => a
+                    .strength
+                    .partial_cmp(&b.strength)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+                _ => scene::rank(a.ty)
+                    .cmp(&scene::rank(b.ty))
+                    .reverse()
+                    .then(a.from.cmp(&b.from)),
+            };
+            if desc { o.reverse() } else { o }
+        });
+        let rows = Rc::new(rows);
+        self.gx.memo.borrow_mut().table = Some((key.0, key.1, key.2, rows.clone()));
+        rows
+    }
+
     /// A note's connections by relation, asked once per model change.
     pub(crate) fn gx_connections(
         &self,
@@ -717,6 +827,55 @@ impl Workspace {
         {
             return true;
         }
+        if self.gx.mode == Mode::Table {
+            let rows = self.gx.scene.clone().map(|s| self.gx_table_rows(&s, cx));
+            let n = rows.as_ref().map_or(0, |r| r.len());
+            match key {
+                "down" if n > 0 => {
+                    self.gx.table_row = self.gx.table_row.saturating_add(1).min(n - 1);
+                    self.gx
+                        .table_scroll
+                        .scroll_to_item(self.gx.table_row, gpui::ScrollStrategy::Nearest);
+                    cx.notify();
+                    return true;
+                }
+                "up" => {
+                    self.gx.table_row = self.gx.table_row.saturating_sub(1);
+                    self.gx
+                        .table_scroll
+                        .scroll_to_item(self.gx.table_row, gpui::ScrollStrategy::Nearest);
+                    cx.notify();
+                    return true;
+                }
+                "enter" if n > 0 => {
+                    let path = rows
+                        .as_ref()
+                        .and_then(|r| r.get(self.gx.table_row))
+                        .map_or_else(String::new, |r| r.to_path.clone());
+                    if path.is_empty() {
+                        return true;
+                    }
+                    let beside = window.modifiers().secondary(cx);
+                    let id = self
+                        .entries
+                        .iter()
+                        .find(|e| e.meta.rel.eq_ignore_ascii_case(&path))
+                        .map(|e| e.id.clone());
+                    if beside && let Some(id) = id {
+                        self.open_beside(&id, false, window, cx);
+                    } else {
+                        self.gx_open_note(&path, window, cx);
+                    }
+                    return true;
+                }
+                "escape" if self.gx.table_row > 0 => {
+                    self.gx.table_row = 0;
+                    cx.notify();
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let n = if self.gx.mode == Mode::Tensions {
             self.gx_tensions_of(None, cx).len()
         } else {
@@ -747,6 +906,16 @@ impl Workspace {
             }
             "[" => self.gx.depth = self.gx.depth.saturating_sub(1).max(1),
             "]" => self.gx.depth = (self.gx.depth + 1).min(3),
+            "p" if self.gx.mode == Mode::Tensions => {
+                let scope = self.gx_scope();
+                let list = self.gx_tensions_of(scope.as_deref(), cx);
+                if let Some(t) = list.get(self.gx.card) {
+                    let id = t.edge.id.clone();
+                    if !self.gx.pinned.remove(&id) {
+                        self.gx.pinned.insert(id);
+                    }
+                }
+            }
             "p" => {
                 if let Some(me) = self.gx.selected.clone() {
                     self.gx.path = Some(PathState {

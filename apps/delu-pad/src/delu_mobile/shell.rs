@@ -23,26 +23,7 @@ fn c(t: Token) -> gpui::Hsla {
 
 /// "2 min ago", "yesterday" or "28 Nov" for a library row, from the file's modified time.
 pub(crate) fn when_at(m: u64) -> String {
-    let now = delu_doc::time::now();
-    if m == 0 {
-        return String::new();
-    }
-    let day = |s: u64| {
-        let (y, mo, d, ..) = delu_doc::time::civil(s);
-        (y, mo, d)
-    };
-    let age = now.saturating_sub(m);
-    if age < 3600 * 24 && day(m) == day(now) {
-        return crate::delu_reader::state::ago((now * 1000) as i64, (m * 1000) as i64);
-    }
-    if age < 3600 * 48 && now.saturating_sub(86_400) / 86_400 == m / 86_400 {
-        return "yesterday".into();
-    }
-    let (_, mo, d, ..) = delu_doc::time::civil(m);
-    const MON: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    format!("{d} {}", MON[(mo.clamp(1, 12) - 1) as usize])
+    crate::ui::when(m)
 }
 
 /// Row metrics: the phone's library rows and the tablet sidebar's, both at touch density.
@@ -1214,6 +1195,7 @@ impl Workspace {
             );
         let search = div()
             .id("lib-search")
+            .debug_selector(|| "lib-search".into())
             .flex_none()
             .mx(px(14.))
             .mt(px(2.))
@@ -1232,9 +1214,10 @@ impl Workspace {
             .cursor_text()
             .child(icon("dl-search", 18., ink3))
             .child("Search or jump to\u{2026}")
-            .on_click(cx.listener(|_, _, window, cx| {
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                cx.stop_propagation();
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
-            }));
+            });
         let footer = div()
             .flex_none()
             .debug_selector(|| "lib-footer".into())
@@ -1453,6 +1436,7 @@ impl Workspace {
             );
         let search = div()
             .id("sb-search")
+            .debug_selector(|| "sb-search".into())
             .flex_none()
             .mx(px(12.))
             .mt(px(4.))
@@ -1486,11 +1470,15 @@ impl Workspace {
                     .line_height(px(10.5))
                     .child(crate::shortcuts::keys("\u{2318} + K"))
             }))
-            .on_click(cx.listener(|w, _, window, cx| {
-                w.mobile.drawer = false;
-                w.mobile.notify_layer(cx);
-                window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
-            }));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|w, _, window, cx| {
+                    cx.stop_propagation();
+                    w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
+                    window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
+                }),
+            );
         let foot = div()
             .flex_none()
             .debug_selector(|| "sb-footer".into())

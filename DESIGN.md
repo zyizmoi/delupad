@@ -86,6 +86,8 @@ Real examples from the mockups:
 | Graph views | Connections, Graph, Tensions, Proposed. The whole-library view is "Graph" everywhere (sidebar row "Graph ⇧⌘G"); never "Map" |
 | On a proposed relation | Confirm, Not related, Open |
 | On-device work | "On this device, no network" |
+| A single note | note — never document, page or subdocument |
+| The collection | library — except the settings page name "Vault and files" and Obsidian's own "vault folder" |
 
 Other copy to reuse as a pattern: "Search or jump to…", "Nothing here yet", "Nothing matches. Try fewer letters.", "Nothing to draw yet", "Added `supports` to this note's frontmatter · Undo", "The grey text is what lands in the file. Type it instead and skip the menu.", "Swipe right for fair point, left to dismiss. Undo for 8 seconds.", "You dismissed two fallacy notes. Fewer like this?"
 
@@ -652,6 +654,8 @@ Every window remembers where you have been. Two arrows step back and forward thr
 
 <a href="design/navigation/desktop-note.png"><img src="design/navigation/desktop-note.png" width="560" alt="Desktop: Back and Forward at the left of the top bar, the tooltip naming the note Back returns to"></a>
 
+**Top bar:** this frame predates §11b's voice design. At 1440 with the sidebar open, `design/voice/desktop-entry.png` supersedes its right-hand controls: Speak stays beside Check me, and the Connections pill gives way (count form or gone). The arrow pair, crumb and close are unchanged.
+
 **Three rules.**
 
 - **Arrows are history.** The bare pair, ← and →, steps through the places you have been. It never names a level.
@@ -1074,6 +1078,7 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 | 31 | Pinch | §11.6: not on text or lists. §12.6: allowed on the Graph and the local graph only (decided 4 Dec 2026) | Not built | Documented exception, not a conflict. |
 | 37 | Loose notes in the Graph | §11 "Loose notes": never on the canvas; a row or a pill, and one list in the side panel (`design/ideas/desktop-graph-loose*.png`) | The web build draws about 400 loose notes as dots and fits the camera to them (audit 14, 4 Dec 2026) | Design. Code to follow. |
 | 38 | Settings pages | §7 "Settings rows": flat rows on every page, one 620 column for a plain page (`design/settings-general.png`, `settings-editor.png`, `settings-appearance.png`) | General, Editor and Appearance draw each group as a rounded card in a centred column (audit 30, 4 Dec 2026) | Design. Code to follow. |
+| 39 | Appearance's Theme CSS row is shown with Built in, Duplicate and Edit CSS (§7, `design/settings-appearance.png`) | `THEME_CSS` is false in `apps/delu-pad/src/settings.rs`; the row and its buttons are hidden until the hand-editing flow settles. The two-column layout and the sample caption ship without it. | Code (release gate) |
 
 ### Resolved
 

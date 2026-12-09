@@ -293,6 +293,32 @@ mod tests {
         faded.a = 0.4;
         assert_eq!(dark_of(faded).map(|c| c.a), Some(0.4));
     }
+    /// F7: a closed contradiction's citation is mono 11 `--ink-3` on `--well`. The published
+    /// tokens clear AA without a fade (light 5.30:1, dark 5.52:1); a 0.9 group fade dropped
+    /// light to 4.32:1. The card no longer dims; this test pins the token floor.
+    #[test]
+    fn ink3_on_well_passes_aa_without_a_fade() {
+        fn luminance(hex: u32) -> f64 {
+            let channel = |shift: u32| {
+                let c = f64::from((hex >> shift) & 255) / 255.;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        let ratio = |fg: u32, bg: u32| {
+            let (a, b) = (luminance(fg), luminance(bg));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        let light = ratio(0x66615a, 0xf1eee7);
+        let dark = ratio(0x95928b, 0x1e1b17);
+        assert!((light - 5.30).abs() < 0.01, "light: {light}");
+        assert!((dark - 5.52).abs() < 0.01, "dark: {dark}");
+        assert!(light >= 4.5 && dark >= 4.5);
+    }
 
     #[test]
     fn all_lists_every_token_once() {

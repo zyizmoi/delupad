@@ -1764,3 +1764,162 @@ fn a_failure_landing_on_its_note_survives_the_library(cx: &mut TestAppContext) {
     assert_eq!(log.notes(), vec!["NOTE-B".to_owned()], "one request");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// A failed call whose run the engine discards still says so on its own note. Today the finish path
+/// treats `Ok(Discarded)` as success and clears the line; this pins that hole.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_failed_call_that_the_engine_discards_still_says_so(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities keep copying the same parking quota and everyone always agrees it must be right.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Stop making cities build parking".to_owned(), b.to_owned()),
+        ],
+    );
+    draw(cx, &ws, (390., 844.));
+    let id_a = note_id(&ws, cx, "Untitled 5.md");
+    let id_b = note_id(&ws, cx, "Stop making cities build parking.md");
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    let log = recording_bridge(&ws, cx);
+    let (key, run) = ws.update(cx, |w, _| {
+        let path = w.reader.path.clone().expect("the note has a path");
+        let run = w
+            .reader
+            .bridge
+            .as_mut()
+            .expect("a bridge")
+            .check_me(&path)
+            .expect("a run");
+        let key = w.reader.note_key().expect("a note key").to_owned();
+        (key, run)
+    });
+    assert_eq!(key, id_a, "the run belongs to the open note");
+    ws.update(cx, |w, _| {
+        let _ = w.reader.bridge.as_mut().expect("a bridge").finish(
+            run.clone(),
+            Err(delu_ai::LlmError::Network(
+                "the model could not be reached".into(),
+            )),
+        );
+    });
+    ws.update(cx, |w, _| w.seed_run_for_test(&key));
+    ws.update(cx, |w, cx| {
+        w.reader_finish_for_test(
+            &key,
+            run,
+            "mock",
+            "check_me",
+            0,
+            Err(delu_ai::LlmError::Network(
+                "the model could not be reached".into(),
+            )),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader
+                .error()
+                .is_some_and(|e| e.contains("couldn't reach")),
+            "the failure waits on A: {}",
+            reader_line(w)
+        );
+        assert!(w.reader.troubled(), "A still has the worried mark");
+    });
+    assert!(log.notes().is_empty(), "a discarded call sends nothing");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A manual network failure offers one Try again action, and nothing calls the model until a
+/// person clicks it. Today there is no toast, so the click finds no action.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_manual_network_failure_offers_try_again(cx: &mut TestAppContext) {
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), a.to_owned())]);
+    draw(cx, &ws, (390., 844.));
+    let log = recording_bridge(&ws, cx);
+    let (key, run) = ws.update(cx, |w, _| {
+        let path = w.reader.path.clone().expect("the note has a path");
+        let run = w
+            .reader
+            .bridge
+            .as_mut()
+            .expect("a bridge")
+            .check_me(&path)
+            .expect("a run");
+        let key = w.reader.note_key().expect("a note key").to_owned();
+        (key, run)
+    });
+    ws.update(cx, |w, _| {
+        let _ = w.reader.bridge.as_mut().expect("a bridge").finish(
+            run.clone(),
+            Err(delu_ai::LlmError::Network(
+                "the model could not be reached".into(),
+            )),
+        );
+    });
+    ws.update(cx, |w, _| w.seed_run_for_test(&key));
+    ws.update(cx, |w, cx| {
+        w.reader_finish_for_test(
+            &key,
+            run,
+            "mock",
+            "check_me",
+            0,
+            Err(delu_ai::LlmError::Network(
+                "the model could not be reached".into(),
+            )),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles.iter().any(|t| t.contains("couldn't reach")),
+        "the failure is also a toast: {titles:?}"
+    );
+    assert!(log.notes().is_empty(), "no automatic retry");
+    let clicked = ws.update_in(cx, |_, window, cx| {
+        crate::design::toast::click_action(window, cx, "Try again")
+    });
+    assert!(clicked, "the toast offers Try again");
+    cx.run_until_parked();
+    settle_reader(&ws, cx);
+    assert_eq!(log.notes().len(), 1, "one more call, only on the click");
+}
+
+/// A streamed Check me logs when its first card landed, alongside the usage the provider sent.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_manual_read_logs_its_first_card(cx: &mut TestAppContext) {
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), a.to_owned())]);
+    draw(cx, &ws, (390., 844.));
+    let log = recording_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    // The executor's test clock drives both durations through settle_reader: no real-clock read.
+    settle_reader(&ws, cx);
+    assert_eq!(log.notes().len(), 1, "one call was sent");
+    let call = cx
+        .update(|_, _cx| crate::delu_reader::decide::last_call_for_test())
+        .expect("the call was logged");
+    assert_eq!(call.task, "check_me");
+    assert!(
+        call.first_card_ms.is_some_and(|ms| ms <= call.ms),
+        "the first card was timed within the read: {:?} of {} ms",
+        call.first_card_ms,
+        call.ms
+    );
+    assert!(call.ms > 0, "the test clock advanced the read");
+}

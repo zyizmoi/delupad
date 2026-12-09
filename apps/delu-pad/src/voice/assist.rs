@@ -67,6 +67,7 @@ impl Workspace {
             task,
             model: model.to_owned(),
             ms,
+            first_card_ms: None,
             usage,
             cost_micro: cost,
             error,

@@ -8,6 +8,15 @@
 set -e
 here=${0:A:h}; repo=${here:h:h}
 # The whole web build (cargo, wasm-bindgen, wasm-opt) is one queued task (docs/development/build-queue.md).
+# One dev-only proxy port for the page, the CSP and the compiled provider URL. Release builds name no localhost.
+proxy_port=${DELU_PROXY_PORT:-8830}
+case "$proxy_port" in
+  ''|*[!0-9]*) echo "build.sh: DELU_PROXY_PORT must be a decimal port" >&2; exit 2 ;;
+esac
+if [ "${1:-}" = "--print-dev-connect" ]; then
+  if [ -n "${FAST:-}" ]; then print -r -- "http://127.0.0.1:$proxy_port http://localhost:$proxy_port"; fi
+  exit 0
+fi
 # A watcher (just web WATCH=1) stays a plain process; each rebuild it starts queues here.
 if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
   exec "$repo/scripts/queue.sh" zsh "$here/build.sh" "$@"
@@ -29,7 +38,11 @@ if [ -n "$FAST" ]; then features=(--features dev-proxy,dev-seed,debug-api); fi
 # The Perf HUD is a dev overlay: only a quick build that asks for it passes the feature
 # (`PERF_HUD=1`, set by scripts/web-dev.sh). The release build and CI's FAST build ask for nothing.
 if [ -n "$FAST" ] && [ -n "${PERF_HUD:-}" ]; then features+=(--features perf-hud); fi
-cargo build --profile $profile --target wasm32-unknown-unknown -p delu-pad --bin delu-pad "${features[@]}"
+if [ -n "$FAST" ]; then
+  DELU_PROXY_PORT=$proxy_port cargo build --profile $profile --target wasm32-unknown-unknown -p delu-pad --bin delu-pad "${features[@]}"
+else
+  cargo build --profile $profile --target wasm32-unknown-unknown -p delu-pad --bin delu-pad "${features[@]}"
+fi
 "$wb" --target web --no-typescript --out-name delu_pad --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/delu-pad.wasm"
 if [ -z "$FAST" ] && command -v wasm-opt > /dev/null; then
   wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types \
@@ -57,7 +70,7 @@ sed "s|name=\"delu-version\" content=\"[^\"]*\"|name=\"delu-version\" content=\"
 cp "$here/icons/favicon.ico" "$out/favicon.ico"
 # CSP: hash every inline script of the page (they change with the file, so the hashes are computed here), and
 # let quick builds, never the release, reach the dev proxy. The release page names no localhost.
-dev_connect=""; if [ -n "$FAST" ]; then dev_connect="http://127.0.0.1:8830 http://localhost:8830"; else cp "$here/_headers" "$out/_headers"; fi
+dev_connect=""; if [ -n "$FAST" ]; then dev_connect="http://127.0.0.1:$proxy_port http://localhost:$proxy_port"; else cp "$here/_headers" "$out/_headers"; fi
 python3 - "$out/index.html" "$dev_connect" <<'PY'
 import base64, hashlib, re, sys
 path, dev = sys.argv[1], sys.argv[2]
