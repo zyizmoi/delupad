@@ -1051,6 +1051,9 @@ pub(super) struct TextDrag {
     /// A look changed under the held drag; rebuild after the frame that shapes
     /// the new look, so the rebuild reads the fresh line layouts.
     look_refresh_pending: bool,
+    /// The stable layout and page scroll under the unmoved pointer; a change
+    /// means the slot's legend moved and the preview must re-read once settled.
+    look_layout: Option<(usize, u32, u32, u32)>,
     /// The text layout (its row storage) the preview's slot was last read on:
     /// a look re-read waits until the new layout has stopped replacing it.
     /// The layout key the shown slot was last read on.
@@ -1094,6 +1097,7 @@ impl TextDrag {
             forced_frames: 0,
             look_generation: crate::themes::generation(),
             look_refresh_pending: false,
+            look_layout: None,
             look_read: None,
             layout_refresh_pending: false,
             window_size: Size::default(),
@@ -4205,6 +4209,8 @@ impl Editor {
                 d.at,
                 d.window_size != size_now,
             );
+            let layout_key = self.look_key(d.source.anchor.block);
+            let layout_moved = d.look_layout != layout_key;
             if look_changed && !look_pending {
                 if let Some(d) = self.text_drag.as_mut() {
                     d.look_refresh_pending = true;
@@ -4212,12 +4218,13 @@ impl Editor {
                 window.request_animation_frame();
                 return;
             }
-            if look_changed || look_pending || size_moved {
+            if look_changed || look_pending || size_moved || layout_moved {
                 let source = d.source;
                 if let Some(d) = self.text_drag.as_mut() {
                     d.look_generation = generation;
                     d.look_refresh_pending = false;
                     d.window_size = size_now;
+                    d.look_layout = layout_key;
                 }
                 // The pointer has not moved. If the reflow still puts it on the
                 // source paragraph, re-read the one slot on the fresh legend;
