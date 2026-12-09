@@ -51,6 +51,20 @@ pub(super) enum Phase {
     Moving,
 }
 
+/// Where the held run will go. Home is not a move: the run's own place, where the drop edits
+/// nothing (the held paragraph is the document's own, the run tinted where it was).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    Home,
+    At(Pos),
+}
+
+/// The same gesture slop the recognizer uses for its long press (8 px): a pointer this close to
+/// the press is still home, for touch and mouse, at the lift and on the way back.
+fn home_slop() -> f64 {
+    f64::from(f32::from(gpui::GestureTuning::default().touch_slop))
+}
+
 /// One word of the run in the shape it will have after the drop. `at` is the
 /// target place relative to the run's first glyph; `leg` carries the glide from
 /// the previous shape into this one, using reflow_anim's spring.
@@ -168,6 +182,9 @@ pub(super) struct PreviewFrame {
     /// Built from the pre-lift layout before the stable layout existed; the
     /// next frame's slot replaces it.
     pub provisional: bool,
+    /// The run is at its own place: the preview is the document's own paragraph with the run
+    /// tinted where it was, and the drop makes no edit.
+    pub home: bool,
 }
 
 /// The stable index and byte length of the span the drop inserts at the slot.
@@ -199,11 +216,35 @@ impl PreviewFrame {
         }
     }
 
+    /// Whether a stable byte edge is the run's own seam: the deletion point and the two sides
+    /// of the space the source seam joined. Both sides of that space are home.
+    fn home_edge(&self, stable: usize) -> bool {
+        let seam = self.real_to_stable(self.run.start);
+        let b = self.stable.text.as_bytes();
+        let space = if b.get(seam) == Some(&b' ') {
+            Some(seam)
+        } else if seam > 0 && b.get(seam - 1) == Some(&b' ') {
+            Some(seam - 1)
+        } else {
+            None
+        };
+        if let Some(k) = space
+            && (stable == k || stable == k + 1)
+        {
+            return true;
+        }
+        stable == seam
+    }
+
     /// A document byte as a byte of the preview text: the run's bytes map into
     /// `carried`; text before the insertion stays, after it shifts by the run.
     /// At the insertion itself a range's end stays before the run and its start
     /// follows it, so a word at the slot keeps its mark after the run.
     pub(super) fn map_real(&self, real: usize, is_end: bool) -> usize {
+        if self.home {
+            // The preview is the document's own paragraph: every byte is where it was.
+            return real;
+        }
         let run_len = self.run.end.saturating_sub(self.run.start);
         let carried_len = self.carried.end.saturating_sub(self.carried.start);
         // A start exactly at the run's end is after it; an end there includes
@@ -242,6 +283,9 @@ impl PreviewFrame {
         doc: &str,
         out: &str,
     ) -> Option<Range<usize>> {
+        if self.home {
+            return (out.get(range.clone()) == doc.get(range.clone())).then_some(range);
+        }
         let a = self.map_real(range.start, false);
         let b = self.map_real(range.end, true);
         (a <= b && out.get(a..b) == doc.get(range)).then_some(a..b)
@@ -2222,6 +2266,7 @@ impl Editor {
             insert_at,
             insert_len,
             provisional,
+            home: false,
         })
     }
 
@@ -2296,64 +2341,135 @@ impl Editor {
         Some(best)
     }
 
-    /// The drop slot for the held same-block preview: the stable layout's word
-    /// edge under the pointer, mapped back to the document's bytes.
-    fn preview_slot_at(&self, at: Point<Pixels>) -> Option<Pos> {
+    /// The drop slot for the held same-block preview: home inside the gesture slop, else the
+    /// stable layout's word edge under the pointer. The run's own seam is home, and a slot the
+    /// move refuses is home too — never the neighbouring edge a fallback would pick.
+    fn preview_slot_at(&self, at: Point<Pixels>) -> Option<Slot> {
         let d = self.text_drag.as_ref()?;
         let p = d.preview.as_ref()?;
+        if (at - d.press).magnitude() <= home_slop() {
+            return Some(Slot::Home);
+        }
         let cache = self.cache.borrow();
         let l = cache.get(&p.block)?;
         let old = p.real_to_stable(p.slot.offset);
         let stable = self.edge_near(l, &p.stable.text, at, Some(old))?;
-        let pos = Pos::new(p.block, p.stable_to_real(stable));
-        self.core
+        let real = p.stable_to_real(stable);
+        if p.home_edge(stable) || (real >= p.run.start && real <= p.run.end) {
+            return Some(Slot::Home);
+        }
+        let pos = Pos::new(p.block, real);
+        if self
+            .core
             .can_move_range((d.source.anchor, d.source.head), pos)
-            .then_some(pos)
+        {
+            Some(Slot::At(pos))
+        } else {
+            Some(Slot::Home)
+        }
     }
 
-    /// A first slot for the lift, from the pre-lift layout: the pointer's word
-    /// edge when the move accepts it, else the accepted word edge nearest the
-    /// pointer. The next frame replaces it with the stable layout's slot.
-    fn preview_provisional_slot(&self, at: Point<Pixels>) -> Option<Pos> {
+    /// A first slot for the lift, from the pre-lift layout: home inside the gesture slop or on
+    /// the run's own seam (the edges the move refuses), else the pointer's word edge when the
+    /// move accepts it. The next frame replaces it with the stable layout's slot.
+    fn preview_provisional_slot(&self, at: Point<Pixels>) -> Option<Slot> {
         let d = self.text_drag.as_ref()?;
         let source = d.source;
         let block = source.anchor.block;
         if block != source.head.block {
             return None;
         }
+        if (at - d.press).magnitude() <= home_slop() {
+            return Some(Slot::Home);
+        }
         let cache = self.cache.borrow();
         let l = cache.get(&block)?;
         let text = self.core.text_of(block)?.text.clone();
+        let len = text.len();
+        let s = source.anchor.offset.min(source.head.offset).min(len);
+        let e = source.anchor.offset.max(source.head.offset).min(len);
         if let Some(o) = self.edge_near(l, &text, at, None) {
+            // The run's own place, and the spaces the source seam joins to its neighbours,
+            // are home: no move, not the nearest accepted neighbour.
+            let at_run = o >= s && o <= e;
+            let space_before = o < s
+                && text
+                    .get(o..s)
+                    .is_some_and(|w| w.chars().all(char::is_whitespace));
+            let space_after = o > e
+                && text
+                    .get(e..o)
+                    .is_some_and(|w| w.chars().all(char::is_whitespace));
             let pos = Pos::new(block, o);
-            if self.core.can_move_range((source.anchor, source.head), pos) {
-                return Some(pos);
+            if !(at_run || space_before || space_after)
+                && self.core.can_move_range((source.anchor, source.head), pos)
+            {
+                return Some(Slot::At(pos));
             }
+            return Some(Slot::Home);
         }
-        let mut edges = vec![0, text.len()];
-        for (i, c) in text.char_indices() {
-            if c.is_whitespace() {
-                edges.push(i);
-                edges.push(i + c.len_utf8());
-            }
-        }
-        edges.sort_unstable();
-        edges.dedup();
-        edges.retain(|o| text_reflow::is_word_edge(&text, *o));
-        edges
+        Some(Slot::Home)
+    }
+
+    /// Any accepted destination: only its source side is read (the stable paragraph the slot
+    /// hit test uses), so any accepted slot serves home's. None when the run is the whole block.
+    fn far_slot(&self, source: Selection) -> Option<Pos> {
+        let id = source.anchor.block;
+        let len = self.core.len_of(id);
+        [Pos::new(id, len), Pos::new(id, 0)]
             .into_iter()
-            .filter(|o| {
-                self.core
-                    .can_move_range((source.anchor, source.head), Pos::new(block, *o))
+            .find(|to| self.core.can_move_range((source.anchor, source.head), *to))
+    }
+
+    /// The home frame: the document's own paragraph with the run tinted where it was, and the
+    /// paragraph without the run as the stable companion the slot hit test reads.
+    fn home_preview_frame(&self, source: Selection, provisional: bool) -> Option<PreviewFrame> {
+        let id = source.anchor.block;
+        if id != source.head.block {
+            return None;
+        }
+        let text = self.core.block(id)?.text.clone();
+        let len = self.core.len_of(id);
+        let raw = Self::ordered_run(source);
+        let run = raw.start.min(len)..raw.end.min(len);
+        let stable = self
+            .far_slot(source)
+            .and_then(|far| self.core.apply_move((source.anchor, source.head), far))
+            .and_then(|p| {
+                p.stable
+                    .iter()
+                    .find(|(b, _)| *b == id)
+                    .map(|(_, t)| t.clone())
             })
-            .min_by(|a, b| {
-                let d = |o: &usize| {
-                    let p = l.position_for(*o);
-                    f32::from(p.x - at.x).abs() + f32::from(p.y - at.y).abs()
-                };
-                d(a).total_cmp(&d(b))
-            })
-            .map(|o| Pos::new(block, o))
+            // The run is the whole block: no move exists, so every edge is home anyway.
+            .unwrap_or_else(|| text.clone());
+        let seam = stable.len() as isize - len as isize + (run.end - run.start) as isize;
+        Some(PreviewFrame {
+            block: id,
+            slot: Pos::new(id, run.start),
+            stable,
+            text,
+            carried: run.clone(),
+            run,
+            seam,
+            insert_at: 0,
+            insert_len: 0,
+            provisional,
+            home: true,
+        })
+    }
+
+    /// The frame for a slot: home's own paragraph, or the drop's paragraph at an aimed edge.
+    fn frame_for_slot(
+        &self,
+        source: Selection,
+        slot: Slot,
+        provisional: bool,
+    ) -> Option<PreviewFrame> {
+        match slot {
+            Slot::Home => self.home_preview_frame(source, provisional),
+            Slot::At(pos) => self.preview_frame_at(source, pos, provisional),
+        }
     }
 
     /// Begin (or return to) the same-block preview at `at`; true when it is
@@ -2373,14 +2489,14 @@ impl Editor {
                     }
                     d.preview
                         .as_ref()
-                        .map(|p| p.slot)
+                        .map(|p| if p.home { Slot::Home } else { Slot::At(p.slot) })
                         .or_else(|| self.preview_provisional_slot(at))
                         .map(|slot| (s, slot))
                 })
         }) else {
             return false;
         };
-        let Some(frame) = self.preview_frame_at(source, slot, true) else {
+        let Some(frame) = self.frame_for_slot(source, slot, true) else {
             return false;
         };
         let Some(d) = self.text_drag.as_mut() else {
@@ -2388,7 +2504,10 @@ impl Editor {
         };
         d.at = at;
         d.phase = Phase::Moving;
-        d.target = Some(slot);
+        d.target = match slot {
+            Slot::At(pos) => Some(pos),
+            Slot::Home => None,
+        };
         d.preview = Some(frame);
         d.reflow = None;
         d.gap_reflow = None;
@@ -2421,21 +2540,23 @@ impl Editor {
         let Some(slot) = self.preview_slot_at(at) else {
             return;
         };
-        if !provisional
-            && self
-                .text_drag
+        let now = self.text_drag.as_ref().and_then(|d| {
+            d.preview
                 .as_ref()
-                .and_then(|d| d.preview.as_ref())
-                .is_some_and(|p| p.slot == slot)
-        {
+                .map(|p| if p.home { Slot::Home } else { Slot::At(p.slot) })
+        });
+        if !provisional && now == Some(slot) {
             return;
         }
-        let Some(frame) = self.preview_frame_at(source, slot, false) else {
+        let Some(frame) = self.frame_for_slot(source, slot, false) else {
             return;
         };
         if let Some(d) = self.text_drag.as_mut() {
             d.preview = Some(frame);
-            d.target = Some(slot);
+            d.target = match slot {
+                Slot::At(pos) => Some(pos),
+                Slot::Home => None,
+            };
             d.shape_calls += 1;
         }
         cx.notify();
@@ -2507,17 +2628,25 @@ impl Editor {
         let Some(slot) = self.preview_slot_at(at) else {
             return true;
         };
-        let changed = self
-            .text_drag
-            .as_ref()
-            .and_then(|d| d.preview.as_ref())
-            .is_some_and(|p| p.slot != slot || p.provisional);
-        if changed
-            && let Some(frame) = self.preview_frame_at(source, slot, false)
+        let changed = self.text_drag.as_ref().and_then(|d| {
+            d.preview.as_ref().map(|p| {
+                p.provisional
+                    || if p.home {
+                        slot != Slot::Home
+                    } else {
+                        slot != Slot::At(p.slot)
+                    }
+            })
+        });
+        if changed == Some(true)
+            && let Some(frame) = self.frame_for_slot(source, slot, false)
             && let Some(d) = self.text_drag.as_mut()
         {
             d.preview = Some(frame);
-            d.target = Some(slot);
+            d.target = match slot {
+                Slot::At(pos) => Some(pos),
+                Slot::Home => None,
+            };
             d.shape_calls += 1;
             cx.notify();
         }
@@ -2899,7 +3028,12 @@ impl Editor {
                 // The same-block preview's one slot, verbatim: never a second
                 // hit test on the moved words. Otherwise main's cross-block gap.
                 if let Some(p) = d.preview.as_ref() {
-                    Some(p.slot)
+                    if p.home {
+                        // Home is not a move: the release edits nothing at all.
+                        None
+                    } else {
+                        Some(p.slot)
+                    }
                 } else {
                     debug_assert!(
                         d.gap_reflow
@@ -3152,17 +3286,25 @@ impl Editor {
                     && self.pointer_in_block(source.anchor.block, at)
                     && let Some(slot) = self.preview_slot_at(at)
                 {
-                    let changed = self
-                        .text_drag
-                        .as_ref()
-                        .and_then(|d| d.preview.as_ref())
-                        .is_some_and(|p| p.slot != slot || p.provisional);
-                    if changed
-                        && let Some(frame) = self.preview_frame_at(source, slot, false)
+                    let changed = self.text_drag.as_ref().and_then(|d| {
+                        d.preview.as_ref().map(|p| {
+                            p.provisional
+                                || if p.home {
+                                    slot != Slot::Home
+                                } else {
+                                    slot != Slot::At(p.slot)
+                                }
+                        })
+                    });
+                    if changed == Some(true)
+                        && let Some(frame) = self.frame_for_slot(source, slot, false)
                         && let Some(d) = self.text_drag.as_mut()
                     {
                         d.preview = Some(frame);
-                        d.target = Some(slot);
+                        d.target = match slot {
+                            Slot::At(pos) => Some(pos),
+                            Slot::Home => None,
+                        };
                         d.shape_calls += 1;
                         cx.notify();
                     }
@@ -3398,6 +3540,20 @@ impl Editor {
             .preview
             .as_ref()
             .map(|p| p.stable_to_real(stable))
+    }
+
+    /// Test-only: the held frame is home (the run's own place; the drop edits nothing).
+    pub(crate) fn text_drag_preview_home_debug(&self) -> Option<bool> {
+        self.text_drag.as_ref()?.preview.as_ref().map(|p| p.home)
+    }
+
+    /// Test-only: a document byte as a byte of the without-run paragraph.
+    pub(crate) fn text_drag_preview_stable_of_real_debug(&self, real: usize) -> Option<usize> {
+        self.text_drag
+            .as_ref()?
+            .preview
+            .as_ref()
+            .map(|p| p.real_to_stable(real))
     }
 
     /// The same-block held frame: its block, the drop byte and the tinted run.
