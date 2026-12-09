@@ -11529,6 +11529,134 @@ fn block_with_text(
     })
 }
 
+/// The drop's text built from the stable paragraph and the run at `at`, with
+/// the destination seams the move adds: a space where two non-spaces meet.
+fn v4_expected_with_run(stable: &str, at: usize, run: &str) -> String {
+    let at = at.min(stable.len());
+    let before = stable[..at].chars().next_back();
+    let after = stable[at..].chars().next();
+    let first = run.chars().next();
+    let last = run.chars().next_back();
+    let mut out = String::with_capacity(stable.len() + run.len() + 2);
+    out.push_str(&stable[..at]);
+    if before.is_some_and(|c| !c.is_whitespace()) && first.is_some_and(|c| !c.is_whitespace()) {
+        out.push(' ');
+    }
+    out.push_str(run);
+    if last.is_some_and(|c| !c.is_whitespace()) && after.is_some_and(|c| !c.is_whitespace()) {
+        out.push(' ');
+    }
+    out.push_str(&stable[at..]);
+    out
+}
+
+/// The two sides of one whitespace character are the same visual slot; the
+/// edged pointer may land on either.
+fn v4_same_slot(stable: &str, a: usize, b: usize) -> bool {
+    a == b
+        || (a.min(b) + 1 == a.max(b)
+            && stable
+                .get(a.min(b)..a.max(b))
+                .is_some_and(|s| s.chars().all(char::is_whitespace)))
+}
+
+/// How the pointer's slot should be read for this call: the normal aim, the
+/// look-refresh rule (re-read only while the pointer is on the source row), or
+/// the kept slot (a scroll does not re-read).
+#[derive(Clone, Copy, PartialEq)]
+enum V4SlotRule {
+    Aim,
+    Look,
+    Keep,
+}
+
+fn v4_word_edge(text: &str, offset: usize) -> bool {
+    offset <= text.len()
+        && (offset == 0
+            || offset == text.len()
+            || text[..offset]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace)
+            || text[offset..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace))
+}
+
+/// The slot the editor's hit test reads at `at`, from the stable layout and
+/// text alone: the nearest word edge on the pointer's row, keeping the old
+/// edge when it is within a pixel of the nearest.
+fn v4_edge_near(
+    l: &crate::editor::text::TextLayout,
+    text: &str,
+    at: gpui::Point<gpui::Pixels>,
+    old: Option<usize>,
+) -> Option<usize> {
+    let top = l.bounds.top();
+    let bottom = l.bounds.bottom();
+    let y = at.y.clamp(top, bottom - px(0.5));
+    let row = l.row_at_y(y - top);
+    let range = l.row_range(row)?;
+    let mut edges = vec![range.start, range.end];
+    let slice = text.get(range.clone())?;
+    for (i, c) in slice.char_indices() {
+        if c.is_whitespace() {
+            edges.push(range.start + i);
+            edges.push(range.start + i + c.len_utf8());
+        }
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    edges.retain(|o| v4_word_edge(text, *o));
+    if edges.is_empty() {
+        return None;
+    }
+    let x_of = |o: usize| {
+        if o == range.end {
+            l.position_at_row_end(o).x
+        } else {
+            l.position_for(o).x
+        }
+    };
+    let mut best = edges[0];
+    let mut best_d = (x_of(best) - at.x).abs();
+    for &o in &edges[1..] {
+        let d = (x_of(o) - at.x).abs();
+        if d < best_d {
+            best = o;
+            best_d = d;
+        }
+    }
+    if let Some(old) = old
+        && edges.contains(&old)
+        && (x_of(old) - at.x).abs() <= best_d + px(1.)
+    {
+        return Some(old);
+    }
+    Some(best)
+}
+
+/// The editor's `pointer_in_block`: the block's painted row decides.
+fn v4_pointer_in_block(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    at: gpui::Point<gpui::Pixels>,
+) -> bool {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let within = |b: gpui::Bounds<gpui::Pixels>| at.y >= b.top() && at.y <= b.bottom();
+        if let Some(b) = e.block_bounds.borrow().get(&block) {
+            return within(*b);
+        }
+        e.cache
+            .borrow()
+            .get(&block)
+            .is_some_and(|l| within(l.bounds))
+    })
+}
+
 /// One same-block move: hold `run` in the block that contains it, aim at the
 /// word edge of `slot` in the paragraph without the run, then require every
 /// painted glyph of the held frame to equal the dropped one within 0.5 px.
@@ -11540,7 +11668,8 @@ fn v4_accept_move(
     slot: &str,
     width: f32,
     level: crate::design::motion::Level,
-    change: impl FnOnce(&Entity<Workspace>, &mut VisualTestContext, f32) -> f32,
+    check_slot: bool,
+    change: impl FnOnce(&Entity<Workspace>, &mut VisualTestContext, f32) -> (f32, V4SlotRule),
 ) {
     use crate::design::motion;
     motion::set_test_level(Some(level));
@@ -11562,6 +11691,15 @@ fn v4_accept_move(
     );
     draw(cx, &ws, (width, 900.));
     assert!(text_drag_active(&ws, cx), "the run is held in {run:?}");
+    let old_stable = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_stable_slot_debug()
+        })
+        .expect("the lifted preview's slot");
     let stable = ws
         .read_with(cx, |w, cx| {
             w.editor
@@ -11583,28 +11721,95 @@ fn v4_accept_move(
     });
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (width, 900.));
-    let width = change(&ws, cx, width);
+    // The slot after the aim is the one a look change starts from.
+    let pre_change_stable = ws
+        .read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_stable_slot_debug()
+        })
+        .expect("the aimed preview's slot");
+    let (width, rule) = change(&ws, cx, width);
     draw(cx, &ws, (width, 900.));
-    let (_, slot_pos, _) = ws
+    let in_block = v4_pointer_in_block(&ws, cx, block, aim);
+    let base_old = if rule == V4SlotRule::Aim {
+        old_stable
+    } else {
+        pre_change_stable
+    };
+    let desired = if rule == V4SlotRule::Aim || (rule == V4SlotRule::Look && in_block) {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&block).expect("the stable layout");
+            v4_edge_near(l, &stable.text, aim, Some(base_old))
+        })
+    } else {
+        Some(base_old)
+    }
+    .unwrap_or(base_old);
+    let desired_doc = ws
         .read_with(cx, |w, cx| {
             w.editor
                 .as_ref()
                 .expect("the note")
                 .read(cx)
-                .text_drag_preview_debug()
+                .text_drag_preview_real_debug(desired)
         })
-        .expect("the same-block preview");
-    let (preview_text, carried) = ws
-        .read_with(cx, |w, cx| {
-            w.editor
-                .as_ref()
-                .expect("the note")
-                .read(cx)
-                .text_drag_preview_texts_debug()
-        })
-        .map(|(_, _, text, carried)| (text, carried))
-        .expect("the same-block preview");
+        .unwrap_or(desired);
+    let accepted = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.core.can_move_range(
+            (
+                delu_doc::editor::core::Pos::new(block, at),
+                delu_doc::editor::core::Pos::new(block, at + run_len),
+            ),
+            delu_doc::editor::core::Pos::new(block, desired_doc),
+        )
+    });
+    let selected = if rule == V4SlotRule::Keep {
+        pre_change_stable
+    } else if accepted {
+        desired
+    } else {
+        base_old
+    };
+    let (preview_stable, slot_pos, preview_texts) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (
+            e.text_drag_preview_stable_slot_debug(),
+            e.text_drag_preview_debug().map(|(_, o, _)| o),
+            e.text_drag_preview_texts_debug()
+                .map(|(_, _, text, carried)| (text, carried)),
+        )
+    });
+    let (preview_text, carried) = preview_texts.expect("the same-block preview");
+    let slot_pos = slot_pos.expect("the same-block preview");
     let preview_plain = preview_text.plain_text();
+    if check_slot {
+        assert_eq!(
+            preview_stable,
+            Some(selected),
+            "the slot is the aimed edge {desired} (old {base_old}, accepted {accepted})"
+        );
+        let selected_doc = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_preview_real_debug(selected)
+            })
+            .unwrap_or(selected);
+        assert_eq!(slot_pos, selected_doc, "the drop byte is the selected edge");
+        let expected_plain = v4_expected_with_run(&stable.text, selected, run);
+        assert_eq!(
+            preview_plain, expected_plain,
+            "the held text is the stable text plus the run at the selected edge"
+        );
+    }
     let doc_text = body_text(&ws, cx, block);
     let slot_pos = slot_pos.min(doc_text.len());
     let at_edge = slot_pos == 0
@@ -11718,7 +11923,8 @@ fn text_drag_v4_every_draggable_kind_held_is_dropped(cx: &mut TestAppContext) {
             "copying",
             1000.,
             Level::Off,
-            |_, _, w| w,
+            true,
+            |_, _, w| (w, V4SlotRule::Aim),
         );
     }
     // The second base style: the same list kinds through list_item_feishu.
@@ -11733,7 +11939,8 @@ fn text_drag_v4_every_draggable_kind_held_is_dropped(cx: &mut TestAppContext) {
             "copying",
             1000.,
             Level::Off,
-            |_, _, w| w,
+            true,
+            |_, _, w| (w, V4SlotRule::Aim),
         );
     }
     crate::settings::set_base(false);
@@ -11773,6 +11980,15 @@ fn text_drag_v4_phone_emulator_cases_compare_glyphs(cx: &mut TestAppContext) {
             });
             draw(cx, &ws, (390., 844.));
             assert!(text_drag_active(&ws, cx), "{run:?}: the long press holds");
+            let old_stable = ws
+                .read_with(cx, |w, cx| {
+                    w.editor
+                        .as_ref()
+                        .expect("the note")
+                        .read(cx)
+                        .text_drag_preview_stable_slot_debug()
+                })
+                .expect("the lifted slot");
             let stable = ws
                 .read_with(cx, |w, cx| {
                     w.editor
@@ -11801,9 +12017,12 @@ fn text_drag_v4_phone_emulator_cases_compare_glyphs(cx: &mut TestAppContext) {
             draw(cx, &ws, (390., 844.));
             let preview_plain = ws.read_with(cx, |w, cx| {
                 let e = w.editor.as_ref().expect("the note").read(cx);
-                e.text_drag_preview_texts_debug()
-                    .map(|(_, _, t, _)| t.plain_text())
-                    .expect("the preview")
+                (
+                    e.text_drag_preview_stable_slot_debug(),
+                    e.text_drag_preview_debug().map(|(_, o, _)| o),
+                    e.text_drag_preview_texts_debug()
+                        .map(|(_, _, text, carried)| (text, carried)),
+                )
             });
             let held = painted_glyphs_at(&ws, cx, block, (390., 844.));
             assert!(
@@ -12006,6 +12225,19 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
             });
             assert!(!aims.is_empty(), "run {ri} has slots");
             for (ei, aim) in aims.iter().enumerate() {
+                // The slot rule: the nearest word edge on the pointer's row;
+                // the two sides of one space are one visual slot; a move the
+                // source refuses keeps the shown slot. The expected text is
+                // built from the stable paragraph plus the run, never the preview.
+                let old_stable = ws
+                    .read_with(cx, |w, cx| {
+                        w.editor
+                            .as_ref()
+                            .expect("the note")
+                            .read(cx)
+                            .text_drag_preview_stable_slot_debug()
+                    })
+                    .expect("the shown slot");
                 cx.simulate_mouse_move(
                     *aim,
                     Some(gpui::MouseButton::Left),
@@ -12014,10 +12246,49 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                 draw(cx, &ws, (width, 900.));
                 let (preview_plain, carried) = ws.read_with(cx, |w, cx| {
                     let e = w.editor.as_ref().expect("the note").read(cx);
-                    e.text_drag_preview_texts_debug()
-                        .map(|(_, _, t, c)| (t.plain_text(), c))
-                        .expect("the preview")
+                    e.core.can_move_range(
+                        (
+                            delu_doc::editor::core::Pos::new(block, at),
+                            delu_doc::editor::core::Pos::new(block, at + run.len()),
+                        ),
+                        delu_doc::editor::core::Pos::new(block, desired_doc),
+                    )
                 });
+                let selected = if accepted { desired } else { old_stable };
+                let (preview_stable, slot_pos, preview_texts) = ws.read_with(cx, |w, cx| {
+                    let e = w.editor.as_ref().expect("the note").read(cx);
+                    (
+                        e.text_drag_preview_stable_slot_debug(),
+                        e.text_drag_preview_debug().map(|(_, o, _)| o),
+                        e.text_drag_preview_texts_debug()
+                            .map(|(_, _, t, c)| (t.plain_text(), c)),
+                    )
+                });
+                assert_eq!(
+                    preview_stable,
+                    Some(selected),
+                    "run {ri} slot {ei}: the slot is the aimed edge {desired} (old {old_stable}, accepted {accepted})"
+                );
+                let selected_doc = ws
+                    .read_with(cx, |w, cx| {
+                        w.editor
+                            .as_ref()
+                            .expect("the note")
+                            .read(cx)
+                            .text_drag_preview_real_debug(selected)
+                    })
+                    .unwrap_or(selected);
+                assert_eq!(
+                    slot_pos.expect("the drop byte"),
+                    selected_doc,
+                    "run {ri} slot {ei}: the drop byte is the selected edge"
+                );
+                let (preview_plain, carried) = preview_texts.expect("the preview");
+                assert_eq!(
+                    preview_plain,
+                    v4_expected_with_run(&stable_text, selected, run),
+                    "run {ri} slot {ei}: the held text is the stable text plus the run at the selected edge"
+                );
                 let held = painted_glyphs_at(&ws, cx, block, (width, 900.));
                 assert!(
                     !held.is_empty(),
@@ -12112,7 +12383,8 @@ fn text_drag_v4_qa_a_e_every_size_and_level(cx: &mut TestAppContext) {
                     slot,
                     width,
                     level,
-                    |_, _, w| w,
+                    true,
+                    |_, _, w| (w, V4SlotRule::Aim),
                 );
             }
         }
@@ -12135,9 +12407,10 @@ fn text_drag_v4_held_is_dropped_after_look_changes(cx: &mut TestAppContext) {
         slot,
         1440.,
         Level::Off,
+        false,
         |_, _, w| {
             crate::themes::set_doc_size("large");
-            w
+            (w, V4SlotRule::Look)
         },
     );
     crate::themes::set_doc_size("");
@@ -12149,9 +12422,10 @@ fn text_drag_v4_held_is_dropped_after_look_changes(cx: &mut TestAppContext) {
         slot,
         1440.,
         Level::Off,
+        false,
         |_, _, w| {
             crate::themes::set_doc_size("18");
-            w
+            (w, V4SlotRule::Look)
         },
     );
     crate::themes::set_doc_size("");
@@ -12163,9 +12437,10 @@ fn text_drag_v4_held_is_dropped_after_look_changes(cx: &mut TestAppContext) {
         slot,
         1440.,
         Level::Off,
+        false,
         |_, _, w| {
             crate::themes::select("craft");
-            w
+            (w, V4SlotRule::Look)
         },
     );
     crate::themes::select("feishu");
@@ -12177,9 +12452,10 @@ fn text_drag_v4_held_is_dropped_after_look_changes(cx: &mut TestAppContext) {
         slot,
         1440.,
         Level::Off,
+        false,
         |ws, cx, w| {
             draw(cx, ws, (w - 120., 900.));
-            w - 120.
+            (w - 120., V4SlotRule::Look)
         },
     );
     v4_accept_move(
@@ -12190,13 +12466,14 @@ fn text_drag_v4_held_is_dropped_after_look_changes(cx: &mut TestAppContext) {
         slot,
         1440.,
         Level::Off,
+        false,
         |ws, cx, w| {
             ws.update(cx, |w, cx| {
                 if let Some(ed) = w.editor.clone() {
                     ed.update(cx, |e, _| e.page.scroll_by(px(40.)));
                 }
             });
-            w
+            (w, V4SlotRule::Keep)
         },
     );
 }

@@ -171,13 +171,17 @@ pub(super) struct PreviewFrame {
 }
 
 /// The stable index and byte length of the span the drop inserts at the slot.
-fn insertion_of(stable: &str, out: &str) -> (usize, isize) {
+/// The common suffix is capped at the carried run's end: without the cap it
+/// can run into the run's own last letters when they match the stable text
+/// before the slot ("the we are cat"), placing the insertion inside that word.
+fn insertion_of(stable: &str, out: &str, carried: &Range<usize>) -> (usize, isize) {
     let (a, b) = (stable.as_bytes(), out.as_bytes());
     let mut suffix = 0;
     let most = a.len().min(b.len());
     while suffix < most && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix] {
         suffix += 1;
     }
+    suffix = suffix.min(out.len().saturating_sub(carried.end));
     (a.len() - suffix, b.len() as isize - a.len() as isize)
 }
 
@@ -202,7 +206,14 @@ impl PreviewFrame {
     pub(super) fn map_real(&self, real: usize, is_end: bool) -> usize {
         let run_len = self.run.end.saturating_sub(self.run.start);
         let carried_len = self.carried.end.saturating_sub(self.carried.start);
-        if real >= self.run.start && real <= self.run.end {
+        // A start exactly at the run's end is after it; an end there includes
+        // it. A start at the run's start is inside; an end there is before.
+        let inside = if is_end {
+            real > self.run.start && real <= self.run.end
+        } else {
+            real >= self.run.start && real < self.run.end
+        };
+        if inside {
             return self.carried.start + (real - self.run.start).min(carried_len);
         }
         let stable = if real < self.run.start {
@@ -2199,7 +2210,7 @@ impl Editor {
         let len = self.core.len_of(id);
         let run = raw.start.min(len)..raw.end.min(len);
         let seam = stable.len() as isize - len as isize + (run.end - run.start) as isize;
-        let (insert_at, insert_len) = insertion_of(&stable.text, &text.text);
+        let (insert_at, insert_len) = insertion_of(&stable.text, &text.text, &carried);
         Some(PreviewFrame {
             block: id,
             slot,
