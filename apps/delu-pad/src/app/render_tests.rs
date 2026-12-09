@@ -12015,7 +12015,15 @@ fn text_drag_v4_phone_emulator_cases_compare_glyphs(cx: &mut TestAppContext) {
                 position: aim,
             });
             draw(cx, &ws, (390., 844.));
-            let preview_plain = ws.read_with(cx, |w, cx| {
+            let desired = ws
+                .read_with(cx, |w, cx| {
+                    let e = w.editor.as_ref().expect("the note").read(cx);
+                    let cache = e.cache.borrow();
+                    let l = cache.get(&block).expect("the stable layout");
+                    v4_edge_near(l, &stable.text, aim, Some(old_stable))
+                })
+                .unwrap_or(old_stable);
+            let (preview_stable, slot_pos, preview_texts) = ws.read_with(cx, |w, cx| {
                 let e = w.editor.as_ref().expect("the note").read(cx);
                 (
                     e.text_drag_preview_stable_slot_debug(),
@@ -12024,6 +12032,40 @@ fn text_drag_v4_phone_emulator_cases_compare_glyphs(cx: &mut TestAppContext) {
                         .map(|(_, _, text, carried)| (text, carried)),
                 )
             });
+            let (preview_text, _) = preview_texts.expect("the preview");
+            let preview_plain = preview_text.plain_text();
+            // The aimed edge, unless the move refuses it; the same place's
+            // other side (one space) may answer. The expected text is built
+            // from the stable paragraph plus the run at the selected edge.
+            let selected = if preview_stable.is_some_and(|s| v4_same_slot(&stable.text, s, desired))
+            {
+                preview_stable.expect("the slot")
+            } else {
+                old_stable
+            };
+            assert!(
+                v4_same_slot(&stable.text, preview_stable.expect("the slot"), desired),
+                "{run:?} at {scale}x: the slot is the aimed edge {desired}, got {preview_stable:?}"
+            );
+            let selected_doc = ws
+                .read_with(cx, |w, cx| {
+                    w.editor
+                        .as_ref()
+                        .expect("the note")
+                        .read(cx)
+                        .text_drag_preview_real_debug(selected)
+                })
+                .unwrap_or(selected);
+            assert_eq!(
+                slot_pos.expect("the drop byte"),
+                selected_doc,
+                "{run:?} at {scale}x: the drop byte is the selected edge"
+            );
+            assert_eq!(
+                preview_plain,
+                v4_expected_with_run(&stable.text, selected, run),
+                "{run:?} at {scale}x: the held text is the stable text plus the run"
+            );
             let held = painted_glyphs_at(&ws, cx, block, (390., 844.));
             assert!(
                 !held.is_empty(),
@@ -12244,7 +12286,24 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
                     gpui::Modifiers::none(),
                 );
                 draw(cx, &ws, (width, 900.));
-                let (preview_plain, carried) = ws.read_with(cx, |w, cx| {
+                let desired = ws
+                    .read_with(cx, |w, cx| {
+                        let e = w.editor.as_ref().expect("the note").read(cx);
+                        let cache = e.cache.borrow();
+                        let l = cache.get(&block).expect("the stable layout");
+                        v4_edge_near(l, &stable_text, *aim, Some(old_stable))
+                    })
+                    .unwrap_or(old_stable);
+                let desired_doc = ws
+                    .read_with(cx, |w, cx| {
+                        w.editor
+                            .as_ref()
+                            .expect("the note")
+                            .read(cx)
+                            .text_drag_preview_real_debug(desired)
+                    })
+                    .unwrap_or(desired);
+                let accepted = ws.read_with(cx, |w, cx| {
                     let e = w.editor.as_ref().expect("the note").read(cx);
                     e.core.can_move_range(
                         (
@@ -12476,6 +12535,132 @@ fn text_drag_v4_held_is_dropped_after_look_changes(cx: &mut TestAppContext) {
             (w, V4SlotRule::Keep)
         },
     );
+}
+
+/// A mark and a find hit on the word before the slot survive when the run ends
+/// in the same letters as that word: the insertion must not be found inside it.
+#[gpui::test]
+fn text_drag_v4_mark_beside_the_slot_survives(cx: &mut TestAppContext) {
+    use crate::delu_reader::marks::Mark;
+    use crate::design::motion;
+    use delu_annot::Kind;
+    motion::set_test_level(Some(motion::Level::Off));
+    for (i, (note, second_the)) in [
+        ("# N\n\nwe are the cat\n", false),
+        ("# N\n\nthe cat and the dog\n", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (ws, cx) = open_files(cx, &[(format!("beside-{i}"), note.to_owned())]);
+        draw(cx, &ws, (1440., 900.));
+        let block = block_with_text(&ws, cx, "cat");
+        let text = body_text(&ws, cx, block);
+        let (run, run_len) = if second_the {
+            let at = text.rfind("the").expect("the second the");
+            (at..at + 3, 3)
+        } else {
+            let at = text.find("we are").expect("the run");
+            (at..at + "we are".len(), "we are".len())
+        };
+        let run_text = text[run.clone()].to_owned();
+        let mark_at = text.find("the").expect("the word before the slot");
+        let mark = mark_at..mark_at + 3; // "the", the word before the slot
+        select_text(&ws, cx, block, run.start, run.start + run_len);
+        draw(cx, &ws, (1440., 900.));
+        let press = caret_point(&ws, cx, block, run.start + 1) + point(px(1.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            press + point(px(24.), px(0.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (1440., 900.));
+        let stable = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_preview_texts_debug()
+            })
+            .map(|(_, stable, _, _)| stable)
+            .expect("the preview");
+        let stable_at = stable.text.find("cat").expect("the slot");
+        let aim = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&block).expect("the stable layout");
+            l.position_for(stable_at) + point(px(1.), px(6.))
+        });
+        cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        let (slot_stable, preview_plain) = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            (
+                e.text_drag_preview_stable_slot_debug(),
+                e.text_drag_preview_texts_debug()
+                    .map(|(_, _, t, _)| t.plain_text())
+                    .expect("the preview"),
+            )
+        });
+        let expected = v4_expected_with_run(&stable.text, stable_at, &run_text);
+        assert_eq!(
+            preview_plain, expected,
+            "the held text is the stable plus the run"
+        );
+        assert!(
+            v4_same_slot(&stable.text, slot_stable.expect("the slot"), stable_at),
+            "the slot is the aimed edge"
+        );
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.as_ref().expect("the note").clone();
+            ed.update(cx, |e, cx| {
+                e.margin.by_block.insert(
+                    block.0,
+                    vec![Mark {
+                        ann: "before".into(),
+                        range: mark.clone(),
+                        kind: Kind::Comment,
+                        quote: text[mark.clone()].to_string(),
+                        at: 0,
+                    }],
+                );
+                e.set_find_hits_for_test(block, vec![mark.clone()]);
+                cx.notify();
+            });
+        });
+        let map = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .text_drag_preview_map(mark.clone())
+        });
+        assert_eq!(
+            map,
+            Some(0..3),
+            "the word before the slot maps to the preview's first word (case {i})"
+        );
+        let mapped = map.expect("the mapped word");
+        crate::editor::text::deco_probe::start();
+        draw(cx, &ws, (1440., 900.));
+        let deco = crate::editor::text::deco_probe::take();
+        for kind in ["mark", "find"] {
+            let got: Vec<_> = deco
+                .iter()
+                .filter(|(id, k, ..)| *id == block.0 && *k == kind)
+                .map(|(_, _, r, _, _)| r.clone())
+                .collect();
+            assert!(
+                got.contains(&mapped),
+                "{kind} on the word before the slot is painted (case {i}): {got:?}"
+            );
+        }
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+    }
+    motion::set_test_level(None);
 }
 
 /// Delu's underlines and author highlights, and find hits, are mapped through
