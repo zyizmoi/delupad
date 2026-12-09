@@ -1514,18 +1514,17 @@ impl Workspace {
             .child(icon("dl-search", 16., ink3))
             .child("Search or jump to\u{2026}")
             .children(crate::shortcuts::show_hints().then(|| {
-                div()
-                    .debug_selector(|| "sb-search-hint".into())
-                    .ml_auto()
-                    .px(px(5.))
-                    .py(px(3.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(c(Token::Rule2))
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(10.5))
-                    .line_height(px(10.5))
-                    .child(crate::shortcuts::keys("\u{2318} + K"))
+                crate::design::badge::key_hint_style(
+                    div()
+                        .debug_selector(|| "sb-search-hint".into())
+                        .ml_auto()
+                        .px(px(5.))
+                        .py(px(3.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(c(Token::Rule2)),
+                )
+                .child(crate::shortcuts::keys("\u{2318} + K"))
             }))
             .on_mouse_down(
                 MouseButton::Left,

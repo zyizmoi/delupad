@@ -4,13 +4,14 @@
 
 use super::settings::draw_until_view;
 use super::{
-    SIZES, a_card, assert_inside, draw, long_note, open, open_files, open_in_subfolder, open_page,
-    open_with_note, open_with_text, touch_device,
+    SIZES, a_card, assert_inside, caret_point, draw, long_note, open, open_files,
+    open_in_subfolder, open_page, open_with_note, open_with_text, select_text, text_block,
+    touch_device,
 };
-use crate::app::View;
+use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::settings::Page;
-use gpui::{TestAppContext, VisualTestContext, px};
+use gpui::{GlyphProbeEntry, Modifiers, MouseButton, TestAppContext, VisualTestContext, px};
 
 #[gpui::test]
 fn main_views_draw(cx: &mut TestAppContext) {
@@ -667,48 +668,199 @@ fn the_title_stays_whole_at_medium_widths(cx: &mut TestAppContext) {
     }
 }
 
-/// The Graph row's key hint is three separate glyphs: no fallback face may
-/// overdraw `⌘`, `⇧` and `G` on top of each other.
+fn graph_hint_probe(
+    cx: &mut VisualTestContext,
+    ws: &gpui::Entity<Workspace>,
+    size: (f32, f32),
+) -> Vec<GlyphProbeEntry> {
+    draw(cx, ws, size);
+    ws.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let mut last = Vec::new();
+    for _ in 0..16 {
+        gpui::start_glyph_probe();
+        ws.update(cx, |_, cx| cx.notify());
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let painted = gpui::take_glyph_probe();
+        if !painted.is_empty() {
+            last = painted;
+        }
+        if ran == 0 {
+            break;
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    last.retain(|entry| {
+        seen.insert((
+            entry.0, entry.1, entry.2, entry.3, entry.4, entry.5, entry.6, entry.7,
+        ))
+    });
+    last.into_iter()
+        .filter(|entry| entry.0 == crate::delu_shell::GRAPH_HINT_PROBE_TAG)
+        .collect()
+}
+
+/// The Graph hint is the picture, not three separated advances: the exact faces, glyph ids, ink
+/// rects and every frame of a text drag must be the same as the design's `⇧⌘G` at 10 px.
 #[gpui::test]
-fn graph_sidebar_shortcut_glyphs_are_separate(cx: &mut TestAppContext) {
-    let (ws, cx) = open(cx);
-    draw(cx, &ws, (1440., 900.));
+fn graph_sidebar_shortcut_is_shaped_in_the_key_faces(cx: &mut TestAppContext) {
+    let text = "\u{21e7}\u{2318}G";
+    let (ws, cx) = open_with_text(cx, "# Parking\n\none two three four five six\n");
     let cap = cx
         .debug_bounds("sidebar-shortcut-graph")
         .expect("the Graph row draws its key hint");
-    gpui::start_glyph_probe();
-    draw(cx, &ws, (1440., 900.));
-    let mut positions: Vec<(f32, f32, f32)> = gpui::take_glyph_probe()
-        .into_iter()
-        .filter(|(_, _, origin, _)| {
-            f32::from(origin.x) >= f32::from(cap.left()) - 2.
-                && f32::from(origin.x) <= f32::from(cap.right()) + 2.
-                && f32::from(origin.y) >= f32::from(cap.top()) - 2.
-                && f32::from(origin.y) <= f32::from(cap.bottom()) + 2.
-        })
-        .map(|(_, _, origin, size)| {
-            (
-                f32::from(origin.x),
-                f32::from(origin.y),
-                f32::from(size.width),
+
+    // What the key-hint face *should* shape, from the same text system the app paints with.
+    let expected: Vec<(usize, gpui::FontId, gpui::GlyphId)> = cx.update(|window, _| {
+        let font = crate::design::badge::key_hint_font();
+        let string: gpui::SharedString = text.into();
+        let run = gpui::TextRun {
+            len: string.len(),
+            font,
+            color: gpui::black(),
+            ..Default::default()
+        };
+        let lines = window
+            .text_system()
+            .shape_text(string, px(10.), &[run], None, None)
+            .expect("the hint shapes");
+        lines[0]
+            .runs()
+            .iter()
+            .flat_map(|run| {
+                run.glyphs
+                    .clone()
+                    .into_iter()
+                    .map(move |g| (g.index, run.font_id, g.id))
+            })
+            .collect()
+    });
+    assert_eq!(expected.len(), 3, "the hint is three glyphs: {expected:?}");
+
+    let first = graph_hint_probe(cx, &ws, (1440., 900.));
+    assert_eq!(
+        first.len(),
+        3,
+        "the painted hint is three glyphs: {first:?}"
+    );
+    assert_eq!(
+        first.iter().map(|e| e.4).collect::<Vec<_>>(),
+        vec![0, 3, 6],
+        "the design's exact text, with no inserted spaces"
+    );
+    for (entry, (index, font, glyph)) in first.iter().zip(expected.iter()) {
+        assert_eq!(entry.4, *index, "byte index");
+        assert_eq!(entry.1, *font, "the glyph's face");
+        assert_eq!(entry.2, *glyph, "the glyph's id");
+        assert_ne!(entry.2, gpui::GlyphId(0), "no .notdef in the hint");
+        assert_eq!(entry.3, px(10.), "the design's 10 px hint size: {entry:?}");
+    }
+
+    // CoreText's probe reports one resolved font id for the whole line, and its raster-bounds
+    // call is empty for those ids, so ink comes from the bundled faces themselves: the same
+    // outlines the text system shapes, at the probe's painted origins.
+    let face =
+        |path: &str| ttf_parser::Face::parse(crate::assets::get(path).expect(path), 0).expect(path);
+    let mono = face("fonts/delu/GeistMono-Medium.ttf");
+    let symbol = face("fonts/delu/DeluSymbols.ttf");
+    let chars = ['⇧', '⌘', 'G'];
+    let rects: Vec<gpui::Bounds<gpui::Pixels>> = first
+        .iter()
+        .zip(chars)
+        .map(|(entry, ch)| {
+            let (font, upem) = if symbol.glyph_index(ch).is_some() {
+                (&symbol, symbol.units_per_em() as f32)
+            } else {
+                (&mono, mono.units_per_em() as f32)
+            };
+            let id = font.glyph_index(ch).expect("the hint glyph is bundled");
+            let box_ = font
+                .glyph_bounding_box(id)
+                .expect("the glyph has an outline");
+            let scale = f32::from(entry.3) / upem;
+            gpui::Bounds::new(
+                gpui::point(
+                    gpui::px(f32::from(entry.5.x) + f32::from(box_.x_min) * scale),
+                    gpui::px(f32::from(entry.5.y) - f32::from(box_.y_max) * scale),
+                ),
+                gpui::size(
+                    gpui::px(f32::from(box_.x_max - box_.x_min) * scale),
+                    gpui::px(f32::from(box_.y_max - box_.y_min) * scale),
+                ),
             )
         })
         .collect();
-    positions.sort_by(|a, b| a.0.total_cmp(&b.0));
-    positions.dedup();
-    positions.retain(|(_, _, width)| *width > 0.1);
-    assert!(
-        positions.len() >= 3,
-        "the hint has at least three drawn glyphs: {positions:?}"
-    );
-    for pair in positions.windows(2) {
+    for rect in &rects {
         assert!(
-            pair[0].0 + pair[0].2 <= pair[1].0 + 0.5,
-            "key glyphs must not overdraw: {:?} then {:?}",
-            pair[0],
-            pair[1]
+            f32::from(rect.origin.y) >= f32::from(cap.top()) - 3.
+                && f32::from(rect.origin.y) + f32::from(rect.size.height)
+                    <= f32::from(cap.bottom()) + 3.,
+            "the glyph's ink stays inside the row's line box: {rect:?} in {cap:?}"
         );
     }
+    for pair in rects.windows(2) {
+        let left = f32::from(pair[0].origin.x) + f32::from(pair[0].size.width);
+        let right = f32::from(pair[1].origin.x);
+        assert!(
+            left < right,
+            "key glyphs must not intersect: {left} >= {right}"
+        );
+        // The design's device-2x crop has 2 px (1 CSS px) between ⇧ and ⌘ and between ⌘ and G.
+        assert!(
+            right - left >= 1.,
+            "the design leaves a 1 px gap between hint glyphs: {left} -> {right}"
+        );
+    }
+    let ink_width =
+        f32::from(rects.last().expect("three glyphs").right()) - f32::from(rects[0].origin.x);
+    assert!(
+        ink_width <= 18.,
+        "the hint fits the design's width: {ink_width}"
+    );
+
+    let identity = |e: &GlyphProbeEntry| (e.0, e.1, e.2, e.3, e.4, e.5, e.6, e.7);
+    let identities = |entries: &[GlyphProbeEntry]| entries.iter().map(identity).collect::<Vec<_>>();
+    let rest = identities(&first);
+    assert_eq!(
+        identities(&graph_hint_probe(cx, &ws, (1440., 900.))),
+        rest,
+        "a redraw is identical"
+    );
+
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 1, 8);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, 2) + gpui::point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(2)) + gpui::point(px(60.), px(6.));
+    cx.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::none());
+    let held = graph_hint_probe(cx, &ws, (1440., 900.));
+    assert_eq!(
+        identities(&held),
+        rest,
+        "a held text drag paints no second hint"
+    );
+    cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());
+    assert_eq!(
+        identities(&graph_hint_probe(cx, &ws, (1440., 900.))),
+        rest,
+        "the hint is unchanged after the drop"
+    );
+
+    touch_device(cx, false);
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    assert!(
+        graph_hint_probe(cx, &ws, (390., 844.)).is_empty(),
+        "a phone without a hardware keyboard shows no key hints"
+    );
+    touch_device(cx, true);
+    let phone = graph_hint_probe(cx, &ws, (390., 844.));
+    assert!(
+        phone.is_empty() || identities(&phone) == rest,
+        "the drawer never paints a third hint shape: {phone:?}"
+    );
 }
 
 /// A note's sheet or selected card is a layer on that note only. Once a full-page surface replaces

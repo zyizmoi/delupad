@@ -90,6 +90,7 @@ pub struct Item {
     title: SharedString,
     title_selector: Option<&'static str>,
     description: Option<SharedString>,
+    description_key_hints: bool,
     actions: Vec<AnyElement>,
 }
 impl Styled for Item {
@@ -109,6 +110,7 @@ impl Item {
             title: title.into(),
             title_selector: None,
             description: None,
+            description_key_hints: false,
             actions: vec![],
         }
     }
@@ -122,15 +124,23 @@ impl Item {
         self.description = s.map(Into::into);
         self
     }
+
+    /// The same description, with key sequences drawn in the key-hint face.
+    pub fn description_with_key_hints(mut self, s: Option<impl Into<SharedString>>) -> Self {
+        self.description = s.map(Into::into);
+        self.description_key_hints = true;
+        self
+    }
 }
 impl RenderOnce for Item {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let g = geo();
         let Item {
             base: mut d,
             title,
             title_selector,
             description,
+            description_key_hints,
             actions,
         } = self;
         let title_row = div()
@@ -142,6 +152,20 @@ impl RenderOnce for Item {
             Some(selector) => title_row.debug_selector(move || selector.into()),
             None => title_row,
         };
+        let description = description.map(|s| {
+            let mut style = window.text_style();
+            style.color = color::muted_foreground();
+            let text = if description_key_hints {
+                crate::design::badge::key_hint_prose(s, &style).into_any_element()
+            } else {
+                crate::ui::ui_para(s).into_any_element()
+            };
+            div()
+                .text_size(px(g.text))
+                .line_height(px(g.text * 1.5))
+                .text_color(color::muted_foreground())
+                .child(text)
+        });
         let caller = std::mem::take(d.style());
         let mut d = d
             .w_full()
@@ -161,15 +185,7 @@ impl RenderOnce for Item {
                     .flex_col()
                     .gap(px(4.))
                     .child(title_row)
-                    .when_some(description, |d, s| {
-                        d.child(
-                            div()
-                                .text_size(px(g.text))
-                                .line_height(px(g.text * 1.5))
-                                .text_color(color::muted_foreground())
-                                .child(crate::ui::ui_para(s)),
-                        )
-                    }),
+                    .when_some(description, |d, s| d.child(s)),
             )
             .child(
                 div()

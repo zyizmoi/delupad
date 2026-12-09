@@ -12,6 +12,9 @@ use std::collections::HashMap;
 /// last saves, small next to a library; the oldest falls out first.
 const SAVED_WIKI_NOTES: usize = 64;
 
+/// Test-only tag for the Graph row's key hint's painted glyphs.
+pub(crate) const GRAPH_HINT_PROBE_TAG: u64 = 0x474b_4559_4849_4e54;
+
 /// Window state of the shell.
 #[derive(Default)]
 pub(crate) struct Shell {
@@ -1333,21 +1336,14 @@ impl Workspace {
                 None,
                 cx,
             )
-            .child(
-                div()
+            .child(div().children(crate::shortcuts::show_hints().then(|| {
+                crate::design::badge::key_hint_style(div())
                     .flex_none()
-                    .font_family(crate::theme::NUMERAL_FONT)
-                    .text_size(px(11.))
                     .text_color(ink3)
-                    .child(
-                        crate::shortcuts::keys("\u{2318}\u{21e7}G")
-                            .chars()
-                            .map(|c| c.to_string())
-                            .collect::<Vec<_>>()
-                            .join(" "),
-                    )
-                    .debug_selector(|| "sidebar-shortcut-graph".into()),
-            )
+                    .glyph_probe_tag(crate::delu_shell::GRAPH_HINT_PROBE_TAG)
+                    .child("\u{21e7}\u{2318}G")
+                    .debug_selector(|| "sidebar-shortcut-graph".into())
+            })))
             .on_click(cx.listener(|w, _: &ClickEvent, _, cx| {
                 w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
             }));
@@ -2240,17 +2236,15 @@ impl Workspace {
         let record_mode = self.shell.cadence_bounds.clone();
         // From render time: an outside press has already shut the menu when the click arrives.
         let kbd = |color: Hsla| {
-            div()
-                .px(px(5.))
-                .py(px(3.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(color)
-                .font_family(crate::theme::MONO_FONT)
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(10.5))
-                .line_height(px(10.5))
-                .text_color(color)
+            crate::design::badge::key_hint_style(
+                div()
+                    .px(px(5.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(color)
+                    .text_color(color),
+            )
         };
         let show_toggle = crate::shell::chrome::bar_owns_toggle();
         // The bar's leading controls glide by the room's own edge (the pane's left edge moves the

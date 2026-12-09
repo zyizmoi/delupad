@@ -534,7 +534,7 @@ fn the_first_frame_of_a_rewrap_paints_the_old_wrap(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
     let mut checked = 0;
-    for (tag, index, origin, _) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, _, _) in gpui::take_glyph_probe() {
         if tag != block.0 || index == usize::MAX {
             continue;
         }
@@ -584,7 +584,7 @@ fn motion_off_snaps_the_words_to_their_new_places(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
     let mut checked = 0;
-    for (tag, index, origin, _) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, _, _) in gpui::take_glyph_probe() {
         if tag != block.0 || index == usize::MAX {
             continue;
         }
@@ -647,7 +647,7 @@ fn a_viewport_change_paints_its_first_frame_where_the_last_one_was(cx: &mut Test
         "the change frame did not take the new column: {old_box:?} -> {new_box:?}"
     );
     let mut checked = 0;
-    for (tag, index, origin, _) in gpui::take_glyph_probe() {
+    for (tag, _, _, _, index, origin, _, _) in gpui::take_glyph_probe() {
         if tag != block.0 || index == usize::MAX {
             continue;
         }

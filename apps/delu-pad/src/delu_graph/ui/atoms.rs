@@ -19,35 +19,31 @@ pub(crate) fn mono() -> &'static str {
 
 /// A key cap (.kbd): 10.5 mono on a hairline box.
 pub(crate) fn kbd(s: impl Into<SharedString>) -> Div {
-    div()
-        .px(px(5.))
-        .py(px(3.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(c(Token::Rule2))
-        .bg(c(Token::Paper))
-        .font_family(mono())
-        .font_weight(FontWeight::MEDIUM)
-        .text_size(px(10.5))
-        .line_height(px(10.5))
-        .text_color(c(Token::Ink3))
-        .child(s.into())
+    crate::design::badge::key_hint_style(
+        div()
+            .px(px(5.))
+            .py(px(3.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .bg(c(Token::Paper))
+            .text_color(c(Token::Ink3)),
+    )
+    .child(s.into())
 }
 
 /// A smaller key cap for dense rows.
 pub(crate) fn kbd_s(s: impl Into<SharedString>, color: Hsla) -> Div {
-    div()
-        .px(px(3.))
-        .py(px(2.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(color)
-        .font_family(mono())
-        .font_weight(FontWeight::MEDIUM)
-        .text_size(px(10.))
-        .line_height(px(10.))
-        .text_color(color)
-        .child(s.into())
+    crate::design::badge::key_hint_style(
+        div()
+            .px(px(3.))
+            .py(px(2.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(color)
+            .text_color(color),
+    )
+    .child(s.into())
 }
 
 /// A button (.btn): 28 high, hairline, raised.
