@@ -355,6 +355,13 @@ impl TouchLayer {
         cx.notify();
     }
 
+    /// The library drawer is open over this layer: its own canvas owns every touch.
+    fn drawer_open(&self, cx: &App) -> bool {
+        self.ws
+            .upgrade()
+            .is_some_and(|ws| ws.read(cx).mobile.drawer)
+    }
+
     /// Long press at `p`: selects the word and claims the gesture.
     fn long_press(
         &mut self,
@@ -364,11 +371,7 @@ impl TouchLayer {
     ) -> bool {
         // The drawer is modal: its own canvas owns long presses while it is open. Without this,
         // a row press selects a word in the note behind it and claims the gesture first.
-        if self
-            .ws
-            .upgrade()
-            .is_some_and(|ws| ws.read(cx).mobile.drawer)
-        {
+        if self.drawer_open(cx) {
             return false;
         }
         if self.ed.read(cx).text_drag_active() {
@@ -527,6 +530,7 @@ pub(crate) fn bar_item(
 pub(crate) fn bar(items: Vec<AnyElement>, x: f32, y: f32) -> impl IntoElement {
     div()
         .id("selection-bar")
+        .debug_selector(|| "selection-bar".into())
         .occlude()
         .absolute()
         .left(px(x))
@@ -586,7 +590,10 @@ impl Render for TouchLayer {
         // A lifted run hides both handles and bar: the tinted carried range is the selection
         // while it moves (QA X4/F8: they covered the word the press had to hit).
         let ed = self.ed.read(cx);
-        let selecting = touch && !ed.core.sel.is_collapsed() && !ed.text_drag_is_moving();
+        let selecting = touch
+            && !ed.core.sel.is_collapsed()
+            && !ed.text_drag_is_moving()
+            && !self.drawer_open(cx);
         let geo = if selecting { self.geo.get() } else { None };
         let knobs = geo.map(|g| {
             let f = |p: Point<Pixels>| (f32::from(p.x), f32::from(p.y));
@@ -678,7 +685,7 @@ impl Render for TouchLayer {
                     });
                     let tt = t.clone();
                     window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                        if !phase.bubble() {
+                        if !phase.bubble() || tt.read(cx).drawer_open(cx) {
                             return;
                         }
                         if tt.update(cx, |l, cx| l.check_touch(e, window, cx)) {
@@ -767,7 +774,10 @@ impl Render for TouchLayer {
                     // the same drag with a mouse
                     let tt = t.clone();
                     window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
-                        if !phase.bubble() || e.button != MouseButton::Left {
+                        if !phase.bubble()
+                            || e.button != MouseButton::Left
+                            || tt.read(cx).drawer_open(cx)
+                        {
                             return;
                         }
                         if let Some(edge) = hit(e.position) {
@@ -783,7 +793,7 @@ impl Render for TouchLayer {
                     });
                     let tt = t.clone();
                     window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
-                        if !phase.bubble() {
+                        if !phase.bubble() || tt.read(cx).drawer_open(cx) {
                             return;
                         }
                         if tt.read(cx).drag.is_some() && e.dragging() {
@@ -793,7 +803,7 @@ impl Render for TouchLayer {
                     });
                     let tt = t.clone();
                     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                        if phase.bubble() {
+                        if phase.bubble() && !tt.read(cx).drawer_open(cx) {
                             tt.update(cx, |l, _| l.drag = None);
                         }
                     });
@@ -913,8 +923,13 @@ impl Render for TouchLayer {
 }
 
 impl Workspace {
-    /// The touch layer for the open editor (hook: the root render places it).
+    /// The touch layer for the open editor (hook: the root render places it). With the library
+    /// drawer open the layer is not in the window at all: on Android its whole-window view sits
+    /// over the drawer and swallows the touch clicks the drawer's own buttons need.
     pub(crate) fn mobile_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.mobile.drawer {
+            return None;
+        }
         let ed = self.editor.clone()?;
         let id = ed.entity_id();
         if self.mobile.layer.as_ref().is_none_or(|(i, _)| *i != id) {
