@@ -24333,7 +24333,7 @@ fn text_drag_v4_floating_copy_follows_the_pointer_off_the_column(cx: &mut TestAp
     use crate::design::motion;
     motion::set_test_level(Some(motion::Level::Off));
     let note = "# N\n\none two three four\n\nsix seven eight\n";
-    let (ws, cx, _, _, aim) = v4_hold_cross(
+    let (_ws, cx, _, _, aim) = v4_hold_cross(
         cx,
         "float-travel",
         note,
