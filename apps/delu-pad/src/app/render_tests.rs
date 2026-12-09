@@ -6488,6 +6488,84 @@ fn text_drag_v4_cross_paragraph_down_and_up_held_is_dropped(cx: &mut TestAppCont
     );
 }
 
+/// The v6-1440 case: a run from a wrapped first paragraph lands in a later
+/// paragraph. The held frame must reflow exactly as the dropped frame does;
+/// no replica may sit on top of the target's old words.
+#[gpui::test]
+fn text_drag_wrapped_cross_run_held_glyphs_equal_dropped(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let note = "# Slowness is a feature\n\nEvery messaging app is in the same race, and the race is to zero: zero delay, zero effort, zero friction. Nobody asks what the delay was doing for us while we were busy removing it.\n\nHere is what I think it was doing. A message that waits a week means more than a message that arrives at once.\n\nWhen Ines and I were students we wrote on paper, because phone calls between our two countries cost real money.\n";
+    let (ws, cx, source, target, aim) = v4_hold_cross(
+        cx,
+        "wrapped-cross",
+        note,
+        "Every messaging",
+        "zero effort, zero friction",
+        "When Ines",
+        "students",
+        1440.,
+    );
+    assert!(
+        cx.debug_bounds("text-drag-carry").is_none(),
+        "no floating copy overlays the held frame at a valid slot"
+    );
+    let held_source = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+    let held_target = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let dropped_source = painted_glyphs_at(&ws, cx, source, (1440., 900.));
+    let dropped_target = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+    for (what, held, dropped) in [
+        ("source", held_source, dropped_source),
+        ("target", held_target, dropped_target),
+    ] {
+        assert_eq!(
+            held.len(),
+            dropped.len(),
+            "{what}: every held glyph is dropped"
+        );
+        let by_index: std::collections::HashMap<_, _> = dropped.into_iter().collect();
+        for (index, b) in &held {
+            let after = by_index.get(index).expect("the dropped glyph");
+            assert!(
+                (b.origin.x - after.origin.x).abs() <= px(0.5)
+                    && (b.origin.y - after.origin.y).abs() <= px(0.5),
+                "{what} glyph {index} moved: {b:?} -> {after:?}"
+            );
+        }
+    }
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// The held frame is the post-move document. Once the pointer rests on a valid
+/// slot the replica must fold away, not float over the reflowed words.
+#[gpui::test]
+fn text_drag_valid_slot_has_no_floating_copy(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Playful));
+    motion::freeze(Some(std::time::Duration::ZERO));
+    let note = "# Slowness is a feature\n\nEvery messaging app is in the same race, and the race is to zero: zero delay, zero effort, zero friction. Nobody asks what the delay was doing for us while we were busy removing it.\n\nWhen Ines and I were students we wrote on paper, because phone calls between our two countries cost real money.\n";
+    let (_ws, cx, _, _, _) = v4_hold_cross(
+        cx,
+        "wrapped-cross-copy",
+        note,
+        "Every messaging",
+        "zero effort, zero friction",
+        "When Ines",
+        "students",
+        1440.,
+    );
+    assert!(
+        cx.debug_bounds("text-drag-carry").is_none(),
+        "the held slot shows the reflowed frame, not a floating copy on top"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn text_drag_v4_callout_target_held_is_dropped(cx: &mut TestAppContext) {
     v4_cross_accept_move(
@@ -16661,7 +16739,7 @@ fn text_drag_v4_floating_copy_follows_the_pointer_off_the_column(cx: &mut TestAp
         "eight",
         1440.,
     );
-    let outside = point(px(18.), aim.y);
+    let outside = point(px(300.), aim.y);
     cx.simulate_mouse_move(
         outside,
         Some(gpui::MouseButton::Left),
@@ -16674,6 +16752,55 @@ fn text_drag_v4_floating_copy_follows_the_pointer_off_the_column(cx: &mut TestAp
     assert!(
         bounds.contains(&outside),
         "the painted copy follows the pointer: {bounds:?} does not contain {outside:?}"
+    );
+    motion::set_test_level(None);
+}
+
+/// The copy follows a pointer in the middle of the column and stays inside
+/// the editor viewport; it is not parked in the window's top-right corner.
+#[gpui::test]
+fn text_drag_floating_copy_stays_in_the_column(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let note = "# N\n\none two three four\n\nsix seven eight\n";
+    let (ws, cx, _, _, _) = v4_hold_cross(
+        cx,
+        "float-column",
+        note,
+        "one two",
+        "two",
+        "six seven",
+        "eight",
+        1440.,
+    );
+    let middle = point(px(700.), px(100.));
+    cx.simulate_mouse_move(
+        middle,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    plain_frame(cx);
+    let bounds = cx
+        .debug_bounds("text-drag-carry")
+        .expect("the floating copy is painted while off slot");
+    assert!(
+        bounds.contains(&middle),
+        "the copy follows the mid-column pointer: {bounds:?} vs {middle:?}"
+    );
+    let view = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .page
+            .viewport_bounds()
+    });
+    assert!(
+        bounds.left() >= view.left()
+            && bounds.right() <= view.right()
+            && bounds.top() >= view.top()
+            && bounds.bottom() <= view.bottom(),
+        "the copy stays inside the editor: {bounds:?} in {view:?}"
     );
     motion::set_test_level(None);
 }
