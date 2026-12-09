@@ -172,8 +172,11 @@ impl Render for MarginView {
                 } else {
                     0.
                 };
-                let want =
-                    f32::from(b.top()) - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. };
+                let block_top = f32::from(b.top());
+                let mark_top = lines
+                    .get(&c.id)
+                    .map_or(block_top, |(offset, _)| block_top + *offset);
+                let want = mark_top - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. };
                 Some((c, want, open))
             })
             .collect();

@@ -24920,6 +24920,59 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
             "the painted tint covers the moved run: {tinted:?}"
         );
         assert!(sel.is_some(), "the held frame has a drop byte for the run");
+        let held_marks: Vec<_> = held_deco
+            .iter()
+            .filter(|(id, kind, _, _, _)| *id == block.0 && *kind == "mark")
+            .map(|(_, _, range, b, _)| {
+                (
+                    range.clone(),
+                    b.origin.x,
+                    b.origin.y,
+                    b.size.width,
+                    b.size.height,
+                )
+            })
+            .collect();
+        assert!(
+            !held_marks.is_empty(),
+            "the held run still paints the author's mark ({case}): {held_deco:?}"
+        );
+        let held_mark_top = held_marks
+            .iter()
+            .map(|(_, _, y, _, _)| f32::from(*y))
+            .fold(f32::MAX, f32::min);
+        let held_card = cx
+            .update(|window, _| window.debug_bounds(&format!("mn-card-{own_card}")))
+            .expect("the author's card is on screen while held");
+        let oy = ws.read_with(cx, |w, cx| {
+            f32::from(
+                w.editor
+                    .as_ref()
+                    .expect("e")
+                    .read(cx)
+                    .content_origin
+                    .get()
+                    .y,
+            )
+        });
+        let block_top = ws.read_with(cx, |w, cx| {
+            f32::from(
+                w.editor
+                    .as_ref()
+                    .expect("e")
+                    .read(cx)
+                    .block_bounds
+                    .borrow()
+                    .get(&block)
+                    .expect("the block is laid out")
+                    .top(),
+            )
+        });
+        let card_top = f32::from(held_card.top()) + oy;
+        assert!(
+            (card_top - held_mark_top).abs() < (card_top - block_top).abs(),
+            "the held card sits with the mark's line, not the block top: card {card_top}, mark {held_mark_top}, block {block_top}"
+        );
         cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
         let dropped = body_text(&ws, cx, block);
         assert_eq!(
@@ -24936,6 +24989,51 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
                 .advance_clock(std::time::Duration::from_secs(1));
             cx.run_until_parked();
         }
+        draw(cx, &ws, (1440., 900.));
+        crate::editor::text::deco_probe::start();
+        draw(cx, &ws, (1440., 900.));
+        let dropped_deco = crate::editor::text::deco_probe::take();
+        let dropped_marks: Vec<_> = dropped_deco
+            .iter()
+            .filter(|(id, kind, _, _, _)| *id == block.0 && *kind == "mark")
+            .map(|(_, _, range, b, _)| {
+                (
+                    range.clone(),
+                    b.origin.x,
+                    b.origin.y,
+                    b.size.width,
+                    b.size.height,
+                )
+            })
+            .collect();
+        assert_eq!(
+            held_marks.len(),
+            dropped_marks.len(),
+            "the held frame paints the same mark quads as the drop: {held_marks:?} vs {dropped_marks:?}"
+        );
+        for (held, dropped) in held_marks.iter().zip(&dropped_marks) {
+            assert_eq!(held.0, dropped.0, "the mark covers the same bytes");
+            assert!(
+                (held.1 - dropped.1).abs() <= px(0.5)
+                    && (held.2 - dropped.2).abs() <= px(0.5)
+                    && (held.3 - dropped.3).abs() <= px(0.5)
+                    && (held.4 - dropped.4).abs() <= px(0.5),
+                "the mark paints in the same place held and dropped: {held:?} vs {dropped:?}"
+            );
+        }
+        draw(cx, &ws, (1440., 900.));
+        let dropped_mark_top = dropped_marks
+            .iter()
+            .map(|(_, _, y, _, _)| f32::from(*y))
+            .fold(f32::MAX, f32::min);
+        let dropped_card = cx
+            .update(|window, _| window.debug_bounds(&format!("mn-card-{own_card}")))
+            .expect("the author's card is on screen after the drop");
+        let dropped_card_top = f32::from(dropped_card.top()) + oy;
+        assert!(
+            (dropped_card_top - dropped_mark_top).abs() < (dropped_card_top - block_top).abs(),
+            "the dropped card sits with the mark's line: card {dropped_card_top}, mark {dropped_mark_top}, block {block_top}"
+        );
         let shape = ws.read_with(cx, |w, _| shape_of(w));
         assert_eq!(shape.2, 0, "the move detaches nothing: {shape:?}");
         assert_eq!(shape.0, 1, "the author highlight stays");

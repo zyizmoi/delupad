@@ -845,8 +845,16 @@ impl R<'_> {
                     Some(p) => marks
                         .into_iter()
                         .filter_map(|m| {
-                            p.map_range(m.range.clone(), doc_text, &p.text.text)
-                                .map(|range| crate::delu_reader::marks::Mark { range, ..m })
+                            p.map_mark(m.range.clone(), doc_text, &p.text.text)
+                                .and_then(|range| {
+                                    p.text.text.get(range.clone()).map(|quote| {
+                                        crate::delu_reader::marks::Mark {
+                                            range,
+                                            quote: quote.to_owned(),
+                                            ..m
+                                        }
+                                    })
+                                })
                         })
                         .collect(),
                     None => marks,
