@@ -700,7 +700,7 @@ impl Workspace {
                 Item::Child => menu_item(
                     "dm-child",
                     "plus",
-                    crate::settings::tr("新建子文档", "New child page"),
+                    crate::settings::tr("新建子文档", "New child note"),
                     false,
                     false,
                 )
@@ -1135,7 +1135,7 @@ mod tests {
             crate::settings::tr("打字机模式", "Typewriter mode"),
             crate::settings::tr("窗口保持在最前", "Keep window on top"),
             crate::settings::tr("专注模式", "Focus mode"),
-            crate::settings::tr("新建子文档", "New child page"),
+            crate::settings::tr("新建子文档", "New child note"),
         ] {
             let words: Vec<&str> = label.split_whitespace().collect();
             for w in words.iter().skip(1) {

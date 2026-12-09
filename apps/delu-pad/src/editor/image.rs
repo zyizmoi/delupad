@@ -41,6 +41,11 @@ pub(super) const BAD_FORMAT: &str = "图片格式仅支持 jpeg、jpg、png、gi
 const BAD_DIMS: &str = "识别图片宽高失败";
 const TOO_BIG: &str = "上传图片大小不能超过 20 MB";
 const FULL: [f32; 4] = [0., 0., 1., 1.];
+/// The toast boundary: app error messages arrive as source keys, user data (paths, URLs) is English
+/// already and passes through unchanged.
+fn toast_title(msg: &str) -> String {
+    crate::settings::label(msg)
+}
 const FADE: f32 = 0.2;
 /// Media in the page stays crisp: image corners round at 5 (an image
 /// shown cropped keeps square corners — GPUI can only round a whole image).
@@ -3005,7 +3010,7 @@ impl Editor {
     }
 
     pub(super) fn toast_kind(&mut self, kind: ToastKind, msg: &str, cx: &mut Context<Self>) {
-        self.toast_with(crate::design::Toast::new(kind, msg.to_string()), cx);
+        self.toast_with(crate::design::Toast::new(kind, toast_title(msg)), cx);
     }
 
     /// A toast with a description or an action, in front of the window's stack.
@@ -3923,11 +3928,22 @@ fn localize_blocks_in(assets: &Path, blocks: &mut Vec<Block>, root: Option<&Path
 #[cfg(test)]
 mod tests {
     use super::{
-        BAD_DIMS, cap, clipboard_image_data, decode, decode_png, local_file, local_image_path,
-        localize_images_in, pasted_remote,
+        BAD_DIMS, BAD_FORMAT, TOO_BIG, cap, clipboard_image_data, decode, decode_png, local_file,
+        local_image_path, localize_images_in, pasted_remote, toast_title,
     };
     use crate::model::{Block, BlockKind, RichText};
     use gpui::ImageFormat;
+    /// N3: the image error toasts pass source-key messages through the shared toast boundary.
+    #[test]
+    fn image_error_toasts_are_english() {
+        assert_eq!(
+            toast_title(BAD_FORMAT),
+            "Supported image formats: JPEG, JPG, PNG, GIF, WebP and BMP"
+        );
+        assert_eq!(toast_title(BAD_DIMS), "Could not read image dimensions");
+        assert_eq!(toast_title(TOO_BIG), "Images must be 20 MB or smaller");
+        assert_eq!(toast_title("Link copied"), "Link copied");
+    }
 
     /// #515: an 8×4 JPEG whose EXIF says turn 90° clockwise (a phone's portrait shot) shows 4×8, as
     /// its size for layout says too; its left half (blue) ends up on top.

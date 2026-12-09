@@ -503,13 +503,13 @@ impl Workspace {
             menu = menu
                 .when(create, |menu| {
                     menu.child(
-                        row("rr-new-doc", "doc", tr("新建文档", "New document")).on_click(
-                            cx.listener(move |w, _, window, cx| {
+                        row("rr-new-doc", "doc", tr("新建文档", "New note")).on_click(cx.listener(
+                            move |w, _, window, cx| {
                                 w.row_menu = None;
                                 let md = w.quick_markdown(Some(&doc));
                                 w.create_doc(md, Some(doc.clone()), window, cx);
-                            }),
-                        ),
+                            },
+                        )),
                     )
                     .child(
                         row("rr-new-folder", "folder", tr("新建文件夹", "New folder")).on_click(

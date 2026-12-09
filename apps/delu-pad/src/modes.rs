@@ -127,7 +127,7 @@ const VIM: &[Option<(&str, &str, &str)>] = &[
     Some(("文本对象", "Text objects", "iw / aw / i\" / i(")),
     None,
     Some(("后退 / 前进", "Back / forward", "⌃O / ⌃I")),
-    Some(("搜索文档", "Search documents", "Space b")),
+    Some(("搜索文档", "Search notes", "Space b")),
     Some((
         "目录 / 侧栏 / 快捷键",
         "Outline / sidebar / shortcuts",
@@ -195,7 +195,7 @@ fn vim_rows() -> Vec<AnyElement> {
             Some((zh, en, keys)) => row(
                 crate::settings::tr(zh, en),
                 None,
-                seq(crate::shortcuts::keys(keys)),
+                seq(crate::shortcuts::keys(crate::settings::text(keys))),
             ),
         })
         .collect()

@@ -950,7 +950,7 @@ pub fn rebuild(cx: &mut App) {
 /// Settings groups, in order.
 const GROUPS: [(&str, &str); 5] = [
     ("应用与窗口", "App & windows"),
-    ("文档", "Documents"),
+    ("文档", "Notes"),
     ("编辑", "Editing"),
     ("文字样式", "Text styles"),
     ("段落与块", "Paragraphs & blocks"),
@@ -959,7 +959,7 @@ const GROUPS: [(&str, &str); 5] = [
 /// (group, 中文, English) of the actions shown in Settings.
 fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
     Some(match name.rsplit("::").next().unwrap_or(name) {
-        "NewDoc" => (0, "新建文档", "New document"),
+        "NewDoc" => (0, "新建文档", "New note"),
         "QuickNew" => (0, "新建笔记窗口", "New note window"),
         "CloseWindow" => (0, "关闭窗口", "Close window"),
         "HideApp" => (0, "隐藏 Delu Pad", "Hide Delu Pad"),
@@ -976,14 +976,14 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "ToggleDarkMode" => (0, "切换深色 / 浅色", "Toggle dark mode"),
         "GoBack" => (0, "后退", "Back"),
         "GoForward" => (0, "前进", "Forward"),
-        "FocusSearch" => (0, "搜索文档", "Search documents"),
+        "FocusSearch" => (0, "搜索文档", "Search notes"),
         "ToggleShortcuts" => (0, "查看快捷键", "Show shortcuts"),
         "FocusNextPart" => (0, "焦点移到下一个区域", "Focus next part"),
         "FocusPrevPart" => (0, "焦点移到上一个区域", "Focus previous part"),
         "OpenFile" => (1, "打开 Markdown 文件", "Open Markdown file"),
         "OpenFolder" => (1, "添加文件夹", "Add folder"),
-        "ImportDoc" => (1, "导入文档", "Import documents"),
-        "Save" => (1, "保存文档", "Save document"),
+        "ImportDoc" => (1, "导入文档", "Import notes"),
+        "Save" => (1, "保存文档", "Save note"),
         "EditMode" => (1, "编辑模式", "Edit mode"),
         "ReadMode" => (1, "阅读模式", "Reading mode"),
         "ToggleTypewriter" => (1, "打字机模式", "Typewriter mode"),
@@ -991,7 +991,7 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "ZoomOutText" => (1, "缩小正文", "Zoom out"),
         "ResetTextZoom" => (1, "正文实际大小", "Actual size"),
         "ToggleParagraphFocus" => (1, "段落聚焦", "Paragraph focus"),
-        "FindInDoc" => (1, "文档内查找", "Find in document"),
+        "FindInDoc" => (1, "文档内查找", "Find in note"),
         "ReplaceInDoc" => (1, "查找和替换", "Find and replace"),
         "Undo" => (2, "撤销", "Undo"),
         "Redo" => (2, "重做", "Redo"),

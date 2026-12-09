@@ -1868,7 +1868,7 @@ impl Workspace {
                     .text_size(px(11.))
                     .text_color(ink3)
                     .whitespace_nowrap()
-                    .child(crate::ui::format_visit(e.meta.modified)),
+                    .child(crate::ui::when(e.meta.modified)),
             )
             .into_any_element()
     }
@@ -2953,10 +2953,7 @@ impl crate::editor::view::Editor {
             format!(
                 "{}{}",
                 if phone { "" } else { "edited " },
-                crate::delu_reader::state::ago(
-                    (delu_doc::time::now() * 1000) as i64,
-                    (s * 1000) as i64
-                )
+                crate::ui::when(s)
             )
         });
         if p.chips.is_empty() && edited.is_none() {
