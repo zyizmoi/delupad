@@ -562,7 +562,11 @@ impl Workspace {
                 c(Token::Ink2)
             })
             .when(active, |d| {
-                d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
+                d.bg(c(Token::Paper3)).font_weight(FontWeight(650.)).child(
+                    div().absolute().inset_0().when(cfg!(test), |d| {
+                        d.debug_selector(|| "active-touch-row".into())
+                    }),
+                )
             })
             .when(hover && !active, |d| {
                 d.hover(|s| s.bg(Theme::sidebar_hover()))
