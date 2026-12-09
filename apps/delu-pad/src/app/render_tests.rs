@@ -14166,20 +14166,6 @@ fn caret_point(
     })
 }
 
-fn caret_point_at_row_end(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-    block: delu_doc::model::BlockId,
-    offset: usize,
-) -> gpui::Point<gpui::Pixels> {
-    ws.read_with(cx, |w, cx| {
-        let e = w.editor.as_ref().expect("the note is open").read(cx);
-        let cache = e.cache.borrow();
-        let l = cache.get(&block).expect("the paragraph was laid out");
-        l.position_at_row_end(offset)
-    })
-}
-
 fn select_text(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
