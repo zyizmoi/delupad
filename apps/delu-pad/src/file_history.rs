@@ -412,6 +412,9 @@ impl Workspace {
                 .editor
                 .as_ref()
                 .is_some_and(|e| e.read(cx).holds_focus(window, cx));
+        if doc_keys {
+            self.graph_undo_pending = true;
+        }
         if !files_take_undo(
             self.rename.is_some() || self.search_open || self.move_dlg.is_some(),
             doc_keys,
