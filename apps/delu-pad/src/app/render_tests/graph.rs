@@ -3,12 +3,14 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    SIZES, assert_inside, draw, draw_graph_until_ready, open, open_files, open_files_with,
-    open_library, open_with_note, open_with_two_notes,
+    GraphNoticeAndRow, GraphTopReason, SIZES, assert_inside, draw, draw_graph_until_ready, open,
+    open_files, open_files_with, open_library, open_with_note, open_with_text, open_with_two_notes,
+    phone_graph_point,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
-use gpui::{Entity, TestAppContext, VisualTestContext, px};
+use crate::settings::Page;
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 
 /// QA 57 item 5: the zoom buttons move the camera and the readout follows, once the button's move
 /// lands (the badge is drawn from the camera the canvas reports, not from the layout).
@@ -560,5 +562,299 @@ fn the_loose_list_follows_the_graph_scope(cx: &mut TestAppContext) {
         rows(&ws, cx),
         ["Essays/Loose in.md"],
         "the scope narrows the loose list too"
+    );
+}
+
+/// QA 58 item 2: on Android the Graph's footer ran under the gesture bar. A phone's or tablet's
+/// bottom bar adds the system's bottom inset below its line, as the note's status bar does
+/// (design-notes 11.10): with a 24 px home indicator the strip is 52 px tall and its words end
+/// above the 820 mark, and with no inset it is the same 28 px bar the desktop draws.
+#[gpui::test]
+fn the_graph_footer_clears_the_phone_gesture_bar(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    crate::delu_mobile::set_safe(crate::delu_mobile::Insets {
+        top: 24.,
+        right: 0.,
+        bottom: 24.,
+        left: 0.,
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    let strip = cx.debug_bounds("gx-strip").expect("the strip is drawn");
+    let text = cx
+        .debug_bounds("gx-strip-text")
+        .expect("the strip's words are drawn");
+    assert!(
+        f32::from(strip.size.height) >= 52. - 0.5,
+        "the strip takes the inset below its 28 px line: {strip:?}"
+    );
+    assert!(
+        (f32::from(strip.bottom()) - 844.).abs() <= 0.5,
+        "the strip's bar runs to the window's bottom edge: {strip:?}"
+    );
+    assert!(
+        f32::from(text.bottom()) <= 844. - 24. + 0.5,
+        "the footer's words sit above the gesture bar: {text:?}"
+    );
+    // No inset (a desktop, or a device without a gesture bar): the design's 28 px strip.
+    crate::delu_mobile::clear_safe();
+    draw(cx, &ws, (390., 844.));
+    let strip = cx.debug_bounds("gx-strip").expect("the strip is drawn");
+    assert!(
+        (f32::from(strip.size.height) - 28.).abs() <= 0.5,
+        "without an inset the strip is 28 px: {strip:?}"
+    );
+}
+
+/// The owner's phone bug (APK 0.1.0+cf9daf7): one finger dragged across the Graph did nothing. Android sends the
+/// drag as raw touches, GPUI's recognizer turns them into scroll steps (`ScrollSource::Touch`), and the canvas used
+/// every scroll step as a zoom, so a horizontal drag was a zoom by 1. This is the phone route end to end: 390 wide,
+/// touch chrome, a diagonal finger pans the camera on both axes at once (idea-visualisation §7.2; the canvas opts
+/// out of the recognizer's axis lock) and the zoom stays put.
+#[gpui::test]
+fn a_one_finger_drag_pans_the_phone_graph(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (at, origin, width) = phone_graph_point(cx, &ws, false);
+    assert!(
+        at.x > origin.x && at.x < origin.x + px(width),
+        "the drag starts inside the canvas: {at:?}"
+    );
+    crate::delu_graph::ui::canvas::force_camera_off(true);
+    let before = ws.read_with(cx, |w, _| w.gx.cam.get().expect("fitted"));
+    let touch = |phase, x: f32, y: f32| gpui::TouchEvent {
+        id: gpui::TouchId(1),
+        phase,
+        position: gpui::point(px(x), px(y)),
+        predicted_position: None,
+        force: None,
+    };
+    let (x, y) = (f32::from(at.x), f32::from(at.y));
+    cx.simulate_event(touch(gpui::TouchPhase::Started, x, y));
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, x + 60., y + 40.));
+    cx.simulate_event(touch(gpui::TouchPhase::Moved, x + 120., y + 80.));
+    draw(cx, &ws, (390., 844.));
+    let after = ws.read_with(cx, |w, _| w.gx.cam.get().expect("panned"));
+    assert!(
+        (after.x - (before.x - 120. / before.zoom)).abs() < 0.01
+            && (after.y - (before.y - 80. / before.zoom)).abs() < 0.01,
+        "120 x 80 px of finger pan the camera: {before:?} -> {after:?}"
+    );
+    assert_eq!(after.zoom, before.zoom, "a one-finger drag is not a zoom");
+    cx.simulate_event(touch(gpui::TouchPhase::Ended, x + 120., y + 80.));
+    draw(cx, &ws, (390., 844.));
+    crate::delu_graph::ui::canvas::force_camera_off(false);
+}
+
+/// A tap on a note in the phone's Graph still selects it and raises the peek sheet: the touch recognizer
+/// synthesizes the press and the release, and the canvas's click route is the same as a mouse's
+/// (idea-visualisation §7.2, "Tap | node | Select, raise the peek sheet").
+#[gpui::test]
+fn a_touch_tap_on_a_phone_graph_note_selects_it(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nParking quotas. See [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (at, _, _) = phone_graph_point(cx, &ws, true);
+    let key = ws.read_with(cx, |w, _| {
+        let f = w.gx.frame.borrow();
+        let ix = f
+            .as_ref()
+            .and_then(|f| f.nodes.iter().find(|n| !n.style.is_fold()))
+            .map(|n| n.ix)
+            .expect("a painted note");
+        w.gx.scene
+            .as_ref()
+            .map(|s| s.nodes[ix as usize].key.as_str().to_owned())
+            .expect("the scene")
+    });
+    for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(2),
+            phase,
+            position: at,
+            predicted_position: None,
+            force: None,
+        });
+    }
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.gx.selected.as_deref(),
+            Some(key.as_str()),
+            "the tap selected the note"
+        );
+        assert!(w.gx.picked, "the tap raised the note's sheet");
+    });
+}
+
+/// The page scrollbar: at rest its thumb is not drawn; dragged half way down the track, the page
+/// stands half way through it. Phase 1's check that the page element still feeds the same thumb
+/// and lands a drag where it did (`docs/plans/note-page-element.md`).
+#[gpui::test]
+fn dragging_the_page_thumb_lands_the_page_where_the_thumb_goes(cx: &mut TestAppContext) {
+    use crate::design::scroll::{PAD, THUMB, WINDOW_R, ends_for};
+    let text: String = (0..40)
+        .map(|i| {
+            format!(
+                "Paragraph {i}: cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n"
+            )
+        })
+        .collect();
+    let (ws, cx) = open_with_text(cx, &text);
+    draw(cx, &ws, (1000., 700.));
+    draw(cx, &ws, (1000., 700.));
+    let (view, content) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let (_, content, _) = e.page.estimated_scroll_metrics();
+        (e.page.viewport_bounds(), content)
+    });
+    assert!(content > view.size.height, "the note scrolls: {content:?}");
+    // At rest the bar draws nothing: the thumb fades in on hover.
+    let quads = cx.update(|window, _| window.painted_quads());
+    let right = f32::from(view.right());
+    let lane = (right - PAD - THUMB - 1., right - PAD + 1.);
+    assert!(
+        !quads.iter().any(|q| {
+            let (x, w) = (q.bounds.origin.x.as_f32(), q.bounds.size.width.as_f32());
+            let h = q.bounds.size.height.as_f32();
+            x >= lane.0 && x + w <= lane.1 && w <= THUMB + 1. && h >= 32.
+        }),
+        "a thumb drawn at rest in {lane:?}"
+    );
+    // Press the thumb at its top (f = 0), then drag to half the track's travel.
+    let x = view.right() - px(PAD + THUMB / 2.);
+    let top = view.top() + px(PAD);
+    let track = view.size.height - px(2. * ends_for(WINDOW_R));
+    let thumb = (view.size.height * (view.size.height / content))
+        .max(px(32.))
+        .min(track);
+    let press = point(x, top + px(1.));
+    cx.simulate_mouse_move(press, None, gpui::Modifiers::none());
+    draw(cx, &ws, (1000., 700.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    let travel = (track - thumb).max(px(1.));
+    let to = point(x, press.y + travel * 0.5);
+    cx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1000., 700.));
+    cx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for _ in 0..10 {
+        draw(cx, &ws, (1000., 700.));
+    }
+    let (offset, content, view_h) = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .page
+            .estimated_scroll_metrics()
+    });
+    let f = f32::from(offset) / f32::from(content - view_h);
+    assert!(
+        (f - 0.5).abs() < 0.12,
+        "the drag stopped at {f} ({offset:?} of {content:?} less {view_h:?})"
+    );
+}
+
+/// The graph notice is a way to turn on earlier-note search, so it opens the Delu page where that
+/// row lives, not Vault and files. Today it opens the library page and this test catches it.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_graph_meaning_notice_opens_the_earlier_note_search_row(cx: &mut TestAppContext) {
+    use crate::settings::Page;
+
+    let (ws, cx) = open_with_two_notes(cx);
+    let for_view = ws.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| GraphNoticeAndRow(for_view));
+    cx.simulate_resize(size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    let button = cx
+        .debug_bounds("gx-notice-btn")
+        .expect("the notice is drawn while earlier-note search is off");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.settings_page,
+            Page::Reader,
+            "Turn on leads to the earlier-note search row"
+        );
+    });
+    assert!(
+        cx.debug_bounds("search-meaning").is_some(),
+        "the Delu page draws the earlier-note search row"
+    );
+}
+
+/// The browser build cannot run earlier-note search: the graph switches say so and are inert,
+/// while the saved preference is untouched. Today they draw on and clickable.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_web_capability_shows_similar_rows_as_desktop_only(cx: &mut TestAppContext) {
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+
+    set_for_test(Some(MeaningSearch::DesktopOnly));
+    let (ws, cx) = open_with_note(cx);
+    let before = crate::settings::prefs().graph.similar;
+    ws.update(cx, |w, cx| w.open_settings(Page::Graph, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("graph-similar-desktop-only").is_some(),
+        "the row says why the browser cannot search by meaning"
+    );
+    let switch = cx
+        .debug_bounds("graph-similar")
+        .expect("the similar-notes switch is drawn");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(
+        crate::settings::prefs().graph.similar,
+        before,
+        "a disabled row does not write the saved preference"
+    );
+    set_for_test(None);
+}
+
+/// Meaning stays disabled until v1.1, but its hover reason is on the control itself.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_meaning_tab_carries_its_reason(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let for_view = ws.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| GraphTopReason(for_view));
+    cx.simulate_resize(size(px(1360.), px(700.)));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("gx-meaning-reason").is_some(),
+        "the disabled Meaning tab has a hover reason"
     );
 }
