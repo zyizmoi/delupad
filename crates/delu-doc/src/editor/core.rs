@@ -711,13 +711,14 @@ impl MoveMap {
                 Self::at_char_boundaries(&trace.new.text, range.start, range.end)?,
             ));
         }
-        if let (Some(run), Some(carried)) = (&trace.run, &trace.carried_new)
-            && range.start >= run.start
-            && range.end <= run.end
-        {
-            let a = carried.start + (range.start - run.start);
-            let b = carried.start + (range.end - run.start);
-            return Some((id, Self::at_char_boundaries(&trace.new.text, a, b)?));
+        if let (Some(run), Some(carried)) = (&trace.run, &trace.carried_new) {
+            let overlap = range
+                .end
+                .min(run.end)
+                .saturating_sub(range.start.max(run.start));
+            if overlap.saturating_mul(2) >= range.end.saturating_sub(range.start) {
+                return Some((id, carried.clone()));
+            }
         }
         let edge = |off: usize, is_end: bool| -> usize {
             if trace.is_source {

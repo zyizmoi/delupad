@@ -902,6 +902,8 @@ impl R<'_> {
             },
             mark_active: self.ed.margin.active.clone(),
             mark_sink: Some(self.ed.margin.painted.clone()),
+            first_line_sink: Some(self.ed.margin.first_lines.clone()),
+            card_block_top: self.ed.block_bounds.borrow().get(&id).map(|b| b.top()),
             eq_counter: self.eqnos.get(&id).copied().unwrap_or(0),
             button_edit: if self.ghost {
                 None

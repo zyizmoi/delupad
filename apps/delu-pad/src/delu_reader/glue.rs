@@ -2449,7 +2449,9 @@ impl Workspace {
         let order = |c: &Card| {
             anchors
                 .get(&c.id)
-                .map_or((usize::MAX, 0), |(i, r)| (*i, r.start))
+                .map_or((usize::MAX, usize::MAX, 1), |(i, r)| {
+                    (*i, r.start, if c.kind == Kind::Comment { 0 } else { 1 })
+                })
         };
         cards.sort_by_key(order);
         self.reader.cards = cards;
