@@ -1900,3 +1900,26 @@ fn a_manual_network_failure_offers_try_again(cx: &mut TestAppContext) {
     settle_reader(&ws, cx);
     assert_eq!(log.notes().len(), 1, "one more call, only on the click");
 }
+
+/// A streamed Check me logs when its first card landed, alongside the usage the provider sent.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_manual_read_logs_its_first_card(cx: &mut TestAppContext) {
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), a.to_owned())]);
+    draw(cx, &ws, (390., 844.));
+    let log = recording_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    settle_reader(&ws, cx);
+    assert_eq!(log.notes().len(), 1, "one call was sent");
+    let call = cx
+        .update(|_, _cx| crate::delu_reader::decide::last_call_for_test())
+        .expect("the call was logged");
+    assert_eq!(call.task, "check_me");
+    assert!(
+        call.first_card_ms.is_some_and(|ms| ms <= call.ms),
+        "the first card was timed within the read: {:?} of {} ms",
+        call.first_card_ms,
+        call.ms
+    );
+}
