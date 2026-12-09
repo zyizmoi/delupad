@@ -22700,3 +22700,178 @@ fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppCon
     assert_eq!(after, before + 1, "exactly one note was added");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// The owner's Android crash: the finger's release reached `window.request_animation_frame()`
+/// from an event listener, where `current_view()` has no rendered view. These are raw touches,
+/// so GPUI's own recognizer supplies the phases; a 3 px jitter stays a tap on the scrim.
+#[gpui::test]
+fn phone_a_jittery_tap_and_a_swipe_close_the_drawer_without_a_panic(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody words here\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    let note = ws.read_with(cx, |w, _| w.current.clone());
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+
+    // A real finger's tap that wandered 3 px: the recognizer's 8 px slop keeps it a tap.
+    let at = point(px(350.), px(400.));
+    let jittered = at + point(px(3.), px(2.));
+    phone_touch(cx, 61, gpui::TouchPhase::Started, at);
+    phone_touch(cx, 61, gpui::TouchPhase::Moved, jittered);
+    phone_touch(cx, 61, gpui::TouchPhase::Ended, jittered);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the scrim tap closes it"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()), 0.);
+    assert!(
+        cx.debug_bounds("drawer-scrim").is_none(),
+        "the scrim is gone with the drawer"
+    );
+    assert_eq!(body_text(&ws, cx, block), before, "the note is intact");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        note,
+        "the note stays open"
+    );
+
+    // Reopen, then a quick left flick: it closes by velocity, and this release was the crash.
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer), "it opened again");
+    drawer_swipe(cx, 62, 250., 190., 500., std::time::Duration::ZERO);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the swipe closes it"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()), 0.);
+    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer_flow.has_drag()));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "the note survives the swipe"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        note,
+        "no note changed"
+    );
+    crate::design::motion::freeze(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A flick that does not cross halfway settles back open (the other half of the crash: the
+/// release's `Some(true)` branch asked for the same frame from the same illegal place).
+#[gpui::test]
+fn phone_a_swipe_that_ends_open_settles_back_open(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody words here\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()), 1.);
+
+    // The same travel, taken slowly: no flick, so it settles open by distance.
+    drawer_swipe(
+        cx,
+        71,
+        250.,
+        190.,
+        500.,
+        std::time::Duration::from_millis(400),
+    );
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.mobile.drawer, "the short swipe leaves the drawer open");
+        assert_eq!(w.mobile.drawer_flow.p(), 1., "it settles back open");
+        assert!(!w.mobile.drawer_flow.has_drag());
+    });
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_some(),
+        "it is still drawn"
+    );
+    assert_eq!(body_text(&ws, cx, block), before, "the note is intact");
+    crate::design::motion::freeze(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Closing over a selected word gives the selection's bar and handles straight back, and the
+/// swipe that does it is the release that used to destroy the window.
+#[gpui::test]
+fn phone_a_swipe_close_returns_the_selection_bar_and_handles(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie delta\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 5);
+    draw(cx, &ws, (390., 844.));
+    let sel = ws.read_with(cx, |w, cx| {
+        w.editor.as_ref().expect("the note").read(cx).core.sel
+    });
+    let before = body_text(&ws, cx, block);
+    assert!(cx.debug_bounds("hs").is_some(), "the start handle is drawn");
+    assert!(cx.debug_bounds("he").is_some(), "the end handle is drawn");
+    assert!(
+        cx.debug_bounds("selection-bar").is_some(),
+        "the selection bar is drawn"
+    );
+
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    assert!(
+        cx.debug_bounds("hs").is_none()
+            && cx.debug_bounds("he").is_none()
+            && cx.debug_bounds("selection-bar").is_none(),
+        "the drawer covers the selection's controls"
+    );
+
+    drawer_swipe(cx, 81, 250., 190., 500., std::time::Duration::ZERO);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the swipe closes it"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()), 0.);
+    assert!(cx.debug_bounds("hs").is_some(), "the start handle is back");
+    assert!(cx.debug_bounds("he").is_some(), "the end handle is back");
+    assert!(
+        cx.debug_bounds("selection-bar").is_some(),
+        "the selection bar is back"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).core.sel
+        }),
+        sel,
+        "the selection survived"
+    );
+    assert_eq!(body_text(&ws, cx, block), before, "the note survived");
+    crate::design::motion::freeze(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
