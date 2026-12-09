@@ -38,6 +38,11 @@ pub(crate) struct TouchLayer {
     drag: Option<Edge>,
     /// A long press lifted a selection; the finger moves the run.
     lifting: bool,
+    /// A press claimed a handle's square while it was on the selected text: a finger that stays
+    /// still lifts the text when the long press would have fired, and one that moves first
+    /// drags the handle. `lift_token` retires the timer when it does.
+    lift_at: Option<Point<Pixels>>,
+    lift_token: u64,
     /// "Hide keyboard" was pressed: the toolbar stays away until the next tap in the text.
     dismissed: bool,
     /// The on-screen keyboard was up at the last frame. It coming back is the "next tap in the
@@ -155,6 +160,8 @@ impl TouchLayer {
             more: false,
             drag: None,
             lifting: false,
+            lift_at: None,
+            lift_token: 0,
             dismissed: false,
             kbd: false,
             geo: Rc::default(),
@@ -393,6 +400,8 @@ impl TouchLayer {
 
     fn drag_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(edge) = self.drag else { return };
+        // The finger moved before the long press: this press is the handle's, not the text's.
+        self.cancel_lift();
         // the finger is on the knob: aim at the text line the knob hangs from
         let aim = match edge {
             Edge::Start => point(p.x, p.y + px(selection::KNOB + 10.)),
@@ -401,6 +410,49 @@ impl TouchLayer {
         self.ed
             .update(cx, |e, cx| e.touch_drag_edge(edge == Edge::Start, aim, cx));
         cx.notify();
+    }
+
+    /// A press on the selected text inside a handle's 44 px square is both a handle and a lift
+    /// candidate. A finger that stays still until the long press would fire lifts the run; one
+    /// that moves first is the handle's (see [`Self::cancel_lift`]). The timer is the recognizer's
+    /// own long-press delay, so the two agree.
+    fn arm_lift(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        self.cancel_lift();
+        self.lift_at = Some(at);
+        let token = self.lift_token;
+        let handle = window.window_handle();
+        let delay = gpui::GestureTuning::default().long_press_duration;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |l, cx| {
+                    if l.lift_token != token || l.lift_at.is_none() {
+                        return;
+                    }
+                    let Some(at) = l.lift_at.take() else {
+                        return;
+                    };
+                    let ed = l.ed.clone();
+                    if ed.update(cx, |ed, cx| ed.touch_lift_at(at, window, cx)) {
+                        // The run is lifted: the handle this press claimed lets go, and the
+                        // finger now moves the text.
+                        l.drag = None;
+                        l.lifting = true;
+                        l.more = false;
+                        l.dismissed = false;
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// This press is no longer a lift candidate: it moved (the handle has it), ended, or another
+    /// touch took over.
+    fn cancel_lift(&mut self) {
+        self.lift_at = None;
+        self.lift_token = self.lift_token.wrapping_add(1);
     }
 }
 
@@ -556,17 +608,29 @@ impl Render for TouchLayer {
                     };
                     if now != geo_cell.get() {
                         geo_cell.set(now);
-                        window.refresh();
+                        // The knobs and bar were drawn from the ends this paint just replaced.
+                        // `Window::refresh` does nothing while the window is drawing, so ask for
+                        // the frame that draws them at the new ends (item 3 of the phone QA:
+                        // they stayed on the word the selection started from).
+                        cx.notify(t.entity_id());
                     }
+                    // The nearer knob wins when both squares overlap: a two-letter word's do.
                     let hit = move |p: Point<Pixels>| -> Option<Edge> {
                         let k = knobs?;
                         let q = (f32::from(p.x), f32::from(p.y));
-                        if selection::handle_hit(q, k.0) {
-                            Some(Edge::Start)
-                        } else if selection::handle_hit(q, k.1) {
-                            Some(Edge::End)
-                        } else {
-                            None
+                        let d =
+                            |c: (f32, f32)| (q.0 - c.0) * (q.0 - c.0) + (q.1 - c.1) * (q.1 - c.1);
+                        match (selection::handle_hit(q, k.0), selection::handle_hit(q, k.1)) {
+                            (true, true) => {
+                                if d(k.0) <= d(k.1) {
+                                    Some(Edge::Start)
+                                } else {
+                                    Some(Edge::End)
+                                }
+                            }
+                            (true, false) => Some(Edge::Start),
+                            (false, true) => Some(Edge::End),
+                            (false, false) => None,
                         }
                     };
                     let tt = t.clone();
@@ -623,17 +687,80 @@ impl Render for TouchLayer {
                         match e.phase {
                             TouchPhase::Started => {
                                 if let Some(edge) = hit(e.start_position) {
-                                    tt.update(cx, |l, _| l.drag = Some(edge));
+                                    // A finger on the selected text itself is both: still, it
+                                    // lifts the run at the long press; moving first, it drags
+                                    // the handle. On the knob or off the text is the handle
+                                    // at once (44 px target kept).
+                                    let q = (
+                                        f32::from(e.start_position.x),
+                                        f32::from(e.start_position.y),
+                                    );
+                                    let centre = match (edge, knobs) {
+                                        (Edge::Start, Some(k)) => Some(k.0),
+                                        (Edge::End, Some(k)) => Some(k.1),
+                                        _ => None,
+                                    };
+                                    let on_text = ed.read(cx).touch_on_selection(e.start_position);
+                                    let on_knob = centre.is_some_and(|c| selection::knob_hit(q, c));
+                                    let lift = on_text && !on_knob;
+                                    let at = e.start_position;
+                                    tt.update(cx, |l, cx| {
+                                        l.drag = Some(edge);
+                                        if lift {
+                                            l.arm_lift(at, window, cx);
+                                        } else {
+                                            l.cancel_lift();
+                                        }
+                                    });
                                     window.prevent_default();
                                     cx.stop_propagation();
                                 }
                             }
                             TouchPhase::Moved => {
-                                tt.update(cx, |l, cx| l.drag_to(e.position, cx));
+                                let (lifting, lift_at) = {
+                                    let l = tt.read(cx);
+                                    (l.lifting, l.lift_at)
+                                };
+                                if lifting {
+                                    // The run is up: the finger moves it, as after any long press.
+                                    let ed = tt.read(cx).ed.clone();
+                                    let p = e.position;
+                                    ed.update(cx, |ed, cx| ed.text_drag_move(p, true, window, cx));
+                                    tt.update(cx, |_, cx| cx.notify());
+                                } else if let Some(start) = lift_at {
+                                    // A lift is armed (the press is on the selected text). A real
+                                    // finger is never still, and once the drag is claimed the
+                                    // recognizer sends every move without its slop: a pixel of
+                                    // jitter would otherwise take the handle. Inside the slop
+                                    // this is still the long press's press — no handle movement,
+                                    // no cancel; past it, the handle takes over from here.
+                                    let slop = f32::from(gpui::GestureTuning::default().touch_slop);
+                                    if (e.position - start).magnitude() > f64::from(slop) {
+                                        tt.update(cx, |l, cx| l.drag_to(e.position, cx));
+                                    }
+                                } else {
+                                    tt.update(cx, |l, cx| l.drag_to(e.position, cx));
+                                }
                                 cx.stop_propagation();
                             }
                             _ => {
-                                tt.update(cx, |l, _| l.drag = None);
+                                tt.update(cx, |l, cx| {
+                                    l.cancel_lift();
+                                    let lifting = std::mem::replace(&mut l.lifting, false);
+                                    l.drag = None;
+                                    if lifting {
+                                        let ed = l.ed.clone();
+                                        let p = e.position;
+                                        ed.update(cx, |ed, cx| {
+                                            if e.phase == TouchPhase::Ended {
+                                                ed.drop_text_drag(Some(p), window, cx)
+                                            } else {
+                                                ed.cancel_text_drag(window, cx)
+                                            }
+                                        });
+                                        cx.notify();
+                                    }
+                                });
                             }
                         }
                     });

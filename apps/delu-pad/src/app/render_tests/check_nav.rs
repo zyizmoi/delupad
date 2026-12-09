@@ -95,10 +95,21 @@ impl delu_ai::LlmClient for Recording {
 /// a while, and an answer is many streamed pieces).
 #[cfg(not(target_family = "wasm"))]
 fn recording_bridge(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> RequestLog {
+    recording_bridge_with(ws, cx, delu_ai::MockLlm::new())
+}
+
+/// [`recording_bridge`] with the model's replies under the test's hand: a canned one that lands
+/// nothing, or an error, so a check's end (and where it is said) is predictable.
+#[cfg(not(target_family = "wasm"))]
+fn recording_bridge_with(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    inner: delu_ai::MockLlm,
+) -> RequestLog {
     use std::sync::Arc;
     let log = RequestLog::default();
     let recorder = Recording {
-        inner: delu_ai::MockLlm::new(),
+        inner,
         log: log.clone(),
     };
     let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = Arc::new(recorder);
@@ -1449,4 +1460,309 @@ fn a_check_that_lands_after_a_delete_writes_nothing_to_another_note(cx: &mut Tes
         "nothing was sent for another note: {:?}",
         log.notes()
     );
+}
+
+/// The phone case: two checks out, the library shown when their replies land. Each check's end
+/// belongs to its own note, so opening a note later still says what its check did — the short end
+/// of an empty one included, however long the writer was away.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn an_empty_checks_short_end_waits_for_its_note_on_the_library(cx: &mut TestAppContext) {
+    use crate::app::View;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities keep copying the same parking quota and everyone always agrees it must be right.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Stop making cities build parking".to_owned(), b.to_owned()),
+        ],
+    );
+    draw(cx, &ws, (390., 844.));
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    let empty = || Ok(r#"{"annotations":[],"nothing_to_flag":true}"#.to_string());
+    let log = recording_bridge_with(&ws, cx, delu_ai::MockLlm::with_results([empty(), empty()]));
+    // A's check goes out; the library opens over it.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    // B opens and its check goes out; Back leaves B for the library.
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| {
+        w.nav = Default::default();
+        w.nav_here(cx);
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Default, "Back left B for the library");
+    });
+    // Both replies land while the library is on screen, and the library stays up.
+    for _ in 0..12 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.runs.len()),
+        0,
+        "both checks landed"
+    );
+    assert_eq!(
+        log.notes(),
+        vec!["NOTE-A".to_owned(), "NOTE-B".to_owned()],
+        "one request per check, each for its own note"
+    );
+    // B's short end is still B's to say when B opens.
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.reader.notice_text(),
+            Some("nothing to add"),
+            "B's empty check says so when B opens: {}",
+            reader_line(w)
+        );
+    });
+    // A's waited too, and speaks only on A.
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.reader.notice_text(),
+            Some("nothing to add"),
+            "A's empty check says so when A opens: {}",
+            reader_line(w)
+        );
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A check's comments land on its own note even when its reply lands while the library is up:
+/// two checks, one request each, and each note has its own cards when it is opened.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn two_checks_landing_on_the_library_keep_their_own_comments(cx: &mut TestAppContext) {
+    use crate::app::View;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities keep copying the same parking quota and everyone always agrees it must be right.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Stop making cities build parking".to_owned(), b.to_owned()),
+        ],
+    );
+    draw(cx, &ws, (390., 844.));
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    let log = recording_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| {
+        w.nav = Default::default();
+        w.nav_here(cx);
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Default, "Back left B for the library");
+    });
+    settle_reader(&ws, cx);
+    assert_eq!(
+        log.notes(),
+        vec!["NOTE-A".to_owned(), "NOTE-B".to_owned()],
+        "one request per check, each for its own note"
+    );
+    // Each note has its own comments, and only its own.
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        let b_cards: Vec<_> = w.reader.live().map(|c| c.quote.clone()).collect();
+        assert!(!b_cards.is_empty(), "B's check landed its cards");
+        assert!(
+            b_cards.iter().all(|q| q.contains("NOTE-B")),
+            "B's cards quote B: {b_cards:?}"
+        );
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        let a_cards: Vec<_> = w.reader.live().map(|c| c.quote.clone()).collect();
+        assert!(!a_cards.is_empty(), "A's check landed its cards");
+        assert!(
+            a_cards.iter().all(|q| q.contains("NOTE-A")),
+            "A's cards quote A: {a_cards:?}"
+        );
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A check that fails while the library is up leaves its words on its own note's line, ready when
+/// the note is opened again: the failure is not swallowed by the note being away.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_failed_check_on_the_library_tells_its_note_on_return(cx: &mut TestAppContext) {
+    use crate::app::View;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let b = "# Stop making cities build parking\n\nNOTE-B cities keep copying the same parking quota and everyone always agrees it must be right.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Stop making cities build parking".to_owned(), b.to_owned()),
+        ],
+    );
+    draw(cx, &ws, (390., 844.));
+    let (id_a, id_b) = (
+        note_id(&ws, cx, "Untitled 5.md"),
+        note_id(&ws, cx, "Stop making cities build parking.md"),
+    );
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    let failed = || {
+        Err(delu_ai::LlmError::Network(
+            "the model could not be reached".into(),
+        ))
+    };
+    let log = recording_bridge_with(
+        &ws,
+        cx,
+        delu_ai::MockLlm::with_results([failed(), failed()]),
+    );
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| {
+        w.nav = Default::default();
+        w.nav_here(cx);
+        w.android_back(window, cx);
+    });
+    settle_reader(&ws, cx);
+    assert_eq!(log.notes().len(), 2, "each check was sent once");
+    // The failure waits on its own note.
+    for (id, marker) in [(&id_b, "NOTE-B"), (&id_a, "NOTE-A")] {
+        ws.update_in(cx, |w, window, cx| w.open(id, window, cx));
+        cx.run_until_parked();
+        ws.read_with(cx, |w, _| {
+            assert!(
+                w.reader.error().is_some(),
+                "{marker}'s failure is on {marker}'s line: {}",
+                reader_line(w)
+            );
+            assert!(w.reader.troubled(), "{marker} is marked worried");
+        });
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Back after the reply has landed (going back both before and after it arrives): the comments
+/// stay on the note through the library and the return, and the check was sent once.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_comment_landing_on_its_note_survives_the_library(cx: &mut TestAppContext) {
+    use crate::app::View;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let b = "# Stop making cities build parking\n\nNOTE-B cities keep copying the same parking quota and everyone always agrees it must be right.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[("Stop making cities build parking".to_owned(), b.to_owned())],
+    );
+    draw(cx, &ws, (390., 844.));
+    let id_b = note_id(&ws, cx, "Stop making cities build parking.md");
+    let log = recording_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    settle_reader(&ws, cx);
+    let cards = ws.read_with(cx, |w, _| w.reader.live().count());
+    assert!(cards > 0, "the check landed its cards while B was open");
+    // Back to the library, long past the four seconds, then home to B.
+    ws.update_in(cx, |w, window, cx| {
+        w.nav = Default::default();
+        w.nav_here(cx);
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Default);
+    });
+    for _ in 0..10 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+    }
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.reader.live().count(), cards, "B's cards are still there");
+        assert!(
+            w.reader.live().all(|c| c.quote.contains("NOTE-B")),
+            "B's cards quote B"
+        );
+    });
+    assert_eq!(log.notes(), vec!["NOTE-B".to_owned()], "one request");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The same after-case for a failure: the words land on the open note, and Back and a return do
+/// not swallow them (the failure is told again on its own note).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_failure_landing_on_its_note_survives_the_library(cx: &mut TestAppContext) {
+    use crate::app::View;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let b = "# Stop making cities build parking\n\nNOTE-B cities keep copying the same parking quota and everyone always agrees it must be right.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[("Stop making cities build parking".to_owned(), b.to_owned())],
+    );
+    draw(cx, &ws, (390., 844.));
+    let id_b = note_id(&ws, cx, "Stop making cities build parking.md");
+    let failed = Err(delu_ai::LlmError::Network(
+        "the model could not be reached".into(),
+    ));
+    let log = recording_bridge_with(&ws, cx, delu_ai::MockLlm::with_results([failed]));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    settle_reader(&ws, cx);
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.error().is_some(), "the failure is on B's line");
+        assert!(w.reader.troubled(), "B is marked worried");
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.nav = Default::default();
+        w.nav_here(cx);
+        w.android_back(window, cx);
+        assert_eq!(w.view, View::Default);
+    });
+    for _ in 0..10 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+    }
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader.error().is_some(),
+            "B's failure is still on B's line: {}",
+            reader_line(w)
+        );
+        assert!(w.reader.troubled(), "B is still marked worried");
+    });
+    assert_eq!(log.notes(), vec!["NOTE-B".to_owned()], "one request");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
