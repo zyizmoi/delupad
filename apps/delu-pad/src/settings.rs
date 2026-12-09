@@ -988,7 +988,7 @@ pub(crate) fn row_named(
     div().w_full().child(
         crate::design::Item::new(title)
             .title_debug_selector(selector)
-            .description(desc)
+            .description_with_key_hints(desc)
             .px(px(0.))
             .py(px(7.))
             .min_h(px(44.))
