@@ -3938,7 +3938,7 @@ fn adjust_line(
     };
     let marks: Vec<(usize, bool)> = eqs.iter().map(|e| (e.ix - start, e.display)).collect();
     let wraps = wrap_width
-        .map(|w| wrap_spaced(&text, &layout, w, &marks, &pads))
+        .map(|w| wrap_spaced(&text, &layout, w, &marks, pads))
         .unwrap_or_default();
     let wrapped: &mut std::sync::Arc<WrappedLineLayout> = line;
     *wrapped = std::sync::Arc::new(WrappedLineLayout {

@@ -203,9 +203,9 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         let mut anchor =
             Anchor::from_range(text, shift(new.start), shift(new.end)).with_block_hash(text);
         if let Some((exact, prefix, suffix)) = &new.quote {
-            anchor.exact = exact.clone();
-            anchor.prefix = prefix.clone();
-            anchor.suffix = suffix.clone();
+            anchor.exact.clone_from(exact);
+            anchor.prefix.clone_from(prefix);
+            anchor.suffix.clone_from(suffix);
         }
         let now = self.clock.now_ms();
         let id = AnnotationId::new(self.ids.new_id());
