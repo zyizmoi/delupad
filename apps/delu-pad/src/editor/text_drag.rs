@@ -14,7 +14,7 @@
     reason = "legacy drag geometry retained until the last slice removes it"
 )]
 
-use super::core::{Pos, Selection, TITLE, word_at};
+use super::core::{MoveFrame, Pos, Selection, TITLE, word_at};
 use super::reflow_anim;
 use super::render::Item;
 use super::text::{ReflowPaint, TextLayout, UnitShift};
@@ -197,6 +197,8 @@ pub(super) struct PreviewFrame {
     pub tints: Vec<Range<usize>>,
     /// A target frame in a cross-block move: the run was inserted here, not removed.
     pub cross_target: bool,
+    /// The exact frame the drop commits, saved when the slot was built.
+    pub plan: Option<MoveFrame>,
 }
 
 /// The one paragraph a text drag edited, as the reader needs it to keep the
@@ -225,6 +227,8 @@ pub(super) struct CrossDrag {
     pub run_text: String,
     pub fold_from: Point<Pixels>,
     pub fold_at: Instant,
+    /// The same stored frame the drop commits: the held blocks are its blocks.
+    pub plan: Option<MoveFrame>,
 }
 
 /// The stable index and byte length of the span the drop inserts at the slot.
@@ -3100,6 +3104,9 @@ impl Editor {
         slot: Pos,
         provisional: bool,
     ) -> Option<PreviewFrame> {
+        let plan = self
+            .core
+            .plan_move_frame((source.anchor, source.head), slot);
         let preview = self.core.apply_move((source.anchor, source.head), slot)?;
         let id = source.anchor.block;
         let text = preview
@@ -3133,93 +3140,80 @@ impl Editor {
             mark_source: None,
             tints: vec![carried.clone()],
             cross_target: false,
+            plan,
         })
     }
 
-    /// The drop's paragraphs, built by `apply_move`: source closed up and
-    /// target with the run tinted in its own layout.
-    fn cross_frames(&self, source: Selection, slot: Pos) -> Option<Vec<PreviewFrame>> {
-        let moved = self.core.apply_move((source.anchor, source.head), slot)?;
+    /// The post-move blocks from one plan: one frame per block, in document
+    /// order. There is no separate source/target pair and no `\n` splice, so
+    /// the held list is the value the drop commits.
+    fn cross_frames(&self, source: Selection, slot: Pos, moved: &MoveFrame) -> Vec<PreviewFrame> {
         let src = source.anchor.block;
         let run = Self::ordered_run(source);
-        let src_doc = self.core.text_of(src)?.clone();
-        let stable_src = moved
+        let src_doc = self.core.text_of(src).cloned().unwrap_or_default();
+        let src_stable = moved
             .stable
             .iter()
             .find(|(id, _)| *id == src)
-            .map(|(_, t)| t.clone())
+            .map(|(_, text)| text.clone())
             .unwrap_or_default();
-        let source_frame = PreviewFrame {
-            block: src,
-            slot: Pos::new(src, run.start),
-            stable: stable_src.clone(),
-            text: stable_src,
-            carried: 0..0,
-            run: run.clone(),
-            seam: 0,
-            insert_at: 0,
-            insert_len: 0,
-            provisional: false,
-            home: false,
-            mark_source_text: None,
-            mark_source: None,
-            tints: Vec::new(),
-            cross_target: false,
-        };
-        let mut text = moved
+        moved
             .blocks
             .iter()
-            .find(|(id, _, _)| *id == slot.block)
-            .map(|(_, t, _)| t.clone())?;
-        let stable_target = self.core.text_of(slot.block)?.clone();
-        let carried = moved
-            .carried
-            .iter()
-            .find(|(id, _)| *id == slot.block)
-            .map(|(_, r)| r.clone())
-            .unwrap_or(0..0);
-        let mut tints = Vec::new();
-        if !carried.is_empty() {
-            tints.push(carried.clone());
-        }
-        let carried_ids: Vec<BlockId> = if source.anchor.block != source.head.block {
-            moved
-                .carried
-                .iter()
-                .filter(|(id, _)| *id != slot.block)
-                .map(|(id, _)| *id)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        for id in carried_ids {
-            let Some((_, rich, _)) = moved.blocks.iter().find(|(b, _, _)| *b == id) else {
-                continue;
-            };
-            text.insert_plain(text.len(), "\n", Marks::default());
-            let start = text.len();
-            text.append(rich);
-            tints.push(start..text.len());
-        }
-        let (insert_at, insert_len) = insertion_of(&stable_target.text, &text.text, &carried);
-        let target_frame = PreviewFrame {
-            block: slot.block,
-            slot,
-            stable: stable_target,
-            text,
-            carried,
-            run,
-            seam: 0,
-            insert_at,
-            insert_len,
-            provisional: false,
-            home: false,
-            mark_source_text: Some(src_doc.text.clone()),
-            mark_source: Some(src),
-            tints,
-            cross_target: true,
-        };
-        Some(vec![source_frame, target_frame])
+            .map(|block| {
+                let (stable, is_target) = if block.id == src {
+                    (src_stable.clone(), false)
+                } else if block.id == slot.block {
+                    (
+                        self.core.text_of(slot.block).cloned().unwrap_or_default(),
+                        true,
+                    )
+                } else {
+                    (block.text.clone(), true)
+                };
+                let carried = moved
+                    .carried
+                    .iter()
+                    .find(|(id, _)| *id == block.id)
+                    .map(|(_, range)| range.clone())
+                    .unwrap_or(0..0);
+                let (insert_at, insert_len) = if is_target && block.id != src {
+                    insertion_of(&stable.text, &block.text.text, &carried)
+                } else {
+                    (0, 0)
+                };
+                PreviewFrame {
+                    block: block.id,
+                    slot,
+                    stable,
+                    text: block.text.clone(),
+                    carried: carried.clone(),
+                    run: run.clone(),
+                    seam: 0,
+                    insert_at,
+                    insert_len,
+                    provisional: false,
+                    home: false,
+                    mark_source_text: if is_target && src != block.id {
+                        Some(src_doc.text.clone())
+                    } else {
+                        None
+                    },
+                    mark_source: if is_target && src != block.id {
+                        Some(src)
+                    } else {
+                        None
+                    },
+                    tints: if carried.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![carried]
+                    },
+                    cross_target: is_target,
+                    plan: Some(moved.clone()),
+                }
+            })
+            .collect()
     }
 
     fn cross_slot_at(&self, at: Point<Pixels>) -> Option<Pos> {
@@ -3275,16 +3269,17 @@ impl Editor {
         };
         let run = Self::ordered_run(source);
         let slot = self.cross_slot_at(at);
-        let run_text = slot
-            .and_then(|s| self.core.apply_move((source.anchor, source.head), s))
+        let plan = slot.and_then(|s| self.core.plan_move_frame((source.anchor, source.head), s));
+        let run_text = plan
+            .as_ref()
             .map(|m| {
                 m.carried
                     .iter()
                     .filter_map(|(id, range)| {
                         m.blocks
                             .iter()
-                            .find(|(b, _, _)| b == id)
-                            .and_then(|(_, text, _)| text.text.get(range.clone()))
+                            .find(|b| b.id == *id)
+                            .and_then(|b| b.text.text.get(range.clone()))
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
@@ -3295,7 +3290,11 @@ impl Editor {
                     .map(|t| t.slice(run.clone()).plain_text())
                     .unwrap_or_default()
             });
-        let frames = slot.and_then(|s| self.cross_frames(source, s));
+        let frames = plan
+            .as_ref()
+            .zip(slot)
+            .map(|(m, s)| self.cross_frames(source, s, m))
+            .unwrap_or_default();
         let changed = old != slot;
         let (fold_from, fold_at) = if changed {
             (at - grab, motion::now())
@@ -3310,13 +3309,14 @@ impl Editor {
             return false;
         };
         d.cross = Some(CrossDrag {
-            frames: frames.clone().unwrap_or_default(),
+            frames: frames.clone(),
             slot,
             source: source.anchor.block,
             run,
             run_text,
             fold_from,
             fold_at,
+            plan,
         });
         d.at = at;
         d.phase = Phase::Moving;
@@ -3329,13 +3329,13 @@ impl Editor {
         d.closing_gap = None;
         d.carried = None;
         d.inline = false;
-        d.shape_calls += u32::from(changed && frames.is_some());
+        d.shape_calls += u32::from(changed && !frames.is_empty());
         self.menu = None;
         self.slash = None;
         self.toolbar_hidden = true;
         let _ = window;
         cx.notify();
-        frames.is_some()
+        !frames.is_empty()
     }
 
     /// The block's painted bounds contain `at` (the preview element's real
@@ -3537,6 +3537,7 @@ impl Editor {
             mark_source: None,
             tints: vec![run.clone()],
             cross_target: false,
+            plan: None,
         })
     }
 
@@ -3904,6 +3905,7 @@ impl Editor {
             mark_source: None,
             tints: vec![run.clone()],
             cross_target: false,
+            plan: None,
         })
     }
 
@@ -4040,10 +4042,17 @@ impl Editor {
                     } else {
                         None
                     };
-                    let moved = if d.source.anchor.block != d.source.head.block {
-                        self.core.move_range_inline(source, target)
-                    } else {
-                        self.core.move_range(source, target)
+                    let stored = d
+                        .preview
+                        .as_ref()
+                        .and_then(|p| p.plan.clone())
+                        .or_else(|| d.cross.as_ref().and_then(|c| c.plan.clone()));
+                    let moved = match stored {
+                        Some(frame) => self.core.commit_move_frame(&frame),
+                        None if d.source.anchor.block != d.source.head.block => {
+                            self.core.move_range_inline(source, target)
+                        }
+                        None => self.core.move_range(source, target),
                     };
                     if moved.is_some() {
                         self.pending_move = move_info;

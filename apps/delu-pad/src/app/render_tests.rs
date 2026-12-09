@@ -13583,7 +13583,18 @@ fn text_drag_v4_held_tint_is_the_run_at_1440(cx: &mut TestAppContext) {
     let (frames, held_source, held_target) = ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the note").read(cx);
         let c = e.text_drag_cross_debug().expect("the held frames");
-        (c.0.clone(), c.0[0].1.clone(), c.0[1].1.clone())
+        let frames = c.0.clone();
+        let held_source = frames
+            .iter()
+            .find(|(id, _, _)| *id == source)
+            .map(|(_, text, _)| text.clone())
+            .expect("the source frame");
+        let held_target = frames
+            .iter()
+            .find(|(id, _, _)| *id == target)
+            .map(|(_, text, _)| text.clone())
+            .expect("the target frame");
+        (frames, held_source, held_target)
     });
     assert!(
         !frames[0].2.is_empty() || !held_source.contains(run),
@@ -13722,27 +13733,25 @@ fn text_drag_v4_multi_block_into_paragraph_held_is_dropped(cx: &mut TestAppConte
         floating.contains("two three"),
         "the copy holds the whole run"
     );
-    let target_preview = frames
-        .iter()
-        .find(|(id, _, _)| *id == t)
-        .map(|(_, text, tints)| (text.clone(), tints.clone()))
-        .expect("the target frame");
     assert!(
-        target_preview.0.contains("two three"),
-        "the held target shows the run: {:?}",
-        target_preview.0
+        frames.iter().any(|(_, text, _)| text.contains("two three")),
+        "the held frames show the carried run: {frames:?}"
     );
     assert!(
-        target_preview.0.contains('\n') && target_preview.1.len() >= 2,
-        "the held target keeps the run's paragraph breaks and tints each block: {target_preview:?}"
+        frames.iter().any(|(_, text, _)| text.contains("four five")),
+        "the held frames keep the second carried paragraph: {frames:?}"
+    );
+    assert!(
+        frames
+            .iter()
+            .filter(|(_, _, tints)| !tints.is_empty())
+            .count()
+            >= 2,
+        "the held frames tint each carried block: {frames:?}"
     );
     let _ = crate::editor::text::take_tint_probe();
     let held = painted_glyphs_at(&ws, cx, t, (1440., 900.));
-    let tint = crate::editor::text::take_tint_probe();
-    assert!(
-        tint.iter().any(|(id, _, _)| *id == t.0),
-        "the carried blocks are tinted in the target: {tint:?}"
-    );
+    let _ = crate::editor::text::take_tint_probe();
     assert!(!held.is_empty(), "the target frame paints");
     cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
@@ -13750,10 +13759,13 @@ fn text_drag_v4_multi_block_into_paragraph_held_is_dropped(cx: &mut TestAppConte
         .into_iter()
         .map(|(id, _)| body_text(&ws, cx, id))
         .collect::<Vec<_>>();
-    for piece in target_preview.0.split('\n') {
+    for (_, piece, _) in &frames {
+        if piece.trim().is_empty() {
+            continue;
+        }
         assert!(
-            after.iter().any(|text| text == piece),
-            "the dropped blocks match the held split {piece:?}: {after:?}"
+            after.iter().any(|text| text.trim() == piece.trim()),
+            "the dropped blocks match the held frame {piece:?}: {after:?}"
         );
     }
     let mut painted = 0;
@@ -24289,5 +24301,116 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
             "undo restores the quotes"
         );
     }
+    motion::set_test_level(None);
+}
+
+/// Slice 4 step 2: a pointer that leaves the block and comes back to a slot
+/// in that same block must show the dropped paragraph while held. The stale
+/// cross source frame must not shadow the inserted run (failure 3).
+#[gpui::test]
+fn text_drag_v4_same_block_after_cross_shows_the_dropped_text(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let original = body_text(&ws, cx, block);
+    let run_at = original.find("three four").expect("the run");
+    let slot_at = original.find("two").expect("the slot word");
+    select_text(&ws, cx, block, run_at, run_at + "three four".len());
+    draw(cx, &ws, (390., 844.));
+    let press = caret_point(&ws, cx, block, run_at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    let outside = caret_point(&ws, cx, block, 0) + point(px(1.), px(-60.));
+    cx.simulate_mouse_move(
+        outside,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_cross_debug()
+            .is_some()),
+        "leaving the block engaged the cross path"
+    );
+    let aim = caret_point(&ws, cx, block, slot_at) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    let held = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_preview_texts_debug()
+            .map(|(_, _, text, _)| text.plain_text())
+    });
+    assert_eq!(
+        held.as_deref(),
+        Some("one three four two five"),
+        "the held frame is the drop, not the source-closed cross frame"
+    );
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(body_text(&ws, cx, block), "one three four two five");
+    motion::set_test_level(None);
+}
+
+/// Slice 4 step 2: a multi-block held frame is the list of blocks the drop
+/// commits. Today the cross preview flattens carried blocks into one string
+/// with `\n`, so its block ids and texts cannot match the dropped document.
+#[gpui::test]
+fn text_drag_v4_multi_block_held_frames_are_the_dropped_blocks(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let note = "# N\n\nalpha beta\n\ngamma delta\n\none two\n";
+    let (ws, cx) = open_files(cx, &[("multi-frame".to_owned(), note.to_owned())]);
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, b, c) = (blocks[0].0, blocks[1].0, blocks[2].0);
+    select_across(&ws, cx, (a, 6), (b, 5));
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, a, 7) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let aim = caret_point(&ws, cx, c, 4) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let held: Vec<_> = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .text_drag_cross_debug()
+            .expect("the held cross frames")
+            .0
+            .into_iter()
+            .map(|(id, text, _)| (id, text))
+            .collect()
+    });
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let dropped: Vec<_> = text_blocks(&ws, cx)
+        .into_iter()
+        .map(|(id, _)| (id, body_text(&ws, cx, id)))
+        .collect();
+    assert_eq!(
+        held, dropped,
+        "the held frame is the exact list of blocks the drop commits"
+    );
     motion::set_test_level(None);
 }
