@@ -1051,13 +1051,16 @@ fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> 
 
 /// The note on a "via dev proxy" entry (only that build lists one).
 #[cfg(feature = "dev-proxy")]
-fn proxy_note() -> &'static str {
-    "Development only. Run scripts/dev-proxy (port 8830) after adding the key with scripts/keys.sh. The proxy adds the key; this page never holds it."
+fn proxy_note() -> String {
+    format!(
+        "Development only. Run scripts/dev-proxy on port {} after adding the key with scripts/keys.sh. The proxy adds the key; this page never holds it.",
+        crate::delu_reader::provider::PROXY_PORT
+    )
 }
 
 #[cfg(not(feature = "dev-proxy"))]
-fn proxy_note() -> &'static str {
-    ""
+fn proxy_note() -> String {
+    String::new()
 }
 
 /// What the reader should run on now: the saved provider and model, and its key from the store.

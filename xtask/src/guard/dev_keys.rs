@@ -35,8 +35,9 @@ const PERSONAL_NEEDLES: &[&str] = &[
 const LINUX_NEEDLES: &[&str] = &["secret-tool"];
 /// The web page's debug API (apps/delu-pad/src/delu_reader/debug.rs). Checked only with `--debug-api`.
 const DEBUG_API_NEEDLES: &[&str] = &["__delu"];
-/// The web build's "via dev proxy" providers: their label and the proxy's address.
-const PROXY_NEEDLES: &[&str] = &["dev proxy", "127.0.0.1:8830", "scripts/dev-proxy"];
+/// The web build's "via dev proxy" providers: their label, launcher and Jev route. A port is no longer a marker:
+/// `web-ai.sh` builds one page per `PROXY_PORT`, and a release build must carry none of this surface.
+const PROXY_NEEDLES: &[&str] = &["dev proxy", "scripts/dev-proxy", "/opencode-go/systemone"];
 
 fn has(file: &Path, needle: &str) -> Result<bool> {
     let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
@@ -169,17 +170,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn personal_needles_cover_the_label_and_the_build_marker() {
-        assert!(PERSONAL_NEEDLES.contains(&"Built into this personal build"));
-        assert!(PERSONAL_NEEDLES.contains(&"delu-personal-build-marker"));
+    fn proxy_needles_cover_the_dev_surface_not_a_particular_port() {
+        assert!(PROXY_NEEDLES.contains(&"dev proxy"));
+        assert!(PROXY_NEEDLES.contains(&"scripts/dev-proxy"));
+        assert!(PROXY_NEEDLES.contains(&"/opencode-go/systemone"));
+        assert!(!PROXY_NEEDLES.iter().any(|n| n.contains(':')));
     }
 
     #[test]
-    fn has_finds_a_personal_marker_and_not_a_dev_one() {
+    fn has_finds_a_dev_proxy_marker_and_not_a_dev_one() {
         let path =
-            std::env::temp_dir().join(format!("delu-guard-personal-{}.bin", std::process::id()));
-        std::fs::write(&path, b"prefix delu-personal-build-marker suffix").unwrap();
-        assert!(has(&path, "delu-personal-build-marker").unwrap());
+            std::env::temp_dir().join(format!("delu-guard-proxy-{}.bin", std::process::id()));
+        std::fs::write(&path, b"prefix /opencode-go/systemone suffix").unwrap();
+        assert!(has(&path, "/opencode-go/systemone").unwrap());
         assert!(!has(&path, "delu-pad-dev").unwrap());
         std::fs::remove_file(&path).unwrap();
     }

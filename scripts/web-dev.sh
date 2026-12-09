@@ -16,6 +16,11 @@
 # WEB_BUILD_SCRIPT=<path> replaces platforms/web/build.sh (used to test this script with a stub).
 set -e
 root=${0:A:h:h}
+if [ "${1:-}" = "--print-proxy-port" ]; then
+  print -r -- "DELU_PROXY_PORT=${DELU_PROXY_PORT:-8830}"
+  print -r -- "PORT=${PORT:-8791}"
+  exit 0
+fi
 export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/cargo-cache.sh"
 out="$root/target/web-dev"
