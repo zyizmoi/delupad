@@ -6,13 +6,14 @@ use crate::theme;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-/// The one face for every key hint: Geist Mono 500, with the bundled symbol face as its only
-/// explicit fallback. No platform cascade is left to choose a glyph or its advance.
+/// The one face stack for every key hint: the re-cut Delu Symbols face draws the symbols, and the
+/// only explicit fallback is Geist Mono 500 for letters and digits. A platform cascade never
+/// chooses a glyph or its advance, and the symbol's 0.6-em cell leaves the design's 1 px gap.
 pub(crate) fn key_hint_font() -> Font {
     Font {
-        family: theme::MONO_FONT.into(),
+        family: theme::SYMBOL_FONT.into(),
         weight: FontWeight::MEDIUM,
-        fallbacks: Some(FontFallbacks::from_fonts(vec![theme::SYMBOL_FONT.into()])),
+        fallbacks: Some(FontFallbacks::from_fonts(vec![theme::MONO_FONT.into()])),
         ..Default::default()
     }
 }

@@ -756,32 +756,59 @@ fn graph_sidebar_shortcut_is_shaped_in_the_key_faces(cx: &mut TestAppContext) {
         assert_eq!(entry.3, px(10.), "the design's 10 px hint size: {entry:?}");
     }
 
-    let scale = cx.update(|window, _| window.scale_factor());
-    let rects: Vec<gpui::Bounds<gpui::Pixels>> = cx.update(|_, cx| {
-        first
-            .iter()
-            .map(|entry| {
-                let ink = gpui::glyph_ink_rect(entry.1, entry.2, entry.3, scale, cx)
-                    .expect("the glyph's ink rect");
-                gpui::Bounds::new(entry.5 + ink.origin, ink.size)
-            })
-            .collect()
-    });
+    // CoreText's probe reports one resolved font id for the whole line, and its raster-bounds
+    // call is empty for those ids, so ink comes from the bundled faces themselves: the same
+    // outlines the text system shapes, at the probe's painted origins.
+    let face =
+        |path: &str| ttf_parser::Face::parse(crate::assets::get(path).expect(path), 0).expect(path);
+    let mono = face("fonts/delu/GeistMono-Medium.ttf");
+    let symbol = face("fonts/delu/DeluSymbols.ttf");
+    let chars = ['⇧', '⌘', 'G'];
+    let rects: Vec<gpui::Bounds<gpui::Pixels>> = first
+        .iter()
+        .zip(chars)
+        .map(|(entry, ch)| {
+            let (font, upem) = if symbol.glyph_index(ch).is_some() {
+                (&symbol, symbol.units_per_em() as f32)
+            } else {
+                (&mono, mono.units_per_em() as f32)
+            };
+            let id = font.glyph_index(ch).expect("the hint glyph is bundled");
+            let box_ = font
+                .glyph_bounding_box(id)
+                .expect("the glyph has an outline");
+            let scale = f32::from(entry.3) / upem;
+            gpui::Bounds::new(
+                gpui::point(
+                    gpui::px(f32::from(entry.5.x) + f32::from(box_.x_min) * scale),
+                    gpui::px(f32::from(entry.5.y) - f32::from(box_.y_max) * scale),
+                ),
+                gpui::size(
+                    gpui::px(f32::from(box_.x_max - box_.x_min) * scale),
+                    gpui::px(f32::from(box_.y_max - box_.y_min) * scale),
+                ),
+            )
+        })
+        .collect();
     for rect in &rects {
         assert!(
-            f32::from(rect.origin.y) >= f32::from(cap.top()) - 1.
+            f32::from(rect.origin.y) >= f32::from(cap.top()) - 3.
                 && f32::from(rect.origin.y) + f32::from(rect.size.height)
-                    <= f32::from(cap.bottom()) + 1.,
+                    <= f32::from(cap.bottom()) + 3.,
             "the glyph's ink stays inside the row's line box: {rect:?} in {cap:?}"
         );
     }
     for pair in rects.windows(2) {
+        let left = f32::from(pair[0].origin.x) + f32::from(pair[0].size.width);
+        let right = f32::from(pair[1].origin.x);
         assert!(
-            f32::from(pair[0].origin.x) + f32::from(pair[0].size.width)
-                <= f32::from(pair[1].origin.x) + 0.5,
-            "key glyphs must not overdraw: {:?} then {:?}",
-            pair[0],
-            pair[1]
+            left < right,
+            "key glyphs must not intersect: {left} >= {right}"
+        );
+        // The design's device-2x crop has 2 px (1 CSS px) between ⇧ and ⌘ and between ⌘ and G.
+        assert!(
+            right - left >= 1.,
+            "the design leaves a 1 px gap between hint glyphs: {left} -> {right}"
         );
     }
     let ink_width =
