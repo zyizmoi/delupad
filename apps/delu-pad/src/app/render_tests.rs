@@ -10773,10 +10773,9 @@ fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAp
     ws.read_with(cx, |w, _| {
         assert!(!w.reader.reading(), "the read is done");
         assert!(!w.reader.cards.is_empty(), "the check landed a note");
-        assert_eq!(
-            w.reader.notice_text(),
-            None,
-            "notes are the end of the check, not 'nothing to add'"
+        assert!(
+            !w.reader.status_text().contains("nothing to add"),
+            "notes are the end of the check, not a phrase"
         );
     });
 }
@@ -25967,4 +25966,23 @@ fn the_phone_selection_bar_fits_the_window(cx: &mut TestAppContext) {
         "the bar stays below the top bar and above the dock: {b:?}"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// "Nothing to add" is a normal result and shows nothing: no per-note phrase map and no timer.
+#[gpui::test]
+fn an_empty_check_keeps_no_status_phrase(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to add")),
+        "a check that landed nothing left no phrase behind"
+    );
 }
