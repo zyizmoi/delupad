@@ -3,8 +3,8 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    SIZES, draw, editor_focused, long_note, note_place, open_files, open_with_note, open_with_text,
-    ready_remote, set_note_place,
+    SIZES, consent_open, draw, editor_focused, long_note, note_place, open_files, open_with_note,
+    open_with_text, ready_remote, set_note_place,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -750,4 +750,69 @@ fn settings_fade_turns_around_mid_flight(cx: &mut TestAppContext) {
         crate::design::motion::freeze(None);
         draw(cx, &ws, (w, h));
     }
+}
+
+// ---- a control must hit where it is painted (QA 54)
+
+/// After a width change the Settings page must still answer a click at the painted center of a
+/// control.
+#[gpui::test]
+fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (390., 844.));
+    }
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    let b = cx
+        .debug_bounds("reader-cadence-five")
+        .expect("the segment is drawn");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let cadence = crate::settings::prefs().reader.cadence;
+    assert_eq!(
+        cadence,
+        crate::delu_settings::Cadence::FiveMinutes,
+        "the click at the painted segment reached it"
+    );
+}
+
+/// The Delu page's hint grows when the provider starts holding (one line to the held sentence with
+/// Review), moving every control below it down. A click at the painted segment must still reach it.
+#[gpui::test]
+fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    ready_remote(&ws, cx);
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    if consent_open(&ws, cx) {
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1440., 900.));
+    }
+    let b = cx
+        .debug_bounds("reader-cadence-five")
+        .expect("the segment is drawn");
+    assert!(
+        cx.debug_bounds("cadence-held").is_some(),
+        "the page shows the held hint after the key is saved"
+    );
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        consent_open(&ws, cx),
+        "the click at the painted segment reached it (held: Review)"
+    );
 }
