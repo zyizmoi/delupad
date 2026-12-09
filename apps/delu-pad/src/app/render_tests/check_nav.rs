@@ -151,7 +151,7 @@ fn reader_line(w: &Workspace) -> String {
     format!(
         "path={:?} pill={:?} bar={:?} read_to={:?}",
         w.reader.path,
-        crate::delu_mobile::bottom_bar::pill_text(w.reader.live().count(), reading, false),
+        crate::delu_mobile::bottom_bar::pill_text(w.reader.live().count(), reading),
         w.reader.status_text(),
         w.reader.read_to
     )
@@ -315,7 +315,6 @@ fn a_note_never_checked_never_reads_it(cx: &mut TestAppContext) {
             crate::delu_mobile::bottom_bar::pill_text(
                 w.reader.live().count(),
                 w.reader.reading().then_some(w.reader.read_to.unwrap_or(1)),
-                false
             ),
             "No notes",
             "B shows its own count, not A's read"
@@ -424,7 +423,6 @@ fn a_new_note_does_not_inherit_the_last_notes_check(cx: &mut TestAppContext) {
             crate::delu_mobile::bottom_bar::pill_text(
                 w.reader.live().count(),
                 w.reader.reading().then_some(w.reader.read_to.unwrap_or(1)),
-                false
             ),
             "No notes",
             "it shows its own empty count"
