@@ -15,7 +15,7 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, Detached, Hl, Notice, UNDO_SECS};
+use super::state::{Card, Detached, Hl, UNDO_SECS};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -797,6 +797,24 @@ impl Workspace {
         // A note opened after an App was torn down may hold the manual check that App had in
         // flight: send it once, as the startup path on Android does.
         self.reader_resume_interrupted(cx);
+        // A check that ended while the library was up left its short end for this frame.
+        self.reader_notice_reveal(cx);
+    }
+
+    /// The note is on screen: a short end its check left while the library was up starts its four
+    /// seconds now. Harmless on every note frame: only a held notice for this note is released.
+    pub(crate) fn reader_notice_reveal(&mut self, cx: &mut Context<Self>) {
+        if self.view != crate::app::View::Doc {
+            return;
+        }
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return;
+        };
+        let now = super::clock::now_ms();
+        if self.reader.release_notice(&key, now) {
+            self.reader_notice_expire(key, now, cx);
+            cx.notify();
+        }
     }
 
     /// The Delu page changed: the running session follows it (settings, cap, provider).
@@ -1087,6 +1105,10 @@ impl Workspace {
         if self.reader.window_sub.is_none() {
             self.reader.window_sub = Some(cx.observe_window_activation(window, |w, window, cx| {
                 w.reader.window_active = window.is_window_active();
+                if w.reader.window_active {
+                    // A short end held while the app was behind other windows speaks now.
+                    w.reader_notice_reveal(cx);
+                }
                 w.reader_env_changed(cx);
             }));
         }
@@ -1217,8 +1239,8 @@ impl Workspace {
             cx.notify();
             return;
         }
-        // a new check: the last one's end notice is stale
-        self.reader.notice = None;
+        // a new check: this note's last end notice is stale
+        self.reader.clear_notice(&key);
         // the press is answered on this frame: the pear button and Delu hop (design/motion.md, "Check me")
         self.shell.check_at.set(Some(web_time::Instant::now()));
         crate::delu_face::play(crate::delu_face::Moment::Hop, cx);
@@ -1374,7 +1396,7 @@ impl Workspace {
             },
         );
         if open {
-            self.reader.notice = None;
+            self.reader.clear_notice(&key);
             self.reader_refresh(cx);
         }
         let finish_key = key;
@@ -1435,7 +1457,7 @@ impl Workspace {
                 reserved: delu_ai::MicroUsd(0),
             },
         );
-        self.reader.notice = None;
+        self.reader.clear_notice(&key);
         self.reader_refresh(cx);
         // The status line changes at most once a second, and only while the run is out.
         let tick_key = key.clone();
@@ -1674,7 +1696,6 @@ impl Workspace {
         result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
         cx: &mut Context<Self>,
     ) {
-        let path = run.path().as_str().to_owned();
         let manual = run.plan().manual;
         let open = self.note_is_open(key);
         // A streamed run showed its notes (and Delu peeked) as they came: count them before the
@@ -1769,13 +1790,14 @@ impl Workspace {
         // note's line, so it waits there if the check ran while another note was open.
         if manual && !failed && !landed && live {
             let at_ms = super::clock::now_ms();
-            self.reader.notice = Some(Notice {
-                text: "nothing to add",
-                at_ms,
-                path: Some(path),
-            });
-            self.reader_notice_expire(at_ms, cx);
-            if open {
+            // Its four seconds are the writer's: a check that lands while the library is up, or
+            // while the app is behind another, waits here until its note is on screen (the
+            // phone's count chip says it then).
+            let on_screen = self.view == crate::app::View::Doc && open && self.reader.window_active;
+            self.reader
+                .set_notice(key, "nothing to add", at_ms, on_screen);
+            if on_screen {
+                self.reader_notice_expire(key.to_owned(), at_ms, cx);
                 cx.notify();
             }
         }
@@ -1785,14 +1807,13 @@ impl Workspace {
 
     /// Clears a check's end notice after [`super::state::NOTICE_MS`]. One timer, and no frame is
     /// asked for while it waits.
-    fn reader_notice_expire(&mut self, at_ms: u64, cx: &mut Context<Self>) {
+    fn reader_notice_expire(&mut self, key: String, at_ms: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(super::state::NOTICE_MS))
                 .await;
             let _ = this.update(cx, |w, cx| {
-                if w.reader.notice.as_ref().is_some_and(|n| n.at_ms == at_ms) {
-                    w.reader.notice = None;
+                if w.reader.expire_notice(&key, at_ms) {
                     cx.notify();
                 }
             });
