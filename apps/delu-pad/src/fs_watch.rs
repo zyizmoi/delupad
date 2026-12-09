@@ -86,8 +86,13 @@ impl Watch {
 /// watched ancestor (FSEvents reports the root with a must-scan-subdirs flag), and an ancestor
 /// covers a theme file's change just as the file's own path does.
 pub(crate) fn is_theme(path: &Path) -> bool {
-    let dir = crate::themes::dir();
-    path.starts_with(&dir) || dir.starts_with(path)
+    is_theme_in(path, &crate::themes::dir())
+}
+
+/// The same check with the folder supplied: a test can hold one folder while other tests move
+/// the active library root.
+fn is_theme_in(path: &Path, dir: &Path) -> bool {
+    path.starts_with(dir) || dir.starts_with(path)
 }
 
 /// The app's own metadata (`.delu`, and a synced folder's `.git`) cannot change the note list.
@@ -154,13 +159,13 @@ mod tests {
     #[test]
     fn a_theme_batch_covers_the_theme_folder_and_the_folders_above_it() {
         let dir = crate::themes::dir();
-        assert!(is_theme(&dir), "the theme folder itself");
+        assert!(is_theme_in(&dir, &dir), "the theme folder itself");
         assert!(
-            is_theme(dir.parent().expect("the folder above")),
+            is_theme_in(dir.parent().expect("the folder above"), &dir),
             "a coalesced batch on the folder above still covers a theme file"
         );
         assert!(
-            !is_theme(Path::new("/definitely/not-a-delu-theme")),
+            !is_theme_in(Path::new("/definitely/not-a-delu-theme"), &dir),
             "an unrelated path is not a theme change"
         );
     }
