@@ -109,6 +109,7 @@ thread_local! {
 
 /// Tests: the row shifts the last paint gave each block.
 #[cfg(test)]
+#[allow(dead_code, reason = "retained for the drag test helpers")]
 pub(crate) fn take_spec_shifts() -> HashMap<BlockId, f32> {
     SPEC_SHIFTS.with(|m| std::mem::take(&mut *m.borrow_mut()))
 }
@@ -806,7 +807,7 @@ impl R<'_> {
             cache_id: preview.map(|_| super::text_drag::preview_cache_id(id)),
             paint_glyphs: true,
             place_equations: true,
-            tint: preview.map(|p| p.carried.clone()),
+            tint: preview.map_or(Vec::new(), |p| p.tints.clone()),
             preview_glide: if preview.is_some() {
                 self.ed.text_drag_preview_glide(id)
             } else {
@@ -1300,7 +1301,7 @@ impl R<'_> {
         stable.cache_id = Some(id);
         stable.paint_glyphs = false;
         stable.place_equations = false;
-        stable.tint = None;
+        stable.tint.clear();
         stable.selection = None;
         stable.extra_selections.clear();
         stable.caret = None;

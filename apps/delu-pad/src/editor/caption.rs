@@ -178,7 +178,7 @@ fn caption_label(id: BlockId, text: &str) -> RichTextElement {
         cache_id: None,
         paint_glyphs: true,
         place_equations: true,
-        tint: None,
+        tint: Vec::new(),
         preview_glide: None,
         landing_glide: None,
         show_caret: false,
