@@ -2598,7 +2598,24 @@ impl Core {
     /// deletion, paste and join path builds the preview and the drop's edit.
     pub fn plan_move_frame(&self, source: (Pos, Pos), to: Pos) -> Option<MoveFrame> {
         let preview = self.apply_move(source, to)?;
-        let old_ids = self.move_affected_ids(source, to);
+        let units = self.units();
+        let (s, e) = self.ordered_points(source.0, source.1, &units);
+        let source_ids: Vec<BlockId> = if let (Some(si), Some(ei)) = (
+            self.unit_index(&units, s.block),
+            self.unit_index(&units, e.block),
+        ) {
+            units[si.min(ei)..=si.max(ei)]
+                .iter()
+                .map(|u| u.id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let old_ids: Vec<BlockId> = self
+            .move_affected_ids(source, to)
+            .into_iter()
+            .filter(|id| source_ids.contains(id) || *id == to.block)
+            .collect();
         let blocks: Vec<Block> = preview
             .blocks
             .iter()

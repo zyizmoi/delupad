@@ -1162,17 +1162,41 @@ impl Workspace {
         if let Some((_, marks)) = restore {
             self.reader_restore_move(&path, &marks);
         }
-        let remapped = self
+        let moved = self.reader.pending_move.is_some();
+        let mut updates = self
             .reader
             .pending_move
             .as_ref()
             .map(|m| m.remapped.clone())
             .unwrap_or_default();
+        if moved {
+            let annotations = self
+                .reader
+                .bridge
+                .as_ref()
+                .map(|b| b.annotations(&path))
+                .unwrap_or_default();
+            for a in annotations {
+                let id = a.id.to_string();
+                if updates.iter().any(|(seen, _, _, _)| *seen == id) {
+                    continue;
+                }
+                if let Some(at) = md.find(&a.anchor.exact) {
+                    let end = at + a.anchor.exact.len();
+                    updates.push((
+                        id,
+                        a.anchor.exact.clone(),
+                        md[..at].to_owned(),
+                        md[end..].to_owned(),
+                    ));
+                }
+            }
+        }
         let changed = self
             .reader
             .bridge
             .as_mut()
-            .map(|b| b.sync_note_with_map(&path, &md, &remapped));
+            .map(|b| b.sync_note_with_map(&path, &md, &updates));
         match changed {
             Some(Ok(true)) => {
                 if let Some(key) = self.reader.note_key().map(str::to_owned) {
