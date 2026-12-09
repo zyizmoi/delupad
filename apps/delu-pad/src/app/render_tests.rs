@@ -16750,6 +16750,10 @@ fn text_drag_touch_long_press_on_unselected_text_still_selects_a_word(cx: &mut T
 #[gpui::test]
 fn phone_touch_drag_keeps_the_carried_words_under_the_finger(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
+    // This test checks where the carry settles under the finger, not how long a glide took.
+    // Pin the clock past the 160 ms glide: an unpaused clock, or another test's freeze, could
+    // otherwise leave the words at the old slot when the assertion reads them.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(200)));
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let note = "# Maker\n\nEvery good thing in the last year arrived in a gap I had not scheduled.\n\nThe Sunday call in a calendar. The because the ferry was late. The drawing habit survived only because I stopped trying with Ines started as a mistake to fit it into the evening.\n\nA calendar with no gaps is not a plan. It is a prediction, and a bad one.\n\nThe third place is a doorway is the city version. A slower website is the software version. What the walk is for is the personal version, and this note is the one I keep forgetting.\n\nThe hard part is that gaps look like waste from the outside. They are the only place the unplanned can land.\n";
     let (ws, cx) = open_with_text(cx, note);
@@ -16871,6 +16875,7 @@ fn phone_touch_drag_keeps_the_carried_words_under_the_finger(cx: &mut TestAppCon
         "the source gives up the run"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    crate::design::motion::freeze(None);
     crate::design::motion::set_test_level(None);
 }
 /// Y1: on a phone, holding a finger on plain text selects the word under it and raises the
