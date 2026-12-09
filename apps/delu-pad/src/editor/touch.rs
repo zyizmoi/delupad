@@ -146,13 +146,21 @@ impl Editor {
         }
         let (a, b) = self.core.ordered();
         // not `point_of`: that records a probe the editor would re-check on every layer render
-        let at = |p: Pos| {
-            self.probe(super::overlays::Probe::Point(p))
-                .map(|b| (b.origin, b.size.height))
+        let cache = self.cache.borrow();
+        let at = |p: Pos, end: bool| -> Option<(Point<Pixels>, Pixels)> {
+            let l = cache.get(&p.block)?;
+            // A selection end that starts a wrapped row is the end of the row above: the
+            // editor draws that caret at the row's end, and the knob must sit there too.
+            let origin = if end && l.starts_row(p.offset) {
+                l.position_at_row_end(p.offset)
+            } else {
+                l.position_for(p.offset)
+            };
+            Some((origin, l.line_height))
         };
         Some(TouchGeometry {
-            start: at(a)?,
-            end: at(b)?,
+            start: at(a, false)?,
+            end: at(b, true)?,
         })
     }
 
