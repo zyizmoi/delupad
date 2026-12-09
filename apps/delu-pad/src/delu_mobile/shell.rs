@@ -26,6 +26,20 @@ pub(crate) fn when_at(m: u64) -> String {
     crate::ui::when(m)
 }
 
+/// A phone library row's second line: the active note's reader notes, every other note's edited
+/// time (owner Q7). No sidecar read per row; the count is the open note's in-memory one.
+fn note_meta(r: &crate::sidebar_model::TreeRow, active: bool, now_notes: usize) -> String {
+    let when = when_at(r.modified);
+    if active && now_notes > 0 {
+        format!(
+            "{when} \u{b7} {}",
+            crate::plural::counted(now_notes, "margin note")
+        )
+    } else {
+        when
+    }
+}
+
 /// Row metrics: the phone's library rows and the tablet sidebar's, both at touch density.
 #[derive(Clone, Copy)]
 struct Rows {
@@ -550,6 +564,9 @@ impl Workspace {
             .when(active, |d| {
                 d.bg(c(Token::Paper3)).font_weight(FontWeight(650.))
             })
+            .when(cfg!(test) && active, |d| {
+                d.debug_selector(|| "active-touch-row".into())
+            })
             .when(hover && !active, |d| {
                 d.hover(|s| s.bg(Theme::sidebar_hover()))
             })
@@ -607,6 +624,7 @@ impl Workspace {
                                 c(Token::Ink3)
                             })
                             .mt(px(1.))
+                            .when(cfg!(test), |d| d.debug_selector(|| "touch-sub".into()))
                             .when(cfg!(test) && is_refused, |d| {
                                 d.debug_selector(|| "refused-sentence".into())
                             })
@@ -694,8 +712,14 @@ impl Workspace {
 
     /// The rows the drawer and the pinned touch sidebar list: Today, Inbox, Pinned and Graph, then
     /// the sidebar model's rows under "Notes".
-    fn touch_list(&mut self, m: Rows, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
+    fn touch_list(
+        &mut self,
+        m: Rows,
+        phone: bool,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, AnyElement) {
         let ink3 = c(Token::Ink3);
+        let now_notes = if phone { self.reader.live().count() } else { 0 };
         let current = if self.view == View::Doc {
             self.current.clone()
         } else {
@@ -826,7 +850,7 @@ impl Workspace {
                     "doc",
                     &r.id,
                     r.title.to_string(),
-                    None,
+                    phone.then(|| note_meta(r, active, if active { now_notes } else { 0 })),
                     None,
                     None,
                     true,
@@ -1073,17 +1097,7 @@ impl Workspace {
                             )
                         } else {
                             let active = current.as_deref() == Some(r.id.as_str());
-                            let sub = {
-                                let when = when_at(r.modified);
-                                if active && now_notes > 0 {
-                                    format!(
-                                        "{when} \u{b7} {}",
-                                        crate::plural::counted(now_notes, "margin note")
-                                    )
-                                } else {
-                                    when
-                                }
-                            };
+                            let sub = note_meta(r, active, now_notes);
                             w.touch_row(
                                 "doc",
                                 &r.id,
@@ -1129,6 +1143,110 @@ impl Workspace {
         .into_any_element()
     }
 
+    /// The phone library's footer, shared by the home screen and the drawer over a note.
+    fn phone_library_footer(
+        &self,
+        lib_name: &str,
+        files: usize,
+        safe_bottom: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ink3 = c(Token::Ink3);
+        div()
+            .flex_none()
+            .debug_selector(|| "lib-footer".into())
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(14.))
+            .pt(px(8.))
+            .pb(px((safe_bottom - 2.).max(8.)))
+            .bg(c(Token::Paper2))
+            .border_t_1()
+            .border_color(c(Token::Rule))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .debug_selector(|| "lib-foot-text".into())
+                    .font_family(crate::theme::MONO_FONT)
+                    .text_size(px(11.5))
+                    .text_color(ink3)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .debug_selector(|| "lib-foot-name".into())
+                            .child(if lib_name.is_empty() {
+                                "Delu Notes".to_string()
+                            } else {
+                                lib_name.to_owned()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .debug_selector(|| "lib-foot-count".into())
+                            .child(format!("\u{b7} {}", crate::plural::counted(files, "file"))),
+                    ),
+            )
+            .children((!self.refused.is_empty()).then(|| {
+                div()
+                    .flex_none()
+                    .text_color(c(Token::Ink2))
+                    .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
+            }))
+            .child(
+                div()
+                    .id("lib-folder")
+                    .debug_selector(|| "lib-folder".into())
+                    .size(px(48.))
+                    .flex_none()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .bg(c(Token::Raised))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(icon("folder-plus", 20., c(Token::Ink)))
+                    .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx))),
+            )
+            .child(
+                div()
+                    .id("lib-new")
+                    .debug_selector(|| "lib-new".into())
+                    .h(px(48.))
+                    .flex_none()
+                    .px(px(18.))
+                    .rounded_full()
+                    .bg(c(Token::Ink))
+                    .text_color(c(Token::Paper))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(15.))
+                    .font_weight(FontWeight(600.))
+                    .cursor_pointer()
+                    .child(icon("pen-line", 18., c(Token::Paper)))
+                    .child("New note")
+                    .on_click(cx.listener(|w, _, window, cx| {
+                        w.mobile.drawer = false;
+                        w.mobile.notify_layer(cx);
+                        w.new_doc(window, cx)
+                    })),
+            )
+            .into_any_element()
+    }
     /// The phone's library screen (design/mobile/phone-library.png): the home screen of the app.
     pub(crate) fn mobile_library(
         &mut self,
@@ -1218,104 +1336,7 @@ impl Workspace {
                 cx.stop_propagation();
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
             });
-        let footer = div()
-            .flex_none()
-            .debug_selector(|| "lib-footer".into())
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(14.))
-            .pt(px(8.))
-            .pb(px((safe.bottom - 2.).max(8.)))
-            .bg(c(Token::Paper2))
-            .border_t_1()
-            .border_color(c(Token::Rule))
-            .child(
-                // The words give way to the buttons, as the design's dock does; inside them the
-                // library's name gives way first, so the count is never cut mid-word (QA 60 F8:
-                // "Umbrella Notes · 155 fi…" lost the word "files" under New note at 390).
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .debug_selector(|| "lib-foot-text".into())
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(11.5))
-                    .text_color(ink3)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .debug_selector(|| "lib-foot-name".into())
-                            .child(if lib_name.is_empty() {
-                                "Delu Notes".to_string()
-                            } else {
-                                lib_name
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .debug_selector(|| "lib-foot-count".into())
-                            .child(format!("\u{b7} {}", crate::plural::counted(files, "file"))),
-                    ),
-            )
-            .children((!self.refused.is_empty()).then(|| {
-                div()
-                    .flex_none()
-                    .text_color(c(Token::Ink2))
-                    .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
-            }))
-            .child(
-                div()
-                    .id("lib-folder")
-                    .debug_selector(|| "lib-folder".into())
-                    .size(px(48.))
-                    .flex_none()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(c(Token::Rule2))
-                    .bg(c(Token::Raised))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(icon("folder-plus", 20., c(Token::Ink)))
-                    .on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx))),
-            )
-            .child(
-                div()
-                    .id("lib-new")
-                    .debug_selector(|| "lib-new".into())
-                    .h(px(48.))
-                    .flex_none()
-                    .px(px(18.))
-                    .rounded_full()
-                    .bg(c(Token::Ink))
-                    .text_color(c(Token::Paper))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(15.))
-                    .font_weight(FontWeight(600.))
-                    .cursor_pointer()
-                    .child(icon("pen-line", 18., c(Token::Paper)))
-                    .child("New note")
-                    .on_click(cx.listener(|w, _, window, cx| {
-                        // The library can sit in the drawer: the new note opens over a closed
-                        // drawer, as the sidebar's pencil does.
-                        w.mobile.drawer = false;
-                        w.mobile.notify_layer(cx);
-                        w.new_doc(window, cx)
-                    })),
-            );
+        let footer = self.phone_library_footer(&lib_name, files, safe.bottom, cx);
         let _ = window;
         div()
             .size_full()
@@ -1354,7 +1375,9 @@ impl Workspace {
         self.sync_sidebar_model(tops.len() <= 1);
         let files = self.sidebar_model.files;
         let env = super::env(cx);
-        let (quick, notes) = self.touch_list(TABLET, cx);
+        let compact = env.layout == super::Layout::Compact;
+        let m = if compact { PHONE } else { TABLET };
+        let (quick, notes) = self.touch_list(m, compact, cx);
         let linked: Vec<(String, String)> = if self.view == View::Doc {
             self.shell.linked_notes().to_vec()
         } else {
@@ -1373,7 +1396,7 @@ impl Workspace {
                 false,
                 false,
                 None,
-                TABLET,
+                m,
                 cx,
             ));
         }
@@ -1392,7 +1415,7 @@ impl Workspace {
                 self.gx.note_connections,
                 false,
                 None,
-                TABLET,
+                m,
                 cx,
             ));
         }
@@ -1433,7 +1456,23 @@ impl Workspace {
                         .child(icon("dl-chev-d", 16., ink3)),
                     cx,
                 ),
-            );
+            )
+            .children(compact.then(|| {
+                div()
+                    .id("sb-settings")
+                    .debug_selector(|| "sb-settings".into())
+                    .size(px(48.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(icon("sliders", 20., c(Token::Ink2)))
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.mobile.drawer = false;
+                        w.mobile.notify_layer(cx);
+                        w.show_view(View::Settings, cx)
+                    }))
+            }));
         let search = div()
             .id("sb-search")
             .debug_selector(|| "sb-search".into())
@@ -1479,72 +1518,77 @@ impl Workspace {
                     window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
                 }),
             );
-        let foot = div()
-            .flex_none()
-            .debug_selector(|| "sb-footer".into())
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .pl(px(18.))
-            .pr(px(4.))
-            .pt(px(4.))
-            .pb(px((env.safe.bottom - 6.).max(4.)))
-            .border_t_1()
-            .border_color(c(Token::Rule))
-            .font_family(crate::theme::MONO_FONT)
-            .text_size(px(11.5))
-            .text_color(ink3)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .debug_selector(|| "sb-foot-text".into())
-                    .child(format!(
-                        "{lib_name} \u{b7} {}",
-                        crate::plural::counted(files, "file")
-                    )),
-            )
-            .children((!self.refused.is_empty()).then(|| {
-                div()
-                    .flex_none()
-                    .text_color(c(Token::Ink2))
-                    .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
-            }))
-            .child(
-                div()
-                    .id("sb-new")
-                    .debug_selector(|| "sb-new".into())
-                    .size(px(48.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(icon("pen-line", 20., c(Token::Ink2)))
-                    .on_click(cx.listener(|w, _, window, cx| {
-                        w.mobile.drawer = false;
-                        w.mobile.notify_layer(cx);
-                        w.new_doc(window, cx)
-                    })),
-            )
-            .child(
-                div()
-                    .id("sb-settings")
-                    .debug_selector(|| "sb-settings".into())
-                    .size(px(48.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(icon("sliders", 20., c(Token::Ink2)))
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.mobile.drawer = false;
-                        w.mobile.notify_layer(cx);
-                        w.show_view(View::Settings, cx)
-                    })),
-            );
+        let foot = if compact {
+            self.phone_library_footer(&lib_name, files, env.safe.bottom, cx)
+        } else {
+            div()
+                .flex_none()
+                .debug_selector(|| "sb-footer".into())
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .pl(px(18.))
+                .pr(px(4.))
+                .pt(px(4.))
+                .pb(px((env.safe.bottom - 6.).max(4.)))
+                .border_t_1()
+                .border_color(c(Token::Rule))
+                .font_family(crate::theme::MONO_FONT)
+                .text_size(px(11.5))
+                .text_color(ink3)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .debug_selector(|| "sb-foot-text".into())
+                        .child(format!(
+                            "{lib_name} \u{b7} {}",
+                            crate::plural::counted(files, "file")
+                        )),
+                )
+                .children((!self.refused.is_empty()).then(|| {
+                    div()
+                        .flex_none()
+                        .text_color(c(Token::Ink2))
+                        .child(format!("\u{b7} {} not UTF-8", self.refused.len()))
+                }))
+                .child(
+                    div()
+                        .id("sb-new")
+                        .debug_selector(|| "sb-new".into())
+                        .size(px(48.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(icon("pen-line", 20., c(Token::Ink2)))
+                        .on_click(cx.listener(|w, _, window, cx| {
+                            w.mobile.drawer = false;
+                            w.mobile.notify_layer(cx);
+                            w.new_doc(window, cx)
+                        })),
+                )
+                .child(
+                    div()
+                        .id("sb-settings")
+                        .debug_selector(|| "sb-settings".into())
+                        .size(px(48.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(icon("sliders", 20., c(Token::Ink2)))
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.mobile.drawer = false;
+                            w.mobile.notify_layer(cx);
+                            w.show_view(View::Settings, cx)
+                        })),
+                )
+                .into_any_element()
+        };
         let _ = window;
         div()
             .w(px(width))
@@ -1571,11 +1615,9 @@ impl Workspace {
                     .overflow_y_scroll()
                     .track_scroll(&self.list_scroll)
                     .child(quick)
-                    .child(Self::touch_label("Notes", TABLET))
+                    .child(Self::touch_label("Notes", m))
                     .child(notes)
-                    .children(
-                        (!linked.is_empty()).then(|| Self::touch_label("Linked here", TABLET)),
-                    )
+                    .children((!linked.is_empty()).then(|| Self::touch_label("Linked here", m)))
                     .child(linked_rows),
             )
             .child(foot)

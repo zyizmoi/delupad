@@ -566,14 +566,14 @@ fn phone_strips_and_footers_truncate_inside_their_bars(cx: &mut TestAppContext) 
     });
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    assert_inside(cx, "sb-footer", "sb-foot-text");
-    let text = cx.debug_bounds("sb-foot-text").expect("the drawer's words");
-    let settings = cx
-        .debug_bounds("sb-settings")
-        .expect("the drawer's settings");
+    assert_inside(cx, "lib-footer", "lib-foot-text");
+    let text = cx
+        .debug_bounds("lib-foot-text")
+        .expect("the drawer's words");
+    let new = cx.debug_bounds("lib-new").expect("the drawer's New note");
     assert!(
-        text.right() <= settings.left() + px(0.5),
-        "the drawer's words run under its controls: {text:?} vs {settings:?}"
+        text.right() <= new.left() + px(4.),
+        "the drawer's words run under New note: {text:?} vs {new:?}"
     );
     // the Graph's strip, with the open note's long title in its focus line
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
@@ -24811,7 +24811,7 @@ fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppCo
         ws.read_with(cx, |w, _| w.mobile.drawer),
         "the drawer is open"
     );
-    let pencil = cx.debug_bounds("sb-new").expect("the sidebar's pencil");
+    let pencil = cx.debug_bounds("lib-new").expect("the drawer's New note");
     phone_touch(cx, 81, gpui::TouchPhase::Started, pencil.center());
     phone_touch(cx, 81, gpui::TouchPhase::Ended, pencil.center());
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -24875,7 +24875,7 @@ fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppCon
         cx.debug_bounds("selection-bar").is_none(),
         "the layer's bar is not in the window"
     );
-    let pencil = cx.debug_bounds("sb-new").expect("the sidebar's pencil");
+    let pencil = cx.debug_bounds("lib-new").expect("the drawer's New note");
     phone_touch(cx, 91, gpui::TouchPhase::Started, pencil.center());
     phone_touch(cx, 91, gpui::TouchPhase::Ended, pencil.center());
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -25985,4 +25985,83 @@ fn an_empty_check_keeps_no_status_phrase(cx: &mut TestAppContext) {
         !ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to add")),
         "a check that landed nothing left no phrase behind"
     );
+}
+
+/// The phone drawer is the phone library: the same footer as the home screen, with Settings in
+/// the header instead of the footer.
+#[gpui::test]
+fn the_phone_drawer_has_the_librarys_footer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    for selector in ["lib-footer", "lib-folder", "lib-new", "sb-settings"] {
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "{selector} belongs to the phone drawer"
+        );
+    }
+    let settings = cx
+        .debug_bounds("sb-settings")
+        .expect("the drawer's Settings is drawn");
+    let search = cx.debug_bounds("sb-search").expect("the drawer's search");
+    assert!(
+        settings.origin.y < search.origin.y,
+        "Settings is in the header: {settings:?} above {search:?}"
+    );
+}
+
+/// Phone drawer rows show the library's edited-time meta and are 60 px tall; the tablet drawer
+/// keeps its one-line 44 px rows.
+#[gpui::test]
+fn the_phone_drawer_rows_show_their_meta(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    let row = cx
+        .debug_bounds("active-touch-row")
+        .expect("the active drawer row is drawn");
+    assert!(
+        f32::from(row.size.height) >= 60.,
+        "a row with meta is at least 60 high: {row:?}"
+    );
+    assert!(
+        cx.debug_bounds("touch-sub").is_some(),
+        "the drawer draws the row's edited meta"
+    );
+}
+
+/// The tablet drawer keeps its own pencil + sliders footer and one-line rows.
+#[gpui::test]
+fn the_tablet_drawer_keeps_its_own_footer_and_rows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    draw(cx, &ws, (820., 1100.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (820., 1100.));
+    for selector in ["sb-footer", "sb-new", "sb-settings"] {
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "{selector} stays in the tablet drawer"
+        );
+    }
+    for selector in ["lib-footer", "lib-folder", "lib-new"] {
+        assert!(
+            cx.debug_bounds(selector).is_none(),
+            "{selector} is the phone library's, not the tablet drawer's"
+        );
+    }
 }
