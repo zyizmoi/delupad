@@ -95,8 +95,7 @@ mod tests {
     }
 
     /// Every non-ASCII glyph a key hint can draw must be in the exact faces the hint asks for:
-    /// Geist Mono, or its one explicit Delu Symbols fallback. "Some bundled face has it" is what
-    /// let the three-face hint through.
+    /// Delu Symbols, or its one explicit Geist Mono fallback for letters and digits.
     #[test]
     fn every_shortcut_glyph_is_in_a_bundled_font() {
         let mut glyphs: Vec<char> = "⌘⌥⌃⇧↩↵⎋⌫⌦⇥←↑→↓".chars().collect();
@@ -128,7 +127,7 @@ mod tests {
             .filter_map(|(_, bytes)| ttf_parser::Face::parse(bytes, 0).ok())
             .collect();
         assert_eq!(hint_faces.len(), 3, "the mono and symbol faces are bundled");
-        assert_eq!(hint.family, crate::theme::MONO_FONT);
+        assert_eq!(hint.family, crate::theme::SYMBOL_FONT);
         for c in glyphs.into_iter().filter(|c| !c.is_ascii()) {
             assert!(
                 hint_faces.iter().any(|f| f.glyph_index(c).is_some()),

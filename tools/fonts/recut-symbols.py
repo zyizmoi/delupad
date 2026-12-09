@@ -2,9 +2,10 @@
 """Re-cut DeluSymbols' key glyphs to the metric budget used by every key hint.
 
 The source is the original Inter subset kept in tools/fonts/data. Each symbol keeps its
-outline height and is compressed horizontally only when its ink would exceed 0.6 em; the
-advance becomes the ink width plus a 1-unit side bearing, so a fallback symbol sits in the
-same 0.6-em cell as Geist Mono's keys. The OFL name-table entries and licence file stay.
+outline height and is compressed horizontally only when its ink would exceed the budget:
+a 0.43-em outline inside a 0.6-em advance, with a 1 px left bearing at 10 px. That leaves a
+visible gap between a Geist Mono key and a fallback symbol, which the design has. The OFL
+name-table entries and licence file stay.
 
 Run from the repository root: python3 tools/fonts/recut-symbols.py
 """
@@ -19,8 +20,9 @@ from fontTools.ttLib import TTFont
 SOURCE = Path("tools/fonts/data/DeluSymbols-upstream.ttf")
 TARGET = Path("apps/delu-pad/assets/fonts/delu/DeluSymbols.ttf")
 UPEM = 2048
-INK_CEILING = 1200  # 0.586 em; advance adds 3 units and stays under 0.6 em
-BEARING = 2
+INK_CEILING = 880  # 0.43 em: leaves room for bearings inside a 0.6-em cell at 10 px
+ADVANCE = 1228  # 0.5996 em, inside Geist Mono's 0.6-em cell
+BEARING = 205  # 1 px at 10 px; the right bearing leaves a gap before the next glyph
 
 
 def main() -> None:
@@ -42,8 +44,9 @@ def main() -> None:
         cut.recalcBounds(glyf)
         width = cut.xMax - cut.xMin
         assert width <= INK_CEILING, (name, width)
+        assert width + BEARING <= ADVANCE, (name, width)
         glyf[name] = cut
-        hmtx[name] = (width + BEARING + 1, BEARING)
+        hmtx[name] = (ADVANCE, BEARING)
 
     # Geist Mono's 1.005 / -0.295 em: one line box for a mono run and its symbol fallback.
     ascent = round(1.005 * UPEM)
@@ -58,7 +61,7 @@ def main() -> None:
     font["head"].yMax = max(g.yMax for g in glyf.values() if hasattr(g, "yMax"))
     font["head"].yMin = min(g.yMin for g in glyf.values() if hasattr(g, "yMin"))
     names = {n.nameID: str(n) for n in font["name"].names if n.nameID in (13, 14)}
-    assert "SIL OPEN FONT LICENSE" in names[13].upper() or "OPEN FONT LICENSE" in names[13].upper()
+    assert "OPEN FONT LICENSE" in names[13].upper()
     assert "scripts.sil.org/OFL" in names[14]
     font.save(TARGET)
 
