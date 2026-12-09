@@ -9179,6 +9179,7 @@ fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
         cx,
         "# Parking\n\nCities copy the same parking quota from each other.\n",
     );
+    ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1440., 900.));
     cx.update(|window, cx| {
         let ed = ws.read(cx).editor.clone().expect("the note is open");
@@ -9194,13 +9195,19 @@ fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
         hl.origin.x < note.origin.x,
         "Highlight, then Note: {hl:?} {note:?}"
     );
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    assert!(
+        hl.left() >= text.left() && hl.left() >= px(348.),
+        "the bar starts in the text column at 1440: {hl:?} vs {text:?}"
+    );
     draw(cx, &ws, (1000., 900.));
     let hl = cx
         .debug_bounds("tb-highlight")
         .expect("Highlight fits at 1000");
+    let text = cx.debug_bounds("page-text").expect("the text column");
     assert!(
-        hl.right() <= px(1000.),
-        "the bar stays inside the pane: {hl:?}"
+        hl.left() >= text.left() && hl.right() <= px(1000.),
+        "the bar stays in the column and the pane at 1000: {hl:?} vs {text:?}"
     );
     // A press on the top bar hides the bar; the words stay selected.
     let before = ws.read_with(cx, note_place);
@@ -9211,6 +9218,34 @@ fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
         "the bar went with the click"
     );
     assert_eq!(ws.read_with(cx, note_place), before);
+}
+
+/// At 390 the desktop toolbar is replaced by the touch bar; it is still 8 px inside the viewport.
+#[gpui::test]
+fn the_touch_selection_bar_stays_inside_the_viewport(cx: &mut TestAppContext) {
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    draw(cx, &ws, (390., 844.));
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (390., 844.));
+    let bar = cx
+        .debug_bounds("selection-bar")
+        .expect("the touch selection bar");
+    assert!(
+        bar.left() >= px(8.) && bar.right() <= px(382.),
+        "the touch bar stays 8 px inside the screen: {bar:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// The annotations of one kind on the open note, as their stored quotes.
