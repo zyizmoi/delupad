@@ -17806,3 +17806,96 @@ fn the_phone_tensions_view_row_is_in_the_filter_sheet(cx: &mut TestAppContext) {
         "the sheet row fits: {sheet:?}"
     );
 }
+
+/// The notes pill is one 48 px row in every reader state: idle, held, reading and after consent.
+/// Its mark, label and glyph tiles never leave the pill's box.
+#[gpui::test]
+fn the_phone_notes_pill_stays_one_row_in_every_state(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (390., 844.));
+    let fits = |cx: &mut VisualTestContext, state: &str| {
+        let pill = cx
+            .debug_bounds("bb-notes")
+            .unwrap_or_else(|| panic!("{state}: the notes pill is drawn"));
+        assert!(
+            (f32::from(pill.size.height) - 48.).abs() <= 0.5,
+            "{state}: the pill is one row: {pill:?}"
+        );
+        for child in ["bb-notes-mark", "bb-notes-label", "bb-notes-tiles"] {
+            let b = cx
+                .debug_bounds(child)
+                .unwrap_or_else(|| panic!("{state}: {child} is drawn"));
+            assert!(
+                b.origin.x >= pill.origin.x - px(0.5)
+                    && b.right() <= pill.right() + px(0.5)
+                    && b.origin.y >= pill.origin.y - px(0.5)
+                    && b.bottom() <= pill.bottom() + px(0.5),
+                "{state}: {child} leaves the pill: {b:?} in {pill:?}"
+            );
+        }
+    };
+
+    ws.update(cx, |w, cx| {
+        w.reader.consent_held = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "idle");
+
+    ws.update(cx, |w, cx| {
+        w.reader.consent_held = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "held");
+
+    ws.update(cx, |w, cx| {
+        w.reader.consent_held = false;
+        w.reader_check_me(cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "reading");
+
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "after consent");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The phone library footer gives the library name a readable share while keeping the file count
+/// and both controls whole.
+#[gpui::test]
+fn the_phone_library_footer_keeps_the_name_and_count(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let name = cx
+        .debug_bounds("lib-foot-name")
+        .expect("the library name is drawn");
+    let count = cx
+        .debug_bounds("lib-foot-count")
+        .expect("the file count is drawn");
+    assert!(
+        f32::from(name.size.width) >= 40.,
+        "the name gets a readable share, not an ellipsis alone: {name:?}"
+    );
+    assert!(
+        f32::from(count.size.width) >= 50.,
+        "the file count stays whole: {count:?}"
+    );
+    assert!(
+        name.right() <= count.left() + px(0.5),
+        "the name ends before the count: {name:?} {count:?}"
+    );
+}
