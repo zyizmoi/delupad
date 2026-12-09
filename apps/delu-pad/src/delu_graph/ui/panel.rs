@@ -1060,7 +1060,7 @@ impl Workspace {
     /// the text measure's side of the pane it is the phone's sheet instead (owner, 5 Dec 2026), so the
     /// measure never shrinks for the panel.
     pub(crate) fn gx_panel(&mut self, pane_w: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.gx.panel {
+        if !self.gx.note_connections {
             return None;
         }
         let me = self.reader.path.clone()?;
@@ -1139,12 +1139,18 @@ impl Workspace {
                                 .gap(px(2.))
                                 .child(seg_el)
                                 .child(div().w(px(6.)))
-                                .child(icon_btn("cx-open-graph", "dl-graph").on_click(
-                                    cx.listener(|w, _, _, cx| w.gx_open(Mode::Graph, cx)),
-                                ))
+                                .child(
+                                    icon_btn("cx-open-graph", "dl-graph")
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(|| "cx-open-graph".into())
+                                        })
+                                        .on_click(
+                                            cx.listener(|w, _, _, cx| w.gx_open(Mode::Graph, cx)),
+                                        ),
+                                )
                                 .child(icon_btn("cx-close", "dl-x").on_click(cx.listener(
                                     |w, _, _, cx| {
-                                        w.gx.panel = false;
+                                        w.gx.note_connections = false;
                                         cx.notify();
                                     },
                                 ))),
@@ -1202,11 +1208,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.view == crate::app::View::Doc
-            && self.gx.panel
+            && self.gx.note_connections
             && self.reader.path.is_some()
             && self.gx_panel_is_sheet(window)
         {
-            self.gx.panel = false;
+            self.gx.note_connections = false;
             cx.notify();
             return true;
         }
@@ -1218,8 +1224,11 @@ impl Workspace {
     /// layer, so a block selection is cleared only on the next Esc (QA 52 F4). True when it
     /// closed one.
     pub(crate) fn close_connections(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.view == crate::app::View::Doc && self.gx.panel && self.reader.path.is_some() {
-            self.gx.panel = false;
+        if self.view == crate::app::View::Doc
+            && self.gx.note_connections
+            && self.reader.path.is_some()
+        {
+            self.gx.note_connections = false;
             cx.notify();
             return true;
         }

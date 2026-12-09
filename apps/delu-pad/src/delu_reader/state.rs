@@ -50,23 +50,6 @@ pub(crate) fn margin_mode(shape: MarginShape, open: bool) -> MarginMode {
     }
 }
 
-/// How long a check's end notice stays up, ms. One timer, then the status goes back to the facts.
-pub(crate) const NOTICE_MS: u64 = 4_000;
-
-/// The short end of a manual Check me: "nothing to add" after a run that landed no note. The
-/// status line says it for [`NOTICE_MS`] (the top bar on a desktop and a tablet, the count chip on
-/// a phone), then the notes and the count speak again (design-notes §5: "Nothing to add" is a
-/// normal result; design/motion.md, "Check me", Done).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Notice {
-    pub(crate) text: &'static str,
-    /// When its four seconds started (or ended, for a held one: the clock of the run's end).
-    pub(crate) at_ms: u64,
-    /// Its note was not on screen when the run ended: the four seconds start on the first frame
-    /// the note is, so a check that lands on the library still speaks when its writer returns.
-    pub(crate) held: bool,
-}
-
 /// What a Check me run has seen of its reply, for the status text. The text it shows is a snapshot
 /// the once-a-second tick refreshes (Article 4: a number that changes at most once a second), so
 /// the line never flickers however fast the cards arrive.
@@ -464,11 +447,6 @@ pub(crate) struct DeluReader {
     pub(crate) errors: HashMap<String, String>,
     /// The last failure that took a note's line (the worried mark while it is still the line), by id.
     pub(crate) failures: HashMap<String, String>,
-    /// The short end of a manual Check me that landed nothing ("nothing to add"), for a few
-    /// seconds. One timer clears it; no frame is requested while it waits.
-    /// Each note's short end of a check, by note key: "nothing to add" belongs to the note it
-    /// was said on, so two checks that land on the library each keep their own.
-    pub(crate) notices: HashMap<String, Notice>,
     /// A newer Delu Pad changed this vault's data format: the reader reads, and writes nothing.
     pub(crate) read_only: bool,
     /// Measured card heights, by id.
@@ -554,7 +532,6 @@ impl DeluReader {
             window_sub: None,
             errors: HashMap::new(),
             failures: HashMap::new(),
-            notices: HashMap::new(),
             read_only: false,
             heights: Rc::default(),
             wake: None,
@@ -762,9 +739,6 @@ impl DeluReader {
         if let Some(e) = self.error() {
             return e.to_owned();
         }
-        if let Some(t) = self.notice_text() {
-            return t.to_owned();
-        }
         let n = self.live().count();
         let pts = self.open_points();
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
@@ -780,62 +754,6 @@ impl DeluReader {
             parts.push(plural(pts, "open point"));
         }
         parts.join(" \u{b7} ")
-    }
-
-    /// The short end of a check, while the status line may show it: not during a read, not over a
-    /// failure or a hold, and never on another note than the note it was said on. A held notice
-    /// (its note was away when the check ended) waits for [`DeluReader::release_notice`].
-    pub(crate) fn notice_text(&self) -> Option<&str> {
-        let n = self.notices.get(self.note_key()?)?;
-        if n.held || self.reading() || self.read_only || self.consent_held {
-            return None;
-        }
-        Some(n.text)
-    }
-
-    /// A check on `key` ended without a note: its line says so for four seconds, starting now if
-    /// the note is on screen, else when it is.
-    pub(crate) fn set_notice(
-        &mut self,
-        key: &str,
-        text: &'static str,
-        at_ms: u64,
-        on_screen: bool,
-    ) {
-        self.notices.insert(
-            key.to_owned(),
-            Notice {
-                text,
-                at_ms,
-                held: !on_screen,
-            },
-        );
-    }
-
-    /// Its note is on screen: a held notice starts its four seconds now. True when it did.
-    pub(crate) fn release_notice(&mut self, key: &str, at_ms: u64) -> bool {
-        match self.notices.get_mut(key) {
-            Some(n) if n.held => {
-                n.held = false;
-                n.at_ms = at_ms;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// The four seconds are up (and no newer notice took this one's place). True when it went.
-    pub(crate) fn expire_notice(&mut self, key: &str, at_ms: u64) -> bool {
-        if self.notices.get(key).is_some_and(|n| n.at_ms == at_ms) {
-            self.notices.remove(key);
-            return true;
-        }
-        false
-    }
-
-    /// A new check on this note: its last short end is stale.
-    pub(crate) fn clear_notice(&mut self, key: &str) {
-        self.notices.remove(key);
     }
 
     /// The status line is saying that something Delu tried went wrong (a failed read, a model that

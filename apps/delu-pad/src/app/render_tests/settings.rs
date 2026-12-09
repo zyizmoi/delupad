@@ -14,7 +14,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
 /// Draw until the workspace shows `view`, bounded. A surface's close is a Back deferred to after
 /// the event (navigation spec 9.2 and 9.3), so one frame is not a guarantee on a loaded machine
 /// (QA 56 follow-up: the Graph close was still one step behind under CI load).
-fn draw_until_view(
+pub(super) fn draw_until_view(
     cx: &mut VisualTestContext,
     ws: &Entity<Workspace>,
     at: (f32, f32),
