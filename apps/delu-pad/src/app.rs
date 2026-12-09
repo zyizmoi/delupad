@@ -2165,6 +2165,8 @@ impl Workspace {
     /// could not be saved first, see [`Self::save_before`]).
     pub fn try_open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let _s = crate::devtools::span("try-open");
+        #[cfg(feature = "perf-hud")]
+        gpui::render_counts::set_trigger("note:open");
         // Another page asked for while a big one is read (the one on screen included): that one
         // is not opened when it is ready.
         if self.opening.as_deref().is_some_and(|o| o != id) {
@@ -2911,6 +2913,12 @@ impl Workspace {
 
     /// Switch the main pane to a page (the default one, 回收站, 设置) or back to the document.
     pub fn show_view(&mut self, view: View, cx: &mut Context<Self>) {
+        #[cfg(feature = "perf-hud")]
+        gpui::render_counts::set_trigger(if view == View::Settings {
+            "settings:open"
+        } else {
+            "view:switch"
+        });
         self.cancel_shortcut_recording(cx);
         #[cfg(target_family = "wasm")]
         if view != self.view {
