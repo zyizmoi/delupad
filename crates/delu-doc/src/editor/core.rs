@@ -2330,12 +2330,101 @@ impl Core {
 
     /// The pure result of [`Self::move_range`], computed on copies of the
     /// affected blocks and never on this document: the held frame and the
-    /// drop then execute one deletion, paste and join-space path. One-block
-    /// sources are covered now; a run that spans blocks is refused until the
-    /// cross-block preview lands.
+    /// drop then execute one deletion, paste and join-space path.
     pub fn apply_move(&self, source: (Pos, Pos), to: Pos) -> Option<MovePreview> {
         let op = self.plan_move_op(source, to)?;
         if op.s.block != op.e.block {
+            return self.apply_inline_move(source, to);
+        }
+        let source_id = op.s.block;
+        let run = op.s.offset..op.e.offset;
+        let mut ids = vec![source_id];
+        if to.block != source_id {
+            ids.push(to.block);
+        }
+        let us = self.units();
+        ids.sort_by_key(|id| self.unit_index(&us, *id).unwrap_or(usize::MAX));
+        // Copy each affected block once: an ancestor's clone already holds a
+        // nested child, and two copies with one id would duplicate it in the
+        // scratch document. The results are still read for every affected id.
+        let mut copy_ids: Vec<(BlockId, Path)> = ids
+            .iter()
+            .filter_map(|id| self.path(*id).map(|p| (*id, p)))
+            .collect();
+        copy_ids.sort_by_key(|(_, p)| p.len());
+        let mut kept: Vec<(BlockId, Path)> = Vec::with_capacity(copy_ids.len());
+        for (id, path) in copy_ids {
+            if kept.iter().any(|(_, outer)| path.starts_with(outer)) {
+                continue;
+            }
+            kept.push((id, path));
+        }
+        kept.sort_by_key(|(id, _)| self.unit_index(&us, *id).unwrap_or(usize::MAX));
+        let mut blocks = Vec::with_capacity(kept.len());
+        for (id, _) in &kept {
+            blocks.push(self.block(*id)?.clone());
+        }
+        // A scratch document of the affected blocks, in their document order,
+        // keeps the unit indexes and container order the commit reads. Only
+        // these copies are made, never the note.
+        let doc = Document {
+            title: RichText::default(),
+            blocks,
+            ..Default::default()
+        };
+        let mut scratch = Core::new(doc);
+        let mapped = scratch.delete_move_op(&op)?;
+        let mut stable = Vec::with_capacity(ids.len());
+        for id in &ids {
+            if let Some(b) = scratch.block(*id) {
+                stable.push((*id, b.text.clone()));
+            }
+        }
+        scratch.paste_move_op(op, mapped)?;
+        let units = scratch.units();
+        let mut out = Vec::with_capacity(ids.len());
+        let mut carried = Vec::new();
+        for id in ids {
+            let Some(b) = scratch.block(id) else {
+                continue;
+            };
+            out.push((id, b.text.clone(), Some(b.kind.clone())));
+            if let Some(r) = scratch.range_in_selection(scratch.sel, id, &units)
+                && !r.is_empty()
+            {
+                carried.push((id, r));
+            }
+        }
+        let offset_map = carried
+            .iter()
+            .find(|(id, _)| *id == source_id)
+            .map(|(_, r)| vec![(run.clone(), r.start as isize - run.start as isize)])
+            .unwrap_or_default();
+        Some(MovePreview {
+            blocks: out,
+            carried,
+            stable,
+            selection: (scratch.sel.anchor, scratch.sel.head),
+            offset_map,
+        })
+    }
+}
+/// A validated multi-block move. The preview and the drop both execute it:
+/// the source keeps its paragraph break, the target splits at the slot, and
+/// the carried blocks are inserted as their own blocks.
+struct InlineMove {
+    s: Pos,
+    e: Pos,
+    mapped: Pos,
+    source_seam: Seam,
+    blocks: Vec<Block>,
+}
+
+impl Core {
+    fn plan_inline_move(&self, source: (Pos, Pos), to: Pos) -> Option<InlineMove> {
+        let us = self.units();
+        let (s, e) = self.ordered_points(source.0, source.1, &us);
+        if s == e || s.block == e.block || s.block == TITLE || e.block == TITLE {
             return None;
         }
         let si = self.unit_index(&us, s.block)?;
@@ -2516,7 +2605,6 @@ impl Core {
             offset_map: Vec::new(),
         })
     }
-
 }
 impl Core {
     fn char_at(&self, id: BlockId, at: usize) -> Option<char> {
@@ -2582,57 +2670,21 @@ impl Core {
         }
     }
 
-    /// Move a selection that spans blocks into the target block inline: the
-    /// target splits at `to`, the first carried block's text takes the slot,
-    /// middle carried blocks follow as blocks, and the last carried block's
-    /// text merges with the target's tail. One undo step. Single-block runs
-    /// use [`Self::move_range`] unchanged.
+    /// Move a selection that spans blocks. The target splits at `to`; the carried
+    /// blocks are inserted there as their own blocks, so the writer's paragraph
+    /// breaks survive the move. Single-block runs use [`Self::move_range`].
+    /// The held preview executes the same two halves in [`Self::apply_inline_move`].
     pub fn move_range_inline(&mut self, source: (Pos, Pos), to: Pos) -> Option<(Pos, Pos)> {
         let us = self.units();
         let (s, e) = self.ordered_points(source.0, source.1, &us);
-        if s == e || s.block == e.block {
+        if s.block == e.block {
             return self.move_range(source, to);
         }
-        if s.block == TITLE || e.block == TITLE {
-            return None;
-        }
-        let si = self.unit_index(&us, s.block)?;
-        let ei = self.unit_index(&us, e.block)?;
-        let ti = self.unit_index(&us, to.block)?;
-        if us[si].scope.is_some()
-            || us[si].scope != us[ei].scope
-            || us[si..=ei].iter().any(|u| !u.text || self.is_code(u.id))
-            || [s.block, e.block, to.block]
-                .iter()
-                .any(|id| self.is_code(*id) || self.is_in_table(*id) || *id == TITLE)
-        {
-            return None;
-        }
-        self.text_of(to.block)?;
-        let before = ti < si || (ti == si && to.offset < s.offset);
-        let after = ti > ei || (ti == ei && to.offset > e.offset);
-        if !before && !after {
-            return None;
-        }
-        // The destination end block's tail stays in that block when the move
-        // keeps the source break; the old path joined it into the start block.
-        let keep_break = s.block != e.block;
-        let mut mapped = if ti == ei && to.offset > e.offset {
-            if keep_break {
-                Pos::new(e.block, to.offset - e.offset)
-            } else {
-                Pos::new(s.block, s.offset + (to.offset - e.offset))
-            }
-        } else {
-            to
-        };
-        let old_sel = self.sel;
-        self.sel = Selection { anchor: s, head: e };
-        let carried = self.selected_blocks_content();
-        self.sel = old_sel;
-        if carried.len() < 2 || carried.iter().any(|b| !b.children.is_empty()) {
-            return None;
-        }
+        let op = self.plan_inline_move(source, to)?;
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        self.commit_inline_move(op)
+    }
 
     /// The keyboard alternative to a drag: move the selected text into the
     /// previous or next text paragraph, keeping it selected. No-op at the
@@ -9687,7 +9739,14 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one", "five six", "seven two three", "four eight nine"]
+            [
+                "one",
+                "five six",
+                "seven",
+                "two three",
+                "four",
+                "eight nine"
+            ]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
@@ -9702,7 +9761,14 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one", "five six", "seven two three", "four eight nine"],
+            [
+                "one",
+                "five six",
+                "seven",
+                "two three",
+                "four",
+                "eight nine"
+            ],
             "the source blocks stay separate after a multi-block move"
         );
         assert!(c.undo());
@@ -9771,7 +9837,14 @@ mod tests {
         assert!(c.move_range_inline(source, Pos::new(t, 6)).is_some());
         assert_eq!(
             text_blocks(&c),
-            ["one tw", "ur five six", "seven o three", "fo eight nine"]
+            [
+                "one tw",
+                "ur five six",
+                "seven",
+                "o three",
+                "fo",
+                "eight nine"
+            ]
         );
         assert!(c.undo());
         assert_eq!(text_blocks(&c), before);
