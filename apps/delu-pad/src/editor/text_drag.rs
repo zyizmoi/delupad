@@ -195,6 +195,8 @@ pub(super) struct PreviewFrame {
     pub mark_source: Option<BlockId>,
     /// Every carried byte range painted in this block.
     pub tints: Vec<Range<usize>>,
+    /// A target frame in a cross-block move: the run was inserted here, not removed.
+    pub cross_target: bool,
 }
 
 /// The one paragraph a text drag edited, as the reader needs it to keep the
@@ -282,6 +284,13 @@ impl PreviewFrame {
         if self.home {
             // The preview is the document's own paragraph: every byte is where it was.
             return real;
+        }
+        if self.cross_target {
+            return if real >= self.insert_at {
+                (real as isize + self.insert_len).max(0) as usize
+            } else {
+                real
+            };
         }
         let run_len = self.run.end.saturating_sub(self.run.start);
         let carried_len = self.carried.end.saturating_sub(self.carried.start);
@@ -3123,6 +3132,7 @@ impl Editor {
             mark_source_text: None,
             mark_source: None,
             tints: vec![carried.clone()],
+            cross_target: false,
         })
     }
 
@@ -3154,6 +3164,7 @@ impl Editor {
             mark_source_text: None,
             mark_source: None,
             tints: Vec::new(),
+            cross_target: false,
         };
         let mut text = moved
             .blocks
@@ -3190,6 +3201,7 @@ impl Editor {
             text.append(rich);
             tints.push(start..text.len());
         }
+        let (insert_at, insert_len) = insertion_of(&stable_target.text, &text.text, &carried);
         let target_frame = PreviewFrame {
             block: slot.block,
             slot,
@@ -3198,19 +3210,25 @@ impl Editor {
             carried,
             run,
             seam: 0,
-            insert_at: 0,
-            insert_len: 0,
+            insert_at,
+            insert_len,
             provisional: false,
             home: false,
             mark_source_text: Some(src_doc.text.clone()),
             mark_source: Some(src),
             tints,
+            cross_target: true,
         };
         Some(vec![source_frame, target_frame])
     }
 
     fn cross_slot_at(&self, at: Point<Pixels>) -> Option<Pos> {
         let d = self.text_drag.as_ref()?;
+        // Outside the text column there is no slot: the release cancels.
+        let column_left = self.block_bounds.borrow().values().map(|b| b.left()).min();
+        if column_left.is_some_and(|left| at.x < left) {
+            return None;
+        }
         let mut id = self.pos_at_drag(at).map(|(p, _)| p.block);
         if id.is_none() {
             let bb = self.block_bounds.borrow();
@@ -3518,6 +3536,7 @@ impl Editor {
             mark_source_text: None,
             mark_source: None,
             tints: vec![run.clone()],
+            cross_target: false,
         })
     }
 
@@ -3884,6 +3903,7 @@ impl Editor {
             mark_source_text: None,
             mark_source: None,
             tints: vec![run.clone()],
+            cross_target: false,
         })
     }
 
@@ -4078,14 +4098,16 @@ impl Editor {
             1.
         };
         let progress = motion::ease_out(t);
-        let origin = self.content_origin.get();
+        // Pointer and layout positions are window coordinates; the deferred
+        // layer uses the same space. Subtracting the content origin would
+        // place the copy under the sidebar.
         let mut at = c.fold_from;
         if valid
             && progress < 1.
             && let Some(slot) = c.slot
             && let Some(l) = self.cache.borrow().get(&slot.block)
         {
-            let to = l.position_for(slot.offset) - origin;
+            let to = l.position_for(slot.offset);
             at = point(
                 c.fold_from.x + (to.x - c.fold_from.x) * progress,
                 c.fold_from.y + (to.y - c.fold_from.y) * progress,
@@ -4097,8 +4119,8 @@ impl Editor {
         }
         let copy = div()
             .absolute()
-            .left(at.x - origin.x)
-            .top(at.y - origin.y)
+            .left(at.x)
+            .top(at.y)
             .max_w(px(360.))
             .font_family(crate::editor_theme::body_font())
             .text_size(px(crate::editor_theme::body_size()))
@@ -4576,6 +4598,49 @@ impl Editor {
             0.62
         };
         Some((c.run_text.clone(), c.fold_from, opacity, valid))
+    }
+
+    /// Whether the floating copy is folding into the slot on this frame.
+    pub(crate) fn text_drag_cross_glide_debug(&self) -> bool {
+        let c = self.text_drag.as_ref().and_then(|d| d.cross.as_ref());
+        c.is_some_and(|c| {
+            let valid = c.slot.is_some() && !c.frames.is_empty();
+            valid && motion::animating() && motion::since(c.fold_at) < motion::SHORT
+        })
+    }
+
+    /// The floating copy's painted bounds in window coordinates.
+    pub(crate) fn text_drag_floating_bounds_debug(&self) -> Option<Bounds<Pixels>> {
+        let c = self.text_drag.as_ref()?.cross.as_ref()?;
+        let valid = c.slot.is_some() && !c.frames.is_empty();
+        let t = if motion::animating() {
+            (motion::since(c.fold_at).as_secs_f32() / motion::SHORT.as_secs_f32()).min(1.)
+        } else {
+            1.
+        };
+        let progress = motion::ease_out(t);
+        let opacity = if valid { 1. - progress } else { 0.62 };
+        if opacity <= 0.01 {
+            return None;
+        }
+        let mut at = c.fold_from;
+        if valid
+            && progress < 1.
+            && let Some(slot) = c.slot
+            && let Some(l) = self.cache.borrow().get(&slot.block)
+        {
+            let to = l.position_for(slot.offset);
+            at = point(
+                c.fold_from.x + (to.x - c.fold_from.x) * progress,
+                c.fold_from.y + (to.y - c.fold_from.y) * progress,
+            );
+        }
+        let width = px(c.run_text.chars().count() as f32 * crate::editor_theme::body_size() * 0.55)
+            .max(px(20.));
+        Some(Bounds::new(
+            at,
+            size(width, px(crate::editor_theme::body_line())),
+        ))
     }
 
     /// Held cross-block frames, slot and floating copy text.

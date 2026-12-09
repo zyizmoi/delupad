@@ -13223,6 +13223,345 @@ fn assert_clear_of_callout_with(
 
 /// A multi-block selection keeps its paragraph breaks: the held target
 /// preview shows the same split blocks, and one undo restores the note.
+#[gpui::test]
+fn text_drag_keeps_the_grabbed_point_under_the_pointer(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let note = "# N\n\none two three four\n\n```\ncode here\n```\n\nsix seven eight nine\n";
+    for (width, sidebar) in [(1440., true), (390., false)] {
+        let (ws, cx) = open_files(cx, &[("float-bounds".to_owned(), note.to_owned())]);
+        if sidebar {
+            ws.update(cx, |w, _| w.sidebar_open = true);
+        }
+        ws.update(cx, |w, cx| {
+            if let Some(ed) = w.editor.clone() {
+                ed.update(cx, |e, _| e.page.scroll_by(px(60.)));
+            }
+        });
+        draw(cx, &ws, (width, 900.));
+        let blocks = text_blocks(&ws, cx);
+        let (a, _) = blocks[0];
+        let (b, _) = blocks[1];
+        let text = body_text(&ws, cx, a);
+        let at = text.find("two").expect("the run");
+        select_text(&ws, cx, a, at, at + 3);
+        draw(cx, &ws, (width, 900.));
+        let press = caret_point(&ws, cx, a, at + 1) + point(px(1.), px(6.));
+        cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            press + point(px(20.), px(0.)),
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (width, 900.));
+        let (top, bottom, column_x) = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            let bb = e.block_bounds.borrow();
+            let a = bb.get(&a).expect("the source bounds");
+            let b = bb.get(&b).expect("the target bounds");
+            (a.bottom(), b.top(), (a.left() + a.right()) / 2.)
+        });
+        let pointer = point(px(50.), px(10.));
+        let _ = (top, bottom, column_x);
+        cx.simulate_mouse_move(
+            pointer,
+            Some(gpui::MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        draw(cx, &ws, (width, 900.));
+        let bounds = ws
+            .read_with(cx, |w, cx| {
+                w.editor
+                    .as_ref()
+                    .expect("the note")
+                    .read(cx)
+                    .text_drag_floating_bounds_debug()
+            })
+            .expect("the floating copy is painted off every slot");
+        assert!(
+            bounds.left() <= pointer.x
+                && bounds.right() >= pointer.x
+                && bounds.top() <= pointer.y
+                && bounds.bottom() >= pointer.y,
+            "the grabbed point stays under the pointer at {width}: {bounds:?} vs {pointer:?}"
+        );
+        assert_eq!(
+            body_text(&ws, cx, a),
+            text,
+            "off a slot the source is unedited"
+        );
+        cx.simulate_mouse_up(pointer, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (width, 900.));
+        assert_eq!(
+            body_text(&ws, cx, a),
+            text,
+            "releasing off a slot edits nothing"
+        );
+    }
+    motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn text_drag_phone_glyphs_stay_in_the_column(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let note = "# N\n\none two three four\n\nsix seven eight nine\n";
+    let (ws, cx, _, target, _) = v4_hold_cross(
+        cx,
+        "phone-column",
+        note,
+        "one two",
+        "two",
+        "six seven",
+        "eight",
+        390.,
+    );
+    let held = painted_glyphs_at(&ws, cx, target, (390., 844.));
+    let page = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .page
+            .viewport_bounds()
+    });
+    assert!(!held.is_empty(), "the phone paints the held target");
+    assert!(
+        held.iter()
+            .all(|(_, b)| b.right() <= page.right() + px(0.5)),
+        "no held glyph leaves the phone column"
+    );
+    motion::set_test_level(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+#[gpui::test]
+fn text_drag_release_left_of_the_column_targets_the_block_start(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    let note = "# N\n\none two three four\n\nsix seven eight nine\n";
+    let (ws, cx) = open_files(cx, &[("release-outside".to_owned(), note.to_owned())]);
+    draw(cx, &ws, (1440., 900.));
+    let blocks = text_blocks(&ws, cx);
+    let (a, _) = blocks[0];
+    let text = body_text(&ws, cx, a);
+    let at = text.find("two").expect("the run");
+    select_text(&ws, cx, a, at, at + 3);
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, a, at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let outside = point(px(12.), px(420.));
+    cx.simulate_mouse_move(
+        outside,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(outside, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, a),
+        text,
+        "the new rule cancels outside the column"
+    );
+    assert!(
+        !text_drag_active(&ws, cx),
+        "no drag state survives the cancel"
+    );
+    motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn text_drag_v4_cross_glide_levels(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    let note = "# N\n\none two three four\n\nsix seven eight nine\n";
+    for (i, level) in [Level::Off, Level::Gentle, Level::Playful]
+        .into_iter()
+        .enumerate()
+    {
+        motion::set_test_level(Some(level));
+        motion::freeze(Some(std::time::Duration::ZERO));
+        let (ws, cx, _, target, aim) = v4_hold_cross(
+            cx,
+            &format!("glide-levels-{i}"),
+            note,
+            "one two",
+            "two",
+            "six seven",
+            "eight",
+            1440.,
+        );
+        let moving = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").read(cx);
+            e.text_drag_cross_glide_debug()
+        });
+        assert_eq!(
+            moving,
+            level != Level::Off,
+            "glide plays at {level:?} and snaps at Off"
+        );
+        motion::freeze(Some(std::time::Duration::from_millis(500)));
+        draw(cx, &ws, (1440., 900.));
+        cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            body_text(&ws, cx, target).contains("two"),
+            "the cross drop lands at {level:?}"
+        );
+    }
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+#[gpui::test]
+fn text_drag_v4_held_paints_every_mark_in_both_paragraphs(cx: &mut TestAppContext) {
+    use crate::delu_reader::marks::Mark;
+    use crate::design::motion;
+    use delu_annot::Kind;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let note = "# N\n\none two three four\n\nsix seven eight nine\n";
+    let (ws, cx, source, target, aim) = v4_hold_cross(
+        cx,
+        "all-marks",
+        note,
+        "one two",
+        "two",
+        "six seven",
+        "eight",
+        1440.,
+    );
+    let target_text = body_text(&ws, cx, target);
+    let native_at = target_text
+        .find("nine")
+        .expect("a mark in the target paragraph");
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").clone();
+        ed.update(cx, |e, cx| {
+            e.margin.by_block.insert(
+                source.0,
+                vec![Mark {
+                    ann: "carried".into(),
+                    range: 4..7,
+                    kind: Kind::Comment,
+                    quote: "two".into(),
+                    at: 0,
+                }],
+            );
+            e.margin.by_block.insert(
+                target.0,
+                vec![Mark {
+                    ann: "native".into(),
+                    range: native_at..native_at + 4,
+                    kind: Kind::Comment,
+                    quote: "nine".into(),
+                    at: 0,
+                }],
+            );
+            cx.notify();
+        });
+    });
+    crate::editor::text::deco_probe::start();
+    let held_glyphs = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+    let held_marks: Vec<_> = crate::editor::text::deco_probe::take()
+        .into_iter()
+        .filter(|(_, kind, _, _, _)| *kind == "mark")
+        .collect();
+    assert!(!held_glyphs.is_empty(), "the target paints");
+    assert_eq!(
+        held_marks.len(),
+        2,
+        "both the carried and native marks paint in the held frame: {held_marks:?}"
+    );
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    // The reader re-anchors the sidecar quotes after the drop; mirror that here.
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note").clone();
+        ed.update(cx, |e, cx| {
+            let mut next = Vec::new();
+            for (id, _) in delu_doc::editor::core::units(&e.core.doc)
+                .iter()
+                .map(|u| (u.id, ()))
+            {
+                let text = e
+                    .core
+                    .text_of(id)
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default();
+                if let Some(at) = text.find("two") {
+                    next.push((
+                        id,
+                        Mark {
+                            ann: "carried".into(),
+                            range: at..at + 3,
+                            kind: Kind::Comment,
+                            quote: "two".into(),
+                            at: 0,
+                        },
+                    ));
+                }
+                if let Some(at) = text.find("nine") {
+                    next.push((
+                        id,
+                        Mark {
+                            ann: "native".into(),
+                            range: at..at + 4,
+                            kind: Kind::Comment,
+                            quote: "nine".into(),
+                            at: 0,
+                        },
+                    ));
+                }
+            }
+            e.margin.by_block.clear();
+            for (id, mark) in next {
+                e.margin.by_block.entry(id.0).or_default().push(mark);
+            }
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    crate::editor::text::deco_probe::start();
+    let dropped_glyphs = painted_glyphs_at(&ws, cx, target, (1440., 900.));
+    let dropped_marks: Vec<_> = crate::editor::text::deco_probe::take()
+        .into_iter()
+        .filter(|(_, kind, _, _, _)| *kind == "mark")
+        .collect();
+    assert_eq!(
+        dropped_glyphs.len(),
+        held_glyphs.len(),
+        "the dropped target paints the held words"
+    );
+    assert_eq!(
+        held_marks.len(),
+        dropped_marks.len(),
+        "every held mark is dropped"
+    );
+    for ((id, kind, range, bounds, _), (id2, kind2, range2, bounds2, _)) in
+        held_marks.iter().zip(&dropped_marks)
+    {
+        assert_eq!(
+            (id, kind, range),
+            (id2, kind2, range2),
+            "the same mark paints in both frames"
+        );
+        assert!(
+            (bounds.origin.x - bounds2.origin.x).abs() <= px(0.5)
+                && (bounds.origin.y - bounds2.origin.y).abs() <= px(0.5),
+            "the mark rect is unchanged: {bounds:?} vs {bounds2:?}"
+        );
+    }
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
 /// The held tint at 1440 must cover exactly the moved run, not the source paragraph.
 #[gpui::test]
 fn text_drag_v4_held_tint_is_the_run_at_1440(cx: &mut TestAppContext) {
