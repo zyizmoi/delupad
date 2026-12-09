@@ -6679,7 +6679,15 @@ fn text_drag_keeps_the_grabbed_point_under_the_pointer(cx: &mut TestAppContext) 
             let b = bb.get(&b).expect("the target bounds");
             (a.bottom(), b.top(), (a.left() + a.right()) / 2.)
         });
-        let pointer = point(px(50.), px(10.));
+        let view = ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .page
+                .viewport_bounds()
+        });
+        let pointer = point(view.left() + px(40.), view.top() + px(10.));
         let _ = (top, bottom, column_x);
         cx.simulate_mouse_move(
             pointer,
