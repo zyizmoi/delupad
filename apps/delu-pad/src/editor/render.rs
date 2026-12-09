@@ -825,12 +825,11 @@ impl R<'_> {
             highlight: None,
             found: if self.ghost {
                 vec![]
-            } else {
-                let hits = self
-                    .ed
-                    .find_hits(preview.and_then(|p| p.mark_source).unwrap_or(id));
-                match preview {
-                    Some(p) => hits
+            } else if let Some(p) = preview {
+                let carried_from = p.mark_source.unwrap_or(id);
+                let carried =
+                    self.ed
+                        .find_hits(carried_from)
                         .into_iter()
                         .filter_map(|(range, current)| {
                             p.map_mark(
@@ -839,40 +838,61 @@ impl R<'_> {
                                 &p.text.text,
                             )
                             .map(|range| (range, current))
-                        })
-                        .collect(),
-                    None => hits,
-                }
+                        });
+                let native = if carried_from == id {
+                    Vec::new()
+                } else {
+                    self.ed.find_hits(id)
+                };
+                carried
+                    .chain(native.into_iter().filter_map(|(range, current)| {
+                        p.map_range(range, doc_text, &p.text.text)
+                            .map(|range| (range, current))
+                    }))
+                    .collect()
+            } else {
+                self.ed.find_hits(id)
             },
             marks: if self.ghost {
                 vec![]
-            } else {
-                let marks = self
+            } else if let Some(p) = preview {
+                let carried_from = p.mark_source.unwrap_or(id);
+                let quote = |m: crate::delu_reader::marks::Mark, range: Range<usize>| {
+                    p.text
+                        .text
+                        .get(range.clone())
+                        .map(|text| crate::delu_reader::marks::Mark {
+                            range,
+                            quote: text.to_owned(),
+                            ..m
+                        })
+                };
+                let carried = self
                     .ed
                     .margin
-                    .marks(preview.and_then(|p| p.mark_source).unwrap_or(id).0);
-                match preview {
-                    Some(p) => marks
-                        .into_iter()
-                        .filter_map(|m| {
-                            p.map_mark(
-                                m.range.clone(),
-                                p.mark_source_text.as_deref().unwrap_or(doc_text),
-                                &p.text.text,
-                            )
-                            .and_then(|range| {
-                                p.text.text.get(range.clone()).map(|quote| {
-                                    crate::delu_reader::marks::Mark {
-                                        range,
-                                        quote: quote.to_owned(),
-                                        ..m
-                                    }
-                                })
-                            })
-                        })
-                        .collect(),
-                    None => marks,
-                }
+                    .marks(carried_from.0)
+                    .into_iter()
+                    .filter_map(|m| {
+                        let range = p.map_mark(
+                            m.range.clone(),
+                            p.mark_source_text.as_deref().unwrap_or(doc_text),
+                            &p.text.text,
+                        )?;
+                        quote(m, range)
+                    });
+                let native = if carried_from == id {
+                    Vec::new()
+                } else {
+                    self.ed.margin.marks(id.0)
+                };
+                carried
+                    .chain(native.into_iter().filter_map(|m| {
+                        let range = p.map_range(m.range.clone(), doc_text, &p.text.text)?;
+                        quote(m, range)
+                    }))
+                    .collect()
+            } else {
+                self.ed.margin.marks(id.0)
             },
             mark_active: self.ed.margin.active.clone(),
             mark_sink: Some(self.ed.margin.painted.clone()),
