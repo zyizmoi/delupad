@@ -24525,3 +24525,75 @@ fn dragging_part_of_a_highlight_leaves_the_rest_and_undo_restores_it(cx: &mut Te
     motion::freeze(None);
     motion::set_test_level(None);
 }
+
+/// A note in a paragraph the move never touches must stay open: the mirror's
+/// diff must not detach it while a run travels between two other paragraphs.
+#[gpui::test]
+fn text_drag_keeps_an_unrelated_paragraph_note_open(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let note = "# N\n\none two three four\n\nsix note seven eight\n\nnine ten eleven\n";
+    let (ws, cx) = open_with_text(cx, note);
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "note seven");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_margin_note(window, cx)));
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("mine", cx));
+        w.reader_note_submit(cx);
+    });
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    let before_quotes = quotes_of(&ws, cx);
+    let before_shape = ws.read_with(cx, |w, _| shape_of(w));
+    assert_eq!(before_shape.2, 0, "no note is detached before the drag");
+
+    let source = block_with_text(&ws, cx, "one two");
+    let target = block_with_text(&ws, cx, "nine ten");
+    let at = body_text(&ws, cx, source)
+        .find("one two")
+        .expect("the moved run");
+    select_text(&ws, cx, source, at, at + "one two".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let slot = body_text(&ws, cx, target)
+        .find("nine")
+        .expect("the target word");
+    let aim = caret_point(&ws, cx, target, slot) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1440., 900.));
+    let middle = block_with_text(&ws, cx, "six note seven eight");
+    assert_eq!(
+        body_text(&ws, cx, middle),
+        "six note seven eight",
+        "the paragraph between source and target survives"
+    );
+    let after = ws.read_with(cx, |w, _| shape_of(w));
+    assert_eq!(after.2, 0, "the untouched note stays open: {after:?}");
+    assert_eq!(after.1, before_shape.1, "the margin card stays live");
+    assert_eq!(
+        quotes_of(&ws, cx),
+        before_quotes,
+        "the untouched note keeps its quote"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
