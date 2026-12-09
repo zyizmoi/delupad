@@ -184,6 +184,9 @@ fn note_page_offscreen() {
     };
     if let Some(level) = level {
         crate::design::motion::set_test_level(Some(level));
+        // The capture runs in the test binary, where the re-wrap/glide test
+        // switch is off unless a test asks; this is the app's real motion.
+        crate::design::motion::set_reflow_for_test(true);
         crate::design::motion::freeze(Some(Duration::ZERO));
     }
     if std::env::var("NPE_FOG").is_ok() {
@@ -454,12 +457,26 @@ fn note_page_offscreen() {
                 }
                 i
             };
-            let from = snap(4);
-            let to = snap(13).max(from);
+            let (from, to) = if std::env::var("NPE_DRAG_WORDS").is_ok() {
+                // Whole words: the glide's word identity needs word edges.
+                let mut ends = text_a
+                    .char_indices()
+                    .filter(|(_, c)| c.is_whitespace())
+                    .map(|(i, _)| i);
+                let _first = ends.next();
+                let second = ends.next().unwrap_or(text_a.len());
+                (0, snap(second).max(1))
+            } else {
+                (snap(4), snap(13).max(snap(4)))
+            };
             let press = la.position_for(snap(6)) + point(px(2.), px(6.));
             // Stay inside the viewport on every width: a target row below the fold starts the
             // page's autoscroll, whose frame count is a race, not a rendering difference.
-            let target = press + point(px(60.), px(0.));
+            let dx = std::env::var("NPE_DRAG_TARGET_PX")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(60.);
+            let target = press + point(px(dx), px(0.));
             Some((a.id, from, to, press, target))
         });
         if let Some((id, from, to, press, target)) = points {
@@ -510,6 +527,40 @@ fn note_page_offscreen() {
             })
             .expect("the drag");
             cx.run_until_parked();
+            // A held drag's glide at one age: the drag's first paint has
+            // registered the legs; pin the motion clock before the still frame.
+            if let Some(ms) = std::env::var("NPE_GLIDE_AT")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+            {
+                crate::design::motion::freeze(Some(Duration::from_millis(ms)));
+                // The first frozen frame starts the leg; the leg ignores its
+                // clock inside the two milliseconds around its first paint, so
+                // a real pause then one frame lands the shot on the frozen age.
+                frame(&mut cx);
+                std::thread::sleep(Duration::from_millis(3));
+                frame(&mut cx);
+            }
+            if std::env::var("NPE_DROP").is_ok() {
+                // The held frame is this slot's drop: release at the pointer.
+                cx.update_window(any, |_, window, cx| {
+                    window.dispatch_event(
+                        PlatformInput::MouseUp(gpui::MouseUpEvent {
+                            button: MouseButton::Left,
+                            position: target,
+                            modifiers: Modifiers::default(),
+                            click_count: 1,
+                        }),
+                        cx,
+                    );
+                    if window.needs_draw() {
+                        window.draw(cx).clear(cx);
+                    }
+                })
+                .expect("the drop");
+                cx.run_until_parked();
+                frame(&mut cx);
+            }
         }
     }
 

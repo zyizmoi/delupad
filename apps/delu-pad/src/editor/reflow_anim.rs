@@ -31,7 +31,7 @@ use crate::model::BlockId;
 
 /// Units (a word with its spaces) in one paragraph that may glide; past it the paragraph snaps.
 /// Prose runs about nine units a line, so this is a column of text a screen tall.
-const MAX_UNITS: usize = 480;
+pub(crate) const MAX_UNITS: usize = 480;
 /// Paragraphs that may glide at once: the visible rows of a few screens, never the whole note.
 const MAX_BLOCKS: usize = 240;
 
@@ -63,7 +63,7 @@ pub(crate) fn spring(from: f32, velocity: f32, over: Duration, t: Duration) -> (
 /// that moves it away from the new end first. A retarget takes the previous leg's velocity; when
 /// that velocity points back across the start it is dropped to rest, so the glide is monotonic
 /// from its first frame and a 1–2 px back-step at the seam is gone. Position stays continuous.
-fn toward(from: gpui::Point<Pixels>, vel: gpui::Point<Pixels>) -> gpui::Point<Pixels> {
+pub(crate) fn toward(from: gpui::Point<Pixels>, vel: gpui::Point<Pixels>) -> gpui::Point<Pixels> {
     let axis = |f: Pixels, v: Pixels| {
         let (f, v) = (f32::from(f), f32::from(v));
         px(if f > 0. {
