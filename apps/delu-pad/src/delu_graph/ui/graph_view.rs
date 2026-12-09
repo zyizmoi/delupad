@@ -253,10 +253,11 @@ impl Workspace {
                 // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
                 // in its filter sheet (design/ideas/phone-graph-filters.png)
                 .when(!phone, |d| d.child(scope))
-                .when(phone && matches!(mode, Mode::Graph | Mode::Table), |d| {
+                .when(phone, |d| {
                     // the relation chips live in a sheet on the phone (spec 6.13)
                     d.child(
                         icon_btn("gx-filters", "dl-filter")
+                            .debug_selector(|| "gx-filters".into())
                             .size(px(44.))
                             .when(self.gx.filters, |d| d.bg(c(Token::Paper3)))
                             .on_click(cx.listener(|w, _, _, cx| {
@@ -975,6 +976,14 @@ impl Workspace {
                         Mode::Proposed,
                         cx,
                     ));
+                }
+                if mode == Mode::Tensions {
+                    row = row.child(
+                        div()
+                            .w_full()
+                            .debug_selector(|| "gx-tensions-view-row".into())
+                            .child(self.gx_view_row(cx)),
+                    );
                 }
                 row
             })
@@ -2166,6 +2175,7 @@ impl Workspace {
                     chips
                 }
             }
+            Mode::Tensions | Mode::Proposed if self.gx_touch_phone() => div().into_any_element(),
             Mode::Tensions | Mode::Proposed => self.gx_view_row(cx).into_any_element(),
         };
         let body: AnyElement = match (mode, scene.clone()) {

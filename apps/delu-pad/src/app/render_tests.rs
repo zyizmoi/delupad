@@ -25,6 +25,8 @@ mod region_counts;
 mod settings;
 mod surfaces;
 
+use settings::draw_until_view;
+
 /// A phone, a tablet and a desktop window.
 const SIZES: [(f32, f32); 3] = [(390., 844.), (820., 1100.), (1360., 900.)];
 
@@ -231,14 +233,14 @@ fn phone_strips_and_footers_truncate_inside_their_bars(cx: &mut TestAppContext) 
     });
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    assert_inside(cx, "sb-footer", "sb-foot-text");
-    let text = cx.debug_bounds("sb-foot-text").expect("the drawer's words");
-    let settings = cx
-        .debug_bounds("sb-settings")
-        .expect("the drawer's settings");
+    assert_inside(cx, "lib-footer", "lib-foot-text");
+    let text = cx
+        .debug_bounds("lib-foot-text")
+        .expect("the drawer's words");
+    let new = cx.debug_bounds("lib-new").expect("the drawer's New note");
     assert!(
-        text.right() <= settings.left() + px(0.5),
-        "the drawer's words run under its controls: {text:?} vs {settings:?}"
+        text.right() <= new.left() + px(4.),
+        "the drawer's words run under New note: {text:?} vs {new:?}"
     );
     // the Graph's strip, with the open note's long title in its focus line
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
@@ -557,6 +559,304 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     ws.update(cx, |_, cx| {
         crate::perf_hud::developer_mode_changed(false, cx);
     });
+}
+
+/// A note's sheet or selected card is a layer on that note only. Once a full-page surface replaces
+/// it, neither can swallow the close: the X leaves Settings and two Escs step page, list, note.
+#[gpui::test]
+fn a_note_layer_is_no_layer_on_settings_or_the_graph(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for card in [false, true] {
+        let what = if card {
+            "selected card"
+        } else {
+            "Connections sheet"
+        };
+        ws.update(cx, |w, cx| {
+            w.gx.note_connections = true;
+            if card {
+                w.reader.selected = Some("qa-note-layer".into());
+            }
+            w.open_settings(Page::Reader, cx);
+        });
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            !ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{what}: a note's layer is no layer on Settings"
+        );
+        let b = cx
+            .debug_bounds("settings-close")
+            .unwrap_or_else(|| panic!("{what}: the close is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw_until_view(
+            cx,
+            &ws,
+            (390., 844.),
+            View::Doc,
+            &format!("{what}: X leaves"),
+        );
+
+        ws.update(cx, |w, cx| {
+            w.open_settings(Page::Reader, cx);
+            crate::delu_settings::set_phone_list(false, cx);
+        });
+        draw(cx, &ws, (390., 844.));
+        for _ in 0..2 {
+            cx.simulate_keystrokes("escape");
+            draw(cx, &ws, (390., 844.));
+        }
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Doc,
+            "{what}: two Escs leave Settings"
+        );
+        ws.update(cx, |w, _| {
+            w.gx.note_connections = false;
+            w.reader.selected = None;
+        });
+    }
+}
+
+/// The sheet's Graph control leaves the note; a transient sheet does not come back when the note
+/// does. Tensions inherits no note layer either.
+#[gpui::test]
+fn opening_the_graph_from_the_connections_sheet_clears_the_note_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_show_connections(cx));
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("cx-open-graph")
+        .expect("the Connections sheet's Graph control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw_until_view(
+        cx,
+        &ws,
+        (390., 844.),
+        View::Graph,
+        "the sheet opens the Graph",
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            !w.gx.note_connections,
+            "the note's sheet is cleared on leaving the note"
+        );
+        assert!(!w.nav_layer_open(), "the Graph has no note layer");
+    });
+    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Tensions, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.nav_layer_open()),
+        "Tensions has no note layer"
+    );
+}
+
+#[gpui::test]
+fn settings_close_is_drawn_at_every_width(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h, sidebar) in [
+        (1440., 900., true),
+        (1100., 900., true),
+        (1000., 900., false),
+        (820., 1100., true),
+        (390., 844., true),
+    ] {
+        ws.update(cx, |v, cx| {
+            v.sidebar_open = sidebar;
+            v.sidebar_auto_hidden = false;
+            v.open_settings(Page::General, cx);
+        });
+        draw(cx, &ws, (w, h));
+        let at = format!("{w} wide, sidebar {sidebar}");
+        let b = cx
+            .debug_bounds("settings-close")
+            .unwrap_or_else(|| panic!("the close at {at}"));
+        assert!(f32::from(b.size.width) >= 28., "a button at {at}");
+        assert!(
+            b.origin.x >= px(0.) && b.right() <= px(w),
+            "in the window at {at}: {b:?}"
+        );
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        assert_eq!(ws.read_with(cx, |v, _| v.view), View::Doc, "back at {at}");
+    }
+}
+
+/// Esc in Settings is one layer at a time: a phone page goes to the page list, then Settings
+/// leaves.
+#[gpui::test]
+fn settings_esc_goes_from_a_phone_page_to_the_list_then_out(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(Page::Editor, cx);
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !cx.update(|_, cx| crate::delu_settings::phone_list_open(cx)),
+        "a page, not the list"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+    assert!(
+        cx.update(|_, cx| crate::delu_settings::phone_list_open(cx)),
+        "the first Esc goes to the list"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.view),
+        View::Doc,
+        "the second Esc leaves Settings"
+    );
+}
+
+/// The tablet portrait's section list closes first; a second Esc leaves Settings.
+#[gpui::test]
+fn settings_esc_closes_the_tablet_section_list_first(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        w.open_settings(Page::General, cx);
+    });
+    draw(cx, &ws, (820., 1100.));
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the tablet's section button");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (820., 1100.));
+    assert!(
+        cx.update(|_, cx| crate::delu_settings::pages_popup_open(cx)),
+        "the list is open"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (820., 1100.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+    assert!(
+        !cx.update(|_, cx| crate::delu_settings::pages_popup_open(cx)),
+        "the first Esc closes the list"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (820., 1100.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+}
+
+/// Settings opened from the Trash or the Graph closes back there, not to a note; the next close
+/// (the Trash's or the Graph's own) goes to the note. The tooltip names that place.
+#[gpui::test]
+fn settings_closed_after_trash_or_graph_returns_there(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    for (what, open) in [("Trash", 0), ("Graph", 1)] {
+        ws.update(cx, |w, cx| {
+            if open == 0 {
+                w.show_view(View::Trash, cx)
+            } else {
+                w.gx_open(Mode::Graph, cx)
+            }
+        });
+        draw(cx, &ws, (1440., 900.));
+        cx.update(|window, cx| {
+            window.dispatch_action(Box::new(super::OpenSettings), cx);
+        });
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings, "{what}");
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.back_name()),
+            what,
+            "the tooltip names where the close goes"
+        );
+        let b = cx
+            .debug_bounds("settings-close")
+            .expect("the close is drawn");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw_until_view(
+            cx,
+            &ws,
+            (1440., 900.),
+            if open == 0 { View::Trash } else { View::Graph },
+            &format!("back on the {what}"),
+        );
+        // its own close goes back to the note
+        let probe = if open == 0 {
+            "trash-close"
+        } else {
+            "graph-close"
+        };
+        let b = cx.debug_bounds(probe).expect("the surface's close");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw_until_view(
+            cx,
+            &ws,
+            (1440., 900.),
+            View::Doc,
+            &format!("and on to the note from {what}"),
+        );
+        assert!(
+            editor_focused(&ws, cx),
+            "the caret has the focus after {what}"
+        );
+    }
+}
+
+/// The Trash's, the Graph's and a folder page's close are on screen on a phone too, not pushed
+/// past the right edge by the controls that keep their place.
+#[gpui::test]
+fn surface_closes_are_on_screen_at_390(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            "Project/Alpha".to_owned(),
+            long_note().replace("# Parking", "# Alpha"),
+        )],
+    );
+    let (note, folder) = ws.read_with(cx, |w, _| {
+        (
+            w.entries
+                .iter()
+                .find(|e| e.meta.folder.is_none())
+                .map(|e| e.id.clone())
+                .expect("the note"),
+            w.entries
+                .iter()
+                .find(|e| e.meta.folder.is_some())
+                .map(|e| e.id.clone())
+                .expect("the folder"),
+        )
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&note, window, cx)));
+    draw(cx, &ws, (390., 844.));
+    for (what, probe) in [
+        ("trash", "trash-close"),
+        ("graph", "graph-close"),
+        ("folder", "folder-close"),
+    ] {
+        ws.update_in(cx, |w, window, cx| match what {
+            "trash" => w.show_view(View::Trash, cx),
+            "graph" => w.gx_open(Mode::Graph, cx),
+            _ => w.open(&folder, window, cx),
+        });
+        draw(cx, &ws, (390., 844.));
+        let b = cx
+            .debug_bounds(probe)
+            .unwrap_or_else(|| panic!("the close on {what}"));
+        assert!(
+            b.origin.x >= px(0.) && b.right() <= px(390.),
+            "the close on {what} on screen: {b:?}"
+        );
+        // and it works from the phone
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (390., 844.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Doc,
+            "back from {what}"
+        );
+    }
 }
 
 /// An overlay above the page takes the editor's hover handle and floating layers with it: the
@@ -1320,7 +1620,7 @@ fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
     assert!((f32::from(text.size.width) - 620.).abs() <= 1., "{text:?}");
     // the panel opens beside it: the measure does not move, the margin becomes the gutter
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
@@ -1336,13 +1636,13 @@ fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
     );
     // 1000 with the sidebar pinned: the panel is the sheet, and the measure is what it was without it
     ws.update(cx, |w, cx| {
-        w.gx.panel = false;
+        w.gx.note_connections = false;
         cx.notify();
     });
     draw(cx, &ws, (1000., 900.));
     let before = cx.debug_bounds("page-text").expect("the text column");
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         cx.notify();
     });
     draw(cx, &ws, (1000., 900.));
@@ -2347,7 +2647,7 @@ fn escape_closes_the_phone_connections_sheet(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         w.reader.selected = Some("qa-52-block".into());
         cx.notify();
     });
@@ -2382,7 +2682,7 @@ fn escape_closes_the_connections_panel_at_1440(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         w.reader.selected = Some("qa-54-block".into());
         cx.notify();
     });
@@ -2391,11 +2691,14 @@ fn escape_closes_the_connections_panel_at_1440(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-panel-sheet").is_none(),
         "the margin's place, not the sheet"
     );
-    assert!(ws.read_with(cx, |w, _| w.gx.panel), "the panel is open");
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the panel is open"
+    );
     cx.simulate_keystrokes("escape");
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, _| {
-        assert!(!w.gx.panel, "Esc closed the panel");
+        assert!(!w.gx.note_connections, "Esc closed the panel");
         assert!(
             w.reader.selected.is_some(),
             "the note's selection underneath is the next layer"
@@ -2523,7 +2826,7 @@ fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
     let (ws, cx, _dir) = open_in_subfolder(cx);
     ws.update(cx, |w, cx| {
         // connections to draw a chip for
-        w.gx.panel = false;
+        w.gx.note_connections = false;
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
@@ -2533,7 +2836,7 @@ fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
     assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
     assert!(cx.debug_bounds("tb-conn-open").is_none(), "closed");
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
@@ -3553,12 +3856,10 @@ fn finger(
     })
 }
 
-/// The owner's report: the phone's Check me showed nothing when tapped. The dock's pear pill now
-/// shows the design's 1 px press on touch down, runs the check on release, dims and says
-/// "reading ¶N" while the mock is out, and the count chip says "nothing to add" for a moment when
-/// the read lands nothing (that chip is the phone's status while the dock is under the keyboard).
+/// The phone's Check me presses on touch down, runs on release, dims while the mock is out, and
+/// leaves the count on the chip when a read lands nothing.
 #[gpui::test]
-fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut TestAppContext) {
+fn phone_check_presses_on_touch_down_reads_and_keeps_the_count(cx: &mut TestAppContext) {
     use std::time::Duration;
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
@@ -3607,25 +3908,14 @@ fn phone_check_presses_on_touch_down_reads_and_says_nothing_to_add(cx: &mut Test
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(!w.reader.reading(), "the read is done");
-        assert_eq!(
-            w.reader.notice_text(),
-            Some("nothing to add"),
-            "the note holds no sentence long enough for the mock to flag"
-        );
     });
     assert!(
-        cx.debug_bounds("phone-count-notice").is_some(),
-        "the end shows in the phone's status: the count chip carries the notice"
+        cx.debug_bounds("phone-count-label").is_some(),
+        "the count chip still says the count, not a word"
     );
-    // its few seconds pass, then the count speaks again
-    cx.executor()
-        .advance_clock(Duration::from_millis(crate::delu_reader::state::NOTICE_MS));
-    cx.run_until_parked();
-    draw(cx, &ws, (390., 844.));
-    ws.read_with(cx, |w, _| assert_eq!(w.reader.notice_text(), None));
     assert!(
         cx.debug_bounds("phone-count-notice").is_none(),
-        "the notice is gone after its few seconds"
+        "no notice surface takes its place"
     );
 }
 
@@ -3651,10 +3941,9 @@ fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAp
     ws.read_with(cx, |w, _| {
         assert!(!w.reader.reading(), "the read is done");
         assert!(!w.reader.cards.is_empty(), "the check landed a note");
-        assert_eq!(
-            w.reader.notice_text(),
-            None,
-            "notes are the end of the check, not 'nothing to add'"
+        assert!(
+            !w.reader.status_text().contains("nothing to add"),
+            "notes are the end of the check, not a phrase"
         );
     });
 }
@@ -4157,6 +4446,8 @@ fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     for (w, h) in [(1440., 900.), (390., 844.)] {
         ws.update(cx, |w, cx| {
+            // A note sheet left over from before Settings must not become a Settings layer.
+            w.gx.note_connections = true;
             w.open_settings(Page::General, cx);
         });
         draw(cx, &ws, (w, h));
@@ -4190,6 +4481,7 @@ fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
             !ws.read_with(cx, |w, _| w.nav_layer_open()),
             "{w}: the layer is gone"
         );
+        ws.update(cx, |w, _| w.gx.note_connections = false);
     }
 }
 
@@ -13742,6 +14034,52 @@ fn android_back_while_holding_with_empty_history_stays_in_the_note(cx: &mut Test
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// Pixel QA 4: with the note's Connections sheet still set, Android Back steps the Graph's
+/// views and then leaves for the note. It must not be consumed as closing an invisible layer.
+#[gpui::test]
+fn android_back_leaves_tensions_then_the_graph(cx: &mut TestAppContext) {
+    use crate::nav_history::{BackStep, Dir};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        w.gx_open(Mode::Graph, cx);
+        w.gx_set_mode(Mode::Tensions, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(w.gx.mode, Mode::Tensions, "the Tensions page is open");
+        assert_eq!(
+            w.android_back_step(window, cx),
+            BackStep::History,
+            "the note's sheet is no layer on Tensions"
+        );
+        w.go(Dir::Back, window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| (w.view, w.gx.mode)),
+        (View::Graph, Mode::Graph),
+        "the first Back leaves Tensions for the Graph"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(
+            w.android_back_step(window, cx),
+            BackStep::History,
+            "the note's sheet is no layer on the Graph"
+        );
+        w.go(Dir::Back, window, cx);
+    });
+    draw_until_view(
+        cx,
+        &ws,
+        (390., 844.),
+        View::Doc,
+        "the second Back leaves the Graph",
+    );
+    ws.update(cx, |w, _| w.gx.note_connections = false);
+}
+
 #[gpui::test]
 fn android_back_while_holding_with_history_stays_in_the_note(cx: &mut TestAppContext) {
     use crate::nav_history::BackStep;
@@ -15611,7 +15949,7 @@ fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppCo
         ws.read_with(cx, |w, _| w.mobile.drawer),
         "the drawer is open"
     );
-    let pencil = cx.debug_bounds("sb-new").expect("the sidebar's pencil");
+    let pencil = cx.debug_bounds("lib-new").expect("the drawer's New note");
     phone_touch(cx, 81, gpui::TouchPhase::Started, pencil.center());
     phone_touch(cx, 81, gpui::TouchPhase::Ended, pencil.center());
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -15675,7 +16013,7 @@ fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppCon
         cx.debug_bounds("selection-bar").is_none(),
         "the layer's bar is not in the window"
     );
-    let pencil = cx.debug_bounds("sb-new").expect("the sidebar's pencil");
+    let pencil = cx.debug_bounds("lib-new").expect("the drawer's New note");
     phone_touch(cx, 91, gpui::TouchPhase::Started, pencil.center());
     phone_touch(cx, 91, gpui::TouchPhase::Ended, pencil.center());
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -16543,6 +16881,46 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
     motion::set_test_level(None);
 }
 
+/// A Check me that lands nothing leaves the count on the phone chip. The old notice phrase was
+/// squeezed to one character in a 36 px pill; a count never is.
+#[gpui::test]
+fn the_phone_count_chip_never_shows_a_word(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("phone-count-label").is_some(),
+        "the chip still says the note count"
+    );
+    assert!(
+        cx.debug_bounds("phone-count-notice").is_none(),
+        "no word takes the count's place"
+    );
+    let b = cx
+        .debug_bounds("phone-count")
+        .expect("the count chip is drawn");
+    assert!(b.right() <= px(390.), "the chip stays in the bar: {b:?}");
+}
+
+/// The Connections chip is the sheet's entry: with nothing to show, the phone bar has no chip.
+#[gpui::test]
+fn the_connections_chip_is_absent_with_no_connections(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("phone-conn").is_none(),
+        "an unconnected note has no Connections chip"
+    );
+}
 /// Slice 4 step 2: a pointer that leaves the block and comes back to a slot
 /// in that same block must show the dropped paragraph while held. The stale
 /// cross source frame must not shadow the inserted run (failure 3).
@@ -17198,4 +17576,326 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
     draw(cx, &ws, (1360., 900.));
     assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
     assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));
+}
+
+/// The phone's selection bar is the design's four actions, kept inside the window with the same
+/// margin on both sides; no action is left off screen behind the right edge.
+#[gpui::test]
+fn the_phone_selection_bar_fits_the_window(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities keep copying the same parking quota, and nobody checks the numbers at all.\n",
+    );
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("selection-bar")
+        .expect("the selection bar is drawn on the phone");
+    assert!(
+        b.origin.x >= px(8.) - px(0.5) && b.right() <= px(390. - 8.) + px(0.5),
+        "the bar keeps its 8 px margin on both sides: {b:?}"
+    );
+    assert!(
+        b.origin.y >= px(47.) - px(0.5) && b.bottom() <= px(844. - 8.) + px(0.5),
+        "the bar stays below the top bar and above the dock: {b:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// "Nothing to add" is a normal result and shows nothing: no per-note phrase map and no timer.
+#[gpui::test]
+fn an_empty_check_keeps_no_status_phrase(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to add")),
+        "a check that landed nothing left no phrase behind"
+    );
+}
+
+/// The phone drawer is the phone library: the same footer as the home screen, with Settings in
+/// the header instead of the footer.
+#[gpui::test]
+fn the_phone_drawer_has_the_librarys_footer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    for selector in ["lib-footer", "lib-folder", "lib-new", "sb-settings"] {
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "{selector} belongs to the phone drawer"
+        );
+    }
+    let settings = cx
+        .debug_bounds("sb-settings")
+        .expect("the drawer's Settings is drawn");
+    let search = cx.debug_bounds("sb-search").expect("the drawer's search");
+    assert!(
+        settings.origin.y < search.origin.y,
+        "Settings is in the header: {settings:?} above {search:?}"
+    );
+}
+
+/// Phone drawer rows show the library's edited-time meta and are 60 px tall; the tablet drawer
+/// keeps its one-line 44 px rows.
+#[gpui::test]
+fn the_phone_drawer_rows_show_their_meta(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    let row = cx
+        .debug_bounds("active-touch-row")
+        .expect("the active drawer row is drawn");
+    assert!(
+        f32::from(row.size.height) >= 60.,
+        "a row with meta is at least 60 high: {row:?}"
+    );
+    assert!(
+        cx.debug_bounds("touch-sub").is_some(),
+        "the drawer draws the row's edited meta"
+    );
+}
+
+/// The tablet drawer keeps its own pencil + sliders footer and one-line rows.
+#[gpui::test]
+fn the_tablet_drawer_keeps_its_own_footer_and_rows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    draw(cx, &ws, (820., 1100.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (820., 1100.));
+    for selector in ["sb-footer", "sb-new", "sb-settings"] {
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "{selector} stays in the tablet drawer"
+        );
+    }
+    for selector in ["lib-footer", "lib-folder", "lib-new"] {
+        assert!(
+            cx.debug_bounds(selector).is_none(),
+            "{selector} is the phone library's, not the tablet drawer's"
+        );
+    }
+}
+
+fn open_with_a_tension(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let annotation = r#"{"type":"created","event_id":"ev1","at":1,"annotation":{"id":"01QA48CARD00000000000000001","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{"exact":"Pick the dull tool and keep it for ten years.","prefix":"","suffix":"","start":36,"end":85},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{"note_id":"01QA48SRC","block_id":"b1","quote":"I kept the tool for six weeks."}]}}"#;
+    let files = [
+        (
+            "Essays/In defence of boring software".to_owned(),
+            "---\nid: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. See [[Why I quit tracking habits]].\n"
+                .to_owned(),
+        ),
+        (
+            "Essays/Why I quit tracking habits".to_owned(),
+            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
+                .to_owned(),
+        ),
+        (
+            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+            format!("{annotation}\n"),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "In defence of boring software")
+            .map(|e| e.id.clone())
+            .expect("the note with a tension")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    (ws, cx)
+}
+
+/// The phone's Tensions card uses the whole window width and keeps its actions inside it.
+#[gpui::test]
+fn the_phone_tensions_card_fits_the_window(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
+    for _ in 0..4 {
+        draw(cx, &ws, (390., 844.));
+    }
+    let card = cx
+        .debug_bounds("gx-tension-card-0")
+        .expect("a tension card is drawn");
+    assert!(
+        card.origin.x >= px(20.) - px(0.5)
+            && card.right() <= px(370.) + px(0.5)
+            && card.size.width >= px(300.),
+        "the card fills the phone page with its margins: {card:?}"
+    );
+    let dismiss = cx
+        .debug_bounds("tn-dis-0")
+        .expect("the Dismiss action is drawn");
+    assert!(
+        dismiss.right() <= px(382.) + px(0.5) && f32::from(dismiss.size.height) >= 44.,
+        "Dismiss stays inside and is a touch target: {dismiss:?}"
+    );
+}
+
+/// On the phone the Show/Sorted row lives in the filter sheet, not above the cards.
+struct TensionFilterProbe(Entity<Workspace>);
+
+impl gpui::Render for TensionFilterProbe {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled};
+        self.0.update(cx, |w, cx| {
+            gpui::div()
+                .relative()
+                .size_full()
+                .child(w.gx_filter_sheet(true, cx))
+        })
+    }
+}
+#[gpui::test]
+fn the_phone_tensions_view_row_is_in_the_filter_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("vr-All notes").is_none(),
+        "the phone has no Show/Sorted strip above the cards"
+    );
+    let _filters = cx
+        .debug_bounds("gx-filters")
+        .expect("the phone's filter button");
+    let for_sheet = ws.clone();
+    let (_, probe) = cx.add_window_view(move |_, _| TensionFilterProbe(for_sheet));
+    probe.simulate_resize(size(px(390.), px(844.)));
+    probe.run_until_parked();
+    let sheet = probe
+        .debug_bounds("gx-tensions-view-row")
+        .expect("Show/Sorted is in the filter sheet");
+    assert!(
+        probe.debug_bounds("vr-All notes").is_some(),
+        "the sheet carries the Show control"
+    );
+    assert!(
+        sheet.right() <= px(382.) + px(0.5),
+        "the sheet row fits: {sheet:?}"
+    );
+}
+
+/// The notes pill is one 48 px row in every reader state: idle, held, reading and after consent.
+/// Its mark, label and glyph tiles never leave the pill's box.
+#[gpui::test]
+fn the_phone_notes_pill_stays_one_row_in_every_state(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (390., 844.));
+    let fits = |cx: &mut VisualTestContext, state: &str| {
+        let pill = cx
+            .debug_bounds("bb-notes")
+            .unwrap_or_else(|| panic!("{state}: the notes pill is drawn"));
+        assert!(
+            (f32::from(pill.size.height) - 48.).abs() <= 0.5,
+            "{state}: the pill is one row: {pill:?}"
+        );
+        for child in ["bb-notes-mark", "bb-notes-label", "bb-notes-tiles"] {
+            let b = cx
+                .debug_bounds(child)
+                .unwrap_or_else(|| panic!("{state}: {child} is drawn"));
+            assert!(
+                b.origin.x >= pill.origin.x - px(0.5)
+                    && b.right() <= pill.right() + px(0.5)
+                    && b.origin.y >= pill.origin.y - px(0.5)
+                    && b.bottom() <= pill.bottom() + px(0.5),
+                "{state}: {child} leaves the pill: {b:?} in {pill:?}"
+            );
+        }
+    };
+
+    ws.update(cx, |w, cx| {
+        w.reader.consent_held = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "idle");
+
+    ws.update(cx, |w, cx| {
+        w.reader.consent_held = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "held");
+
+    ws.update(cx, |w, cx| {
+        w.reader.consent_held = false;
+        w.reader_check_me(cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "reading");
+
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "after consent");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The phone library footer gives the library name a readable share while keeping the file count
+/// and both controls whole.
+#[gpui::test]
+fn the_phone_library_footer_keeps_the_name_and_count(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let name = cx
+        .debug_bounds("lib-foot-name")
+        .expect("the library name is drawn");
+    let count = cx
+        .debug_bounds("lib-foot-count")
+        .expect("the file count is drawn");
+    assert!(
+        f32::from(name.size.width) >= 40.,
+        "the name gets a readable share, not an ellipsis alone: {name:?}"
+    );
+    assert!(
+        f32::from(count.size.width) >= 50.,
+        "the file count stays whole: {count:?}"
+    );
+    assert!(
+        name.right() <= count.left() + px(0.5),
+        "the name ends before the count: {name:?} {count:?}"
+    );
 }

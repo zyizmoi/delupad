@@ -176,8 +176,8 @@ pub(crate) struct GraphUi {
     /// The engine's answers kept between draws.
     pub(crate) memo: RefCell<Memo>,
     pub(crate) mode: Mode,
-    /// The Connections panel beside the note (desktop).
-    pub(crate) panel: bool,
+    /// The note's Connections sheet/column, only while its note is on screen.
+    pub(crate) note_connections: bool,
     /// The panel's List / Graph switch: true is the local graph.
     pub(crate) panel_graph: bool,
     /// Relation chips on (bit per [Filter]).
@@ -264,7 +264,7 @@ impl Default for GraphUi {
             memo: RefCell::default(),
             loose_sel: 0,
             mode: Mode::Graph,
-            panel: false,
+            note_connections: false,
             panel_graph: false,
             mask: ALL_ON,
             selected: None,
@@ -545,7 +545,7 @@ impl Workspace {
         // The title bar's Connections chip (counts, tensions, proposals) is drawn over a note too: a build that
         // finishes after the note's first paint (the first build, once the reader's contradictions arrive) must
         // redraw it, or it shows the old counts until something else repaints. One redraw per change of the graph.
-        if matches!(self.view, View::Graph | View::Doc) || self.gx.panel {
+        if matches!(self.view, View::Graph | View::Doc) || self.gx.note_connections {
             cx.notify();
         }
     }
@@ -1049,16 +1049,22 @@ impl Workspace {
     /// Shows the Connections of the open note: the panel beside it, or the Graph centred on it when no note is open.
     pub(crate) fn gx_show_connections(&mut self, cx: &mut Context<Self>) {
         if self.current.is_some() && self.view == View::Doc {
-            self.gx.panel = true;
+            self.gx.note_connections = true;
             cx.notify();
         } else {
             self.gx_open(Mode::Graph, cx);
         }
     }
 
+    /// The note's chip and ⌘⇧C toggle its sheet; off the note there is no sheet to toggle, so the
+    /// same command opens the Graph the sheet would lead to.
     pub(crate) fn gx_toggle_panel(&mut self, cx: &mut Context<Self>) {
-        self.gx.panel = !self.gx.panel;
-        cx.notify();
+        if self.view == View::Doc {
+            self.gx.note_connections = !self.gx.note_connections;
+            cx.notify();
+        } else {
+            self.gx_show_connections(cx);
+        }
     }
 }
 

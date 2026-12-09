@@ -2215,8 +2215,6 @@ impl Workspace {
             cx.notify();
         }
         if self.current.as_deref() == Some(id) {
-            // The library was over this note: a check's short end left there speaks now.
-            self.reader_notice_reveal(cx);
             self.nav_here(cx);
             return true;
         }
@@ -2952,9 +2950,12 @@ impl Workspace {
                 );
             }
         }
-        // 阅读位置: leaving the document with ⌘H or 回收站 also counts.
+        // A transient sheet dies with the surface that drew it; coming back to the note shows
+        // the note, not a sheet the user never reopened (owner decision Q8). Leaving the document
+        // with ⌘H or Trash also counts as remembering the reading position.
         if view != View::Doc {
-            self.remember_scroll(cx)
+            self.gx.note_connections = false;
+            self.remember_scroll(cx);
         }
         if view == View::Trash {
             self.trash = self.store.list_trash();
@@ -4593,7 +4594,7 @@ impl Workspace {
         let shape_now = crate::delu_mobile::metrics::margin_shape(
             pane_w,
             // the panel draws only over the note it reads; without one it takes no room
-            self.view == View::Doc && self.gx.panel && self.reader.path.is_some(),
+            self.view == View::Doc && self.gx.note_connections && self.reader.path.is_some(),
         );
         // A viewport change can be one frame behind in the editor (its cached view may lay out
         // from the width its prepaint reported before the resize): ask for the frame after it,
@@ -5077,7 +5078,8 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
-                    if w.reader.selected.is_some()
+                    if w.view == View::Doc
+                        && w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
                         w.reader_select(None, window, cx);
@@ -5218,7 +5220,8 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
-                    if w.reader.selected.is_some()
+                    if w.view == View::Doc
+                        && w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
                         w.reader_select(None, window, cx);

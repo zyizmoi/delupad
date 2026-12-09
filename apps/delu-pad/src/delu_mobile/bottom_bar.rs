@@ -18,11 +18,9 @@ use crate::delu_theme::{self as delu, Token};
 /// Control height.
 pub(crate) const CONTROL: f32 = 48.;
 
-/// The pill's text: "4 notes", "1 note", "No notes", or "reading ¶6" while the reader works.
-pub(crate) fn pill_text(count: usize, reading: Option<usize>, held: bool) -> String {
-    if held {
-        return "held".to_owned();
-    }
+/// The pill's text: "4 notes", "1 note", "No notes", or "reading ¶6" while the reader works. The
+/// hold is the banner's news, never the dock's.
+pub(crate) fn pill_text(count: usize, reading: Option<usize>) -> String {
     match (reading, count) {
         (Some(p), _) => format!("reading \u{b6}{p}"),
         (None, 0) => "No notes".to_owned(),
@@ -35,10 +33,10 @@ pub(crate) fn pill_text(count: usize, reading: Option<usize>, held: bool) -> Str
 const CHECK_W: f32 = 106.;
 /// What the notes pill spends on its own: padding, the Delu mark glyph and two gaps.
 const PILL_FIXED: f32 = 14. + 18. + 8. + 10. + 8.;
-/// One kind tile and the gap after it.
-const TILE_PITCH: f32 = 25.;
-/// The design's 390 px frame lets the last tile touch the pill's edge; this much overhang is kept.
-const TILE_SLACK: f32 = 15.;
+/// One kind tile and the gap after it in the voice frame; narrower bars give it 3 px more.
+const TILE_PITCH: f32 = 20.;
+/// The tight voice frame fits two tiles without cutting the label; a small safety margin.
+const TILE_SLACK: f32 = 4.;
 /// Under this width (a 320 px phone) the pill keeps only its label.
 const NO_TILES_BELOW: f32 = 360.;
 /// The design's phone frame: below it the dock gives up its marks before its words.
@@ -64,11 +62,11 @@ fn check_w(width: f32) -> f32 {
     }
 }
 
-/// The pill's own spend: below the design frame it gives up 4 px of padding,
-/// and below 360 the Delu mark too.
+/// The pill's own spend: the design's tight voice pill takes 26 px back at 390 in padding, mark
+/// and gaps; below 390 it keeps the roomier dock, and below 360 it drops the Delu mark too.
 fn pill_fixed(width: f32) -> f32 {
     PILL_FIXED
-        - if width < NARROW_BELOW { 4. } else { 0. }
+        - if width >= NARROW_BELOW { 26. } else { 4. }
         - if width < TIGHT_BELOW { 18. + 8. } else { 0. }
 }
 
@@ -100,12 +98,13 @@ pub(crate) fn pill_fits(width: f32, label_chars: usize, tiles: usize) -> bool {
 }
 
 /// How many kind tiles the pill can show in a bar `width` px wide: the pill takes what the search
-/// button and Check me leave, and its label comes first. Never more than `tiles`.
+/// button and Check me leave, its label comes first, and the current voice frame shows two.
 pub(crate) fn visible_tiles(width: f32, label_chars: usize, tiles: usize) -> usize {
-    if width < NO_TILES_BELOW || tiles == 0 {
+    let cap = tiles.min(2);
+    if width < NO_TILES_BELOW || cap == 0 {
         return 0;
     }
-    (1..=tiles)
+    (1..=cap)
         .take_while(|n| pill_fits(width, label_chars, *n))
         .last()
         .unwrap_or(0)
@@ -134,7 +133,6 @@ pub(crate) fn phone_bottom_bar(
     count: usize,
     glyphs: &[Kind],
     reading: Option<usize>,
-    held: bool,
     safe_bottom: f32,
     width: f32,
     check_dy: f32,
@@ -146,19 +144,23 @@ pub(crate) fn phone_bottom_bar(
         (a.search, a.notes, a.check, a.speak, a.speak_up, a.listening);
     let delu_mark = crate::delu_face::mark(a.troubled);
     let sp_up2 = sp_up.clone();
-    let label = pill_text(count, reading, held);
+    let label = pill_text(count, reading);
     let shown = visible_tiles(width, label.chars().count(), glyphs.len());
     let tiles = glyphs.iter().take(shown).map(|k| {
         let st = kinds::style(*k);
         let h = st.hue();
         div()
-            .size(px(22.))
-            .rounded(px(7.))
+            .size(px(if width >= NARROW_BELOW { 18. } else { 22. }))
+            .rounded(px(6.))
             .bg(h.tint)
             .flex()
             .items_center()
             .justify_center()
-            .child(crate::design::icon(st.glyph, 14., h.line))
+            .child(crate::design::icon(
+                st.glyph,
+                if width >= NARROW_BELOW { 12. } else { 14. },
+                h.line,
+            ))
     });
     div()
         .w_full()
@@ -202,9 +204,9 @@ pub(crate) fn phone_bottom_bar(
                 .bg(delu::color(Token::Paper3))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .pl(px(if width < NARROW_BELOW { 10. } else { 14. }))
-                .pr(px(10.))
+                .gap(px(if width >= NARROW_BELOW { 4. } else { 8. }))
+                .pl(px(if width >= NARROW_BELOW { 8. } else { 10. }))
+                .pr(px(if width >= NARROW_BELOW { 4. } else { 10. }))
                 .text_size(px(14.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(delu::color(Token::Ink))
@@ -212,7 +214,15 @@ pub(crate) fn phone_bottom_bar(
                 .cursor_pointer()
                 .on_click(move |_, w, cx| n(w, cx))
                 .when(width >= TIGHT_BELOW, |d| {
-                    d.child(crate::design::icon(delu_mark, 18., delu::color(Token::Ink)))
+                    d.child(
+                        div()
+                            .when(cfg!(test), |d| d.debug_selector(|| "bb-notes-mark".into()))
+                            .child(crate::design::icon(
+                                delu_mark,
+                                if width >= NARROW_BELOW { 16. } else { 18. },
+                                delu::color(Token::Ink),
+                            )),
+                    )
                 })
                 .child(
                     div()
@@ -220,9 +230,17 @@ pub(crate) fn phone_bottom_bar(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
+                        .when(cfg!(test), |d| d.debug_selector(|| "bb-notes-label".into()))
                         .child(label),
                 )
-                .child(div().flex().gap(px(3.)).ml_auto().children(tiles)),
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(if width >= NARROW_BELOW { 2. } else { 3. }))
+                        .ml_auto()
+                        .when(cfg!(test), |d| d.debug_selector(|| "bb-notes-tiles".into()))
+                        .children(tiles),
+                ),
         )
         .child(
             div()
@@ -317,15 +335,23 @@ mod tests {
 
     #[test]
     fn pill_text_counts_and_reads() {
-        assert_eq!(pill_text(4, None, false), "4 notes");
-        assert_eq!(pill_text(1, None, false), "1 note");
-        assert_eq!(pill_text(0, None, false), "No notes");
-        assert_eq!(pill_text(4, Some(6), false), "reading \u{b6}6");
-        assert_eq!(pill_text(4, Some(6), true), "held");
+        assert_eq!(pill_text(4, None), "4 notes");
+        assert_eq!(pill_text(1, None), "1 note");
+        assert_eq!(pill_text(0, None), "No notes");
+        assert_eq!(pill_text(4, Some(6)), "reading \u{b6}6");
+        assert_eq!(pill_text(2, None), "2 notes");
+        assert_eq!(pill_text(5, None), "5 notes");
+    }
+
+    /// Owner Q4: the current voice frame shows two glyph tiles at 390, not the count pill's
+    /// whole set and not one squeezed tile.
+    #[test]
+    fn at_390_the_dock_shows_two_kind_tiles() {
+        assert_eq!(visible_tiles(390., 7, 4), 2);
     }
 
     /// The audit's 375 repro: "5 notes" with a glyph tile cut to "5 n…". The
-    /// label comes first; at 390 the design's frame shows one.
+    /// label comes first; at 390 the current voice frame keeps two.
     #[test]
     fn the_pill_keeps_its_words_and_drops_tiles() {
         // The count labels the audit and the design name keep their words; the
@@ -339,9 +365,15 @@ mod tests {
             }
         }
         assert_eq!(visible_tiles(375., 7, 4), 0, "no tiles at 375");
-        assert!(visible_tiles(390., 7, 4) >= 1, "the design frame keeps one");
+        assert_eq!(visible_tiles(390., 7, 4), 2, "the voice frame keeps two");
         for w in [320., 340., 359., 375.] {
             assert_eq!(visible_tiles(w, 7, 4), 0, "{w}");
         }
+    }
+    /// The hold is the banner's news; the dock and its pill keep stating the count.
+    #[test]
+    fn the_dock_shows_the_count_while_held() {
+        assert_eq!(pill_text(5, None), "5 notes");
+        assert_eq!(pill_text(0, None), "No notes");
     }
 }
