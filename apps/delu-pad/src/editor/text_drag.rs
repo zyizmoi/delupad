@@ -416,6 +416,8 @@ struct GlideUnit {
     id: GlideKey,
     range: Range<usize>,
     laid: Point<Pixels>,
+    /// This unit's last painted offset; set every frame, 0 once landed.
+    by: Point<Pixels>,
     y: f32,
     leg: reflow_anim::Leg,
     y_old: f32,
@@ -749,13 +751,13 @@ impl PreviewGlide {
         if !self.cur.is_empty() {
             // Start from what the last frame painted, not from the leg's value
             // at this clock: a retarget must continue the painted ink exactly,
-            // or a word painted at full ink flashes to the fade's floor.
-            let painted_by: Vec<Point<Pixels>> =
-                self.paint.units.borrow().iter().map(|u| u.by).collect();
-            for (u, by) in self.cur.iter().zip(painted_by) {
+            // or a word painted at full ink flashes to the fade's floor. The
+            // unit carries its own last `by`, so a cleared paint table (a
+            // retarget after a landing) still has the places.
+            for u in &self.cur {
                 prev.push(PrevWord {
                     id: u.id,
-                    painted: u.laid + by,
+                    painted: u.laid + u.by,
                     vel: u.leg.velocity(over),
                     y_old: u.y_old,
                     y_new: u.y_new,
@@ -871,6 +873,7 @@ impl PreviewGlide {
                 id,
                 range: u.range.clone(),
                 laid,
+                by,
                 y,
                 leg,
                 y_old,
@@ -949,6 +952,9 @@ impl PreviewGlide {
                         u.y_new,
                         f32::from(self.line_height),
                     );
+                    // The one writer of this unit's last painted offset: the
+                    // same number just written into the table.
+                    u.by = by;
                 }
             }
         }
@@ -964,6 +970,11 @@ impl PreviewGlide {
             // Landed: paint the plain layout at the target, and keep the
             // prepared words only as the next retarget's start places.
             self.paint.units.borrow_mut().clear();
+            // Landed: every word paints at its own place, so the next
+            // retarget starts at `laid`, not at a stale offset.
+            for u in &mut self.cur {
+                u.by = Point::default();
+            }
             self.shift = reflow_anim::Leg::default();
         }
         moving

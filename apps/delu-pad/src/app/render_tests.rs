@@ -13600,6 +13600,11 @@ fn text_drag_v4_home_is_a_slot_like_any_other(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert!(!text_drag_active(&ws, cx), "the release ends the drag");
+    // The landing is its own 160 ms glide; the settled frame is what must
+    // paint every word at its own place.
+    motion::freeze(Some(Duration::from_millis(160)));
+    std::thread::sleep(Duration::from_millis(3));
+    draw(cx, &ws, (1440., 900.));
     assert_eq!(body_text(&ws, cx, block), source_text, "home drops no edit");
     let undo = ws.update(cx, |w, cx| {
         let editor = w.editor.clone().expect("the note");
