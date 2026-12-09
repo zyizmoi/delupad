@@ -162,7 +162,9 @@ impl Render for MarginView {
         let placed: Vec<(&Card, f32, bool)> = cards
             .iter()
             .filter_map(|c| {
-                let b = bounds.get(&BlockId(c.block?))?;
+                let source = BlockId(c.block?);
+                let painted = ed.mark_painted_block(&c.id).unwrap_or(source);
+                let b = bounds.get(&painted)?;
                 let open = selected.as_deref() == Some(c.id.as_str())
                     || replying.as_deref() == Some(c.id.as_str());
                 // level with its paragraph (mockup `.mn`: 3 px below the row's top), not with the underlined line
@@ -580,6 +582,7 @@ impl Render for MarginView {
                         .by_block
                         .iter()
                         .flat_map(|(b, ms)| ms.iter().map(move |m| (m.ann.as_str(), *b)))
+                        .map(|(id, b)| (id, ed.mark_painted_block(id).map_or(b, |bid| bid.0)))
                         .collect();
                     let mut next: HashMap<String, (f32, f32)> = HashMap::new();
                     for (id, rects) in painted.iter() {
