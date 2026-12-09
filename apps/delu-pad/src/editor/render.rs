@@ -826,19 +826,21 @@ impl R<'_> {
             found: if self.ghost {
                 vec![]
             } else if let Some(p) = preview {
+                let map = |block, range| {
+                    if let Some(plan) = p.plan.as_ref() {
+                        plan.map
+                            .mark_range(block, range)
+                            .and_then(|(dest, range)| (dest == id).then_some(range))
+                    } else {
+                        p.map_range(range, doc_text, &p.text.text)
+                    }
+                };
                 let carried_from = p.mark_source.unwrap_or(id);
-                let carried =
-                    self.ed
-                        .find_hits(carried_from)
-                        .into_iter()
-                        .filter_map(|(range, current)| {
-                            p.map_mark(
-                                range,
-                                p.mark_source_text.as_deref().unwrap_or(doc_text),
-                                &p.text.text,
-                            )
-                            .map(|range| (range, current))
-                        });
+                let carried = self
+                    .ed
+                    .find_hits(carried_from)
+                    .into_iter()
+                    .filter_map(|(range, current)| map(carried_from, range).map(|r| (r, current)));
                 let native = if carried_from == id {
                     Vec::new()
                 } else {
@@ -846,8 +848,7 @@ impl R<'_> {
                 };
                 carried
                     .chain(native.into_iter().filter_map(|(range, current)| {
-                        p.map_range(range, doc_text, &p.text.text)
-                            .map(|range| (range, current))
+                        map(id, range).map(|range| (range, current))
                     }))
                     .collect()
             } else {
@@ -856,7 +857,15 @@ impl R<'_> {
             marks: if self.ghost {
                 vec![]
             } else if let Some(p) = preview {
-                let carried_from = p.mark_source.unwrap_or(id);
+                let map = |block, range| {
+                    if let Some(plan) = p.plan.as_ref() {
+                        plan.map
+                            .mark_range(block, range)
+                            .and_then(|(dest, range)| (dest == id).then_some(range))
+                    } else {
+                        p.map_range(range, doc_text, &p.text.text)
+                    }
+                };
                 let quote = |m: crate::delu_reader::marks::Mark, range: Range<usize>| {
                     p.text
                         .text
@@ -867,17 +876,14 @@ impl R<'_> {
                             ..m
                         })
                 };
+                let carried_from = p.mark_source.unwrap_or(id);
                 let carried = self
                     .ed
                     .margin
                     .marks(carried_from.0)
                     .into_iter()
                     .filter_map(|m| {
-                        let range = p.map_mark(
-                            m.range.clone(),
-                            p.mark_source_text.as_deref().unwrap_or(doc_text),
-                            &p.text.text,
-                        )?;
+                        let range = map(carried_from, m.range.clone())?;
                         quote(m, range)
                     });
                 let native = if carried_from == id {
@@ -887,7 +893,7 @@ impl R<'_> {
                 };
                 carried
                     .chain(native.into_iter().filter_map(|m| {
-                        let range = p.map_range(m.range.clone(), doc_text, &p.text.text)?;
+                        let range = map(id, m.range.clone())?;
                         quote(m, range)
                     }))
                     .collect()
