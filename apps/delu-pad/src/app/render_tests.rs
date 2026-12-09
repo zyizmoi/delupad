@@ -21964,6 +21964,42 @@ fn painted_frame(
     (painted, last.into_values().collect())
 }
 
+/// A chip is one inline box: even at a wrap point its words stay on one row and carry one fill
+/// (`design/mockup.html`'s `white-space: nowrap`). The desktop and phone widths both get a chip
+/// that starts near a row's end.
+#[gpui::test]
+fn a_wikilink_chip_never_breaks_across_rows(cx: &mut TestAppContext) {
+    for (size, words) in [((1440., 900.), 20), ((390., 844.), 9)] {
+        let text = format!(
+            "# N\n\n{}[[A thought about umbrellas]] and some more words to finish it.\n",
+            "word ".repeat(words)
+        );
+        let (ws, cx) = open_with_text(cx, &text);
+        draw(cx, &ws, size);
+        let (painted, glyphs) = painted_frame(&ws, cx);
+        let wiki: Vec<_> = painted
+            .iter()
+            .filter(|(_, kind, ..)| *kind == "wiki")
+            .collect();
+        assert_eq!(wiki.len(), 1, "one chip fill at {size:?}: {wiki:?}");
+        let top = wiki[0].3.top();
+        assert!(
+            wiki.iter().all(|(_, _, _, at, _)| at.top() == top),
+            "the chip stays on one row at {size:?}: {wiki:?}"
+        );
+        let block = wiki[0].0;
+        let span = wiki[0].2.clone();
+        let on_row: Vec<_> = glyphs
+            .iter()
+            .filter(|(b, i, g)| *b == block && span.contains(i) && g.top() > top)
+            .collect();
+        assert!(
+            on_row.iter().all(|(_, _, g)| g.top() == on_row[0].2.top()),
+            "every chip glyph is on the chip's row at {size:?}"
+        );
+    }
+}
+
 /// A fill, mark or strike sits on a glyph: the glyph's origin (its ink's left, top) lies within
 /// the rect horizontally, and its row is the rect's row (a fill left a line behind is 31 px off,
 /// the glyph's own box is about 18 px below it).
