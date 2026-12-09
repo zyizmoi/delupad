@@ -24506,7 +24506,7 @@ fn drag_polish_held_equals_dropped_matrix(cx: &mut TestAppContext) {
     let cases = [
         (
             "mid",
-            format!("# N\n\none two three four five six seven eight nine ten\n"),
+            "# N\n\none two three four five six seven eight nine ten\n".to_string(),
             "three",
             "nine",
         ),
@@ -24518,20 +24518,20 @@ fn drag_polish_held_equals_dropped_matrix(cx: &mut TestAppContext) {
         ),
         (
             "first",
-            format!("# N\n\none two three four five six seven eight\n"),
+            "# N\n\none two three four five six seven eight\n".to_string(),
             "one",
             "seven",
         ),
         (
             "list",
-            format!("# N\n\n- one two three four five six seven\n"),
+            "# N\n\n- one two three four five six seven\n".to_string(),
             "two",
             "seven",
         ),
         ("two-line", format!("# N\n\n{long}\n"), two_line, "light"),
         (
             "home",
-            format!("# N\n\none two three four five six seven eight\n"),
+            "# N\n\none two three four five six seven eight\n".to_string(),
             "three",
             "",
         ),
