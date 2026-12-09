@@ -923,8 +923,13 @@ impl Render for TouchLayer {
 }
 
 impl Workspace {
-    /// The touch layer for the open editor (hook: the root render places it).
+    /// The touch layer for the open editor (hook: the root render places it). With the library
+    /// drawer open the layer is not in the window at all: on Android its whole-window view sits
+    /// over the drawer and swallows the touch clicks the drawer's own buttons need.
     pub(crate) fn mobile_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.mobile.drawer {
+            return None;
+        }
         let ed = self.editor.clone()?;
         let id = ed.entity_id();
         if self.mobile.layer.as_ref().is_none_or(|(i, _)| *i != id) {
