@@ -716,7 +716,7 @@ impl MoveMap {
                 .end
                 .min(run.end)
                 .saturating_sub(range.start.max(run.start));
-            if overlap.saturating_mul(2) >= range.end.saturating_sub(range.start) {
+            if overlap.saturating_mul(2) > range.end.saturating_sub(range.start) {
                 return Some((id, carried.clone()));
             }
         }
