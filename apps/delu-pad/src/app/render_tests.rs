@@ -24350,14 +24350,9 @@ fn text_drag_v4_floating_copy_follows_the_pointer_off_the_column(cx: &mut TestAp
         gpui::Modifiers::none(),
     );
     plain_frame(cx);
-    let bounds = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .text_drag_floating_bounds_debug()
-            .expect("the floating copy is placed while travelling")
-    });
+    let bounds = cx
+        .debug_bounds("text-drag-carry")
+        .expect("the painted floating copy is placed while travelling");
     assert!(
         bounds.contains(&outside),
         "the painted copy follows the pointer: {bounds:?} does not contain {outside:?}"
@@ -24424,6 +24419,108 @@ fn text_drag_cross_drop_keeps_both_notes_live(cx: &mut TestAppContext) {
     assert!(
         !body_text(&ws, cx, target).contains("  "),
         "the moved run joins the target once"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
+}
+
+/// Pixel QA: dragging the first word of a two-word highlight leaves the second
+/// word highlighted where it stayed, and one undo restores the whole highlight.
+#[gpui::test]
+fn dragging_part_of_a_highlight_leaves_the_rest_and_undo_restores_it(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let note = "# N\n\nsample libra four\n\nsix seven eight\n";
+    let (ws, cx) = open_with_text(cx, note);
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "sample libra");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    let before_quotes = quotes_of(&ws, cx);
+    let before_shape = ws.read_with(cx, |w, _| shape_of(w));
+    assert_eq!(before_shape.0, 1, "one highlight before the move");
+    assert!(
+        before_quotes
+            .iter()
+            .any(|(_, q)| q.trim() == "sample libra"),
+        "the highlight covers both words: {before_quotes:?}"
+    );
+
+    let source = block_with_text(&ws, cx, "sample libra");
+    let target = block_with_text(&ws, cx, "six seven");
+    let at = body_text(&ws, cx, source)
+        .find("sample")
+        .expect("the moved word");
+    select_text(&ws, cx, source, at, at + "sample".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let slot = body_text(&ws, cx, target)
+        .find("six")
+        .expect("the target word");
+    let aim = caret_point(&ws, cx, target, slot) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        body_text(&ws, cx, target).contains("sample"),
+        "the run landed in the target: {:?}",
+        body_text(&ws, cx, target)
+    );
+    let after = quotes_of(&ws, cx);
+    assert!(
+        after.iter().any(|(_, q)| q.trim() == "libra"),
+        "the word that stayed keeps its highlight: {after:?}"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| shape_of(w)).2,
+        0,
+        "no annotation detaches"
+    );
+
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, _| {
+            assert!(e.core.undo(), "the move is one undo step")
+        });
+    });
+    ws.update_in(cx, |w, window, cx| w.reader_changed(window, cx));
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, source),
+        "sample libra four",
+        "undo restores the source text"
+    );
+    assert_eq!(
+        quotes_of(&ws, cx),
+        before_quotes,
+        "undo restores the whole highlight"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| shape_of(w)),
+        before_shape,
+        "undo restores every annotation"
     );
     motion::freeze(None);
     motion::set_test_level(None);

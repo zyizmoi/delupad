@@ -212,12 +212,15 @@ pub(crate) struct MovedRun {
     pub carried: Range<usize>,
     /// Filled by the workspace, which can read the note and its sidecar.
     pub old_md: String,
+    /// The committed frame: the same map the held paint used.
+    pub frame: Option<MoveFrame>,
+    /// The source block the quote offsets are in.
+    pub block: BlockId,
     /// Annotations that sat on the run, as (id, quote, before, after) in `old`.
     pub marks: Vec<(String, String, String, String)>,
     /// The same annotations mapped by the frame: (id, new quote, before, after).
     pub remapped: Vec<(String, String, String, String)>,
 }
-
 /// The floating copy and the paragraphs a cross-block drag paints. At a valid
 /// slot the frames are the dropped document; the copy folds into the tint.
 #[derive(Clone, Debug)]
@@ -4027,76 +4030,48 @@ impl Editor {
                         .as_ref()
                         .and_then(|p| p.plan.clone())
                         .or_else(|| d.cross.as_ref().and_then(|c| c.plan.clone()));
-                    let move_info = if d.source.anchor.block == d.source.head.block {
-                        let id = d.source.anchor.block;
-                        self.core.text_of(id).and_then(|t| {
-                            let old = t.text.clone();
-                            self.core.apply_move(source, target).and_then(|p| {
-                                let carried = p.carried.into_iter().find(|(b, _)| *b == id)?.1;
-                                let new = p
-                                    .blocks
-                                    .into_iter()
-                                    .find(|(b, _, _)| *b == id)?
-                                    .1
-                                    .plain_text();
-                                Some(MovedRun {
-                                    old,
-                                    run: Self::ordered_run(d.source),
-                                    new,
-                                    carried,
-                                    old_md: String::new(),
-                                    marks: Vec::new(),
-                                    remapped: Vec::new(),
-                                })
-                            })
-                        })
-                    } else if let Some(c) = d.cross.as_ref() {
-                        let old = self
-                            .core
-                            .text_of(c.source)
-                            .map(|t| t.text.clone())
-                            .unwrap_or_default();
-                        c.frames
+                    let move_info = stored.as_ref().and_then(|frame| {
+                        let src = d.source.anchor.block;
+                        let old = self.core.text_of(src)?.text.clone();
+                        let carried = if src == d.source.head.block {
+                            frame
+                                .carried
+                                .iter()
+                                .find(|(id, _)| *id == src)
+                                .or_else(|| frame.carried.first())
+                        } else {
+                            frame
+                                .carried
+                                .iter()
+                                .find(|(id, _)| *id != src)
+                                .or_else(|| frame.carried.first())
+                        }?;
+                        let new = frame
+                            .blocks
                             .iter()
-                            .find(|p| p.block == c.slot.map_or(c.source, |s| s.block))
-                            .map(|p| MovedRun {
-                                old,
-                                run: c.run.clone(),
-                                new: p.text.text.clone(),
-                                carried: p.carried.clone(),
-                                old_md: String::new(),
-                                marks: Vec::new(),
-                                remapped: Vec::new(),
-                            })
-                    } else {
-                        None
-                    };
+                            .find(|b| b.id == carried.0)?
+                            .text
+                            .plain_text();
+                        Some(MovedRun {
+                            old,
+                            run: Self::ordered_run(d.source),
+                            new,
+                            carried: carried.1.clone(),
+                            old_md: String::new(),
+                            frame: Some(frame.clone()),
+                            block: src,
+                            marks: Vec::new(),
+                            remapped: Vec::new(),
+                        })
+                    });
                     let mut move_info = move_info;
                     if let (Some(info), Some(frame)) = (move_info.as_mut(), stored.as_ref()) {
-                        let source_id = d.source.anchor.block;
-                        let run = if source_id == d.source.head.block {
-                            Self::ordered_run(d.source)
-                        } else {
-                            d.cross.as_ref().map(|c| c.run.clone()).unwrap_or(0..0)
-                        };
-                        let carried = frame
-                            .carried
-                            .iter()
-                            .find(|(id, _)| *id != source_id)
-                            .or_else(|| frame.carried.first())
-                            .cloned();
                         for (block, marks) in &self.margin.by_block {
                             for mark in marks {
-                                let on_run = *block == source_id.0
-                                    && mark.range.start < run.end
-                                    && mark.range.end > run.start;
-                                let mapped =
-                                    if on_run { carried.clone() } else { None }.or_else(|| {
-                                        frame.map.mark_range(
-                                            delu_doc::model::BlockId(*block),
-                                            mark.range.clone(),
-                                        )
-                                    });
+                                let mapped = frame.map.mark_range(
+                                    delu_doc::model::BlockId(*block),
+                                    mark.range.clone(),
+                                );
                                 if let Some((new_block, range)) = mapped
                                     && let Some(text) =
                                         frame.blocks.iter().find(|b| b.id == new_block)
@@ -4187,15 +4162,16 @@ impl Editor {
         } else {
             None
         };
-        let at = floating_copy_rect(d.at, d.grab, run, c.fold_from, slot_at, c.fold_at).origin;
+        let o = self.content_origin.get();
+        let rect = floating_copy_rect(d.at, d.grab, run, c.fold_from, slot_at, c.fold_at);
         let opacity = if valid { 1. - progress } else { 0.62 };
         if opacity <= 0.01 {
             return None;
         }
         let copy = div()
             .absolute()
-            .left(at.x)
-            .top(at.y)
+            .left(rect.origin.x - o.x)
+            .top(rect.origin.y - o.y)
             .max_w(px(360.))
             .font_family(crate::editor_theme::body_font())
             .text_size(px(crate::editor_theme::body_size()))
