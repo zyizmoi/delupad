@@ -21435,3 +21435,383 @@ fn phone_a_still_finger_on_selected_text_lifts_it_inside_a_handle_square(cx: &mu
     }
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// A real touch (the recognizer runs, as on the phone), unlike `finger`'s synthesized drag.
+fn phone_touch(
+    cx: &mut VisualTestContext,
+    id: u64,
+    phase: gpui::TouchPhase,
+    at: gpui::Point<gpui::Pixels>,
+) {
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(id),
+        phase,
+        position: at,
+        predicted_position: None,
+        force: None,
+    });
+}
+
+/// The note and the press the jitter tests share: "golf" selected in the middle of a long line.
+fn phone_jitter_setup(
+    cx: &mut TestAppContext,
+    scale: f32,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    delu_doc::model::BlockId,
+    String,
+) {
+    let line = "alpha bravo charlie delta golf hotel india juliet kilo lima mike november tango";
+    let (ws, cx) = open_files(
+        cx,
+        &[(format!("jitter-{scale}"), format!("# N\n\n{line}\n"))],
+    );
+    cx.simulate_scale_factor_change(scale);
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let at = line.find("golf").expect("golf") + 2;
+    let press = caret_point(&ws, cx, block, at) + point(px(1.), px(6.));
+    phone_touch(cx, 300, gpui::TouchPhase::Started, press);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    phone_touch(cx, 300, gpui::TouchPhase::Ended, press);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()),
+        "golf",
+        "{scale}: the word is selected first"
+    );
+    (ws, cx, block, line.to_owned())
+}
+
+/// The selection's two ends, to prove jitter never moved it.
+fn phone_selection(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (crate::editor::core::Pos, crate::editor::core::Pos) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.sel.anchor, e.core.sel.head)
+    })
+}
+
+/// The owner's phone case: a finger is never still. 1–3 px of jitter in both axes during the
+/// 500 ms must not take the handle; the lift comes, the selection never moved, and the run then
+/// moves as it does after any long press.
+#[gpui::test]
+fn phone_jitter_inside_the_slop_still_lifts_and_leaves_the_selection_alone(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+        let press = caret_point(&ws, cx, block, line.find("golf").expect("golf") + 2)
+            + point(px(1.), px(6.));
+        let before = phone_selection(&ws, cx);
+        phone_touch(cx, 301, gpui::TouchPhase::Started, press);
+        let jitter = [
+            (2., 0.),
+            (1., 3.),
+            (3., 1.),
+            (-2., 2.),
+            (2., -1.),
+            (1., 1.),
+            (-1., -2.),
+            (2., 2.),
+        ];
+        for (dx, dy) in jitter {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+            phone_touch(
+                cx,
+                301,
+                gpui::TouchPhase::Moved,
+                press + point(px(dx), px(dy)),
+            );
+            assert!(
+                !text_drag_active(&ws, cx),
+                "{scale}: jitter does not lift before the delay"
+            );
+            assert_eq!(
+                phone_selection(&ws, cx),
+                before,
+                "{scale}: jitter inside the slop never moved the selection"
+            );
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            text_drag_active(&ws, cx),
+            "{scale}: the lift comes through the jitter"
+        );
+        assert_eq!(
+            phone_selection(&ws, cx),
+            before,
+            "{scale}: the lift never moved the selection"
+        );
+        // The lifted run follows the finger, as after any long press.
+        let end = caret_point(&ws, cx, block, line.len()) + point(px(1.), px(6.));
+        phone_touch(cx, 301, gpui::TouchPhase::Moved, end);
+        draw(cx, &ws, (390., 844.));
+        phone_touch(cx, 301, gpui::TouchPhase::Ended, end);
+        draw(cx, &ws, (390., 844.));
+        assert_ne!(
+            body_text(&ws, cx, block),
+            line,
+            "{scale}: the deferred lift is a whole drag"
+        );
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A slow drift that stays under the slop is still a still finger: the lift comes.
+#[gpui::test]
+fn phone_a_drift_under_the_slop_still_lifts(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+        let press = caret_point(&ws, cx, block, line.find("golf").expect("golf") + 2)
+            + point(px(1.), px(6.));
+        let before = phone_selection(&ws, cx);
+        phone_touch(cx, 310, gpui::TouchPhase::Started, press);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        phone_touch(
+            cx,
+            310,
+            gpui::TouchPhase::Moved,
+            press + point(px(5.), px(4.)),
+        );
+        assert_eq!(
+            phone_selection(&ws, cx),
+            before,
+            "{scale}: a sub-slop drift never moved the selection"
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            text_drag_active(&ws, cx),
+            "{scale}: a drift under 8 px still lifts"
+        );
+        phone_touch(cx, 310, gpui::TouchPhase::Ended, press);
+        draw(cx, &ws, (390., 844.));
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Past the slop the handle takes over from where the finger is, and the lift never happens.
+#[gpui::test]
+fn phone_a_move_past_the_slop_drags_the_handle_and_no_lift_follows(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+        let at = line.find("golf").expect("golf");
+        let press = caret_point(&ws, cx, block, at + 2) + point(px(1.), px(6.));
+        let far = caret_point(&ws, cx, block, at + 6) + point(px(1.), px(6.));
+        phone_touch(cx, 320, gpui::TouchPhase::Started, press);
+        phone_touch(cx, 320, gpui::TouchPhase::Moved, far);
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            !text_drag_active(&ws, cx),
+            "{scale}: past the slop the handle has the press"
+        );
+        assert_ne!(
+            ws.read_with(cx, |w, cx| w
+                .editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .selected_text()),
+            "golf",
+            "{scale}: the handle drag moved the selection"
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(700));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            !text_drag_active(&ws, cx),
+            "{scale}: no lift comes after the handle took over"
+        );
+        phone_touch(cx, 320, gpui::TouchPhase::Ended, far);
+        draw(cx, &ws, (390., 844.));
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Jitter and a release before the delay: the handle never moved and nothing was edited.
+#[gpui::test]
+fn phone_jitter_and_release_before_the_delay_changes_nothing(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+        let press = caret_point(&ws, cx, block, line.find("golf").expect("golf") + 2)
+            + point(px(1.), px(6.));
+        let before = phone_selection(&ws, cx);
+        phone_touch(cx, 330, gpui::TouchPhase::Started, press);
+        for (dx, dy) in [(2., 1.), (-1., 2.), (3., -1.)] {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(60));
+            phone_touch(
+                cx,
+                330,
+                gpui::TouchPhase::Moved,
+                press + point(px(dx), px(dy)),
+            );
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        phone_touch(cx, 330, gpui::TouchPhase::Ended, press);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        assert!(!text_drag_active(&ws, cx), "{scale}: no late lift");
+        assert_eq!(body_text(&ws, cx, block), line, "{scale}: no edit");
+        assert_eq!(
+            phone_selection(&ws, cx),
+            before,
+            "{scale}: the selection did not move"
+        );
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Back during a jittered lift: no edit when the finger moves and lifts, and the next press still
+/// selects a word.
+#[gpui::test]
+fn phone_back_during_a_jittered_lift_leaves_no_edit_and_the_next_press_works(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::View;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+        let press = caret_point(&ws, cx, block, line.find("golf").expect("golf") + 2)
+            + point(px(1.), px(6.));
+        phone_touch(cx, 340, gpui::TouchPhase::Started, press);
+        for (dx, dy) in [(2., 1.), (-2., 2.), (1., -2.)] {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(60));
+            phone_touch(
+                cx,
+                340,
+                gpui::TouchPhase::Moved,
+                press + point(px(dx), px(dy)),
+            );
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        assert!(text_drag_active(&ws, cx), "{scale}: the lift is up");
+        ws.update_in(cx, |w, window, cx| {
+            w.nav = Default::default();
+            w.nav_here(cx);
+            w.android_back(window, cx);
+            assert_eq!(w.view, View::Doc, "Back cancels the run, not the note");
+        });
+        let end = caret_point(&ws, cx, block, line.len()) + point(px(1.), px(6.));
+        phone_touch(cx, 340, gpui::TouchPhase::Moved, end);
+        phone_touch(cx, 340, gpui::TouchPhase::Ended, end);
+        draw(cx, &ws, (390., 844.));
+        assert_eq!(
+            body_text(&ws, cx, block),
+            line,
+            "{scale}: the release after Back made no edit"
+        );
+        // The next press still selects a word.
+        ws.update(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note").clone();
+            e.update(cx, |e, cx| e.touch_collapse(cx));
+        });
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        let charlie = caret_point(&ws, cx, block, line.find("charlie").expect("charlie") + 2)
+            + point(px(1.), px(6.));
+        phone_touch(cx, 341, gpui::TouchPhase::Started, charlie);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        phone_touch(cx, 341, gpui::TouchPhase::Ended, charlie);
+        draw(cx, &ws, (390., 844.));
+        assert_eq!(
+            ws.read_with(cx, |w, cx| w
+                .editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .selected_text()),
+            "charlie",
+            "{scale}: the next press selects its word"
+        );
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A second finger or a cancelled touch while the lift is armed: the timer never lifts late.
+#[gpui::test]
+fn phone_a_second_finger_or_cancel_while_the_lift_is_armed_never_lifts(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for scale in [1.0f32, 2.75] {
+        for cancel in [false, true] {
+            let (ws, cx, block, line) = phone_jitter_setup(cx, scale);
+            let press = caret_point(&ws, cx, block, line.find("golf").expect("golf") + 2)
+                + point(px(1.), px(6.));
+            phone_touch(cx, 350, gpui::TouchPhase::Started, press);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(80));
+            phone_touch(
+                cx,
+                350,
+                gpui::TouchPhase::Moved,
+                press + point(px(2.), px(1.)),
+            );
+            if cancel {
+                phone_touch(cx, 350, gpui::TouchPhase::Cancelled, press);
+            } else {
+                // A second finger: the recognizer cancels the first touch's drag for the pinch.
+                phone_touch(
+                    cx,
+                    351,
+                    gpui::TouchPhase::Started,
+                    press + point(px(90.), px(60.)),
+                );
+            }
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(600));
+            cx.run_until_parked();
+            draw(cx, &ws, (390., 844.));
+            assert!(
+                !text_drag_active(&ws, cx),
+                "{scale} cancel={cancel}: no late lift"
+            );
+            assert_eq!(body_text(&ws, cx, block), line, "no edit");
+            phone_touch(cx, 350, gpui::TouchPhase::Ended, press);
+            if !cancel {
+                phone_touch(
+                    cx,
+                    351,
+                    gpui::TouchPhase::Ended,
+                    press + point(px(90.), px(60.)),
+                );
+            }
+            draw(cx, &ws, (390., 844.));
+        }
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
