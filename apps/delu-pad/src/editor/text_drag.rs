@@ -187,6 +187,21 @@ pub(super) struct PreviewFrame {
     pub home: bool,
 }
 
+/// The one paragraph a text drag edited, as the reader needs it to keep the
+/// author's marks on the words that moved. Both ranges are byte offsets in
+/// `old`/`new`; the sidecar reattaches to `new[carried]` after the mirror sync.
+#[derive(Clone, Debug)]
+pub(crate) struct MovedRun {
+    pub old: String,
+    pub run: Range<usize>,
+    pub new: String,
+    pub carried: Range<usize>,
+    /// Filled by the workspace, which can read the note and its sidecar.
+    pub old_md: String,
+    /// Annotations that sat on the run, as (id, quote, before, after) in `old`.
+    pub marks: Vec<(String, String, String, String)>,
+}
+
 /// The stable index and byte length of the span the drop inserts at the slot.
 /// The common suffix is capped at the carried run's end: without the cap it
 /// can run into the run's own last letters when they match the stable text
@@ -289,6 +304,28 @@ impl PreviewFrame {
         let a = self.map_real(range.start, false);
         let b = self.map_real(range.end, true);
         (a <= b && out.get(a..b) == doc.get(range)).then_some(a..b)
+    }
+
+    /// A reader mark or find hit that overlaps the lifted run belongs to the
+    /// words that moved: map its overlapping bytes into `carried`, exactly
+    /// where the drop reattaches the sidecar quote. Ranges outside the run use
+    /// the ordinary map, so untouched words keep their own marks.
+    pub(super) fn map_mark(
+        &self,
+        range: Range<usize>,
+        doc: &str,
+        out: &str,
+    ) -> Option<Range<usize>> {
+        if self.home {
+            return self.map_range(range, doc, out);
+        }
+        // The drop reattaches the sidecar quote to the whole carried run,
+        // even when the reader trimmed an edge space off the mark. Paint the
+        // held underline on those same bytes, and leave untouched marks alone.
+        if range.start < self.run.end && range.end > self.run.start {
+            return Some(self.carried.clone());
+        }
+        self.map_range(range, doc, out)
     }
 
     /// A byte of `stable` back in the document's text.
@@ -2345,6 +2382,12 @@ impl Editor {
         self.text_drag.is_some()
     }
 
+    /// The paragraph a just-dropped run edited, for the reader to keep the
+    /// author's marks with their words after the mirror sync.
+    pub(crate) fn take_pending_move(&mut self) -> Option<MovedRun> {
+        self.pending_move.take()
+    }
+
     /// The same-block held frame for `id`, when one is painted: its preview
     /// text and stable layout replace the document's text for that block.
     pub(super) fn text_drag_preview(&self, id: BlockId) -> Option<&PreviewFrame> {
@@ -4024,12 +4067,38 @@ impl Editor {
                     }
                     cx.notify();
                 } else {
+                    let move_info = if d.source.anchor.block == d.source.head.block {
+                        let id = d.source.anchor.block;
+                        self.core.text_of(id).and_then(|t| {
+                            let old = t.text.clone();
+                            self.core.apply_move(source, target).and_then(|p| {
+                                let carried = p.carried.into_iter().find(|(b, _)| *b == id)?.1;
+                                let new = p
+                                    .blocks
+                                    .into_iter()
+                                    .find(|(b, _, _)| *b == id)?
+                                    .1
+                                    .plain_text();
+                                Some(MovedRun {
+                                    old,
+                                    run: Self::ordered_run(d.source),
+                                    new,
+                                    carried,
+                                    old_md: String::new(),
+                                    marks: Vec::new(),
+                                })
+                            })
+                        })
+                    } else {
+                        None
+                    };
                     let moved = if d.source.anchor.block != d.source.head.block {
                         self.core.move_range_inline(source, target)
                     } else {
                         self.core.move_range(source, target)
                     };
                     if moved.is_some() {
+                        self.pending_move = move_info;
                         self.changed_preserving_viewport(window, cx);
                         // The edit replaces the rows the press put focus in.
                         // Restore it to the editor as Zed does after a drop

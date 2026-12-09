@@ -1153,17 +1153,69 @@ impl Workspace {
         if !self.reader_follow_rename(&path) {
             return;
         }
+        let restore = self
+            .reader
+            .move_history
+            .iter()
+            .rposition(|(old_md, _)| old_md == &md)
+            .map(|i| self.reader.move_history.remove(i));
+        if let Some((_, marks)) = restore {
+            self.reader_restore_move(&path, &marks);
+        }
         let changed = self.reader.bridge.as_mut().map(|b| b.sync_note(&path, &md));
         match changed {
             Some(Ok(true)) => {
                 if let Some(key) = self.reader.note_key().map(str::to_owned) {
                     self.reader.set_line_at(&key, None);
                 }
+                self.reader_follow_move();
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
             Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
             _ => {}
+        }
+    }
+    /// After the mirror has the dropped text, put every quote that sat on the
+    /// moved run onto the same words at their new place. The snapshot was
+    /// taken before the mirror's own re-anchor could shift a quote by a byte.
+    /// Keep it for one undo: when the old note text comes back, so do the marks.
+    fn reader_follow_move(&mut self) {
+        let Some(moved) = self.reader.pending_move.take() else {
+            return;
+        };
+        let Some(path) = self.reader.path.clone() else {
+            return;
+        };
+        let Some(b) = self.reader.bridge.as_mut() else {
+            return;
+        };
+        let Some(carried_text) = moved.new.get(moved.carried.clone()) else {
+            return;
+        };
+        let (before, after) = (
+            moved.new[..moved.carried.start].to_owned(),
+            moved.new[moved.carried.end..].to_owned(),
+        );
+        for (id, _, _, _) in &moved.marks {
+            let id = AnnotationId::new(id.as_str());
+            let _ = b.reattach(&path, &id, carried_text, &before, &after);
+        }
+        if !moved.marks.is_empty() && !moved.old_md.is_empty() {
+            self.reader.move_history.push((moved.old_md, moved.marks));
+            if self.reader.move_history.len() > 8 {
+                self.reader.move_history.remove(0);
+            }
+        }
+    }
+    /// The old text is back: put each saved quote back on its old words.
+    fn reader_restore_move(&mut self, path: &str, marks: &[(String, String, String, String)]) {
+        let Some(b) = self.reader.bridge.as_mut() else {
+            return;
+        };
+        for (id, quote, before, after) in marks {
+            let id = AnnotationId::new(id.as_str());
+            let _ = b.reattach(path, &id, quote, before, after);
         }
     }
 
