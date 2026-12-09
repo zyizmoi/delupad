@@ -80,6 +80,52 @@ pub(crate) fn ago(at: i64) -> String {
     }
 }
 
+/// The reader's reason under the hairline, with its icon and mono footer. One builder for the
+/// inspector card and the Proposed queue (design: 13 px reason, 11 px mono footer, under).
+pub(crate) fn gx_reader_line(
+    reason: String,
+    footer: &str,
+    probe: String,
+    _cx: &mut Context<Workspace>,
+) -> Div {
+    let why = format!("{probe}-why");
+    let foot = format!("{probe}-why-foot");
+    div()
+        .mt(px(9.))
+        .pt(px(9.))
+        .border_t_1()
+        .border_color(c(Token::Rule))
+        .flex()
+        .gap(px(8.))
+        .items_start()
+        .text_size(px(13.))
+        .line_height(px(18.5))
+        .text_color(c(Token::Ink2))
+        .child(
+            div()
+                .mt(px(2.))
+                .child(icon("delu-mark", 16., c(Token::Ink3))),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .debug_selector(move || why.clone())
+                .child(reason)
+                .child(
+                    div()
+                        .font_family(mono())
+                        .text_size(px(11.))
+                        .mt(px(3.))
+                        .text_color(c(Token::Ink3))
+                        .debug_selector(move || foot.clone())
+                        .child(footer.to_owned()),
+                ),
+        )
+}
+
 impl Workspace {
     /// Opens a note by its library-relative path (case-insensitive).
     pub(crate) fn gx_open_note(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -103,6 +149,33 @@ impl Workspace {
     ) {
         let from = me.filter(|m| card.left.as_str() == *m || card.right.as_str() == *m);
         let toast = match self.graph_confirm(&card.edge, from, window, cx) {
+            Ok(done) => {
+                crate::delu_face::play(crate::delu_face::Moment::Wiggle, cx);
+                self.gx.drawn = Some((done.edge.clone(), web_time::Instant::now()));
+                UndoToast {
+                    text: done.toast(),
+                    edge: Some(done.edge.clone()),
+                }
+            }
+            Err(e) => UndoToast {
+                text: e.to_string(),
+                edge: None,
+            },
+        };
+        self.gx.toast = Some(toast);
+        self.gx_toast_timer(cx);
+        cx.notify();
+    }
+
+    /// Confirm a tension from its edge id (the Tensions card has no proposal card).
+    pub(crate) fn gx_confirm_id(
+        &mut self,
+        edge: &delu_graph::EdgeId,
+        from_note: Option<&str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let toast = match self.graph_confirm(edge, from_note, window, cx) {
             Ok(done) => {
                 crate::delu_face::play(crate::delu_face::Moment::Wiggle, cx);
                 self.gx.drawn = Some((done.edge.clone(), web_time::Instant::now()));
@@ -327,40 +400,12 @@ impl Workspace {
                     .child(icon("dl-check", 12., c(Token::Ink3)))
                     .child("both passages found word for word"),
             )
-            .child(
-                div()
-                    .mt(px(9.))
-                    .pt(px(9.))
-                    .border_t_1()
-                    .border_color(c(Token::Rule))
-                    .flex()
-                    .gap(px(8.))
-                    .items_start()
-                    .text_size(px(13.))
-                    .line_height(px(18.5))
-                    .text_color(c(Token::Ink2))
-                    .child(
-                        div()
-                            .mt(px(2.))
-                            .child(icon("delu-mark", 16., c(Token::Ink3))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(p.reason.clone())
-                            .child(
-                                div()
-                                    .font_family(mono())
-                                    .text_size(px(11.))
-                                    .mt(px(3.))
-                                    .text_color(c(Token::Ink3))
-                                    .child("Delu \u{b7} shown here only"),
-                            ),
-                    ),
-            )
+            .child(gx_reader_line(
+                p.reason.clone(),
+                "Delu \u{b7} shown here only",
+                "gx-proposal-panel".into(),
+                cx,
+            ))
             .child(
                 div()
                     .mt(px(10.))
