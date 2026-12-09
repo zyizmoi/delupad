@@ -25209,3 +25209,40 @@ fn the_meaning_tab_carries_its_reason(cx: &mut TestAppContext) {
         "the disabled Meaning tab has a hover reason"
     );
 }
+
+/// The sheet preselects the saved cadence while the bar still describes the hold, and the
+/// consequence line under the control comes from the same Cadence table.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &mut TestAppContext) {
+    use crate::delu_settings::Cadence;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::OnAsk, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("consent-cadence-2").is_some(),
+        "the saved On ask row is drawn"
+    );
+    assert!(
+        cx.debug_bounds("consent-cadence-note").is_some(),
+        "the consequence line is under the cadence control"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w
+            .reader
+            .status_text()
+            .contains("held until you choose")),
+        "the bar still describes the hold"
+    );
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
+    assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));
+}
