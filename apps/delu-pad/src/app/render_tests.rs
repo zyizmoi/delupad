@@ -9213,6 +9213,232 @@ fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, note_place), before);
 }
 
+/// The annotations of one kind on the open note, as their stored quotes.
+fn quotes_of_kind(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    kind: delu_annot::Kind,
+) -> Vec<String> {
+    ws.read_with(cx, |w, _| {
+        let path = w.reader.path.clone().expect("a note is open");
+        w.reader
+            .bridge
+            .as_ref()
+            .expect("bridge")
+            .annotations(&path)
+            .into_iter()
+            .filter(|a| a.kind == kind)
+            .map(|a| a.anchor.exact)
+            .collect()
+    })
+}
+
+/// The block and bytes of `words` in the editor, for the paint probe.
+fn block_range_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    words: &str,
+) -> (u64, std::ops::Range<usize>) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let mut found = None;
+        e.core.doc.for_each_block(|b| {
+            if found.is_none()
+                && let Some(i) = b.text.text.find(words)
+            {
+                found = Some((b.id.0, i..i + words.len()));
+            }
+        });
+        found.expect("the words are in a block")
+    })
+}
+
+/// Both doors to Highlight — a real press on the bar and ⌘⇧Y — must put a fill over the
+/// selection, and a second press on the same words takes it off. The spec's R12a–c.
+#[gpui::test]
+fn the_highlight_button_and_key_both_highlight_the_selection(cx: &mut TestAppContext) {
+    use delu_annot::Kind;
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let focus_editor = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let ed = ws.read(cx).editor.clone().expect("the note");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        });
+    };
+    focus_editor(cx);
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (1440., 900.));
+    let at = cx
+        .debug_bounds("tb-highlight")
+        .expect("the bar's Highlight key")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        quotes_of_kind(&ws, cx, Kind::Highlight),
+        vec!["parking quota".to_owned()],
+        "a press on the bar highlights the selection"
+    );
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.reader.error(),
+            None,
+            "the action has nothing to complain of"
+        )
+    });
+    let (block, range) = block_range_of(&ws, cx, "parking quota");
+    crate::editor::text::deco_probe::start();
+    draw(cx, &ws, (1440., 900.));
+    let deco = crate::editor::text::deco_probe::take();
+    assert!(
+        deco.iter()
+            .any(|(id, k, r, _, _)| *id == block && *k == "mark" && *r == range),
+        "the fill is painted on the selected glyphs: {deco:?}"
+    );
+
+    // The same words on the key take the highlight back off.
+    focus_editor(cx);
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-y");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        quotes_of_kind(&ws, cx, Kind::Highlight).is_empty(),
+        "a second press toggles it off"
+    );
+
+    // And the key on its own adds it, with the same clean error surface.
+    focus_editor(cx);
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-y");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        quotes_of_kind(&ws, cx, Kind::Highlight),
+        vec!["parking quota".to_owned()],
+        "⌘⇧Y highlights the selection"
+    );
+    ws.read_with(cx, |w, _| assert_eq!(w.reader.error(), None));
+}
+
+/// A selection that overlaps a highlight only adds the words that were not already covered.
+/// `plan_highlight` has always known this; the writer used to skip every sliced portion.
+#[gpui::test]
+fn highlighting_a_selection_that_overlaps_a_highlight_adds_the_gaps(cx: &mut TestAppContext) {
+    use delu_annot::Kind;
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        quotes_of_kind(&ws, cx, Kind::Highlight),
+        vec!["parking quota"]
+    );
+
+    select_words(&ws, cx, "quota from");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let mut quotes = quotes_of_kind(&ws, cx, Kind::Highlight);
+    quotes.sort();
+    assert_eq!(
+        quotes,
+        vec!["from".to_owned(), "parking quota".to_owned()],
+        "only the uncovered words are added"
+    );
+    ws.read_with(cx, |w, _| assert_eq!(w.reader.error(), None));
+}
+
+/// The editor's selection is plain text; the mirror holds Markdown. An anchor written from
+/// inline marks must quote what reads, not the syntax characters around it.
+#[gpui::test]
+fn a_selection_that_reads_plain_gets_a_plain_anchor(cx: &mut TestAppContext) {
+    use delu_annot::Kind;
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same *parking quota* from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota from");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        quotes_of_kind(&ws, cx, Kind::Highlight),
+        vec!["parking quota from".to_owned()],
+        "the anchor quotes the words as they read"
+    );
+    ws.read_with(cx, |w, _| assert_eq!(w.reader.error(), None));
+}
+
+/// Note goes through the same two doors and the same error surface as Highlight (owner's F1
+/// scope): the bar and ⌘⇧K each add one margin note on the selection.
+#[gpui::test]
+fn the_note_button_and_key_both_add_a_margin_note(cx: &mut TestAppContext) {
+    use delu_annot::Kind;
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.provider = crate::delu_settings::Provider::Mock;
+    crate::settings::set_prefs_for_test(prefs);
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (1440., 900.));
+    let at = cx
+        .debug_bounds("tb-note")
+        .expect("the bar's Note key")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        quotes_of_kind(&ws, cx, Kind::Comment),
+        vec!["parking quota".to_owned()],
+        "a press on the bar adds the note"
+    );
+    ws.read_with(cx, |w, _| assert_eq!(w.reader.error(), None));
+    ws.update(cx, |w, cx| w.reader_note_cancel(cx));
+
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        quotes_of_kind(&ws, cx, Kind::Comment),
+        vec!["parking quota".to_owned()],
+        "⌘⇧K adds the note after the first was cancelled"
+    );
+    ws.read_with(cx, |w, _| assert_eq!(w.reader.error(), None));
+}
+
 /// A new note starts with the caret in its title (audit #53): the title is
 /// where a writer names the note, and its 38 px line is not a block heading.
 #[gpui::test]
