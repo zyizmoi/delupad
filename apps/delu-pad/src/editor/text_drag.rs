@@ -187,6 +187,21 @@ pub(super) struct PreviewFrame {
     pub home: bool,
 }
 
+/// The one paragraph a text drag edited, as the reader needs it to keep the
+/// author's marks on the words that moved. Both ranges are byte offsets in
+/// `old`/`new`; the sidecar reattaches to `new[carried]` after the mirror sync.
+#[derive(Clone, Debug)]
+pub(crate) struct MovedRun {
+    pub old: String,
+    pub run: Range<usize>,
+    pub new: String,
+    pub carried: Range<usize>,
+    /// Filled by the workspace, which can read the note and its sidecar.
+    pub old_md: String,
+    /// Annotations that sat on the run, as (id, quote, before, after) in `old`.
+    pub marks: Vec<(String, String, String, String)>,
+}
+
 /// The stable index and byte length of the span the drop inserts at the slot.
 /// The common suffix is capped at the carried run's end: without the cap it
 /// can run into the run's own last letters when they match the stable text
@@ -2345,6 +2360,12 @@ impl Editor {
         self.text_drag.is_some()
     }
 
+    /// The paragraph a just-dropped run edited, for the reader to keep the
+    /// author's marks with their words after the mirror sync.
+    pub(crate) fn take_pending_move(&mut self) -> Option<MovedRun> {
+        self.pending_move.take()
+    }
+
     /// The same-block held frame for `id`, when one is painted: its preview
     /// text and stable layout replace the document's text for that block.
     pub(super) fn text_drag_preview(&self, id: BlockId) -> Option<&PreviewFrame> {
@@ -4030,6 +4051,7 @@ impl Editor {
                         self.core.move_range(source, target)
                     };
                     if moved.is_some() {
+                        self.pending_move = move_info;
                         self.changed_preserving_viewport(window, cx);
                         // The edit replaces the rows the press put focus in.
                         // Restore it to the editor as Zed does after a drop
