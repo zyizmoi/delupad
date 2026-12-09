@@ -22575,3 +22575,101 @@ fn a_handle_drag_to_a_wrap_leaves_the_end_knob_at_the_selections_end(cx: &mut Te
     }
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// The sidebar's pencil, touched for real with the drawer open: the new note opens with the
+/// drawer closed, the library gains exactly one note, and the empty note stays (the only
+/// deliberate empty-note drop is a quick-note window's, `drop_blank_quick_note`).
+#[gpui::test]
+fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie\n");
+    draw(cx, &ws, (390., 844.));
+    let (before, old) = ws.update(cx, |w, _| (w.store.list().len(), w.current.clone()));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    let pencil = cx.debug_bounds("sb-new").expect("the sidebar's pencil");
+    phone_touch(cx, 81, gpui::TouchPhase::Started, pencil.center());
+    phone_touch(cx, 81, gpui::TouchPhase::Ended, pencil.center());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    draw(cx, &ws, (390., 844.));
+    let (after, opened, drawer) = ws.update(cx, |w, _| {
+        (w.store.list().len(), w.current.clone(), w.mobile.drawer)
+    });
+    assert!(!drawer, "the pencil closes the drawer");
+    assert_ne!(opened, old, "a new note is open");
+    assert_eq!(after, before + 1, "exactly one note was added");
+    let title = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .map(|ed| ed.read(cx).core.doc.title.text.clone())
+    });
+    assert_eq!(title.as_deref(), Some("Untitled"), "the new note's title");
+    // The empty note is not dropped: a redraw and a close keep the count.
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_click(point(px(350.), px(400.)), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        after,
+        "the new note persists"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// With the drawer open the touch layer is not in the window at all, so an Android tap lands
+/// on the drawer's button: a real touch on the pencil closes the drawer and opens the note.
+#[gpui::test]
+fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 5);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("hs").is_some(),
+        "the layer is in the window"
+    );
+    let (before, old) = ws.update(cx, |w, _| (w.store.list().len(), w.current.clone()));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    // The layer is out of the window: nothing of it is painted or can take a touch.
+    assert!(
+        cx.debug_bounds("hs").is_none() && cx.debug_bounds("he").is_none(),
+        "the layer's handles are not in the window"
+    );
+    assert!(
+        cx.debug_bounds("selection-bar").is_none(),
+        "the layer's bar is not in the window"
+    );
+    let pencil = cx.debug_bounds("sb-new").expect("the sidebar's pencil");
+    phone_touch(cx, 91, gpui::TouchPhase::Started, pencil.center());
+    phone_touch(cx, 91, gpui::TouchPhase::Ended, pencil.center());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    draw(cx, &ws, (390., 844.));
+    let (after, opened, drawer) = ws.update(cx, |w, _| {
+        (w.store.list().len(), w.current.clone(), w.mobile.drawer)
+    });
+    assert!(!drawer, "the pencil's touch closes the drawer");
+    assert_ne!(opened, old, "the pencil's touch opens the new note");
+    assert_eq!(after, before + 1, "exactly one note was added");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}

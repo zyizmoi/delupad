@@ -1308,7 +1308,13 @@ impl Workspace {
                     .cursor_pointer()
                     .child(icon("pen-line", 18., c(Token::Paper)))
                     .child("New note")
-                    .on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx))),
+                    .on_click(cx.listener(|w, _, window, cx| {
+                        // The library can sit in the drawer: the new note opens over a closed
+                        // drawer, as the sidebar's pencil does.
+                        w.mobile.drawer = false;
+                        w.mobile.notify_layer(cx);
+                        w.new_doc(window, cx)
+                    })),
             );
         let _ = window;
         div()
