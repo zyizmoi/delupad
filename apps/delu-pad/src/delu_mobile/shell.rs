@@ -656,9 +656,11 @@ impl Workspace {
                 // A file the library cannot read opens its explanation, not a document
                 if let Some(path) = &refused_path {
                     w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
                     w.open_refused(path, cx);
                 } else if key == "graph" {
                     w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
                     if open_id == "all-connections" {
                         w.gx_show_connections(cx);
                     } else {
@@ -668,6 +670,7 @@ impl Workspace {
                     // Today, Inbox and Pinned are pages, as on the desktop: the drawer closes under
                     // the page it opened, and the workspace root takes the keys (B2-25)
                     w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
                     if let Some(kind) = crate::delu_shell::Quick::ALL
                         .into_iter()
                         .find(|q| q.title() == open_id)
@@ -680,9 +683,11 @@ impl Workspace {
                     // The name opens the folder page (navigation spec §14 Q1); the drawer closes
                     // over it, as opening a note does. Its chevron is the fold.
                     w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
                     w.sidebar_click(&open_id, window, cx);
                 } else {
                     w.mobile.drawer = false;
+                    w.mobile.notify_layer(cx);
                     w.open(&open_id, window, cx);
                 }
             }))
@@ -1460,6 +1465,7 @@ impl Workspace {
             }))
             .on_click(cx.listener(|w, _, window, cx| {
                 w.mobile.drawer = false;
+                w.mobile.notify_layer(cx);
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
             }));
         let foot = div()
@@ -1508,6 +1514,7 @@ impl Workspace {
                     .child(icon("pen-line", 20., c(Token::Ink2)))
                     .on_click(cx.listener(|w, _, window, cx| {
                         w.mobile.drawer = false;
+                        w.mobile.notify_layer(cx);
                         w.new_doc(window, cx)
                     })),
             )
@@ -1523,6 +1530,7 @@ impl Workspace {
                     .child(icon("sliders", 20., c(Token::Ink2)))
                     .on_click(cx.listener(|w, _, _, cx| {
                         w.mobile.drawer = false;
+                        w.mobile.notify_layer(cx);
                         w.show_view(View::Settings, cx)
                     })),
             );
@@ -1722,6 +1730,7 @@ impl Workspace {
                     match released {
                         Some(false) => {
                             w.mobile.drawer = false;
+                            w.mobile.notify_layer(cx);
                             window.request_animation_frame();
                             cx.notify();
                         }
@@ -1753,6 +1762,7 @@ impl Workspace {
                         .bg(c(Token::Ink).opacity(0.28 * p))
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.mobile.drawer = false;
+                            w.mobile.notify_layer(cx);
                             cx.notify()
                         })),
                 )
@@ -1799,6 +1809,7 @@ impl Workspace {
     /// Opens the library drawer, or shuts it. Opening is a playful moment: Delu perks up.
     pub(crate) fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
         self.mobile.drawer = !self.mobile.drawer;
+        self.mobile.notify_layer(cx);
         if self.mobile.drawer {
             crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
         }

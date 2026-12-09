@@ -22436,3 +22436,83 @@ fn a_tap_at_a_wrap_puts_the_caret_at_the_row_end(cx: &mut TestAppContext) {
         "the caret is drawn at the row's end"
     );
 }
+
+/// The drawer is over the note: the selection's bar and handles hide while it is open, a touch
+/// over the drawer never reaches them, and closing gives them back with the selection.
+#[gpui::test]
+fn the_drawer_hides_the_selection_bar_and_handles_and_keeps_their_touches_out(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie delta\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 5);
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("hs").is_some(), "the start handle is drawn");
+    assert!(cx.debug_bounds("he").is_some(), "the end handle is drawn");
+    let sel = ws.read_with(cx, |w, cx| {
+        w.editor.as_ref().expect("the note").read(cx).core.sel
+    });
+    let he = cx.debug_bounds("he").expect("the end handle").center();
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    assert!(
+        cx.debug_bounds("hs").is_none(),
+        "the start handle hides under the drawer"
+    );
+    assert!(
+        cx.debug_bounds("he").is_none(),
+        "the end handle hides under the drawer"
+    );
+    assert!(
+        cx.debug_bounds("selection-bar").is_none(),
+        "the selection bar hides under the drawer"
+    );
+    // A touch where the end handle was: the drawer's, never the selection's.
+    phone_touch(cx, 71, gpui::TouchPhase::Started, he);
+    phone_touch(cx, 71, gpui::TouchPhase::Moved, he + point(px(60.), px(0.)));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).core.sel
+        }),
+        sel,
+        "the drawer's touch never reaches the handle"
+    );
+    assert!(
+        !text_drag_active(&ws, cx),
+        "no text drag starts under the drawer"
+    );
+    // Closing gives them back, with the selection.
+    cx.simulate_click(point(px(350.), px(400.)), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the scrim closes the drawer"
+    );
+    assert!(cx.debug_bounds("hs").is_some(), "the start handle is back");
+    assert!(cx.debug_bounds("he").is_some(), "the end handle is back");
+    assert!(
+        cx.debug_bounds("selection-bar").is_some(),
+        "the selection bar is back"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).core.sel
+        }),
+        sel,
+        "the selection survived the drawer"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
