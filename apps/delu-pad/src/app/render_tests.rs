@@ -1138,7 +1138,7 @@ fn a_note_layer_is_no_layer_on_settings_or_the_graph(cx: &mut TestAppContext) {
             "Connections sheet"
         };
         ws.update(cx, |w, cx| {
-            w.gx.panel = true;
+            w.gx.note_connections = true;
             if card {
                 w.reader.selected = Some("qa-note-layer".into());
             }
@@ -1176,10 +1176,44 @@ fn a_note_layer_is_no_layer_on_settings_or_the_graph(cx: &mut TestAppContext) {
             "{what}: two Escs leave Settings"
         );
         ws.update(cx, |w, _| {
-            w.gx.panel = false;
+            w.gx.note_connections = false;
             w.reader.selected = None;
         });
     }
+}
+
+/// The sheet's Graph control leaves the note; a transient sheet does not come back when the note
+/// does. Tensions inherits no note layer either.
+#[gpui::test]
+fn opening_the_graph_from_the_connections_sheet_clears_the_note_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_show_connections(cx));
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("cx-open-graph")
+        .expect("the Connections sheet's Graph control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw_until_view(
+        cx,
+        &ws,
+        (390., 844.),
+        View::Graph,
+        "the sheet opens the Graph",
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            !w.gx.note_connections,
+            "the note's sheet is cleared on leaving the note"
+        );
+        assert!(!w.nav_layer_open(), "the Graph has no note layer");
+    });
+    ws.update(cx, |w, cx| w.gx_set_mode(Mode::Tensions, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.nav_layer_open()),
+        "Tensions has no note layer"
+    );
 }
 
 #[gpui::test]
@@ -4499,7 +4533,7 @@ fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
     assert!((f32::from(text.size.width) - 620.).abs() <= 1., "{text:?}");
     // the panel opens beside it: the measure does not move, the margin becomes the gutter
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
@@ -4515,13 +4549,13 @@ fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
     );
     // 1000 with the sidebar pinned: the panel is the sheet, and the measure is what it was without it
     ws.update(cx, |w, cx| {
-        w.gx.panel = false;
+        w.gx.note_connections = false;
         cx.notify();
     });
     draw(cx, &ws, (1000., 900.));
     let before = cx.debug_bounds("page-text").expect("the text column");
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         cx.notify();
     });
     draw(cx, &ws, (1000., 900.));
@@ -5526,7 +5560,7 @@ fn escape_closes_the_phone_connections_sheet(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         w.reader.selected = Some("qa-52-block".into());
         cx.notify();
     });
@@ -5561,7 +5595,7 @@ fn escape_closes_the_connections_panel_at_1440(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         w.reader.selected = Some("qa-54-block".into());
         cx.notify();
     });
@@ -5570,11 +5604,14 @@ fn escape_closes_the_connections_panel_at_1440(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-panel-sheet").is_none(),
         "the margin's place, not the sheet"
     );
-    assert!(ws.read_with(cx, |w, _| w.gx.panel), "the panel is open");
+    assert!(
+        ws.read_with(cx, |w, _| w.gx.note_connections),
+        "the panel is open"
+    );
     cx.simulate_keystrokes("escape");
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, _| {
-        assert!(!w.gx.panel, "Esc closed the panel");
+        assert!(!w.gx.note_connections, "Esc closed the panel");
         assert!(
             w.reader.selected.is_some(),
             "the note's selection underneath is the next layer"
@@ -5624,7 +5661,7 @@ fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
     let (ws, cx, _dir) = open_in_subfolder(cx);
     ws.update(cx, |w, cx| {
         // connections to draw a chip for
-        w.gx.panel = false;
+        w.gx.note_connections = false;
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
@@ -5634,7 +5671,7 @@ fn the_connections_pill_is_the_designs(cx: &mut TestAppContext) {
     assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
     assert!(cx.debug_bounds("tb-conn-open").is_none(), "closed");
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
@@ -10874,7 +10911,7 @@ fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
     for (w, h) in [(1440., 900.), (390., 844.)] {
         ws.update(cx, |w, cx| {
             // A note sheet left over from before Settings must not become a Settings layer.
-            w.gx.panel = true;
+            w.gx.note_connections = true;
             w.open_settings(Page::General, cx);
         });
         draw(cx, &ws, (w, h));
@@ -10908,7 +10945,7 @@ fn the_guide_closes_first_on_the_apps_back_order(cx: &mut TestAppContext) {
             !ws.read_with(cx, |w, _| w.nav_layer_open()),
             "{w}: the layer is gone"
         );
-        ws.update(cx, |w, _| w.gx.panel = false);
+        ws.update(cx, |w, _| w.gx.note_connections = false);
     }
 }
 
@@ -22350,7 +22387,7 @@ fn android_back_leaves_tensions_then_the_graph(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |w, cx| {
-        w.gx.panel = true;
+        w.gx.note_connections = true;
         w.gx_open(Mode::Graph, cx);
         w.gx_set_mode(Mode::Tensions, cx);
     });
@@ -22385,7 +22422,7 @@ fn android_back_leaves_tensions_then_the_graph(cx: &mut TestAppContext) {
         View::Doc,
         "the second Back leaves the Graph",
     );
-    ws.update(cx, |w, _| w.gx.panel = false);
+    ws.update(cx, |w, _| w.gx.note_connections = false);
 }
 
 #[gpui::test]

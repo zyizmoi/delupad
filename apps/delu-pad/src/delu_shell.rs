@@ -1546,7 +1546,7 @@ impl Workspace {
                                     8.,
                                     Some(glyph("dl-graph", ink3).into_any_element()),
                                     show_all,
-                                    w.gx.panel,
+                                    w.gx.note_connections,
                                     false,
                                     None,
                                     cx,
@@ -2393,7 +2393,7 @@ impl Workspace {
         let chip_el = gx_chip
             .filter(|_| plan.chip || plan.chip_count || plan.chip_glyph)
             .map(|(n, t, p)| {
-                let on = self.gx.panel;
+                let on = self.gx.note_connections;
                 // a new note says so too: the chip is how the Connections are reached (spec 5)
                 let parts = crate::plural::chip_parts(n, t, p);
                 let label = parts.join(" \u{b7} ");
