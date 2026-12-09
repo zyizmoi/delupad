@@ -24805,7 +24805,7 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
             "street is a room without a ceiling. It",
             "street is a room without a ceiling",
         ),
-        ("seam", "street is a ", "street is a "),
+        ("seam", "street is a room", "street is a room "),
     ];
     for (case, marked, run) in cases {
         let (ws, cx) = open_with_text(cx, note);
@@ -24842,6 +24842,14 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
                 >= 2,
             "the highlight and the note are on the run: {before_quotes:?}"
         );
+        let own_card = ws.read_with(cx, |w, _| {
+            w.reader
+                .cards
+                .iter()
+                .find(|c| c.is_own())
+                .map(|c| c.id.clone())
+                .expect("the author's card")
+        });
 
         let block = block_with_text(&ws, cx, run);
         let at = body_text(&ws, cx, block).find(raw_run).expect("the run");
@@ -24874,8 +24882,12 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
                 .position_for(stable_at)
         }) + point(px(1.), px(6.));
         cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-        let _ = crate::editor::text::take_tint_probe();
         draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 900.));
+        let _ = crate::editor::text::take_tint_probe();
+        crate::editor::text::deco_probe::start();
+        draw(cx, &ws, (1440., 900.));
+        let held_deco = crate::editor::text::deco_probe::take();
         let tint = crate::editor::text::take_tint_probe();
         let (preview_text, sel) = ws.read_with(cx, |w, cx| {
             let e = w.editor.as_ref().expect("the note").read(cx);
@@ -24909,7 +24921,6 @@ fn drag_polish_long_run_carries_its_highlight_note_and_tint(cx: &mut TestAppCont
         );
         assert!(sel.is_some(), "the held frame has a drop byte for the run");
         cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
-        draw(cx, &ws, (1440., 900.));
         let dropped = body_text(&ws, cx, block);
         assert_eq!(
             drag_polish_selected(&ws, cx).trim(),

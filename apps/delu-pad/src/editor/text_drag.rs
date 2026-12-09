@@ -306,6 +306,28 @@ impl PreviewFrame {
         (a <= b && out.get(a..b) == doc.get(range)).then_some(a..b)
     }
 
+    /// A reader mark or find hit that overlaps the lifted run belongs to the
+    /// words that moved: map its overlapping bytes into `carried`, exactly
+    /// where the drop reattaches the sidecar quote. Ranges outside the run use
+    /// the ordinary map, so untouched words keep their own marks.
+    pub(super) fn map_mark(
+        &self,
+        range: Range<usize>,
+        doc: &str,
+        out: &str,
+    ) -> Option<Range<usize>> {
+        if self.home {
+            return self.map_range(range, doc, out);
+        }
+        // The drop reattaches the sidecar quote to the whole carried run,
+        // even when the reader trimmed an edge space off the mark. Paint the
+        // held underline on those same bytes, and leave untouched marks alone.
+        if range.start < self.run.end && range.end > self.run.start {
+            return Some(self.carried.clone());
+        }
+        self.map_range(range, doc, out)
+    }
+
     /// A byte of `stable` back in the document's text.
     fn stable_to_real(&self, stable: usize) -> usize {
         if stable <= self.run.start {

@@ -830,7 +830,7 @@ impl R<'_> {
                     Some(p) => hits
                         .into_iter()
                         .filter_map(|(range, current)| {
-                            p.map_range(range, doc_text, &p.text.text)
+                            p.map_mark(range, doc_text, &p.text.text)
                                 .map(|range| (range, current))
                         })
                         .collect(),
