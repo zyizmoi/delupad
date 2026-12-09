@@ -148,6 +148,16 @@ fn note_page_offscreen() {
 
     let any: AnyWindowHandle = handle.into();
     let frame = |cx: &mut HeadlessAppContext| {
+        // A manual frame must dirty the editor like the app's own frame loop:
+        // its render steps the animation tables (the drag's glide included).
+        cx.update(|app| {
+            ws.update(app, |w, cx| {
+                if let Some(ed) = w.editor.clone() {
+                    ed.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            });
+        });
         cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
         })
@@ -432,8 +442,15 @@ fn note_page_offscreen() {
     }
 
     if std::env::var("NPE_DRAG").is_ok() {
-        // A held text drag: select a run, press inside it, move along its row.
-        let points = cx.update(|app| {
+        // A held text drag with explicit run and target words: the run is
+        // selected, the press sits inside it, and the pointer moves to the
+        // slot word. `NPE_DRAG_SLOT2_TEXT` retargets mid-glide; `NPE_BACK`
+        // cancels instead of dropping.
+        let words = |k: &str| std::env::var(k).ok();
+        let run_text = words("NPE_DRAG_RUN_TEXT");
+        let slot_text = words("NPE_DRAG_SLOT_TEXT");
+        let slot2_text = words("NPE_DRAG_SLOT2_TEXT");
+        let drag = cx.update(|app| {
             let ws = ws.read(app);
             let e = ws.editor.as_ref()?.read(app);
             let cache = e.cache.borrow();
@@ -443,7 +460,17 @@ fn note_page_offscreen() {
                 .into_iter()
                 .filter(|u| u.text && u.id != crate::editor::core::TITLE)
                 .collect();
-            let a = units.first()?;
+            let pick = |needle: &str| {
+                units.iter().copied().find(|u| {
+                    e.core
+                        .text_of(u.id)
+                        .is_some_and(|t| t.text.contains(needle))
+                })
+            };
+            let a = run_text
+                .as_deref()
+                .and_then(pick)
+                .or_else(|| units.first().copied())?;
             let la = cache.get(&a.id)?;
             let text_a = e
                 .core
@@ -457,8 +484,10 @@ fn note_page_offscreen() {
                 }
                 i
             };
-            let (from, to) = if std::env::var("NPE_DRAG_WORDS").is_ok() {
-                // Whole words: the glide's word identity needs word edges.
+            let (from, to) = if let Some(run) = &run_text {
+                let s = text_a.find(run.as_str())?;
+                (s, s + run.len())
+            } else if std::env::var("NPE_DRAG_WORDS").is_ok() {
                 let mut ends = text_a
                     .char_indices()
                     .filter(|(_, c)| c.is_whitespace())
@@ -469,17 +498,26 @@ fn note_page_offscreen() {
             } else {
                 (snap(4), snap(13).max(snap(4)))
             };
-            let press = la.position_for(snap(6)) + point(px(2.), px(6.));
-            // Stay inside the viewport on every width: a target row below the fold starts the
-            // page's autoscroll, whose frame count is a race, not a rendering difference.
-            let dx = std::env::var("NPE_DRAG_TARGET_PX")
-                .ok()
-                .and_then(|v| v.parse::<f32>().ok())
-                .unwrap_or(60.);
-            let target = press + point(px(dx), px(0.));
-            Some((a.id, from, to, press, target))
+            let press = la.position_for(snap(from + 2)) + point(px(2.), px(6.));
+            let at_word = |word: &str| {
+                text_a
+                    .find(word)
+                    .map(|i| la.position_for(snap(i)) + point(px(2.), px(6.)))
+            };
+            let target = match slot_text.as_deref() {
+                Some(word) => at_word(word)?,
+                None => {
+                    let dx = std::env::var("NPE_DRAG_TARGET_PX")
+                        .ok()
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .unwrap_or(60.);
+                    press + point(px(dx), px(0.))
+                }
+            };
+            let target2 = slot2_text.as_deref().and_then(at_word);
+            Some((a.id, from, to, press, target, target2))
         });
-        if let Some((id, from, to, press, target)) = points {
+        if let Some((id, from, to, press, target, target2)) = drag {
             handle
                 .update(&mut cx, |workspace, window, cx| {
                     let editor = workspace.editor.clone().expect("an editor");
@@ -494,6 +532,24 @@ fn note_page_offscreen() {
                 })
                 .expect("the selection");
             frame(&mut cx);
+            let move_to =
+                |cx: &mut HeadlessAppContext, at: gpui::Point<gpui::Pixels>, pressed: bool| {
+                    cx.update_window(any, |_, window, cx| {
+                        window.dispatch_event(
+                            PlatformInput::MouseMove(MouseMoveEvent {
+                                position: at,
+                                pressed_button: pressed.then_some(MouseButton::Left),
+                                modifiers: Modifiers::default(),
+                            }),
+                            cx,
+                        );
+                        if window.needs_draw() {
+                            window.draw(cx).clear(cx);
+                        }
+                    })
+                    .expect("a pointer move");
+                    cx.run_until_parked();
+                };
             cx.update_window(any, |_, window, cx| {
                 window.dispatch_event(
                     PlatformInput::MouseMove(MouseMoveEvent {
@@ -513,36 +569,90 @@ fn note_page_offscreen() {
                     }),
                     cx,
                 );
-                window.dispatch_event(
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position: target,
-                        pressed_button: Some(MouseButton::Left),
-                        modifiers: Modifiers::default(),
-                    }),
-                    cx,
-                );
                 if window.needs_draw() {
                     window.draw(cx).clear(cx);
                 }
             })
-            .expect("the drag");
+            .expect("the press");
             cx.run_until_parked();
-            // A held drag's glide at one age: the drag's first paint has
-            // registered the legs; pin the motion clock before the still frame.
-            if let Some(ms) = std::env::var("NPE_GLIDE_AT")
+            move_to(&mut cx, target, true);
+            // The held frame is a slot other than the run's own place.
+            let probe = handle
+                .update(&mut cx, |w, _, cx| {
+                    let e = w.editor.as_ref()?.read(cx);
+                    let (_, slot, run) = e.text_drag_preview_debug()?;
+                    let preview = e.text_drag_preview_texts_debug()?.2.plain_text();
+                    Some((slot, run, preview))
+                })
+                .ok()
+                .flatten();
+            let (slot, run, preview) = probe.expect("the same-block preview");
+            assert!(
+                slot != from && slot != to,
+                "the capture's target must be another slot: slot {slot}, source {from}..{to}"
+            );
+            println!("npe drag: slot {slot}, run {from}..{to}, preview {preview:?}");
+            let _ = run;
+            // The held glide at the requested ages, with an optional retarget
+            // at `NPE_RETARGET_AT` (default 80 ms) to a third-line word.
+            let age = std::env::var("NPE_GLIDE_AT")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+            let retarget_at = std::env::var("NPE_RETARGET_AT")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .or_else(|| target2.map(|_| 80));
+            let back = std::env::var("NPE_BACK").is_ok();
+            if let Some(t2) = target2
+                && !back
+                && let Some(retarget_at) = retarget_at
+                && age >= retarget_at
             {
-                crate::design::motion::freeze(Some(Duration::from_millis(ms)));
-                // The first frozen frame starts the leg; the leg ignores its
-                // clock inside the two milliseconds around its first paint, so
-                // a real pause then one frame lands the shot on the frozen age.
+                crate::design::motion::freeze(Some(Duration::from_millis(retarget_at)));
                 frame(&mut cx);
                 std::thread::sleep(Duration::from_millis(3));
                 frame(&mut cx);
+                move_to(&mut cx, t2, true);
             }
+            if back {
+                // The Back starts mid-glide: let the held word travel to a
+                // painted place part way, so the home glide has a real start.
+                crate::design::motion::freeze(Some(Duration::from_millis(80)));
+                frame(&mut cx);
+                std::thread::sleep(Duration::from_millis(3));
+                frame(&mut cx);
+                let editor = handle
+                    .update(&mut cx, |w, _, _| w.editor.clone())
+                    .ok()
+                    .flatten()
+                    .expect("the editor");
+                handle
+                    .update(&mut cx, |_, window, cx| {
+                        editor.update(cx, |e, cx| e.cancel_text_drag(window, cx));
+                    })
+                    .expect("the back");
+                cx.run_until_parked();
+            }
+            crate::design::motion::freeze(Some(Duration::from_millis(age)));
+            // The first frozen frame starts the leg; the leg ignores its clock
+            // inside the two milliseconds around its first paint.
+            frame(&mut cx);
+            std::thread::sleep(Duration::from_millis(3));
+            frame(&mut cx);
+            let dbg = handle
+                .update(&mut cx, |w, _, cx| {
+                    let e = w.editor.as_ref()?.read(cx);
+                    Some((
+                        e.text_drag_preview_by_debug(),
+                        e.text_drag_preview_ink_debug(),
+                        e.text_drag_glide_requests(),
+                    ))
+                })
+                .ok()
+                .flatten();
+            println!("npe glide at {age}: {dbg:?}");
             if std::env::var("NPE_DROP").is_ok() {
-                // The held frame is this slot's drop: release at the pointer.
                 cx.update_window(any, |_, window, cx| {
                     window.dispatch_event(
                         PlatformInput::MouseUp(gpui::MouseUpEvent {
