@@ -574,7 +574,7 @@ impl Workspace {
                     crate::ui::ToastKind::Error,
                     crate::settings::tr(
                         "请先关闭正在编辑这些文档的其他窗口",
-                        "Close other windows editing these documents first",
+                        "Close other windows editing these notes first",
                     ),
                     cx,
                 );

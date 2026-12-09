@@ -116,7 +116,7 @@ impl Workspace {
             Err(e) => {
                 self.status = crate::app::SaveStatus::Failed(crate::localized_format!(
                     "新建失败：{}",
-                    "Could not create document: {}",
+                    "Could not create note: {}",
                     crate::settings::diagnostic(&e.to_string())
                 ))
             }
@@ -517,7 +517,7 @@ impl Workspace {
     /// The kinds the 新建 menu makes, in order: id, illustration, label, what it makes.
     fn create_list() -> Vec<(&'static str, &'static str, &'static str, Make)> {
         vec![
-            ("create-document", "doc", tr("文档", "Document"), Make::Doc),
+            ("create-document", "doc", tr("文档", "Note"), Make::Doc),
             ("create-markdown", "markdown", "Markdown", Make::Markdown),
             (
                 "create-folder",

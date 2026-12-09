@@ -430,7 +430,7 @@ impl Workspace {
             Err(e) => {
                 self.status = crate::app::SaveStatus::Failed(crate::localized_format!(
                     "新建失败：{}",
-                    "Could not create document: {}",
+                    "Could not create note: {}",
                     crate::settings::diagnostic(&e.to_string())
                 ))
             }

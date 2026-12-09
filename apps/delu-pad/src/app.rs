@@ -1241,9 +1241,7 @@ impl Workspace {
                     && let Some(ed) = &this.editor
                     && let Err(error) = this.store.recover_later(&ed.read(cx).core.doc)
                 {
-                    crate::logging::write(&format!(
-                        "Could not preserve unsaved document: {error:#}"
-                    ));
+                    crate::logging::write(&format!("Could not preserve unsaved note: {error:#}"));
                 }
                 // What was written last stays a version, as when the page is left (#488).
                 if !this.unsaved
@@ -2073,7 +2071,7 @@ impl Workspace {
                         ToastKind::Error,
                         crate::settings::tr(
                             "这篇文档仍在从 iCloud 下载",
-                            "This document is still downloading from iCloud",
+                            "This note is still downloading from iCloud",
                         ),
                         cx,
                     ),
@@ -2281,7 +2279,7 @@ impl Workspace {
                 self.show_toast_with(
                     crate::design::Toast::new(
                         ToastKind::Error,
-                        crate::settings::tr("打开文档失败", "Opening the document failed"),
+                        crate::settings::tr("打开文档失败", "Opening the note failed"),
                     )
                     .description(crate::settings::diagnostic(&e.to_string())),
                     cx,
@@ -2722,7 +2720,7 @@ impl Workspace {
                 done.errors.extend(result.err().map(|e| {
                     crate::localized_format!(
                         "删除失败：{}",
-                        "Could not delete document: {}",
+                        "Could not delete note: {}",
                         crate::settings::diagnostic(&e.to_string())
                     )
                 }));

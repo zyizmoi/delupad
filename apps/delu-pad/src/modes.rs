@@ -90,7 +90,7 @@ const VIM: &[Option<(&str, &str, &str)>] = &[
         "Line start / first character / line end",
         "0 / ^ / $",
     )),
-    Some(("文档开头 / 结尾", "Document start / end", "gg / G")),
+    Some(("文档开头 / 结尾", "Note start / end", "gg / G")),
     Some(("上一个 / 下一个标题", "Previous / next heading", "[h / ]h")),
     Some(("上一段 / 下一段", "Previous / next paragraph", "{ / }")),
     Some(("向下 / 向上半页", "Half a page down / up", "⌃D / ⌃U")),
