@@ -2,9 +2,11 @@
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
+use super::settings::draw_until_view;
 use super::{
-    SIZES, assert_inside, caret_point, draw, open, open_files, open_in_subfolder, open_page,
-    open_with_note, open_with_text, select_text, text_block, touch_device,
+    SIZES, a_card, assert_inside, caret_point, draw, long_note, open, open_files,
+    open_in_subfolder, open_page, open_with_note, open_with_text, select_text, text_block,
+    touch_device,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -859,4 +861,395 @@ fn graph_sidebar_shortcut_is_shaped_in_the_key_faces(cx: &mut TestAppContext) {
         phone.is_empty() || identities(&phone) == rest,
         "the drawer never paints a third hint shape: {phone:?}"
     );
+}
+
+/// A note's sheet or selected card is a layer on that note only. Once a full-page surface replaces
+/// it, neither can swallow the close: the X leaves Settings and two Escs step page, list, note.
+#[gpui::test]
+fn a_note_layer_is_no_layer_on_settings_or_the_graph(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for card in [false, true] {
+        let what = if card {
+            "selected card"
+        } else {
+            "Connections sheet"
+        };
+        ws.update(cx, |w, cx| {
+            w.gx.note_connections = true;
+            if card {
+                w.reader.selected = Some("qa-note-layer".into());
+            }
+            w.open_settings(Page::Reader, cx);
+        });
+        draw(cx, &ws, (390., 844.));
+        assert!(
+            !ws.read_with(cx, |w, _| w.nav_layer_open()),
+            "{what}: a note's layer is no layer on Settings"
+        );
+        let b = cx
+            .debug_bounds("settings-close")
+            .unwrap_or_else(|| panic!("{what}: the close is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw_until_view(
+            cx,
+            &ws,
+            (390., 844.),
+            View::Doc,
+            &format!("{what}: X leaves"),
+        );
+
+        ws.update(cx, |w, cx| {
+            w.open_settings(Page::Reader, cx);
+            crate::delu_settings::set_phone_list(false, cx);
+        });
+        draw(cx, &ws, (390., 844.));
+        for _ in 0..2 {
+            cx.simulate_keystrokes("escape");
+            draw(cx, &ws, (390., 844.));
+        }
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Doc,
+            "{what}: two Escs leave Settings"
+        );
+        ws.update(cx, |w, _| {
+            w.gx.note_connections = false;
+            w.reader.selected = None;
+        });
+    }
+}
+
+/// An overlay above the page takes the editor's hover handle and floating layers with it: the
+/// deferred handle used to paint over the drawer and Settings (owner's screenshot). With either
+/// open there is no handle to paint or to press.
+#[gpui::test]
+fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    // a hovered body block, as a pointer resting on it leaves
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            let mut found = None;
+            e.core.doc.for_each_block(|b| {
+                if found.is_none() && b.kind.has_text() && !b.text.text.is_empty() {
+                    found = Some(b.id);
+                }
+            });
+            e.hover = Some(found.expect("a text block"));
+            e.hover_clipped = false;
+            e.typing = false;
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (390., 844.));
+    let handle = cx
+        .debug_bounds("block-handle")
+        .expect("the handle is drawn on a hover");
+    // the library drawer opens over the note
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(e.covered, "the editor knows the drawer covers it");
+        assert!(e.hover.is_none(), "a hover from before it opened goes");
+    });
+    assert!(
+        cx.debug_bounds("block-handle").is_none(),
+        "no handle paints over the drawer"
+    );
+    cx.simulate_click(handle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert!(
+            e.menu.is_none(),
+            "no block menu opened from under the drawer"
+        );
+        assert!(e.slash.is_none());
+    });
+    // and Settings covers the editor the same way
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = false;
+        w.open_settings(Page::General, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .covered),
+        "Settings covers the editor"
+    );
+    assert!(
+        cx.debug_bounds("block-handle").is_none(),
+        "no handle over Settings"
+    );
+}
+
+/// B3: key hints follow the platform, from one place (`shortcuts::key_hints`). A keyboardless
+/// touch screen draws none — the palette's caps and footer, the library menu's rows and the
+/// drawer's search hint; a phone with a hardware keyboard reads Ctrl+ off a Mac, never ⌘.
+#[gpui::test]
+fn key_hints_follow_the_platform(cx: &mut TestAppContext) {
+    use crate::shortcuts::{KeyHints, set_key_hints_for_test};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    touch_device(cx, false);
+    draw(cx, &ws, (390., 844.));
+    // the drawer's search hint
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("sb-search-hint").is_none(),
+        "a touch screen with no keyboard shows no key hint in the drawer"
+    );
+    // the library menu: Add folder and Settings carry none. Its trigger is in the drawer, which
+    // slides in; open the menu the way the trigger does, from the bounds it recorded.
+    assert!(
+        ws.read_with(cx, |w, _| w.library_trigger_bounds())
+            .is_some(),
+        "the drawer's library switcher is laid out"
+    );
+    ws.update(cx, |w, _| w.shell.lib_open = true);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("library-menu").is_some(),
+        "the library menu opened"
+    );
+    for cap in ["menu-shortcut-Ctrl+,", "menu-shortcut-⌘,"] {
+        assert!(
+            cx.debug_bounds(cap).is_none(),
+            "{cap}: no key hint without a keyboard"
+        );
+    }
+    ws.update(cx, |w, _| w.shell.lib_open = false);
+    draw(cx, &ws, (390., 844.));
+    // the palette: no caps and no teaching footer
+    ws.update_in(cx, |w, window, cx| {
+        w.mobile.drawer = false;
+        w.open_search(window, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("pal-footer").is_none(),
+        "no footer hints without a keyboard"
+    );
+    assert!(
+        cx.debug_bounds("pal-cap-Ctrl").is_none() && cx.debug_bounds("pal-cap-⌘").is_none(),
+        "no key caps without a keyboard"
+    );
+
+    // a hardware keyboard: the PC notation, in the palette and the menu alike
+    touch_device(cx, true);
+    set_key_hints_for_test(Some(KeyHints::Pc));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("pal-cap-Ctrl").is_some(),
+        "Ctrl+ in the palette"
+    );
+    assert!(cx.debug_bounds("pal-cap-⌘").is_none(), "no ⌘ off a Mac");
+    assert!(
+        cx.debug_bounds("pal-footer").is_some(),
+        "the footer teaches the keys again"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.close_search(window, cx);
+        w.mobile.drawer = true;
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, _| w.shell.lib_open = true);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("menu-shortcut-Ctrl+,").is_some(),
+        "Ctrl+, in the library menu"
+    );
+    assert!(
+        cx.debug_bounds("menu-shortcut-⌘,").is_none(),
+        "and no ⌘, on the same row"
+    );
+    assert!(
+        cx.debug_bounds("sb-search-hint").is_some(),
+        "the drawer's search hint comes back with the keyboard"
+    );
+    set_key_hints_for_test(None);
+}
+
+// ---- GPU UI ideas D1–D3 (docs/plans/gpu-ui-ideas.html)
+
+/// D1: the thinking pad takes one breath of its soft field — present at the start and the middle,
+/// gone by the end — and then holds still with no field and no further frames.
+#[gpui::test]
+fn d1_the_pad_breathes_once_while_it_thinks_then_holds_still(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the logo at rest draws no field"
+    );
+    // freeze before the pose begins, so its age is the test's to step
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |_, cx| {
+        crate::delu_face::play(crate::delu_face::Moment::Ponder, cx)
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the breath starts at zero"
+    );
+    // start, middle: the field is drawn while the breath runs
+    crate::design::motion::freeze(Some(Duration::from_millis(90)));
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("delu-breath")
+        .expect("the field is drawn at the breath's start");
+    crate::design::motion::freeze(Some(Duration::from_millis(450)));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_some(),
+        "the field is still there at the middle"
+    );
+    // end: the breath is over; the pose holds with no field at all
+    crate::design::motion::freeze(Some(crate::design::motion::BREATH));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "the field is gone when the breath ends"
+    );
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-breath").is_none(),
+        "and it does not loop while the model thinks"
+    );
+    assert_eq!(
+        start.size.width,
+        px(33.),
+        "the field's soft silhouette behind the 22 px pad"
+    );
+    ws.update(cx, |_, cx| {
+        crate::delu_face::play(crate::delu_face::Moment::Settle, cx)
+    });
+    crate::design::motion::freeze(None);
+}
+
+/// D2: the pad leans towards a pointer moving in the sidebar, its shadow goes the other way, and
+/// both are exactly gone after the settle: no idle lean.
+#[gpui::test]
+fn d2_the_pad_leans_at_the_sidebar_pointer_then_returns_to_the_logo(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "the logo at rest has no lean shadow"
+    );
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    cx.simulate_mouse_move(
+        gpui::point(px(180.), px(320.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1360., 900.));
+    let lean = cx
+        .debug_bounds("delu-lean-shadow")
+        .expect("the shadow is drawn while the pointer moves");
+    // mid-settle: still leaning, on its way back
+    crate::design::motion::freeze(Some(
+        crate::design::motion::LEAN_HOLD + crate::design::motion::LEAN_RETURN / 2,
+    ));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_some(),
+        "it settles through a middle, not a cut"
+    );
+    // end: exactly the logo, no shadow
+    crate::design::motion::freeze(Some(
+        crate::design::motion::LEAN_HOLD + crate::design::motion::LEAN_RETURN,
+    ));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "the pad is the logo again after the settle"
+    );
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("delu-lean-shadow").is_none(),
+        "no idle lean and no frames at rest"
+    );
+    assert_eq!(lean.size.width, px(22.));
+    crate::design::motion::freeze(None);
+}
+
+/// D3: a new reader note starts at its sentence's line, moves through the middle of the arc and
+/// lands exactly in its margin slot; after that it does not move again.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn d3_a_new_note_drifts_from_its_sentence_into_the_margin(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let text = "# Parking\n\n\
+Cities keep copying the same parking quota from each other and nobody checks the numbers.\n\n\
+The flat has a view of the river, and the rent is honest. It is ten minutes to the station.\n\n\
+No off-street parking, though: the permit lottery again, every spring, without fail.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    let _ = a_card(&ws, cx);
+    // let the mock run finish, so every card of the read exists before the first drift frame
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.reading()) {
+            break;
+        }
+    }
+    draw(cx, &ws, (1360., 900.));
+    let start = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the new note is drawn");
+    // a quarter of the way: between the sentence and the slot
+    crate::design::motion::freeze(Some(Duration::from_millis(45)));
+    draw(cx, &ws, (1360., 900.));
+    let mid = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is drawn while it drifts");
+    // well past the 240 ms drift: landed
+    crate::design::motion::freeze(Some(Duration::from_millis(400)));
+    draw(cx, &ws, (1360., 900.));
+    let end = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is in its slot");
+    assert!(
+        mid.origin.x > start.origin.x && mid.origin.x < end.origin.x,
+        "the note moves right out of the text column: {start:?} -> {mid:?} -> {end:?}"
+    );
+    let (lo, hi) = if start.origin.y < end.origin.y {
+        (start.origin.y, end.origin.y)
+    } else {
+        (end.origin.y, start.origin.y)
+    };
+    assert!(
+        mid.origin.y > lo && mid.origin.y < hi,
+        "it drifts from the sentence's line to its slot: {start:?} -> {mid:?} -> {end:?}"
+    );
+    draw(cx, &ws, (1360., 900.));
+    let again = cx
+        .debug_bounds("margin-drift-note")
+        .expect("the note is still drawn");
+    assert_eq!(again.origin, end.origin, "it rests in its slot");
+    crate::design::motion::freeze(None);
 }

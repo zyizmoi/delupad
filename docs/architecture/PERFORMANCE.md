@@ -919,7 +919,7 @@ bent edge is one 15 px canvas strip (`paint_bend`) drawn only while a Playful mo
 **No relayout per frame.** The pane width, the margin shape and the editor's layout all read
 `Progress::shown()`, which does not change until the move lands; the only per-frame value is `p`,
 and it reaches the screen through a paint translate, not a layout. Two render tests pin the dev
-clock and assert it: `app::render_tests::the_sidebar_glides_the_page_without_relaying_it_out` (at
+clock and assert it: `app::render_tests::sidebar::the_sidebar_glides_the_page_without_relaying_it_out` (at
 75 ms of a Playful toggle the text column's box is still 620 wide and its painted x is exactly
 the closed x plus `metrics::slide()`) and
 `a_second_sidebar_toggle_turns_the_room_around` (the slide keeps its value on the turn's first
@@ -1490,7 +1490,7 @@ no release build, so frame times are the owner's gate):
 | Row elements built per frame | 205 (every row) | 12 (the rows in view; the first frame also measures the overdraw) |
 | Work in a scroll step | the root rebuilds every row inline | the root is composition; `MobileLibrary` builds the rows in view |
 
-Test: `app::render_tests::the_phone_library_builds_only_the_rows_in_view` and
+Test: `app::render_tests::navigation::the_phone_library_builds_only_the_rows_in_view` and
 `app::render_tests::region_counts::a_phone_library_scroll_renders_the_library_only` (the latter needs
 `--features devtools`).
 

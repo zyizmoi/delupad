@@ -1,0 +1,1645 @@
+//! Phone chrome, drawer, settings, library, tensions and check surfaces.
+//!
+//! Tests moved verbatim from `app::render_tests`; library data is temporary.
+
+use super::{
+    TensionFilterProbe, assert_inside, body_text, draw, draw_graph_until_ready, drawer_swipe,
+    editor_focused, long_note, open_bytes_with, open_files, open_with_a_tension, open_with_note,
+    open_with_text, open_with_two_notes, phone_touch, plain_frame, select_text, text_block, utf16,
+    wheel_at,
+};
+use crate::app::{View, Workspace};
+use crate::delu_graph::ui::Mode;
+use crate::settings::Page;
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
+
+/// QA 57: at 390 the Graph's status line and the phone's footers ran off their bars (the line was
+/// cut at the window edge, the library's footer under "New note"). A phone's strips and footers
+/// keep their one line inside the box, the text ending in an ellipsis (`text_ellipsis`, as the
+/// verified top-bar title does), never under the controls at their right.
+#[gpui::test]
+fn phone_strips_and_footers_truncate_inside_their_bars(cx: &mut TestAppContext) {
+    let files = [
+        (
+            "A street is a room without a ceiling and a long title for the strip".to_owned(),
+            "# A street\n\nOne two three.\n".to_owned(),
+        ),
+        ("Two".to_owned(), "# Two\n\nTwo.\n".to_owned()),
+        ("Three".to_owned(), "# Three\n\nThree.\n".to_owned()),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    draw(cx, &ws, (390., 844.));
+    // the phone's Home is the library screen and its footer
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let bar = cx.debug_bounds("lib-footer").expect("the library footer");
+    assert_inside(cx, "lib-footer", "lib-foot-text");
+    let text = cx
+        .debug_bounds("lib-foot-text")
+        .expect("the footer's words");
+    let folder = cx.debug_bounds("lib-folder").expect("the folder button");
+    let new = cx.debug_bounds("lib-new").expect("New note");
+    assert!(
+        text.right() <= folder.left() + px(0.5),
+        "the footer's words run under the folder button: {text:?} vs {folder:?}"
+    );
+    assert!(
+        text.right() <= new.left() + px(4.),
+        "the footer's words run under New note: {text:?} vs {new:?}"
+    );
+    assert!(
+        text.size.width > px(40.) && text.right() <= bar.right(),
+        "a real run inside the bar: {text:?} in {bar:?}"
+    );
+    // the drawer's footer, over the note
+    ws.update_in(cx, |w, window, cx| {
+        w.open(&note, window, cx);
+        w.mobile.drawer = true;
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert_inside(cx, "lib-footer", "lib-foot-text");
+    let text = cx
+        .debug_bounds("lib-foot-text")
+        .expect("the drawer's words");
+    let new = cx.debug_bounds("lib-new").expect("the drawer's New note");
+    assert!(
+        text.right() <= new.left() + px(4.),
+        "the drawer's words run under New note: {text:?} vs {new:?}"
+    );
+    // the Graph's strip, with the open note's long title in its focus line
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    assert_inside(cx, "gx-strip", "gx-strip-text");
+    let strip = cx.debug_bounds("gx-strip").expect("the strip");
+    let text = cx.debug_bounds("gx-strip-text").expect("the strip's words");
+    assert!(
+        text.right() <= strip.right(),
+        "the strip's words run past it: {text:?} in {strip:?}"
+    );
+    assert!(
+        text.size.width < strip.size.width,
+        "the line is bounded by the strip, never the whole unbroken run: {text:?} in {strip:?}"
+    );
+}
+
+/// The Trash's, the Graph's and a folder page's close are on screen on a phone too, not pushed
+/// past the right edge by the controls that keep their place.
+#[gpui::test]
+fn surface_closes_are_on_screen_at_390(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            "Project/Alpha".to_owned(),
+            long_note().replace("# Parking", "# Alpha"),
+        )],
+    );
+    let (note, folder) = ws.read_with(cx, |w, _| {
+        (
+            w.entries
+                .iter()
+                .find(|e| e.meta.folder.is_none())
+                .map(|e| e.id.clone())
+                .expect("the note"),
+            w.entries
+                .iter()
+                .find(|e| e.meta.folder.is_some())
+                .map(|e| e.id.clone())
+                .expect("the folder"),
+        )
+    });
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.open(&note, window, cx)));
+    draw(cx, &ws, (390., 844.));
+    for (what, probe) in [
+        ("trash", "trash-close"),
+        ("graph", "graph-close"),
+        ("folder", "folder-close"),
+    ] {
+        ws.update_in(cx, |w, window, cx| match what {
+            "trash" => w.show_view(View::Trash, cx),
+            "graph" => w.gx_open(Mode::Graph, cx),
+            _ => w.open(&folder, window, cx),
+        });
+        draw(cx, &ws, (390., 844.));
+        let b = cx
+            .debug_bounds(probe)
+            .unwrap_or_else(|| panic!("the close on {what}"));
+        assert!(
+            b.origin.x >= px(0.) && b.right() <= px(390.),
+            "the close on {what} on screen: {b:?}"
+        );
+        // and it works from the phone
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (390., 844.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.view),
+            View::Doc,
+            "back from {what}"
+        );
+    }
+}
+
+/// Owner, 6 Dec 2026: tapping the side panel icon while typing closes the keyboard. The drawer
+/// takes the keys as it opens (the editor blurs, the platform hides the IME), keeps the caret
+/// and selection in the note, and leaves the keyboard down when it closes: only a tap in the
+/// text asks for it again.
+#[gpui::test]
+fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    // the owner's phone, with the IME up: the drawer still takes the whole height
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    draw(cx, &ws, (390., 844.));
+    // a caret with a selection in the body, as a tap and a drag leaves it
+    let sel = ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        let mut sel = None;
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let at = Selection {
+                anchor: Pos::new(block, 0),
+                head: Pos::new(block, 6),
+            };
+            e.core.sel = at;
+            sel = Some(at);
+            cx.notify();
+        });
+        sel.expect("the body")
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(editor_focused(&ws, cx), "the note is being typed in");
+    let hides = ws.read_with(cx, |w, _| w.mobile.keyboard_hides);
+    // the tap on the side panel icon
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, cx| {
+        assert!(w.mobile.drawer, "the drawer opens");
+        assert_eq!(
+            w.mobile.keyboard_hides,
+            hides + 1,
+            "the IME-hide request fires"
+        );
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert_eq!(e.core.sel, sel, "the caret and selection stay in the note");
+    });
+    assert!(
+        !editor_focused(&ws, cx),
+        "the note lost the keys with the keyboard"
+    );
+    // the drawer uses the window's whole height, and the IME inset collapsing mid-slide
+    // (the keyboard sliding away) moves nothing
+    let out = cx
+        .debug_bounds("mobile-drawer")
+        .expect("the drawer is drawn");
+    assert_eq!(
+        f32::from(out.size.height),
+        844.,
+        "the drawer lays out at the full height"
+    );
+    assert_eq!(f32::from(out.origin.y), 0., "from the window's top edge");
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|window, _| window.refresh());
+    draw(cx, &ws, (390., 844.));
+    let after = cx
+        .debug_bounds("mobile-drawer")
+        .expect("the drawer is still drawn");
+    assert_eq!(
+        (after.origin.y, after.size.height),
+        (out.origin.y, out.size.height),
+        "no jump as the keyboard goes"
+    );
+    // closing does not bring the keyboard back
+    cx.simulate_click(gpui::point(px(350.), px(400.)), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the scrim closes it"
+    );
+    assert!(
+        !editor_focused(&ws, cx),
+        "the keyboard stays down: nothing took the keys"
+    );
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        assert_eq!(e.core.sel, sel, "the caret and selection are still there");
+    });
+    // a tap in the text gives the editor the keys back (and on Android the IME with them)
+    let text = cx.debug_bounds("page-text").expect("the text column");
+    cx.simulate_click(text.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(editor_focused(&ws, cx), "a tap on the text resumes typing");
+    crate::delu_mobile::set_keyboard(0.);
+}
+
+/// Owner, 8 Dec 2026: after opening the sidebar and making a new note, the sidebar could not be
+/// closed. A finger's vertical scroll over the drawer's list (to find the new note) left an
+/// unclaimed pan in `DrawerFlow`; every later settle was then refused, so the drawer stayed on
+/// screen while the app thought it was shut, and the next page drew it too.
+#[gpui::test]
+fn a_finger_scroll_over_the_phone_drawer_does_not_wedge_it_open(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota.\n\nAnd the cost lands on the rent.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    // Pin the settle at its end: the close lands on the frame that starts it, so this test is
+    // about the pan's bookkeeping, not the curve.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_some(),
+        "the drawer is open"
+    );
+    // A finger pans the list up: scroll steps with no sideways movement, so the drawer never
+    // claims them and they stay the list's.
+    let pan = |phase| gpui::ScrollEvent {
+        position: gpui::point(gpui::px(150.), gpui::px(500.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: phase,
+        source: gpui::ScrollSource::Touch,
+    };
+    for phase in [
+        gpui::TouchPhase::Started,
+        gpui::TouchPhase::Moved,
+        gpui::TouchPhase::Ended,
+    ] {
+        cx.simulate_event(pan(phase));
+        cx.run_until_parked();
+    }
+    // The close, through the toggle the owner tapped.
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the toggle shuts it after a scroll"
+    );
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_none(),
+        "the drawer leaves the screen after a scroll"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// QA 58 item 3: Settings › Appearance at 390 (the phone). The Interface font list is a 460 px
+/// column on a desktop and ran off the right edge of the phone's window, clipping its samples;
+/// it is now the window less its margins, and the Document font list with it. The theme list and
+/// a General page picker stay inside the window too.
+#[gpui::test]
+fn phone_settings_menus_stay_inside_the_window(cx: &mut TestAppContext) {
+    use crate::settings::FontTarget;
+    let (ws, cx) = open_with_note(cx);
+    let phone = (390., 844.);
+    let inside = |cx: &mut VisualTestContext, selector: &'static str| {
+        let b = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"));
+        assert!(
+            b.left() >= px(0.) && b.right() <= px(phone.0) + px(0.5),
+            "{selector} runs off the phone's window: {b:?}"
+        );
+        assert!(
+            b.top() >= px(0.) && b.bottom() <= px(phone.1) + px(0.5),
+            "{selector} runs off the phone's window: {b:?}"
+        );
+        b
+    };
+    ws.update(cx, |w, cx| w.open_settings(Page::Appearance, cx));
+    draw(cx, &ws, phone);
+    for target in [FontTarget::Ui, FontTarget::Doc] {
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.toggle_font_menu(target, window, cx)));
+        draw(cx, &ws, phone);
+        let menu = inside(cx, "font-menu");
+        assert!(
+            f32::from(menu.size.width) <= phone.0 - 16. + 0.5,
+            "{target:?}'s list keeps the window's margins: {menu:?}"
+        );
+        assert_inside(cx, "font-menu", "font-menu-search");
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.toggle_font_menu(target, window, cx)));
+        draw(cx, &ws, phone);
+    }
+    // the Document theme list (220 wide) from its field, scrolled into view
+    ws.update(cx, |w, cx| {
+        w.settings_scroll.set_offset(point(px(0.), px(400.)));
+        cx.notify();
+    });
+    draw(cx, &ws, phone);
+    ws.update(cx, |w, cx| {
+        w.theme_menu = Some(crate::settings::prefs().theme_id());
+        cx.notify();
+    });
+    draw(cx, &ws, phone);
+    inside(cx, "theme-menu");
+    ws.update(cx, |w, cx| {
+        w.theme_menu = None;
+        w.settings_scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    });
+    // General's "Open links" picker (224 wide)
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, phone);
+    let at = ws
+        .read_with(cx, |w, _| {
+            *w.pref_anchors
+                .borrow()
+                .get("browser")
+                .expect("the Open links picker is drawn")
+        })
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, phone);
+    inside(cx, "pref-menu");
+}
+
+/// The owner's phone complaint: the drawer bounced in. It now flows: no overshoot in either
+/// direction at any level (the settle is critically damped), a plain end at Off, and the liquid
+/// edge is drawn while it moves and gone at rest. The drawer's offset follows the same number, so
+/// this is the offset too.
+#[gpui::test]
+fn the_phone_drawer_flows_without_overshoot_at_every_level(cx: &mut TestAppContext) {
+    use crate::design::motion::{self, Level};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (768., 1000.));
+    let one = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+    };
+    let p_now = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.mobile.drawer_flow.p());
+    let edge = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.debug_bounds("drawer-edge").is_some())
+    };
+    for level in [Level::Playful, Level::Gentle, Level::Off] {
+        ws.update(cx, |w, _| {
+            w.mobile.drawer = false;
+            w.mobile.drawer_flow = w.mobile.drawer_flow.forced_level(level);
+            w.mobile.drawer_flow.snap(false);
+        });
+        draw(cx, &ws, (768., 1000.));
+        // Opening: tapped, so it flows in by itself.
+        motion::freeze(Some(std::time::Duration::ZERO));
+        ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
+        assert!(ws.read_with(cx, |w, _| w.mobile.drawer), "{level:?}: open");
+        let mut last = 0.;
+        let mut bowed = false;
+        for ms in (0..=400).step_by(16) {
+            motion::freeze(Some(std::time::Duration::from_millis(ms)));
+            one(cx);
+            let p = p_now(cx);
+            assert!(
+                (0. ..=1.).contains(&p),
+                "{level:?} opened past its ends at {ms} ms: {p}"
+            );
+            assert!(
+                p >= last - 1e-4,
+                "{level:?} bounced at {ms} ms: {last} -> {p}"
+            );
+            last = p;
+            bowed |= edge(cx);
+        }
+        assert_eq!(last, 1., "{level:?}: it lands open");
+        if level == Level::Off {
+            assert!(!bowed, "Off draws no edge");
+        } else {
+            assert!(bowed, "{level:?}: the edge bows while it moves");
+        }
+        assert!(!edge(cx), "{level:?}: straight at rest");
+        // Closing: the same flow out, and it is gone at 0.
+        motion::freeze(Some(std::time::Duration::ZERO));
+        ws.update(cx, |w, cx| {
+            w.mobile.drawer = false;
+            cx.notify()
+        });
+        let mut last = 1.;
+        let mut bowed = false;
+        for ms in (0..=320).step_by(16) {
+            motion::freeze(Some(std::time::Duration::from_millis(ms)));
+            one(cx);
+            let p = p_now(cx);
+            assert!(
+                (0. ..=1.).contains(&p),
+                "{level:?} closed past its ends at {ms} ms: {p}"
+            );
+            assert!(
+                p <= last + 1e-4,
+                "{level:?} bounced out at {ms} ms: {last} -> {p}"
+            );
+            last = p;
+            bowed |= edge(cx);
+        }
+        assert_eq!(last, 0., "{level:?}: it lands shut");
+        if level == Level::Off {
+            assert!(!bowed, "Off draws no edge");
+        } else {
+            assert!(bowed, "{level:?}: the edge bows on the way out");
+        }
+        assert!(
+            !cx.update(|window, _| window.debug_bounds("drawer-scrim").is_some()),
+            "{level:?}: nothing of the drawer is left at rest"
+        );
+    }
+    motion::freeze(None);
+}
+
+/// B2-25 on a phone: the drawer closes on the tap, the page fills the pane, and Back returns.
+#[gpui::test]
+fn the_phone_drawer_opens_the_today_page(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    let b = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the sidebar control");
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+    let row = cx
+        .debug_bounds("tr-quick-Today")
+        .expect("Today in the drawer");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "the drawer closed under the page");
+        assert_eq!(w.view, View::List(Quick::Today));
+    });
+    assert!(
+        cx.debug_bounds("quick-row").is_some(),
+        "the page fills the pane"
+    );
+    cx.simulate_keystrokes("cmd-[");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| assert_eq!(w.view, View::Doc));
+}
+
+/// The phone's top-left control opens the library as a drawer over the note (owner's change, 5 Dec
+/// 2026): the note stays open, the scrim, Esc and the control shut it, and a picked note opens.
+#[gpui::test]
+fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+    let files: Vec<(String, String)> = (0..6)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    let here = ws.read_with(cx, |w, _| (w.view, w.current.clone()));
+    assert_eq!(here.0, View::Doc);
+    let center = |cx: &mut VisualTestContext, name: &'static str| {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} drawn"));
+        point(
+            b.origin.x + b.size.width / 2.,
+            b.origin.y + b.size.height / 2.,
+        )
+    };
+    let open = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.mobile.drawer);
+    // no Back chevron any more: the sidebar control is there
+    assert!(cx.debug_bounds("sidebar-toggle").is_some());
+    assert!(cx.debug_bounds("phone-back").is_none());
+    assert!(!open(cx));
+
+    // the control opens it, and the note stays open underneath
+    let at = center(cx, "sidebar-toggle");
+    cx.simulate_click(at, Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(open(cx));
+    assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
+    // the current note's row is drawn in the drawer, highlighted by its place
+    let cur = here.1.clone().expect("a note is open");
+    assert!(
+        cx.debug_bounds(Box::leak(format!("tr-doc-{cur}").into_boxed_str()))
+            .is_some()
+    );
+
+    // Esc shuts it
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert!(!open(cx));
+    assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
+
+    // the scrim shuts it: a tap right of the drawer
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(open(cx));
+    cx.simulate_click(point(px(380.), px(400.)), Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(!open(cx));
+    assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
+
+    // the control toggles
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    assert!(open(cx));
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    assert!(!open(cx));
+
+    // picking another note opens it and shuts the drawer
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    draw(cx, &ws, (390., 844.));
+    let other = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| {
+                !(e.meta.folder.is_some() && e.note.is_none()) && Some(&e.id) != w.current.as_ref()
+            })
+            .map(|e| e.id.clone())
+            .expect("another note")
+    });
+    let name: &'static str = Box::leak(format!("tr-doc-{other}").into_boxed_str());
+    // let the drawer finish sliding in (the motion clock is real time)
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    draw(cx, &ws, (390., 844.));
+    let at = center(cx, name);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(!open(cx));
+    assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(other));
+}
+
+/// Opening the phone drawer and closing it again keeps the caret where it was, on every way of
+/// closing it (QA 35: the caret jumped to the end of the note). The keys do not come back with
+/// it (owner, 6 Dec 2026): the keyboard stays down until a tap in the text.
+#[gpui::test]
+fn the_drawer_keeps_the_caret_and_leaves_the_keys_down_on_every_close(cx: &mut TestAppContext) {
+    use crate::editor::core::{Pos, Selection, TITLE};
+    use gpui::{Modifiers, point};
+    let files = vec![(
+        "Note".to_string(),
+        "# Note\n\nAlmost every new building is overblown. And then some more words.\n".to_string(),
+    )];
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    let place = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                let ed = w.editor.clone().expect("an editor");
+                ed.update(cx, |e, cx| {
+                    let id = e
+                        .core
+                        .units()
+                        .into_iter()
+                        .find(|u| u.text && u.id != TITLE)
+                        .expect("a paragraph")
+                        .id;
+                    e.core.sel = Selection::caret(Pos::new(id, 5));
+                    window.focus(&e.focus, cx);
+                });
+            })
+        });
+        draw(cx, &ws, (390., 844.));
+    };
+    let state = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let ed = ws.read(cx).editor.clone().expect("an editor");
+            let e = ed.read(cx);
+            (e.core.sel, e.focus.is_focused(window))
+        })
+    };
+    let paths: [(&str, fn(&mut VisualTestContext, &Entity<Workspace>)); 4] = [
+        ("button", |cx, ws| {
+            ws.update(cx, |w, cx| w.toggle_drawer(cx));
+        }),
+        ("esc", |cx, _| cx.simulate_keystrokes("escape")),
+        ("scrim", |cx, _| {
+            cx.simulate_click(point(px(380.), px(400.)), Modifiers::none())
+        }),
+        ("layer", |cx, ws| {
+            ws.update(cx, |w, cx| {
+                w.mobile.drawer = false;
+                cx.notify()
+            });
+        }),
+    ];
+    for (name, close) in paths {
+        place(cx);
+        let before = state(cx);
+        assert!(before.1, "{name}: the editor has the focus to begin with");
+        ws.update(cx, |w, cx| w.toggle_drawer(cx));
+        draw(cx, &ws, (390., 844.));
+        assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+        close(cx, &ws);
+        draw(cx, &ws, (390., 844.));
+        assert!(!ws.read_with(cx, |w, _| w.mobile.drawer), "{name}: closed");
+        let after = state(cx);
+        assert_eq!(after.0, before.0, "{name}: the caret comes back exactly");
+        assert!(
+            !after.1,
+            "{name}: the keys stay down; a tap in the text takes them"
+        );
+    }
+}
+
+/// The Graph's zoom is the same with the drawer open over it: the drawer overlays, it never refits.
+#[gpui::test]
+fn the_drawer_over_the_graph_keeps_its_zoom(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..8)
+        .map(|i| {
+            (
+                format!("Note {i}"),
+                format!(
+                    "# Note {i}\n\nSee [[Note {}]] and [[Note {}]].\n",
+                    (i + 1) % 8,
+                    (i + 3) % 8
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (390., 844.));
+        cx.run_until_parked();
+    }
+    let zoom = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            (w.gx.cam.get().map(|c| (c.x, c.y, c.zoom)), w.gx.size.get())
+        })
+    };
+    let before = zoom(cx);
+    assert!(before.0.is_some(), "a camera");
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (390., 844.));
+        cx.run_until_parked();
+    }
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+    assert_eq!(
+        zoom(cx),
+        before,
+        "the drawer open: same camera, same canvas"
+    );
+    // the canvas changes size under the open drawer (a keyboard, a rotation within the phone class): no refit
+    draw(cx, &ws, (400., 844.));
+    draw(cx, &ws, (400., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.cam.get().map(|c| (c.x, c.y, c.zoom))),
+        before.0,
+        "no refit while the drawer is open"
+    );
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        zoom(cx),
+        before,
+        "the drawer shut: same camera, same canvas"
+    );
+}
+
+/// The phone's row says the whole sentence under the path; the tablet's (the drawer) shows the
+/// compact badge (§2.2).
+#[gpui::test]
+fn the_phone_row_says_the_whole_sentence(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_bytes_with(
+        cx,
+        &[
+            ("Parking.md", b"# Parking\n"),
+            ("Draft.md", &utf16("Draft")),
+        ],
+        true,
+    );
+    // Compact first (at a wider layout `shell_home` reopens a note when the view changes), then
+    // the library screen, which is the phone's home.
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.view = View::Default;
+        w.mobile.drawer = false;
+        // A sidebar open in a narrow window widens it (`render_root`): the phone's library has none.
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("refused-sentence").is_some(),
+        "the phone's second line is the sentence"
+    );
+    // The layout change itself closes the drawer, so it settles first; then the drawer opens over
+    // the page, which is where the tablet's rows are.
+    draw(cx, &ws, (820., 1100.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (820., 1100.));
+    assert!(
+        cx.debug_bounds("refused-badge").is_some(),
+        "the tablet row's badge is compact"
+    );
+}
+
+/// ⌘\ works the phone drawer, as the top-left control does (S2): it opens over
+/// the note, closes on the second press with the caret kept and the keys left
+/// down, and does nothing on the library screen. A tablet keeps it too.
+#[gpui::test]
+fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+    });
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the key opens the drawer"
+    );
+    // its rows are drawn (the slide is motion, not content)
+    let cur = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("the note");
+    assert!(
+        cx.debug_bounds(Box::leak(format!("tr-doc-{cur}").into_boxed_str()))
+            .is_some(),
+        "the drawer is drawn"
+    );
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "a second press shuts it"
+    );
+    assert!(
+        !editor_focused(&ws, cx),
+        "the keys stay down; a tap in the text takes them"
+    );
+
+    // The library screen is the phone's home, not an overlay.
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    let sidebar = ws.read_with(cx, |w, _| w.sidebar_open);
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (390., 844.));
+    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer));
+    assert_eq!(ws.read_with(cx, |w, _| w.sidebar_open), sidebar);
+
+    // A tablet's drawer still answers the key.
+    ws.update(cx, |w, cx| w.show_view(View::Doc, cx));
+    draw(cx, &ws, (820., 1100.));
+    cx.simulate_keystrokes("cmd-\\");
+    draw(cx, &ws, (820., 1100.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
+}
+
+/// QA 60 F1: the phone's library shows the notes a `Folder/*` line hides, under a "Show all n" row
+/// as the desktop sidebar does, and the row brings them in. The drawer over a note has it too.
+#[gpui::test]
+fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Essays/A".to_owned(), "# A\n\nOne.\n".to_owned()),
+            ("Essays/B".to_owned(), "# B\n\nTwo.\n".to_owned()),
+            ("Essays/C".to_owned(), "# C\n\nThree.\n".to_owned()),
+            ("Essays/D".to_owned(), "# D\n\nFour.\n".to_owned()),
+            (
+                ".delu/folder-order".to_owned(),
+                "Essays\nEssays/*\nEssays/A.md\nEssays/B.md\n".to_owned(),
+            ),
+        ],
+    );
+    // the layout has to be the phone's before the view changes
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.show_view(View::Default, cx);
+        w.mobile.drawer = false;
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let essays = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some() && e.title.eq_ignore_ascii_case("Essays"))
+            .map(|e| e.id.clone())
+            .expect("the folder")
+    });
+    let (hidden, items, rows) = ws.read_with(cx, |w, _| {
+        (
+            w.sidebar_model.rows.iter().position(|r| r.hidden.is_some()),
+            w.mobile.library_list.as_ref().map_or(0, |l| l.item_count()),
+            w.sidebar_model.rows.len(),
+        )
+    });
+    let at = hidden.expect("the phone's rows carry the reveal row");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.sidebar_model.rows[at].hidden),
+        Some(2)
+    );
+    assert_eq!(
+        items,
+        rows + 5,
+        "the tree plus the quick rows and the label"
+    );
+    let name: &'static str = Box::leak(format!("tr-show-all-{essays}").into_boxed_str());
+    let row = cx.debug_bounds(name).expect("the Show all row is drawn");
+    for hidden_note in ["C", "D"] {
+        let id = ws.read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| e.title == hidden_note)
+                .map(|e| e.id.clone())
+        });
+        if let Some(id) = id {
+            let drawn: &'static str = Box::leak(format!("tr-doc-{id}").into_boxed_str());
+            assert!(
+                cx.debug_bounds(drawn).is_none(),
+                "the hidden note {hidden_note} has no row of its own"
+            );
+        }
+    }
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.sidebar_model.rows.iter().all(|r| r.hidden.is_none()),
+            "the reveal row goes"
+        );
+        let names: Vec<&str> = w
+            .sidebar_model
+            .rows
+            .iter()
+            .map(|r| r.title.as_ref())
+            .collect();
+        assert!(
+            names.contains(&"C") && names.contains(&"D"),
+            "the hidden notes came in: {names:?}"
+        );
+    });
+    let drawn = cx.debug_bounds(name);
+    assert!(drawn.is_none(), "the row is gone after the reveal");
+    // the drawer over a note carries the same row, for the same folder
+    let note = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "A")
+            .map(|e| e.id.clone())
+    });
+    let note = note.expect("A");
+    ws.update_in(cx, |w, window, cx| {
+        w.open(&note, window, cx);
+        w.show_all_folders.clear();
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    let row = cx.debug_bounds(name).expect("the drawer's Show all row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.sidebar_model.rows.iter().all(|r| r.hidden.is_none()),
+            "the drawer's row reveals the notes too"
+        );
+    });
+}
+
+/// QA 60 F2: after the phone drawer's list reaches its end, a wheel back up moves it: the quick
+/// rows and the label scroll in the same box, so a wheel over them is a wheel over the list.
+#[gpui::test]
+fn the_phone_drawer_scrolls_back_up_from_its_end(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..40)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let offset = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| f32::from(w.list_scroll.offset().y))
+    };
+    let mut last = f32::INFINITY;
+    for _ in 0..40 {
+        wheel_at(cx, (150., 500.), -3000.);
+        draw(cx, &ws, (390., 844.));
+        let y = offset(&ws, cx);
+        if y == last {
+            break;
+        }
+        last = y;
+    }
+    let end = offset(&ws, cx);
+    let max = ws.read_with(cx, |w, _| f32::from(w.list_scroll.max_offset().y));
+    assert!(
+        end < -100. && (end - -max).abs() < 1.,
+        "the list reached its end: {end} of {max}"
+    );
+    // the point QA's wheel used: over the quick rows, inside the one scroller
+    wheel_at(cx, (150., 300.), 800.);
+    draw(cx, &ws, (390., 844.));
+    let up = offset(&ws, cx);
+    assert!(
+        up > end,
+        "a wheel up over the drawer moves its list: {end} -> {up}"
+    );
+    for _ in 0..8 {
+        wheel_at(cx, (150., 300.), 800.);
+        draw(cx, &ws, (390., 844.));
+    }
+    assert_eq!(offset(&ws, cx), 0., "enough ups reach the top");
+}
+
+/// QA 60 F3: a tap lands on the row drawn under it after the phone list scrolls, and after a list
+/// change puts new rows in view. The drawn row is the hit row, and the tap opens that note.
+#[gpui::test]
+fn phone_rows_answer_where_they_paint_after_a_scroll_or_a_change(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..30)
+        .map(|i| (format!("Note {i:02}"), format!("# Note {i:02}\n\nx\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.show_view(View::Default, cx);
+        w.mobile.drawer = false;
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    // scroll the list, then take a row in view: its box is what a finger sees
+    for _ in 0..3 {
+        wheel_at(cx, (150., 500.), -700.);
+        draw(cx, &ws, (390., 844.));
+    }
+    let ids: Vec<String> = ws.read_with(cx, |w, _| {
+        w.sidebar_model.rows.iter().map(|r| r.id.clone()).collect()
+    });
+    let drawn: Vec<(&'static str, String, gpui::Bounds<gpui::Pixels>)> = ids
+        .iter()
+        .filter_map(|id| {
+            let name: &'static str = Box::leak(format!("tr-doc-{id}").into_boxed_str());
+            cx.debug_bounds(name).map(|b| (name, id.clone(), b))
+        })
+        .collect();
+    assert!(
+        drawn.len() >= 3,
+        "the scrolled list draws its rows: {}",
+        drawn.len()
+    );
+    let (name, id, b) = drawn
+        .into_iter()
+        // the row nearest the middle of the window: surely on screen, never one only in the overdraw
+        .min_by_key(|(_, _, b)| (f32::from(b.center().y) - 500.).abs() as i32)
+        .expect("a drawn row");
+    let hits = cx.update(|window, _| window.debug_hit(b.center()));
+    assert!(
+        hits.iter().any(|h| h == name),
+        "{name} does not answer at its painted centre after a scroll: {b:?} hits {hits:?}"
+    );
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(id),
+        "the tap opened the row drawn under it"
+    );
+    // a list change: the open note's row is drawn in the drawer, which scrolls to it
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let cur = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    let name: &'static str = Box::leak(format!("tr-doc-{cur}").into_boxed_str());
+    let b = cx
+        .debug_bounds(name)
+        .expect("the current note's row in the drawer");
+    let hits = cx.update(|window, _| window.debug_hit(b.center()));
+    assert!(
+        hits.iter().any(|h| h == name),
+        "{name} does not answer at its painted centre in the opened drawer: {b:?} hits {hits:?}"
+    );
+}
+
+/// QA 60 F8: at 390 the library footer's words ended in "155 fi…", the count cut mid-word under
+/// the New note button. The library's name gives way first: the count keeps its whole width at
+/// every window size, and every part of the footer sits inside it, before the buttons.
+#[gpui::test]
+fn the_phone_footer_keeps_the_file_count_whole_at_390(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..155)
+        .map(|i| {
+            (
+                format!("Umbrella Notes/Note {i:03}"),
+                format!("# Note {i:03}\n\nx\n"),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.show_view(View::Default, cx);
+        w.mobile.drawer = false;
+        w.sidebar_open = false;
+        w.sidebar_auto_hidden = false;
+    });
+    let widths = |cx: &mut VisualTestContext, at: (f32, f32)| {
+        draw(cx, &ws, at);
+        draw(cx, &ws, at);
+        (
+            cx.debug_bounds("lib-foot-name").expect("the footer's name"),
+            cx.debug_bounds("lib-foot-count")
+                .expect("the footer's count"),
+        )
+    };
+    let (name, count) = widths(cx, (390., 844.));
+    let bar = cx.debug_bounds("lib-footer").expect("the footer");
+    let folder = cx.debug_bounds("lib-folder").expect("the folder button");
+    let new = cx.debug_bounds("lib-new").expect("New note");
+    assert!(
+        count.right() <= folder.left(),
+        "the count ends before the folder button: {count:?} vs {folder:?}"
+    );
+    assert!(
+        name.right() <= count.left() && name.right() <= folder.left(),
+        "the name ends before the count and the buttons: {name:?} {count:?}"
+    );
+    assert!(
+        new.right() <= bar.right() && folder.right() <= new.left(),
+        "the footer's buttons stay inside it: {bar:?} {folder:?} {new:?}"
+    );
+    assert!(name.size.width > px(40.), "a real name run: {name:?}");
+    // the count is the same size in a window with room to spare (a phone one class wider): it is
+    // never the part cut
+    let (wide_name, wide_count) = widths(cx, (560., 844.));
+    assert_eq!(
+        count.size.width, wide_count.size.width,
+        "the count is whole at 390: {count:?} vs {wide_count:?}"
+    );
+    assert!(
+        name.size.width < wide_name.size.width,
+        "the name is what gives way: {name:?} vs {wide_name:?}"
+    );
+}
+
+/// QA 62: the first frame of the phone's Settings open is not the bare page. The note it was
+/// opened from stays drawn under the transparent sheet and is gone once the sheet has arrived.
+#[gpui::test]
+fn the_phone_settings_open_keeps_the_page_under_the_sheet(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("page-text").is_some(),
+        "the note is drawn before Settings"
+    );
+    // the open, held on its first frame
+    crate::design::motion::freeze(Some(Duration::ZERO));
+    ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.settings_fade.p()),
+        0.,
+        "the first frame of the open"
+    );
+    assert!(
+        cx.debug_bounds("settings-column").is_some(),
+        "the sheet is drawn"
+    );
+    assert!(
+        cx.debug_bounds("page-text").is_some(),
+        "the note is under the transparent sheet, not a blank page"
+    );
+    // the sheet has arrived: the underlay is gone, and nothing of it is kept
+    crate::design::motion::freeze(Some(Duration::from_millis(400)));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.settings_fade.p()), 1.);
+    assert_eq!(
+        cx.debug_bounds("page-text"),
+        None,
+        "the note is not kept under a settled Settings"
+    );
+    crate::design::motion::freeze(None);
+}
+
+/// With the drawer open the touch layer is not in the window at all, so an Android tap lands
+/// on the drawer's button: a real touch on the pencil closes the drawer and opens the note.
+#[gpui::test]
+fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 5);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("hs").is_some(),
+        "the layer is in the window"
+    );
+    let (before, old) = ws.update(cx, |w, _| (w.store.list().len(), w.current.clone()));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    // The layer is out of the window: nothing of it is painted or can take a touch.
+    assert!(
+        cx.debug_bounds("hs").is_none() && cx.debug_bounds("he").is_none(),
+        "the layer's handles are not in the window"
+    );
+    assert!(
+        cx.debug_bounds("selection-bar").is_none(),
+        "the layer's bar is not in the window"
+    );
+    let pencil = cx.debug_bounds("lib-new").expect("the drawer's New note");
+    phone_touch(cx, 91, gpui::TouchPhase::Started, pencil.center());
+    phone_touch(cx, 91, gpui::TouchPhase::Ended, pencil.center());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    draw(cx, &ws, (390., 844.));
+    let (after, opened, drawer) = ws.update(cx, |w, _| {
+        (w.store.list().len(), w.current.clone(), w.mobile.drawer)
+    });
+    assert!(!drawer, "the pencil's touch closes the drawer");
+    assert_ne!(opened, old, "the pencil's touch opens the new note");
+    assert_eq!(after, before + 1, "exactly one note was added");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The owner's Android crash: the finger's release reached `window.request_animation_frame()`
+/// from an event listener, where `current_view()` has no rendered view. These are raw touches,
+/// so GPUI's own recognizer supplies the phases; a 3 px jitter stays a tap on the scrim.
+#[gpui::test]
+fn phone_a_jittery_tap_and_a_swipe_close_the_drawer_without_a_panic(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody words here\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    let note = ws.read_with(cx, |w, _| w.current.clone());
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+
+    // A real finger's tap that wandered 3 px: the recognizer's 8 px slop keeps it a tap.
+    let at = point(px(350.), px(400.));
+    let jittered = at + point(px(3.), px(2.));
+    phone_touch(cx, 61, gpui::TouchPhase::Started, at);
+    phone_touch(cx, 61, gpui::TouchPhase::Moved, jittered);
+    phone_touch(cx, 61, gpui::TouchPhase::Ended, jittered);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the scrim tap closes it"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()), 0.);
+    assert!(
+        cx.debug_bounds("drawer-scrim").is_none(),
+        "the scrim is gone with the drawer"
+    );
+    assert_eq!(body_text(&ws, cx, block), before, "the note is intact");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        note,
+        "the note stays open"
+    );
+
+    // Reopen, then a quick left flick: it closes by velocity, and this release was the crash.
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(ws.read_with(cx, |w, _| w.mobile.drawer), "it opened again");
+    drawer_swipe(cx, 62, 250., 190., 500., std::time::Duration::ZERO);
+    draw(cx, &ws, (390., 844.));
+    // A flick leaves GPUI's fling steps behind. Deliver them: they must not drag the closed
+    // drawer back on screen after the finger has gone.
+    for _ in 0..24 {
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        plain_frame(cx);
+        if ran == 0 {
+            break;
+        }
+    }
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the swipe closes it"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()), 0.);
+    assert!(!ws.read_with(cx, |w, _| w.mobile.drawer_flow.has_drag()));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "the note survives the swipe"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        note,
+        "no note changed"
+    );
+    crate::design::motion::freeze(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A flick that does not cross halfway settles back open (the other half of the crash: the
+/// release's `Some(true)` branch asked for the same frame from the same illegal place).
+#[gpui::test]
+fn phone_a_swipe_that_ends_open_settles_back_open(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody words here\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()), 1.);
+
+    // The same travel, taken slowly: no flick, so it settles open by distance.
+    drawer_swipe(
+        cx,
+        71,
+        250.,
+        190.,
+        500.,
+        std::time::Duration::from_millis(400),
+    );
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.mobile.drawer, "the short swipe leaves the drawer open");
+        assert_eq!(w.mobile.drawer_flow.p(), 1., "it settles back open");
+        assert!(!w.mobile.drawer_flow.has_drag());
+    });
+    assert!(
+        cx.debug_bounds("mobile-drawer").is_some(),
+        "it is still drawn"
+    );
+    assert_eq!(body_text(&ws, cx, block), before, "the note is intact");
+    crate::design::motion::freeze(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Closing over a selected word gives the selection's bar and handles straight back, and the
+/// swipe that does it is the release that used to destroy the window.
+#[gpui::test]
+fn phone_a_swipe_close_returns_the_selection_bar_and_handles(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nalpha bravo charlie delta\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 0, 5);
+    draw(cx, &ws, (390., 844.));
+    let sel = ws.read_with(cx, |w, cx| {
+        w.editor.as_ref().expect("the note").read(cx).core.sel
+    });
+    let before = body_text(&ws, cx, block);
+    assert!(cx.debug_bounds("hs").is_some(), "the start handle is drawn");
+    assert!(cx.debug_bounds("he").is_some(), "the end handle is drawn");
+    assert!(
+        cx.debug_bounds("selection-bar").is_some(),
+        "the selection bar is drawn"
+    );
+
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let toggle = cx
+        .debug_bounds("sidebar-toggle")
+        .expect("the phone's sidebar control");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    assert!(
+        cx.debug_bounds("hs").is_none()
+            && cx.debug_bounds("he").is_none()
+            && cx.debug_bounds("selection-bar").is_none(),
+        "the drawer covers the selection's controls"
+    );
+
+    drawer_swipe(cx, 81, 250., 190., 500., std::time::Duration::ZERO);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the swipe closes it"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.mobile.drawer_flow.p()), 0.);
+    assert!(cx.debug_bounds("hs").is_some(), "the start handle is back");
+    assert!(cx.debug_bounds("he").is_some(), "the end handle is back");
+    assert!(
+        cx.debug_bounds("selection-bar").is_some(),
+        "the selection bar is back"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).core.sel
+        }),
+        sel,
+        "the selection survived"
+    );
+    assert_eq!(body_text(&ws, cx, block), before, "the note survived");
+    crate::design::motion::freeze(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A Check me that lands nothing leaves the count on the phone chip. The old notice phrase was
+/// squeezed to one character in a 36 px pill; a count never is.
+#[gpui::test]
+fn the_phone_count_chip_never_shows_a_word(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("phone-count-label").is_some(),
+        "the chip still says the note count"
+    );
+    assert!(
+        cx.debug_bounds("phone-count-notice").is_none(),
+        "no word takes the count's place"
+    );
+    let b = cx
+        .debug_bounds("phone-count")
+        .expect("the count chip is drawn");
+    assert!(b.right() <= px(390.), "the chip stays in the bar: {b:?}");
+}
+
+/// The phone drawer is the phone library: the same footer as the home screen, with Settings in
+/// the header instead of the footer.
+#[gpui::test]
+fn the_phone_drawer_has_the_librarys_footer(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    for selector in ["lib-footer", "lib-folder", "lib-new", "sb-settings"] {
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "{selector} belongs to the phone drawer"
+        );
+    }
+    let settings = cx
+        .debug_bounds("sb-settings")
+        .expect("the drawer's Settings is drawn");
+    let search = cx.debug_bounds("sb-search").expect("the drawer's search");
+    assert!(
+        settings.origin.y < search.origin.y,
+        "Settings is in the header: {settings:?} above {search:?}"
+    );
+}
+
+/// Phone drawer rows show the library's edited-time meta and are 60 px tall; the tablet drawer
+/// keeps its one-line 44 px rows.
+#[gpui::test]
+fn the_phone_drawer_rows_show_their_meta(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    let row = cx
+        .debug_bounds("active-touch-row")
+        .expect("the active drawer row is drawn");
+    assert!(
+        f32::from(row.size.height) >= 60.,
+        "a row with meta is at least 60 high: {row:?}"
+    );
+    assert!(
+        cx.debug_bounds("touch-sub").is_some(),
+        "the drawer draws the row's edited meta"
+    );
+}
+
+/// The tablet drawer keeps its own pencil + sliders footer and one-line rows.
+#[gpui::test]
+fn the_tablet_drawer_keeps_its_own_footer_and_rows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    draw(cx, &ws, (820., 1100.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (820., 1100.));
+    for selector in ["sb-footer", "sb-new", "sb-settings"] {
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "{selector} stays in the tablet drawer"
+        );
+    }
+    for selector in ["lib-footer", "lib-folder", "lib-new"] {
+        assert!(
+            cx.debug_bounds(selector).is_none(),
+            "{selector} is the phone library's, not the tablet drawer's"
+        );
+    }
+}
+
+/// The phone's Tensions card uses the whole window width and keeps its actions inside it.
+#[gpui::test]
+fn the_phone_tensions_card_fits_the_window(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
+    for _ in 0..4 {
+        draw(cx, &ws, (390., 844.));
+    }
+    let card = cx
+        .debug_bounds("gx-tension-card-0")
+        .expect("a tension card is drawn");
+    assert!(
+        card.origin.x >= px(20.) - px(0.5)
+            && card.right() <= px(370.) + px(0.5)
+            && card.size.width >= px(300.),
+        "the card fills the phone page with its margins: {card:?}"
+    );
+    let dismiss = cx
+        .debug_bounds("tn-dis-0")
+        .expect("the Dismiss action is drawn");
+    assert!(
+        dismiss.right() <= px(382.) + px(0.5) && f32::from(dismiss.size.height) >= 44.,
+        "Dismiss stays inside and is a touch target: {dismiss:?}"
+    );
+}
+
+#[gpui::test]
+fn the_phone_tensions_view_row_is_in_the_filter_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
+    draw_graph_until_ready(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("vr-All notes").is_none(),
+        "the phone has no Show/Sorted strip above the cards"
+    );
+    let _filters = cx
+        .debug_bounds("gx-filters")
+        .expect("the phone's filter button");
+    let for_sheet = ws.clone();
+    let (_, probe) = cx.add_window_view(move |_, _| TensionFilterProbe(for_sheet));
+    probe.simulate_resize(size(px(390.), px(844.)));
+    probe.run_until_parked();
+    let sheet = probe
+        .debug_bounds("gx-tensions-view-row")
+        .expect("Show/Sorted is in the filter sheet");
+    assert!(
+        probe.debug_bounds("vr-All notes").is_some(),
+        "the sheet carries the Show control"
+    );
+    assert!(
+        sheet.right() <= px(382.) + px(0.5),
+        "the sheet row fits: {sheet:?}"
+    );
+}
+
+/// The notes pill is one 48 px row in every reader state: idle, held, reading and after consent.
+/// Its mark, label and glyph tiles never leave the pill's box.
+#[gpui::test]
+fn the_phone_notes_pill_stays_one_row_in_every_state(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (390., 844.));
+    let fits = |cx: &mut VisualTestContext, state: &str| {
+        let pill = cx
+            .debug_bounds("bb-notes")
+            .unwrap_or_else(|| panic!("{state}: the notes pill is drawn"));
+        assert!(
+            (f32::from(pill.size.height) - 48.).abs() <= 0.5,
+            "{state}: the pill is one row: {pill:?}"
+        );
+        for child in ["bb-notes-mark", "bb-notes-label", "bb-notes-tiles"] {
+            let b = cx
+                .debug_bounds(child)
+                .unwrap_or_else(|| panic!("{state}: {child} is drawn"));
+            assert!(
+                b.origin.x >= pill.origin.x - px(0.5)
+                    && b.right() <= pill.right() + px(0.5)
+                    && b.origin.y >= pill.origin.y - px(0.5)
+                    && b.bottom() <= pill.bottom() + px(0.5),
+                "{state}: {child} leaves the pill: {b:?} in {pill:?}"
+            );
+        }
+    };
+
+    ws.update(cx, |w, cx| {
+        w.reader.consent_held = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "idle");
+
+    ws.update(cx, |w, cx| {
+        w.reader.consent_held = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "held");
+
+    ws.update(cx, |w, cx| {
+        w.reader.consent_held = false;
+        w.reader_check_me(cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "reading");
+
+    for _ in 0..6 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (390., 844.));
+    fits(cx, "after consent");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The phone library footer gives the library name a readable share while keeping the file count
+/// and both controls whole.
+#[gpui::test]
+fn the_phone_library_footer_keeps_the_name_and_count(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        w.mobile.notify_layer(cx);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let name = cx
+        .debug_bounds("lib-foot-name")
+        .expect("the library name is drawn");
+    let count = cx
+        .debug_bounds("lib-foot-count")
+        .expect("the file count is drawn");
+    assert!(
+        f32::from(name.size.width) >= 40.,
+        "the name gets a readable share, not an ellipsis alone: {name:?}"
+    );
+    assert!(
+        f32::from(count.size.width) >= 50.,
+        "the file count stays whole: {count:?}"
+    );
+    assert!(
+        name.right() <= count.left() + px(0.5),
+        "the name ends before the count: {name:?} {count:?}"
+    );
+}

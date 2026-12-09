@@ -3,8 +3,8 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    QA71_TALENT, draw, note_place, open_library, open_with_note, open_with_text, painted_frame,
-    select_words,
+    QA71_TALENT, block_with_text, body_text, caret_point, draw, note_place, open_library,
+    open_with_note, open_with_text, painted_frame, quotes_of, select_text, select_words, shape_of,
 };
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
@@ -487,4 +487,142 @@ fn a_new_note_starts_in_the_title(cx: &mut TestAppContext) {
             "the caret is in the title"
         );
     });
+}
+
+/// A chip is one inline box: even at a wrap point its words stay on one row and carry one fill
+/// (`design/mockup.html`'s `white-space: nowrap`). The desktop and phone widths both get a chip
+/// that starts near a row's end.
+#[gpui::test]
+fn a_wikilink_chip_never_breaks_across_rows(cx: &mut TestAppContext) {
+    for (size, words) in [((1440., 900.), 20), ((390., 844.), 9)] {
+        let text = format!(
+            "# N\n\n{}[[A thought about umbrellas]] and some more words to finish it.\n",
+            "word ".repeat(words)
+        );
+        let (ws, cx) = open_with_text(cx, &text);
+        draw(cx, &ws, size);
+        let (painted, glyphs) = painted_frame(&ws, cx);
+        let wiki: Vec<_> = painted
+            .iter()
+            .filter(|(_, kind, ..)| *kind == "wiki")
+            .collect();
+        assert_eq!(wiki.len(), 1, "one chip fill at {size:?}: {wiki:?}");
+        let top = wiki[0].3.top();
+        assert!(
+            wiki.iter().all(|(_, _, _, at, _)| at.top() == top),
+            "the chip stays on one row at {size:?}: {wiki:?}"
+        );
+        let block = wiki[0].0;
+        let span = wiki[0].2.clone();
+        let on_row: Vec<_> = glyphs
+            .iter()
+            .filter(|(b, i, g)| *b == block && span.contains(i) && g.top() > top)
+            .collect();
+        assert!(
+            on_row.iter().all(|(_, _, g)| g.top() == on_row[0].2.top()),
+            "every chip glyph is on the chip's row at {size:?}"
+        );
+    }
+}
+
+/// Pixel QA: dragging the first word of a two-word highlight leaves the second
+/// word highlighted where it stayed, and one undo restores the whole highlight.
+#[gpui::test]
+fn dragging_part_of_a_highlight_leaves_the_rest_and_undo_restores_it(cx: &mut TestAppContext) {
+    use crate::design::motion;
+    motion::set_test_level(Some(motion::Level::Off));
+    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let note = "# N\n\nsample libra four\n\nsix seven eight\n";
+    let (ws, cx) = open_with_text(cx, note);
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "sample libra");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_highlight(window, cx)));
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    let before_quotes = quotes_of(&ws, cx);
+    let before_shape = ws.read_with(cx, |w, _| shape_of(w));
+    assert_eq!(before_shape.0, 1, "one highlight before the move");
+    assert!(
+        before_quotes
+            .iter()
+            .any(|(_, q)| q.trim() == "sample libra"),
+        "the highlight covers both words: {before_quotes:?}"
+    );
+
+    let source = block_with_text(&ws, cx, "sample libra");
+    let target = block_with_text(&ws, cx, "six seven");
+    let at = body_text(&ws, cx, source)
+        .find("sample")
+        .expect("the moved word");
+    select_text(&ws, cx, source, at, at + "sample".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(
+        press + point(px(20.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    let slot = body_text(&ws, cx, target)
+        .find("six")
+        .expect("the target word");
+    let aim = caret_point(&ws, cx, target, slot) + point(px(1.), px(6.));
+    cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        body_text(&ws, cx, target).contains("sample"),
+        "the run landed in the target: {:?}",
+        body_text(&ws, cx, target)
+    );
+    let after = quotes_of(&ws, cx);
+    assert!(
+        after.iter().any(|(_, q)| q.trim() == "libra"),
+        "the word that stayed keeps its highlight: {after:?}"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| shape_of(w)).2,
+        0,
+        "no annotation detaches"
+    );
+
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, _| {
+            assert!(e.core.undo(), "the move is one undo step")
+        });
+    });
+    ws.update_in(cx, |w, window, cx| w.reader_changed(window, cx));
+    for _ in 0..4 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, source),
+        "sample libra four",
+        "undo restores the source text"
+    );
+    assert_eq!(
+        quotes_of(&ws, cx),
+        before_quotes,
+        "undo restores the whole highlight"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| shape_of(w)),
+        before_shape,
+        "undo restores every annotation"
+    );
+    motion::freeze(None);
+    motion::set_test_level(None);
 }
