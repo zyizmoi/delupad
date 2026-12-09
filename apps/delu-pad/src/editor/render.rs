@@ -710,7 +710,7 @@ impl R<'_> {
     fn spec_for(&self, b: &Block, env: Env) -> TextSpec {
         self.ed.spec_for_block(b, env)
     }
-    pub(super) fn text_el(
+    fn text_el_inner(
         &self,
         id: BlockId,
         text: &RichText,
@@ -729,6 +729,7 @@ impl R<'_> {
         } else {
             self.ed.text_drag_preview(id)
         };
+        let doc_text = text.text.as_str();
         let text = preview.map_or(text, |p| &p.text);
         spec.link_underline = !bm && self.focused && sel.head.block == id;
         // Vim's Visual covers the character under the caret, and the caret stays shown in it.
@@ -815,15 +816,35 @@ impl R<'_> {
             block_caret: !self.ghost && self.ed.vim_block_caret(),
             line_select: visual && self.ed.vim.is_visual_line(),
             highlight: None,
-            found: if self.ghost || preview.is_some() {
+            found: if self.ghost {
                 vec![]
             } else {
-                self.ed.find_hits(id)
+                let hits = self.ed.find_hits(id);
+                match preview {
+                    Some(p) => hits
+                        .into_iter()
+                        .filter_map(|(range, current)| {
+                            p.map_range(range, doc_text, &p.text.text)
+                                .map(|range| (range, current))
+                        })
+                        .collect(),
+                    None => hits,
+                }
             },
-            marks: if self.ghost || preview.is_some() {
+            marks: if self.ghost {
                 vec![]
             } else {
-                self.ed.margin.marks(id.0)
+                let marks = self.ed.margin.marks(id.0);
+                match preview {
+                    Some(p) => marks
+                        .into_iter()
+                        .filter_map(|m| {
+                            p.map_range(m.range.clone(), doc_text, &p.text.text)
+                                .map(|range| crate::delu_reader::marks::Mark { range, ..m })
+                        })
+                        .collect(),
+                    None => marks,
+                }
             },
             mark_active: self.ed.margin.active.clone(),
             mark_sink: Some(self.ed.margin.painted.clone()),
@@ -845,7 +866,7 @@ impl R<'_> {
 
     /// The code column. Unwrapped code scrolls sideways in it, with the wide
     /// table's thin scrollbar in the padding `below` the last line (#161).
-    fn code_column(&self, id: BlockId, wrap: bool, el: RichTextElement, below: f32) -> AnyElement {
+    fn code_column(&self, id: BlockId, wrap: bool, el: AnyElement, below: f32) -> AnyElement {
         if wrap {
             return div()
                 .flex_1()
@@ -872,10 +893,7 @@ impl R<'_> {
                     .flex()
                     .overflow_x_scroll()
                     .track_scroll(&scroll)
-                    .child(RichTextElement {
-                        fit_content: true,
-                        ..el
-                    }),
+                    .child(el),
             )
             .child(
                 super::scrollbar::table_scrollbar(scroll, bar)
@@ -1229,19 +1247,43 @@ impl R<'_> {
         )
     }
 
-    /// The block's normal element, plus (while a same-block drag is held) its
+    /// The block's text element, finished with the held preview's stable
+    /// companion when this block is the drag source. Every text path goes
+    /// through here so a caller cannot paint a preview without its stable
+    /// layout (the list rows used to: their slots read the pre-lift text).
+    fn text_el(
+        &self,
+        id: BlockId,
+        text: &RichText,
+        spec: TextSpec,
+        align: Align,
+        placeholder: Option<SharedString>,
+        finish: impl FnOnce(&mut RichTextElement),
+    ) -> AnyElement {
+        let mut el = self.text_el_inner(id, text, spec.clone(), align, placeholder);
+        finish(&mut el);
+        self.preview_wrap(id, spec, align, el)
+    }
+
+    /// The normal text element plus (while a same-block drag is held) its
     /// stable companion: the paragraph without the run, measured for the slot
     /// hit test and painted nowhere. Both use the normal text path and cache.
-    fn preview_wrap(&self, b: &Block, env: Env, el: RichTextElement) -> AnyElement {
+    fn preview_wrap(
+        &self,
+        id: BlockId,
+        spec: TextSpec,
+        align: Align,
+        el: RichTextElement,
+    ) -> AnyElement {
         if self.ghost {
             return el.into_any_element();
         }
-        let Some(p) = self.ed.text_drag_preview(b.id) else {
+        let Some(p) = self.ed.text_drag_preview(id) else {
             return el.into_any_element();
         };
-        let mut stable = self.text_el(b.id, &b.text, self.spec_for(b, env), b.align, None);
+        let mut stable = self.text_el_inner(id, &p.stable, spec, align, None);
         stable.text = p.stable.clone();
-        stable.cache_id = Some(b.id);
+        stable.cache_id = Some(id);
         stable.paint_glyphs = false;
         stable.place_equations = false;
         stable.tint = None;
@@ -1257,6 +1299,8 @@ impl R<'_> {
         stable.found.clear();
         stable.marks.clear();
         stable.placeholder = None;
+        stable.fit_content = el.fit_content;
+        stable.scroll = el.scroll.clone();
         div()
             .relative()
             .child(el)
@@ -1286,14 +1330,15 @@ impl R<'_> {
             _ => None,
         };
         let (lh, size, weight) = (spec.line_height, spec.size, spec.weight);
-        let mut el = self.text_el(b.id, &b.text, spec, b.align, placeholder);
         // A doc whose only block is empty shows the "first-line placeholder"
         // instead: #8f959e (measured) and 2px in from the content edge.
-        if matches!(b.kind, BlockKind::Text) && self.only_empty_block(b) {
-            el.placeholder_color = Some(Theme::text_placeholder());
-            el.placeholder_dx = 2.;
-        }
-        let el = self.preview_wrap(b, env, el);
+        let only_empty = matches!(b.kind, BlockKind::Text) && self.only_empty_block(b);
+        let el = self.text_el(b.id, &b.text, spec, b.align, placeholder, |el| {
+            if only_empty {
+                el.placeholder_color = Some(Theme::text_placeholder());
+                el.placeholder_dx = 2.;
+            }
+        });
         let BlockKind::Heading { .. } = b.kind else {
             return div()
                 .child(el)
@@ -1393,7 +1438,7 @@ impl R<'_> {
             Some(w) => div().w(w).into_any_element(),
             None => self.ed.list_marker(b, siblings, idx, env, cx),
         };
-        let el = self.text_el(b.id, &b.text, spec, b.align, None);
+        let el = self.text_el(b.id, &b.text, spec, b.align, None, |_| {});
         // To-do rows get a faint 4px-rounded fill while hovered or holding the caret.
         let todo = matches!(b.kind, BlockKind::Todo { .. });
         let core = &self.ed.core;
@@ -1482,11 +1527,13 @@ impl R<'_> {
             v
         };
         let text = b.text.text.clone();
-        let mut el = self.text_el(id, &b.text, spec, Align::Left, None);
-        if lang != "Plain Text" {
-            let lang = lang.to_string();
-            el.highlight = Some(Box::new(move |t| crate::highlight::spans(&lang, t)));
-        }
+        let highlight_lang = (lang != "Plain Text").then(|| lang.to_string());
+        let el = self.text_el(id, &b.text, spec, Align::Left, None, |el| {
+            if let Some(lang) = highlight_lang {
+                el.highlight = Some(Box::new(move |t| crate::highlight::spans(&lang, t)));
+            }
+            el.fit_content = !wrap;
+        });
         // Header: fold triangle, caption at x 29, then the toolbar (22 tall,
         // right-aligned), revealed on hover / while editing.
         let editing = self.focused && self.ed.core.sel.head.block == id;
@@ -2245,6 +2292,7 @@ impl Editor {
                                 spec,
                                 Align::Left,
                                 Some(crate::settings::text("请输入标题").into()),
+                                |_| {},
                             ))),
                     )
                     // focus on a touch layout drops the chips row (design/mockup-mobile.html `.is-focus .row--props`)
@@ -3813,14 +3861,15 @@ impl R<'_> {
             _ => None,
         };
         let (lh, size, weight) = (spec.line_height, spec.size, spec.weight);
-        let mut el = self.text_el(b.id, &b.text, spec, b.align, placeholder);
         // A doc whose only block is empty shows the "first-line placeholder"
         // instead: #8f959e (measured) and 2px in from the content edge.
-        if matches!(b.kind, BlockKind::Text) && self.only_empty_block(b) {
-            el.placeholder_color = Some(Theme::text_placeholder());
-            el.placeholder_dx = 2.;
-        }
-        let el = self.preview_wrap(b, env, el);
+        let only_empty = matches!(b.kind, BlockKind::Text) && self.only_empty_block(b);
+        let el = self.text_el(b.id, &b.text, spec, b.align, placeholder, |el| {
+            if only_empty {
+                el.placeholder_color = Some(Theme::text_placeholder());
+                el.placeholder_dx = 2.;
+            }
+        });
         let BlockKind::Heading { .. } = b.kind else {
             return div()
                 .child(el)
@@ -3971,7 +4020,7 @@ impl R<'_> {
                     .into_any_element()
             }
         };
-        let el = self.text_el(b.id, &b.text, spec, b.align, None);
+        let el = self.text_el(b.id, &b.text, spec, b.align, None, |_| {});
         // To-do rows get a faint 4px-rounded fill while hovered or holding the caret.
         let todo = matches!(b.kind, BlockKind::Todo { .. });
         let core = &self.ed.core;
@@ -4052,11 +4101,13 @@ impl R<'_> {
             v
         };
         let text = b.text.text.clone();
-        let mut el = self.text_el(id, &b.text, spec, Align::Left, None);
-        if lang != "Plain Text" {
-            let lang = lang.to_string();
-            el.highlight = Some(Box::new(move |t| crate::highlight::spans(&lang, t)));
-        }
+        let highlight_lang = (lang != "Plain Text").then(|| lang.to_string());
+        let el = self.text_el(id, &b.text, spec, Align::Left, None, |el| {
+            if let Some(lang) = highlight_lang {
+                el.highlight = Some(Box::new(move |t| crate::highlight::spans(&lang, t)));
+            }
+            el.fit_content = !wrap;
+        });
         // Header: fold triangle, caption at x 29, then the toolbar (22 tall,
         // right-aligned), revealed on hover / while editing.
         let editing = self.focused && self.ed.core.sel.head.block == id;

@@ -19497,3 +19497,18 @@ fn text_drag_f3_escape_undo_then_the_same_drag_on_a_fresh_note(cx: &mut TestAppC
     );
     crate::design::motion::set_test_level(None);
 }
+
+#[gpui::test]
+fn text_drag_visits_blocks_on_playful(cx: &mut TestAppContext) {
+    text_drag_visits_blocks(cx, crate::design::motion::Level::Playful);
+}
+
+#[gpui::test]
+fn text_drag_visits_blocks_on_gentle(cx: &mut TestAppContext) {
+    text_drag_visits_blocks(cx, crate::design::motion::Level::Gentle);
+}
+
+#[gpui::test]
+fn text_drag_visits_blocks_off(cx: &mut TestAppContext) {
+    text_drag_visits_blocks(cx, crate::design::motion::Level::Off);
+}
