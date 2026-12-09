@@ -1496,9 +1496,7 @@ impl Workspace {
         };
         let model = run.request().model.model.clone();
         let mock = self.reader.mock;
-        let Some(key) = self.reader.note_key().map(str::to_owned) else {
-            return;
-        };
+        let key = self.reader_key_for(run.path().as_str());
         let (cancel, cancelled) = futures::channel::oneshot::channel::<()>();
         self.reader.runs.insert(
             key.clone(),
@@ -1780,6 +1778,7 @@ impl Workspace {
         // A note deleted while its check was out has no line left and no result to store: the run
         // is settled as failed (nothing is written, no note file is made again).
         let live = self.entries.iter().any(|e| e.id == key);
+        let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
         let mut trouble = None;
         let mut landed_cards = 0;
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
@@ -1798,11 +1797,30 @@ impl Workspace {
         } else if live {
             trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
         }
+        if trouble.is_none()
+            && let Some(why) = failed_call.as_deref()
+        {
+            trouble = Some(why.to_owned());
+        }
         // The line is the run's own note's: a failure waits for that note on return, and a note
         // that is not on screen never shows this run as its own.
         match &trouble {
             Some(why) => self.reader_trouble_at(key, why.clone(), cx),
             None => self.reader.set_line_at(key, None),
+        }
+        // A manual failure is also a toast with one action the person can choose. Nothing retries
+        // on its own: a background read failing while someone writes stays on its note's line.
+        if manual
+            && live
+            && let Some(why) = trouble.clone()
+        {
+            let ws = cx.entity().downgrade();
+            let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why)
+                .worried()
+                .action("Try again", move |_window, cx| {
+                    let _ = ws.update(cx, |w, cx| w.reader_check_me(cx));
+                });
+            self.show_toast_with(toast, cx);
         }
         let failed = trouble.is_some();
         if open {
@@ -1855,6 +1873,33 @@ impl Workspace {
         }
         self.reader.prune_parked();
         self.reader_evaluate(cx);
+    }
+
+    /// Test seam: settle a run the engine has already dropped, to pin the failure line.
+    #[cfg(test)]
+    pub(crate) fn reader_finish_for_test(
+        &mut self,
+        key: &str,
+        run: delu_reader::PendingRun,
+        model: &str,
+        task: &'static str,
+        ms: u64,
+        result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.reader_finish(key, run, model, task, ms, result, cx);
+    }
+
+    /// Test seam: put a run in flight so the engine settles it as discarded rather than lost.
+    #[cfg(test)]
+    pub(crate) fn seed_run_for_test(&mut self, key: &str) {
+        self.reader.runs.insert(
+            key.to_owned(),
+            super::state::Run {
+                top: self.reader.top.clone(),
+                ..super::state::Run::default()
+            },
+        );
     }
 
     /// Clears a check's end notice after [`super::state::NOTICE_MS`]. One timer, and no frame is

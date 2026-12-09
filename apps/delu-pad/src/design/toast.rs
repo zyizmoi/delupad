@@ -687,3 +687,25 @@ pub(crate) fn titles(cx: &mut App) -> Vec<String> {
         .flat_map(|s| s.live.iter().map(|l| l.toast.title.to_string()))
         .collect()
 }
+
+/// Clicks a toast action by its label (tests). Returns false when no such action is up.
+#[cfg(test)]
+pub(crate) fn click_action(window: &mut Window, cx: &mut App, label: &str) -> bool {
+    let action = {
+        let toaster = cx.default_global::<Toaster>();
+        toaster.stacks.values().find_map(|s| {
+            s.live.iter().rev().find_map(|l| {
+                l.toast
+                    .action
+                    .as_ref()
+                    .filter(|a| a.0.to_string() == label)
+                    .map(|a| a.1.clone())
+            })
+        })
+    };
+    let Some(action) = action else {
+        return false;
+    };
+    window.defer(cx, move |window, cx| action(window, cx));
+    true
+}
