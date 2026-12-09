@@ -264,12 +264,14 @@ pub struct Editor {
     pub dragging: bool,
     /// A run lifted by a pointer press inside the selection (`text_drag`).
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
+    /// The glide home after a held drag ended (paint only).
+    pub(super) text_landing: Option<super::text_drag::TextLanding>,
     /// The animated re-wrap of a width change (`reflow_anim`): the visible rows' per-word glide.
     pub(super) reflow: Rc<RefCell<super::reflow_anim::ReflowAnim>>,
     /// Page rows of the held text drag's gap blocks, resolved once per frame: the row shift is
     /// read from these instead of scanning the page for every block and table cell drawn in a
     /// row (`text_drag::gap_rows`).
-    pub(super) paint_gap_rows: std::cell::Cell<[usize; 3]>,
+    pub(super) paint_gap_rows: std::cell::Cell<[usize; 4]>,
     /// A touch long press lifted the selection; the finger moves the run.
     pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
@@ -665,8 +667,9 @@ impl Editor {
             marked: None,
             dragging: false,
             text_drag: None,
+            text_landing: None,
             reflow: Rc::new(RefCell::new(super::reflow_anim::ReflowAnim::default())),
-            paint_gap_rows: std::cell::Cell::new([usize::MAX; 3]),
+            paint_gap_rows: std::cell::Cell::new([usize::MAX; 4]),
             touch_lift: false,
             marquee: None,
             long_press: false,
@@ -1084,6 +1087,7 @@ impl Editor {
     }
 
     pub(super) fn set_caret(&mut self, p: Pos, extend: bool) {
+        self.end_text_landing();
         self.core.clear_extras();
         self.core.cell_sel = None;
         self.caret_row_end = None;
@@ -3750,6 +3754,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        // A new press lands the previous drop: its glide home ends and the
+        // next frame paints the settled layout.
+        self.end_text_landing();
         // A second press is the release for a drag whose pointerup was lost.
         if self.text_drag.is_some() {
             return self.drop_text_drag(Some(ev.position), window, cx);

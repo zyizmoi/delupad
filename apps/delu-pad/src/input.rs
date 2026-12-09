@@ -915,6 +915,8 @@ impl Render for TextField {
             paint_glyphs: true,
             place_equations: true,
             tint: None,
+            preview_glide: None,
+            landing_glide: None,
             show_caret: focused && !self.hide_caret && self.sel.is_empty(),
             block_caret: false,
             line_select: false,
