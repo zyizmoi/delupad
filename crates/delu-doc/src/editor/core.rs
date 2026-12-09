@@ -599,6 +599,89 @@ pub struct MovePreview {
     pub offset_map: Vec<(Range<usize>, isize)>,
 }
 
+/// The post-move document as one value. The held frame paints these blocks;
+/// the drop commits the same blocks and edits, so the two cannot disagree.
+#[derive(Clone, Debug)]
+pub struct MoveFrame {
+    /// All affected blocks after the move, in document order, with their real
+    /// ids, kinds and children.
+    pub blocks: Vec<Block>,
+    /// The affected blocks after the deletion only: the hit-test text for each
+    /// affected id, never the pre-lift layout.
+    pub stable: Vec<(BlockId, RichText)>,
+    /// How the page substitutes this frame without rebuilding the note:
+    /// replace a block, skip a removed block, or insert new blocks after an
+    /// anchor. A cross move edits two non-adjacent regions, so this is a list.
+    pub edits: Vec<FrameEdit>,
+    /// The carried run's ranges in [`Self::blocks`], for the tint.
+    pub carried: Vec<(BlockId, Range<usize>)>,
+    /// The selection the commit leaves.
+    pub selection: (Pos, Pos),
+    /// The one old-to-new map the preview and the sidecar write share.
+    pub map: MoveMap,
+}
+
+/// One substitution in a [`MoveFrame`].
+#[derive(Clone, Debug)]
+pub enum FrameEdit {
+    /// Replace the block with this id by the frame's block.
+    Replace { id: BlockId, block: Block },
+    /// A source block removed by the move (its children are lifted).
+    Skip { id: BlockId },
+    /// Insert blocks after this anchor, in order.
+    InsertAfter { after: BlockId, blocks: Vec<Block> },
+}
+
+/// The one rule that maps marks, anchors and find hits through a move.
+/// Filled by [`Core::plan_move_frame`] from the plan's own text traces.
+#[derive(Clone, Debug, Default)]
+pub struct MoveMap {
+    blocks: Vec<BlockTrace>,
+    rehome: Vec<MarkRehome>,
+}
+
+#[derive(Clone, Debug)]
+struct BlockTrace {
+    id: BlockId,
+    #[allow(
+        dead_code,
+        reason = "the mark-hull rule reads the old and stable text in step 3"
+    )]
+    old: RichText,
+    #[allow(
+        dead_code,
+        reason = "the mark-hull rule reads the old and stable text in step 3"
+    )]
+    stable: RichText,
+    new: RichText,
+}
+
+#[derive(Clone, Debug)]
+struct MarkRehome {
+    id: BlockId,
+    from: Range<usize>,
+    to: (BlockId, Range<usize>),
+}
+
+impl MoveMap {
+    /// Map one annotation range from the document before the move to the
+    /// block and range in the frame. The rich rule and its edge cases live in
+    /// the slice that wires the sidecar; until then an untouched mark keeps
+    /// its place and a removed block is refused.
+    #[must_use]
+    pub fn mark_range(&self, id: BlockId, range: Range<usize>) -> Option<(BlockId, Range<usize>)> {
+        if let Some(re) = self.rehome.iter().find(|r| r.id == id && r.from == range) {
+            return Some(re.to.clone());
+        }
+        let trace = self.blocks.iter().find(|t| t.id == id)?;
+        if range.end <= trace.new.text.len() && trace.new.text.get(range.clone()).is_some() {
+            Some((id, range))
+        } else {
+            None
+        }
+    }
+}
+
 /// A validated move, ready to commit: the ordered source, the mapped
 /// destination, the two seams and the carried blocks. Built by
 /// [`Self::plan_move_op`]; consumed by [`Self::commit_move_op`]. The
@@ -2199,9 +2282,8 @@ impl Core {
     }
 
     /// Commit a planned move on this document. No checkpoint: the caller
-    /// takes the undo snapshot. Shared by [`Self::move_range`] and
-    /// [`Self::apply_move`], so the preview and the drop join seams with one
-    /// piece of code.
+    /// takes the undo snapshot. The keyboard paths use the same edit as before;
+    /// the drag uses [`Self::commit_move_frame`] with its stored frame.
     fn commit_move_op(&mut self, op: MoveOp) -> Option<(Pos, Pos)> {
         let mapped = self.delete_move_op(&op)?;
         self.paste_move_op(op, mapped)
@@ -2407,6 +2489,129 @@ impl Core {
             selection: (scratch.sel.anchor, scratch.sel.head),
             offset_map,
         })
+    }
+}
+
+impl Core {
+    /// The affected blocks between the source and the destination, in document
+    /// order, with one entry per id. The plan and the page read the same set.
+    fn move_affected_ids(&self, source: (Pos, Pos), to: Pos) -> Vec<BlockId> {
+        let us = self.units();
+        let (s, e) = self.ordered_points(source.0, source.1, &us);
+        let (Some(si), Some(ei), Some(ti)) = (
+            self.unit_index(&us, s.block),
+            self.unit_index(&us, e.block),
+            self.unit_index(&us, to.block),
+        ) else {
+            return Vec::new();
+        };
+        let lo = si.min(ei).min(ti);
+        let hi = si.max(ei).max(ti);
+        let mut ids = Vec::new();
+        for u in &us[lo..=hi] {
+            if !ids.contains(&u.id) {
+                ids.push(u.id);
+            }
+        }
+        ids
+    }
+
+    /// Plan the post-move document without touching this one. The same
+    /// deletion, paste and join path builds the preview and the drop's edit.
+    pub fn plan_move_frame(&self, source: (Pos, Pos), to: Pos) -> Option<MoveFrame> {
+        let preview = self.apply_move(source, to)?;
+        let old_ids = self.move_affected_ids(source, to);
+        let blocks: Vec<Block> = preview
+            .blocks
+            .iter()
+            .map(|(id, text, kind)| {
+                let mut block = self.block(*id).cloned().unwrap_or_else(|| {
+                    Block::new(kind.clone().unwrap_or(BlockKind::Text), text.clone())
+                });
+                block.id = *id;
+                block.text = text.clone();
+                if let Some(kind) = kind {
+                    block.kind = kind.clone();
+                }
+                block
+            })
+            .collect();
+        let mut edits = Vec::new();
+        let mut anchor = to.block;
+        for id in &old_ids {
+            if let Some(block) = blocks.iter().find(|b| b.id == *id) {
+                edits.push(FrameEdit::Replace {
+                    id: *id,
+                    block: block.clone(),
+                });
+                anchor = *id;
+            } else {
+                edits.push(FrameEdit::Skip { id: *id });
+            }
+        }
+        for block in &blocks {
+            if !old_ids.contains(&block.id) {
+                edits.push(FrameEdit::InsertAfter {
+                    after: anchor,
+                    blocks: vec![block.clone()],
+                });
+                anchor = block.id;
+            }
+        }
+        let traces = old_ids
+            .iter()
+            .map(|id| BlockTrace {
+                id: *id,
+                old: self.text_of(*id).cloned().unwrap_or_default(),
+                stable: preview
+                    .stable
+                    .iter()
+                    .find(|(i, _)| i == id)
+                    .map(|(_, t)| t.clone())
+                    .unwrap_or_default(),
+                new: blocks
+                    .iter()
+                    .find(|b| b.id == *id)
+                    .map(|b| b.text.clone())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        Some(MoveFrame {
+            blocks,
+            stable: preview.stable,
+            edits,
+            carried: preview.carried,
+            selection: preview.selection,
+            map: MoveMap {
+                blocks: traces,
+                rehome: Vec::new(),
+            },
+        })
+    }
+
+    /// Commit exactly the stored frame. No second hit test and no recomputed
+    /// move: the value the writer saw while held is the value saved.
+    pub fn commit_move_frame(&mut self, frame: &MoveFrame) -> Option<(Pos, Pos)> {
+        self.checkpoint(EditKind::Other);
+        self.break_coalescing();
+        for edit in &frame.edits {
+            match edit {
+                FrameEdit::Replace { id, block } => {
+                    if let Some(current) = self.block_mut(*id) {
+                        *current = block.clone();
+                    }
+                }
+                FrameEdit::Skip { id } => self.remove_lift(*id),
+                FrameEdit::InsertAfter { after, blocks } => {
+                    self.insert_all_after(*after, blocks.clone());
+                }
+            }
+        }
+        self.sel = Selection {
+            anchor: frame.selection.0,
+            head: frame.selection.1,
+        };
+        Some((self.sel.anchor, self.sel.head))
     }
 }
 /// A validated multi-block move. The preview and the drop both execute it:
@@ -11085,5 +11290,87 @@ mod tests {
         c.delete_selection();
         assert_eq!(text(&c, a), " beta ");
         assert_eq!(c.selections().len(), 2);
+    }
+
+    /// Slice 4 step 1: the held frame is the stored value the drop commits,
+    /// not a second computation. The affected blocks keep their real ids.
+    #[test]
+    fn move_frame_is_the_value_the_drop_commits() {
+        let base = doc("<title>t</title><p>alpha beta gamma</p><p>one two three</p>");
+        let (a, b) = (id(&base, 1), id(&base, 2));
+        let source = (Pos::new(a, 6), Pos::new(a, 10));
+        let to = Pos::new(b, 4);
+        let plan = base.clone();
+        let frame = plan
+            .plan_move_frame(source, to)
+            .expect("a planned cross-block move");
+        let texts: Vec<_> = frame
+            .blocks
+            .iter()
+            .map(|b| (b.id, b.text.plain_text()))
+            .collect();
+        assert_eq!(texts[0], (a, "alpha gamma".into()));
+        assert_eq!(texts[1], (b, "one beta two three".into()));
+        assert!(
+            frame.edits.iter().any(|e| matches!(
+                e,
+                crate::editor::core::FrameEdit::Replace { id, .. } if *id == b
+            )),
+            "the target is replaced by the frame's block"
+        );
+        let mut committed = base.clone();
+        let sel = committed
+            .commit_move_frame(&frame)
+            .expect("the stored frame commits");
+        assert_eq!(sel, frame.selection);
+        assert_eq!(text(&committed, a), "alpha gamma");
+        assert_eq!(text(&committed, b), "one beta two three");
+        assert_eq!(base.doc, plan.doc, "planning never edits the document");
+    }
+
+    /// Slice 4 step 1: a multi-block frame is a list of edits, not a `\n`
+    /// splice. The carried blocks keep their ids through plan and commit.
+    #[test]
+    fn move_frame_multi_block_keeps_paragraphs_and_ids() {
+        let base = doc("<title>t</title><p>alpha beta</p><p>gamma delta</p><p>one two</p>");
+        let (a, b, c) = (id(&base, 1), id(&base, 2), id(&base, 3));
+        let source = (Pos::new(a, 6), Pos::new(b, 5));
+        let to = Pos::new(c, 4);
+        let frame = base
+            .plan_move_frame(source, to)
+            .expect("a planned multi-block move");
+        let ids: Vec<_> = frame.blocks.iter().map(|b| b.id).collect();
+        assert!(ids.contains(&a), "the source head keeps its id");
+        assert!(ids.contains(&b), "the source tail keeps its id");
+        let mut committed = base.clone();
+        committed
+            .commit_move_frame(&frame)
+            .expect("the frame commits");
+        assert_eq!(text(&committed, a), "alpha");
+        assert_eq!(text(&committed, b), "delta");
+        assert_eq!(text(&committed, c), "one");
+        let after: Vec<_> = committed
+            .units()
+            .into_iter()
+            .filter(|u| u.text)
+            .map(|u| (u.id, text(&committed, u.id)))
+            .collect();
+        assert!(after.contains(&(a, "alpha".into())));
+        assert!(after.contains(&(b, "delta".into())));
+        assert!(
+            after.iter().any(|(_, t)| t == "beta") && after.iter().any(|(_, t)| t == "gamma"),
+            "the carried run keeps its paragraph break"
+        );
+        let texts: Vec<_> = committed
+            .doc
+            .blocks
+            .iter()
+            .map(|b| b.text.plain_text())
+            .collect();
+        assert_eq!(
+            texts,
+            ["alpha", "delta", "one", "beta", "gamma", "two"],
+            "every paragraph survives the move in order"
+        );
     }
 }
