@@ -444,6 +444,13 @@ pub enum Decoration {
     /// edge (the right edge for a right-to-left line). The row keeps an invisible copy so the
     /// text starts at the same place.
     LineMark {
+        /// Insets from the row's left and right edges (the text column's margins): a
+        /// left-reading mark starts at `left`, a right-reading one ends at `width - right`.
+        left: Pixels,
+        right: Pixels,
+        /// The row's collapsed margin above the block: the first line starts this far
+        /// below the row top, and the mark centres on it.
+        gap: Pixels,
         rtl: bool,
         line_height: Pixels,
         /// The mark's flex margin on the text side: the row's spacer is this wider than the
@@ -595,6 +602,9 @@ impl Element for NotePageElement {
                             decs.push((el, point(offset.x, offset.y + shift)));
                         }
                         Decoration::LineMark {
+                            left,
+                            right,
+                            gap,
                             rtl,
                             line_height,
                             trailing,
@@ -608,11 +618,11 @@ impl Element for NotePageElement {
                             );
                             mark_width = Some(measured.width + trailing);
                             let x = if rtl {
-                                (width - measured.width).max(px(0.))
+                                (width - right - measured.width).max(px(0.))
                             } else {
-                                px(0.)
+                                left
                             };
-                            let y = ((line_height - measured.height) / 2.).max(px(0.));
+                            let y = gap + ((line_height - measured.height) / 2.).max(px(0.));
                             decs.push((el, point(x, y + shift)));
                         }
                     }
@@ -672,6 +682,9 @@ impl Element for NotePageElement {
                             decs.push((el, point(offset.x, offset.y + shift)));
                         }
                         Decoration::LineMark {
+                            left,
+                            right,
+                            gap,
                             rtl,
                             line_height,
                             trailing,
@@ -685,11 +698,11 @@ impl Element for NotePageElement {
                             );
                             mark_width = Some(measured.width + trailing);
                             let x = if rtl {
-                                (width - measured.width).max(px(0.))
+                                (width - right - measured.width).max(px(0.))
                             } else {
-                                px(0.)
+                                left
                             };
-                            let y = ((line_height - measured.height) / 2.).max(px(0.));
+                            let y = gap + ((line_height - measured.height) / 2.).max(px(0.));
                             decs.push((el, point(x, y + shift)));
                         }
                     }
