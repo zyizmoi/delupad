@@ -563,8 +563,8 @@ impl Cadence {
         }
     }
 
-    /// The reader mode this cadence runs. One table: the top bar's menu, the settings control and
-    /// the bridge all go through it (B2-10).
+    /// The reader mode this cadence runs. One table: the settings control, the palette commands
+    /// and the bridge all go through it (B2-10).
     #[must_use]
     pub fn mode(self) -> delu_ai::Mode {
         match self {
