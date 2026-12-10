@@ -266,14 +266,14 @@ pub struct Editor {
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
     /// A drop's old/new paragraph, handed to the reader once the mirror sees the edit.
     pub(super) pending_move: Option<super::text_drag::MovedRun>,
-    /// The glide home after a held drag ended (paint only).
-    pub(super) text_landing: Option<super::text_drag::TextLanding>,
+    /// The glides home after a held drag ended (paint only), one per block.
+    pub(super) text_landings: Vec<super::text_drag::TextLanding>,
     /// The animated re-wrap of a width change (`reflow_anim`): the visible rows' per-word glide.
     pub(super) reflow: Rc<RefCell<super::reflow_anim::ReflowAnim>>,
     /// Page rows of the held text drag's gap blocks, resolved once per frame: the row shift is
     /// read from these instead of scanning the page for every block and table cell drawn in a
     /// row (`text_drag::gap_rows`).
-    pub(super) paint_gap_rows: std::cell::Cell<[usize; 4]>,
+    pub(super) paint_gap_rows: RefCell<super::text_drag::GapRows>,
     /// A touch long press lifted the selection; the finger moves the run.
     pub(super) touch_lift: bool,
     /// A press beside the text column (`beside_column`): its drag selects blocks (`marquee_to`).
@@ -670,9 +670,9 @@ impl Editor {
             dragging: false,
             text_drag: None,
             pending_move: None,
-            text_landing: None,
+            text_landings: Vec::new(),
             reflow: Rc::new(RefCell::new(super::reflow_anim::ReflowAnim::default())),
-            paint_gap_rows: std::cell::Cell::new([usize::MAX; 4]),
+            paint_gap_rows: RefCell::new(super::text_drag::GapRows::new()),
             touch_lift: false,
             marquee: None,
             long_press: false,
