@@ -1,0 +1,296 @@
+The frame loop opens an ADPF performance-hint session while it animates
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+index 917dae980cdc4ec47a598daec411ae29bacbded7..39e60f25695d76962cd25cec5edf47a541569532 100644
+--- a/crates/gpui_platform_android/src/android.rs
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -12,6 +12,7 @@ pub mod ime;
+ mod input;
+ mod insets;
+ mod jni_cache;
++mod performance_hint;
+ mod intents;
+ mod jni_glue;
+ mod keyboard;
+diff --git a/crates/gpui_platform_android/src/android/performance_hint.rs b/crates/gpui_platform_android/src/android/performance_hint.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c46e876b4b01b5e7e8a2156dd4f5cbfe85df7c60
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/performance_hint.rs
+@@ -0,0 +1,218 @@
++//! delu 0120: an ADPF performance-hint session for the frame loop.
++//!
++//! The phone trace showed 68 % of `android_main` running on cores 0–3 while a scroll needed one
++//! frame every vsync: the scheduler had no idea the thread was latency-sensitive, so it parked it
++//! on whatever core was free. Android's Dynamic Performance Framework (ADPF) is the interface for
++//! saying otherwise: a session names the threads that make up one frame, declares how long a frame
++//! should take (the vsync period) and reports how long each one actually took, and the platform's
++//! hint service uses that to place the threads and raise their frequency.
++//!
++//! The API is `APerformanceHint*` in `libandroid.so`, API 33 and up, so every symbol is looked up
++//! with `dlsym` and a phone without it simply gets no session (the app still loads and runs).
++//!
++//! Cost at rest is nothing: a session exists only while frames are being produced. The platform
++//! loop opens it when a run starts, reports one duration per presented frame, and closes it on the
++//! same one-second idle edge that releases the refresh-rate vote — so an idle app holds no session
++//! and makes no hint calls.
++
++use std::ffi::{c_char, c_int, c_void};
++use std::sync::OnceLock;
++use std::time::Duration;
++
++/// Opaque ADPF types; the pointees are never touched.
++#[repr(C)]
++struct APerformanceHintManager {
++    _private: [u8; 0],
++}
++#[repr(C)]
++struct APerformanceHintSession {
++    _private: [u8; 0],
++}
++
++type GetManager = unsafe extern "C" fn() -> *mut APerformanceHintManager;
++type CreateSession = unsafe extern "C" fn(
++    manager: *mut APerformanceHintManager,
++    thread_ids: *const i32,
++    size: usize,
++    initial_target_work_duration_nanos: i64,
++) -> *mut APerformanceHintSession;
++type UpdateTargetWorkDuration =
++    unsafe extern "C" fn(session: *mut APerformanceHintSession, target_nanos: i64) -> c_int;
++type ReportActualWorkDuration =
++    unsafe extern "C" fn(session: *mut APerformanceHintSession, actual_nanos: i64) -> c_int;
++type CloseSession = unsafe extern "C" fn(session: *mut APerformanceHintSession);
++
++const RTLD_NOW: c_int = 2;
++
++#[link(name = "dl")]
++unsafe extern "C" {
++    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
++    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
++}
++
++// `gettid()` (bionic has it since API 21): the id ADPF wants for a session's threads.
++unsafe extern "C" {
++    fn gettid() -> c_int;
++}
++
++struct Symbols {
++    get_manager: GetManager,
++    create_session: CreateSession,
++    update_target_work_duration: UpdateTargetWorkDuration,
++    report_actual_work_duration: ReportActualWorkDuration,
++    close_session: CloseSession,
++}
++
++/// Resolves the ADPF entry points once. `None` below API 33 or on a build without them.
++fn symbols() -> Option<&'static Symbols> {
++    static SYMBOLS: OnceLock<Option<Symbols>> = OnceLock::new();
++    SYMBOLS
++        .get_or_init(|| {
++            // SAFETY: libandroid.so is loaded in every Android process, the literals outlive the
++            // calls, and the handle stays open for the process's life. Each cast only runs for a
++            // symbol dlsym found, whose signature is the NDK's performance_hint.h.
++            unsafe {
++                let handle = dlopen(c"libandroid.so".as_ptr(), RTLD_NOW);
++                if handle.is_null() {
++                    return None;
++                }
++                let get = |name: &std::ffi::CStr| dlsym(handle, name.as_ptr());
++                let get_manager = get(c"APerformanceHint_getManager");
++                let create_session = get(c"APerformanceHint_createSession");
++                let update_target_work_duration = get(c"APerformanceHint_updateTargetWorkDuration");
++                let report_actual_work_duration = get(c"APerformanceHint_reportActualWorkDuration");
++                let close_session = get(c"APerformanceHint_closeSession");
++                if get_manager.is_null()
++                    || create_session.is_null()
++                    || update_target_work_duration.is_null()
++                    || report_actual_work_duration.is_null()
++                    || close_session.is_null()
++                {
++                    return None;
++                }
++                Some(Symbols {
++                    get_manager: std::mem::transmute::<*mut c_void, GetManager>(get_manager),
++                    create_session: std::mem::transmute::<*mut c_void, CreateSession>(
++                        create_session,
++                    ),
++                    update_target_work_duration: std::mem::transmute::<
++                        *mut c_void,
++                        UpdateTargetWorkDuration,
++                    >(update_target_work_duration),
++                    report_actual_work_duration: std::mem::transmute::<
++                        *mut c_void,
++                        ReportActualWorkDuration,
++                    >(report_actual_work_duration),
++                    close_session: std::mem::transmute::<*mut c_void, CloseSession>(close_session),
++                })
++            }
++        })
++        .as_ref()
++}
++
++/// A session over the threads that build one frame. Dropping it closes the session.
++pub(crate) struct PerformanceHint {
++    session: *mut APerformanceHintSession,
++    /// The target it was last given, so a display-rate change is only sent once.
++    target: Duration,
++    /// Whether a frame duration has been accepted yet; the first one is logged so a run can show
++    /// that the service took it (later ones are silent: this is per frame).
++    reported: std::cell::Cell<bool>,
++}
++
++// SAFETY: the ADPF session is an opaque handle the API documents as usable from any thread; this
++// one is only ever touched on the app thread, and `Drop` closes it there.
++unsafe impl Send for PerformanceHint {}
++
++impl PerformanceHint {
++    /// Opens a session over `thread_ids` with `target` as the frame budget, or `None` when the
++    /// platform has no ADPF (below API 33, or no hint service on this build).
++    pub(crate) fn start(thread_ids: &[i32], target: Duration) -> Option<Self> {
++        let symbols = symbols()?;
++        if thread_ids.is_empty() {
++            return None;
++        }
++        // SAFETY: the manager is process-wide and owned by the platform; the thread ids are live
++        // for the session's life (the app thread outlives it), and the target is a positive count
++        // of nanoseconds.
++        let session = unsafe {
++            let manager = (symbols.get_manager)();
++            if manager.is_null() {
++                return None;
++            }
++            (symbols.create_session)(
++                manager,
++                thread_ids.as_ptr(),
++                thread_ids.len(),
++                i64::try_from(target.as_nanos()).ok()?,
++            )
++        };
++        if session.is_null() {
++            log::info!("adpf: no performance-hint session on this device");
++            return None;
++        }
++        log::info!(
++            "adpf: session over {} thread(s), target {:.2} ms",
++            thread_ids.len(),
++            target.as_secs_f64() * 1e3
++        );
++        Some(Self {
++            session,
++            target,
++            reported: std::cell::Cell::new(false),
++        })
++    }
++
++    /// Tells the service how long this frame's threads should take (the display period).
++    pub(crate) fn set_target(&mut self, target: Duration) {
++        if target == self.target {
++            return;
++        }
++        let Some(symbols) = symbols() else {
++            return;
++        };
++        let Ok(nanos) = i64::try_from(target.as_nanos()) else {
++            return;
++        };
++        // SAFETY: the session is alive (this struct owns it).
++        let status = unsafe { (symbols.update_target_work_duration)(self.session, nanos) };
++        if status == 0 {
++            self.target = target;
++        } else {
++            log::debug!("adpf: updateTargetWorkDuration({nanos}) -> {status}");
++        }
++    }
++
++    /// Reports one frame's actual work duration.
++    pub(crate) fn report(&self, actual: Duration) {
++        let Some(symbols) = symbols() else {
++            return;
++        };
++        let Ok(nanos) = i64::try_from(actual.as_nanos()) else {
++            return;
++        };
++        // SAFETY: the session is alive (this struct owns it); the API is documented as safe to
++        // call from the session's threads and to ignore the result of.
++        let status = unsafe { (symbols.report_actual_work_duration)(self.session, nanos) };
++        if status != 0 {
++            log::debug!("adpf: reportActualWorkDuration({nanos}) -> {status}");
++        } else if !self.reported.replace(true) {
++            log::info!("adpf: first frame report accepted ({nanos} ns)");
++        }
++    }
++}
++
++impl Drop for PerformanceHint {
++    fn drop(&mut self) {
++        if let Some(symbols) = symbols() {
++            // SAFETY: the session is alive and closed exactly once, here.
++            unsafe { (symbols.close_session)(self.session) };
++        }
++    }
++}
++
++/// The app thread's Linux thread id, for [`PerformanceHint::start`].
++pub(crate) fn current_thread_id() -> i32 {
++    // SAFETY: gettid takes no arguments and cannot fail.
++    unsafe { gettid() }
++}
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index 380f5e7f49e4870075d8e8b99fee6ab6216cc532..095f13ec6c73b44d9ff6b6061db72b2ff0f58f14 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -317,6 +317,13 @@ impl Platform for AndroidPlatform {
+         // LTPO panel can idle down. This is what a 60 Hz lock on a 120 Hz phone needs: the panel
+         // only goes to 120 when the app asks, and asking once at surface attach is not enough.
+         let mut fast_until: Option<Instant> = None;
++        // The ADPF session for the frame loop (delu 0120): open while frames are being produced,
++        // closed on the same idle edge as the refresh-rate vote, so an idle app holds no session.
++        let mut hint: Option<super::performance_hint::PerformanceHint> = None;
++        let display_interval = self
++            .active_display
++            .refresh_interval()
++            .unwrap_or(Duration::from_millis(16));
+         // When the active panel rate was last sampled. The loop only runs while something is
+         // happening, so a resting app asks nothing (delu 0115).
+         let mut panel_checked: Option<Instant> = None;
+@@ -397,6 +404,7 @@ impl Platform for AndroidPlatform {
+                 break;
+             }
+ 
++            let frame_started = Instant::now();
+             let draw = due || (had_input && !drew_since_vsync);
+             if draw && let Some(window) = self.window.borrow().as_ref() {
+                 // One frame per display frame. GPUI skips the draw when nothing is dirty, and
+@@ -410,6 +418,10 @@ impl Platform for AndroidPlatform {
+                 // every paint; only the post-frame state is real focus).
+                 window.reconcile_keyboard();
+                 drew_since_vsync = true;
++                // ADPF: how long this frame took, against the display's period as the target.
++                if let Some(hint) = hint.as_ref() {
++                    hint.report(frame_started.elapsed());
++                }
+             }
+ 
+             // The display rate follows the work, with a second of slack so a gesture that pauses
+@@ -431,6 +443,19 @@ impl Platform for AndroidPlatform {
+                 if !fast {
+                     fast_until = None;
+                 }
++                if fast {
++                    if hint.is_none() {
++                        hint = super::performance_hint::PerformanceHint::start(
++                            &[super::performance_hint::current_thread_id()],
++                            display_interval,
++                        );
++                    }
++                    if let Some(hint) = hint.as_mut() {
++                        hint.set_target(display_interval);
++                    }
++                } else if hint.take().is_some() {
++                    log::debug!("adpf: session closed at rest");
++                }
+                 window.set_frame_rate(if fast {
+                     super::display::FrameRate::Max
+                 } else {

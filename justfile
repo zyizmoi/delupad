@@ -163,7 +163,7 @@ core-wasm *args:
 evals *args:
     cargo run -p delu-evals -- --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
 
-# Free disk: finished agent worktrees (`.claude/worktrees` and $HOME/workspaces/delu-pad) and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts; 'just clean-agents --auto --apply' is the safe 15-minute sweep (scripts/clean-agents.sh).
+# Free disk: finished agent worktrees (`.claude/worktrees` and $HOME/workspaces/delu-pad) and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts; 'just clean-agents --auto --apply' is the safe hourly sweep (scripts/clean-agents.sh).
 clean-agents *args:
     scripts/clean-agents.sh "$@"
 

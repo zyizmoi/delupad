@@ -1,0 +1,117 @@
+delu #7: ListState::estimated_scroll_metrics / scroll_to_estimated_offset
+
+Only rows that have been on screen are measured. For a scrollbar, count every
+other row at the average measured height: estimated_scroll_metrics returns
+(offset, content height, viewport height), and scroll_to_estimated_offset
+scrolls to such an offset when the thumb is dragged. Long documents get a
+usable scrollbar.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/elements/list.rs b/crates/gpui/src/elements/list.rs
+index c8da5c18ba0618ccb74000d42b99cab8721455e1..40546e90e1404e13b554736ace1d2db18781fb5c 100644
+--- a/crates/gpui/src/elements/list.rs
++++ b/crates/gpui/src/elements/list.rs
+@@ -290,6 +290,10 @@ impl ListItem {
+ struct ListItemSummary {
+     count: usize,
+     height: Pixels,
++    /// delu: items whose height was measured (for the scrollbar estimate).
++    measured_count: usize,
++    /// delu: items with no height and no hint (for the scrollbar estimate).
++    unknown_count: usize,
+     has_focus_handles: bool,
+     has_unknown_height: bool,
+ }
+@@ -781,6 +785,49 @@ impl ListState {
+         self.0.borrow().last_layout_bounds.unwrap_or_default()
+     }
+ 
++    /// delu: (scroll offset, content height, viewport height) for a
++    /// scrollbar. Only items that have been on screen are measured, so every
++    /// other one counts at the average measured height.
++    pub fn estimated_scroll_metrics(&self) -> (Pixels, Pixels, Pixels) {
++        let state = self.0.borrow();
++        let bounds = state.last_layout_bounds.unwrap_or_default();
++        let padding = state.last_padding.unwrap_or_default();
++        let total = state.items.summary();
++        let avg = state.average_item_height();
++        let top = state.logical_scroll_top();
++        let mut cursor = state.items.cursor::<ListItemSummary>(());
++        let before: ListItemSummary = cursor.summary(&Count(top.item_ix), Bias::Right);
++        let offset = before.height + avg * before.unknown_count as f32 + top.offset_in_item;
++        let content =
++            total.height + avg * total.unknown_count as f32 + padding.top + padding.bottom;
++        (offset, content, bounds.size.height)
++    }
++
++    /// delu: scroll so the estimated `offset` (see
++    /// `estimated_scroll_metrics`) is at the top of the viewport.
++    pub fn scroll_to_estimated_offset(&self, offset: Pixels) {
++        let top = {
++            let state = self.0.borrow();
++            let avg = state.average_item_height();
++            let count = state.items.summary().count;
++            let mut y = px(0.);
++            let mut top = ListOffset::default();
++            for (ix, item) in state.items.iter().enumerate() {
++                let h = item.size().map_or(avg, |s| s.height);
++                if y + h > offset || ix + 1 == count {
++                    top = ListOffset {
++                        item_ix: ix,
++                        offset_in_item: (offset - y).max(px(0.)).min(h),
++                    };
++                    break;
++                }
++                y += h;
++            }
++            top
++        };
++        self.scroll_to(top);
++    }
++
+     /// Returns whether the item is entirely above the viewport, or `None` if
+     /// the list has not measured enough layout to know.
+     ///
+@@ -836,6 +883,15 @@ fn replace_item_range(
+ }
+ 
+ impl StateInner {
++    fn average_item_height(&self) -> Pixels {
++        let total = self.items.summary();
++        if total.measured_count == 0 {
++            px(24.)
++        } else {
++            total.height / total.measured_count as f32
++        }
++    }
++
+     fn max_scroll_offset(&self) -> Pixels {
+         let bounds = self.last_layout_bounds.unwrap_or_default();
+         let height = self
+@@ -1659,6 +1715,8 @@ impl sum_tree::Item for ListItem {
+                 } else {
+                     px(0.)
+                 },
++                measured_count: 0,
++                unknown_count: usize::from(size_hint.is_none()),
+                 has_focus_handles: focus_handle.is_some(),
+                 has_unknown_height: size_hint.is_none(),
+             },
+@@ -1667,6 +1725,8 @@ impl sum_tree::Item for ListItem {
+             } => ListItemSummary {
+                 count: 1,
+                 height: size.height,
++                measured_count: 1,
++                unknown_count: 0,
+                 has_focus_handles: focus_handle.is_some(),
+                 has_unknown_height: false,
+             },
+@@ -1682,6 +1742,8 @@ impl sum_tree::ContextLessSummary for ListItemSummary {
+     fn add_summary(&mut self, summary: &Self) {
+         self.count += summary.count;
+         self.height += summary.height;
++        self.measured_count += summary.measured_count;
++        self.unknown_count += summary.unknown_count;
+         self.has_focus_handles |= summary.has_focus_handles;
+         self.has_unknown_height |= summary.has_unknown_height;
+     }

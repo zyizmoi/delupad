@@ -3,12 +3,12 @@
 # crates/   libraries (the strict lint tier unless a crate says otherwise)
 # apps/     shipped binaries: delu-pad (the GPUI app) and delu-cli (bin `delu`)
 # xtask/    developer commands: `cargo xtask <guard|version|vendor|core-wasm|...>`
-# vendor/   zed (GPUI) and pele-rs are path dependencies with their own manifests, kept out of the
+# vendor/   gpui (standalone GPUI) and pele-rs are path dependencies with their own manifests, kept out of the
 #           workspace so they are never linted; xim-ctext is a member so its tests run.
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask", "vendor/xim-ctext"]
-exclude = ["vendor/zed", "vendor/pele-rs", "vendor/notify"]
+exclude = ["vendor/gpui", "vendor/pele-rs", "vendor/notify"]
 # GPUI is not built by a bare cargo build, test or clippy. CI and the owner name the app with -p delu-pad.
 default-members = ["crates/*", "apps/delu-cli", "xtask"]
 
@@ -82,7 +82,7 @@ uuid = { version = "1.28.0", features = ["v4"] }
 web-time = { version = "1", features = ["serde"] }
 zeroize = { version = "1", default-features = false, features = ["alloc", "serde"] }
 
-# GPUI is vendored from the Zed repository: an upstream snapshot plus our patch series, kept in sync
+# GPUI is vendored from the standalone gpui repository: an upstream snapshot plus our patch series, kept in sync
 # by `cargo xtask vendor` (vendor/PATCHES.md).
 #
 # zed-xim (GPUI's X11 input method client) crashed on any compound text but UTF-8 and JIS, such as
