@@ -292,7 +292,7 @@ impl Workspace {
                 .child(
                     Button::ghost("sync-banner-hide")
                         .sized(ButtonSize::Tool)
-                        .label("Later")
+                        .label("Not now")
                         .on_click(cx.listener(|w, _, _, cx| w.sync_dismiss_banner(cx))),
                 )
                 .into_any_element(),

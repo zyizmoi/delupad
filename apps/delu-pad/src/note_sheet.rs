@@ -383,14 +383,14 @@ fn details_body(info: &DocInfo, compact: bool) -> AnyElement {
         .when_some(info.path.clone(), |d, path| {
             let explain = if info.local {
                 crate::settings::tr(
-                    "单独打开的文件：在原位置编辑，改动直接写回这个文件",
-                    "Opened on its own: edited where it is, changes go straight back to this file",
+                    "改动直接写回这个文件",
+                    "Changes save straight back to this file.",
                 )
                 .to_string()
             } else {
                 crate::localized_format!(
-                    "在「{}」文件夹里：改动直接写入这个文件",
-                    "In the “{}” folder: changes go straight into this file",
+                    "在「{}」：改动直接写入这个文件",
+                    "In “{}”: changes save straight into this file.",
                     info.place
                 )
             };
@@ -574,8 +574,8 @@ fn history_body(versions: &[NoteVersion], cx: &mut Context<Workspace>) -> AnyEle
                     .text_color(crate::design::color::muted_foreground())
                     .text_center()
                     .child(crate::settings::tr(
-                        "编辑时每 5 分钟自动保存一份；保留的份数在 设置 › 文档库 里调。",
-                        "A version is kept every 5 minutes as you edit. How many are kept is in Settings › Library.",
+                        "编辑时每 5 分钟自动保存一份。保留份数：设置 › 通用 › 版本历史。",
+                        "A version is kept every 5 minutes as you edit. How many are kept: Settings › General › Version history.",
                     )),
             )
             .into_any_element();

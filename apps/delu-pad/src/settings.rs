@@ -3934,7 +3934,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "已复制文件地址" => "File path copied",
         "已复制图片" => "Image copied",
         "已复制为 Markdown" => "Copied as Markdown",
-        "为当前窗口选择合适页宽" => "Choose a page width for this window",
+        "为当前窗口选择合适页宽" => "Page width",
         "默认" => "Default",
         "较宽" => "Wide",
         "全宽" => "Full width",
@@ -3962,7 +3962,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "无法选中，选择的页面数已到达上限" => "Selection limit reached",
         "在新窗口中打开" => "Open in new window",
         "搜索目标位置" => "Search destinations",
-        "移动成功" => "Moved successfully",
+        "移动成功" => "Moved",
         "无搜索结果" => "No results",
         "移动到…" => "Move to…",
         "信息与数据" => "Information and data",
@@ -3983,7 +3983,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "请先关闭正在编辑这些文档的其他窗口，再删除" => {
             "Close other windows editing these notes before deleting them."
         }
-        "删除成功" => "Deleted successfully",
+        "删除成功" => "Deleted",
         "资源都在使用中" => "All assets are in use",
         "已添加到“置顶”" => "Pinned",
         "已从“置顶”移除" => "Unpinned",
@@ -4002,16 +4002,13 @@ pub(crate) fn localize(text: &str) -> &str {
         "回收站暂无内容" => "Trash is empty",
         "位置" => "Location",
         "剩余时间" => "Time remaining",
-        "恢复成功" => "Restored successfully",
+        "恢复成功" => "Restored",
         "已彻底删除" => "Permanently deleted",
         "清空" => "Empty",
         "已清空回收站" => "Trash emptied",
         "清理未使用资源" => "Remove unused assets",
-        "移出" => "Move out",
+        "移出" => "Remove",
         "确认清空回收站？" => "Empty the Trash?",
-        "删除的内容将进入回收站，30 天后自动彻底删除" => {
-            "Deleted items will be moved to Trash and permanently deleted after 30 days."
-        }
         "确认恢复？" => "Restore this note?",
         "确认后将恢复至原位置" => "The note will be restored to its original location.",
         "确认彻底删除？" => "Delete this note for good?",
@@ -4079,9 +4076,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "紫色" => "Purple",
         "灰色" => "Gray",
         "倒计时已结束" => "Countdown finished",
-        "设置的倒计时时间必须晚于当前 GMT+8 的时间" => {
-            "Choose a time later than the current time in GMT+8."
-        }
+        "设置的倒计时时间必须晚于当前 GMT+8 的时间" => "Choose a future time.",
         "输入倒计时时长" => "Enter duration",
         "选择具体日期" => "Choose date and time",
         "倒计时结束时显示气泡提醒" => "Show a notification when the countdown ends",
@@ -4181,7 +4176,7 @@ pub(crate) fn localize(text: &str) -> &str {
         "请输入链接地址" => "Enter link URL",
         "按钮不能为空" => "Button text is required",
         "按钮文字不能超过 200 个字" => "Button text must be 200 characters or fewer",
-        "超链接不合法，请重新输入" => "Invalid link. Please enter a valid URL.",
+        "超链接不合法，请重新输入" => "Enter a valid URL.",
         "当前位置暂不支持该功能" => "This action is not available here.",
         "按钮文字" => "Button text",
         "按钮颜色" => "Button color",
