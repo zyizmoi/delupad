@@ -42,6 +42,20 @@ pub(crate) fn take_row_lookups() -> u32 {
     ROW_LOOKUPS.with(|n| n.replace(0))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Soft-keyboard dismissals a text drag asked for since the last take. The test platform's
+    /// own counter sits behind GPUI's window, unreachable from this crate, so the call site
+    /// records its own, as the drawer's hide does on `MobileUi`.
+    static KBD_DISMISSALS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: soft-keyboard dismissals since the last call.
+#[cfg(test)]
+pub(crate) fn take_keyboard_dismissals() -> u32 {
+    KBD_DISMISSALS.with(|n| n.replace(0))
+}
+
 /// How far the pointer moves before a press inside a selection becomes a drag.
 const ARM_PX: f32 = 3.;
 /// The edge zone and speed of the page's autoscroll while dragging.
@@ -1240,6 +1254,9 @@ pub(super) struct TextDrag {
     size_refresh_pending: bool,
     /// The cross-paragraph held frames and their floating copy.
     pub(super) cross: Option<CrossDrag>,
+    /// The soft keyboard was dismissed for this drag (once, past the home slop). Outside
+    /// every glide/paint table: a per-block reset must never re-arm or lose it.
+    kbd_hidden: bool,
 }
 
 impl TextDrag {
@@ -1278,6 +1295,7 @@ impl TextDrag {
             layout_refresh_pending: false,
             window_size: Size::default(),
             size_refresh_pending: false,
+            kbd_hidden: false,
             cross: None,
         }
     }
@@ -2912,6 +2930,9 @@ impl Editor {
         if !pressed {
             return self.drop_text_drag(Some(at), window, cx);
         }
+        if phase == Phase::Moving {
+            self.hide_keyboard_for_drag(at, window, cx);
+        }
         // A nudge below half a pixel is not a new slot: re-arming the springs
         // on it kept held words mid-flight forever (QA 71 F4).
         if phase == Phase::Moving
@@ -2925,10 +2946,50 @@ impl Editor {
                 return;
             }
             self.lift_text_drag(at, window, cx);
+            self.hide_keyboard_for_drag(at, window, cx);
             return;
         }
         self.update_text_drag_target(at, window, cx);
         cx.notify();
+    }
+
+    /// Hide the soft keyboard once per drag, at the first move past the home slop, so more
+    /// of the page shows under the held run. Dismissal only: focus is kept (no blur), the
+    /// held text, glide and drop are untouched, and the keyboard stays down after the drop
+    /// until the next tap in the text. Gated on the inset truth: with no soft keyboard up
+    /// there is no call. The paragraph position is read against the source block's current
+    /// layout, the same comparison `preview_slot_at` makes for home.
+    fn hide_keyboard_for_drag(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let past = {
+            let Some(d) = self.text_drag.as_ref() else {
+                return;
+            };
+            if d.kbd_hidden || d.phase != Phase::Moving {
+                return;
+            }
+            let origin = self
+                .cache
+                .borrow()
+                .get(&d.source.anchor.block)
+                .map_or(Point::default(), |l| l.bounds.origin);
+            ((at - origin) - d.press_para).magnitude() > home_slop()
+        };
+        if !past {
+            return;
+        }
+        if let Some(d) = self.text_drag.as_mut() {
+            d.kbd_hidden = true;
+        }
+        if crate::delu_mobile::env(cx).input.soft_keyboard() {
+            window.dismiss_virtual_keyboard();
+            #[cfg(test)]
+            KBD_DISMISSALS.with(|n| n.set(n.get() + 1));
+        }
     }
 
     /// Shape the paragraph as the drop will leave it, once for this slot. The
