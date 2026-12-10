@@ -88,7 +88,11 @@ fn the_palette_defaults_to_notes_with_the_frequent_eight_tail(cx: &mut TestAppCo
         w.search.update(cx, |f, cx| f.set_text(">", cx));
     });
     let rows = ws.read_with(cx, |w, cx| w.palette_rows(cx).to_vec());
-    assert_eq!(rows.len(), COMMANDS.len(), "'>' lists every command");
+    assert_eq!(
+        rows.len(),
+        COMMANDS.len() - usize::from(!crate::on_top::SUPPORTED),
+        "'>' lists every command this platform offers"
+    );
     assert!(rows.iter().all(|r| matches!(r, Row::Command(_))));
     ws.update(cx, |w, cx| {
         w.search.update(cx, |f, cx| f.set_text("Trash", cx))
@@ -129,6 +133,73 @@ fn find_in_note_runs_from_the_palette(cx: &mut TestAppContext) {
             "the note's find bar opened"
         );
     });
+}
+
+/// UX slice 7 (A): the View preset commands run from the palette (Write clears
+/// reading + focus, Read sets reading), and their key caps hide on a touch-only
+/// phone's full-screen palette while staying on the desktop dialog.
+#[gpui::test]
+fn the_view_preset_commands_run_from_the_palette_without_phone_keycaps(cx: &mut TestAppContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    // Desktop: caps drawn for a preset row.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("Focus mode", cx));
+        })
+    });
+    draw(cx, &ws, (1440., 900.));
+    let cap: &'static str = if cx.debug_bounds("pal-cap-\u{2318}").is_some() {
+        "pal-cap-\u{2318}"
+    } else {
+        "pal-cap-Ctrl"
+    };
+    assert!(
+        cx.debug_bounds(cap).is_some(),
+        "desktop draws the Focus mode caps ({cap})"
+    );
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    // Phone: the same row draws no caps.
+    draw(cx, &ws, (390., 844.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("Focus mode", cx));
+        })
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds(cap).is_none(),
+        "a touch-only phone hides the key caps ({cap})"
+    );
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    // Run Read, then Write, from ">" rows at desktop width.
+    draw(cx, &ws, (1440., 900.));
+    for (query, reading) in [("Read", true), (">Write", false)] {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text(query, cx));
+                let ix = w
+                    .palette_rows(cx)
+                    .iter()
+                    .position(|r| {
+                        matches!(r, Row::Command(c) if COMMANDS[*c].title == query.trim_start_matches('>'))
+                    })
+                    .unwrap_or_else(|| panic!("{query} is listed"));
+                w.run_palette_row(ix, window, cx);
+            })
+        });
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.reading()),
+            reading,
+            "{query} from the palette"
+        );
+    }
 }
 
 /// ⌘K then typing at once: every letter lands in the palette's field, not in the note behind it

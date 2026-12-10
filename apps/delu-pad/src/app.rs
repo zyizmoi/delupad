@@ -894,9 +894,6 @@ pub struct Workspace {
     pub export_md: Option<crate::transfer::ExportMd>,
     /// 从其他应用导入… while open.
     pub import_apps: Option<crate::transfer::ImportApps>,
-    /// 编辑 / 阅读 dropdown, and the mode button's last-frame bounds.
-    pub mode_menu: bool,
-    pub mode_btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The header "…" button, which the doc menu hangs from.
     pub more_btn_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The 快捷键 drawer, and the help button's menu (open while hovered).
@@ -1450,8 +1447,6 @@ impl Workspace {
             trash: vec![],
             trash_menu: None,
             trash_days_menu: false,
-            mode_menu: false,
-            mode_btn_bounds: Rc::new(Cell::new(None)),
             more_btn_bounds: Rc::new(Cell::new(None)),
             native_sidebar: Default::default(),
             shortcuts: false,
@@ -2497,7 +2492,6 @@ impl Workspace {
         self.row_menu = None;
         self.doc_menu = false;
         self.doc_sub = None;
-        self.mode_menu = false;
         self.outline_sheet = false;
         cx.notify();
         true
@@ -4215,7 +4209,6 @@ impl Workspace {
             || self.preview.is_some()
             || self.history.is_some()
             || self.doc_menu
-            || self.mode_menu
             || self.nav_menu.is_some()
             || self.shell.lib_open
             || self.gx.scope.open
@@ -4555,7 +4548,6 @@ impl Workspace {
         } else {
             None
         };
-        let mode_menu = self.render_mode_menu(window, cx);
         // Settings' presence, stepped once here: the page and its column stay drawn at the place
         // they had while the place it returns to fades in over them, so the exit is the arrival
         // read backwards (design/motion.md, "Navigation"). A close mid-open, or an open
@@ -5208,7 +5200,6 @@ impl Workspace {
                 // Esc in the sidebar or the header (nothing there took it): back to the document
                 if ev.keystroke.key == "escape"
                     && !w.doc_menu
-                    && !w.mode_menu
                     && w.doc_sheet.is_none()
                     && w.history.is_none()
                     && w.escape_to_page(window, cx)
@@ -5216,14 +5207,18 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                // Esc on a phone's drilled-in submenu steps back one level, menu stays open
+                if ev.keystroke.key == "escape" && w.doc_menu && w.doc_sub_back(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape"
-                    && (w.doc_sheet.is_some() || w.history.is_some() || w.doc_menu || w.mode_menu)
+                    && (w.doc_sheet.is_some() || w.history.is_some() || w.doc_menu)
                 {
                     w.doc_sheet = None;
                     if w.history.is_some() {
                         w.close_history(cx);
                     }
-                    w.mode_menu = false;
                     w.doc_menu_refocus |= w.doc_menu;
                     w.doc_menu = false;
                     w.doc_sub = None;
@@ -5291,8 +5286,11 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
-                    if w.doc_menu || w.mode_menu {
-                        w.mode_menu = false;
+                    if w.doc_menu && w.doc_sub_back(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.doc_menu {
                         w.doc_menu_refocus |= w.doc_menu;
                         w.doc_menu = false;
                         w.doc_sub = None;
@@ -5460,7 +5458,6 @@ impl Workspace {
             .children(row_menu)
             .children(doc_menu)
             .children(nav_menu)
-            .children(mode_menu)
             .children(doc_sheet)
             .children(trash_menu)
             .children(page_menus)
