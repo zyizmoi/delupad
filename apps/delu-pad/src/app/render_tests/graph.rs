@@ -1364,6 +1364,17 @@ fn live_group_states(cx: &mut TestAppContext) {
         ],
     );
     draw(cx, &ws, (1440., 900.));
+    // `open_files`' first open can land back on the folder page after a draw (which
+    // entry it leaves open depends on modified-time order), and the panel renders
+    // only in Doc view: open Parking explicitly, as the scope tests above do.
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == "Essays/Parking.md")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
     ws.update(cx, |w, cx| {
         w.gx.note_connections = true;
         cx.notify();
@@ -1376,28 +1387,9 @@ fn live_group_states(cx: &mut TestAppContext) {
         w.sync.embed = crate::delu_sync::EmbedPhase::Ready;
     });
     draw(cx, &ws, (1440., 900.));
-    let seen = [
-        "gx-panel",
-        "gx-panel-sheet",
-        "gx-live-group",
-        "gx-live-off",
-        "gx-live-empty",
-        "gx-live-indexing",
-        "gx-live-desktop-only",
-    ]
-    .iter()
-    .map(|s| format!("{s}={}", cx.debug_bounds(s).is_some()))
-    .collect::<Vec<_>>()
-    .join(" ");
-    let where_ = ws.read_with(cx, |w, _| {
-        format!(
-            "view={:?} tab={:?} open={} note={:?}",
-            w.view, w.gx.panel_tab, w.gx.note_connections, w.reader.path
-        )
-    });
     assert!(
         cx.debug_bounds("gx-live-group").is_some(),
-        "the live group heads the list at 1440 ({seen}; {where_})"
+        "the live group heads the list at 1440"
     );
     let (note, other) = ws.read_with(cx, |w, _| {
         let note = w.reader.path.clone().expect("a note is open");
