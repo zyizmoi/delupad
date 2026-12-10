@@ -379,3 +379,29 @@ fn tour_makes_no_ai_call(cx: &mut TestAppContext) {
     assert_eq!(current(cx, &ws), None, "the walk ended the tour");
     assert!(crate::settings::prefs().joyride_seen);
 }
+
+#[gpui::test]
+fn joyride_dock_stops_show_on_a_phone(cx: &mut TestAppContext) {
+    // The dock sits below the editor viewport by design: its stops must
+    // show (keyboard down), clamped above the dock and clear of it.
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    advance(cx, &ws, 2);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(current(cx, &ws), Some(Stop::CheckMe));
+    let check = cx.debug_bounds("bb-check").expect("the dock Check me");
+    assert!(
+        !hits(card(cx), check),
+        "the card must not cover the dock Check me"
+    );
+    advance(cx, &ws, 2);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(current(cx, &ws), Some(Stop::Search));
+    let search = cx
+        .debug_bounds("bb-search")
+        .expect("the dock search button");
+    assert!(
+        !hits(card(cx), search),
+        "the card must not cover the dock search button"
+    );
+}
