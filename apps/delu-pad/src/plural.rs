@@ -6,6 +6,9 @@ pub(crate) fn counted(n: usize, noun: &str) -> String {
 }
 
 /// The connection chip's parts: "1 connection", "2 tensions", "3 proposed".
+/// Test-only now: the top bar's count text is gone (slice 6), and the Connections
+/// panel still reads its count from `gx_chip` directly.
+#[cfg(test)]
 pub(crate) fn chip_parts(n: usize, t: usize, p: usize) -> Vec<String> {
     let mut parts = vec![if n + p == 0 {
         "Connections".to_string()
