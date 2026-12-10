@@ -136,32 +136,90 @@ pub(crate) struct BarPlace {
     pub(crate) below: bool,
 }
 
-/// Places the bar 22 px above the first selected line (below the last line if there is no room),
-/// centred on the selection and kept 8 px inside the viewport.
+/// The rectangle the bar must stay inside, in window coordinates: the editor viewport
+/// with app chrome cut away (the top bar above, the dock, status bar or on-screen
+/// keyboard below). Horizontally it is the text column when the bar fits there, else
+/// the editor pane. The bar keeps [`EDGE`] px inside it on every side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct BarView {
+    /// Left edge.
+    pub(crate) left: f32,
+    /// Right edge.
+    pub(crate) right: f32,
+    /// Top edge.
+    pub(crate) top: f32,
+    /// Bottom edge.
+    pub(crate) bottom: f32,
+}
+
+/// Places the selection bar beside the selection, never over chrome. This is the one
+/// placement both bars share (the desktop floating toolbar and the touch bar): like
+/// GPUI's `anchored` (vendor/zed `elements/anchored.rs`, which Zed's popovers use), it
+/// prefers the side above the selection, flips below when that side overflows, and
+/// snaps inside the bounds -- but the bounds here are the editor viewport with chrome
+/// cut away, not the window, so flipping and snapping cannot cover the top bar.
 ///
-/// `first_top` is the top of the first selected line, `last_bottom` the bottom of the last one
-/// (plus the handle's knob, which hangs below it), `mid_x` the selection's horizontal centre.
+/// Above needs `gap` px between the bar and the first selected line inside the view;
+/// failing that, below the last line with the same gap. When neither fits (a selection
+/// taller than the view), the bar pins inside the view at the edge the caret (`head_y`)
+/// is on. Horizontally it centres on `mid_x`, clamped `EDGE` px inside the view; a bar
+/// wider or taller than the view aligns to the view's left/top edge, as `anchored` does.
+///
+/// `first_top` is the top of the first selected line, `last_bottom` the bottom of the
+/// last one (plus the touch handle's knob, which hangs below it, on touch).
 pub(crate) fn place_bar(
     first_top: f32,
     last_bottom: f32,
+    head_y: f32,
     mid_x: f32,
     bar_w: f32,
-    view_w: f32,
-    top_limit: f32,
-    bottom_limit: f32,
+    bar_h: f32,
+    gap: f32,
+    view: BarView,
 ) -> BarPlace {
-    let x = (mid_x - bar_w / 2.).min(view_w - bar_w - EDGE).max(EDGE);
-    let above = first_top - BAR_GAP - BAR_H;
-    if above >= top_limit + EDGE {
+    let x = (mid_x - bar_w / 2.)
+        .min((view.right - bar_w - EDGE).max(view.left + EDGE))
+        .max(view.left + EDGE);
+    let top_lim = view.top + EDGE;
+    let bot_lim = view.bottom - EDGE;
+    let above_y = first_top - gap - bar_h;
+    if above_y >= top_lim {
         return BarPlace {
             x,
-            y: above,
+            y: above_y,
             below: false,
         };
     }
-    let below = last_bottom + BAR_GAP;
-    let y = below.min(bottom_limit - BAR_H - EDGE).max(top_limit + EDGE);
-    BarPlace { x, y, below: true }
+    let below_y = last_bottom + gap;
+    if below_y + bar_h <= bot_lim {
+        return BarPlace {
+            x,
+            y: below_y,
+            below: true,
+        };
+    }
+    // Neither side fits: pin at the caret's edge. A bar taller than the view aligns
+    // to its top, the only edge that keeps its start reachable.
+    if bot_lim - bar_h < top_lim {
+        return BarPlace {
+            x,
+            y: top_lim,
+            below: head_y > (view.top + view.bottom) / 2.,
+        };
+    }
+    if head_y < (view.top + view.bottom) / 2. {
+        BarPlace {
+            x,
+            y: top_lim,
+            below: false,
+        }
+    } else {
+        BarPlace {
+            x,
+            y: bot_lim - bar_h,
+            below: true,
+        }
+    }
 }
 
 /// Whether `p` is inside a handle's 44 px hit area centred on `c`.
@@ -222,27 +280,95 @@ mod tests {
         );
     }
 
+    /// The phone view below a 47 px top bar: left 0, right 390, top 47, bottom 844.
+    fn phone_view() -> BarView {
+        BarView {
+            left: 0.,
+            right: 390.,
+            top: 47.,
+            bottom: 844.,
+        }
+    }
+
+    fn place(first_top: f32, last_bottom: f32, head_y: f32, mid_x: f32) -> BarPlace {
+        place_bar(
+            first_top,
+            last_bottom,
+            head_y,
+            mid_x,
+            280.,
+            BAR_H,
+            BAR_GAP,
+            phone_view(),
+        )
+    }
+
     #[test]
     fn bar_sits_22_above_the_first_line() {
-        let p = place_bar(300., 380., 200., 280., 390., 47., 844.);
+        let p = place(300., 380., 300., 200.);
         assert_eq!(p.y, 300. - 22. - 48.);
         assert!(!p.below);
     }
 
     #[test]
     fn bar_goes_below_when_there_is_no_room() {
-        let p = place_bar(60., 120., 200., 280., 390., 47., 844.);
+        let p = place(60., 120., 60., 200.);
         assert!(p.below);
         assert_eq!(p.y, 120. + 22.);
     }
 
     #[test]
-    fn bar_stays_8_inside_the_viewport() {
-        assert_eq!(place_bar(300., 340., 10., 280., 390., 47., 844.).x, 8.);
-        assert_eq!(
-            place_bar(300., 340., 380., 280., 390., 47., 844.).x,
-            390. - 280. - 8.
-        );
+    fn bar_flips_below_when_above_would_only_clear_the_window_top() {
+        // The owner's screenshot: the first line sits 30 px under the top bar, so the
+        // above spot (y=20) clears the window's top edge but covers the top bar.
+        let p = place(90., 120., 90., 200.);
+        assert!(p.below);
+        assert_eq!(p.y, 120. + 22.);
+    }
+
+    #[test]
+    fn bar_stays_8_inside_the_view() {
+        assert_eq!(place(300., 340., 300., 10.).x, 8.);
+        assert_eq!(place(300., 340., 300., 380.).x, 390. - 280. - 8.);
+        // A view that starts at the editor column clamps there, not at the window edge.
+        let view = BarView {
+            left: 100.,
+            right: 700.,
+            top: 47.,
+            bottom: 844.,
+        };
+        let p = place_bar(300., 340., 300., 10., 280., BAR_H, BAR_GAP, view);
+        assert_eq!(p.x, 108.);
+    }
+
+    #[test]
+    fn a_selection_taller_than_the_view_pins_at_the_carets_edge() {
+        // Neither side fits between the top bar (47) and the keyboard (524): the
+        // caret's edge decides.
+        let view = BarView {
+            left: 0.,
+            right: 390.,
+            top: 47.,
+            bottom: 524.,
+        };
+        let at_bottom = place_bar(60., 520., 520., 200., 280., BAR_H, BAR_GAP, view);
+        assert_eq!(at_bottom.y, 524. - 8. - BAR_H);
+        assert!(at_bottom.below);
+        let at_top = place_bar(60., 520., 60., 200., 280., BAR_H, BAR_GAP, view);
+        assert_eq!(at_top.y, 47. + 8.);
+        assert!(!at_top.below);
+    }
+
+    #[test]
+    fn a_view_shorter_than_the_bar_aligns_it_to_the_top() {
+        let view = BarView {
+            left: 0.,
+            right: 390.,
+            top: 47.,
+            bottom: 100.,
+        };
+        let p = place_bar(60., 90., 60., 200., 280., BAR_H, BAR_GAP, view);
+        assert_eq!(p.y, 47. + 8.);
     }
 
     #[test]
