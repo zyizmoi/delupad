@@ -228,7 +228,7 @@ Phone and tablet sizes are in §10. The page type itself is set by the "Delu" do
 
 | Part | Size | Surface | Notes |
 |---|---|---|---|
-| Sidebar | 248 wide (`theme::SIDEBAR_WIDTH`) | `--paper-2`, right hairline `--rule` | Library name, search field, Today / Inbox / Pinned, Notes tree, Linked here, footer in mono 11. Rows 28 high, radius 6, 1 px apart. |
+| Sidebar | 248 wide (`theme::SIDEBAR_WIDTH`) | `--paper-2`, right hairline `--rule` | Library name, search field, Today and Inbox sections (header with count and fold chevron, five notes, then "Show all"; Inbox hidden at zero), Pinned (its page), Notes tree, Linked here, footer in mono 11. Rows 28 high, radius 6, 1 px apart. |
 | Top bar | 44 high (`app::HEADER_H`) | `--paper`, bottom hairline | Left: Back and Forward (§10b), then folder › title. Right: reader status, cadence, *Check me*, more. |
 | Block handle gutter | 64 | `--paper` | "+" and grip show on hover or on the caret's block. |
 | Page measure | 620 | `--paper` | Never shrinks for chrome. |
@@ -690,7 +690,7 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 
 **When the bar runs out of room** the folder leaves the crumb first, then the title is cut with an ellipsis. The pair and the right side never move and never shrink. Keep 16 px between the title and the reader status. At 1440 wide with the longest status line the bar is exactly full.
 
-**The history list.** Right-click an arrow, or press and hold for 500 ms (the touch way). It is the ordinary menu: 320 wide (372 on touch), rows 32 high (44 on touch), hanging 8 px under its arrow. A label says which way it goes, "Back" or "Forward" (12/600 `--ink-3`). Up to twelve places, the nearest first. A row is the kind's icon in `--ink-3` (note, folder, Graph, Settings, Trash, Today, Inbox), the title (13.5, cut with an ellipsis), and for a note its folder at the right in `--ink-3`. The nearest row is selected when the list opens, so Enter is the same as a plain Back.
+**The history list.** Right-click an arrow, or press and hold for 500 ms (the touch way). It is the ordinary menu: 320 wide (372 on touch), rows 32 high (44 on touch), hanging 8 px under its arrow. A label says which way it goes, "Back" or "Forward" (12/600 `--ink-3`). Up to twelve places, the nearest first. A row is the kind's icon in `--ink-3` (note, folder, Graph, Settings, Trash, Pinned), the title (13.5, cut with an ellipsis), and for a note its folder at the right in `--ink-3`. The nearest row is selected when the list opens, so Enter is the same as a plain Back.
 
 <a href="design/navigation/desktop-history-menu.png"><img src="design/navigation/desktop-history-menu.png" width="420" alt="The history list under the Back arrow: eight places, the nearest first"></a>
 
@@ -699,7 +699,7 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 <a href="design/navigation/exit-states.png"><img src="design/navigation/exit-states.png" width="560" alt="The settings exit row in every state"></a>
 
 - Anatomy: a 28 px row (radius 6), ChevronLeft 16 in `--ink-3`, the name in 13/600 `--ink`, an `esc` key cap at the right. The "Settings" label follows 14 px below, then the pages as before.
-- The name is the place you go back to. A note is named by its title. A view is named as the sidebar names it: "Graph", "Trash", "Today", "Inbox", a folder's name. With nothing before, it says "Notes" and goes to the default page.
+- The name is the place you go back to. A note is named by its title. A view is named as the sidebar names it: "Graph", "Trash", "Pinned", a folder's name. With nothing before, it says "Notes" and goes to the default page.
 - About 18 characters fit beside the key cap. A longer title is cut with an ellipsis, and the tooltip carries all of it: "Back to *Stop making cities build parking* esc".
 - States: hover is the row fill at 60 %, pressed is `--paper-3` and 1 px down, focus is the 2 px ring. It is the first stop in the column's tab order.
 - On touch the row is 44 high and the key cap waits for a hardware key (§7 Key caps).

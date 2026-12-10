@@ -82,13 +82,21 @@ const NOTE_LABEL_H: f32 = 16. + 16. + 6.;
 /// its pan (and must not turn a scrim tap into a swipe). GPUI uses the same distance.
 const TOUCH_SLOP: f32 = 8.;
 
-/// One row of a touch list (the phone library screen's, or the drawer's). The quick rows
-/// and the "Notes" label scroll with the notes, in the same order they always had; a frame
-/// builds only the rows in view.
+/// One row of a touch list (the phone library screen's, or the drawer's). The Today/Inbox
+/// sections, Pinned, Graph and the "Notes" label scroll with the notes, in the same order
+/// they always had; a frame builds only the rows in view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TouchItem {
-    /// Today, Inbox or Pinned.
-    Quick(usize),
+    /// Today section: its header, one note, its "Show all" row.
+    TodayHeader,
+    TodayNote(usize),
+    TodayShowAll,
+    /// Inbox section: its header, one note, its "Show all" row.
+    InboxHeader,
+    InboxNote(usize),
+    InboxShowAll,
+    /// The Pinned row (opens the Pinned page).
+    Pinned,
     Graph,
     Label,
     /// One row of the sidebar's flattened tree.
@@ -103,10 +111,50 @@ enum TouchItem {
     GraphChip,
 }
 
-/// How a touch list is laid out: the four quick rows, the label, the tree, the group of
-/// files the library could not read, and (the drawer over a document) the linked notes.
+/// One Today/Inbox section's shape in a touch list, from the session state
+/// (`Workspace::quick_section_rows`): how many note rows it shows, and whether the
+/// "Show all" row and the section itself are there at all.
+#[derive(Clone, Copy)]
+struct TouchSection {
+    shown: usize,
+    show_all: bool,
+    present: bool,
+}
+
+impl TouchSection {
+    fn len(&self) -> usize {
+        if self.present {
+            1 + self.shown + usize::from(self.show_all)
+        } else {
+            0
+        }
+    }
+
+    fn item(&self, kind: crate::delu_shell::Quick, ix: usize) -> TouchItem {
+        use crate::delu_shell::Quick;
+        match kind {
+            Quick::Today => match ix {
+                0 => TouchItem::TodayHeader,
+                i if i <= self.shown => TouchItem::TodayNote(i - 1),
+                _ => TouchItem::TodayShowAll,
+            },
+            Quick::Inbox => match ix {
+                0 => TouchItem::InboxHeader,
+                i if i <= self.shown => TouchItem::InboxNote(i - 1),
+                _ => TouchItem::InboxShowAll,
+            },
+            Quick::Pinned => TouchItem::Pinned,
+        }
+    }
+}
+
+/// How a touch list is laid out: the Today and Inbox sections, Pinned, Graph, the label,
+/// the tree, the group of files the library could not read, and (the drawer over a
+/// document) the linked notes.
 #[derive(Clone, Copy)]
 struct TouchListLayout {
+    today: TouchSection,
+    inbox: TouchSection,
     rows: usize,
     refused: usize,
     linked: usize,
@@ -114,10 +162,13 @@ struct TouchListLayout {
 }
 
 impl TouchListLayout {
-    const HEAD: usize = 4 + 1;
+    /// Items before the tree: the two sections, Pinned, Graph, the "Notes" label.
+    fn head(&self) -> usize {
+        self.today.len() + self.inbox.len() + 3
+    }
 
     fn len(&self) -> usize {
-        Self::HEAD
+        self.head()
             + self.rows
             + if self.refused > 0 {
                 1 + self.refused
@@ -129,7 +180,17 @@ impl TouchListLayout {
     }
 
     fn item(&self, ix: usize) -> TouchItem {
-        let tree_end = Self::HEAD + self.rows;
+        use crate::delu_shell::Quick;
+        let today = self.today.len();
+        if ix < today {
+            return self.today.item(Quick::Today, ix);
+        }
+        let inbox_end = today + self.inbox.len();
+        if ix < inbox_end {
+            return self.inbox.item(Quick::Inbox, ix - today);
+        }
+        let head = self.head();
+        let tree_end = head + self.rows;
         let refused_end = tree_end
             + if self.refused > 0 {
                 1 + self.refused
@@ -138,22 +199,24 @@ impl TouchListLayout {
             };
         let linked_end = refused_end + if self.linked > 0 { 1 + self.linked } else { 0 };
         match ix {
-            0..=2 => TouchItem::Quick(ix),
-            3 => TouchItem::Graph,
-            4 => TouchItem::Label,
-            ix if ix < tree_end => TouchItem::Tree(ix - Self::HEAD),
-            ix if ix < refused_end => {
-                if ix == tree_end {
+            i if i < head => match i - inbox_end {
+                0 => TouchItem::Pinned,
+                1 => TouchItem::Graph,
+                _ => TouchItem::Label,
+            },
+            i if i < tree_end => TouchItem::Tree(i - head),
+            i if i < refused_end => {
+                if i == tree_end {
                     TouchItem::RefusedLabel
                 } else {
-                    TouchItem::Refused(ix - tree_end - 1)
+                    TouchItem::Refused(i - tree_end - 1)
                 }
             }
-            ix if ix < linked_end => {
-                if ix == refused_end {
+            i if i < linked_end => {
+                if i == refused_end {
                     TouchItem::LinkedLabel
                 } else {
-                    TouchItem::Linked(ix - refused_end - 1)
+                    TouchItem::Linked(i - refused_end - 1)
                 }
             }
             _ => TouchItem::GraphChip,
@@ -731,19 +794,26 @@ impl Workspace {
                     } else {
                         w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
                     }
-                } else if key == "quick" {
-                    // Today, Inbox and Pinned are pages, as on the desktop: the drawer closes under
-                    // the page it opened, and the workspace root takes the keys (B2-25)
+                } else if key == "quick" && open_id == "Pinned" {
+                    // Pinned keeps its page, as on the desktop: the drawer closes under the
+                    // page it opened, and the workspace root takes the keys
                     w.mobile.drawer = false;
                     w.mobile.notify_layer(cx);
-                    if let Some(kind) = crate::delu_shell::Quick::ALL
-                        .into_iter()
-                        .find(|q| q.title() == open_id)
-                    {
-                        w.show_view(View::List(kind), cx);
-                    }
+                    w.show_view(View::Pinned, cx);
                     window.focus(&w.focus, cx);
                     cx.notify();
+                } else if key == "quick" {
+                    // A Today/Inbox section header folds or unfolds in place; the drawer
+                    // stays open over the same list, as on the desktop sidebar
+                    if let Some(kind) = [
+                        crate::delu_shell::Quick::Today,
+                        crate::delu_shell::Quick::Inbox,
+                    ]
+                    .into_iter()
+                    .find(|q| q.title() == open_id)
+                    {
+                        w.toggle_quick_section(kind, cx);
+                    }
                 } else if folder {
                     // The name opens the folder page (navigation spec §14 Q1); the drawer closes
                     // over it, as opening a note does. Its chevron is the fold.
@@ -768,8 +838,9 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The rows the drawer and the pinned touch sidebar list: Today, Inbox, Pinned and Graph, then
-    /// the sidebar model's rows under "Notes".
+    /// The rows the pinned touch sidebar lists: the Today and Inbox sections, Pinned and
+    /// Graph, then the sidebar model's rows under "Notes". (The drawer and the phone
+    /// library virtualise the same rows through `touch_item_row`.)
     fn touch_list(
         &mut self,
         m: Rows,
@@ -784,37 +855,47 @@ impl Workspace {
             None
         };
         let ic = |name: &'static str| icon(name, 18., ink3).into_any_element();
-        let inbox = self.sidebar_model.quick[1].len();
-        let quick: [(&str, &'static str, Option<usize>); 3] = [
-            ("Today", "today", None),
-            ("Inbox", "inbox", (inbox > 0).then_some(inbox)),
-            ("Pinned", "pin-tack", None),
-        ];
+        // Today and Inbox: capped sections in place, as on the desktop; Inbox absent at 0.
+        // `head` counts the rows above the "Notes" label, for the active row's scroll offset.
         let mut q = div().flex_none().flex().flex_col().px(px(8.));
-        for (name, ico, n) in quick.into_iter() {
-            let active = crate::delu_shell::Quick::ALL
-                .into_iter()
-                .find(|k| k.title() == name)
-                .is_some_and(|k| self.view == View::List(k));
-            q = q.child(
-                self.touch_row(
-                    "quick",
-                    name,
-                    name.to_string(),
-                    None,
-                    Some(ic(ico)),
-                    n,
-                    false,
-                    active,
-                    false,
-                    None,
-                    m,
-                    cx,
-                )
-                .into_any_element(),
-            );
+        let mut head: usize = 0;
+        for kind in [
+            crate::delu_shell::Quick::Today,
+            crate::delu_shell::Quick::Inbox,
+        ] {
+            let n = self.sidebar_model.quick[kind.index()].len();
+            if !kind.present(n) {
+                continue;
+            }
+            head += 1;
+            q = q.child(self.touch_quick_header(kind, m, cx));
+            let (shown, show_all) = self.quick_section_rows(kind, n);
+            for k in 0..shown {
+                head += 1;
+                q = q.child(self.touch_quick_note(kind, k, m, phone, current.as_deref(), cx));
+            }
+            if show_all {
+                head += 1;
+                q = q.child(self.touch_quick_show_all(kind, m, cx));
+            }
         }
+        head += 1;
+        q = q.child(self.touch_row(
+            "quick",
+            "Pinned",
+            "Pinned".to_string(),
+            None,
+            Some(ic("pin-tack")),
+            None,
+            false,
+            self.view == View::Pinned,
+            false,
+            None,
+            m,
+            cx,
+        ));
         let graph_on = self.view == View::Graph;
+        head += 1;
         q = q.child(self.touch_row(
             "graph",
             "graph",
@@ -831,8 +912,8 @@ impl Workspace {
         ));
         let rows = self.sidebar_model.rows.clone();
         let mut active_y = None;
-        // the four quick rows and the "Notes" label sit in the same scroller above the tree
-        let mut row_y = 4. * m.height + NOTE_LABEL_H;
+        // the section rows, Pinned, Graph and the "Notes" label sit in the same scroller above the tree
+        let mut row_y = head as f32 * m.height + NOTE_LABEL_H;
         let mut notes = div().flex_none().flex().flex_col().px(px(8.));
         for r in rows.iter() {
             if let Some(n) = r.hidden {
@@ -869,6 +950,7 @@ impl Workspace {
                 let fold_id = r.id.clone();
                 let lead = div()
                     .id(gpui::SharedString::from(format!("fold-{}", r.id)))
+                    .when(cfg!(test), |d| d.debug_selector(|| "folder-fold".into()))
                     .flex()
                     .items_center()
                     .child(icon(
@@ -987,13 +1069,9 @@ impl Workspace {
 
     /// Scrolls the phone library to the end of its rows (the refused group's `Show`).
     pub(crate) fn phone_library_scroll_to_end(&mut self, cx: &mut Context<Self>) {
-        let n = TouchListLayout {
-            rows: self.sidebar_model.rows.len(),
-            refused: self.refused.len(),
-            linked: 0,
-            chip: false,
-        }
-        .len();
+        let n = self
+            .touch_layout(self.sidebar_model.rows.len(), self.refused.len(), 0, false)
+            .len();
         self.mobile
             .library_list
             .get_or_insert_with(|| ListState::new(n, ListAlignment::Top, px(600.)))
@@ -1004,6 +1082,141 @@ impl Workspace {
         if let Some(v) = &self.shell_views.mobile_library {
             v.update(cx, |_, cx| cx.notify());
         }
+    }
+
+    /// A Today/Inbox section's shape in a touch list's layout, from the model's lists and
+    /// the session state (the one definition the desktop sidebar shares).
+    fn touch_section(&self, kind: crate::delu_shell::Quick) -> TouchSection {
+        let n = self.sidebar_model.quick[kind.index()].len();
+        let (shown, show_all) = self.quick_section_rows(kind, n);
+        TouchSection {
+            shown,
+            show_all,
+            present: kind.present(n),
+        }
+    }
+
+    /// A touch list's layout: the sections as they stand now, over the caller's counts.
+    fn touch_layout(
+        &self,
+        rows: usize,
+        refused: usize,
+        linked: usize,
+        chip: bool,
+    ) -> TouchListLayout {
+        use crate::delu_shell::Quick;
+        TouchListLayout {
+            today: self.touch_section(Quick::Today),
+            inbox: self.touch_section(Quick::Inbox),
+            rows,
+            refused,
+            linked,
+            chip,
+        }
+    }
+
+    /// A Today/Inbox section header row in a touch list: title, count and its fold chevron.
+    /// Tapping it folds or unfolds the section (`touch_row`'s "quick" branch).
+    fn touch_quick_header(
+        &self,
+        kind: crate::delu_shell::Quick,
+        m: Rows,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let n = self.sidebar_model.quick[kind.index()].len();
+        let chev = if self.quick_section_open(kind) {
+            "dl-chev-d"
+        } else {
+            "dl-chev-r"
+        };
+        self.touch_row(
+            "quick",
+            kind.title(),
+            kind.title().to_string(),
+            None,
+            Some(icon(chev, 18., c(Token::Ink3)).into_any_element()),
+            Some(n),
+            false,
+            false,
+            false,
+            None,
+            m,
+            cx,
+        )
+    }
+
+    /// One note row of a Today/Inbox section in a touch list: its title, and on the phone
+    /// the mono line under it says when it was last written.
+    fn touch_quick_note(
+        &self,
+        kind: crate::delu_shell::Quick,
+        k: usize,
+        m: Rows,
+        phone: bool,
+        current: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(eix) = self.sidebar_model.quick[kind.index()].get(k).copied() else {
+            return div().into_any_element();
+        };
+        let Some(e) = self.entries.get(eix) else {
+            return div().into_any_element();
+        };
+        let (id, title, modified) = (
+            e.id.clone(),
+            crate::settings::display_title(&e.title),
+            e.meta.modified,
+        );
+        let active = current == Some(id.as_str());
+        self.touch_row(
+            kind.note_key(),
+            &id,
+            title,
+            phone.then(|| crate::ui::when(modified)),
+            None,
+            None,
+            true,
+            active,
+            false,
+            None,
+            m,
+            cx,
+        )
+    }
+
+    /// A section's "Show all N" row in a touch list: expands the section in place, past
+    /// the cap (the tree's hidden-notes row, at this section's indent).
+    fn touch_quick_show_all(
+        &self,
+        kind: crate::delu_shell::Quick,
+        m: Rows,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let n = self.sidebar_model.quick[kind.index()].len();
+        let name = format!("tr-quick-show-all-{}", kind.title());
+        div()
+            .id(gpui::SharedString::from(format!(
+                "quick-show-all-{}",
+                kind.title()
+            )))
+            .when(cfg!(test), |d| d.debug_selector(move || name.clone()))
+            .w_full()
+            .h(px(m.height))
+            .flex()
+            .items_center()
+            .pl(px(m.lv2))
+            .pr(px(m.pad))
+            .rounded(px(m.radius))
+            .cursor_pointer()
+            .text_size(px(m.font))
+            .text_color(c(Token::Ink3))
+            .hover(|d| d.bg(c(Token::Paper3)))
+            .child(format!("Show all {n}"))
+            .on_click(cx.listener(move |w, _, _, cx| {
+                cx.stop_propagation();
+                w.expand_quick_section(kind, cx);
+            }))
+            .into_any_element()
     }
 
     /// One item of a touch list: the phone library screen's and the drawer's share this, so
@@ -1023,38 +1236,64 @@ impl Workspace {
         linked: &[(String, String)],
         chip: Option<(usize, bool)>,
         now_notes: usize,
-        inbox: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match item {
-            TouchItem::Quick(q) => {
-                let (name, ico, count) = match q {
-                    0 => ("Today", "today", None),
-                    1 => ("Inbox", "inbox", (inbox > 0).then_some(inbox)),
-                    _ => ("Pinned", "pin-tack", None),
-                };
-                let active = crate::delu_shell::Quick::ALL
-                    .iter()
-                    .find(|k| k.title() == name)
-                    .is_some_and(|k| self.view == View::List(*k));
-                div()
-                    .px(px(8.))
-                    .child(self.touch_row(
-                        "quick",
-                        name,
-                        name.to_string(),
-                        None,
-                        Some(icon(ico, 18., c(Token::Ink3)).into_any_element()),
-                        count,
-                        false,
-                        active,
-                        false,
-                        None,
-                        m,
-                        cx,
-                    ))
-                    .into_any_element()
-            }
+            TouchItem::TodayHeader => div()
+                .px(px(8.))
+                .child(self.touch_quick_header(crate::delu_shell::Quick::Today, m, cx))
+                .into_any_element(),
+            TouchItem::InboxHeader => div()
+                .px(px(8.))
+                .child(self.touch_quick_header(crate::delu_shell::Quick::Inbox, m, cx))
+                .into_any_element(),
+            TouchItem::TodayNote(k) => div()
+                .px(px(8.))
+                .child(self.touch_quick_note(
+                    crate::delu_shell::Quick::Today,
+                    k,
+                    m,
+                    phone,
+                    current,
+                    cx,
+                ))
+                .into_any_element(),
+            TouchItem::InboxNote(k) => div()
+                .px(px(8.))
+                .child(self.touch_quick_note(
+                    crate::delu_shell::Quick::Inbox,
+                    k,
+                    m,
+                    phone,
+                    current,
+                    cx,
+                ))
+                .into_any_element(),
+            TouchItem::TodayShowAll => div()
+                .px(px(8.))
+                .child(self.touch_quick_show_all(crate::delu_shell::Quick::Today, m, cx))
+                .into_any_element(),
+            TouchItem::InboxShowAll => div()
+                .px(px(8.))
+                .child(self.touch_quick_show_all(crate::delu_shell::Quick::Inbox, m, cx))
+                .into_any_element(),
+            TouchItem::Pinned => div()
+                .px(px(8.))
+                .child(self.touch_row(
+                    "quick",
+                    "Pinned",
+                    "Pinned".to_string(),
+                    None,
+                    Some(icon("pin-tack", 18., c(Token::Ink3)).into_any_element()),
+                    None,
+                    false,
+                    self.view == View::Pinned,
+                    false,
+                    None,
+                    m,
+                    cx,
+                ))
+                .into_any_element(),
             TouchItem::Graph => div()
                 .px(px(8.))
                 .child(self.touch_row(
@@ -1114,6 +1353,7 @@ impl Workspace {
                         let fold_id = r.id.clone();
                         let lead = div()
                             .id(gpui::SharedString::from(format!("fold-{}", r.id)))
+                            .when(cfg!(test), |d| d.debug_selector(|| "folder-fold".into()))
                             .flex()
                             .items_center()
                             .child(icon(
@@ -1238,12 +1478,7 @@ impl Workspace {
     /// panel draws its tree this way: `zed:crates/project_panel/src/project_panel.rs:7784`).
     fn phone_library_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.sidebar_model.rows.clone();
-        let layout = TouchListLayout {
-            rows: rows.len(),
-            refused: self.refused.len(),
-            linked: 0,
-            chip: false,
-        };
+        let layout = self.touch_layout(rows.len(), self.refused.len(), 0, false);
         let state = self
             .mobile
             .library_list
@@ -1260,7 +1495,6 @@ impl Workspace {
             .then(|| self.current.clone())
             .flatten();
         let now_notes = self.reader.live().count();
-        let inbox = self.sidebar_model.quick[1].len();
         self.mobile.library_built.set(0);
         list(
             state,
@@ -1278,7 +1512,6 @@ impl Workspace {
                     &[],
                     None,
                     now_notes,
-                    inbox,
                     cx,
                 )
             }),
@@ -1300,12 +1533,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = self.sidebar_model.rows.clone();
-        let layout = TouchListLayout {
-            rows: rows.len(),
-            refused: self.refused.len(),
-            linked: linked.len(),
-            chip: chip.is_some(),
-        };
+        let layout =
+            self.touch_layout(rows.len(), self.refused.len(), linked.len(), chip.is_some());
         let state = self
             .mobile
             .drawer_list
@@ -1326,7 +1555,7 @@ impl Workspace {
         self.mobile.drawer_active_ix = current.as_deref().and_then(|cur| {
             rows.iter()
                 .position(|r| r.hidden.is_none() && !r.folder && r.id == cur)
-                .map(|k| TouchListLayout::HEAD + k)
+                .map(|k| layout.head() + k)
         });
         // The pinned scroller's offset is not this list's: `mobile_drawer`'s opening scroll
         // must not set it from a stale `active_y` left by a pinned frame.
@@ -1347,7 +1576,6 @@ impl Workspace {
         } else {
             0
         };
-        let inbox = self.sidebar_model.quick[1].len();
         self.mobile.drawer_built.set(0);
         list(
             state,
@@ -1365,7 +1593,6 @@ impl Workspace {
                     &linked,
                     chip,
                     now_notes,
-                    inbox,
                     cx,
                 )
             }),
@@ -2421,13 +2648,24 @@ impl Workspace {
 
 #[cfg(test)]
 mod touch_layout_tests {
-    use super::{TouchItem, TouchListLayout};
+    use super::{TouchItem, TouchListLayout, TouchSection};
 
-    /// The touch list's item indices, including the refused group, then (the drawer over a
-    /// document) the linked notes and the connections chip at the end.
+    fn section(shown: usize, show_all: bool, present: bool) -> TouchSection {
+        TouchSection {
+            shown,
+            show_all,
+            present,
+        }
+    }
+
+    /// The touch list's item indices: the Today section (capped, with its "Show all" row),
+    /// the Inbox section, Pinned, Graph, the label, the tree, the refused group, then (the
+    /// drawer over a document) the linked notes and the connections chip at the end.
     #[test]
     fn the_touch_list_items_are_in_order() {
         let layout = TouchListLayout {
+            today: section(2, true, true),
+            inbox: section(1, false, true),
             rows: 2,
             refused: 1,
             linked: 2,
@@ -2437,9 +2675,13 @@ mod touch_layout_tests {
         assert_eq!(
             items,
             vec![
-                TouchItem::Quick(0),
-                TouchItem::Quick(1),
-                TouchItem::Quick(2),
+                TouchItem::TodayHeader,
+                TouchItem::TodayNote(0),
+                TouchItem::TodayNote(1),
+                TouchItem::TodayShowAll,
+                TouchItem::InboxHeader,
+                TouchItem::InboxNote(0),
+                TouchItem::Pinned,
                 TouchItem::Graph,
                 TouchItem::Label,
                 TouchItem::Tree(0),
@@ -2452,14 +2694,44 @@ mod touch_layout_tests {
                 TouchItem::GraphChip,
             ]
         );
-        // No refused files, no links: no groups at all.
+        assert_eq!(layout.head(), 9);
+        // No Inbox notes (the section is absent), no refused files, no links: no groups.
         let layout = TouchListLayout {
+            today: section(0, false, true),
+            inbox: section(0, false, false),
             rows: 1,
             refused: 0,
             linked: 0,
             chip: false,
         };
-        assert_eq!(layout.len(), 6);
-        assert_eq!(layout.item(5), TouchItem::Tree(0));
+        assert_eq!(layout.len(), 5);
+        assert_eq!(layout.item(0), TouchItem::TodayHeader);
+        assert_eq!(layout.item(1), TouchItem::Pinned);
+        assert_eq!(layout.item(4), TouchItem::Tree(0));
+    }
+
+    /// A folded section is its header alone; an expanded one drops the "Show all" row.
+    #[test]
+    fn a_section_folds_and_expands_by_its_shape() {
+        let folded = TouchSection {
+            shown: 0,
+            show_all: false,
+            present: true,
+        };
+        assert_eq!(folded.len(), 1);
+        assert_eq!(
+            folded.item(crate::delu_shell::Quick::Inbox, 0),
+            TouchItem::InboxHeader
+        );
+        let expanded = TouchSection {
+            shown: 9,
+            show_all: false,
+            present: true,
+        };
+        assert_eq!(expanded.len(), 10);
+        assert_eq!(
+            expanded.item(crate::delu_shell::Quick::Today, 9),
+            TouchItem::TodayNote(8)
+        );
     }
 }

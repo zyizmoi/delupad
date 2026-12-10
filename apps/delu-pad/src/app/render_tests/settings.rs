@@ -399,6 +399,34 @@ fn open_settings_from_the_graph_through_the_palettes_enter(cx: &mut TestAppConte
     });
 }
 
+/// QA3: at 390 the Shortcuts title wrapped as "Shortcut s" beside its search box. The
+/// title stays whole on one line; the search field beside it shrinks instead.
+#[gpui::test]
+fn phone_shortcuts_title_stays_on_one_line(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Shortcuts, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let title = cx
+        .debug_bounds("settings-title")
+        .expect("the Shortcuts title");
+    assert!(
+        title.size.height <= px(32.),
+        "one line, not wrapped mid-word: {title:?}"
+    );
+    assert!(
+        title.size.width >= px(120.),
+        "the whole word at 28px: {title:?}"
+    );
+    assert!(
+        title.right() <= px(390.),
+        "the title stays inside the phone width: {title:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// QA 58 item 3, the sweep: every Settings page at 390 keeps its column inside the window, and
 /// the Document theme preview's callout wraps inside the page instead of running off the edge
 /// with its words clipped (two text runs on one flex row measured at full width).
