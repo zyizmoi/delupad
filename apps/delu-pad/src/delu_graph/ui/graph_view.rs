@@ -1280,11 +1280,12 @@ impl Workspace {
         // otherwise they wait in the pill
         let loose = self.gx_loose_rows(scene).len();
         let as_row = scene.areas.is_empty() && !self.gx_touch() && scene.connected() > 0;
+        let zb_size = if self.gx_touch() { 44. } else { 32. };
         let zb = |id: &'static str, name: &'static str, f: Option<f32>, cx: &mut Context<Self>| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
-                .size(px(32.))
+                .size(px(zb_size))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1324,6 +1325,42 @@ impl Workspace {
                 .child(zb("z-fit", "dl-fit", None, cx))
                 .into_any_element(),
         ];
+        if self.gx_touch() {
+            // A labelled way back after a pan (UI audit F11): the icon-only Fit in the zoom
+            // stack was easy to miss with the graph panned off-screen on a phone.
+            v.push(
+                div()
+                    .id("gx-fit-chip")
+                    .debug_selector(|| "gx-fit-chip".into())
+                    .absolute()
+                    .right(px(16.))
+                    .bottom(px(16. + zb_size * 3. + 10.))
+                    .occlude()
+                    .h(px(44.))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(22.))
+                    .border_1()
+                    .border_color(c(Token::Rule2))
+                    .bg(c(Token::Raised))
+                    .shadow(crate::design::shadow::popover())
+                    .text_size(px(13.))
+                    .font_weight(FontWeight(600.))
+                    .text_color(c(Token::Ink))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(Token::Paper3)))
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.gx_fit(cx);
+                        w.gx.selected = None;
+                        cx.notify();
+                    }))
+                    .child(icon("dl-fit", 16., c(Token::Ink2)))
+                    .child("Fit")
+                    .into_any_element(),
+            );
+        }
         if as_row && loose > 0 {
             v.push(self.gx_loose_row(scene, cx));
         } else if loose > 0 {

@@ -99,6 +99,23 @@ impl Editor {
     /// live while one is dragged).
     pub(super) fn table_widths(&self, id: BlockId, t: &Table, avail: f32) -> Vec<f32> {
         let mut w = t.widths_in(avail);
+        // A table wider than its column shares the column instead of running off it (UI
+        // audit F12): on a phone the stored widths total wider than the text measure, and
+        // the right-hand column was cut with no way to reach it. Display only — the stored
+        // widths are untouched, and a wide window draws them as they are. 48 px a column
+        // is the floor a header word can still wrap in.
+        if !w.is_empty() {
+            let total: f32 = w.iter().sum();
+            if total + BAR > avail && avail > BAR {
+                let scale = (avail - BAR) / total;
+                w.iter_mut().for_each(|x| *x = (*x * scale).max(48.));
+                let total2: f32 = w.iter().sum();
+                if total2 > avail - BAR {
+                    let scale2 = (avail - BAR) / total2;
+                    w.iter_mut().for_each(|x| *x = (*x * scale2).max(32.));
+                }
+            }
+        }
         if let Some(Drag::Resize {
             table, col, live, ..
         }) = &self.tables.drag
@@ -722,7 +739,11 @@ impl Element for Sticky {
                         g.left() - px(16.),
                         (top - px(STICKY_TOP + 0.5)).max(bounds.top() - px(10.5)),
                     ),
-                    point(g.right(), top),
+                    // down past the header's own bottom edge, one text line more (UI audit
+                    // F12): the band the stuck header owns is page colour first, so no data
+                    // row shows through the gaps between header cells, straddles the
+                    // header's border, or emerges half-cut against it
+                    point(g.right(), top + bounds.size.height + px(20.)),
                 ));
             }
         }

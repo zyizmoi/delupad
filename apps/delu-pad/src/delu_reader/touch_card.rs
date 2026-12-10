@@ -66,6 +66,8 @@ impl MarginView {
         surface: Surface,
         replying: bool,
         field: Entity<crate::input::TextField>,
+        editing: bool,
+        note_field: Entity<crate::input::TextField>,
         now: i64,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -252,16 +254,40 @@ impl MarginView {
                 .child(s.to_owned())
         };
         if mine {
-            col = col.child(
-                div()
-                    .ml(px(pad_l))
-                    .font_family(theme::PROSE_FONT)
-                    .italic()
-                    .text_size(px(18.))
-                    .line_height(px(25.2))
-                    .text_color(ink(Token::Ink))
-                    .child(c.body.clone()),
-            );
+            if editing {
+                // your own note being written (design-notes §11.7 step 4): a real editor in the
+                // sheet/card, serif italic like the words it will hold; Done saves, Cancel
+                // discards a fresh note (the highlight stays) or keeps the old words.
+                col = col.child(
+                    div()
+                        .id("own-note-field")
+                        .debug_selector(|| "own-note-field".into())
+                        .ml(px(pad_l))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(ink(Token::Rule3))
+                        .bg(ink(Token::Paper))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .font_family(theme::PROSE_FONT)
+                        .italic()
+                        .text_size(px(18.))
+                        .line_height(px(25.2))
+                        .text_color(ink(Token::Ink))
+                        .child(note_field.clone()),
+                );
+            } else {
+                col = col.child(
+                    div()
+                        .ml(px(pad_l))
+                        .font_family(theme::PROSE_FONT)
+                        .italic()
+                        .text_size(px(18.))
+                        .line_height(px(25.2))
+                        .text_color(ink(Token::Ink))
+                        .child(c.body.clone()),
+                );
+            }
         } else {
             if !c.body.is_empty() {
                 col = col.child(text(&c.body, Token::Ink));
@@ -323,7 +349,87 @@ impl MarginView {
             col = col.child(th);
         }
         if mine {
-            return col;
+            // your own note: no Fair point / Dismiss / Argue back (those are the reader's). While
+            // writing, Done saves and Cancel discards; otherwise Edit rewrites and Delete removes.
+            let own_btn = |key: &'static str, label: &'static str, primary: bool| {
+                let d = div()
+                    .id(SharedString::from(format!("{key}-{}", c.id)))
+                    .debug_selector(move || key.into())
+                    .h(px(if sheet { 48. } else { 44. }))
+                    .px(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.))
+                    .cursor_pointer()
+                    .text_size(px(14.5))
+                    .font_weight(FontWeight(600.))
+                    .whitespace_nowrap()
+                    .border_1();
+                if primary {
+                    d.bg(ink(Token::Ink))
+                        .border_color(ink(Token::Ink))
+                        .text_color(ink(Token::Paper))
+                        .child(label)
+                } else {
+                    d.bg(ink(Token::Raised))
+                        .border_color(ink(Token::Rule2))
+                        .text_color(ink(Token::Ink))
+                        .child(label)
+                }
+            };
+            let oid = c.id.clone();
+            let row = if editing {
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        own_btn("own-done", "Done", true)
+                            .flex_1()
+                            .min_w_0()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                let _ = this.ws.update(cx, |w, cx| w.reader_note_submit(cx));
+                            })),
+                    )
+                    .child(
+                        own_btn("own-cancel", "Cancel", false)
+                            .flex_1()
+                            .min_w_0()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                let _ = this.ws.update(cx, |w, cx| w.reader_note_cancel(cx));
+                            })),
+                    )
+            } else {
+                let eid = oid.clone();
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        own_btn("own-edit", "Edit", false)
+                            .flex_1()
+                            .min_w_0()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                let id = eid.clone();
+                                let _ = this
+                                    .ws
+                                    .update(cx, |w, cx| w.reader_edit_note(&id, window, cx));
+                            })),
+                    )
+                    .child(
+                        own_btn("own-delete", "Delete", false)
+                            .flex_1()
+                            .min_w_0()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                let id = oid.clone();
+                                let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx));
+                            })),
+                    )
+            };
+            return col.child(div().ml(px(pad_l)).mt(px(12.)).child(row));
         }
         // reply pill: the arrow sends once the field has words (QA 50 P2-2: it was inert while
         // replying, so a pointer could not submit a held or a live reply at tablet widths)
@@ -515,6 +621,8 @@ impl MarginView {
         (ml, content, side): (f32, f32, f32),
         replying: bool,
         field: Entity<crate::input::TextField>,
+        editing: bool,
+        note_field: Entity<crate::input::TextField>,
         heights: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
         now: i64,
         leaving: Option<f32>,
@@ -560,43 +668,60 @@ impl MarginView {
             let env = crate::delu_mobile::env(cx);
             let vis = window.fully_visible_bounds();
             let (vw, vh) = (env.size.0, f32::from(vis.bottom()));
-            let full = replying;
+            let full = replying || (editing && c.is_own());
+            // Glyph tabs (design-notes §11.4/§11.5): 48 px hit height, and the strip scrolls
+            // sideways when a note has more margin notes than fit (UI audit F08).
             let tabs = div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .mb(px(12.))
-                .children(live.iter().map(|l| {
-                    let s = kinds::style(l.kind);
-                    let h = s.hue();
-                    let on = l.id == c.id;
-                    let id = l.id.clone();
-                    div()
-                        .id(SharedString::from(format!("tab-{}", l.id)))
-                        .w(px(40.))
-                        .h(px(36.))
-                        .rounded(px(10.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .when(on, |d| d.bg(h.tint))
-                        .when(!on, |d| d.border_1().border_color(ink(Token::Rule)))
-                        .child(icon(
-                            s.glyph,
-                            18.,
-                            if on { h.ink } else { ink(Token::Ink3) },
-                        ))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let id = id.clone();
-                            let _ = this
-                                .ws
-                                .update(cx, |w, cx| w.reader_select(Some(id), window, cx));
-                        }))
-                }))
                 .child(
                     div()
-                        .ml_auto()
+                        .id("sheet-tabs")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_x_scroll()
+                        .children(live.iter().map(|l| {
+                            let s = kinds::style(l.kind);
+                            let h = s.hue();
+                            let on = l.id == c.id;
+                            let id = l.id.clone();
+                            let tid = l.id.clone();
+                            div()
+                                .id(SharedString::from(format!("tab-{}", l.id)))
+                                .debug_selector(move || format!("tab-{tid}"))
+                                .flex_none()
+                                .w(px(44.))
+                                .h(px(48.))
+                                .rounded(px(10.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .when(on, |d| d.bg(h.tint))
+                                .when(!on, |d| d.border_1().border_color(ink(Token::Rule)))
+                                .child(icon(
+                                    s.glyph,
+                                    18.,
+                                    if on { h.ink } else { ink(Token::Ink3) },
+                                ))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    let id = id.clone();
+                                    let _ = this
+                                        .ws
+                                        .update(cx, |w, cx| w.reader_select(Some(id), window, cx));
+                                }))
+                        })),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
                         .font_family(theme::MONO_FONT)
                         .text_size(px(12.))
                         .text_color(ink(Token::Ink3))
@@ -606,8 +731,8 @@ impl MarginView {
                     div()
                         .id("sheet-close")
                         .debug_selector(|| "sheet-close".into())
-                        .ml(px(8.))
-                        .size(px(32.))
+                        .ml(px(4.))
+                        .size(px(48.))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -617,6 +742,7 @@ impl MarginView {
                         .hover(|s| s.bg(ink(Token::Paper3)))
                         .child(icon("x", 16., ink(Token::Ink3)))
                         .on_click(cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
                             let _ = this
                                 .ws
                                 .update(cx, |w, cx| w.reader_select(None, window, cx));
@@ -644,7 +770,17 @@ impl MarginView {
                         },
                     )]))
             });
-            let body = self.touch_card(c, pos, Surface::Sheet, replying, field, now, cx);
+            let body = self.touch_card(
+                c,
+                pos,
+                Surface::Sheet,
+                replying,
+                field,
+                editing,
+                note_field.clone(),
+                now,
+                cx,
+            );
             let safe_b = env.safe.bottom;
             let inner = div()
                 .relative()
@@ -671,10 +807,53 @@ impl MarginView {
                         .mb(px(10.)),
                 )
                 .when(!full, |d| d.child(tabs))
+                .when(full, |d| {
+                    // full height (replying or writing your own note) keeps its ×: the tab row
+                    // it rides in is hidden here, and a sheet you cannot close is a trap (F03)
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .mb(px(12.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .font_family(theme::MONO_FONT)
+                                    .text_size(px(12.))
+                                    .text_color(ink(Token::Ink3))
+                                    .child(format!("{} of {}", pos.0, pos.1)),
+                            )
+                            .child(
+                                div()
+                                    .id("sheet-close")
+                                    .debug_selector(|| "sheet-close".into())
+                                    .size(px(48.))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(8.))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(ink(Token::Paper3)))
+                                    .child(icon("x", 16., ink(Token::Ink3)))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        let _ = this
+                                            .ws
+                                            .update(cx, |w, cx| w.reader_select(None, window, cx));
+                                    })),
+                            ),
+                    )
+                })
                 .children(quote)
                 .child(body)
                 .child(measure)
-                .when(!full, |d| {
+                .when(!full && !c.is_own(), |d| {
                     d.child(
                         div()
                             .mt(px(10.))
@@ -740,7 +919,17 @@ impl MarginView {
         let h = heights.borrow().get(&c.id).copied().unwrap_or(260.);
         let hue = kinds::style(c.kind).hue();
         let width = content + side;
-        let card = self.touch_card(c, pos, Surface::InFlow, replying, field, now, cx);
+        let card = self.touch_card(
+            c,
+            pos,
+            Surface::InFlow,
+            replying,
+            field,
+            editing,
+            note_field.clone(),
+            now,
+            cx,
+        );
         let body = div()
             .relative()
             .w(px(width))

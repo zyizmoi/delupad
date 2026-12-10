@@ -127,7 +127,7 @@ fn close_button(on_close: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>) -> im
         .on_click(move |e, window, cx| on_close(e, window, cx))
 }
 impl RenderOnce for Dialog {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let g = geo();
         let Dialog {
             base,
@@ -141,6 +141,11 @@ impl RenderOnce for Dialog {
             alert,
         } = self;
         let close = close.filter(|_| !alert);
+        // A dialog never wider than the window it sits in (UI audit F16: at phone widths the
+        // fixed 448/512 card ran off the edge and its text with it).
+        let vp = window.viewport_size();
+        let max_w = (f32::from(vp.width) - 24.).max(240.);
+        let max_h = (f32::from(vp.height) - 32.).max(240.);
         // DialogTitle text-sm `leading-none`; AlertDialogTitle text-lg (its line, 28); a long one (a
         // document's name in 是否删除) wraps, as shadcn's does (#521)
         let (title_size, title_line) = if alert { (18., 28.) } else { (g.text, g.text) };
@@ -171,6 +176,8 @@ impl RenderOnce for Dialog {
         let d = under(base, |d| {
             d.occlude()
                 .w(px(if alert { 512. } else { 448. }))
+                .max_w(px(max_w))
+                .max_h(px(max_h))
                 .bg(color::popover())
                 .rounded(px(g.dialog_r))
                 .shadow(shadow::dialog())
@@ -184,6 +191,7 @@ impl RenderOnce for Dialog {
                 .text_color(color::foreground())
                 .children(header)
                 .children(children)
+                .when(cfg!(test), |d| d.debug_selector(|| "dialog-card".into()))
                 .children(footer)
                 .when_some(close, |d, f| d.relative().child(close_button(f)))
                 .when(escape.is_some() || enter.is_some(), |d| {

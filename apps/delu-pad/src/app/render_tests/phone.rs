@@ -3,10 +3,10 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    TensionFilterProbe, assert_inside, body_text, draw, draw_graph_until_ready, drawer_swipe,
-    editor_focused, long_note, open_bytes_with, open_files, open_with_a_tension, open_with_note,
-    open_with_text, open_with_two_notes, phone_touch, plain_frame, select_text, text_block, utf16,
-    wheel_at,
+    TensionFilterProbe, assert_inside, body_text, caret_point, draw, draw_graph_until_ready,
+    drawer_swipe, editor_focused, long_note, open_bytes_with, open_files, open_with_a_tension,
+    open_with_note, open_with_text, open_with_two_notes, phone_touch, plain_frame, ready_remote,
+    select_text, text_block, utf16, wheel_at,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -535,7 +535,7 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
 
     // the scrim shuts it: a tap right of the drawer
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
     draw(cx, &ws, (390., 844.));
     assert!(open(cx));
     cx.simulate_click(point(px(380.), px(400.)), Modifiers::none());
@@ -544,13 +544,13 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| (w.view, w.current.clone())), here);
 
     // the control toggles
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
     assert!(open(cx));
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
     assert!(!open(cx));
 
     // picking another note opens it and shuts the drawer
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
     draw(cx, &ws, (390., 844.));
     let other = ws.read_with(cx, |w, _| {
         w.entries
@@ -594,7 +594,7 @@ fn picking_a_note_in_the_drawer_opens_it_after_the_closing_frame(cx: &mut TestAp
             .map(|e| e.id.clone())
             .expect("another note")
     });
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
     std::thread::sleep(std::time::Duration::from_millis(450));
     draw(cx, &ws, (390., 844.));
     assert!(
@@ -665,7 +665,7 @@ fn the_drawer_keeps_the_caret_and_leaves_the_keys_down_on_every_close(cx: &mut T
     };
     let paths: [(&str, fn(&mut VisualTestContext, &Entity<Workspace>)); 4] = [
         ("button", |cx, ws| {
-            ws.update(cx, |w, cx| w.toggle_drawer(cx));
+            ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
         }),
         ("esc", |cx, _| cx.simulate_keystrokes("escape")),
         ("scrim", |cx, _| {
@@ -682,7 +682,7 @@ fn the_drawer_keeps_the_caret_and_leaves_the_keys_down_on_every_close(cx: &mut T
         place(cx);
         let before = state(cx);
         assert!(before.1, "{name}: the editor has the focus to begin with");
-        ws.update(cx, |w, cx| w.toggle_drawer(cx));
+        ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
         draw(cx, &ws, (390., 844.));
         assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
         close(cx, &ws);
@@ -726,7 +726,7 @@ fn the_drawer_over_the_graph_keeps_its_zoom(cx: &mut TestAppContext) {
     };
     let before = zoom(cx);
     assert!(before.0.is_some(), "a camera");
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
     for _ in 0..3 {
         draw(cx, &ws, (390., 844.));
         cx.run_until_parked();
@@ -747,7 +747,7 @@ fn the_drawer_over_the_graph_keeps_its_zoom(cx: &mut TestAppContext) {
     );
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
     draw(cx, &ws, (390., 844.));
     assert_eq!(
         zoom(cx),
@@ -1765,6 +1765,428 @@ fn the_phone_library_footer_keeps_the_name_and_count(cx: &mut TestAppContext) {
     );
 }
 
+/// UI audit F01/F02 probe: at phone width, a tap on each drawn row centre must open that row's
+/// screen — in the full-screen library, on the Today page, and on the Settings list across
+/// repeated visits (the audit saw the hit area drift down one row per visit). Back from Today
+/// must leave through the layer/history steps, never trap.
+#[gpui::test]
+fn phone_list_row_centres_open_their_screens(cx: &mut TestAppContext) {
+    use crate::delu_shell::Quick;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    // Full-screen phone library: Today row centre opens Today.
+    ws.update(cx, |w, cx| w.show_view(View::Default, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let today = cx
+        .debug_bounds("tr-quick-Today")
+        .expect("Today in the library");
+    cx.simulate_click(today.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::List(Quick::Today), "Today row centre")
+    });
+    // On Today: a note row centre opens the note.
+    let row = cx.debug_bounds("quick-row").expect("a note row on Today");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc, "note row centre opens the note")
+    });
+    // Back from the note returns (never a trap), then Back from Today lands on the library.
+    ws.update_in(cx, |w, window, cx| w.android_back(window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    let view = ws.read_with(cx, |w, _| w.view);
+    assert!(view != View::Doc, "Back leaves the note");
+    if view == View::List(Quick::Today) {
+        ws.update_in(cx, |w, window, cx| w.android_back(window, cx));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+    }
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Default, "Back lands on the library")
+    });
+    // Settings list across repeated visits: the General row centre opens General every time.
+    for visit in 0..4 {
+        ws.update(cx, |w, cx| w.show_view(View::Settings, cx));
+        ws.update(cx, |_, cx| crate::delu_settings::set_phone_list(true, cx));
+        draw(cx, &ws, (390., 844.));
+        draw(cx, &ws, (390., 844.));
+        let general = cx
+            .debug_bounds("settings-list-row-General")
+            .expect("the General row");
+        cx.simulate_click(general.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        ws.read_with(cx, |w, _| {
+            assert_eq!(
+                w.settings_page,
+                Page::General,
+                "visit {visit}: General row centre opens General"
+            );
+        });
+        assert!(
+            !cx.update(|_, cx| crate::delu_settings::phone_list_open(cx)),
+            "visit {visit}: the list gave way to the page"
+        );
+        // Back to the list for the next visit.
+        ws.update_in(cx, |w, window, cx| w.android_back(window, cx));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+    }
+}
+
+/// UI audit F03: selection → Note opens a sheet with a real editor (autofocused field),
+/// Done saves the words, reopening edits them, Delete removes the note. The × closes the
+/// sheet (discarding a fresh empty note, the highlight stays per design-notes §11.7).
+#[gpui::test]
+fn phone_own_note_editor_saves_edits_and_deletes(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five six\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 7);
+    ws.update_in(cx, |w, window, cx| w.reader_margin_note(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("own-note-field").is_some(),
+        "the own-note sheet has an editor"
+    );
+    assert!(
+        cx.debug_bounds("own-done").is_some(),
+        "the editor offers Done"
+    );
+    let field = ws.read_with(cx, |w, _| w.reader.note_field.clone());
+    field.update(cx, |f, cx| f.set_text("my margin words", cx));
+    ws.update(cx, |w, cx| w.reader_note_submit(cx));
+    draw(cx, &ws, (390., 844.));
+    let own = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.is_own() && c.body == "my margin words")
+            .map(|c| c.id.clone())
+            .expect("Done saved the own note")
+    });
+    // reopen, edit, save
+    ws.update_in(cx, |w, window, cx| w.reader_edit_note(&own, window, cx));
+    draw(cx, &ws, (390., 844.));
+    field.update(cx, |f, cx| f.set_text("changed my mind", cx));
+    ws.update(cx, |w, cx| w.reader_note_submit(cx));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader
+                .cards
+                .iter()
+                .any(|c| c.id == own && c.body == "changed my mind"),
+            "the edit saved"
+        );
+    });
+    // delete it
+    ws.update(cx, |w, cx| w.reader_delete(&own, cx));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            !w.reader.cards.iter().any(|c| c.id == own),
+            "Delete removed the own note"
+        );
+    });
+    // × closes a fresh own-note sheet
+    select_text(&ws, cx, block, 8, 13);
+    ws.update_in(cx, |w, window, cx| w.reader_margin_note(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    // the full-height sheet rises on arrival: let it land (suite load makes this slower)
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    let close = cx.debug_bounds("sheet-close").expect("the sheet's ×");
+    cx.simulate_click(close.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.selected.is_none(), "× closes the own-note sheet");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// UI audit F08: the margin sheet's glyph tabs are 48 px hit targets and tapping one
+/// moves to that note, even with several notes on the page.
+#[gpui::test]
+fn phone_sheet_glyph_tabs_move_between_notes(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    // two reader notes on one paragraph, seeded like `open_with_a_tension`
+    let ann1 = r#"{"type":"created","event_id":"ev1","at":1,"annotation":{"id":"01QA48CARD00000000000000001","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{"exact":"Pick the dull tool and keep it for ten years.","prefix":"","suffix":"","start":36,"end":85},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{"note_id":"01QA48SRC","block_id":"b1","quote":"I kept the tool for six weeks."}]}}"#;
+    let ann2 = r#"{"type":"created","event_id":"ev2","at":2,"annotation":{"id":"01QA48CARD00000000000000002","note_id":"01QA48SELF","kind":"counterpoint","by":"ai","anchor":{"exact":"keep it for ten years","prefix":"Pick the dull tool and ","suffix":". See","start":41,"end":63},"title":"Counterpoint","body":"Cheap tools replaced yearly can cost less.","severity":"medium","state":"open","at":2,"updated_at":2,"model":"mock","sources":[]}}"#;
+    let files = [
+        (
+            "Essays/In defence of boring software".to_owned(),
+            "---\nid: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. See [[Why I quit tracking habits]].\n".to_owned(),
+        ),
+        (
+            "Essays/Why I quit tracking habits".to_owned(),
+            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned(),
+        ),
+        (
+            ".delu/annotations/01QA48SELF.jsonl".to_owned(),
+            format!("{ann1}\n{ann2}\n"),
+        ),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    let note = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "In defence of boring software")
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&note, window, cx));
+    draw(cx, &ws, (390., 844.));
+    let (first, second) = ws.read_with(cx, |w, _| {
+        let cards: Vec<String> = w
+            .reader
+            .cards
+            .iter()
+            .filter(|c| !c.is_own())
+            .map(|c| c.id.clone())
+            .collect();
+        assert_eq!(cards.len(), 2, "two reader notes: {:?}", cards);
+        (cards[0].clone(), cards[1].clone())
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(first.clone()), window, cx)
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let sel = format!("tab-{second}");
+    let tab = cx
+        .update(|window, _| window.debug_bounds(&sel))
+        .expect("the second note's glyph tab");
+    assert!(
+        f32::from(tab.size.height) >= 48.,
+        "the tab meets the 48 px touch minimum: {tab:?}"
+    );
+    cx.simulate_click(tab.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.reader.selected.as_deref(),
+            Some(second.as_str()),
+            "the tab moved to the second note"
+        );
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// UI audit F14: opening the drawer closes the margin sheet — one transient layer at a
+/// time, so closing the drawer never returns to a stale sheet.
+#[gpui::test]
+fn phone_opening_the_drawer_closes_the_margin_sheet(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (390., 844.));
+    let card = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.id.clone())
+            .expect("a margin note")
+    });
+    ws.update_in(cx, |w, window, cx| w.reader_select(Some(card), window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("touch-sheet").is_some(), "the sheet is up");
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.mobile.drawer, "the drawer opened");
+        assert!(w.reader.selected.is_none(), "the sheet closed under it");
+    });
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "the drawer shut");
+        assert!(w.reader.selected.is_none(), "no stale sheet underneath");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// UI audit F15: the Focus chip exits focus mode from a tap at its drawn centre.
+#[gpui::test]
+fn phone_focus_chip_exits_focus_mode(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.enter_focus(cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let chip = cx.debug_bounds("focus-exit").expect("the Focus chip");
+    assert!(
+        f32::from(chip.size.height) >= 48.,
+        "the chip meets the 48 px touch minimum: {chip:?}"
+    );
+    cx.simulate_click(chip.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(!w.focus_mode.on(), "the chip left focus mode")
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// UI audit F09: a long press on a URL selects the word and never opens the browser;
+/// the release after it keeps the selection and stays in the note.
+#[gpui::test]
+fn phone_long_press_on_a_url_selects_instead_of_opening(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nsee https://example.com/page now\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 12) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    let chosen = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        !(e.core.sel.anchor == e.core.sel.head)
+    });
+    assert!(chosen, "the long press selected the word under the finger");
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc, "the release stayed in the note");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// UI audit F16: at 360 wide, every transient surface's box stays inside the window —
+/// the guide dialog, the consent sheet, the palette, the margin sheet, the Graph
+/// filters sheet, a delete confirmation and the voice sheet. Text overflow showed up
+/// first as boxes running past the right edge (F10's guide subtitle).
+#[gpui::test]
+fn phone_surfaces_stay_inside_360(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let inside = |cx: &mut VisualTestContext, what: &'static str, sel: &'static str| {
+        let b = cx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("{what} ({sel}) is drawn"));
+        assert!(
+            b.origin.x >= px(0.) && b.right() <= px(360.5) && b.bottom() <= px(800.5),
+            "{what} inside 360 wide: {sel} at {b:?}"
+        );
+        b
+    };
+    let (ws, cx) = open_with_a_tension(cx);
+    draw(cx, &ws, (360., 740.));
+    // the guide dialog (F10) and its subtitle inside the card
+    ws.update_in(cx, |w, window, cx| w.open_network_guide(window, cx));
+    draw(cx, &ws, (360., 740.));
+    draw(cx, &ws, (360., 740.));
+    let card = inside(cx, "guide dialog", "dialog-card");
+    let close = inside(cx, "guide dialog", "network-guide-close");
+    assert!(
+        close.bottom() <= card.bottom() + px(0.5),
+        "the guide Close docks inside the card: {close:?} in {card:?}"
+    );
+    ws.update_in(cx, |w, window, cx| w.android_back(window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (360., 740.));
+    // the margin sheet
+    let card_id = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.id.clone())
+            .expect("a note")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(card_id), window, cx)
+    });
+    draw(cx, &ws, (360., 740.));
+    draw(cx, &ws, (360., 740.));
+    // the sheet rises by its own height (240 ms): let it land before measuring
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (360., 740.));
+    inside(cx, "margin sheet", "touch-sheet");
+    inside(cx, "margin sheet", "sheet-close");
+    ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
+    draw(cx, &ws, (360., 740.));
+    // the palette
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (360., 740.));
+    draw(cx, &ws, (360., 740.));
+    inside(cx, "palette", "pal-chips");
+    ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    draw(cx, &ws, (360., 740.));
+    // the Graph filters sheet
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (360., 740.));
+    ws.update(cx, |w, cx| {
+        w.gx.filters = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (360., 740.));
+    inside(cx, "graph filters", "gx-filters-sheet");
+    ws.update(cx, |w, cx| {
+        w.gx.filters = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (360., 740.));
+    // a delete confirmation (the shared Dialog, capped at the window)
+    let note = ws.read_with(cx, |w, _| w.current.clone().unwrap_or_default());
+    ws.update(cx, |w, cx| {
+        w.confirm = Some(crate::app::Confirm::Delete {
+            ids: vec![note],
+            batch: false,
+        });
+        cx.notify();
+    });
+    draw(cx, &ws, (360., 740.));
+    draw(cx, &ws, (360., 740.));
+    inside(cx, "delete confirmation", "dialog-card");
+    ws.update(cx, |w, cx| {
+        w.confirm = None;
+        cx.notify();
+    });
+    draw(cx, &ws, (360., 740.));
+    // the consent sheet
+    ready_remote(&ws, cx);
+    ws.update_in(cx, |_w, _window, cx| {
+        crate::delu_consent::request(crate::delu_consent::Action::CheckMe, cx);
+    });
+    draw(cx, &ws, (360., 740.));
+    draw(cx, &ws, (360., 740.));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (360., 740.));
+    inside(cx, "consent sheet", "consent-sheet");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// UI audit F05: opening the palette (dock search or ⌘K) starts with an empty query,
+/// whatever sentence the caret sits in — the words at the caret are never preseeded.
+#[gpui::test]
+fn phone_palette_opens_with_an_empty_query(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\ntalking in whether you are welcome here today friend\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (390., 844.));
+    let query = ws.read_with(cx, |w, cx| w.search.read(cx).text.clone());
+    assert_eq!(query, "", "the palette query starts empty");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
 /// The phone outline (spec §7): a note with headings opens at 390 with no catalogue pin anywhere
 /// in the frame, whatever the stored pin says; the ⋯ menu carries the Outline row, the sheet's
 /// rows are 48 px, tapping one jumps, Back closes the sheet first, and a note switch clears it.

@@ -79,8 +79,8 @@ pub(crate) enum GraphEvent {
     /// A manual relation check was asked for while the consent sheet is unanswered: the window
     /// that asked opens its sheet and the pass waits.
     Consent(EntityId),
-    /// What the relation checks spent today changed: (day, micro-dollars), to save with the reader's.
-    Spend(u64, u64),
+    /// What the relation checks spent today changed: (day, micro-dollars, runs), to save with the reader's.
+    Spend(u64, u64, u32),
 }
 
 /// Where the model is.
@@ -1104,8 +1104,8 @@ impl GraphModel {
                     (Some(s), false) => {
                         let mut s = s.borrow_mut();
                         let c = s.record(now, &model.model, &resp.usage);
-                        let (day, micro) = s.snapshot(now);
-                        cx.emit(GraphEvent::Spend(day, micro));
+                        let (day, micro, runs) = s.snapshot(now);
+                        cx.emit(GraphEvent::Spend(day, micro, runs));
                         c.0
                     }
                     _ => 0,
