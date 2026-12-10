@@ -117,7 +117,7 @@ pub(crate) fn copy_for(stop: Stop, compact: bool) -> (String, Option<String>) {
         }
         Stop::Graph => (
             "Graph is the whole library".into(),
-            line("One dot per note, grouped by folder."),
+            line("One dot per note, grouped by how they connect."),
         ),
         Stop::Last => (
             "That's the tour".into(),
@@ -296,8 +296,23 @@ impl Workspace {
     pub(crate) fn joyride_start(&mut self, cx: &mut Context<Self>) {
         let opts = self.joyride_opts(cx);
         let first_block = self.editor.as_ref().and_then(|ed| {
-            let units = ed.read(cx).core.units();
-            units.get(1).or_else(|| units.first()).map(|u| u.id)
+            let e = ed.read(cx);
+            let units = e.core.units();
+            let text_of = |id| e.core.text_of(id).map(|t| t.text.clone());
+            // The first text block with a sentence in it: headings and
+            // titles are not where a selection teaches anything.
+            units
+                .iter()
+                .skip(1)
+                .find(|u| text_of(u.id).is_some_and(|t| t.contains('.')))
+                .or_else(|| {
+                    units
+                        .iter()
+                        .skip(1)
+                        .find(|u| text_of(u.id).is_some_and(|t| !t.trim().is_empty()))
+                })
+                .or_else(|| units.get(1).or_else(|| units.first()))
+                .map(|u| u.id)
         });
         self.joyride.start(deck(opts));
         self.joyride.first_block = first_block;
@@ -429,31 +444,46 @@ impl Workspace {
         self.joyride_back(cx);
     }
 
-    /// The chrome-cut view the card stays inside: the editor viewport (below
-    /// the top bar, above the dock), its bottom cut at the on-screen
-    /// keyboard, and the text column when the card fits there. The touch
-    /// layer builds the same view for the selection bar.
-    fn joyride_view(
+    /// The chrome-cut views the card stays inside: the editor pane (below
+    /// the top bar, above the dock, bottom cut at the on-screen keyboard)
+    /// and the text column when the card fits there. Anchors in the column
+    /// use the column view; sidebar and top bar anchors use the pane, so
+    /// their cards sit beside them instead of across the page. The touch
+    /// layer builds the same views for the selection bar.
+    fn joyride_views(
         &self,
         cx: &App,
         card_w: f32,
-    ) -> Option<crate::delu_mobile::selection::BarView> {
+    ) -> Option<(
+        crate::delu_mobile::selection::BarView,
+        crate::delu_mobile::selection::BarView,
+        f32,
+        f32,
+    )> {
         use crate::delu_mobile::selection::{BarView, EDGE};
         let e = self.editor.as_ref()?.read(cx);
         let vp = e.page.viewport_bounds();
         let (col_left, col_right) = e.text_column();
-        let (left, right) = if col_right - col_left >= card_w + 2. * EDGE {
-            (col_left, col_right)
-        } else {
-            (f32::from(vp.left()), f32::from(vp.right()))
-        };
         let env = crate::delu_mobile::env(cx);
-        Some(BarView {
-            left,
-            right,
-            top: f32::from(vp.top()),
-            bottom: f32::from(vp.bottom()).min(env.size.1 - env.keyboard),
-        })
+        let top = f32::from(vp.top());
+        let bottom = f32::from(vp.bottom()).min(env.size.1 - env.keyboard);
+        let pane = BarView {
+            left: f32::from(vp.left()),
+            right: f32::from(vp.right()),
+            top,
+            bottom,
+        };
+        let column = if col_right - col_left >= card_w + 2. * EDGE {
+            BarView {
+                left: col_left,
+                right: col_right,
+                top,
+                bottom,
+            }
+        } else {
+            pane
+        };
+        Some((pane, column, col_left, col_right))
     }
 
     /// The anchor rectangle for a stop, from last frame's painted bounds:
@@ -506,6 +536,7 @@ impl Workspace {
     ) -> AnyElement {
         use crate::delu_theme::{self as delu, Token};
         let (title, line) = copy_for(stop, compact);
+        let has_line = line.is_some();
         let text = div()
             .flex()
             .flex_col()
@@ -566,10 +597,16 @@ impl Workspace {
             Workspace::joyride_next_click,
         ));
         crate::design::Popover::new("joyride-card")
-            .padded()
             .debug_selector("joyride-card")
-            .child(text)
-            .child(row)
+            .child(
+                div()
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(if has_line { 16. } else { 8. }))
+                    .child(text)
+                    .child(row),
+            )
             .into_any_element()
     }
 
@@ -625,7 +662,12 @@ impl Workspace {
                 self.joyride_next(cx);
                 true
             }
-            _ => false,
+            // Tab keeps walking the card's controls (the focus trap).
+            "tab" => false,
+            // Every other plain key is swallowed while the card is shown:
+            // focus may have raced to the caret, and no keystroke may reach
+            // the note behind the tour.
+            _ => true,
         }
     }
 
@@ -672,11 +714,12 @@ impl Workspace {
             (stop, ix, len, x, y, w)
         } else {
             let desired_w = if compact { 360. } else { 320. };
-            let Some(view) = self.joyride_view(cx, desired_w) else {
+            let Some((pane, column, col_left, col_right)) = self.joyride_views(cx, desired_w)
+            else {
                 return Vec::new();
             };
-            let view_w = (view.right - view.left).max(0.);
-            let w = desired_w.min((view_w - 16.).max(240.));
+            let pane_w = (pane.right - pane.left).max(0.);
+            let w = desired_w.min((pane_w - 16.).max(240.));
             let mut placed = None;
             for _ in 0..16 {
                 let Some(stop) = self.joyride.current() else {
@@ -684,12 +727,22 @@ impl Workspace {
                 };
                 let (title, line) = copy_for(stop, compact);
                 let h = card_height(&title, line.as_deref(), w, btn_h);
-                let spot = match (stop, self.joyride_anchor(stop, window, cx)) {
+                let anchor = self.joyride_anchor(stop, window, cx);
+                let view = match anchor {
+                    Some(b)
+                        if f32::from(b.center().x) >= col_left
+                            && f32::from(b.center().x) <= col_right =>
+                    {
+                        column
+                    }
+                    _ => pane,
+                };
+                let spot = match (stop, anchor) {
                     (Stop::First | Stop::Last, _) => Some((
-                        view.left + ((view_w - w) / 2.).max(8.),
-                        view.top
-                            + (((view.bottom - view.top) - h) / 2.)
-                                .clamp(8., (view.bottom - view.top - h - 8.).max(8.)),
+                        pane.left + ((pane_w - w) / 2.).max(8.),
+                        pane.top
+                            + (((pane.bottom - pane.top) - h) / 2.)
+                                .clamp(8., (pane.bottom - pane.top - h - 8.).max(8.)),
                     )),
                     (_, Some(b)) => {
                         let p = place_card(
@@ -782,7 +835,8 @@ impl Workspace {
                             w.joyride_next(cx);
                             cx.stop_propagation();
                         }
-                        _ => {}
+                        "tab" => {}
+                        _ => cx.stop_propagation(),
                     }
                 }))
                 .child(card),

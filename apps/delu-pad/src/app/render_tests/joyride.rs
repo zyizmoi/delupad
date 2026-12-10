@@ -450,3 +450,38 @@ fn joyride_dock_stops_show_on_a_phone(cx: &mut TestAppContext) {
         "the card must not cover the dock search button"
     );
 }
+
+#[gpui::test]
+fn tour_keys_never_reach_the_editor(cx: &mut TestAppContext) {
+    // Pixel QA found a stray typed letter in a note while the tour owns the
+    // screen. Even with focus raced into the editor, plain keys must be
+    // swallowed by the tour, never typed into the note.
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    let ed = ws.read_with(cx, |w, _| w.editor.clone().expect("the note is open"));
+    let text_of = |cx: &mut VisualTestContext| {
+        ed.read_with(cx, |e, _| {
+            e.core
+                .units()
+                .iter()
+                .filter_map(|u| e.core.text_of(u.id))
+                .map(|t| t.text.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    };
+    let before = text_of(cx);
+    ws.update_in(cx, |_, window, cx| {
+        let ed = ed.read(cx);
+        window.focus(&ed.focus.clone(), cx);
+    });
+    for key in ["h", "x", "z", "1", " "] {
+        cx.simulate_keystrokes(key);
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert_eq!(text_of(cx), before, "no keystroke reached the note");
+    assert!(
+        current(cx, &ws).is_some(),
+        "the tour is still up after plain keys"
+    );
+}
