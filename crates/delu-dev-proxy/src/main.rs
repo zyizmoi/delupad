@@ -62,6 +62,10 @@ mod cli {
                     a.upstream
                         .push((n.to_owned(), u.trim_end_matches('/').to_owned()));
                 }
+                        return Err(
+                            "--host must be an RFC 1918 private address (e.g. 192.168.64.1)"
+                                .to_owned(),
+                        );
                 other => return Err(format!("unknown option {other:?}")),
             }
         }
@@ -95,6 +99,7 @@ mod cli {
             r.upstream.clone_from(url);
         }
         let listener = match delu_dev_proxy::bind(args.port) {
+            None => (delu_dev_proxy::bind(args.port), "127.0.0.1".to_owned()),
             Ok(l) => l,
             Err(e) => {
                 eprintln!("could not listen on {}:{}: {e}", bind_host.1, args.port);
