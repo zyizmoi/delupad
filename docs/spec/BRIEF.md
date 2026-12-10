@@ -531,6 +531,9 @@ On phones: swipe right for fair point, left to dismiss, and a bottom sheet for t
 
 **Phone navigation (owner's change, 5 Dec 2026):** the top-left control on a phone page is the sidebar icon, which opens the library as a drawer over the page instead of going Back; History Back and Forward stay on the system back, Android back and the history entries.
 
+**Linked here (owner decision, 10 Dec 2026):** notes that link to the open one live in Connections › Linked here, with the line that links; a line previews the passage, Open goes to it. The note's foot and the sidebar carry no separate references list. On touch screens a short strip at the end of the note still names the linking notes.
+
+
 **First-run theme (owner decision):** a fresh install follows the system light/dark setting. Appearance › System is the default; Light and Dark override it.
 
 **The drawer takes the keyboard (owner's change, 6 Dec 2026):** opening the drawer, by the control or ⌘\, blurs the editor and hides the soft keyboard in the same frame, so the drawer uses the window's full height and the keyboard sliding away cannot resize the frame under the slide. The caret and selection stay in the note. Closing the drawer leaves the keyboard down; only a tap in the text brings it back.

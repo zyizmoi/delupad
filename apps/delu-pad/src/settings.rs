@@ -3911,7 +3911,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "添加到“置顶”" => "Pin",
         "下载为" => "Download as",
         "打印" => "Print",
-        "显示引用列表" => "Show references",
         "复制为 Markdown" => "Copy as Markdown",
         "粘贴为纯文本" => "Paste as plain text",
         "插入链接" => "Insert link",
@@ -4009,30 +4008,12 @@ pub(crate) fn localize(text: &str) -> &str {
         "彻底删除后，该页面及其子页面将无法恢复" => {
             "This note and the notes inside it cannot be recovered after you delete them for good."
         }
-        "是否隐藏引用列表？" => "Hide references?",
-        "选择隐藏后，协作者将无法查看本文的引用列表。如需重新显示，可点击文档右上角的更多按钮“...”，打开“显示引用列表”开关。" => {
-            "The reference list will be hidden. To show it again, open the note’s More menu and turn on Show references."
-        }
-        "隐藏" => "Hide",
-        "是否显示引用列表？" => "Show references?",
-        "选择显示后，协作者可再次查看本文的引用列表。" => {
-            "The note’s reference list will be visible again."
-        }
-        "显示" => "Show",
         "文档保存失败" => "Could not save note",
         "重试" => "Retry",
-        "不再提示" => "Do not ask again",
         "放弃修改" => "Discard changes",
         "Delu Pad · 快速笔记" => "Delu Pad · Quick note",
         "没有匹配结果，换个关键词试试吧" => "No results. Try another search term.",
-        "本文被以下文档所引用" => "Referenced by these notes",
-        "隐藏引用列表" => "Hide references",
-        "反向引用" => "Backlinks",
-        "本文引用" => "Links from this note",
         "此文档已被删除" => "This note was deleted",
-        "本文暂未被其它文档引用" => "No backlinks yet",
-        "本文暂未引用其它文档" => "No linked notes yet",
-        "查看更多" => "Show more",
         "表情符号" => "Emoji",
         "动物" => "Animals",
         "食物" => "Food",
