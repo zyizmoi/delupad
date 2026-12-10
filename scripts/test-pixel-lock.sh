@@ -47,6 +47,9 @@ PIXEL_HOLDER_PID=bogus pixel_input bogus-serial app.delu.pad tap 1 1 2>/dev/null
 # Right holder, bogus serial: no resumed activity -> refuse, exit 1.
 pixel_input bogus-serial app.delu.pad tap 1 1 2>/dev/null; rc=$?
 (( rc != 0 )); check "pixel_input refuses without the package in front" $?
+# CLI form (tools/perf/android_frames_probe.py shells out to this).
+PIXEL_HOLDER_PID=bogus "$here/pixel-lock.sh" pixel_input bogus-serial app.delu.pad tap 1 1 2>/dev/null; rc=$?
+(( rc != 0 )); check "CLI pixel_input refuses a foreign lease" $?
 pixel_lock_release
 
 (( fails == 0 )) && print -r -- "pixel-lock: PASS" || print -r -- "pixel-lock: $fails FAILURES"

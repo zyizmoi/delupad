@@ -18,7 +18,10 @@ outside internal-notes/frames-fix by default) and are not committed.
 
 Phone rules honored: install -r only, no settings changes, KEYCODE_WAKEUP
 only (a locked phone is an error, never a pass attempt), demo library only,
-app force-stopped at the end.
+app force-stopped at the end. Every tap goes through
+`scripts/pixel-lock.sh pixel_input` (ownership + foreground guard; needs
+PIXEL_HOLDER_PID naming the lease holder in the environment, which
+scripts/pixel-perf.sh exports) and fails the run when refused.
 
 Example (baseline numbers want the pre-fix APK):
     python3 tools/perf/android_frames_probe.py --apk target/android/<personal>.apk \
@@ -93,8 +96,20 @@ class Phone:
                 "the probe never tries to get past the lock screen"
             )
 
+    def pixel_input(self, *args):
+        # Guarded adb input (protocol amendment 2026-12-11): the lock
+        # script's pixel_input sends nothing unless the pid file still
+        # names PIXEL_HOLDER_PID and PACKAGE is the resumed activity.
+        cmd = [str(REPO / "scripts" / "pixel-lock.sh"), "pixel_input",
+               self.serial, PACKAGE, *args]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            raise RuntimeError(
+                f"{' '.join(cmd)} refused: {r.stderr.strip() or r.stdout.strip()}"
+            )
+
     def tap(self, xy):
-        self.shell("input", "tap", str(xy[0]), str(xy[1]))
+        self.pixel_input("tap", str(xy[0]), str(xy[1]))
 
     def force_stop(self):
         self.shell("am", "force-stop", PACKAGE, check=False)

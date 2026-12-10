@@ -68,6 +68,7 @@ adb devices 2>/dev/null | awk -v s="$serial" '$1 == s && $2 == "device" { found=
 # Free? Take the lock for the whole step (released by the cleanup trap).
 pixel_lock_acquire || skip "pixel lock held by another worker ($lock_dir)"
 started=1
+export PIXEL_HOLDER_PID=$$  # the probe's taps guard on this (pixel_input)
 ( while true; do pixel_lock_heartbeat; sleep 60; done ) & hb_pid=$!
 # Heartbeat the lock dir while the step runs (build + probe + idle take
 # minutes): a pid in another namespace looks dead to kill -0, so without
