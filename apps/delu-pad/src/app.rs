@@ -2969,9 +2969,12 @@ impl Workspace {
         // the note, not a sheet the user never reopened (owner decision Q8). Leaving the document
         // with ⌘H or Trash also counts as remembering the reading position.
         if view != View::Doc {
+            // Capture before the transient sheet is cleared below: `remember_scroll`
+            // re-captures the note's position, and a capture taken after the clear
+            // would record the panel as closed, so Back would not restore it.
+            self.remember_scroll(cx);
             self.gx.note_connections = false;
             self.outline_sheet = false;
-            self.remember_scroll(cx);
         }
         // One transient layer at a time (QA3): Settings replaces an open drawer instead of
         // opening behind it, where only the drawer's toggle could reach it.
