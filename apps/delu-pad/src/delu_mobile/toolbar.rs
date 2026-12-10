@@ -41,8 +41,6 @@ pub(crate) enum ToolKey {
     Bold,
     /// Italic.
     Italic,
-    /// Highlight the selection in pear.
-    Highlight,
     /// Wikilink `[[`.
     WikiLink,
     /// To-do.
@@ -76,16 +74,17 @@ pub(crate) enum Slot {
     Sep,
 }
 
-/// The scrolling keys of a mode, in order.
+/// The scrolling keys of a mode, in order. Full has no Highlight key: with a selection
+/// the selection bar is its home, and a collapsed caret keeps ⌘⇧Y where a keyboard exists.
 pub(crate) fn scrolling(mode: ToolbarMode) -> Vec<Slot> {
     use ToolKey::{
-        AddBlock, Bold, Highlight, Italic, MoveDown, MoveUp, Nest, Redo, Todo, TurnInto, Undo,
-        Unnest, WikiLink,
+        AddBlock, Bold, Italic, MoveDown, MoveUp, Nest, Redo, Todo, TurnInto, Undo, Unnest,
+        WikiLink,
     };
     let keys: &[&[ToolKey]] = match mode {
         ToolbarMode::Full => &[
             &[AddBlock, TurnInto],
-            &[Bold, Italic, Highlight, WikiLink, Todo],
+            &[Bold, Italic, WikiLink, Todo],
             &[Unnest, Nest, MoveUp, MoveDown],
             &[Undo, Redo],
         ],
@@ -120,7 +119,6 @@ fn icon_of(k: ToolKey) -> Option<&'static str> {
     Some(match k {
         ToolKey::AddBlock => "plus",
         ToolKey::TurnInto => "text-search",
-        ToolKey::Highlight => "marker",
         ToolKey::Todo => "list-todo",
         ToolKey::Unnest => "indent-decrease",
         ToolKey::Nest => "indent-increase",
@@ -173,20 +171,6 @@ fn key_button(
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_size(px(14.))
             .child("[["),
-        ToolKey::Highlight => b.child(
-            div()
-                .size(px(28.))
-                .rounded(px(8.))
-                .bg(delu::color(Token::Hl))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(crate::design::icon(
-                    "marker",
-                    18.,
-                    delu::color(Token::HlInk),
-                )),
-        ),
         other => match icon_of(other) {
             Some(i) => b.child(crate::design::icon(i, 20., ink)),
             None => b,
@@ -367,8 +351,8 @@ mod tests {
         assert_eq!(
             keys(ToolbarMode::Full),
             vec![
-                AddBlock, TurnInto, Bold, Italic, Highlight, WikiLink, Todo, Unnest, Nest, MoveUp,
-                MoveDown, Undo, Redo
+                AddBlock, TurnInto, Bold, Italic, WikiLink, Todo, Unnest, Nest, MoveUp, MoveDown,
+                Undo, Redo
             ]
         );
         assert_eq!(fixed(ToolbarMode::Full), vec![CheckMe, HideKeyboard]);
