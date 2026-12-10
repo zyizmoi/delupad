@@ -64,10 +64,10 @@ fn framed(h: f32, body: impl IntoElement) -> impl IntoElement {
         .child(body)
 }
 
-/// The selection bar sections (phone, then tablet).
+/// The selection bar sections (closed, then Aa's format group).
 fn selection_stills() -> AnyElement {
-    let one = |compact: bool, more: bool, w: f32| {
-        let slots = bar_slots(compact, more);
+    let one = |format_open: bool, w: f32| {
+        let slots = bar_slots(format_open);
         let bw = bar_width(&slots);
         framed(
             64.,
@@ -78,9 +78,8 @@ fn selection_stills() -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(one(true, false, 358.))
-        .child(one(true, true, 358.))
-        .child(one(false, false, 600.))
+        .child(one(false, 358.))
+        .child(one(true, 358.))
         .into_any_element()
 }
 

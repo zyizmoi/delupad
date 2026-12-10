@@ -33,8 +33,8 @@ enum Edge {
 pub(crate) struct TouchLayer {
     ws: WeakEntity<Workspace>,
     ed: Entity<Editor>,
-    /// The phone bar's "more" page is open.
-    more: bool,
+    /// The phone bar's Aa format group is open.
+    format_open: bool,
     drag: Option<Edge>,
     /// A long press lifted a selection; the finger moves the run.
     lifting: bool,
@@ -176,7 +176,7 @@ impl TouchLayer {
         Self {
             ws,
             ed,
-            more: false,
+            format_open: false,
             drag: None,
             lifting: false,
             lift_at: None,
@@ -314,7 +314,7 @@ impl TouchLayer {
                 }
             });
         });
-        self.more = false;
+        self.format_open = false;
         cx.notify();
     }
 
@@ -333,7 +333,6 @@ impl TouchLayer {
             ToolKey::MoveDown => window.dispatch_action(Box::new(k::MoveBlockDown), cx),
             ToolKey::Undo => window.dispatch_action(Box::new(k::Undo), cx),
             ToolKey::Redo => window.dispatch_action(Box::new(k::Redo), cx),
-            ToolKey::Highlight => self.highlight(false, window, cx),
             ToolKey::CheckMe => {
                 let ws = self.ws.clone();
                 cx.defer(move |cx| {
@@ -362,14 +361,14 @@ impl TouchLayer {
             BarItem::Bold => window.dispatch_action(Box::new(k::Bold), cx),
             BarItem::Italic => window.dispatch_action(Box::new(k::Italic), cx),
             BarItem::Link => window.dispatch_action(Box::new(k::Link), cx),
-            BarItem::More => self.more = true,
-            BarItem::Back => self.more = false,
+            BarItem::Aa => self.format_open = true,
+            BarItem::Back => self.format_open = false,
         }
         if !matches!(
             item,
-            BarItem::More | BarItem::Back | BarItem::Highlight | BarItem::Note
+            BarItem::Aa | BarItem::Back | BarItem::Highlight | BarItem::Note
         ) {
-            self.more = false;
+            self.format_open = false;
         }
         cx.notify();
     }
@@ -395,7 +394,7 @@ impl TouchLayer {
         }
         if self.ed.read(cx).text_drag_active() {
             self.lifting = true;
-            self.more = false;
+            self.format_open = false;
             self.dismissed = false;
             cx.notify();
             return true;
@@ -403,7 +402,7 @@ impl TouchLayer {
         let lifted = self.ed.update(cx, |e, cx| e.touch_lift_at(p, window, cx));
         if lifted {
             self.lifting = true;
-            self.more = false;
+            self.format_open = false;
             self.dismissed = false;
             cx.notify();
             return true;
@@ -413,7 +412,7 @@ impl TouchLayer {
             .ed
             .update(cx, |e, cx| e.touch_select_word_at(p, window, cx));
         if ok {
-            self.more = false;
+            self.format_open = false;
             self.dismissed = false;
             cx.notify();
         }
@@ -460,7 +459,7 @@ impl TouchLayer {
                         // finger now moves the text.
                         l.drag = None;
                         l.lifting = true;
-                        l.more = false;
+                        l.format_open = false;
                         l.dismissed = false;
                         cx.notify();
                     }
@@ -497,6 +496,19 @@ pub(crate) fn bar_item(
         .text_color(delu::color(Token::Ink))
         .on_click(move |_, w, cx| p(item, w, cx));
     let ico = |name: &str| crate::design::icon(name, 18., delu::color(Token::Ink));
+    let name = match item {
+        BarItem::Highlight => "selbar-highlight",
+        BarItem::Note => "selbar-note",
+        BarItem::Copy => "selbar-copy",
+        BarItem::Cut => "selbar-cut",
+        BarItem::Paste => "selbar-paste",
+        BarItem::Bold => "selbar-bold",
+        BarItem::Italic => "selbar-italic",
+        BarItem::Link => "selbar-link",
+        BarItem::Aa => "selbar-aa",
+        BarItem::Back => "selbar-back",
+    };
+    d = d.debug_selector(move || name.to_owned());
     d = match item {
         BarItem::Highlight => d
             .px(px(if tight { 10. } else { 11. }))
@@ -535,9 +547,11 @@ pub(crate) fn bar_item(
             .font_family(crate::theme::MONO_FONT)
             .text_size(px(14.))
             .child("[["),
-        BarItem::More => d
+        BarItem::Aa => d
             .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
-            .child(ico("ellipsis")),
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_size(px(16.))
+            .child("Aa"),
         BarItem::Back => d
             .w(px(if tight { selection::TIGHT_ICON_W } else { 44. }))
             .child(ico("chevron-left")),
@@ -551,6 +565,7 @@ pub(crate) fn bar(items: Vec<AnyElement>, x: f32, y: f32) -> impl IntoElement {
         .id("selection-bar")
         .debug_selector(|| "selection-bar".into())
         .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .absolute()
         .left(px(x))
         .top(px(y))
@@ -804,7 +819,7 @@ impl Render for TouchLayer {
                             cx.stop_propagation();
                         } else {
                             tt.update(cx, |l, cx| {
-                                l.more = false;
+                                l.format_open = false;
                                 l.dismissed = false;
                                 cx.notify();
                             });
@@ -866,8 +881,7 @@ impl Render for TouchLayer {
             root = root
                 .children(handle(k.0, sx, sy, slh, "hs"))
                 .children(handle(k.1, ex, ey, elh, "he"));
-            let compact = env.layout.phone();
-            let slots = selection::bar_slots(compact, self.more);
+            let slots = selection::bar_slots(self.format_open);
             let (w, tight) = selection::fit(&slots, vw);
             let mid = if (sy - ey).abs() < 1. {
                 (sx + ex) / 2.
