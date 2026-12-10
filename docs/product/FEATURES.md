@@ -206,8 +206,8 @@ Open with ⌘, or the palette. On a phone it is a list first, then one page at a
 
 - **Trash** (`lists.trash`) — Deleted notes rest here for the period set in Vault and files, then are gone for good. Reachable from the sidebar foot and the palette. Where: all. Status: shipped. Media: [features/lists-trash.webp](features/lists-trash.webp). Code: `trash.rs`.
 - **Pinned** (`lists.pinned`) — Notes pinned to the sidebar; pinned reader notes also stay visible in focus mode. Where: all. Status: shipped. Media: [features/lists-pinned.webp](features/lists-pinned.webp). Code: `sidebar_model.rs`, `delu_reader/state.rs`.
-- **Today** (`lists.today`) — Notes edited today, one click from the sidebar top. Where: all. Status: shipped. Media: [features/lists-today.webp](features/lists-today.webp). Code: `sidebar_model.rs`.
-- **Inbox** (`lists.inbox`) — Unfiled notes waiting for a folder. Where: all. Status: shipped. Media: [features/lists-inbox.webp](features/lists-inbox.webp). Code: `sidebar_model.rs`.
+- **Today** (`lists.today`) — Notes edited today, as a capped section at the sidebar top: the first five, then "Show all"; the header folds it. Where: all. Status: shipped. Code: `delu_shell.rs` (`quick_section_header`), `sidebar_model.rs`. (No Media: the section replaced the old page.)
+- **Inbox** (`lists.inbox`) — Unfiled notes waiting for a folder, as a capped section at the sidebar top like Today; hidden entirely when empty. Where: all. Status: shipped. Code: `delu_shell.rs`, `sidebar_model.rs`. (No Media: the section replaced the old page.)
 
 ## Motion settings
 

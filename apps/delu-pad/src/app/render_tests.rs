@@ -611,26 +611,27 @@ struct SideMoveFrame {
     moving: bool,
 }
 
-/// [`the_sidebar_panel_and_the_page_move_as_one_surface`] at one width: the Today page (`quick`)
-/// or a note, the sidebar open then closed then opened, the dev clock stepped 16 ms at a time.
-fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, quick: bool) {
+/// [`the_sidebar_panel_and_the_page_move_as_one_surface`] at one width: the Pinned page
+/// (`pinned=true`) or a note, the sidebar open then closed then opened, the dev clock
+/// stepped 16 ms at a time.
+fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, pinned: bool) {
     let (ws, cx) = open_with_two_notes(cx);
     ws.update(cx, |w, cx| {
         w.sidebar_open = true;
         w.sidebar_auto_hidden = false;
         w.sidebar_user = true;
-        if quick {
-            w.show_view(View::List(crate::delu_shell::Quick::Today), cx);
+        if pinned {
+            w.show_view(View::Pinned, cx);
         }
     });
     cx.run_until_parked();
     draw(cx, &ws, (width, 900.));
     let at = (width, 900.);
     // (selector, in the bar where the traffic lights are)
-    let selectors: &[(&'static str, bool)] = if quick {
+    let selectors: &[(&'static str, bool)] = if pinned {
         &[
-            ("quick-heading", false),
-            ("quick-cols", false),
+            ("pinned-heading", false),
+            ("pinned-cols", false),
             ("page-title", true),
             ("nav-back", true),
             ("nav-fwd", true),
@@ -645,7 +646,11 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, quick: bo
             ("nav-fwd", true),
         ]
     };
-    let title_selector = if quick { "page-title" } else { "top-bar-title" };
+    let title_selector = if pinned {
+        "page-title"
+    } else {
+        "top-bar-title"
+    };
     let one = |cx: &mut VisualTestContext| -> SideMoveFrame {
         cx.update(|window, cx| {
             ws.update(cx, |_, cx| cx.notify());
@@ -676,7 +681,12 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, quick: bo
             moving,
         }
     };
-    let label = |what: &str| format!("{width} {what} ({})", if quick { "Today" } else { "note" });
+    let label = |what: &str| {
+        format!(
+            "{width} {what} ({})",
+            if pinned { "Pinned" } else { "note" }
+        )
+    };
     let check = |f: &SideMoveFrame, what: &str| {
         let inset = crate::design::chrome::leading_inset();
         if let Some(panel) = f.panel {
