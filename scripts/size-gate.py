@@ -6,6 +6,8 @@
   scripts/size-gate.py apk-payload FILE   dead space inside an APK (file at most 1.3 times its payload)
   scripts/size-gate.py macos --app Delu Pad.app [--dmg FILE]
   add --json FILE to write the numbers; --budgets FILE to use another budget file.
+  scripts/size-gate.py binary FILE        macOS release binary (target/release/delu-pad)
+  scripts/size-gate.py wasm FILE          FAST (no wasm-opt) wasm from the app-web CI step
 
 Sizes are decimal bytes. Exit status: 0 every gate passed, 1 a gate failed, 2 bad input.
 Compressed size uses brotli -q 11 when brotli is installed, else gzip -9 (both are reported).
@@ -117,6 +119,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="kind", required=True)
     sub.add_parser("web").add_argument("dir")
+    sub.add_parser("binary").add_argument("file")
+    sub.add_parser("wasm").add_argument("file")
     sub.add_parser("apk").add_argument("file")
     sub.add_parser("apk-payload").add_argument("file")
     m = sub.add_parser("macos")
@@ -130,6 +134,10 @@ def main():
     try:
         if a.kind == "web":
             measured = web(a.dir)
+        elif a.kind == "binary":
+            measured = {"macos.binary": fsize(a.file)}
+        elif a.kind == "wasm":
+            measured = {"web.wasm_fast_raw": fsize(a.file)}
         elif a.kind == "apk":
             measured = {"android.apk": fsize(a.file)}
         elif a.kind == "apk-payload":
