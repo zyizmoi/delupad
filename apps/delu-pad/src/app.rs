@@ -2041,12 +2041,12 @@ impl Workspace {
         // key does nothing there.
         if self.layout_seen == crate::delu_mobile::Layout::Compact {
             if self.view != View::Default {
-                self.toggle_drawer(cx);
+                self.toggle_drawer(window, cx);
             }
             return;
         }
         if self.layout_seen == crate::delu_mobile::Layout::Overlay && self.view != View::Settings {
-            self.toggle_drawer(cx);
+            self.toggle_drawer(window, cx);
             return;
         }
         let open = !self.sidebar_open;

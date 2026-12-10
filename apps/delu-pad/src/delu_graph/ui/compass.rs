@@ -361,7 +361,7 @@ pub(crate) fn element(
             if axis {
                 // the four faint axis words; the two on the sides are turned a quarter, as the design has them
                 let ink4 = crate::delu_theme::color(Token::Ink4);
-                let (hw, top, bottom) = (cxp - 8., -cyp + 14., h - cyp - 12.);
+                let (hw, top, bottom) = (cxp - 14., -cyp + 14., h - cyp - 12.);
                 paint::text(
                     window,
                     cx,

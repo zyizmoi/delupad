@@ -139,7 +139,7 @@ pub(crate) fn sidebar_toggle(
             c(Token::Ink2),
         ))
         .tip(name, Some(hint))
-        .on_click(cx.listener(move |w, _, _window, cx| {
+        .on_click(cx.listener(move |w, _, window, cx| {
             match target_kind {
                 Toggle::SettingsSections
                     if layout == crate::delu_mobile::Layout::Overlay
@@ -148,7 +148,7 @@ pub(crate) fn sidebar_toggle(
                     crate::delu_settings::toggle_pages_popup(cx);
                 }
                 _ if layout.docked() => w.set_sidebar(!w.sidebar_open, cx),
-                _ => w.toggle_drawer(cx),
+                _ => w.toggle_drawer(window, cx),
             }
             cx.notify();
         }))

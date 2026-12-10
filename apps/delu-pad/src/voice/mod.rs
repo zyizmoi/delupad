@@ -269,11 +269,16 @@ pub(crate) fn options() -> SpeechOptions {
     }
 }
 
-/// The sentence for an engine that cannot start (spec §10).
+/// The sentence for an engine that cannot start (spec §10). Native builds have no speech
+/// engine wired yet (UI audit F06): they say so plainly instead of naming a browser.
 pub(crate) fn unavailable_text(a: &Availability) -> String {
     match a {
         Availability::Unavailable(Unavailable::Blocked) => {
-            "The microphone is blocked for this site. Allow it in your browser's site settings, then press Speak again.".to_owned()
+            if cfg!(target_family = "wasm") {
+                "The microphone is blocked for this site. Allow it in your browser's site settings, then press Speak again.".to_owned()
+            } else {
+                "The microphone is blocked for this app. Allow it in your device's settings, then try again.".to_owned()
+            }
         }
         Availability::Unavailable(Unavailable::NoMicrophone) => {
             "No microphone was found.".to_owned()
@@ -284,6 +289,43 @@ pub(crate) fn unavailable_text(a: &Availability) -> String {
         Availability::NeedsPack => {
             "This browser has to download its English speech pack first. It does that itself; try again in a minute.".to_owned()
         }
-        _ => "This browser has no speech recognition Delu may use, so voice notes are not available here. Dictation in the editor still works through your system.".to_owned(),
+        _ if cfg!(target_family = "wasm") => {
+            "This browser has no speech recognition Delu may use, so voice notes are not available here. Dictation in the editor still works through your system.".to_owned()
+        }
+        _ => {
+            "Voice notes aren't available in this build yet. Dictation in the editor still works through your system keyboard.".to_owned()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // `gpui::*` (if any) brings its own #[test]; the std one is meant.
+    use core::prelude::v1::test;
+
+    /// UI audit F06: a native build with no speech engine says so plainly and never
+    /// names a browser; the browser build keeps its browser sentence.
+    #[test]
+    fn unavailable_names_the_platform_it_is_on() {
+        let text = unavailable_text(&Availability::Unavailable(Unavailable::NoEngine));
+        if cfg!(target_family = "wasm") {
+            assert!(
+                text.contains("browser"),
+                "web build names the browser: {text}"
+            );
+        } else {
+            assert!(
+                !text.contains("browser"),
+                "native build never names a browser: {text}"
+            );
+            assert!(text.contains("build yet"), "native build is honest: {text}");
+        }
+        let blocked = unavailable_text(&Availability::Unavailable(Unavailable::Blocked));
+        if cfg!(target_family = "wasm") {
+            assert!(blocked.contains("site settings"), "web: {blocked}");
+        } else {
+            assert!(blocked.contains("device's settings"), "native: {blocked}");
+        }
     }
 }

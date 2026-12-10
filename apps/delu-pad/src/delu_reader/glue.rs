@@ -1853,11 +1853,12 @@ impl Workspace {
         } else if live && self.reader.top == run_top {
             self.graph_push_annotations(cx);
         }
-        if let Some((day, micro)) = spent {
+        if let Some((day, micro, runs)) = spent {
             self.set_pref(
                 |p| {
                     p.reader.spent_day = day;
                     p.reader.spent_micro = micro;
+                    p.reader.spent_runs = runs;
                 },
                 cx,
             );
@@ -2127,11 +2128,12 @@ impl Workspace {
     ) {
         let now = super::clock::now_ms();
         self.reader.spend.borrow_mut().record(now, model, usage);
-        let (day, micro) = self.reader.spend.borrow().snapshot(now);
+        let (day, micro, runs) = self.reader.spend.borrow().snapshot(now);
         self.set_pref(
             |p| {
                 p.reader.spent_day = day;
                 p.reader.spent_micro = micro;
+                p.reader.spent_runs = runs;
             },
             cx,
         );
@@ -2864,6 +2866,9 @@ impl Workspace {
         self.reader_refresh(cx);
         let f = self.reader.note_field.focus_handle(cx);
         window.focus(&f, cx);
+        // a phone keyboard the drawer took down leaves the field focused without an IME; ask
+        // for it inside this gesture (the palette's B4 rule; a no-op off Android/iOS)
+        window.request_virtual_keyboard();
     }
 
     /// Enter in the note field: keep the words (an empty new note is dropped).

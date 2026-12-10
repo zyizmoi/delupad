@@ -51,12 +51,13 @@ impl Workspace {
     fn graph_event(&mut self, ev: &GraphEvent, cx: &mut Context<Self>) {
         match ev {
             // The same figure the reader keeps, so one restart restores both.
-            GraphEvent::Spend(day, micro) => {
-                let (day, micro) = (*day, *micro);
+            GraphEvent::Spend(day, micro, runs) => {
+                let (day, micro, runs) = (*day, *micro, *runs);
                 self.set_pref(
                     |p| {
                         p.reader.spent_day = day;
                         p.reader.spent_micro = micro;
+                        p.reader.spent_runs = runs;
                     },
                     cx,
                 );

@@ -40,8 +40,16 @@ impl Workspace {
                 vec![
                     row(
                         "Speech to text",
-                        desc("Your voice is turned into text on this device where the browser can do that. Delu keeps no recording and never rewrites a word."),
-                        div().text_size(px(12.5)).child("on this device"),
+                        desc(if cfg!(target_family = "wasm") {
+                            "Your voice is turned into text on this device where the browser can do that. Delu keeps no recording and never rewrites a word."
+                        } else {
+                            "Voice notes aren't available in this build yet. Dictation in the editor still works through your system keyboard."
+                        }),
+                        div().text_size(px(12.5)).child(if cfg!(target_family = "wasm") {
+                            "on this device"
+                        } else {
+                            "not yet"
+                        }),
                     )
                     .into_any_element(),
                     row(
@@ -153,9 +161,9 @@ impl Workspace {
                 vec![row(
                     "Keep the recording",
                     desc(if cfg!(target_family = "wasm") {
-                        "No recording is kept on the web: the browser's speech recognition gives the words but not the recording. The desktop and phone apps can keep it."
+                        "No recording is kept on the web: the browser's speech recognition gives the words but not the recording."
                     } else {
-                        "Off: the recording is deleted when the text is ready."
+                        "Voice notes aren't available in this build yet, so there is no recording to keep."
                     }),
                     switch(
                         "voice-audio",
