@@ -1,8 +1,8 @@
 //! The header "…" menu, six rows (ux-simplify slice 8): View ▸ first (one submenu holding
 //! the Write / Read / Focus presets, derived from the note's reading flag and the window's
-//! focus mode, plus Page width, Show references and Keep window on top as secondary rows),
-//! then Outline on a phone, find & replace, Connections, Note… (document info, properties,
-//! version history), 下载为 (PDF / Markdown / 复制为 Markdown / 打印 inside it), delete.
+//! focus mode, plus Page width and Keep window on top as secondary rows), then Outline on
+//! a phone, find & replace, Connections, Note… (document info, properties, version
+//! history), 下载为 (PDF / Markdown / 复制为 Markdown / 打印 inside it), delete.
 //! Move, pin, duplicate, a child note, a new window, copy as Markdown, print and the
 //! shortcuts page stay reachable from the sidebar row menu, the Download submenu and the
 //! palette (`>` lists them all).
@@ -586,7 +586,7 @@ impl Workspace {
     }
 
     /// The View submenu's rows: the three checked presets, then the secondary rows
-    /// (Page width ▸, Show references, Keep window on top where supported). Shared by
+    /// (Page width ▸, Keep window on top where supported). Shared by
     /// the desktop beside-panel and the phone's drilled-in panel (`drill`): there the
     /// Page width row taps through instead of hovering a third panel open.
     fn view_rows(
@@ -595,7 +595,6 @@ impl Workspace {
         drill: bool,
         hints: bool,
         preset: ViewPreset,
-        refs_shown: bool,
         on_top: bool,
         sub: Option<DocSub>,
     ) -> Vec<AnyElement> {
@@ -710,18 +709,6 @@ impl Workspace {
             .into_any_element(),
             divider().into_any_element(),
             width_row,
-            menu_item(
-                "dm-view-refs",
-                "list",
-                crate::settings::text("显示引用列表"),
-                false,
-                false,
-            )
-            .debug_selector(|| "dm-view-refs".into())
-            .switch(refs_shown)
-            .on_hover(hover_to(DocSub::View))
-            .on_click(cx.listener(move |w, _, _, cx| w.ask_refs(!refs_shown, cx)))
-            .into_any_element(),
         ];
         if crate::on_top::SUPPORTED {
             rows.push(
@@ -803,7 +790,6 @@ impl Workspace {
         };
         let entry = self.entries.iter().find(|e| e.id == id);
         let width = entry.map(|e| e.meta.width).unwrap_or_default();
-        let refs_shown = !entry.is_some_and(|e| e.meta.refs_hidden);
         let preset = self.view_preset();
         let on_top = self.on_top;
         let sub = self.doc_sub;
@@ -988,7 +974,7 @@ impl Workspace {
                     .children(self.download_rows(cx, &id)),
                 _ => menu
                     .child(back_row(crate::settings::tr("返回", "Back"), None))
-                    .children(self.view_rows(cx, true, hints, preset, refs_shown, on_top, sub)),
+                    .children(self.view_rows(cx, true, hints, preset, on_top, sub)),
             };
         }
         // hung from the measured button; not yet measured: not drawn yet
@@ -1049,7 +1035,7 @@ impl Workspace {
                 .w(px(MENU_W))
                 .child(recorder())
                 .child(record_panel("dm-view-panel"))
-                .children(self.view_rows(cx, false, hints, preset, refs_shown, on_top, sub))
+                .children(self.view_rows(cx, false, hints, preset, on_top, sub))
                 .into_any_element()
         };
         let mut subs: Vec<(Bounds<Pixels>, AnyElement)> = vec![];

@@ -87,10 +87,6 @@ pub enum EditorEvent {
     OpenRelative(String),
     /// An attachment Delu Pad edits itself (`local_files::opens_here`): in a window of its own.
     OpenFile(std::path::PathBuf),
-    /// A 反向引用 line: that document, scrolled to its nth block.
-    OpenDocAt(String, usize),
-    /// The reference list's close button.
-    HideRefs,
     /// Switch to 阅读模式 (true) / 编辑模式 (false), e.g. "E" while reading.
     Mode(bool),
     /// 选择要展示的文档信息 / 隐藏文档信息 changed the info row.
