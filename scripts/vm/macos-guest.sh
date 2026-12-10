@@ -176,7 +176,7 @@ run_all() {
   if [[ "$shots" == 1 ]]; then
     [[ -x "$devbin" ]] || die "devtools binary missing: $devbin (build it on the host first)"
     printf 'delu paste probe' | pbcopy 2>/dev/null || true
-    DELU_HOME="$WORK/home" FDL_SCRIPT="$LIB/macos-steps.txt" FDL_SHOTS="$OUT/shots" \
+    DELU_HOME="$WORK/home" FDL_TRACE=1 FDL_SCRIPT="$LIB/macos-steps.txt" FDL_SHOTS="$OUT/shots" \
       "$devbin" > "$OUT/shots.log" 2>&1
     local rc=$?
     log "devtools shots exit $rc"
