@@ -66,9 +66,11 @@ impl Spend {
         }
     }
 
-    /// Picks up what was saved: `micro` spent on `day`.
-    pub(crate) fn restore(&mut self, day: u64, micro: u64) {
+    /// Picks up what was saved: `micro` spent and `runs` made on `day`.
+    pub(crate) fn restore(&mut self, day: u64, micro: u64, runs: u32) {
         self.budget.record(day, MicroUsd(micro));
+        self.run_day = day;
+        self.runs = runs;
     }
 
     /// The cap changed in settings.
@@ -173,10 +175,10 @@ impl Spend {
         self.budget.cap()
     }
 
-    /// (day, micro-dollars) to save.
-    pub(crate) fn snapshot(&self, now_ms: u64) -> (u64, u64) {
+    /// (day, micro-dollars, runs) to save.
+    pub(crate) fn snapshot(&self, now_ms: u64) -> (u64, u64, u32) {
         let d = self.day(now_ms);
-        (d, self.budget.spent(d).0)
+        (d, self.budget.spent(d).0, self.today(now_ms).0)
     }
 
     /// Runs and token totals today (zero when nothing ran today).
@@ -349,11 +351,16 @@ mod tests {
     fn spending_survives_a_restart_on_the_same_day_only() {
         let mut s = Spend::new(100, 0);
         let (day, micro) = (day_number(T0, 0), 1_500_000);
-        s.restore(day, micro);
+        s.restore(day, micro, 3);
         assert_eq!(s.spent(T0), MicroUsd(1_500_000));
         assert!(!s.allows_auto(T0), "already over $1.00");
+        assert_eq!(
+            s.today(T0).0,
+            3,
+            "the run count survives the restart too (UI audit F13)"
+        );
         assert_eq!(s.spent(T0 + DAY_MS), MicroUsd(0));
-        assert_eq!(s.snapshot(T0), (day, 1_500_000));
+        assert_eq!(s.snapshot(T0), (day, 1_500_000, 3));
     }
 
     #[test]

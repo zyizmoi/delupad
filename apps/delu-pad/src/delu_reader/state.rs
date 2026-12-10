@@ -542,7 +542,7 @@ impl DeluReader {
                 let p = crate::settings::prefs().reader;
                 let mut s =
                     super::runtime::Spend::new(p.daily_cap_cents, super::env::tz_offset_ms());
-                s.restore(p.spent_day, p.spent_micro);
+                s.restore(p.spent_day, p.spent_micro, p.spent_runs);
                 std::rc::Rc::new(std::cell::RefCell::new(s))
             },
             choice: None,

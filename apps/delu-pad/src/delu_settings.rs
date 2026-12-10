@@ -625,6 +625,9 @@ pub struct ReaderPrefs {
     pub spent_day: u64,
     /// Micro-dollars spent that day, saved so a restart does not reset the day's cap.
     pub spent_micro: u64,
+    /// Runs that day, saved with the spend so the budget line counts them after a restart
+    /// (UI audit F13: spend survived a restart, the run count did not).
+    pub spent_runs: u32,
 }
 
 impl Default for ReaderPrefs {
@@ -642,6 +645,7 @@ impl Default for ReaderPrefs {
             dev: false,
             spent_day: 0,
             spent_micro: 0,
+            spent_runs: 0,
         }
     }
 }
@@ -1828,7 +1832,7 @@ impl Workspace {
             .into_iter()
             .enumerate()
             .map(|(i, page)| {
-                div()
+                let row = div()
                     .id(SharedString::from(format!("settings-list-{page:?}")))
                     .h(px(44.))
                     .flex()
@@ -1841,7 +1845,11 @@ impl Workspace {
                     .text_color(ink(Token::Ink))
                     .child(page.title_en())
                     .child(glyph("chevron-right", 18., ink(Token::Ink3)))
-                    .on_click(cx.listener(move |w, _, _, cx| w.open_settings(page, cx)))
+                    .on_click(cx.listener(move |w, _, _, cx| w.open_settings(page, cx)));
+                // tests: each row's drawn bounds, for the tap-centre check (UI audit F01)
+                row.when(cfg!(test), move |d| {
+                    d.debug_selector(move || format!("settings-list-row-{page:?}"))
+                })
             })
             .collect();
         let bar = self.settings_bar(cx);
@@ -2216,6 +2224,9 @@ impl Workspace {
             Provider::LmStudio => div().child("Not running").into_any_element(),
             Provider::ChatGpt if signed_in => div().child("Saved, not tested").into_any_element(),
             Provider::ChatGpt => div().child("Sign in").into_any_element(),
+            _ if builtin::present(q) && !has_key(secrets, q) => {
+                div().child("Built in").into_any_element()
+            }
             _ if keyed => div().child("Saved, not tested").into_any_element(),
             _ => div().child("No key yet").into_any_element(),
         };
@@ -2378,8 +2389,9 @@ impl Workspace {
             Auth::SignIn => p.name().to_owned(),
             Auth::ApiKey => format!("{} API key", p.name()),
         };
-        let keyed =
-            has_key(secrets, p) || (p.caps().auth == Auth::SignIn && p == Provider::ChatGpt);
+        let keyed = has_key(secrets, p)
+            || builtin::present(p)
+            || (p.caps().auth == Auth::SignIn && p == Provider::ChatGpt);
         // A fact about the key, never a mood: no "Key works" without a live call.
         let (line, good): (Option<&'static str>, bool) = match test {
             Some(Test::Mock) => (
@@ -2396,6 +2408,9 @@ impl Workspace {
                 false,
             ),
             None if p.is_local() => (Some("Not running. Start it, then test again."), false),
+            None if builtin::present(p) && !has_key(secrets, p) => {
+                (Some("Built into this personal build, not tested."), false)
+            }
             None if keyed => (Some("Saved, not tested."), false),
             None => (Some("No key yet. Paste one, then test it."), false),
         };
@@ -3280,14 +3295,18 @@ impl Workspace {
             .child(
                 div()
                     .flex_none()
-                    .h(px(64.))
+                    .min_h(px(64.))
                     .px(px(24.))
+                    .py(px(10.))
+                    .pr(px(56.))
                     .flex()
                     .items_center()
                     .border_b_1()
                     .border_color(crate::design::color::border())
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .child(
@@ -3298,6 +3317,7 @@ impl Workspace {
                             )
                             .child(
                                 div()
+                                    .min_w_0()
                                     .text_size(px(12.))
                                     .line_height(px(16.))
                                     .text_color(crate::design::color::muted_foreground())
@@ -3319,7 +3339,14 @@ impl Workspace {
                     .children(body),
             )
             .footer(
-                div().flex().justify_end().child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .px(px(24.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(crate::design::color::border())
+                    .child(
                     Button::outline("network-guide-close")
                         .sized(ButtonSize::Sm)
                         .label("Close")
