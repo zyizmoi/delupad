@@ -1,0 +1,12 @@
+wait 120000
+shot home-live
+row Start here
+wait 4000
+click 700 320
+type This paragraph settles and Delu reads it on its own. 
+wait 20000
+shot margin-early
+key cmd-enter
+wait 45000
+shot margin
+quit

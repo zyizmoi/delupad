@@ -87,6 +87,11 @@ linux-flatpak *args:
 linux-personal *args:
     scripts/linux-personal.sh "$@"
 
+# Headless VM smoke/screenshots with Tart (scripts/vm-test.sh; docs/development/vm-testing.md):
+# 'just vm-test provision linux', 'just vm-test linux --session hyprland --shots', 'just vm-test macos --shots'.
+vm-test *args:
+    scripts/vm-test.sh "$@"
+
 # Android compile check, no APK: the APK's target and profile (scripts/android-check.sh; PERF_HUD=1 adds the debug APK's Perf HUD).
 android-check *args:
     env "$@" scripts/android-check.sh
