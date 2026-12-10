@@ -982,7 +982,7 @@ impl Workspace {
                     );
                 }
                 self.voice_count_unfiled();
-                self.show_toast("Taken back. It's in Unfiled.", cx);
+                self.show_toast("Undone. The note is in Unfiled.", cx);
             }
             Err(_) => self.voice_trouble_toast("You edited that paragraph, so I left it.", cx),
         }

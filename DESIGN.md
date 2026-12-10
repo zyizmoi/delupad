@@ -39,6 +39,16 @@ Three rules carry the visual system ([design-notes §1](design/design-notes.md))
 
 **Tone.** Plain, short and factual. Soft on the surface, exact underneath. The app sounds like a well-made tool, not a coach. The fun comes from stationery words (*Fair point*, *Argue back*, *Check me*), not from exclamation marks.
 
+**Voice in five lines.**
+
+| Do | Don't |
+|---|---|
+| Let the button, switch, preview or state say it. Delete the words under it. | Write a helper line that restates the title above it. |
+| One well-worded title: "Dim other paragraphs", "Ask again before sending". | A short title plus a paragraph that explains the title back to you. |
+| Facts, numbers, consequences: "30 MB once · stays here", "800 characters each". | Adjectives: lightweight, powerful, seamless, "simply", "just". |
+| Warm and a little playful in empty states and first run: "Nothing close yet." | Cute in errors, consent, deletion or costs. There, be clear and exact. |
+| One word per thing, everywhere: Delu, Check me, note, library, Not now. | Synonyms for variety: canned/mock, Live/Similar, page/note, Later/Not now. |
+
 **Rules for UI strings**
 
 - British spelling: *defence*, *colour*, *kerb*, *generalisation*, *metres*, *licence* (noun).
