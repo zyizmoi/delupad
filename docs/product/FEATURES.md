@@ -215,7 +215,7 @@ Open with ⌘, or the palette. On a phone it is a list first, then one page at a
 
 ## Themes and appearance
 
-- **Light and dark** (`theme.mode`) — Warm paper tones; dark mode lifts surfaces instead of glowing. Where: all. Status: shipped. Media: [features/theme-mode-dark.webp](features/theme-mode-dark.webp), [features/theme-mode-light.webp](features/theme-mode-light.webp). Code: `delu_theme.rs`, `theme.rs`.
+- **Light and dark** (`theme.mode`) — Warm paper tones; dark mode lifts surfaces instead of glowing. A first run follows the system: Appearance › System is the default until Light or Dark is picked. Where: all. Status: shipped. Media: [features/theme-mode-dark.webp](features/theme-mode-dark.webp), [features/theme-mode-light.webp](features/theme-mode-light.webp). Code: `delu_theme.rs`, `theme.rs`, `settings.rs` (`resolved_look`).
 - **Page themes** (`theme.page`; also called: document themes) — Built-in page styles (Craft, Feishu, Notion, Obsidian looks) plus your own copies you can edit. Where: all. Status: shipped. Media: [features/theme-page.webp](features/theme-page.webp). Code: `themes.rs`, `apps/delu-pad/assets/themes/`.
 - **Editor font** (`theme.font`) — Serif (default), sans or mono for your words; Delu's words stay sans whatever you pick. Where: all. Status: shipped. Media: [features/theme-font.webp](features/theme-font.webp). Code: `delu_fonts.rs`, `fonts.rs`, `font_classes.rs`.
 - **Typewriter scrolling** (`theme.typewriter`) — Keeps the line you are writing centred while you type. Where: all. Status: shipped. Media: [features/theme-typewriter.webp](features/theme-typewriter.webp). Code: `typewriter.rs`.

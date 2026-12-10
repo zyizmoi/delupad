@@ -5235,7 +5235,7 @@ pub(crate) fn mac_reduce_motion() -> bool {
 
 #[cfg(test)]
 mod look_tests {
-    use super::resolved_look;
+    use super::{Preferences, resolved_look};
 
     #[test]
     fn the_look_follows_the_preference_then_the_system() {
@@ -5244,5 +5244,37 @@ mod look_tests {
         assert!(resolved_look("", true));
         assert!(!resolved_look("", false));
         assert!(resolved_look("system", true));
+        assert!(!resolved_look("system", false));
+    }
+
+    /// Slice 1 (owner decision): a first run has no stored look, so the system wins
+    /// either way — the default and a file that never stored the key read the same.
+    #[test]
+    fn a_first_run_follows_the_system() {
+        let fresh = Preferences::default();
+        assert_eq!(fresh.appearance, "", "no stored look on a first run");
+        assert!(resolved_look(&fresh.appearance, true));
+        assert!(!resolved_look(&fresh.appearance, false));
+        let unstated: Preferences = serde_json::from_str("{}").expect("reads");
+        assert_eq!(unstated.appearance, "");
+        assert!(resolved_look(&unstated.appearance, true));
+        assert!(!resolved_look(&unstated.appearance, false));
+    }
+
+    /// The load path itself: no preferences file on disk means the default look, so
+    /// nothing overrides the system before the person picks Light or Dark.
+    #[gpui::test]
+    fn a_missing_preferences_file_follows_the_system(cx: &mut gpui::TestAppContext) {
+        crate::test_state::fresh(cx);
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+        assert!(!file.exists(), "a fresh test root has no preferences file");
+        crate::settings::load();
+        let p = crate::settings::prefs();
+        assert_eq!(
+            p.appearance, "",
+            "no file: no stored look to beat the system"
+        );
+        assert!(resolved_look(&p.appearance, true));
+        assert!(!resolved_look(&p.appearance, false));
     }
 }
