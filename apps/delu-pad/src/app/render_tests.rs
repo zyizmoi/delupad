@@ -1967,27 +1967,34 @@ fn v4_held_frame_is_the_dropped_paragraph(
     crate::design::motion::set_test_level(None);
 }
 
-/// The glyphs of one drawn frame (no extra frames): for a first frame after an
-/// event, where `painted_glyphs_at`'s draw loop would already run the glide on.
+/// The glyphs of one drawn frame (no `draw` loop): for a first frame after an event, where
+/// `painted_glyphs_at`'s draw loop would already run the glide on. Retried only while the
+/// frame paints nothing (a deferred layout landing a frame late); the first frame that
+/// paints is the capture.
 fn v4_glyphs_frame(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
     block: delu_doc::model::BlockId,
 ) -> Vec<(usize, gpui::Bounds<gpui::Pixels>)> {
-    gpui::start_glyph_probe();
-    frame(ws, cx);
-    let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
-        std::collections::HashMap::new();
-    for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
-        if tag != block.0 || index == usize::MAX {
-            continue;
+    for _ in 0..100 {
+        gpui::start_glyph_probe();
+        frame(ws, cx);
+        let mut last: std::collections::HashMap<usize, (usize, gpui::Bounds<gpui::Pixels>)> =
+            std::collections::HashMap::new();
+        for (tag, _, _, _, index, origin, advance, line_height) in gpui::take_glyph_probe() {
+            if tag != block.0 || index == usize::MAX {
+                continue;
+            }
+            last.insert(
+                index,
+                (index, gpui::Bounds::new(origin, size(advance, line_height))),
+            );
         }
-        last.insert(
-            index,
-            (index, gpui::Bounds::new(origin, size(advance, line_height))),
-        );
+        if !last.is_empty() {
+            return last.into_values().collect();
+        }
     }
-    last.into_values().collect()
+    Vec::new()
 }
 
 fn v4_sorted_positions(glyphs: &[(usize, gpui::Bounds<gpui::Pixels>)]) -> Vec<(f32, f32)> {
@@ -2864,23 +2871,22 @@ fn assert_clear_of_callout(
 
 // ===== Backgrounds follow their glyphs (text drag and re-wrap) =====
 
+type PaintedFills = Vec<(
+    u64,
+    &'static str,
+    std::ops::Range<usize>,
+    gpui::Bounds<gpui::Pixels>,
+    f32,
+)>;
+type PaintedGlyphs = Vec<(u64, usize, gpui::Bounds<gpui::Pixels>)>;
+
 /// What one frame painted as backgrounds, marks and strikes, and the last place each glyph was
 /// painted: a frame's fills and its glyphs, never a mix of two frames.
-#[allow(clippy::type_complexity)]
 #[allow(dead_code, reason = "retained drag test helper")]
 fn painted_frame(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
-) -> (
-    Vec<(
-        u64,
-        &'static str,
-        std::ops::Range<usize>,
-        gpui::Bounds<gpui::Pixels>,
-        f32,
-    )>,
-    Vec<(u64, usize, gpui::Bounds<gpui::Pixels>)>,
-) {
+) -> (PaintedFills, PaintedGlyphs) {
     // One frame, after the page has settled: every fill and glyph in the probes comes from the
     // same paint, so two blocks' places can be compared. A frame replayed from the cached view
     // would walk no rows at all, hence the editor's own notify.
@@ -2926,6 +2932,50 @@ fn painted_frame(
         );
     }
     (painted, last.into_values().collect())
+}
+
+/// `painted_frame` until the scene it asks for is in it: one frame can land before a deferred
+/// relayout or measure does (the load-dependent frame delivery `draw` documents above), so a
+/// single capture can hold none of the fills a test then asserts on. Bounded like
+/// `draw_graph_until_ready`; the 1 ms pause only lets a background measure run between frames.
+fn painted_frame_until(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    what: &str,
+    ready: impl Fn(&PaintedFills, &PaintedGlyphs) -> bool,
+) -> (PaintedFills, PaintedGlyphs) {
+    let mut last = (PaintedFills::new(), PaintedGlyphs::new());
+    for _ in 0..1000 {
+        last = painted_frame(ws, cx);
+        if ready(&last.0, &last.1) {
+            return last;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!(
+        "{what}: no painted frame held the scene ({} fills, {} glyphs)",
+        last.0.len(),
+        last.1.len()
+    );
+}
+
+/// The last entry per key, in paint order: a probe left on across `draw` records every frame
+/// `draw` delivered, and how many landed varies with the machine, so counts and joins over the
+/// raw records would count frames, not what one frame painted.
+fn keep_last_by<T, K>(items: Vec<T>, key: impl Fn(&T) -> K) -> Vec<T>
+where
+    K: Eq + std::hash::Hash,
+{
+    let mut last: std::collections::HashMap<K, usize> = std::collections::HashMap::new();
+    for (ix, item) in items.iter().enumerate() {
+        last.insert(key(item), ix);
+    }
+    items
+        .into_iter()
+        .enumerate()
+        .filter(|(ix, item)| last.get(&key(item)) == Some(ix))
+        .map(|(_, item)| item)
+        .collect()
 }
 
 /// A fill, mark or strike sits on a glyph: the glyph's origin (its ink's left, top) lies within
