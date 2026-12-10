@@ -2428,7 +2428,7 @@ impl Workspace {
                                 // width: a 48 px touch target, no count and no tension tile.
                                 div()
                                     .id("phone-conn")
-                                    .when(cfg!(test), |d| d.debug_selector(|| "phone-conn".into()))
+                                    .debug_selector(|| "phone-conn".into())
                                     .no_drag()
                                     .w(px(48.))
                                     .h(px(48.))

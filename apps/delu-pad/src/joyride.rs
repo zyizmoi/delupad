@@ -604,11 +604,21 @@ impl Workspace {
                             12.,
                             view,
                         );
+                        // An anchor whose centre is outside the chrome-cut
+                        // view (a dock button under the raised keyboard) is
+                        // missing for tour purposes: skip, never point at
+                        // chrome the user cannot see.
+                        let outside = f32::from(b.center().y) < view.top
+                            || f32::from(b.center().y) > view.bottom;
                         let hits_anchor = p.x < f32::from(b.right())
                             && p.x + w > f32::from(b.left())
                             && p.y < f32::from(b.bottom())
                             && p.y + h > f32::from(b.top());
-                        if hits_anchor { None } else { Some((p.x, p.y)) }
+                        if outside || hits_anchor {
+                            None
+                        } else {
+                            Some((p.x, p.y))
+                        }
                     }
                     (_, None) => None,
                 };
