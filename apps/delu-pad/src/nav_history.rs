@@ -79,20 +79,22 @@ pub enum Pos {
         caret: Option<(u32, u32)>,
         anchor: Option<(u32, u32)>,
         /// The Connections panel as it was left on this note (slice A): open or not,
-        /// its tab, its scroll and its expanded preview row, so Back from a note a
+        /// its filter, its scroll and its expanded preview row, so Back from a note a
         /// preview opened restores the panel where it was. Session-only: the web
         /// mirror does not carry it, and a reload decodes `None` here.
         /// Boxed: a history entry stays small (the `entry_stays_small` test bounds it).
         panel: Option<Box<crate::delu_graph::ui::PanelPos>>,
     },
     /// The Graph (navigation spec 9.3): the note in focus, the camera (centre x, y and zoom; none
-    /// while the view is fitted), which view (`Mode` code) and the relation chips. A focus note
-    /// that is gone opens the Graph unfocused.
+    /// while the view is fitted), which view (`Mode` code), the relation chips and the edge
+    /// Show in graph highlighted, if any (slice B). A focus note that is gone opens the
+    /// Graph unfocused.
     Graph {
         focus: Option<String>,
         cam: Option<[f32; 3]>,
         mode: u8,
         mask: u16,
+        edge: Option<delu_graph::EdgeId>,
     },
 }
 
@@ -447,7 +449,15 @@ mod mirror {
                 cam,
                 mode,
                 mask,
-            }) => json!(["g", focus, cam, mode, mask]),
+                edge,
+            }) => json!([
+                "g",
+                focus,
+                cam,
+                mode,
+                mask,
+                edge.as_ref().map(|e| e.as_str())
+            ]),
         }
     }
 
@@ -475,6 +485,11 @@ mod mirror {
                     .and_then(|c| Some([n(c, 0)? as f32, n(c, 1)? as f32, n(c, 2)? as f32])),
                 mode: a.get(3)?.as_u64()? as u8,
                 mask: a.get(4)?.as_u64()? as u16,
+                // older mirrors have no sixth element: no highlighted edge
+                edge: a
+                    .get(5)
+                    .and_then(|e| e.as_str())
+                    .map(delu_graph::EdgeId::from_log),
             }),
             _ => None,
         }
@@ -797,10 +812,10 @@ impl Workspace {
                 });
                 // The panel as it was left on this note, over whatever leaving the
                 // previous surface cleared (`show_view` drops `note_connections`):
-                // open, its tab, its scroll and its expanded preview row.
+                // open, its filter, its scroll and its expanded preview row.
                 if let Some(panel) = panel {
                     self.gx.note_connections = panel.open;
-                    self.gx.panel_tab = panel.tab;
+                    self.gx.panel_filter = panel.filter;
                     self.gx.expanded = panel.expanded;
                     self.gx
                         .scroll
@@ -813,9 +828,10 @@ impl Workspace {
                     cam,
                     mode,
                     mask,
+                    edge,
                 }),
                 p,
-            ) if p.is_graph() => self.gx_restore(focus, cam, mode, mask, cx),
+            ) if p.is_graph() => self.gx_restore(focus, cam, mode, mask, edge, cx),
             _ => {}
         }
     }
@@ -829,11 +845,13 @@ impl Workspace {
         cam: Option<[f32; 3]>,
         mode: u8,
         mask: u16,
+        edge: Option<delu_graph::EdgeId>,
         cx: &mut Context<Self>,
     ) {
         use crate::delu_graph::ui::{Mode, scene::Camera};
         self.gx.mode = Mode::from_code(mode);
         self.gx.mask = mask;
+        self.gx.focus_edge = edge;
         // the focus is a note's path in the library (`meta.rel`), not its id
         self.gx.selected = focus.filter(|rel| {
             self.entries
@@ -886,7 +904,7 @@ impl Workspace {
                     panel: Some(Box::new(crate::delu_graph::ui::PanelPos {
                         open: self.gx.note_connections,
                         expanded: self.gx.expanded.clone(),
-                        tab: self.gx.panel_tab,
+                        filter: self.gx.panel_filter,
                         scroll_y: f32::from(self.gx.scroll.offset().y),
                     })),
                 }));
@@ -904,6 +922,7 @@ impl Workspace {
                         .or(self.gx.shown.get()),
                     mode: self.gx.mode.code(),
                     mask: self.gx.mask,
+                    edge: self.gx.focus_edge.clone(),
                 }));
             }
             _ => {}
@@ -1840,6 +1859,7 @@ mod tests {
             cam: Some([1.5, -2., 3.25]),
             mode: 3,
             mask: 0b101,
+            edge: None,
         }
     }
 
