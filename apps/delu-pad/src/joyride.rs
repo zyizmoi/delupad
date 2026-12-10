@@ -645,13 +645,16 @@ impl Workspace {
                             12.,
                             view,
                         );
-                        // An anchor centred below the chrome-cut view (a dock
-                        // button under the raised keyboard) is missing for
-                        // tour purposes: skip, never point at chrome the user
-                        // cannot see. Anchors above the view (the top bar's
-                        // own buttons) are legitimate: the card flips below
-                        // them and is clamped back inside the view.
-                        let outside = f32::from(b.center().y) > view.bottom;
+                        // An anchor centred below the chrome-cut view while
+                        // the on-screen keyboard is up (a dock button under
+                        // the keyboard) is missing for tour purposes: skip,
+                        // never point at chrome the user cannot see. With the
+                        // keyboard down the dock sits below the editor
+                        // viewport by design, and top bar anchors sit above
+                        // it: both are legitimate, and the card is clamped
+                        // back inside the view either way.
+                        let keyboard_up = crate::delu_mobile::env(cx).input.soft_keyboard();
+                        let outside = keyboard_up && f32::from(b.center().y) > view.bottom;
                         let hits_anchor = p.x < f32::from(b.right())
                             && p.x + w > f32::from(b.left())
                             && p.y < f32::from(b.bottom())
