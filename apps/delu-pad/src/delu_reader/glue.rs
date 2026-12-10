@@ -1017,11 +1017,11 @@ impl Workspace {
             self.reader_evaluate(cx);
             // The paragraph just left is finished: arm its live query with no pause
             // (slice D), after the evaluate above armed the new paragraph's pause.
-            if let (Some(old_id), Some(path), Some(text)) = (had, self.reader.path.clone(), old) {
-                if let Some(ord) = self.gx_live_ordinal(old_id, cx) {
-                    let now = super::clock::now_ms();
-                    self.gx_live_arm_finished(now, &path, ord, &text, cx);
-                }
+            if let (Some(old_id), Some(path), Some(text)) = (had, self.reader.path.clone(), old)
+                && let Some(ord) = self.gx_live_ordinal(old_id, cx)
+            {
+                let now = super::clock::now_ms();
+                self.gx_live_arm_finished(now, &path, ord, &text, cx);
             }
         }
     }
