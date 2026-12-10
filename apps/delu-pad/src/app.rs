@@ -2973,6 +2973,12 @@ impl Workspace {
             self.outline_sheet = false;
             self.remember_scroll(cx);
         }
+        // One transient layer at a time (QA3): Settings replaces an open drawer instead of
+        // opening behind it, where only the drawer's toggle could reach it.
+        if view == View::Settings && self.mobile.drawer {
+            self.mobile.drawer = false;
+            self.mobile.notify_layer(cx);
+        }
         if view == View::Trash {
             self.trash = self.store.list_trash();
         }

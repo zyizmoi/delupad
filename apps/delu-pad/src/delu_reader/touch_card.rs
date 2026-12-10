@@ -667,7 +667,13 @@ impl MarginView {
         if compact {
             let env = crate::delu_mobile::env(cx);
             let vis = window.fully_visible_bounds();
-            let (vw, vh) = (env.size.0, f32::from(vis.bottom()));
+            // the sheet's bottom edge sits above the on-screen keyboard, not at the window's
+            // bottom edge behind it (QA3/F03: the peek sheet's Delete hid under Gboard and
+            // its taps landed in the text; the full sheet already used the visible bounds)
+            let vis_bottom = f32::from(vis.bottom())
+                .min(env.size.1 - env.keyboard)
+                .max(200.);
+            let (vw, vh) = (env.size.0, vis_bottom);
             let full = replying || (editing && c.is_own());
             // Glyph tabs (design-notes §11.4/§11.5): 48 px hit height, and the strip scrolls
             // sideways when a note has more margin notes than fit (UI audit F08).
@@ -871,11 +877,7 @@ impl MarginView {
                 anchored()
                     .position(point(
                         px(0.),
-                        if full {
-                            px(env.safe.top + 6.)
-                        } else {
-                            px(f32::from(window.viewport_size().height))
-                        },
+                        if full { px(env.safe.top + 6.) } else { px(vh) },
                     ))
                     .anchor(if full {
                         Anchor::TopLeft

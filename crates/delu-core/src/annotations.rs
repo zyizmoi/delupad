@@ -317,7 +317,10 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
     }
 
     /// Moves an annotation onto a new char range of the note (re-attach after it went
-    /// detached) and opens it again.
+    /// detached) and opens it again. A state the user decided (dismissed, accepted, pinned)
+    /// is kept: moving or undoing a text move reattaches anchors wholesale and must never
+    /// resurrect a card the user dismissed (QA3). A detached or stale annotation opens, as
+    /// a manual re-attach has always done.
     ///
     /// # Errors
     /// [`Error::NoSuchNote`], [`Error::NoSuchAnnotation`], [`Error::InvalidRange`] or a port failure.
@@ -337,27 +340,28 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             return Err(Error::InvalidRange { start, end, len });
         }
         let anchor = Anchor::from_range(text, start, end).with_block_hash(text);
-        // Strictly after the annotation's last change (the detaching event may share this
-        // millisecond, and ties fold in event-ID order).
-        let last = delu_annot::fold(&self.load_events(&note_id).await?)
-            .iter()
-            .find(|a| &a.id == id)
-            .map_or(0, |a| a.updated_at);
+        let folded = delu_annot::fold(&self.load_events(&note_id).await?);
+        let current = folded.iter().find(|a| &a.id == id);
+        let decided = matches!(
+            current.map(|a| a.state),
+            Some(State::Dismissed | State::Accepted | State::Pinned)
+        );
+        let last = current.map_or(0, |a| a.updated_at);
         let now = self.clock.now_ms().max(last + 1);
-        let events = [
-            Event::Reanchored {
-                event_id: self.event_id(),
-                at: now,
-                id: id.clone(),
-                anchor,
-            },
-            Event::StateChanged {
+        let mut events = vec![Event::Reanchored {
+            event_id: self.event_id(),
+            at: now,
+            id: id.clone(),
+            anchor,
+        }];
+        if !decided {
+            events.push(Event::StateChanged {
                 event_id: self.event_id(),
                 at: now,
                 id: id.clone(),
                 state: State::Open,
-            },
-        ];
+            });
+        }
         self.append_events(&note_id, &events).await
     }
 

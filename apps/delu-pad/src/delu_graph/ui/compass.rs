@@ -223,6 +223,47 @@ fn side_word(
     );
 }
 
+/// Where a turned axis word may sit on its edge: centred at 0 unless a kept node label
+/// covers it there, in which case it slides along the edge to the first clear place
+/// (QA3/F11: "agrees" ran under the Corner shops label, "pulls against" against the
+/// lively-street label). `kept` rects and the limits are compass-relative, like the
+/// labels; `word_w` is the word's unturned width. None when no place is clear: the
+/// word is hidden rather than drawn over a label.
+fn side_word_at(word_w: f32, x: f32, kept: &[[f32; 4]], lo: f32, hi: f32) -> Option<f32> {
+    let half = word_w / 2. + 3.;
+    let clear = |cy: f32| {
+        cy >= lo
+            && cy <= hi
+            && !kept.iter().any(|r| {
+                r[0] < x + 9. && r[2] > x - 9. && r[1] < cy + half + 2. && r[3] > cy - half - 2.
+            })
+    };
+    if clear(0.) {
+        return Some(0.);
+    }
+    let mut up = 2.;
+    loop {
+        if up > hi {
+            break;
+        }
+        if clear(up) {
+            return Some(up);
+        }
+        up += 2.;
+    }
+    let mut down = -2.;
+    loop {
+        if down < lo {
+            break;
+        }
+        if clear(down) {
+            return Some(down);
+        }
+        down -= 2.;
+    }
+    None
+}
+
 /// The canvas of the compass, w by h. axis: the four faint labels.
 pub(crate) fn element(
     nodes: Vec<CNode>,
@@ -388,8 +429,15 @@ pub(crate) fn element(
                     true,
                     false,
                 );
-                side_word(window, cx, o, "agrees", [-hw, 0.], -90., ink4);
-                side_word(window, cx, o, "pulls against", [hw, 0.], 90., ink4);
+                // the side words slide along their edge clear of the node labels beside
+                // them, and hide rather than overprint one (QA3/F11)
+                for (word, x, deg) in [("agrees", -hw, -90.), ("pulls against", hw, 90.)] {
+                    let wd = f32::from(paint::shape(word, 10., 500., true, ink4, window).width);
+                    let half = wd / 2. + 3.;
+                    if let Some(cy) = side_word_at(wd, x, &kept, top + half, bottom - half) {
+                        side_word(window, cx, o, word, [x, cy], deg, ink4);
+                    }
+                }
             }
         },
     )
@@ -416,5 +464,21 @@ mod tests {
             2
         );
         assert_eq!(wrap("Flat hunt", 14), vec!["Flat hunt".to_owned()]);
+    }
+
+    #[test]
+    fn a_side_word_slides_clear_of_a_node_label() {
+        // "agrees" (35 px wide) at the west edge x=-170, limits ±110: clear ground keeps 0
+        assert_eq!(side_word_at(35., -170., &[], -110., 110.), Some(0.));
+        // a west label covering the middle pushes it along the edge, clear at last
+        let kept = [[-240., -14., -120., 14.]];
+        let at = side_word_at(35., -170., &kept, -110., 110.).expect("a clear place");
+        assert!(at.abs() >= 14. + 35. / 2. + 5., "clear of the label: {at}");
+        // a label on the other side does not move it
+        let kept = [[120., -14., 240., 14.]];
+        assert_eq!(side_word_at(35., -170., &kept, -110., 110.), Some(0.));
+        // labels everywhere: hidden rather than overprinted
+        let kept = [[-240., -200., -120., 200.]];
+        assert_eq!(side_word_at(35., -170., &kept, -110., 110.), None);
     }
 }
