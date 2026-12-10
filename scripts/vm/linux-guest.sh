@@ -52,7 +52,7 @@ provision() {
     xorg-x11-server-Xvfb xdotool ImageMagick \
     fontconfig freetype dejavu-sans-fonts \
     google-noto-sans-fonts google-noto-serif-fonts google-noto-sans-cjk-fonts \
-    fcitx5 socat \
+    fcitx5 fcitx5-chinese-addons socat \
     libxkbcommon libxkbcommon-x11 libwayland-client vulkan-loader \
     tar procps-ng util-linux openssh-server \
     || { warn "dnf install failed; golden is NOT provisioned"; return 1; }
@@ -100,6 +100,85 @@ EOFS
     || { warn "usage-report.py missing in provision stage"; return 1; }
   rm -f "$WORK-hyprland.conf" "$WORK-sway.conf"
   fc-cache -f >/dev/null 2>&1 || true
+  # Hyprland needs a logind seat: a `tart exec` session has none, so
+  # aquamarine's DRM backend never activates there. Autologin `admin` on
+  # tty1 gives a real seat session; its .profile runs Hyprland on tty1
+  # only (tart exec is not a login shell on tty1, so runs are unaffected).
+  # If Hyprland cannot use the virtio DRM node it exits and the loop
+  # retries every 5 s; run-all attempt 0 then simply falls through.
+  if id admin >/dev/null 2>&1; then
+    run_priv mkdir -p /etc/systemd/system/getty@tty1.service.d
+    cat > "$WORK-getty-autologin.conf" <<'EOFG'
+[Service]
+ExecStart=
+ExecStart=-/usr/sbin/agetty --autologin admin --noclear %I $TERM
+EOFG
+    if run_priv install -m 0644 "$WORK-getty-autologin.conf" \
+      /etc/systemd/system/getty@tty1.service.d/autologin.conf; then
+      rm -f "$WORK-getty-autologin.conf"
+    else
+      warn "getty autologin drop-in install failed"
+    fi
+    local admin_home
+    admin_home=$(getent passwd admin | cut -d: -f6)
+    # The loop itself lives in $LIB (one place to update); every shell
+    # profile hooks it by marker line. (A .profile-only hook never ran:
+    # the autologin shell does not source it.)
+    cat > "$WORK-hypr-autologin.sh" <<'EOFH'
+#!/usr/bin/env bash
+# delu-vm hyprland autologin loop: on the tty1 seat session, run Hyprland
+# (retrying; its stdout lands in ~/hypr-autologin.log for run-all diag).
+[ "$(tty 2>/dev/null)" = /dev/tty1 ] || exit 0
+[ -n "$HYPRLAND_INSTANCE_SIGNATURE" ] && exit 0
+[ -f /usr/local/lib/delu-vm/hyprland.conf ] || exit 0
+while true; do
+  echo "=== hyprland start $(date) ===" >> "$HOME/hypr-autologin.log"
+  XDG_RUNTIME_DIR=/run/user/$(id -u) Hyprland --config /usr/local/lib/delu-vm/hyprland.conf >> "$HOME/hypr-autologin.log" 2>&1
+  echo "hyprland exited $?" >> "$HOME/hypr-autologin.log"
+  sleep 5
+done
+EOFH
+    if run_priv install -m 0755 "$WORK-hypr-autologin.sh" "$LIB/hypr-autologin.sh"; then
+      rm -f "$WORK-hypr-autologin.sh"
+    else
+      warn "hypr-autologin.sh install failed"
+    fi
+    if [ -n "$admin_home" ]; then
+      # Strip previous hooks/blocks, then hook every login profile by
+      # marker line. (Python, not sed ranges: an old multi-line block in
+      # .profile and one-line hooks elsewhere must both go, nothing else.)
+      python3 - "$admin_home" <<'PYEOF'
+import os, sys
+home = sys.argv[1]
+for name in (".profile", ".zprofile", ".bash_profile"):
+    path = os.path.join(home, name)
+    if not os.path.exists(path):
+        continue
+    out, lines, i = [], open(path).read().splitlines(), 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith('if [ "$(tty'):
+            while i < len(lines) and lines[i] != "fi":
+                i += 1
+            i += 1  # the closing fi
+            continue
+        if "delu-vm hyprland autologin" in line or "hypr-autologin.sh" in line:
+            i += 1
+            continue
+        out.append(line)
+        i += 1
+    open(path, "w").write("\n".join(out) + ("\n" if out else ""))
+PYEOF
+      local prof
+      for prof in .profile .zprofile .bash_profile; do
+        printf '%s\n' '# delu-vm hyprland autologin hook' \
+          '[ -x /usr/local/lib/delu-vm/hypr-autologin.sh ] && /usr/local/lib/delu-vm/hypr-autologin.sh' \
+          >> "$admin_home/$prof" 2>/dev/null \
+          || warn "could not hook $prof for hyprland autologin"
+      done
+      log "hyprland autologin installed (shell: $(getent passwd admin | cut -d: -f7))"
+    fi
+  fi
   # tart stop can cut power before dirty pages land; dnf fsyncs, install
   # does not. The golden must survive the stop that follows this script.
   sync
@@ -356,7 +435,57 @@ run_all() {
 
   local comp='' comp_pid='' seatd_pid='' parent_pid='' fallback=none
   if [ "$session" = hyprland ]; then
+    # Attempt 0: the autologin tty1 session's Hyprland (a logind seat;
+    # provisioned in the golden). Its sockets live in the login runtime
+    # dir, so XDG switches there for the whole run when it answers.
+    local auto_xdg
+    auto_xdg=/run/user/$(id -u)
+    local auto_n=0 auto_sig=''
+      local saved_xdg=$XDG
+      XDG=$auto_xdg
+      while [ $auto_n -lt 20 ]; do
+        auto_sig=$(hypr_sig || true)
+        if [ -n "$auto_sig" ]; then
+          HYP_SIG=$auto_sig
+          hyprctl_cmd version >/dev/null 2>&1 && break
+        fi
+        sleep 1; auto_n=$((auto_n + 1))
+      done
+      if [ -n "$auto_sig" ] && hyprctl_cmd version >/dev/null 2>&1; then
+        comp=hyprland; fallback=autologin-seat
+        comp_pid=$(pgrep -x Hyprland | head -1 || true)
+        APP_DISPLAY=$(wayland_socket_name || true); CAPTURE_DISPLAY=$APP_DISPLAY
+        log "hyprland autologin session live (sig=$auto_sig display=$APP_DISPLAY)"
+      else
+        # Why not: sessions, the getty unit, and Hyprland's own log (the
+        # autologin user's home, not necessarily this shell's $HOME).
+        local admin_home_diag
+        admin_home_diag=$(getent passwd admin 2>/dev/null | cut -d: -f6)
+        {
+          echo "== loginctl list-sessions =="; loginctl list-sessions 2>&1
+          echo "== getty@tty1 enabled/active =="
+          systemctl is-enabled getty@tty1 2>&1; systemctl is-active getty@tty1 2>&1
+          echo "== autologin drop-in =="
+          cat /etc/systemd/system/getty@tty1.service.d/autologin.conf 2>&1
+          echo "== admin .profile tail =="
+          tail -8 "$admin_home_diag/.profile" 2>&1
+          echo "== hyprland.log (admin home) =="
+          tail -40 "$admin_home_diag/.local/share/hyprland/hyprland.log" 2>&1
+          echo "== hypr-autologin.log =="
+          tail -40 "$admin_home_diag/hypr-autologin.log" 2>&1
+          echo "== crash reports =="
+          ls -lt "$admin_home_diag/.cache/hyprland/" 2>&1 | head -5
+          echo "== aquamarine env vars in binary =="
+          strings "$(command -v Hyprland)" 2>/dev/null | grep -E "^AQ_|HEADLESS" | sort -u | head -20
+          echo "== journal getty@tty1 =="
+          run_priv journalctl --no-pager -n 30 -u getty@tty1 2>&1
+          echo "== /run/user =="; ls /run/user 2>&1; ls "$auto_xdg" 2>&1
+        } > "$OUT/hyprland-autologin-diag.txt" 2>&1 || true
+        XDG=$saved_xdg; HYP_SIG=''
+        warn "autologin hyprland not answering after 20s; trying direct"
+      fi
     # Attempt 1: direct (aquamarine headless + DRM if a seat grants it).
+    if [ -z "$comp" ]; then
     if start_hyprland "$OUT/hyprland-attempt1.log"; then
       comp=hyprland; fallback=direct; comp_pid=$HYP_PID
       APP_DISPLAY=$(wayland_socket_name || true); CAPTURE_DISPLAY=$APP_DISPLAY
@@ -384,6 +513,7 @@ run_all() {
           fi
         fi
       fi
+    fi
     fi
     if [ -z "$comp" ]; then
       warn "hyprland unavailable after 3 attempts; falling back to sway --headless"
@@ -420,6 +550,7 @@ run_all() {
     > "$OUT/selftest.log" 2>&1 || st_exit=$?
   printf '%s\n' "$st_exit" > "$OUT/selftest.exit"
   log "self-test exit $st_exit"
+  cp "$WORK"/selftest-lib/failed-*.png "$OUT"/ 2>/dev/null || true
 
   local fail=$st_exit
   # ---- live AI phase (dev-proxy provider via the guest forwarder)
@@ -521,12 +652,27 @@ for c in json.load(open(sys.argv[1])):
       screenshot x11 "$OUT/shot-resized.png"
     fi
 
-    # Clipboard: type, select all, copy, read back with wl-paste (x11: xclip-less
-    # fallback is import only, so record n/a).
+    # Clipboard: type into the focused editor (after the Escape above the
+    # note holds the keys), screenshot-verify it landed, select all, copy,
+    # read back with wl-paste: types offered and text. (ydotool clicks do
+    # not work in this image: no uinput permission; keyboard focus is
+    # verified by the typed screenshot instead.)
     if [ "$comp" != x11 ]; then
+      screenshot "$comp" "$OUT/shot-clipboard-before.png"
+      { ydotoold --version 2>&1; ydotoold --help 2>&1 | head -5; ls -l /dev/uinput 2>&1; id; } \
+        > "$OUT/ydotool-diag.txt" 2>&1 || true
+      # Focus the editor by opening the note from the palette (Escape from
+      # Graph does not reliably refocus it; ydotool clicks do not work in
+      # this image — no uinput permission — see ydotool-diag.txt).
+      wtype -M ctrl -k k -m ctrl 2>/dev/null; sleep 1
+      wtype "Start here" 2>/dev/null; sleep 1
+      wtype -k Return 2>/dev/null; sleep 2
       wtype "vm clipboard probe" 2>/dev/null; sleep 1
+      screenshot "$comp" "$OUT/shot-clipboard-typed.png"
       wtype -M ctrl -k a -m ctrl 2>/dev/null; sleep 1
       wtype -M ctrl -k c -m ctrl 2>/dev/null; sleep 1
+      timeout 5 wl-paste --list-types > "$OUT/clipboard-types.txt" 2> "$OUT/clipboard-types.err" \
+        && log "clipboard types offered (see clipboard-types.txt)" || warn "wl-paste --list-types failed (see clipboard-types.err)"
       timeout 5 wl-paste --no-newline > "$OUT/clipboard.txt" 2> "$OUT/clipboard.err" \
         && log "clipboard readback ok" || warn "clipboard readback failed (see clipboard.err)"
       wtype -k Escape 2>/dev/null || true
@@ -561,12 +707,28 @@ EOF
         XMODIFIERS=@im=fcitx fcitx5 -d 2> "$OUT/fcitx5.err" || true
       sleep 3
       fcitx5-remote -n pinyin >> "$OUT/fcitx5.log" 2>&1 || true
+      fcitx5-remote -o >> "$OUT/fcitx5.log" 2>&1 || true
+      # Focus the editor by opening the note from the palette (Escape does
+      # not reliably refocus it; the first probe typed into Settings).
+      # Compose, commit the first candidate with Space, and grep the
+      # autosaved library copy afterwards.
+      wtype -M ctrl -k k -m ctrl 2>/dev/null; sleep 1
+      wtype "Start here" 2>/dev/null; sleep 1
+      wtype -k Return 2>/dev/null; sleep 2
       wtype "nihao" 2>/dev/null; sleep 2
+      screenshot "$comp" "$OUT/shot-ime-preedit.png"
+      wtype -k space 2>/dev/null; sleep 2
       screenshot "$comp" "$OUT/shot-ime.png"
+      sleep 3
+      { grep -rl "nihao" "$WORK/home" 2>/dev/null; grep -rl "你好" "$WORK/home" 2>/dev/null; } \
+        > "$OUT/ime-committed-files.txt" 2>&1 || true
+      grep -rho "nihao\|你好" "$WORK/home" 2>/dev/null | sort | uniq -c \
+        > "$OUT/ime-matches.txt" 2>&1 || true
+      cp "$WORK/home/Start here.md" "$OUT/ime-note-copy.md" 2>/dev/null || true
       { fcitx5-remote -m pinyin 2>/dev/null; fcitx5-remote; } >> "$OUT/fcitx5.log" 2>&1 || true
       pkill fcitx5 2>/dev/null || true
       [ -n "${DBUS_SESSION_BUS_PID:-}" ] && kill "$DBUS_SESSION_BUS_PID" 2>/dev/null || true
-      log "ime probe done (see shot-ime.png / fcitx5.log; treat as indicative)"
+      log "ime probe done (see shot-ime.png / ime-committed-files.txt; treat as indicative)"
     fi
 
     # Idle CPU from /proc, app left open and untouched.

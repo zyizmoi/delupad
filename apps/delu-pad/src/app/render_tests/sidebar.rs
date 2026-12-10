@@ -1108,7 +1108,10 @@ fn the_sidebar_pencil_opens_a_new_note_with_the_drawer_closed(cx: &mut TestAppCo
             .as_ref()
             .map(|ed| ed.read(cx).core.doc.title.text.clone())
     });
-    assert_eq!(title.as_deref(), Some("Untitled"), "the new note's title");
+    // Empty title text: the field paints the Untitled placeholder itself
+    // (a placeholder stem must not become title text — see delu-doc
+    // `full_title`; typing would prepend the typed title to it).
+    assert_eq!(title.as_deref(), Some(""), "the new note's title is empty");
     // The empty note is not dropped: a redraw and a close keep the count.
     draw(cx, &ws, (390., 844.));
     cx.simulate_click(point(px(350.), px(400.)), gpui::Modifiers::none());
