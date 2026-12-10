@@ -299,6 +299,8 @@ fn ensure_cache(p: &Paths, cfg: &Config, rev: &str) -> Result<()> {
         "--no-cone",
         "/Cargo.toml",
         "/LICENSE-APACHE",
+        // gpui's README.md is a symlink to the repo README (read by include_str!).
+        "/README.md",
     ];
     let pats: Vec<String> = cfg.crates.iter().map(|c| format!("/{c}/")).collect();
     sparse.extend(pats.iter().map(String::as_str));
@@ -423,7 +425,25 @@ fn copy_dir(from: &Path, to: &Path, drop: &[String], crate_root: bool) -> Result
         let e = e?;
         let name = e.file_name();
         let ft = e.file_type()?;
-        if name == ".git" || ft.is_symlink() {
+        if name == ".git" {
+            continue;
+        }
+        if ft.is_symlink() {
+            // delu (trial B): a symlink to a file inside the repo (gpui's
+            // README.md -> ../../README.md, read by include_str!) is copied as
+            // its target's contents when the target is a file of at most 1 MB;
+            // other symlinks (the per-crate LICENSE-APACHE links) are skipped.
+            // Only in-repo file targets are materialized; the LICENSE-APACHE
+            // links point at the repo root license we already carry.
+            // The target resolves inside the upstream clone (the repo README),
+            // unlike the per-crate LICENSE-APACHE links to the root license.
+            if name == "README.md"
+                && let Ok(t) = e.path().canonicalize()
+                && t.is_file()
+                && t.metadata().map(|m| m.len() <= 1_000_000).unwrap_or(false)
+            {
+                fs::copy(&t, to.join(&name))?;
+            }
             continue;
         }
         if ft.is_dir() {

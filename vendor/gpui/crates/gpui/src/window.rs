@@ -5954,10 +5954,13 @@ impl Window {
                     if !seen.insert(params.clone()) {
                         continue;
                     }
-                    if !self.text_system().raster_bounds(&params)?.is_zero() {
+                    let bounds = self.text_system().raster_bounds(&params)?;
+                    if !bounds.is_zero() {
                         self.sprite_atlas
                             .get_or_insert_with(params.clone().into(), &mut || {
-                                let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
+                                let (size, bytes) = self
+                                    .text_system()
+                                    .rasterize_glyph_with_bounds(&params, bounds)?;
                                 Ok(Some((size, Cow::Owned(bytes))))
                             })?;
                         tiles += 1;
@@ -5978,10 +5981,13 @@ impl Window {
                     if !seen.insert(params.clone()) {
                         continue;
                     }
-                    if !self.text_system().raster_bounds(&params)?.is_zero() {
+                    let bounds = self.text_system().raster_bounds(&params)?;
+                    if !bounds.is_zero() {
                         self.sprite_atlas
                             .get_or_insert_with(params.clone().into(), &mut || {
-                                let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
+                                let (size, bytes) = self
+                                    .text_system()
+                                    .rasterize_glyph_with_bounds(&params, bounds)?;
                                 Ok(Some((size, Cow::Owned(bytes))))
                             })?;
                         tiles += 1;

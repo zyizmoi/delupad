@@ -9,8 +9,9 @@ bounds the work by what it warms; it returns the number of tiles filled. The edi
 lines just below a scroll before they are needed (`apps/delu-pad/src/editor/render.rs`).
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
+
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index ee144169d4a75e0aaf7a6e89468dd34fd6a39f07..7b85c7ce2b429eac0e5990524799f957ef5b6932 100644
+index 5d2b3259fd0b8b8db943648584dd08456da59f33..4bea2d7b7c2bd13aa3829cba95f7fec3887e2232 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -13,7 +13,8 @@ use crate::{
@@ -23,7 +24,7 @@ index ee144169d4a75e0aaf7a6e89468dd34fd6a39f07..7b85c7ce2b429eac0e5990524799f957
      Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
      MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
      PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
-@@ -5734,6 +5735,81 @@ impl Window {
+@@ -5814,6 +5815,87 @@ impl Window {
          Ok(())
      }
  
@@ -64,10 +65,13 @@ index ee144169d4a75e0aaf7a6e89468dd34fd6a39f07..7b85c7ce2b429eac0e5990524799f957
 +                    if !seen.insert(params.clone()) {
 +                        continue;
 +                    }
-+                    if !self.text_system().raster_bounds(&params)?.is_zero() {
++                    let bounds = self.text_system().raster_bounds(&params)?;
++                    if !bounds.is_zero() {
 +                        self.sprite_atlas
 +                            .get_or_insert_with(params.clone().into(), &mut || {
-+                                let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
++                                let (size, bytes) = self
++                                    .text_system()
++                                    .rasterize_glyph_with_bounds(&params, bounds)?;
 +                                Ok(Some((size, Cow::Owned(bytes))))
 +                            })?;
 +                        tiles += 1;
@@ -88,10 +92,13 @@ index ee144169d4a75e0aaf7a6e89468dd34fd6a39f07..7b85c7ce2b429eac0e5990524799f957
 +                    if !seen.insert(params.clone()) {
 +                        continue;
 +                    }
-+                    if !self.text_system().raster_bounds(&params)?.is_zero() {
++                    let bounds = self.text_system().raster_bounds(&params)?;
++                    if !bounds.is_zero() {
 +                        self.sprite_atlas
 +                            .get_or_insert_with(params.clone().into(), &mut || {
-+                                let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
++                                let (size, bytes) = self
++                                    .text_system()
++                                    .rasterize_glyph_with_bounds(&params, bounds)?;
 +                                Ok(Some((size, Cow::Owned(bytes))))
 +                            })?;
 +                        tiles += 1;

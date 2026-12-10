@@ -12,7 +12,7 @@
 //! so the counters are thread-local and take no lock.
 
 use crate::EntityId;
-use scheduler::Instant;
+use gpui_scheduler::Instant;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
