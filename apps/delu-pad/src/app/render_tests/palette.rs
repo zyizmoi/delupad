@@ -27,6 +27,110 @@ fn palette_draws(cx: &mut TestAppContext) {
     }
 }
 
+/// UX slice 3 (H): the palette opens with an empty query (F05 regression), notes first,
+/// then the frequent-eight commands; ">" lists every command, a typed word still finds
+/// commands outside the eight, and the chips row draws on desktop as on the phone.
+#[gpui::test]
+fn the_palette_defaults_to_notes_with_the_frequent_eight_tail(cx: &mut TestAppContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    let (ws, cx) = open_with_note(cx);
+    for size in [(390., 844.), (1440., 900.)] {
+        draw(cx, &ws, size);
+        ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+        draw(cx, &ws, size);
+        let rows = ws.read_with(cx, |w, cx| {
+            assert_eq!(w.search.read(cx).text, "", "the query starts empty");
+            w.palette_rows(cx).to_vec()
+        });
+        assert!(
+            matches!(rows.first(), Some(Row::Note(_))),
+            "a note is first at {size:?}: {rows:?}"
+        );
+        let cmds: Vec<&str> = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Command(c) => Some(COMMANDS[*c].title),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cmds,
+            [
+                "Check me",
+                "New note",
+                "Find in note",
+                "Focus mode",
+                "Connections of this note",
+                "Open graph",
+                "Open settings",
+                "Add link",
+            ],
+            "the frequent-eight tail at {size:?}"
+        );
+        let last_note = rows
+            .iter()
+            .rposition(|r| matches!(r, Row::Note(_) | Row::Folder(_)))
+            .expect("a note row");
+        let first_cmd = rows
+            .iter()
+            .position(|r| matches!(r, Row::Command(_)))
+            .expect("a command row");
+        assert!(last_note < first_cmd, "notes before commands at {size:?}");
+        assert!(
+            cx.debug_bounds("pal-chips").is_some(),
+            "the chips row at {size:?}"
+        );
+        ws.update_in(cx, |w, window, cx| w.close_search(window, cx));
+    }
+    // ">" lists them all; a typed word still finds commands outside the eight
+    ws.update_in(cx, |w, window, cx| {
+        w.open_search(window, cx);
+        w.search.update(cx, |f, cx| f.set_text(">", cx));
+    });
+    let rows = ws.read_with(cx, |w, cx| w.palette_rows(cx).to_vec());
+    assert_eq!(rows.len(), COMMANDS.len(), "'>' lists every command");
+    assert!(rows.iter().all(|r| matches!(r, Row::Command(_))));
+    ws.update(cx, |w, cx| {
+        w.search.update(cx, |f, cx| f.set_text("Trash", cx))
+    });
+    let rows = ws.read_with(cx, |w, cx| w.palette_rows(cx).to_vec());
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Trash")),
+        "typed Trash still finds its command"
+    );
+}
+
+/// UX slice 3 (H): "Find in note" runs the note's own find (the Cmd the ⋯ menu and ⌘F use).
+#[gpui::test]
+fn find_in_note_runs_from_the_palette(cx: &mut TestAppContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("Find in note", cx));
+            let ix = w
+                .palette_rows(cx)
+                .iter()
+                .position(|r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Find in note"))
+                .expect("Find in note is listed");
+            w.run_palette_row(ix, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, cx| {
+        assert!(!w.search_open, "the palette closed");
+        assert!(
+            w.editor
+                .as_ref()
+                .is_some_and(|ed| ed.read(cx).find.is_some()),
+            "the note's find bar opened"
+        );
+    });
+}
+
 /// ⌘K then typing at once: every letter lands in the palette's field, not in the note behind it
 /// (audit 17: "parkng" arrived as "rkng").
 #[gpui::test]
@@ -568,7 +672,8 @@ fn the_palette_placeholder_is_the_designs_phrase(cx: &mut TestAppContext) {
     });
 }
 
-/// The note's own commands are offered on a note and nowhere else (B3-49): the Graph, Tensions,
+/// The note's own commands are offered on a note and nowhere else (B3-49), in the full
+/// ">" list (the empty palette tails only the frequent eight): the Graph, Tensions,
 /// Trash and Settings keep the commands that work there.
 #[gpui::test]
 fn the_palette_offers_note_commands_only_on_a_note(cx: &mut TestAppContext) {
@@ -577,7 +682,7 @@ fn the_palette_offers_note_commands_only_on_a_note(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     let titles = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| -> Vec<&'static str> {
         ws.update(cx, |w, cx| {
-            w.search.update(cx, |f, cx| f.set_text("", cx));
+            w.search.update(cx, |f, cx| f.set_text(">", cx));
             w.palette_rows(cx)
                 .iter()
                 .filter_map(|r| match r {
@@ -588,7 +693,12 @@ fn the_palette_offers_note_commands_only_on_a_note(cx: &mut TestAppContext) {
         })
     };
     let note = titles(&ws, cx);
-    for t in ["Check me", "Turn block into to-do", "Add link"] {
+    for t in [
+        "Check me",
+        "Find in note",
+        "Turn block into to-do",
+        "Add link",
+    ] {
         assert!(note.contains(&t), "{t} on a note");
     }
     for (page, view) in [
@@ -599,7 +709,12 @@ fn the_palette_offers_note_commands_only_on_a_note(cx: &mut TestAppContext) {
         ws.update(cx, |w, cx| w.show_view(view, cx));
         draw(cx, &ws, (1360., 900.));
         let away = titles(&ws, cx);
-        for t in ["Check me", "Turn block into to-do", "Add link"] {
+        for t in [
+            "Check me",
+            "Find in note",
+            "Turn block into to-do",
+            "Add link",
+        ] {
             assert!(!away.contains(&t), "{t} from {page}");
         }
         assert!(
