@@ -29,8 +29,9 @@ const TIMEOUT_ENV: &str = "DELU_SELF_TEST_TIMEOUT";
 /// Words the scenarios look for; unique enough not to occur in the demo library.
 const TITLE: &str = "Self-test 自检";
 const BODY: &str = "Quick brown fox 敏捷的狐狸 selftestneedle";
-/// What 复制为 Markdown makes of that document.
-const MARKDOWN: &str = "# Self-test 自检\n\nQuick brown fox 敏捷的狐狸 selftestneedle\n";
+/// What 复制为 Markdown makes of that (Markdown) document: the body only —
+/// a Markdown file's title is its file name, not a line in it.
+const MARKDOWN: &str = "Quick brown fox 敏捷的狐狸 selftestneedle\n";
 
 /// This run's launch (1 or 2), when it is one.
 fn phase() -> Option<u8> {
@@ -468,6 +469,28 @@ impl Run {
             if !f.is_file() {
                 return Err(format!("{} is missing", f.display()));
             }
+        }
+        // The home note opens with the listing's hand-back; wait for it as
+        // state, not the first poll after the rows appear (slow guests lag).
+        let opened = self
+            .until("the first note to open", 30, |w, _, _| {
+                w.current.is_some() && w.editor.is_some()
+            })
+            .await;
+        if let Err(e) = opened {
+            let dump = self
+                .ws(|w, _, _| {
+                    format!(
+                        "view={:?} current={:?} editor={} opening={:?} entries={}",
+                        w.view,
+                        w.current,
+                        w.editor.is_some(),
+                        w.opening,
+                        w.entries.len()
+                    )
+                })
+                .unwrap_or_default();
+            return Err(format!("{e}; workspace: {dump}"));
         }
         let open = self
             .ws(|w, _, _| w.current.clone())?
