@@ -775,12 +775,11 @@ impl Workspace {
                             cx.stop_propagation();
                         }
                         // On a button, Enter is that button's (GPUI clicks it);
-                        // anywhere else in the card it is Next.
-                        "enter" => {
-                            if !crate::design::focus::on_button(window) {
-                                w.joyride_next(cx);
-                                cx.stop_propagation();
-                            }
+                        // anywhere else in the card it is Next. (The root
+                        // handler covers the same keys capture-first.)
+                        "enter" if !crate::design::focus::on_button(window) => {
+                            w.joyride_next(cx);
+                            cx.stop_propagation();
                         }
                         _ => {}
                     }
@@ -799,26 +798,36 @@ impl Workspace {
 
     /// The auto-start gate (section 3.1): an unseen device, a note on screen,
     /// and no higher layer over it. Checked inside the render pass the app
-    /// already does; no timer exists.
+    /// already does; no timer exists. In tests it never fires on its own
+    /// (the tour would draw over every test window and take its keys and
+    /// Back steps); joyride's own tests start the tour explicitly.
     pub(crate) fn joyride_maybe_start(&mut self, cx: &mut Context<Self>) {
-        if self.joyride.open || prefs().joyride_seen {
-            return;
-        }
-        if self.view != View::Doc || self.current.is_none() || self.editor.is_none() {
-            return;
-        }
-        if crate::delu_consent::is_open(cx, cx.entity_id())
-            || self.guide.is_some()
-            || self.search_open
-            || self.doc_menu
-            || self.confirm.is_some()
-            || self.nav_menu.is_some()
-            || self.outline_sheet
-            || self.mobile.drawer
+        #[cfg(test)]
         {
+            let _ = cx;
             return;
         }
-        self.joyride_start(cx);
+        #[cfg(not(test))]
+        {
+            if self.joyride.open || prefs().joyride_seen {
+                return;
+            }
+            if self.view != View::Doc || self.current.is_none() || self.editor.is_none() {
+                return;
+            }
+            if crate::delu_consent::is_open(cx, cx.entity_id())
+                || self.guide.is_some()
+                || self.search_open
+                || self.doc_menu
+                || self.confirm.is_some()
+                || self.nav_menu.is_some()
+                || self.outline_sheet
+                || self.mobile.drawer
+            {
+                return;
+            }
+            self.joyride_start(cx);
+        }
     }
 }
 

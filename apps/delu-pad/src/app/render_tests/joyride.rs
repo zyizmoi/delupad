@@ -1,10 +1,24 @@
 //! The joyride tour (docs/plans/joyride.md): card bounds at desktop widths,
 //! anchor clearance, deck walking, and the borrowed selection.
 
-use super::{draw, open_with_note};
+use super::draw;
 use crate::joyride::Stop;
 use gpui::px;
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
+
+/// The shared one-note window with the tour started explicitly:
+/// auto-start never fires under `cfg(test)` (joyride.rs), so other tests
+/// never see the card.
+fn open_with_note(
+    cx: &mut TestAppContext,
+) -> (gpui::Entity<crate::app::Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = super::open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.joyride_seen = false, cx);
+        w.joyride_start(cx);
+    });
+    (ws, cx)
+}
 fn hits(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
     a.origin.x < b.origin.x + b.size.width
         && a.origin.x + a.size.width > b.origin.x

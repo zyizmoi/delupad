@@ -1091,9 +1091,10 @@ impl Workspace {
     /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
     #[cfg(any(target_family = "wasm", target_os = "android", test))]
     pub(crate) fn nav_close_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.joyride.open {
-            // the tour card (priority 11): Back closes it before the guide (6) and
-            // the history under it; closing writes seen, like Skip
+        if self.joyride_shown(cx, cx.entity_id()) {
+            // the tour card (priority 11) while it is the visible top layer:
+            // Back closes it before the history under it; closing writes seen,
+            // like Skip. Hidden under the guide, the guide closes first.
             self.joyride_end(cx);
         } else if self.guide.is_some() {
             // the guide is the top deferral (priority 6): Back closes it before anything under it
