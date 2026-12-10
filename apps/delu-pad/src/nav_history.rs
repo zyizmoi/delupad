@@ -1069,6 +1069,7 @@ impl Workspace {
             || self.confirm.is_some()
             || (on_note && connections_sheet_is_layer(self.gx.note_connections, compact))
             || (on_note && self.reader.selected.is_some() && compact)
+            || (on_note && self.outline_sheet && compact)
     }
 
     /// Closes the top transient layer (the one [`Self::nav_layer_open`] saw).
@@ -1086,6 +1087,9 @@ impl Workspace {
         } else if self.doc_menu || self.mode_menu {
             self.doc_menu = false;
             self.mode_menu = false;
+        } else if self.outline_sheet {
+            self.outline_sheet = false;
+            self.outline_refocus = true;
         } else if self.mobile.drawer {
             self.mobile.drawer = false;
         } else if self.close_connections_sheet(window, cx) {

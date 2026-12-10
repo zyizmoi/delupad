@@ -577,6 +577,7 @@ impl Editor {
             }
             self.drop_flash = Some((d.ids, Instant::now()));
             self.changed(window, cx);
+            self.moved_toast(cx);
         }
         cx.notify();
     }

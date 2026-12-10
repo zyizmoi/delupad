@@ -10,6 +10,9 @@
 # The apt set follows Zed's script/linux (fontconfig/freetype, xcb/xkbcommon, Wayland, Vulkan), the
 # packages platforms/linux/package-appimage.sh copies notices from, the AppImage packager's own tools,
 # and Xvfb plus Mesa's software Vulkan (lavapipe) for the headless smoke run (`--smoke`).
+# Apt comes from snapshot.ubuntu.com at APT_SNAPSHOT (a fixed timestamp), not the moving archive.
+# That is a build-time host only (cicd/network-allowlist.txt); no product code sees it. The installed
+# versions are recorded in /etc/delu-build-packages.txt and copied beside the release artefacts.
 # The pinned toolchain, from the official image (see the header). RUST_IMAGE is the manifest digest
 # for the architecture being built, passed by scripts/linux-build.sh; the default is linux/amd64.
 ARG RUST_IMAGE=rust:1.100.1-bookworm@sha256:544d4010f765adba2f996d292a7c7e17ba6e980e9e55752568d861fa292bd601
@@ -24,20 +27,35 @@ ENV DEBIAN_FRONTEND=noninteractive \
     CARGO_BUILD_JOBS=3 \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
+# Reproducibility: one fixed apt snapshot and one fixed clock. Cargo's version stamp comes from the
+# host, so build-time tools that consult SOURCE_DATE_EPOCH agree with it. A --remap-path-prefix
+# RUSTFLAGS would change every cargo fingerprint and force a full rebuild of both target volumes, so
+# it is deliberately not set here: /work is already the same path on every Mac.
+ARG APT_SNAPSHOT=20261201T000000Z
+ENV SOURCE_DATE_EPOCH=1796083200
+
 # The pinned toolchain, from the official image (see the header). rustup and the 1.100.1 toolchain
 # only; the registry cache is a volume at run time.
 COPY --from=toolchain /usr/local/rustup /usr/local/rustup
 COPY --from=toolchain /usr/local/cargo /usr/local/cargo
 
-RUN apt-get update \
+# The base image has no CA bundle yet; copy one from the pinned toolchain image so apt can use the
+# HTTPS snapshot from the first update. The ca-certificates package still comes from the snapshot.
+COPY --from=toolchain /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+RUN for suite in jammy jammy-updates jammy-security; do \
+      printf 'deb https://snapshot.ubuntu.com/ubuntu/%s/ %s main restricted universe multiverse\n' "$APT_SNAPSHOT" "$suite"; \
+    done > /etc/apt/sources.list \
+ && apt-get update \
  && apt-get install --no-install-recommends -y \
       ca-certificates curl git build-essential clang libclang-dev cmake pkg-config \
       libfontconfig1-dev libfreetype-dev libxcb1-dev libxcb-xkb-dev \
       libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
       libssl-dev libvulkan-dev vulkan-tools \
       imagemagick file binutils \
-      xvfb mesa-vulkan-drivers fonts-dejavu-core \
+      xvfb x11-utils mesa-vulkan-drivers fonts-dejavu-core \
       libxkbcommon0 libxkbcommon-x11-0 libxau6 libxdmcp6 libxcb-xkb1 libbsd0 libmd0 libx11-data \
+ && dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' | LC_ALL=C sort -u \
+      > /etc/delu-build-packages.txt \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /work

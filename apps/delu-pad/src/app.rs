@@ -2,7 +2,6 @@
 //! (see `sidebar.rs`) and the editor on the right, with the
 //! 64px top bar (breadcrumb title + save status) above the page.
 
-use crate::docinfo::DocInfo;
 use crate::docmenu::DocSub;
 use crate::editor::view::{Editor, EditorEvent};
 use crate::input::{TextField, TextFieldEvent};
@@ -343,6 +342,19 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", ConfirmOk, Some("Confirm")),
         KeyBinding::new("escape", ConfirmCancel, Some("Confirm")),
     ]);
+    // Android hardware Ctrl+Z / Ctrl+Shift+Z (design-notes 11.9), for when the editor does
+    // not hold the keys — the state a touch drag leaves behind: the Workspace capture
+    // routes them to the document. Desktop keeps its Cmd bindings above.
+    if cx.platform_info().os == gpui::OperatingSystem::Android {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-z", crate::editor::keymap::Undo, Some("Workspace")),
+            KeyBinding::new(
+                "ctrl-shift-z",
+                crate::editor::keymap::Redo,
+                Some("Workspace"),
+            ),
+        ]);
+    }
     // macOS app and window keys. ⌥⌘H (隐藏其他) stays with the editor's
     // 应用上次的颜色, the Feishu shortcut; 隐藏其他 is in the menu. On Windows
     // the system handles these (Win+↓, Alt+F4), and F11 is full screen.
@@ -805,6 +817,12 @@ pub struct Workspace {
     pub doc_menu: bool,
     /// The "…" menu was just shut: when the focus falls off, the caret goes back to the note.
     pub(crate) doc_menu_refocus: bool,
+    /// The phone's outline sheet (Compact only): the catalogue entries from the ⋯ menu.
+    pub(crate) outline_sheet: bool,
+    /// The outline sheet was just shut: when focus falls off, the caret goes back to the note.
+    pub(crate) outline_refocus: bool,
+    /// The sheet's row list scroll.
+    pub(crate) outline_scroll: ScrollHandle,
     pub doc_sub: Option<DocSub>,
     /// 窗口保持在最前 (the "…" menu): this window floats above other apps'; not remembered.
     pub on_top: bool,
@@ -812,9 +830,8 @@ pub struct Workspace {
     pub focus_mode: crate::focus::Focus,
     /// Last-frame bounds of the open submenu (clicks there keep the menu open).
     pub doc_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub doc_info: Option<DocInfo>,
-    /// The Properties sheet: the open note's front matter as key and value (`docinfo.rs`).
-    pub doc_props: Option<Vec<(String, String)>>,
+    /// The Note sheet (⋯ › Note…): Details / Properties / History snapshot (`note_sheet.rs`).
+    pub doc_sheet: Option<crate::note_sheet::NoteSheet>,
     /// 版本历史 drawer, open for `HistoryView::id`.
     pub history: Option<crate::history::HistoryView>,
     /// A snapshot is on screen: the editor state to put back, and which one.
@@ -1138,7 +1155,9 @@ impl Workspace {
             // else the nearest thing around it, else the window's own keys (`sidebar_keys`).
             cx.on_focus_lost(window, |this, window, cx| {
                 // the "…" menu shut (Esc, a click outside, an item run): the caret is the note's again
-                let to_note = std::mem::take(&mut this.doc_menu_refocus) && this.view == View::Doc;
+                let to_note = (std::mem::take(&mut this.doc_menu_refocus)
+                    || std::mem::take(&mut this.outline_refocus))
+                    && this.view == View::Doc;
                 if to_note && let Some(e) = &this.editor {
                     let h = e.read(cx).focus.clone();
                     window.focus(&h, cx);
@@ -1396,12 +1415,14 @@ impl Workspace {
             more_bounds: Default::default(),
             doc_menu: false,
             doc_menu_refocus: false,
+            outline_sheet: false,
+            outline_refocus: false,
+            outline_scroll: ScrollHandle::new(),
             on_top: false,
             focus_mode: Default::default(),
             doc_sub: None,
             doc_sub_bounds: Rc::new(Cell::new(None)),
-            doc_info: None,
-            doc_props: None,
+            doc_sheet: None,
             history: None,
             preview: None,
             version_rename: None,
@@ -2477,6 +2498,7 @@ impl Workspace {
         self.doc_menu = false;
         self.doc_sub = None;
         self.mode_menu = false;
+        self.outline_sheet = false;
         cx.notify();
         true
     }
@@ -2904,8 +2926,7 @@ impl Workspace {
         if self.view != View::Doc
             || self.search_open
             || self.confirm.is_some()
-            || self.doc_info.is_some()
-            || self.doc_props.is_some()
+            || self.doc_sheet.is_some()
             || self.export_md.is_some()
             || self.import_apps.is_some()
             || self.rename.is_some()
@@ -2955,6 +2976,7 @@ impl Workspace {
         // with ⌘H or Trash also counts as remembering the reading position.
         if view != View::Doc {
             self.gx.note_connections = false;
+            self.outline_sheet = false;
             self.remember_scroll(cx);
         }
         if view == View::Trash {
@@ -4170,8 +4192,7 @@ impl Workspace {
             || self.search_open
             || self.confirm.is_some()
             || self.refused_dialog.is_some()
-            || self.doc_info.is_some()
-            || self.doc_props.is_some()
+            || self.doc_sheet.is_some()
             || self.export_md.is_some()
             || self.import_apps.is_some()
             || self.preview.is_some()
@@ -4370,7 +4391,7 @@ impl Workspace {
             crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Overlay => None,
             crate::delu_mobile::Layout::Docked if sb_on && !settings_view => Some(if touch {
                 if crate::devtools::baseline() || sidebar_moving {
-                    self.render_touch_sidebar(sb_w, window, cx)
+                    self.render_touch_sidebar(sb_w, false, window, cx)
                 } else {
                     self.cached_touch_sidebar(sb_w, cx)
                 }
@@ -4486,15 +4507,14 @@ impl Workspace {
         let crumb_menu = self.render_crumb_menu(window, cx);
         let search = Some(self.cached_palette(cx));
         let doc_menu = self.render_doc_menu(window, cx);
+        let outline_sheet = self.render_outline_sheet(window, cx);
         let nav_menu = self.render_nav_menu(window, cx);
-        let doc_info = self.render_doc_info(cx);
-        let doc_props = self.render_doc_props(cx);
+        let doc_sheet = self.render_note_sheet(window, cx);
         let history = self.render_history(cx);
         // a dialog holds the keyboard while open (Esc and ↩ go to it, not to the editor behind)
         self.dialog_focus.sync(
             self.export_md.is_some()
-                || self.doc_info.is_some()
-                || self.doc_props.is_some()
+                || self.doc_sheet.is_some()
                 || self.import_apps.is_some()
                 || self.refused_dialog.is_some()
                 || self.guide.is_some(),
@@ -5078,6 +5098,11 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
+                    if w.outline_sheet {
+                        w.close_outline_sheet(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     if w.view == View::Doc
                         && w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
@@ -5167,8 +5192,7 @@ impl Workspace {
                 if ev.keystroke.key == "escape"
                     && !w.doc_menu
                     && !w.mode_menu
-                    && w.doc_info.is_none()
-                    && w.doc_props.is_none()
+                    && w.doc_sheet.is_none()
                     && w.history.is_none()
                     && w.escape_to_page(window, cx)
                 {
@@ -5176,14 +5200,9 @@ impl Workspace {
                     return;
                 }
                 if ev.keystroke.key == "escape"
-                    && (w.doc_info.is_some()
-                        || w.doc_props.is_some()
-                        || w.history.is_some()
-                        || w.doc_menu
-                        || w.mode_menu)
+                    && (w.doc_sheet.is_some() || w.history.is_some() || w.doc_menu || w.mode_menu)
                 {
-                    w.doc_info = None;
-                    w.doc_props = None;
+                    w.doc_sheet = None;
                     if w.history.is_some() {
                         w.close_history(cx);
                     }
@@ -5217,6 +5236,16 @@ impl Workspace {
                     // the Connections panel, the sheet on a phone and the margin's place at 1440
                     // (QA 52 F4, QA 54 F)
                     if w.close_connections(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.outline_sheet {
+                        w.close_outline_sheet(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.doc_sheet.is_some() {
+                        w.close_note_sheet(cx);
                         cx.stop_propagation();
                         return;
                     }
@@ -5415,8 +5444,7 @@ impl Workspace {
             .children(doc_menu)
             .children(nav_menu)
             .children(mode_menu)
-            .children(doc_info)
-            .children(doc_props)
+            .children(doc_sheet)
             .children(trash_menu)
             .children(page_menus)
             .children(theme_menu)
@@ -5450,6 +5478,7 @@ impl Workspace {
             .children(create_menu)
             .children(crumb_menu)
             .children(mobile_layer)
+            .children(outline_sheet)
             .children(toast)
             // the theme blink (design/motion.md): a flat veil for 240 ms after a theme change, then nothing
             .children(crate::design::motion::veil(window))

@@ -91,8 +91,7 @@ impl Workspace {
         match made {
             Ok(id) => {
                 self.search_open = false;
-                self.doc_info = None;
-                self.doc_props = None;
+                self.doc_sheet = None;
                 self.entries.set(self.store.list());
                 self.sort();
                 self.reveal_in_tree(&id);
@@ -231,6 +230,7 @@ impl Workspace {
         self.row_menu = None;
         self.create_menu = None;
         self.doc_menu = false;
+        self.outline_sheet = false;
         // The sidebar's folders stay as they are (#556); a click on the folder's own row unfolds it (`sidebar_click`).
         window.focus(&self.focus, cx);
         cx.notify();

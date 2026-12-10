@@ -82,10 +82,11 @@ const NOTE_LABEL_H: f32 = 16. + 16. + 6.;
 /// its pan (and must not turn a scrim tap into a swipe). GPUI uses the same distance.
 const TOUCH_SLOP: f32 = 8.;
 
-/// One row of the phone library's list. The quick rows and the "Notes" label scroll with the
-/// notes, in the same order they always had; a frame builds only the rows in view.
+/// One row of a touch list (the phone library screen's, or the drawer's). The quick rows
+/// and the "Notes" label scroll with the notes, in the same order they always had; a frame
+/// builds only the rows in view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PhoneItem {
+enum TouchItem {
     /// Today, Inbox or Pinned.
     Quick(usize),
     Graph,
@@ -94,17 +95,25 @@ enum PhoneItem {
     Tree(usize),
     RefusedLabel,
     Refused(usize),
+    /// The drawer's "Linked here" label, over the open note's links.
+    LinkedLabel,
+    /// One linked note (the drawer's, over a document).
+    Linked(usize),
+    /// The drawer's "Show all connections" row.
+    GraphChip,
 }
 
-/// How the phone library's list is laid out: the four quick rows, the label, the tree and the
-/// group of files the library could not read.
+/// How a touch list is laid out: the four quick rows, the label, the tree, the group of
+/// files the library could not read, and (the drawer over a document) the linked notes.
 #[derive(Clone, Copy)]
-struct PhoneLayout {
+struct TouchListLayout {
     rows: usize,
     refused: usize,
+    linked: usize,
+    chip: bool,
 }
 
-impl PhoneLayout {
+impl TouchListLayout {
     const HEAD: usize = 4 + 1;
 
     fn len(&self) -> usize {
@@ -115,16 +124,39 @@ impl PhoneLayout {
             } else {
                 0
             }
+            + if self.linked > 0 { 1 + self.linked } else { 0 }
+            + if self.chip { 1 } else { 0 }
     }
 
-    fn item(&self, ix: usize) -> PhoneItem {
+    fn item(&self, ix: usize) -> TouchItem {
+        let tree_end = Self::HEAD + self.rows;
+        let refused_end = tree_end
+            + if self.refused > 0 {
+                1 + self.refused
+            } else {
+                0
+            };
+        let linked_end = refused_end + if self.linked > 0 { 1 + self.linked } else { 0 };
         match ix {
-            0..=2 => PhoneItem::Quick(ix),
-            3 => PhoneItem::Graph,
-            4 => PhoneItem::Label,
-            ix if ix < Self::HEAD + self.rows => PhoneItem::Tree(ix - Self::HEAD),
-            ix if ix == Self::HEAD + self.rows => PhoneItem::RefusedLabel,
-            ix => PhoneItem::Refused(ix - Self::HEAD - self.rows - 1),
+            0..=2 => TouchItem::Quick(ix),
+            3 => TouchItem::Graph,
+            4 => TouchItem::Label,
+            ix if ix < tree_end => TouchItem::Tree(ix - Self::HEAD),
+            ix if ix < refused_end => {
+                if ix == tree_end {
+                    TouchItem::RefusedLabel
+                } else {
+                    TouchItem::Refused(ix - tree_end - 1)
+                }
+            }
+            ix if ix < linked_end => {
+                if ix == refused_end {
+                    TouchItem::LinkedLabel
+                } else {
+                    TouchItem::Linked(ix - refused_end - 1)
+                }
+            }
+            _ => TouchItem::GraphChip,
         }
     }
 }
@@ -719,9 +751,18 @@ impl Workspace {
                     w.mobile.notify_layer(cx);
                     w.sidebar_click(&open_id, window, cx);
                 } else {
+                    // From the drawer, the note opens a frame after the closing drawer's
+                    // first frame, never in it (`open_from_drawer`); from the library
+                    // screen or the pinned sidebar there is no closing drawer to split
+                    // from, and it opens now.
+                    let from_drawer = w.mobile.drawer;
                     w.mobile.drawer = false;
                     w.mobile.notify_layer(cx);
-                    w.open(&open_id, window, cx);
+                    if from_drawer {
+                        w.open_from_drawer(&open_id, window, cx);
+                    } else {
+                        w.open(&open_id, window, cx);
+                    }
                 }
             }))
             .into_any_element()
@@ -946,9 +987,11 @@ impl Workspace {
 
     /// Scrolls the phone library to the end of its rows (the refused group's `Show`).
     pub(crate) fn phone_library_scroll_to_end(&mut self, cx: &mut Context<Self>) {
-        let n = PhoneLayout {
+        let n = TouchListLayout {
             rows: self.sidebar_model.rows.len(),
             refused: self.refused.len(),
+            linked: 0,
+            chip: false,
         }
         .len();
         self.mobile
@@ -963,14 +1006,243 @@ impl Workspace {
         }
     }
 
+    /// One item of a touch list: the phone library screen's and the drawer's share this, so
+    /// the two surfaces cannot drift apart row by row. `phone` adds the mono sub-line (the
+    /// phone's rows); `refused_sub` is the phone library's refused sentence under its path
+    /// (the drawer shows the mono path and the badge instead). `rows`, `linked` and `chip`
+    /// are the list's own snapshot; the refused files are read live.
+    #[allow(clippy::too_many_arguments)]
+    fn touch_item_row(
+        &mut self,
+        item: TouchItem,
+        m: Rows,
+        phone: bool,
+        refused_sub: bool,
+        rows: &[crate::sidebar_model::TreeRow],
+        current: Option<&str>,
+        linked: &[(String, String)],
+        chip: Option<(usize, bool)>,
+        now_notes: usize,
+        inbox: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match item {
+            TouchItem::Quick(q) => {
+                let (name, ico, count) = match q {
+                    0 => ("Today", "today", None),
+                    1 => ("Inbox", "inbox", (inbox > 0).then_some(inbox)),
+                    _ => ("Pinned", "pin-tack", None),
+                };
+                let active = crate::delu_shell::Quick::ALL
+                    .iter()
+                    .find(|k| k.title() == name)
+                    .is_some_and(|k| self.view == View::List(*k));
+                div()
+                    .px(px(8.))
+                    .child(self.touch_row(
+                        "quick",
+                        name,
+                        name.to_string(),
+                        None,
+                        Some(icon(ico, 18., c(Token::Ink3)).into_any_element()),
+                        count,
+                        false,
+                        active,
+                        false,
+                        None,
+                        m,
+                        cx,
+                    ))
+                    .into_any_element()
+            }
+            TouchItem::Graph => div()
+                .px(px(8.))
+                .child(self.touch_row(
+                    "graph",
+                    "graph",
+                    "Graph".to_string(),
+                    None,
+                    Some(icon("dl-graph", 18., c(Token::Ink3)).into_any_element()),
+                    None,
+                    false,
+                    self.view == View::Graph,
+                    false,
+                    None,
+                    m,
+                    cx,
+                ))
+                .into_any_element(),
+            TouchItem::Label => Self::touch_label("Notes", m),
+            TouchItem::Tree(k) => {
+                let Some(r) = rows.get(k) else {
+                    return div().into_any_element();
+                };
+                if let Some(n) = r.hidden {
+                    // "Show all n": the notes a `Folder/*` line hides, revealed for the
+                    // session, as the desktop sidebar's row does (B2-23). Not a library
+                    // row: no menu, no note count.
+                    let folder = r.id.trim_start_matches("more:").to_string();
+                    let name = format!("tr-show-all-{}", folder);
+                    div()
+                        .px(px(8.))
+                        .child(
+                            div()
+                                .id(gpui::SharedString::from(r.id.clone()))
+                                .when(cfg!(test), |d| d.debug_selector(move || name.clone()))
+                                .w_full()
+                                .h(px(m.height))
+                                .flex()
+                                .items_center()
+                                .pl(px(m.lv2))
+                                .pr(px(m.pad))
+                                .rounded(px(m.radius))
+                                .cursor_pointer()
+                                .text_size(px(m.font))
+                                .text_color(c(Token::Ink3))
+                                .hover(|d| d.bg(c(Token::Paper3)))
+                                .child(format!("Show all {n}"))
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    cx.stop_propagation();
+                                    w.show_all_folders.insert(folder.clone());
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element()
+                } else {
+                    let row = if r.folder {
+                        // The chevron folds and unfolds; the name opens the folder's page.
+                        let fold_id = r.id.clone();
+                        let lead = div()
+                            .id(gpui::SharedString::from(format!("fold-{}", r.id)))
+                            .flex()
+                            .items_center()
+                            .child(icon(
+                                if r.open { "dl-chev-d" } else { "dl-chev-r" },
+                                18.,
+                                c(Token::Ink3),
+                            ))
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                cx.stop_propagation();
+                                if !w.expanded.remove(&fold_id) {
+                                    w.expanded.insert(fold_id.clone());
+                                }
+                                window.focus(&w.focus, cx);
+                                cx.notify();
+                            }))
+                            .into_any_element();
+                        self.touch_row(
+                            "doc",
+                            &r.id,
+                            r.title.to_string(),
+                            None,
+                            Some(lead),
+                            r.count,
+                            false,
+                            false,
+                            true,
+                            None,
+                            m,
+                            cx,
+                        )
+                    } else {
+                        let active = current == Some(r.id.as_str());
+                        let sub =
+                            phone.then(|| note_meta(r, active, if active { now_notes } else { 0 }));
+                        self.touch_row(
+                            "doc",
+                            &r.id,
+                            r.title.to_string(),
+                            sub,
+                            None,
+                            None,
+                            true,
+                            active,
+                            false,
+                            None,
+                            m,
+                            cx,
+                        )
+                    };
+                    div().px(px(8.)).child(row).into_any_element()
+                }
+            }
+            TouchItem::RefusedLabel => Self::touch_refused_label(self.refused.len(), m),
+            TouchItem::Refused(k) => {
+                let Some(f) = self.refused.get(k) else {
+                    return div().into_any_element();
+                };
+                let row = self.touch_row(
+                    "refused",
+                    &crate::tree_keys::refused_key(f),
+                    f.rel.clone(),
+                    refused_sub.then(|| delu_doc::not_utf8::NOT_UTF8_LABEL.to_string()),
+                    None,
+                    None,
+                    false,
+                    false,
+                    false,
+                    Some(f),
+                    m,
+                    cx,
+                );
+                div().px(px(8.)).child(row).into_any_element()
+            }
+            TouchItem::LinkedLabel => Self::touch_label("Linked here", m),
+            TouchItem::Linked(k) => {
+                let Some((id, title)) = linked.get(k) else {
+                    return div().into_any_element();
+                };
+                div()
+                    .px(px(8.))
+                    .child(self.touch_row(
+                        "link",
+                        id,
+                        title.clone(),
+                        None,
+                        Some(icon("link-chain", 18., c(Token::Ink3)).into_any_element()),
+                        None,
+                        false,
+                        false,
+                        false,
+                        None,
+                        m,
+                        cx,
+                    ))
+                    .into_any_element()
+            }
+            TouchItem::GraphChip => match chip {
+                Some((n, active)) => div()
+                    .px(px(8.))
+                    .child(self.touch_row(
+                        "graph",
+                        "all-connections",
+                        "Show all connections".to_string(),
+                        None,
+                        Some(icon("dl-graph", 18., c(Token::Ink3)).into_any_element()),
+                        Some(n),
+                        false,
+                        active,
+                        false,
+                        None,
+                        m,
+                        cx,
+                    ))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
+        }
+    }
+
     /// The phone library's rows, in view order. Quick rows scroll with the notes, as before; the
     /// rows come from the sidebar's model, so a frame builds only those in view (Zed's project
     /// panel draws its tree this way: `zed:crates/project_panel/src/project_panel.rs:7784`).
     fn phone_library_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.sidebar_model.rows.clone();
-        let layout = PhoneLayout {
+        let layout = TouchListLayout {
             rows: rows.len(),
             refused: self.refused.len(),
+            linked: 0,
+            chip: false,
         };
         let state = self
             .mobile
@@ -996,169 +1268,106 @@ impl Workspace {
                 w.mobile
                     .library_built
                     .set(w.mobile.library_built.get().saturating_add(1));
-                let m = PHONE;
-                match layout.item(ix) {
-                    PhoneItem::Quick(q) => {
-                        let (name, ico, count) = match q {
-                            0 => ("Today", "today", None),
-                            1 => ("Inbox", "inbox", (inbox > 0).then_some(inbox)),
-                            _ => ("Pinned", "pin-tack", None),
-                        };
-                        let active = crate::delu_shell::Quick::ALL
-                            .iter()
-                            .find(|k| k.title() == name)
-                            .is_some_and(|k| w.view == View::List(*k));
-                        div()
-                            .px(px(8.))
-                            .child(w.touch_row(
-                                "quick",
-                                name,
-                                name.to_string(),
-                                None,
-                                Some(icon(ico, 18., c(Token::Ink3)).into_any_element()),
-                                count,
-                                false,
-                                active,
-                                false,
-                                None,
-                                m,
-                                cx,
-                            ))
-                            .into_any_element()
-                    }
-                    PhoneItem::Graph => div()
-                        .px(px(8.))
-                        .child(w.touch_row(
-                            "graph",
-                            "graph",
-                            "Graph".to_string(),
-                            None,
-                            Some(icon("dl-graph", 18., c(Token::Ink3)).into_any_element()),
-                            None,
-                            false,
-                            w.view == View::Graph,
-                            false,
-                            None,
-                            m,
-                            cx,
-                        ))
-                        .into_any_element(),
-                    PhoneItem::Label => Self::touch_label("Notes", m),
-                    PhoneItem::Tree(k) => {
-                        let Some(r) = rows.get(k) else {
-                            return div().into_any_element();
-                        };
-                        if let Some(n) = r.hidden {
-                            // "Show all n": the notes a `Folder/*` line hides, revealed for the
-                            // session, as the desktop sidebar's row does (B2-23). Not a library
-                            // row: no menu, no note count.
-                            let folder = r.id.trim_start_matches("more:").to_string();
-                            let name = format!("tr-show-all-{}", folder);
-                            return div()
-                                .px(px(8.))
-                                .child(
-                                    div()
-                                        .id(gpui::SharedString::from(r.id.clone()))
-                                        .when(cfg!(test), |d| {
-                                            d.debug_selector(move || name.clone())
-                                        })
-                                        .w_full()
-                                        .h(px(m.height))
-                                        .flex()
-                                        .items_center()
-                                        .pl(px(m.lv2))
-                                        .pr(px(m.pad))
-                                        .rounded(px(m.radius))
-                                        .cursor_pointer()
-                                        .text_size(px(m.font))
-                                        .text_color(c(Token::Ink3))
-                                        .hover(|d| d.bg(c(Token::Paper3)))
-                                        .child(format!("Show all {n}"))
-                                        .on_click(cx.listener(move |w, _, _, cx| {
-                                            cx.stop_propagation();
-                                            w.show_all_folders.insert(folder.clone());
-                                            cx.notify();
-                                        })),
-                                )
-                                .into_any_element();
-                        }
-                        let row = if r.folder {
-                            // The chevron folds and unfolds; the name opens the folder's page.
-                            let fold_id = r.id.clone();
-                            let lead = div()
-                                .id(gpui::SharedString::from(format!("fold-{}", r.id)))
-                                .flex()
-                                .items_center()
-                                .child(icon(
-                                    if r.open { "dl-chev-d" } else { "dl-chev-r" },
-                                    18.,
-                                    c(Token::Ink3),
-                                ))
-                                .on_click(cx.listener(move |w, _, window, cx| {
-                                    cx.stop_propagation();
-                                    if !w.expanded.remove(&fold_id) {
-                                        w.expanded.insert(fold_id.clone());
-                                    }
-                                    window.focus(&w.focus, cx);
-                                    cx.notify();
-                                }))
-                                .into_any_element();
-                            w.touch_row(
-                                "doc",
-                                &r.id,
-                                r.title.to_string(),
-                                None,
-                                Some(lead),
-                                r.count,
-                                false,
-                                false,
-                                true,
-                                None,
-                                m,
-                                cx,
-                            )
-                        } else {
-                            let active = current.as_deref() == Some(r.id.as_str());
-                            let sub = note_meta(r, active, now_notes);
-                            w.touch_row(
-                                "doc",
-                                &r.id,
-                                r.title.to_string(),
-                                Some(sub),
-                                None,
-                                None,
-                                true,
-                                active,
-                                false,
-                                None,
-                                m,
-                                cx,
-                            )
-                        };
-                        div().px(px(8.)).child(row).into_any_element()
-                    }
-                    PhoneItem::RefusedLabel => Self::touch_refused_label(w.refused.len(), m),
-                    PhoneItem::Refused(k) => {
-                        let Some(f) = w.refused.get(k) else {
-                            return div().into_any_element();
-                        };
-                        let row = w.touch_row(
-                            "refused",
-                            &crate::tree_keys::refused_key(f),
-                            f.rel.clone(),
-                            Some(delu_doc::not_utf8::NOT_UTF8_LABEL.to_string()),
-                            None,
-                            None,
-                            false,
-                            false,
-                            false,
-                            Some(f),
-                            m,
-                            cx,
-                        );
-                        div().px(px(8.)).child(row).into_any_element()
-                    }
-                }
+                w.touch_item_row(
+                    layout.item(ix),
+                    PHONE,
+                    true,
+                    true,
+                    &rows,
+                    current.as_deref(),
+                    &[],
+                    None,
+                    now_notes,
+                    inbox,
+                    cx,
+                )
+            }),
+        )
+        .size_full()
+        .into_any_element()
+    }
+
+    /// The drawer's rows, virtualised like the phone library's: a frame builds only the
+    /// rows in view, so the settle's frames (and the cold first open) never rebuild and
+    /// shape the whole library — the eager column cost most of a 90-127 ms worst frame.
+    /// `linked` and `chip` are the drawer-over-a-document sections, after the refused group.
+    fn drawer_list(
+        &mut self,
+        m: Rows,
+        compact: bool,
+        linked: Vec<(String, String)>,
+        chip: Option<(usize, bool)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = self.sidebar_model.rows.clone();
+        let layout = TouchListLayout {
+            rows: rows.len(),
+            refused: self.refused.len(),
+            linked: linked.len(),
+            chip: chip.is_some(),
+        };
+        let state = self
+            .mobile
+            .drawer_list
+            .get_or_insert_with(|| ListState::new(0, ListAlignment::Top, px(600.)))
+            .clone();
+        // Phone rows measure taller (the mono sub-line) than tablet rows: a metrics switch
+        // re-measures every item instead of laying the list out at the stale heights.
+        let metrics_moved = self.mobile.drawer_list_phone != Some(compact);
+        if metrics_moved {
+            self.mobile.drawer_list_phone = Some(compact);
+        }
+        if metrics_moved || state.item_count() != layout.len() {
+            state.splice(0..state.item_count(), layout.len());
+        }
+        let current = (self.view == View::Doc)
+            .then(|| self.current.clone())
+            .flatten();
+        self.mobile.drawer_active_ix = current.as_deref().and_then(|cur| {
+            rows.iter()
+                .position(|r| r.hidden.is_none() && !r.folder && r.id == cur)
+                .map(|k| TouchListLayout::HEAD + k)
+        });
+        // The pinned scroller's offset is not this list's: `mobile_drawer`'s opening scroll
+        // must not set it from a stale `active_y` left by a pinned frame.
+        self.mobile.active_y = None;
+        if self.mobile.opening
+            && let Some(ix) = self.mobile.drawer_active_ix
+        {
+            // By index, not measured height: on a cold open the items below the first
+            // screen are unmeasured (height 0), so a height-based reveal can leave the
+            // current note below the fold. A few rows of context sit above it.
+            state.scroll_to(gpui::ListOffset {
+                item_ix: ix.saturating_sub(3),
+                offset_in_item: px(0.),
+            });
+        }
+        let now_notes = if compact {
+            self.reader.live().count()
+        } else {
+            0
+        };
+        let inbox = self.sidebar_model.quick[1].len();
+        self.mobile.drawer_built.set(0);
+        list(
+            state,
+            cx.processor(move |w, ix: usize, _, cx| {
+                w.mobile
+                    .drawer_built
+                    .set(w.mobile.drawer_built.get().saturating_add(1));
+                w.touch_item_row(
+                    layout.item(ix),
+                    m,
+                    compact,
+                    false,
+                    &rows,
+                    current.as_deref(),
+                    &linked,
+                    chip,
+                    now_notes,
+                    inbox,
+                    cx,
+                )
             }),
         )
         .size_full()
@@ -1373,10 +1582,14 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The sidebar at touch density, pinned (Expanded) or as the drawer (Medium).
+    /// The sidebar at touch density, pinned (Expanded) or as the drawer (Medium/Compact).
+    /// The drawer (`drawer`) virtualises its list: it slides every frame, so rebuilding the
+    /// whole column per frame was its worst-frame cost. The pinned sidebar keeps the eager
+    /// column behind its cached view, which replays it at rest.
     pub(crate) fn render_touch_sidebar(
         &mut self,
         width: f32,
+        drawer: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1399,48 +1612,73 @@ impl Workspace {
         let env = super::env(cx);
         let compact = env.layout == super::Layout::Compact;
         let m = if compact { PHONE } else { TABLET };
-        let (quick, notes) = self.touch_list(m, compact, cx);
         let linked: Vec<(String, String)> = if self.view == View::Doc {
             self.shell.linked_notes().to_vec()
         } else {
             vec![]
         };
-        let mut linked_rows = div().flex_none().flex().flex_col().px(px(8.));
-        for (id, title) in &linked {
-            linked_rows = linked_rows.child(self.touch_row(
-                "link",
-                id,
-                title.clone(),
-                None,
-                Some(icon("link-chain", 18., ink3).into_any_element()),
-                None,
-                false,
-                false,
-                false,
-                None,
-                m,
-                cx,
-            ));
-        }
-        if self.view == View::Doc
-            && let Some((n, _, p)) = self.gx_chip(cx)
-            && n + p > 0
-        {
-            linked_rows = linked_rows.child(self.touch_row(
-                "graph",
-                "all-connections",
-                "Show all connections".to_string(),
-                None,
-                Some(icon("dl-graph", 18., ink3).into_any_element()),
-                Some(n),
-                false,
-                self.gx.note_connections,
-                false,
-                None,
-                m,
-                cx,
-            ));
-        }
+        let chip = match self.gx_chip(cx) {
+            Some((n, _, p)) if self.view == View::Doc && n + p > 0 => {
+                Some((n, self.gx.note_connections))
+            }
+            _ => None,
+        };
+        let scroll = if drawer {
+            div()
+                .id("sb-scroll")
+                .flex_1()
+                .min_h_0()
+                .child(self.drawer_list(m, compact, linked, chip, cx))
+        } else {
+            let (quick, notes) = self.touch_list(m, compact, cx);
+            let mut linked_rows = div().flex_none().flex().flex_col().px(px(8.));
+            for (id, title) in &linked {
+                linked_rows = linked_rows.child(self.touch_row(
+                    "link",
+                    id,
+                    title.clone(),
+                    None,
+                    Some(icon("link-chain", 18., ink3).into_any_element()),
+                    None,
+                    false,
+                    false,
+                    false,
+                    None,
+                    m,
+                    cx,
+                ));
+            }
+            if let Some((n, shown)) = chip {
+                linked_rows = linked_rows.child(self.touch_row(
+                    "graph",
+                    "all-connections",
+                    "Show all connections".to_string(),
+                    None,
+                    Some(icon("dl-graph", 18., ink3).into_any_element()),
+                    Some(n),
+                    false,
+                    shown,
+                    false,
+                    None,
+                    m,
+                    cx,
+                ));
+            }
+            // One scroller under the search, as the phone's library screen has: the quick
+            // rows and the "Notes" label scroll with the notes, so a wheel or a finger
+            // anywhere below the search moves the list (QA 60 F2).
+            div()
+                .id("sb-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.list_scroll)
+                .child(quick)
+                .child(Self::touch_label("Notes", m))
+                .child(notes)
+                .children((!linked.is_empty()).then(|| Self::touch_label("Linked here", m)))
+                .child(linked_rows)
+        };
         let vault = div()
             .flex_none()
             .mx(px(8.))
@@ -1624,23 +1862,7 @@ impl Workspace {
             // the header clears the traffic lights horizontally and drags the window
             .child(vault.title_bar())
             .child(search)
-            .child(
-                // One scroller under the search, as the phone's library screen has: the quick rows
-                // and the "Notes" label scroll with the notes, so a wheel or a finger anywhere below
-                // the search moves the list (QA 60 F2: a wheel over the label did nothing, and the
-                // drawer read the pointer's place as "not the list").
-                div()
-                    .id("sb-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.list_scroll)
-                    .child(quick)
-                    .child(Self::touch_label("Notes", m))
-                    .child(notes)
-                    .children((!linked.is_empty()).then(|| Self::touch_label("Linked here", m)))
-                    .child(linked_rows),
-            )
+            .child(scroll)
             .child(foot)
             .into_any_element()
     }
@@ -1746,10 +1968,12 @@ impl Workspace {
         // a finger gets the touch sidebar; a mouse a drawer-width desktop sidebar, so the type at
         // a 820 px window is the same as at 1440 (design-notes 11.12: density, not width)
         let side = if super::touch_targets() {
-            self.render_touch_sidebar(width, window, cx)
+            self.render_touch_sidebar(width, true, window, cx)
         } else {
             self.render_delu_sidebar(width, window, cx)
         };
+        // The touch drawer's list reveals the current note itself (`drawer_list`); this
+        // offset is for the mouse drawer's scroller.
         if opening && let Some(y) = self.mobile.active_y {
             let room = f32::from(window.viewport_size().height) * 0.3;
             self.list_scroll
@@ -1958,6 +2182,33 @@ impl Workspace {
             crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
         }
         cx.notify();
+    }
+
+    /// Opens `id` after the closing drawer's first frame has drawn: two frames on (the
+    /// nested `on_next_frame` pattern of `reveal_current`), so no one frame pays both the
+    /// closing drawer and the new editor's first layout — the compound frame behind the
+    /// note-switch budget misses. The delay is one frame of the slide the user is already
+    /// watching. A newer pick supersedes this one, and a drawer reopened in between
+    /// cancels it: the note stays where it was and the drawer is back.
+    pub(crate) fn open_from_drawer(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.mobile.drawer_open_token = self.mobile.drawer_open_token.wrapping_add(1);
+        let token = self.mobile.drawer_open_token;
+        let this = cx.entity().downgrade();
+        let id = id.to_string();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |window, cx| {
+                let _ = this.update(cx, |w, cx| {
+                    if w.mobile.drawer_open_token == token && !w.mobile.drawer {
+                        w.open(&id, window, cx);
+                    }
+                });
+            });
+        });
     }
 
     /// The phone's top bar (design/mobile/phone-writing.png): the sidebar, reader count, more.
@@ -2185,37 +2436,46 @@ impl Workspace {
 }
 
 #[cfg(test)]
-mod phone_layout_tests {
-    use super::{PhoneItem, PhoneLayout};
+mod touch_layout_tests {
+    use super::{TouchItem, TouchListLayout};
 
-    /// The phone library's item indices, including the refused group at the end.
+    /// The touch list's item indices, including the refused group, then (the drawer over a
+    /// document) the linked notes and the connections chip at the end.
     #[test]
-    fn the_phone_library_items_are_in_order() {
-        let layout = PhoneLayout {
+    fn the_touch_list_items_are_in_order() {
+        let layout = TouchListLayout {
             rows: 2,
             refused: 1,
+            linked: 2,
+            chip: true,
         };
-        let items: Vec<PhoneItem> = (0..layout.len()).map(|i| layout.item(i)).collect();
+        let items: Vec<TouchItem> = (0..layout.len()).map(|i| layout.item(i)).collect();
         assert_eq!(
             items,
             vec![
-                PhoneItem::Quick(0),
-                PhoneItem::Quick(1),
-                PhoneItem::Quick(2),
-                PhoneItem::Graph,
-                PhoneItem::Label,
-                PhoneItem::Tree(0),
-                PhoneItem::Tree(1),
-                PhoneItem::RefusedLabel,
-                PhoneItem::Refused(0),
+                TouchItem::Quick(0),
+                TouchItem::Quick(1),
+                TouchItem::Quick(2),
+                TouchItem::Graph,
+                TouchItem::Label,
+                TouchItem::Tree(0),
+                TouchItem::Tree(1),
+                TouchItem::RefusedLabel,
+                TouchItem::Refused(0),
+                TouchItem::LinkedLabel,
+                TouchItem::Linked(0),
+                TouchItem::Linked(1),
+                TouchItem::GraphChip,
             ]
         );
-        // No refused files: no group at all.
-        let layout = PhoneLayout {
+        // No refused files, no links: no groups at all.
+        let layout = TouchListLayout {
             rows: 1,
             refused: 0,
+            linked: 0,
+            chip: false,
         };
         assert_eq!(layout.len(), 6);
-        assert_eq!(layout.item(5), PhoneItem::Tree(0));
+        assert_eq!(layout.item(5), TouchItem::Tree(0));
     }
 }

@@ -73,7 +73,7 @@ pub(super) enum Item {
 
 /// What to bring into view once the frame is laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Reveal {
+pub(crate) enum Reveal {
     /// The caret (or the block-selection head), kept 40px from the edges.
     Caret,
     /// A find hit, centred when it isn't comfortably visible.
@@ -256,9 +256,11 @@ impl Editor {
         let Some(b) = self.core.doc.blocks.get(*bi) else {
             return vec![];
         };
-        let row_shift = self
-            .text_reflow_shift_at(ix, self.paint_gap_rows.get())
-            .map_or(px(0.), |((_, dy), _)| px(dy));
+        let row_shift = {
+            let rows = self.paint_gap_rows.borrow();
+            self.text_reflow_shift_at(ix, &rows)
+        }
+        .map_or(px(0.), |((_, dy), _)| px(dy));
         let env = Env {
             depth: 0,
             width: self.layout.content,
@@ -2413,7 +2415,10 @@ impl Editor {
                 let last = sel_depth.is_some_and(ends);
                 // One row, one shift: a page row reads the held drag's gap once and hands the
                 // same value to every block, table cell and background drawn inside it.
-                let reflow_shift = self.text_reflow_shift_at(ix, self.paint_gap_rows.get());
+                let reflow_shift = {
+                    let rows = self.paint_gap_rows.borrow();
+                    self.text_reflow_shift_at(ix, &rows)
+                };
                 let row_shift = reflow_shift.map_or(0., |((_, dy), _)| dy);
                 let shift = self
                     .drawn_shift(Flow::Rows, ix, glide.unwrap_or(b.id))
@@ -2929,7 +2934,7 @@ impl Editor {
         self.update_catalogue(window);
         // The held gap's page rows, once for the whole paint: every row reads its shift from
         // here, so a table's cells cost nothing extra (`text_drag::gap_rows`).
-        self.paint_gap_rows.set(self.gap_rows());
+        *self.paint_gap_rows.borrow_mut() = self.gap_rows();
         // A moving glide needs a frame every time, and the cached view only re-renders when it
         // is dirtied: the next-frame callback dirties it (and asks for the frame), and this
         // render schedules the next one. `frame` clears the state the frame a glide lands, so

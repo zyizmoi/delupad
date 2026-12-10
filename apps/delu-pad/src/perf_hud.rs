@@ -41,7 +41,7 @@ const BUDGET_FLOOR_NS: u128 = 8_333_333;
 /// How many lines the overlay can show. The browser has no process to report, so it is one
 /// line shorter there (the frame ring, phases, present, worst frame and render counts are all
 /// available).
-const LINES: usize = if process::SAMPLES { 10 } else { 9 };
+const LINES: usize = if process::SAMPLES { 11 } else { 10 };
 /// The HUD's natural width and height in logical px. The window moves the HUD; it never sets its
 /// size, so a clamp or a saved position can never shrink it.
 const HUD_W: f32 = 344.;
@@ -184,12 +184,14 @@ struct Figures {
     paint_ns: u32,
     present_ns: u32,
     present_max_ns: u32,
-    input_last_ns: Option<u32>,
+    input_max_ns: Option<u32>,
     input_p95_ns: Option<u32>,
 }
 
 impl Figures {
     /// The frame figures for `samples` (oldest first), judging a frame over `budget_ns`.
+    /// A frame is the whole frame including present (owner, 10 Dec 2026): `draw + present`,
+    /// like Perfetto's `gpui.frame`, not `draw` alone.
     fn of(
         samples: &[gpui::render_counts::FrameSample],
         scratch: &mut [u32],
@@ -204,14 +206,14 @@ impl Figures {
         }
         let mut cpu_ns = 0u64;
         for sample in samples {
-            cpu_ns += u64::from(sample.draw_ns);
+            let whole = sample.draw_ns.saturating_add(sample.present_ns);
+            cpu_ns += u64::from(whole);
             figures.present_max_ns = figures.present_max_ns.max(sample.present_ns);
-            if sample.draw_ns > budget_ns {
+            if whole > budget_ns {
                 figures.over += 1;
             }
         }
         figures.avg_ns = cpu_ns as f64 / samples.len() as f64;
-
         let mut interval_ns = 0u64;
         let mut intervals = 0u32;
         for sample in samples {
@@ -226,7 +228,7 @@ impl Figures {
 
         let n = samples.len();
         for (slot, sample) in scratch[..n].iter_mut().zip(samples) {
-            *slot = sample.draw_ns;
+            *slot = sample.draw_ns.saturating_add(sample.present_ns);
         }
         scratch[..n].sort_unstable();
         figures.min_ns = scratch[0];
@@ -250,7 +252,7 @@ impl Figures {
         }
         if inputs > 0 {
             scratch[..inputs].sort_unstable();
-            figures.input_last_ns = Some(scratch[inputs - 1]);
+            figures.input_max_ns = Some(scratch[inputs - 1]);
             figures.input_p95_ns = Some(scratch[(inputs - 1) * 95 / 100]);
         }
         figures
@@ -644,35 +646,50 @@ impl Hud {
                 )
                 .into(),
             );
-            lines.push(match (figures.input_last_ns, figures.input_p95_ns) {
-                (Some(last), Some(p95)) => {
-                    format!("input→paint {} ms · p95 {}", ms(last), ms(p95)).into()
+            lines.push(match (figures.input_max_ns, figures.input_p95_ns) {
+                (Some(max), Some(p95)) => {
+                    format!("input→paint max {} ms · p95 {}", ms(max), ms(p95)).into()
                 }
                 _ => "input→paint —".into(),
             });
-            if let Some(worst) = self.frames[..frames].iter().max_by_key(|s| s.draw_ns) {
+            // The budget's worst frame is the whole frame including present
+            // (owner decision, 10 Dec 2026): draw + present, like Perfetto's `gpui.frame`.
+            if let Some(worst) = self.frames[..frames]
+                .iter()
+                .max_by_key(|s| s.draw_ns.saturating_add(s.present_ns))
+            {
                 let trigger = if worst.trigger.is_empty() {
                     "other"
                 } else {
                     worst.trigger
                 };
-                let detail = format!(
-                    "worst {} ms · {} · layout {} prepaint {} paint {} present {} ms",
-                    ms(worst.draw_ns),
+                let total = worst.draw_ns.saturating_add(worst.present_ns);
+                let head = format!(
+                    "worst {} ms · {} · layout {} prepaint {} paint {}",
+                    ms(total),
                     trigger,
                     ms(worst.request_layout_ns),
                     ms(worst.prepaint_ns),
                     ms(worst.paint_ns),
-                    ms(worst.present_ns),
                 );
-                lines.push(detail.clone().into());
+                let tail = format!(
+                    "present {} ms · shape {} atlas {}",
+                    ms(worst.present_ns),
+                    worst.line_misses,
+                    worst.atlas_misses,
+                );
+                // Two lines: on a phone the panel is the window wide and one long line is
+                // clipped at its edge, taking the phase split with it (spec step 0).
+                lines.push(head.clone().into());
+                lines.push(tail.clone().into());
+                let detail = format!("{head} · {tail}");
                 // A dev-only line with the same fields, once per spike: a phone run can grep
                 // the log for the frame that missed twice the budget.
-                if worst.draw_ns > budget_ns.saturating_mul(2)
-                    && self.warned != Some((worst.draw_ns, worst.trigger))
+                if total > budget_ns.saturating_mul(2)
+                    && self.warned != Some((total, worst.trigger))
                 {
                     eprintln!("perf-hud: {detail}");
-                    self.warned = Some((worst.draw_ns, worst.trigger));
+                    self.warned = Some((total, worst.trigger));
                 }
             }
         }
@@ -730,6 +747,8 @@ mod tests {
             present_interval_ns: interval_ms * 1_000_000,
             scene: Default::default(),
             trigger: "",
+            line_misses: 0,
+            atlas_misses: 0,
         }
     }
 
@@ -744,13 +763,15 @@ mod tests {
         let mut scratch = [0; FRAME_SAMPLES];
         let f = Figures::of(&samples, &mut scratch, 16_666_667);
         assert_eq!(f.frames, 4);
-        assert_eq!((f.min_ns, f.max_ns), (1_000_000, 30_000_000));
-        assert!((f.avg_ns - 9_250_000.).abs() < 1.);
+        // A frame is draw + present (the budget's whole frame, owner 10 Dec 2026): the
+        // samples' totals are 5, 6, 34 and 8 ms, whatever their draw-only split was.
+        assert_eq!((f.min_ns, f.max_ns), (5_000_000, 34_000_000));
+        assert!((f.avg_ns - 13_250_000.).abs() < 1.);
         // Zed's overlay formula: (len - 1) * p / 100.
-        assert_eq!(f.p95_ns, 4_000_000);
-        assert_eq!(f.p99_ns, 4_000_000);
+        assert_eq!(f.p95_ns, 8_000_000);
+        assert_eq!(f.p99_ns, 8_000_000);
         assert_eq!(f.over, 1);
-        assert_eq!(f.input_last_ns, Some(9_000_000));
+        assert_eq!(f.input_max_ns, Some(9_000_000));
         let fps = f.fps.expect("intervals give a frame rate");
         assert!((fps - 62.5).abs() < 0.01);
     }

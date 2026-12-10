@@ -573,6 +573,57 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(other));
 }
 
+/// Picking a note in the drawer splits the switch across frames: the closing drawer's
+/// first frame draws over the old page alone, and the new editor is created for the next
+/// one, so no single frame pays a closing drawer and a first editor layout together
+/// (the compound frame behind the note-switch budget misses).
+#[gpui::test]
+fn picking_a_note_in_the_drawer_opens_it_after_the_closing_frame(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..3)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    let here = ws
+        .read_with(cx, |w, _| w.current.clone())
+        .expect("a note is open");
+    let other = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.id != here)
+            .map(|e| e.id.clone())
+            .expect("another note")
+    });
+    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.mobile.drawer),
+        "the drawer is open"
+    );
+    let name: &'static str = Box::leak(format!("tr-doc-{other}").into_boxed_str());
+    let at = cx
+        .debug_bounds(name)
+        .expect("the other row is drawn")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.mobile.drawer, "the drawer closed on the tap");
+        assert_eq!(
+            w.current.as_deref(),
+            Some(here.as_str()),
+            "the new editor is not created in the closing drawer's first frame"
+        );
+    });
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(other),
+        "the picked note opens on the next frame"
+    );
+}
+
 /// Opening the phone drawer and closing it again keeps the caret where it was, on every way of
 /// closing it (QA 35: the caret jumped to the end of the note). The keys do not come back with
 /// it (owner, 6 Dec 2026): the keyboard stays down until a tap in the text.
@@ -941,8 +992,19 @@ fn the_phone_drawer_scrolls_back_up_from_its_end(cx: &mut TestAppContext) {
     std::thread::sleep(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
+    // The drawer's list is virtualised: its scroll position is the list state's, read the
+    // way a scrollbar reads it (negative y scrolled down, 0 at the top).
     let offset = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.read_with(cx, |w, _| f32::from(w.list_scroll.offset().y))
+        ws.read_with(cx, |w, _| {
+            f32::from(
+                w.mobile
+                    .drawer_list
+                    .as_ref()
+                    .expect("the drawer list")
+                    .scroll_px_offset_for_scrollbar()
+                    .y,
+            )
+        })
     };
     let mut last = f32::INFINITY;
     for _ in 0..40 {
@@ -955,9 +1017,18 @@ fn the_phone_drawer_scrolls_back_up_from_its_end(cx: &mut TestAppContext) {
         last = y;
     }
     let end = offset(&ws, cx);
-    let max = ws.read_with(cx, |w, _| f32::from(w.list_scroll.max_offset().y));
+    let max = ws.read_with(cx, |w, _| {
+        f32::from(
+            w.mobile
+                .drawer_list
+                .as_ref()
+                .expect("the drawer list")
+                .max_offset_for_scrollbar()
+                .y,
+        )
+    });
     assert!(
-        end < -100. && (end - -max).abs() < 1.,
+        end < -100. && (end + max).abs() < 1.,
         "the list reached its end: {end} of {max}"
     );
     // the point QA's wheel used: over the quick rows, inside the one scroller
@@ -973,6 +1044,56 @@ fn the_phone_drawer_scrolls_back_up_from_its_end(cx: &mut TestAppContext) {
         draw(cx, &ws, (390., 844.));
     }
     assert_eq!(offset(&ws, cx), 0., "enough ups reach the top");
+}
+
+/// The drawer list is virtualised: a frame builds the rows in view (plus overdraw), never
+/// the library, so a settle frame or a cold first open does not rebuild and shape every
+/// row. An off-screen note has no row until the list reveals it.
+#[gpui::test]
+fn the_phone_drawer_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..60)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nx\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.mobile.drawer = true;
+        cx.notify();
+    });
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (far, ix) = ws.read_with(cx, |w, _| {
+        let k = w
+            .sidebar_model
+            .rows
+            .iter()
+            .rposition(|r| r.hidden.is_none() && !r.folder)
+            .expect("a note row is in the model");
+        (w.sidebar_model.rows[k].id.clone(), 5 + k)
+    });
+    let name: &'static str = Box::leak(format!("tr-doc-{far}").into_boxed_str());
+    assert!(
+        cx.debug_bounds(name).is_none(),
+        "an off-screen row is not built in the drawer"
+    );
+    let built = ws.read_with(cx, |w, _| w.mobile.drawer_built.get());
+    assert!(
+        built < 30,
+        "the drawer frame built {built} rows for a 60-note library, not the library"
+    );
+    // Scrolling to it builds it where it paints.
+    assert!(ix > 5, "the far row is past the first screen: {ix}");
+    let mut drawn = false;
+    for _ in 0..40 {
+        wheel_at(cx, (150., 500.), -3000.);
+        draw(cx, &ws, (390., 844.));
+        if cx.debug_bounds(name).is_some() {
+            drawn = true;
+            break;
+        }
+    }
+    assert!(drawn, "the scrolled-to row is drawn");
 }
 
 /// QA 60 F3: a tap lands on the row drawn under it after the phone list scrolls, and after a list
@@ -2065,4 +2186,242 @@ fn phone_palette_opens_with_an_empty_query(cx: &mut TestAppContext) {
     let query = ws.read_with(cx, |w, cx| w.search.read(cx).text.clone());
     assert_eq!(query, "", "the palette query starts empty");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+/// The phone outline (spec §7): a note with headings opens at 390 with no catalogue pin anywhere
+/// in the frame, whatever the stored pin says; the ⋯ menu carries the Outline row, the sheet's
+/// rows are 48 px, tapping one jumps, Back closes the sheet first, and a note switch clears it.
+#[gpui::test]
+fn phone_outline_lives_in_the_more_menu(cx: &mut TestAppContext) {
+    use crate::editor::Reveal;
+    use crate::nav_history::BackStep;
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+
+    fn headings_note() -> String {
+        let mut s = String::from("First words.\n\n## Alpha\n\n");
+        for i in 0..30 {
+            s.push_str(&format!(
+                "Filler paragraph {i} with enough words to scroll.\n\n"
+            ));
+        }
+        s.push_str("## Beta\n\nLast words.\n");
+        s
+    }
+    fn center(cx: &mut VisualTestContext, name: &'static str) -> gpui::Point<gpui::Pixels> {
+        cx.debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"))
+            .center()
+    }
+    fn reveal_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<usize> {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            e.reveal
+                .as_ref()
+                .and_then(|(r, _)| match r {
+                    Reveal::Block(id) => Some(*id),
+                    _ => None,
+                })
+                .and_then(|id| e.core.units().iter().position(|u| u.id == id))
+        })
+    }
+    fn beta_ix(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+        ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            e.core
+                .units()
+                .iter()
+                .position(|u| {
+                    e.core
+                        .text_of(u.id)
+                        .is_some_and(|t| t.text.trim() == "Beta")
+                })
+                .expect("the Beta heading")
+        })
+    }
+
+    // The headline test: no pin at 390, with the column still the phone's.
+    let (ws, cx) = open_with_text(cx, &headings_note());
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = &w.editor {
+            ed.update(cx, |e, cx| e.set_catalogue_stored_pinned(true, cx));
+        }
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("cat-pin-true").is_none(),
+        "a stored pin draws no catalogue button on a phone"
+    );
+    assert!(
+        cx.debug_bounds("catalogue").is_none(),
+        "no catalogue panel floats over a phone page"
+    );
+    let text = cx.debug_bounds("page-text").expect("the page text");
+    assert!(
+        (f32::from(text.origin.x) - 32.).abs() <= 1.5,
+        "the text column stays the phone column: {text:?}"
+    );
+
+    // ⋯ → Outline → sheet; tap Beta → jump lands, sheet gone.
+    let at = center(cx, "doc-more");
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    let at = center(cx, "dm-outline");
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.doc_menu),
+        "selecting Outline closes the menu"
+    );
+    let sheet = cx.debug_bounds("outline-sheet").expect("the outline sheet");
+    let win = cx.debug_bounds("page").expect("the page");
+    assert!(
+        sheet.origin.x >= win.origin.x && sheet.right() <= win.right() + px(0.5),
+        "the sheet sits inside the window: {sheet:?} in {win:?}"
+    );
+    assert!(
+        (f32::from(sheet.size.width) - 390.).abs() <= 0.5,
+        "the sheet spans the phone width: {sheet:?}"
+    );
+    assert!(
+        f32::from(sheet.size.height) <= 844. * 0.6 + 1.,
+        "the sheet is at most 60% of the viewport: {sheet:?}"
+    );
+    assert!(cx.debug_bounds("outline-row-0").is_some(), "the title row");
+    for (name, _) in [
+        ("outline-row-0", 0),
+        ("outline-row-1", 1),
+        ("outline-row-2", 2),
+    ] {
+        let row = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} drawn"));
+        assert!(
+            f32::from(row.size.height) >= 48.,
+            "{name} meets the 48 px touch rule: {row:?}"
+        );
+    }
+    assert_inside(cx, "outline-sheet", "outline-row-1");
+    assert_eq!(reveal_of(&ws, cx), None, "nothing jumped yet");
+    let at = center(cx, "outline-row-2");
+    cx.simulate_click(at, gpui::Modifiers::none());
+    assert_eq!(
+        reveal_of(&ws, cx),
+        Some(beta_ix(&ws, cx)),
+        "the jump revealed the Beta heading"
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("outline-sheet").is_none(),
+        "tapping a heading closes the sheet"
+    );
+
+    // Back closes the sheet first, on the same note; Esc the same. Then a note switch clears it.
+    ws.update(cx, |w, cx| w.open_outline_sheet(cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("outline-sheet").is_some());
+    let (view, note) = ws.read_with(cx, |w, _| (w.view, w.current.clone()));
+    ws.update_in(cx, |w, window, cx| {
+        assert_eq!(w.android_back_step(window, cx), BackStep::CloseLayer);
+        w.android_back(window, cx);
+        assert!(!w.outline_sheet, "Back closed the sheet");
+        assert_eq!((w.view, w.current.clone()), (view, note.clone()));
+    });
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("outline-sheet").is_none());
+    ws.update(cx, |w, cx| w.open_outline_sheet(cx));
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.outline_sheet),
+        "Esc closed the sheet"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Doc);
+
+    let other = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| Some(&e.id) != w.current.as_ref())
+            .map(|e| e.id.clone())
+            .expect("a second entry")
+    });
+    ws.update(cx, |w, cx| w.open_outline_sheet(cx));
+    ws.update_in(cx, |w, window, cx| w.open(&other, window, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.outline_sheet),
+        "leaving the note clears the sheet"
+    );
+    assert!(cx.debug_bounds("outline-sheet").is_none());
+    crate::design::motion::freeze(None);
+}
+
+/// Gating (spec §7.4-5): no headings or the outline pref off means no menu row; at 820 (Overlay)
+/// the desktop button stays and there is no menu row (the Compact-only lock).
+#[gpui::test]
+fn phone_outline_row_gating(cx: &mut TestAppContext) {
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    fn open_phone_menu(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+        let at = cx.debug_bounds("doc-more").expect("the ⋯ button").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        draw(cx, ws, (390., 844.));
+    }
+
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Plain".to_owned(),
+                "Plain words, no more headings.\n".to_owned(),
+            ),
+            ("Headed".to_owned(), "## A\n\nWords.\n".to_owned()),
+        ],
+    );
+    draw(cx, &ws, (390., 844.));
+    open_phone_menu(cx, &ws);
+    assert!(ws.read_with(cx, |w, _| w.doc_menu), "the ⋯ menu is open");
+    assert!(
+        cx.debug_bounds("dm-outline").is_none(),
+        "a note without headings shows no Outline row"
+    );
+
+    let headed_id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| Some(&e.id) != w.current.as_ref())
+            .map(|e| e.id.clone())
+            .expect("the headed entry")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.doc_menu = false;
+        w.open(&headed_id, window, cx);
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.hide_outline = true, cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    open_phone_menu(cx, &ws);
+    assert!(ws.read_with(cx, |w, _| w.doc_menu), "the ⋯ menu is open");
+    assert!(
+        cx.debug_bounds("dm-outline").is_none(),
+        "the outline pref off shows no Outline row"
+    );
+    ws.update(cx, |w, cx| w.set_pref(|p| p.hide_outline = false, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("dm-outline").is_some(),
+        "with headings and the pref on, the Outline row is there"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, (820., 1100.));
+    assert!(
+        cx.debug_bounds("cat-pin-true").is_some() || cx.debug_bounds("cat-pin-false").is_some(),
+        "the catalogue button remains at tablet width"
+    );
+    let at = cx.debug_bounds("doc-more").expect("the ⋯ button").center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    draw(cx, &ws, (820., 1100.));
+    assert!(
+        cx.debug_bounds("dm-outline").is_none(),
+        "no Outline row above the phone width"
+    );
+    crate::design::motion::freeze(None);
 }

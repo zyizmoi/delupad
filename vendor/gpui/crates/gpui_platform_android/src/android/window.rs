@@ -634,7 +634,7 @@ impl AndroidWindow {
             log::warn!("dispatch_text_event: no input handler bound — text dropped");
             return;
         };
-        // delu 0142 android-ime-handler-change: a delivery diffed against the previous
+        // delu 0143 android-ime-handler-change: a delivery diffed against the previous
         // handler's baseline inserts the old field's text into the new one (the palette
         // opened preseeded with the sentence at the editor caret, UI audit F05). The
         // handler's focus identity is the seam: when it changes, this delivery belongs

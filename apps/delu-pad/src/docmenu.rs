@@ -1,6 +1,6 @@
 //! The header "…" menu: how the document is seen (page width, then the 阅读模式 and 打字机模式
 //! switches, 专注模式, then 显示引用列表 and 窗口保持在最前), find & replace, move, pin, 新建子文档, 在新窗口中打开, duplicate,
-//! 下载为 PDF / Markdown, 复制为 Markdown, 打印, document info, 版本历史, delete, 快捷键.
+//! 下载为 PDF / Markdown, 复制为 Markdown, 打印, Note… (document info, properties, version history), delete, 快捷键.
 
 use crate::app::Workspace;
 use crate::design::{MenuItem, MenuSeparator, Popover, menu};
@@ -36,6 +36,7 @@ enum Item {
     Typewriter,
     Focus,
     Refs,
+    Outline,
     OnTop,
     Find,
     Move,
@@ -47,15 +48,13 @@ enum Item {
     CopyMd,
     Print,
     Connections,
-    Info,
-    Props,
-    History,
+    Note,
     Delete,
     Shortcuts,
     Rule,
 }
 
-fn items_with(child: bool, windows: bool) -> Vec<Item> {
+fn items_with(child: bool, windows: bool, outline: bool) -> Vec<Item> {
     use Item::*;
     let print: &[Item] = if crate::printing::SUPPORTED {
         &[Print, Rule]
@@ -68,26 +67,21 @@ fn items_with(child: bool, windows: bool) -> Vec<Item> {
     } else {
         &[]
     };
+    // The phone's outline (spec §5.2): a Compact-only row in the "how the page is seen"
+    // group, after the view switches, when the note has headings.
+    let outline: &[Item] = if outline { &[Outline] } else { &[] };
     // 在新窗口中打开 where the sidebar row's menu has it: after 新建子文档, before 创建副本
     let window: &[Item] = if windows { &[Window] } else { &[] };
-    let list: [&[Item]; 8] = [
+    let list: [&[Item]; 9] = [
         &[Width, Read, Typewriter, Focus, Refs],
+        outline,
         top,
         &[Rule, Find, Rule, Move, Pin, Rule],
         child,
         window,
         &[Copy, Download, CopyMd, Rule],
         print,
-        &[
-            Connections,
-            Info,
-            Props,
-            History,
-            Rule,
-            Delete,
-            Rule,
-            Shortcuts,
-        ],
+        &[Connections, Note, Rule, Delete, Rule, Shortcuts],
     ];
     list.concat()
 }
@@ -517,7 +511,11 @@ impl Workspace {
             (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
         // 新建子文档 (#357): under a document of the library.
         let child = self.takes_children(&id);
-        let list = items_with(child, crate::quick_note::NEW_WINDOWS);
+        let list = items_with(
+            child,
+            crate::quick_note::NEW_WINDOWS,
+            self.outline_row_shown(cx),
+        );
         let child_id = id.clone();
         let window_id = id.clone();
         // → opens a row's submenu from the keyboard, as the pointer resting on it does
@@ -650,6 +648,20 @@ impl Workspace {
                 )
                 .on_hover(hover_sub(None))
                 .on_click(cx.listener(|w, _, _, cx| w.focus_switch(cx)))
+                .into_any_element(),
+                Item::Outline => menu_item(
+                    "dm-outline",
+                    "catalogue-list",
+                    crate::settings::tr("文档大纲", "Outline"),
+                    false,
+                    false,
+                )
+                .debug_selector(|| "dm-outline".into())
+                .on_hover(hover_sub(None))
+                .on_click(cx.listener(|w, _, _, cx| {
+                    w.close_doc_menu(cx);
+                    w.open_outline_sheet(cx);
+                }))
                 .into_any_element(),
                 Item::Find => menu_item(
                     "dm-find",
@@ -796,34 +808,16 @@ impl Workspace {
                         }))
                         .into_any_element()
                 }
-                Item::Info => menu_item(
-                    "dm-info",
+                Item::Note => menu_item(
+                    "dm-note",
                     "info",
-                    crate::settings::text("文档信息"),
+                    crate::settings::tr("文档信息", "Note…"),
                     false,
                     false,
                 )
+                .debug_selector(|| "dm-note".into())
                 .on_hover(hover_sub(None))
-                .on_click(cx.listener(|w, _, window, cx| w.open_doc_info(window, cx)))
-                .into_any_element(),
-                Item::Props => menu_item("dm-props", "list", "Properties", false, false)
-                    .on_hover(hover_sub(None))
-                    .on_click(cx.listener(|w, _, window, cx| w.open_doc_props(window, cx)))
-                    .into_any_element(),
-                Item::History => menu_item(
-                    "dm-history",
-                    "restore",
-                    crate::settings::tr("版本历史", "Version history"),
-                    false,
-                    false,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(|w, _, window, cx| {
-                    w.close_doc_menu(cx);
-                    if let Some(id) = w.current.clone() {
-                        w.open_history(&id, window, cx)
-                    }
-                }))
+                .on_click(cx.listener(|w, _, window, cx| w.open_note_sheet(window, cx)))
                 .into_any_element(),
                 Item::Delete => menu_item(
                     "dm-delete",
@@ -1120,9 +1114,9 @@ mod tests {
     /// The web is one tab: its menus offer no window the browser cannot make.
     #[test]
     fn window_rows_follow_the_platform() {
-        assert!(items_with(true, true).contains(&Item::Window));
-        assert!(!items_with(true, false).contains(&Item::Window));
-        assert!(items_with(false, false).contains(&Item::CopyMd));
+        assert!(items_with(true, true, false).contains(&Item::Window));
+        assert!(!items_with(true, false, false).contains(&Item::Window));
+        assert!(items_with(false, false, false).contains(&Item::CopyMd));
     }
 
     /// The menu's own English labels are sentence case (DESIGN.md §2).
