@@ -5190,6 +5190,11 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
+                // Esc on a phone's drilled-in submenu steps back one level, menu stays open
+                if ev.keystroke.key == "escape" && w.doc_menu && w.doc_sub_back(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape"
                     && (w.doc_sheet.is_some() || w.history.is_some() || w.doc_menu)
                 {
@@ -5261,6 +5266,10 @@ impl Workspace {
                     }
                     // a row's menu (sidebar, folder page, right-click) or the 新建 menu: Esc shuts it first
                     if w.close_list_menus(window, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.doc_menu && w.doc_sub_back(cx) {
                         cx.stop_propagation();
                         return;
                     }

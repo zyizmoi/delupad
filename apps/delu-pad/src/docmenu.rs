@@ -195,6 +195,26 @@ impl Workspace {
         cx.notify();
     }
 
+    /// One level back from a drilled-in submenu (phones): Page width → View →
+    /// the parent menu. True when it stepped. Desktop submenus open beside the
+    /// menu instead (no drilling), so there Esc just closes as before.
+    pub(crate) fn doc_sub_back(&mut self, cx: &mut Context<Self>) -> bool {
+        if !crate::delu_mobile::metrics::current().phone() {
+            return false;
+        }
+        match self.doc_sub {
+            Some(DocSub::ViewWidth) => {
+                self.doc_sub = Some(DocSub::View);
+            }
+            Some(DocSub::View) | Some(DocSub::Download) => {
+                self.doc_sub = None;
+            }
+            None => return false,
+        }
+        cx.notify();
+        true
+    }
+
     pub fn set_page_width(&mut self, width: PageWidth, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else {
             return;
@@ -549,6 +569,192 @@ impl Workspace {
         }
     }
 
+    /// The View submenu's rows: the three checked presets, then the secondary rows
+    /// (Page width ▸, Show references, Keep window on top where supported). Shared by
+    /// the desktop beside-panel and the phone's drilled-in panel (`drill`): there the
+    /// Page width row taps through instead of hovering a third panel open.
+    fn view_rows(
+        &self,
+        cx: &mut Context<Self>,
+        drill: bool,
+        hints: bool,
+        preset: ViewPreset,
+        refs_shown: bool,
+        on_top: bool,
+        sub: Option<DocSub>,
+    ) -> Vec<AnyElement> {
+        // Hover inside the panel, on the entity's own handle (not `cx.listener`):
+        // callers take `cx` mutably while these handlers are built from it.
+        let hover_to = {
+            let ws = cx.entity().downgrade();
+            move |s: DocSub| {
+                let ws = ws.clone();
+                crate::design::sub_hover(move |hovered: &bool, _: &mut Window, cx: &mut App| {
+                    if *hovered {
+                        let _ = ws.update(cx, |w, cx| {
+                            if w.doc_sub != Some(s) {
+                                w.doc_sub = Some(s);
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+            }
+        };
+        let preset_row = |id: &'static str,
+                          ic: &'static str,
+                          label: &'static str,
+                          on: bool,
+                          pick: ViewPreset| {
+            menu_item(id, ic, label, false, false)
+                .debug_selector(move || id.into())
+                .checked(on)
+                .on_hover(hover_to(DocSub::View))
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    w.set_view_preset(pick, window, cx);
+                    if pick != ViewPreset::Focus {
+                        w.close_doc_menu(cx);
+                    }
+                }))
+        };
+        let width_row = if drill {
+            menu_item(
+                "dm-view-width",
+                "page-width",
+                crate::settings::text("页宽设置"),
+                true,
+                false,
+            )
+            .debug_selector(|| "dm-view-width".into())
+            .on_click(cx.listener(|w, _, _, cx| {
+                w.doc_sub = Some(DocSub::ViewWidth);
+                cx.notify();
+            }))
+            .into_any_element()
+        } else {
+            menu_item(
+                "dm-view-width",
+                "page-width",
+                crate::settings::text("页宽设置"),
+                true,
+                sub == Some(DocSub::ViewWidth),
+            )
+            .debug_selector(|| "dm-view-width".into())
+            .child(record_row("dm-view-width"))
+            .opens({
+                let ws = cx.entity().downgrade();
+                move |_: &mut Window, cx: &mut App| {
+                    let _ = ws.update(cx, |w, cx| {
+                        w.doc_sub = Some(DocSub::ViewWidth);
+                        cx.notify();
+                    });
+                }
+            })
+            .on_hover(hover_to(DocSub::ViewWidth))
+            .into_any_element()
+        };
+        let mut rows = vec![
+            preset_row(
+                "dm-view-write",
+                "pen-line",
+                crate::settings::tr("写作", "Write"),
+                preset == ViewPreset::Write,
+                ViewPreset::Write,
+            )
+            .when(hints, |d| {
+                d.shortcut(crate::shortcuts::hint("workspace::EditMode", "⌃ + ⌥ + E"))
+            })
+            .into_any_element(),
+            preset_row(
+                "dm-view-read",
+                "eye-open",
+                crate::settings::tr("阅读", "Read"),
+                preset == ViewPreset::Read,
+                ViewPreset::Read,
+            )
+            .when(hints, |d| {
+                d.shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
+            })
+            .into_any_element(),
+            preset_row(
+                "dm-view-focus",
+                crate::focus::ICON,
+                crate::settings::tr("专注模式", "Focus"),
+                preset == ViewPreset::Focus,
+                ViewPreset::Focus,
+            )
+            .when(hints, |d| d.shortcut(crate::focus::hint()))
+            .tip_right(
+                crate::settings::tr(
+                    "只留正文，鼠标移到顶部可退出",
+                    "Just the page; point at the top to exit",
+                ),
+                None,
+            )
+            .into_any_element(),
+            divider().into_any_element(),
+            width_row,
+            menu_item(
+                "dm-view-refs",
+                "list",
+                crate::settings::text("显示引用列表"),
+                false,
+                false,
+            )
+            .debug_selector(|| "dm-view-refs".into())
+            .switch(refs_shown)
+            .on_hover(hover_to(DocSub::View))
+            .on_click(cx.listener(move |w, _, _, cx| w.ask_refs(!refs_shown, cx)))
+            .into_any_element(),
+        ];
+        if crate::on_top::SUPPORTED {
+            rows.push(
+                menu_item(
+                    "dm-view-on-top",
+                    crate::on_top::ICON,
+                    crate::settings::tr("窗口保持在最前", "Keep window on top"),
+                    false,
+                    false,
+                )
+                .debug_selector(|| "dm-view-on-top".into())
+                .switch(on_top)
+                .tip_right(
+                    crate::settings::tr(
+                        "窗口会一直显示在其他应用的窗口之上",
+                        "Stays above other apps' windows",
+                    ),
+                    None,
+                )
+                .on_hover(hover_to(DocSub::View))
+                .on_click(cx.listener(move |w, _, window, cx| w.set_on_top(!on_top, window, cx)))
+                .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    /// The Download submenu's rows (PDF where printing runs, then Markdown).
+    fn download_rows(&self, cx: &mut Context<Self>, id: &str) -> Vec<AnyElement> {
+        let pdf = id.to_owned();
+        let md = id.to_owned();
+        let mut rows = vec![];
+        if crate::printing::SUPPORTED {
+            rows.push(
+                sub_item("dm-pdf", "PDF")
+                    .debug_selector(|| "dm-pdf".into())
+                    .on_click(cx.listener(move |w, _, window, cx| w.export_pdf(&pdf, window, cx)))
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            sub_item("dm-md", "Markdown")
+                .debug_selector(|| "dm-md".into())
+                .on_click(cx.listener(move |w, _, _, cx| w.open_export_md(&md, cx)))
+                .into_any_element(),
+        );
+        rows
+    }
+
     pub(crate) fn render_doc_menu(
         &self,
         window: &mut Window,
@@ -598,10 +804,25 @@ impl Workspace {
                 cx.notify();
             })
         };
+        // On a phone the submenus drill into this panel instead of opening beside it:
+        // `beside` has no room at 390px and snapped the panel over the parent menu.
+        let compact = crate::delu_mobile::metrics::current().phone();
+        let drilled = compact && sub.is_some();
+        // Key hints follow the platform (B3), the palette's rule: none on a touch-only
+        // phone (or a phone-sized window driven by a pointer); a hardware keyboard
+        // seen in touch mode brings them back.
+        let env = crate::delu_mobile::env(cx);
+        let phone_keys = env.input.mode() == crate::delu_mobile::InputMode::Touch
+            && env.input.hardware_keyboard();
+        let hints = crate::shortcuts::show_hints() && !(compact && !phone_keys);
         let mut menu = Popover::new("doc-menu")
             .leaving(pres.leaving())
             .menu()
-            .keyboard(on_ws(cx, |w, cx| w.close_doc_menu(cx)))
+            .keyboard(on_ws(cx, |w, cx| {
+                if !w.doc_sub_back(cx) {
+                    w.close_doc_menu(cx);
+                }
+            }))
             .take_focus()
             .w(px(MENU_W))
             // a press on the "…" button is its click's to toggle, one in a submenu is the menu's
@@ -609,234 +830,282 @@ impl Workspace {
                 &[self.more_btn_bounds.get(), sub_bounds.get()],
                 on_ws(cx, |w, cx| w.close_doc_menu(cx)),
             );
-        // Key hints follow the platform (B3): none on a phone's touch screen, Ctrl+ where a
-        // hardware keyboard is in play.
-        let hints = crate::shortcuts::show_hints();
-        for item in &list {
-            let (pin_id, mv_id, del_id, dup_id, print_id, child_id, window_id) = (
-                pin_id.clone(),
-                mv_id.clone(),
-                del_id.clone(),
-                dup_id.clone(),
-                print_id.clone(),
-                child_id.clone(),
-                window_id.clone(),
-            );
-            menu = menu.child(match item {
-                Item::Rule => divider().into_any_element(),
-                Item::View => menu_item(
-                    "dm-view",
-                    "eye",
-                    crate::settings::tr("视图", "View"),
-                    true,
-                    matches!(sub, Some(DocSub::View) | Some(DocSub::ViewWidth)),
-                )
-                .debug_selector(|| "dm-view".into())
-                .child(record_row("dm-view"))
-                .opens(open_sub(DocSub::View))
-                .on_hover(hover_sub(Some(DocSub::View)))
-                .into_any_element(),
-                Item::Outline => menu_item(
-                    "dm-outline",
-                    "catalogue-list",
-                    crate::settings::tr("文档大纲", "Outline"),
-                    false,
-                    false,
-                )
-                .debug_selector(|| "dm-outline".into())
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(|w, _, _, cx| {
-                    w.close_doc_menu(cx);
-                    w.open_outline_sheet(cx);
-                }))
-                .into_any_element(),
-                Item::Find => menu_item(
-                    "dm-find",
-                    "text-search",
-                    crate::settings::text("查找和替换"),
-                    false,
-                    false,
-                )
-                .when(hints, |d| {
-                    d.shortcut(crate::shortcuts::hint("workspace::FindInDoc", "⌘ + F"))
-                })
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(|w, _, window, cx| w.find_in_doc(false, window, cx)))
-                .into_any_element(),
-                Item::Move => menu_item(
-                    "dm-move",
-                    "folder-input",
-                    crate::settings::text("移动到"),
-                    false,
-                    false,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, window, cx| {
-                    w.close_doc_menu(cx);
-                    w.open_move(vec![mv_id.clone()], window, cx);
-                }))
-                .into_any_element(),
-                Item::Pin => menu_item(
-                    "dm-pin",
-                    if pinned { "pin-off" } else { "pin" },
-                    if pinned {
-                        crate::settings::text("从“置顶”移除")
-                    } else {
-                        crate::settings::text("添加到“置顶”")
-                    },
-                    false,
-                    false,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, _, cx| {
-                    w.toggle_pin(&pin_id, cx);
-                    w.close_doc_menu(cx);
-                }))
-                .into_any_element(),
-                Item::Child => menu_item(
-                    "dm-child",
-                    "plus",
-                    crate::settings::tr("新建子文档", "New child note"),
-                    false,
-                    false,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, window, cx| {
-                    w.close_doc_menu(cx);
-                    w.new_child(&child_id, window, cx);
-                }))
-                .into_any_element(),
-                // as the sidebar row's: from a main window a window of its own, sized and with the sidebar as
-                // this one; from a document's own window, the window showing it comes forward (`show_document`)
-                Item::Window => menu_item(
-                    "dm-window",
-                    "copy",
-                    crate::settings::text("在新窗口中打开"),
-                    false,
-                    false,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, window, cx| {
-                    w.close_doc_menu(cx);
-                    let (id, opener, main) = (
-                        window_id.clone(),
-                        w.opener(window),
-                        w.frame == crate::quick_note::Frame::Main,
-                    );
-                    cx.defer(move |cx| {
-                        if main {
-                            crate::quick_note::open_document(Some(id), opener, cx)
-                        } else {
-                            crate::quick_note::show_document(id, None, cx)
-                        }
-                    });
-                }))
-                .into_any_element(),
-                Item::Copy => menu_item(
-                    "dm-copy",
-                    "copy",
-                    crate::settings::text("创建副本"),
-                    false,
-                    false,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, window, cx| w.duplicate_doc(&dup_id, window, cx)))
-                .into_any_element(),
-                Item::Download => menu_item(
-                    "dm-download",
-                    "export",
-                    crate::settings::text("下载为"),
-                    true,
-                    sub == Some(DocSub::Download),
-                )
-                .child(record_row("dm-download"))
-                .opens(open_sub(DocSub::Download))
-                .on_hover(hover_sub(Some(DocSub::Download)))
-                .into_any_element(),
-                Item::CopyMd => menu_item(
-                    "dm-copy-md",
-                    "doc-md",
-                    crate::settings::text("复制为 Markdown"),
-                    false,
-                    false,
-                )
-                .when(hints, |d| {
-                    d.shortcut(crate::shortcuts::hint(
-                        "editor::CopyMarkdown",
-                        "⌘ + Shift + C",
-                    ))
-                })
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(|w, _, _, cx| {
-                    w.close_doc_menu(cx);
-                    if let Some(ed) = w.editor.clone() {
-                        ed.update(cx, |e, cx| e.copy_markdown(cx));
-                        w.show_toast(crate::settings::text("已复制为 Markdown"), cx);
-                    }
-                }))
-                .into_any_element(),
-                Item::Print => menu_item(
-                    "dm-print",
-                    "printer",
-                    crate::settings::text("打印"),
-                    false,
-                    false,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, window, cx| w.print_doc(&print_id, window, cx)))
-                .into_any_element(),
-                Item::Connections => {
-                    menu_item("dm-connections", "dl-graph", "Connections", false, false)
-                        .on_hover(hover_sub(None))
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            w.close_doc_menu(cx);
-                            w.gx.note_connections = true;
+        if !drilled {
+            for item in &list {
+                let (pin_id, mv_id, del_id, dup_id, print_id, child_id, window_id) = (
+                    pin_id.clone(),
+                    mv_id.clone(),
+                    del_id.clone(),
+                    dup_id.clone(),
+                    print_id.clone(),
+                    child_id.clone(),
+                    window_id.clone(),
+                );
+                menu = menu.child(match item {
+                    Item::Rule => divider().into_any_element(),
+                    Item::View => menu_item(
+                        "dm-view",
+                        "eye",
+                        crate::settings::tr("视图", "View"),
+                        true,
+                        matches!(sub, Some(DocSub::View) | Some(DocSub::ViewWidth)),
+                    )
+                    .debug_selector(|| "dm-view".into())
+                    .child(record_row("dm-view"))
+                    // Desktop hovers the submenu open; a phone taps through (drill-in),
+                    // so a pointer left sitting where the back row was cannot re-drill.
+                    .when(compact, |d| {
+                        d.on_click(cx.listener(|w, _, _, cx| {
+                            w.doc_sub = Some(DocSub::View);
                             cx.notify();
                         }))
-                        .into_any_element()
-                }
-                Item::Note => menu_item(
-                    "dm-note",
-                    "info",
-                    crate::settings::tr("文档信息", "Note…"),
-                    false,
-                    false,
-                )
-                .debug_selector(|| "dm-note".into())
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(|w, _, window, cx| w.open_note_sheet(window, cx)))
-                .into_any_element(),
-                Item::Delete => menu_item(
-                    "dm-delete",
-                    "bin",
-                    crate::settings::text("删除"),
-                    false,
-                    false,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del_id, cx)))
-                .into_any_element(),
-                Item::Shortcuts => menu_item(
-                    "dm-shortcuts",
-                    "keyboard",
-                    crate::settings::text("快捷键"),
-                    false,
-                    false,
-                )
-                .when(hints, |d| {
-                    d.shortcut(crate::shortcuts::hint(
-                        "workspace::ToggleShortcuts",
-                        "⌘ + /",
+                    })
+                    .when(!compact, |d| {
+                        d.opens(open_sub(DocSub::View))
+                            .on_hover(hover_sub(Some(DocSub::View)))
+                    })
+                    .into_any_element(),
+                    Item::Outline => menu_item(
+                        "dm-outline",
+                        "catalogue-list",
+                        crate::settings::tr("文档大纲", "Outline"),
+                        false,
+                        false,
+                    )
+                    .debug_selector(|| "dm-outline".into())
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.close_doc_menu(cx);
+                        w.open_outline_sheet(cx);
+                    }))
+                    .into_any_element(),
+                    Item::Find => menu_item(
+                        "dm-find",
+                        "text-search",
+                        crate::settings::text("查找和替换"),
+                        false,
+                        false,
+                    )
+                    .when(hints, |d| {
+                        d.shortcut(crate::shortcuts::hint("workspace::FindInDoc", "⌘ + F"))
+                    })
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(|w, _, window, cx| w.find_in_doc(false, window, cx)))
+                    .into_any_element(),
+                    Item::Move => menu_item(
+                        "dm-move",
+                        "folder-input",
+                        crate::settings::text("移动到"),
+                        false,
+                        false,
+                    )
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        w.close_doc_menu(cx);
+                        w.open_move(vec![mv_id.clone()], window, cx);
+                    }))
+                    .into_any_element(),
+                    Item::Pin => menu_item(
+                        "dm-pin",
+                        if pinned { "pin-off" } else { "pin" },
+                        if pinned {
+                            crate::settings::text("从“置顶”移除")
+                        } else {
+                            crate::settings::text("添加到“置顶”")
+                        },
+                        false,
+                        false,
+                    )
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.toggle_pin(&pin_id, cx);
+                        w.close_doc_menu(cx);
+                    }))
+                    .into_any_element(),
+                    Item::Child => menu_item(
+                        "dm-child",
+                        "plus",
+                        crate::settings::tr("新建子文档", "New child note"),
+                        false,
+                        false,
+                    )
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        w.close_doc_menu(cx);
+                        w.new_child(&child_id, window, cx);
+                    }))
+                    .into_any_element(),
+                    // as the sidebar row's: from a main window a window of its own, sized and with the sidebar as
+                    // this one; from a document's own window, the window showing it comes forward (`show_document`)
+                    Item::Window => menu_item(
+                        "dm-window",
+                        "copy",
+                        crate::settings::text("在新窗口中打开"),
+                        false,
+                        false,
+                    )
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        w.close_doc_menu(cx);
+                        let (id, opener, main) = (
+                            window_id.clone(),
+                            w.opener(window),
+                            w.frame == crate::quick_note::Frame::Main,
+                        );
+                        cx.defer(move |cx| {
+                            if main {
+                                crate::quick_note::open_document(Some(id), opener, cx)
+                            } else {
+                                crate::quick_note::show_document(id, None, cx)
+                            }
+                        });
+                    }))
+                    .into_any_element(),
+                    Item::Copy => menu_item(
+                        "dm-copy",
+                        "copy",
+                        crate::settings::text("创建副本"),
+                        false,
+                        false,
+                    )
+                    .on_hover(hover_sub(None))
+                    .on_click(
+                        cx.listener(move |w, _, window, cx| w.duplicate_doc(&dup_id, window, cx)),
+                    )
+                    .into_any_element(),
+                    Item::Download => menu_item(
+                        "dm-download",
+                        "export",
+                        crate::settings::text("下载为"),
+                        true,
+                        sub == Some(DocSub::Download),
+                    )
+                    .child(record_row("dm-download"))
+                    .when(compact, |d| {
+                        d.on_click(cx.listener(|w, _, _, cx| {
+                            w.doc_sub = Some(DocSub::Download);
+                            cx.notify();
+                        }))
+                    })
+                    .when(!compact, |d| {
+                        d.opens(open_sub(DocSub::Download))
+                            .on_hover(hover_sub(Some(DocSub::Download)))
+                    })
+                    .into_any_element(),
+                    Item::CopyMd => menu_item(
+                        "dm-copy-md",
+                        "doc-md",
+                        crate::settings::text("复制为 Markdown"),
+                        false,
+                        false,
+                    )
+                    .when(hints, |d| {
+                        d.shortcut(crate::shortcuts::hint(
+                            "editor::CopyMarkdown",
+                            "⌘ + Shift + C",
+                        ))
+                    })
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.close_doc_menu(cx);
+                        if let Some(ed) = w.editor.clone() {
+                            ed.update(cx, |e, cx| e.copy_markdown(cx));
+                            w.show_toast(crate::settings::text("已复制为 Markdown"), cx);
+                        }
+                    }))
+                    .into_any_element(),
+                    Item::Print => menu_item(
+                        "dm-print",
+                        "printer",
+                        crate::settings::text("打印"),
+                        false,
+                        false,
+                    )
+                    .on_hover(hover_sub(None))
+                    .on_click(
+                        cx.listener(move |w, _, window, cx| w.print_doc(&print_id, window, cx)),
+                    )
+                    .into_any_element(),
+                    Item::Connections => {
+                        menu_item("dm-connections", "dl-graph", "Connections", false, false)
+                            .on_hover(hover_sub(None))
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.close_doc_menu(cx);
+                                w.gx.note_connections = true;
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    }
+                    Item::Note => menu_item(
+                        "dm-note",
+                        "info",
+                        crate::settings::tr("文档信息", "Note…"),
+                        false,
+                        false,
+                    )
+                    .debug_selector(|| "dm-note".into())
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(|w, _, window, cx| w.open_note_sheet(window, cx)))
+                    .into_any_element(),
+                    Item::Delete => menu_item(
+                        "dm-delete",
+                        "bin",
+                        crate::settings::text("删除"),
+                        false,
+                        false,
+                    )
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del_id, cx)))
+                    .into_any_element(),
+                    Item::Shortcuts => menu_item(
+                        "dm-shortcuts",
+                        "keyboard",
+                        crate::settings::text("快捷键"),
+                        false,
+                        false,
+                    )
+                    .when(hints, |d| {
+                        d.shortcut(crate::shortcuts::hint(
+                            "workspace::ToggleShortcuts",
+                            "⌘ + /",
+                        ))
+                    })
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        w.close_doc_menu(cx);
+                        w.shortcuts = true;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                });
+            }
+        }
+        if drilled {
+            // The phone's panel swapped to the submenu's contents: a ‹ back row at the
+            // top returns one level (Esc/Back step the same way, `doc_sub_back`).
+            let back_row = |label: &'static str, to: Option<DocSub>| {
+                menu_item("dm-back", "chevron-left", label, false, false)
+                    .debug_selector(|| "dm-back".into())
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.doc_sub = to;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            };
+            menu = match sub {
+                Some(DocSub::ViewWidth) => menu
+                    .child(back_row(
+                        crate::settings::tr("视图", "View"),
+                        Some(DocSub::View),
                     ))
-                })
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(|w, _, _, cx| {
-                    w.close_doc_menu(cx);
-                    w.shortcuts = true;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            });
+                    .child(self.width_panel(width, cx).into_any_element()),
+                Some(DocSub::Download) => menu
+                    .child(back_row(crate::settings::tr("返回", "Back"), None))
+                    .children(self.download_rows(cx, &id)),
+                _ => menu
+                    .child(back_row(crate::settings::tr("返回", "Back"), None))
+                    .children(self.view_rows(cx, true, hints, preset, refs_shown, on_top, sub)),
+            };
         }
         // hung from the measured button; not yet measured: not drawn yet
         let Some(b) = self.more_btn_bounds.get() else {
@@ -887,45 +1156,8 @@ impl Workspace {
                 });
             }
         };
-        // Hover inside the View panel, on the entity's own handle (not `cx.listener`):
-        // `view_panel(cx)` takes `cx` mutably while these handlers are built from it.
-        let hover_to = {
-            let ws = cx.entity().downgrade();
-            move |s: DocSub| {
-                let ws = ws.clone();
-                crate::design::sub_hover(move |hovered: &bool, _: &mut Window, cx: &mut App| {
-                    if *hovered {
-                        let _ = ws.update(cx, |w, cx| {
-                            if w.doc_sub != Some(s) {
-                                w.doc_sub = Some(s);
-                                cx.notify();
-                            }
-                        });
-                    }
-                })
-            }
-        };
-        // The View submenu: three checked presets, then the secondary rows (Page width ▸,
-        // Show references until slice 12 removes it, Keep window on top where supported).
-        // Hovering any row here settles the submenu back to View (closing Page width);
-        // the Page width row itself opens the width panel beside this panel.
+        // The View submenu beside the menu (desktop): the shared rows in their own panel.
         let view_panel = |cx: &mut Context<Self>| {
-            let preset_row = |id: &'static str,
-                              ic: &'static str,
-                              label: &'static str,
-                              on: bool,
-                              pick: ViewPreset| {
-                menu_item(id, ic, label, false, false)
-                    .debug_selector(move || id.into())
-                    .checked(on)
-                    .on_hover(hover_to(DocSub::View))
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.set_view_preset(pick, window, cx);
-                        if pick != ViewPreset::Focus {
-                            w.close_doc_menu(cx);
-                        }
-                    }))
-            };
             Popover::new("dm-view-menu")
                 .menu()
                 .submenu()
@@ -933,112 +1165,13 @@ impl Workspace {
                 .w(px(MENU_W))
                 .child(recorder())
                 .child(record_panel("dm-view-panel"))
-                .child(
-                    preset_row(
-                        "dm-view-write",
-                        "pen-line",
-                        crate::settings::tr("写作", "Write"),
-                        preset == ViewPreset::Write,
-                        ViewPreset::Write,
-                    )
-                    .when(hints, |d| {
-                        d.shortcut(crate::shortcuts::hint("workspace::EditMode", "⌃ + ⌥ + E"))
-                    }),
-                )
-                .child(
-                    preset_row(
-                        "dm-view-read",
-                        "eye-open",
-                        crate::settings::tr("阅读", "Read"),
-                        preset == ViewPreset::Read,
-                        ViewPreset::Read,
-                    )
-                    .when(hints, |d| {
-                        d.shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
-                    }),
-                )
-                .child(
-                    preset_row(
-                        "dm-view-focus",
-                        crate::focus::ICON,
-                        crate::settings::tr("专注模式", "Focus"),
-                        preset == ViewPreset::Focus,
-                        ViewPreset::Focus,
-                    )
-                    .when(hints, |d| d.shortcut(crate::focus::hint()))
-                    .tip_right(
-                        crate::settings::tr(
-                            "只留正文，鼠标移到顶部可退出",
-                            "Just the page; point at the top to exit",
-                        ),
-                        None,
-                    ),
-                )
-                .child(divider())
-                .child(
-                    menu_item(
-                        "dm-view-width",
-                        "page-width",
-                        crate::settings::text("页宽设置"),
-                        true,
-                        sub == Some(DocSub::ViewWidth),
-                    )
-                    .debug_selector(|| "dm-view-width".into())
-                    .child(record_row("dm-view-width"))
-                    .opens({
-                        let ws = cx.entity().downgrade();
-                        move |_: &mut Window, cx: &mut App| {
-                            let _ = ws.update(cx, |w, cx| {
-                                w.doc_sub = Some(DocSub::ViewWidth);
-                                cx.notify();
-                            });
-                        }
-                    })
-                    .on_hover(hover_to(DocSub::ViewWidth)),
-                )
-                .child(
-                    menu_item(
-                        "dm-view-refs",
-                        "list",
-                        crate::settings::text("显示引用列表"),
-                        false,
-                        false,
-                    )
-                    .debug_selector(|| "dm-view-refs".into())
-                    .switch(refs_shown)
-                    .on_hover(hover_to(DocSub::View))
-                    .on_click(cx.listener(move |w, _, _, cx| w.ask_refs(!refs_shown, cx))),
-                )
-                .when(crate::on_top::SUPPORTED, |d| {
-                    d.child(
-                        menu_item(
-                            "dm-view-on-top",
-                            crate::on_top::ICON,
-                            crate::settings::tr("窗口保持在最前", "Keep window on top"),
-                            false,
-                            false,
-                        )
-                        .debug_selector(|| "dm-view-on-top".into())
-                        .switch(on_top)
-                        .tip_right(
-                            crate::settings::tr(
-                                "窗口会一直显示在其他应用的窗口之上",
-                                "Stays above other apps' windows",
-                            ),
-                            None,
-                        )
-                        .on_hover(hover_to(DocSub::View))
-                        .on_click(
-                            cx.listener(move |w, _, window, cx| w.set_on_top(!on_top, window, cx)),
-                        ),
-                    )
-                })
+                .children(self.view_rows(cx, false, hints, preset, refs_shown, on_top, sub))
                 .into_any_element()
         };
         let mut subs: Vec<(Bounds<Pixels>, AnyElement)> = vec![];
         match sub {
             // each levels its first item with its row, where the row was last painted
-            Some(DocSub::View) | Some(DocSub::ViewWidth) => {
+            Some(DocSub::View) | Some(DocSub::ViewWidth) if !drilled => {
                 if let Some(top) = row_top("dm-view") {
                     subs.push((
                         Bounds::new(
@@ -1050,9 +1183,8 @@ impl Workspace {
                 }
             }
             // Level the submenu's first item with 下载为.
-            Some(DocSub::Download) => {
+            Some(DocSub::Download) if !drilled => {
                 if let Some(top) = row_top("dm-download") {
-                    let pdf = id.clone();
                     subs.push((
                         Bounds::new(
                             point(right - px(MENU_W), px(top - PAD)),
@@ -1064,19 +1196,12 @@ impl Workspace {
                             .keyboard(shut_sub())
                             .w(px(crate::design::menu_w::SM))
                             .child(recorder())
-                            .when(crate::printing::SUPPORTED, |d| {
-                                d.child(sub_item("dm-pdf", "PDF").on_click(cx.listener(
-                                    move |w, _, window, cx| w.export_pdf(&pdf, window, cx),
-                                )))
-                            })
-                            .child(sub_item("dm-md", "Markdown").on_click(
-                                cx.listener(move |w, _, _, cx| w.open_export_md(&id, cx)),
-                            ))
+                            .children(self.download_rows(cx, &id))
                             .into_any_element(),
                     ));
                 }
             }
-            None => {}
+            _ => {}
         }
         for (span, el) in subs {
             out.push(
@@ -1087,7 +1212,8 @@ impl Workspace {
         }
         // Page width ▸: the width cards beside the View panel, level with their row in it
         // (the panel's own last-painted bounds, as the main menu levels with its rows).
-        if sub == Some(DocSub::ViewWidth)
+        if !drilled
+            && sub == Some(DocSub::ViewWidth)
             && let (Some(panel), Some(top)) =
                 (row_bounds("dm-view-panel"), row_top("dm-view-width"))
         {
@@ -1187,6 +1313,7 @@ impl Workspace {
         let order = [PageWidth::Standard, PageWidth::Wide, PageWidth::Full];
         let at = order.iter().position(|w| *w == current).unwrap_or(0);
         Popover::new("dm-width-panel")
+            .debug_selector("dm-width-panel")
             .on_key_down(cx.listener(move |ws, ev: &KeyDownEvent, _, cx| {
                 let to = match ev.keystroke.key.as_str() {
                     "left" | "up" => at.checked_sub(1),

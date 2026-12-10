@@ -5,7 +5,7 @@
 use super::{
     SIZES, WORDS, assert_inside, draw, editor_focused, long_note, note_place, open, open_files,
     open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text,
-    open_with_two_notes, set_note_place,
+    open_with_two_notes, set_note_place, touch_device,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -2171,4 +2171,149 @@ fn the_view_submenu_shows_the_checked_preset_at_both_widths(cx: &mut TestAppCont
         let (reading, focus) = ws.read_with(cx, |x, _| (x.reading(), x.focus_mode.on()));
         assert!(!reading && !focus, "{w}: Write picked");
     }
+}
+
+/// Coordinator follow-up on slice 7: on a phone the ⋯ submenus drill into the same
+/// panel (‹ back row on top) instead of opening beside it and overlapping the parent
+/// menu — View, then Page width inside it, and Download as alike. Esc steps back one
+/// level at a time, and a touch-only phone shows no shortcut keycaps in the menu.
+#[gpui::test]
+fn compact_submenus_drill_in_without_overlapping_the_parent(cx: &mut TestAppContext) {
+    use crate::docmenu::DocSub;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\n## Head\n\nWords here.\n");
+    draw(cx, &ws, (390., 844.));
+    touch_device(cx, false);
+    draw(cx, &ws, (390., 844.));
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+    };
+    let no_caps = |cx: &mut VisualTestContext| {
+        for cap in [
+            "menu-shortcut-\u{2318} + F",
+            "menu-shortcut-Ctrl + F",
+            "menu-shortcut-\u{2303} + \u{2325} + E",
+            "menu-shortcut-Ctrl + Alt + E",
+            "menu-shortcut-\u{2303} + \u{2325} + V",
+        ] {
+            assert!(cx.debug_bounds(cap).is_none(), "{cap}: no keycaps on touch");
+        }
+    };
+    // The parent menu first.
+    ws.update(cx, |w, cx| {
+        w.doc_menu = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("dm-view").is_some(),
+        "the parent menu's View row (doc_menu={}, more={:?})",
+        ws.read_with(cx, |w, _| w.doc_menu),
+        ws.read_with(cx, |w, _| w.more_btn_bounds.get())
+    );
+    assert!(cx.debug_bounds("dm-note").is_some(), "the parent menu");
+    no_caps(cx);
+    // Drill into View: the parent rows are swapped out, never overlapped.
+    ws.update(cx, |w, cx| {
+        w.doc_sub = Some(DocSub::View);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("dm-note").is_none(),
+        "the parent panel is replaced, not overlapped"
+    );
+    assert!(
+        cx.debug_bounds("dm-back").is_some(),
+        "the back row heads it"
+    );
+    let write = cx
+        .debug_bounds("dm-view-write")
+        .expect("Write in the panel");
+    assert!(
+        write.origin.x >= px(0.) && write.right() <= px(390.) + px(0.5),
+        "the drilled panel stays in the window: {write:?}"
+    );
+    no_caps(cx);
+    // Esc steps back to the parent menu (which stays open).
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    let (menu, sub) = ws.read_with(cx, |w, _| (w.doc_menu, w.doc_sub));
+    assert!(
+        menu && sub.is_none(),
+        "Esc stepped back with the menu open: menu={menu} sub={sub:?}"
+    );
+    assert!(
+        cx.debug_bounds("dm-note").is_some(),
+        "Esc returned to the parent menu"
+    );
+    assert!(
+        cx.debug_bounds("dm-view-write").is_none(),
+        "and the View contents are gone"
+    );
+    // Drill through View into Page width, then back with the back row.
+    ws.update(cx, |w, cx| {
+        w.doc_sub = Some(DocSub::View);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    click(cx, "dm-view-width");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.doc_sub),
+        Some(DocSub::ViewWidth),
+        "the width row drilled in"
+    );
+    let card = cx.debug_bounds("dm-width-panel").expect("the width cards");
+    assert!(
+        card.origin.x >= px(0.) && card.right() <= px(390.) + px(0.5),
+        "the width cards stay in the window: {card:?}"
+    );
+    assert!(
+        cx.debug_bounds("dm-view-write").is_none(),
+        "Page width replaced the View contents"
+    );
+    assert!(
+        cx.debug_bounds("dm-back").is_some(),
+        "its back row heads it"
+    );
+    click(cx, "dm-back");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("dm-view-write").is_some(),
+        "the back row returned to the View contents"
+    );
+    assert!(cx.debug_bounds("dm-width-panel").is_none());
+    // Download as drills the same way.
+    ws.update(cx, |w, cx| {
+        w.doc_sub = Some(DocSub::Download);
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("dm-md").is_some(), "Markdown in the panel");
+    assert!(
+        cx.debug_bounds("dm-view-write").is_none(),
+        "Download as replaced the View contents"
+    );
+    assert!(
+        cx.debug_bounds("dm-download").is_none(),
+        "and the parent rows are swapped out"
+    );
+    click(cx, "dm-back");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (menu_open, sub_now) = ws.read_with(cx, |w, _| (w.doc_menu, w.doc_sub));
+    assert!(
+        cx.debug_bounds("dm-note").is_some(),
+        "its back row returned to the parent menu (menu={menu_open} sub={sub_now:?})"
+    );
 }
