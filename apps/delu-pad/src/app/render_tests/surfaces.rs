@@ -1313,3 +1313,93 @@ No off-street parking, though: the permit lottery again, every spring, without f
     assert_eq!(again.origin, end.origin, "it rests in its slot");
     crate::design::motion::freeze(None);
 }
+
+/// delu (patch 0147): editing one long line reuses the previous frame's
+/// shaping for its unchanged prefix. The reused layout must be exactly the
+/// cold layout — glyphs, positions and wrap boundaries — for appends,
+/// mid-line edits, truncations and start edits (the fallback).
+#[gpui::test]
+fn edited_line_prefix_reuse_matches_cold_shape(cx: &mut TestAppContext) {
+    use gpui::Styled as _;
+    type Snap = (
+        gpui::Pixels,
+        usize,
+        Vec<(gpui::GlyphId, usize, gpui::Point<gpui::Pixels>, bool)>,
+        Vec<gpui::WrapBoundary>,
+    );
+    fn snap(line: &gpui::WrappedLine) -> Snap {
+        (
+            line.width(),
+            line.len(),
+            line.runs()
+                .iter()
+                .flat_map(|run| {
+                    run.glyphs
+                        .iter()
+                        .map(|g| (g.id, g.index, g.position, g.is_emoji))
+                })
+                .collect(),
+            line.wrap_boundaries().to_vec(),
+        )
+    }
+    // Shapes one line in a fresh window's draw (so finish_frame runs and the
+    // layout lands in the previous-frame cache the next shape reuses from).
+    struct ShapeView(
+        std::rc::Rc<std::cell::RefCell<Option<Snap>>>,
+        gpui::SharedString,
+        f32,
+    );
+    impl gpui::Render for ShapeView {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let slot = self.0.clone();
+            let text = self.1.clone();
+            let width = self.2;
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let run = gpui::TextRun {
+                        len: text.len(),
+                        font: gpui::font(".AppleSystemUIFont"),
+                        color: gpui::black(),
+                        ..Default::default()
+                    };
+                    let lines = window
+                        .text_system()
+                        .shape_text(text, gpui::px(16.), &[run], Some(gpui::px(width)), None)
+                        .expect("the line shapes");
+                    *slot.borrow_mut() = Some(snap(&lines[0]));
+                },
+            )
+            .size_full()
+        }
+    }
+    fn shape(cx: &mut TestAppContext, text: &str, width: f32) -> Snap {
+        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        cx.add_window(|_, _| ShapeView(slot.clone(), text.into(), width));
+        slot.borrow_mut().take().expect("the shape view painted")
+    }
+    fn assert_case(cx: &mut TestAppContext, old: &str, new: &str, width: f32) {
+        let _ = shape(cx, old, width);
+        let reused = shape(cx, new, width);
+        let mut cold_cx = cx.new_app();
+        let cold = shape(&mut cold_cx, new, width);
+        assert_eq!(
+            reused, cold,
+            "edited line shapes identically with prefix reuse: {old:?} -> {new:?} at {width}px"
+        );
+    }
+    let old = "the quick brown fox jumps over the lazy dog and keeps running until the line is long enough to wrap several times";
+    assert_case(cx, old, &format!("{old} again"), 160.);
+    assert_case(
+        cx,
+        old,
+        "the quick brown fox jumps over the lazy cog and keeps running until the line is long enough to wrap several times",
+        160.,
+    );
+    assert_case(cx, old, &old[..40], 160.);
+    assert_case(cx, old, &format!("X{old}"), 160.);
+}
