@@ -568,6 +568,14 @@ mod tests {
     }
 
     #[test]
+        assert!(peer_ok(
+            p,
+            Some(IpAddr::V4(Ipv4Addr::new(192, 168, 64, 37)))
+        ));
+        assert!(!peer_ok(
+            p,
+            Some(IpAddr::V4(Ipv4Addr::new(192, 168, 65, 1)))
+        ));
     fn the_pages_credentials_and_browser_headers_are_not_forwarded() {
         let headers = h(&[
             ("Content-Type", "application/json"),

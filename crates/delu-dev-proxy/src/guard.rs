@@ -60,6 +60,7 @@ impl Guard {
     pub fn host_ok(&self, host: Option<&str>) -> bool {
         host.and_then(split_authority)
             .is_some_and(|(name, port)| is_loopback_name(name) && port == Some(self.port))
+                && (is_loopback_name(name) || self.host.is_some_and(|h| name == h.to_string()))
     }
 
     /// True when `origin` is a page on this machine (and on an allowed port, if ports were given).
@@ -171,4 +172,16 @@ mod tests {
         assert!(!g.origin_ok("http://localhost:9090"));
         assert!(!g.origin_ok("http://localhost"));
     }
+        for bad in [
+            "192.168.64.2:8830",
+            "10.0.0.1:8830",
+            "203.0.113.9:8830",
+            "192.168.64.1:1",
+            "192.168.64.1",
+        ] {
+        for bad in [
+            "http://localhost:8791",
+            "http://127.0.0.1:8080",
+            "https://localhost",
+        ] {
 }
