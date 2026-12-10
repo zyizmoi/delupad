@@ -1903,7 +1903,7 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
 /// A manual check that flags nothing says so once, in a toast, and leaves no phrase on the
 /// note: no per-note phrase map and no timer. (Automatic reads stay silent, BRIEF 5.4.)
 #[gpui::test]
-fn an_empty_check_keeps_no_status_phrase(cx: &mut TestAppContext) {
+fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# Parking\n\nIt rained.\n");
     ws.update(cx, |w, _| w.reader.window_active = true);
     draw(cx, &ws, (390., 844.));
