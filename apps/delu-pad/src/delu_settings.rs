@@ -495,7 +495,7 @@ impl Provider {
         }
         if cfg!(target_family = "wasm") {
             format!(
-                "Kept in this tab's memory, never in your notes. It goes only to {}.",
+                "Kept in this tab's memory, never in your notes. Goes only to {}.",
                 self.host()
             )
         } else {
