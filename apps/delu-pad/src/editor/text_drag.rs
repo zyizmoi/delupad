@@ -1089,8 +1089,17 @@ impl PreviewGlide {
             let to_of = |unit: usize, dx: Pixels, _: &Range<usize>| {
                 new_laid.get(unit).copied().unwrap_or_default() + point(dx, px(0.))
             };
-            let mut glyphs =
-                reflow_anim::build_flow_glyphs(text, line, &units, width, width, &from_of, &to_of);
+            let word_from_of = |unit: usize| painted_words.get(unit).copied().unwrap_or_default();
+            let mut glyphs = reflow_anim::build_flow_glyphs(
+                text,
+                line,
+                &units,
+                width,
+                width,
+                &word_from_of,
+                &from_of,
+                &to_of,
+            );
             reflow_anim::expand_flow(&mut glyphs, &table, f32::from(lh));
             *self.paint.glyphs.borrow_mut() = glyphs;
         }
@@ -1533,6 +1542,7 @@ impl Reflow {
             &units,
             f32::from(width),
             f32::from(width),
+            &|u| units.get(u).map_or(Point::default(), |x| x.at),
             &|u, dx, _| units.get(u).map_or(Point::default(), |x| x.at) + point(dx, px(0.)),
             &|u, dx, _| units.get(u).map_or(Point::default(), |x| x.at) + point(dx, px(0.)),
         );
@@ -1807,6 +1817,7 @@ impl GapReflow {
                 &units,
                 f32::from(l.bounds.size.width),
                 f32::from(l.bounds.size.width),
+                &|u| units.get(u).map_or(Point::default(), |x| x.at),
                 &|u, dx, _| units.get(u).map_or(Point::default(), |x| x.at) + point(dx, px(0.)),
                 &|u, dx, _| units.get(u).map_or(Point::default(), |x| x.at) + point(dx, px(0.)),
             );
@@ -2061,6 +2072,7 @@ fn flow_retarget(
     for g in glyphs.iter_mut() {
         if let (Some(u), Some(f), Some(t)) = (units.get(g.unit), from.get(g.unit), to.get(g.unit)) {
             g.from_at = u.at + *f + point(g.dx, px(0.));
+            g.from_word = u.at + *f;
             g.to_at = u.at + *t + point(g.dx, px(0.));
             g.laid_at = u.at + point(g.dx, px(0.));
             g.by = g.from_at - g.laid_at;

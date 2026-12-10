@@ -4,8 +4,8 @@
 
 use super::{
     REFLOW_NOTE, assert_rewrap_fades, body_text, caret_point, column_and_fade, draw, forced_frame,
-    frame, open_reflow_note, open_with_text, painted_glyphs_at, reflow_state, select_text,
-    settle_open, text_block, text_drag_active, v4_hold_cross,
+    frame, open_reflow_note, open_with_text, painted_glyphs_at, plain_frame, reflow_state,
+    select_text, settle_open, text_block, text_drag_active, v4_hold_cross,
 };
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
@@ -1461,10 +1461,22 @@ fn assert_stream_sample(
             g.range
         );
         if let Some(w) = words.get(g.unit) {
-            let remaining = (
+            let word_delta = (
+                f32::from(g.from_word.x) - (to.0 - f32::from(g.dx)),
+                f32::from(g.from_word.y) - to.1,
+            );
+            let word_remaining = (
                 f32::from(g.laid_at.x) + f32::from(w.1.x) - to.0,
                 f32::from(g.laid_at.y) + f32::from(w.1.y) - to.1,
             );
+            let len2 = word_delta.0 * word_delta.0 + word_delta.1 * word_delta.1;
+            let frac = if len2 < 0.25 {
+                0.
+            } else {
+                ((word_remaining.0 * word_delta.0 + word_remaining.1 * word_delta.1) / len2)
+                    .clamp(0., 1.)
+            };
+            let remaining = ((from.0 - to.0) * frac, (from.1 - to.1) * frac);
             let expect = crate::design::motion::stream_point(
                 from,
                 to,
@@ -2448,6 +2460,7 @@ fn a_held_preview_retargets_across_slots_without_a_glyph_jump(cx: &mut TestAppCo
     motion::freeze(Some(std::time::Duration::ZERO));
     lift_and_move_drag(cx, press, aim_horses, false);
     draw(cx, &ws, (1440., 900.));
+    motion::hold_frame_clock();
     let slot1 = ws.read_with(cx, |w, cx| {
         w.editor
             .as_ref()
@@ -2457,6 +2470,7 @@ fn a_held_preview_retargets_across_slots_without_a_glyph_jump(cx: &mut TestAppCo
     });
     let mut previous: Option<std::collections::HashMap<(String, usize, usize), (f32, f32)>> = None;
     let mut checked_total = 0usize;
+    let mut previous_ms = 0u64;
     for (ms, aim, label, retarget) in [
         (48u64, aim_horses, "first slot, mid-glide", false),
         (48, aim_end, "second slot (same clock)", true),
@@ -2465,10 +2479,17 @@ fn a_held_preview_retargets_across_slots_without_a_glyph_jump(cx: &mut TestAppCo
     ] {
         if retarget {
             move_drag_pointer(cx, press, aim, false);
-            draw(cx, &ws, (1440., 900.));
+            plain_frame(cx);
         }
         motion::freeze(Some(std::time::Duration::from_millis(ms)));
-        frame(&ws, cx);
+        // A same-clock retarget sample reads the registering frame itself: an
+        // extra tick would stamp the new legs at the frozen age and step them
+        // a whole glide-age past the seed.
+        if !(retarget && ms == previous_ms) {
+            motion::advance_frame_clock(std::time::Duration::from_millis(3));
+            frame(&ws, cx);
+        }
+        previous_ms = ms;
         let glyphs = drag_glyphs_of(&ws, cx, block);
         let words = drag_words_of(&ws, cx, block);
         assert!(!glyphs.is_empty(), "{label}: no glyph table");
@@ -2477,12 +2498,10 @@ fn a_held_preview_retargets_across_slots_without_a_glyph_jump(cx: &mut TestAppCo
         let seeded = glyph_identity(&glyphs, &words, &preview_plain, true);
         if retarget && let Some(prev) = &previous {
             let mut checked = 0usize;
-            // L7 in the form slice 1's continuous-resize test asserts: the
-            // new seed (`from_at`) is within 1 px of the last painted place.
-            // The painted origin at the retarget frame is the new leg's
-            // stream point at its projected q, which re-queues a glyph caught
-            // mid-corridor along its new path (spec §1.5 rule 4); the seed —
-            // the place the fresh stream starts from — never jumps.
+            // L7: the new seed (`from_at`) and the painted origin at the
+            // retarget frame are both within 1 px of the last painted place:
+            // glyphs inherit the word leg's progress fraction, so at the seed
+            // frame the stream point is exactly the seed.
             for (key, p) in &seeded {
                 if let Some(q) = prev.get(key) {
                     let d = ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
@@ -2491,6 +2510,15 @@ fn a_held_preview_retargets_across_slots_without_a_glyph_jump(cx: &mut TestAppCo
                         "{label}: glyph {key:?} seeded {d:.2} px from its last painted place"
                     );
                     checked += 1;
+                }
+            }
+            for (key, p) in &painted {
+                if let Some(q) = prev.get(key) {
+                    let d = ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
+                    assert!(
+                        d <= 1.0,
+                        "{label}: glyph {key:?} jumped {d:.2} px at the retarget"
+                    );
                 }
             }
             assert!(checked > 50, "{label}: only {checked} glyphs carried over");
@@ -2513,6 +2541,7 @@ fn a_held_preview_retargets_across_slots_without_a_glyph_jump(cx: &mut TestAppCo
     release_drag(cx, press, aim_class, false);
     motion::freeze(None);
     motion::set_test_level(None);
+    motion::release_frame_clock();
 }
 
 /// Spec test 14 (drag half): mid-stream, the carried run's tint and a margin
