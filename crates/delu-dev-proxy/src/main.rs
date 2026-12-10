@@ -62,10 +62,18 @@ mod cli {
                     a.upstream
                         .push((n.to_owned(), u.trim_end_matches('/').to_owned()));
                 }
+                "--host" => {
+                    let ip: std::net::Ipv4Addr = value()?
+                        .parse()
+                        .map_err(|_| "bad --host (want an IPv4 address)".to_owned())?;
+                    if !ip.is_private() {
                         return Err(
                             "--host must be an RFC 1918 private address (e.g. 192.168.64.1)"
                                 .to_owned(),
                         );
+                    }
+                    a.host = Some(ip);
+                }
                 other => return Err(format!("unknown option {other:?}")),
             }
         }
@@ -98,8 +106,11 @@ mod cli {
             };
             r.upstream.clone_from(url);
         }
-        let listener = match delu_dev_proxy::bind(args.port) {
+        let bind_host = match args.host {
+            Some(ip) => (delu_dev_proxy::bind_host(ip, args.port), ip.to_string()),
             None => (delu_dev_proxy::bind(args.port), "127.0.0.1".to_owned()),
+        };
+        let listener = match bind_host.0 {
             Ok(l) => l,
             Err(e) => {
                 eprintln!("could not listen on {}:{}: {e}", bind_host.1, args.port);

@@ -568,14 +568,27 @@ mod tests {
     }
 
     #[test]
+    fn host_mode_peers_are_the_bound_address_24_only() {
+        use std::net::{IpAddr, Ipv4Addr};
+        let p = Some([192, 168, 64]);
         assert!(peer_ok(
             p,
             Some(IpAddr::V4(Ipv4Addr::new(192, 168, 64, 37)))
         ));
+        assert!(peer_ok(p, Some(IpAddr::V4(Ipv4Addr::new(192, 168, 64, 1)))));
         assert!(!peer_ok(
             p,
             Some(IpAddr::V4(Ipv4Addr::new(192, 168, 65, 1)))
         ));
+        assert!(!peer_ok(p, Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)))));
+        assert!(!peer_ok(p, Some(IpAddr::V4(Ipv4Addr::LOCALHOST))));
+        assert!(!peer_ok(p, None));
+        // Loopback mode keeps accepting every peer.
+        assert!(peer_ok(None, Some(IpAddr::V4(Ipv4Addr::LOCALHOST))));
+        assert!(peer_ok(None, None));
+    }
+
+    #[test]
     fn the_pages_credentials_and_browser_headers_are_not_forwarded() {
         let headers = h(&[
             ("Content-Type", "application/json"),
