@@ -72,6 +72,25 @@ print(f"seeded {p} provider={provider}")
 PYEOF
 }
 
+# Harvest evidence for the cold-load stall: Spotlight state/indexer load
+# and the app's own log (its "library: listed N entries in Xs" lines time
+# the listing itself, in the shots launch and the self-test launches).
+collect_diag() {
+  local tag=$1
+  {
+    print "== mdutil -s / (after $tag) =="
+    mdutil -s / 2>&1
+    print "== mdworker processes =="
+    ps aux 2>/dev/null | grep -i "[m]dworker" | head -5
+    print "== app logs =="
+    ls -lt "$HOME/Library/Logs/delu-pad" 2>&1 | head -5
+  } > "$OUT/diag-$tag.txt" 2>&1 || true
+  local f
+  ls -t "$HOME"/Library/Logs/delu-pad/*.log 2>/dev/null | head -3 | while read -r f; do
+    cp "$f" "$OUT/app-log-$tag-$(basename "$f")" 2>/dev/null || true
+  done
+}
+
 run_all() {
   local shots=${1:-0} live=${2:-0}
   local DIST="$SHARES/dist" DEMO="$SHARES/demo" OUT="$SHARES/out"
@@ -89,7 +108,9 @@ run_all() {
   st=$?
   print "$st" > "$OUT/selftest.exit"
   log "self-test exit $st"
+  collect_diag after-selftest
   (( st == 0 )) || fail=1
+  local f; for f in "$WORK"/selftest-lib/failed-*.png(N); do cp "$f" "$OUT"/; done
 
   # ---- live AI phase (dev-proxy provider via the guest forwarder)
   if [[ "$live" == 1 ]]; then
@@ -140,6 +161,7 @@ run_all() {
     log "devtools shots exit $rc"
     (( rc == 0 )) || fail=1
     [[ -s "$OUT/shots/home.png" ]] || fail=1
+    collect_diag after-shots
   fi
   log "run-all done fail=$fail"
   exit $fail
