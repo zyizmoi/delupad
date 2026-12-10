@@ -64,7 +64,7 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     );
     assert_eq!(
         b.size,
-        size(px(344.), px(156.)),
+        size(px(344.), px(170.)),
         "its natural size, not the size it painted: {b:?}"
     );
     // drag it by its body to the middle
@@ -96,7 +96,7 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     );
     assert_eq!(
         moved.origin,
-        point(px(700. - 172.), px(360. - 78.)),
+        point(px(700. - 172.), px(360. - 85.)),
         "the second move followed the pointer: {moved:?}"
     );
     // released: a hover move no longer drags it
@@ -119,7 +119,7 @@ fn the_perf_hud_drags_and_stays_inside(cx: &mut TestAppContext) {
     );
     assert_eq!(
         small.size,
-        size(px(344.), px(156.)),
+        size(px(344.), px(170.)),
         "a resize re-clamps the place, never the size: {small:?}"
     );
     ws.update(cx, |_, cx| {

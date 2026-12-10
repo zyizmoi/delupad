@@ -342,6 +342,19 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", ConfirmOk, Some("Confirm")),
         KeyBinding::new("escape", ConfirmCancel, Some("Confirm")),
     ]);
+    // Android hardware Ctrl+Z / Ctrl+Shift+Z (design-notes 11.9), for when the editor does
+    // not hold the keys — the state a touch drag leaves behind: the Workspace capture
+    // routes them to the document. Desktop keeps its Cmd bindings above.
+    if cx.platform_info().os == gpui::OperatingSystem::Android {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-z", crate::editor::keymap::Undo, Some("Workspace")),
+            KeyBinding::new(
+                "ctrl-shift-z",
+                crate::editor::keymap::Redo,
+                Some("Workspace"),
+            ),
+        ]);
+    }
     // macOS app and window keys. ⌥⌘H (隐藏其他) stays with the editor's
     // 应用上次的颜色, the Feishu shortcut; 隐藏其他 is in the menu. On Windows
     // the system handles these (Win+↓, Alt+F4), and F11 is full screen.
@@ -4378,7 +4391,7 @@ impl Workspace {
             crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Overlay => None,
             crate::delu_mobile::Layout::Docked if sb_on && !settings_view => Some(if touch {
                 if crate::devtools::baseline() || sidebar_moving {
-                    self.render_touch_sidebar(sb_w, window, cx)
+                    self.render_touch_sidebar(sb_w, false, window, cx)
                 } else {
                     self.cached_touch_sidebar(sb_w, cx)
                 }

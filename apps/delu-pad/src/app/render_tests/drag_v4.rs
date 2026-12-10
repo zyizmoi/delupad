@@ -2240,11 +2240,18 @@ fn text_drag_v4_release_mid_glide_lands_on_the_shown_slot(cx: &mut TestAppContex
     use std::time::Duration;
     let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
     let (ws, cx, block, _press, source_glyphs) = v4_glide_common_start(cx, &note, "Habits are");
+    // Hold the first-paint guard's clock and step it by hand (as the ink-chain test
+    // does): a leg's first paint ignores the frozen clock for 2 ms of wall time, so
+    // whether the capture frame reads the held places or the frozen age depends on
+    // how fast the machine drew the registering frame. Held only after the common
+    // start's freeze: leg stamps before its instant read real elapsed instead.
+    motion::hold_frame_clock();
     let aim = v4_glide_aim(&ws, cx, block, "matters");
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     std::thread::sleep(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(80)));
+    motion::advance_frame_clock(Duration::from_millis(3));
     std::thread::sleep(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let held = painted_glyphs_at(&ws, cx, block, (1440., 900.));
@@ -2287,7 +2294,11 @@ fn text_drag_v4_release_mid_glide_lands_on_the_shown_slot(cx: &mut TestAppContex
             "glyph {index} jumped at the release: {h:?} -> {b:?}"
         );
     }
+    // The registering frame for the landing legs (prepared after the capture
+    // frame's tick): stamp them at the held time, then step the guard clock.
+    draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(160)));
+    motion::advance_frame_clock(Duration::from_millis(3));
     std::thread::sleep(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let settled = painted_glyphs_at(&ws, cx, block, (1440., 900.));
@@ -2310,6 +2321,7 @@ fn text_drag_v4_release_mid_glide_lands_on_the_shown_slot(cx: &mut TestAppContex
         "the drop is the shown slot's text"
     );
     assert!(!text_drag_active(&ws, cx), "the release ends the drag");
+    motion::release_frame_clock();
     motion::freeze(None);
     motion::set_reflow_for_test(false);
     motion::set_test_level(None);
@@ -2323,12 +2335,15 @@ fn text_drag_v4_back_mid_glide_returns_home(cx: &mut TestAppContext) {
     use std::time::Duration;
     let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
     let (ws, cx, block, _press, source_glyphs) = v4_glide_common_start(cx, &note, "Habits are");
+    // Held frame clock, stepped by hand: see the release mid-glide test.
+    motion::hold_frame_clock();
     let original = body_text(&ws, cx, block);
     let aim = v4_glide_aim(&ws, cx, block, "matters");
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     std::thread::sleep(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(80)));
+    motion::advance_frame_clock(Duration::from_millis(3));
     std::thread::sleep(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let held = painted_glyphs_at(&ws, cx, block, (1440., 900.));
@@ -2346,6 +2361,7 @@ fn text_drag_v4_back_mid_glide_returns_home(cx: &mut TestAppContext) {
         );
     }
     motion::freeze(Some(Duration::from_millis(240)));
+    motion::advance_frame_clock(Duration::from_millis(3));
     std::thread::sleep(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
@@ -2367,6 +2383,7 @@ fn text_drag_v4_back_mid_glide_returns_home(cx: &mut TestAppContext) {
         );
     }
     assert!(!text_drag_active(&ws, cx), "Esc clears the drag");
+    motion::release_frame_clock();
     motion::freeze(None);
     motion::set_reflow_for_test(false);
     motion::set_test_level(None);
@@ -2380,11 +2397,13 @@ fn text_drag_v4_retarget_mid_glide_does_not_jump(cx: &mut TestAppContext) {
     use std::time::Duration;
     let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
     let (ws, cx, block, _press, _source_glyphs) = v4_glide_common_start(cx, &note, "Habits are");
+    motion::hold_frame_clock();
     let aim = v4_glide_aim(&ws, cx, block, "matters");
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     std::thread::sleep(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(80)));
+    motion::advance_frame_clock(Duration::from_millis(3));
     std::thread::sleep(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let held = painted_glyphs_at(&ws, cx, block, (1440., 900.));
@@ -2402,7 +2421,11 @@ fn text_drag_v4_retarget_mid_glide_does_not_jump(cx: &mut TestAppContext) {
             "glyph {i} jumped on the retarget: {h:?} -> {f:?}"
         );
     }
+    // The registering frame for the retarget legs: stamp them at the held
+    // time, then step the guard clock (as in the release test).
+    draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(160)));
+    motion::advance_frame_clock(Duration::from_millis(3));
     std::thread::sleep(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let end = painted_glyphs_at(&ws, cx, block, (1440., 900.));
@@ -2420,6 +2443,7 @@ fn text_drag_v4_retarget_mid_glide_does_not_jump(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(aim2, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert!(!text_drag_active(&ws, cx), "the drag ends");
+    motion::release_frame_clock();
     motion::freeze(None);
     motion::set_reflow_for_test(false);
     motion::set_test_level(None);
