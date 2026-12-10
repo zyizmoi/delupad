@@ -1993,6 +1993,7 @@ fn phone_sheet_glyph_tabs_move_between_notes(cx: &mut TestAppContext) {
         w.reader_select(Some(first.clone()), window, cx)
     });
     draw(cx, &ws, (390., 844.));
+    cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     let sel = format!("tab-{second}");
     let tab = cx
@@ -2408,6 +2409,15 @@ fn phone_outline_row_gating(cx: &mut TestAppContext) {
             ("Headed".to_owned(), "## A\n\nWords.\n".to_owned()),
         ],
     );
+    // Open Plain by name: which entry lists first is the scan's order, not the test's to assume.
+    let plain_id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Plain")
+            .map(|e| e.id.clone())
+            .expect("the plain entry")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&plain_id, window, cx));
     draw(cx, &ws, (390., 844.));
     open_phone_menu(cx, &ws);
     assert!(ws.read_with(cx, |w, _| w.doc_menu), "the ⋯ menu is open");
