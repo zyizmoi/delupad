@@ -58,9 +58,10 @@ impl Guard {
     /// connect at all.
     #[must_use]
     pub fn host_ok(&self, host: Option<&str>) -> bool {
-        host.and_then(split_authority)
-            .is_some_and(|(name, port)| is_loopback_name(name) && port == Some(self.port))
+        host.and_then(split_authority).is_some_and(|(name, port)| {
+            port == Some(self.port)
                 && (is_loopback_name(name) || self.host.is_some_and(|h| name == h.to_string()))
+        })
     }
 
     /// True when `origin` is a page on this machine (and on an allowed port, if ports were given).
@@ -172,6 +173,15 @@ mod tests {
         assert!(!g.origin_ok("http://localhost:9090"));
         assert!(!g.origin_ok("http://localhost"));
     }
+
+    #[test]
+    fn host_mode_accepts_only_its_own_address_and_loopback_names() {
+        let g = Guard::with_host(8830, "192.168.64.1".parse().unwrap());
+        // The bound NAT address, and the loopback Host a forwarded guest
+        // request still carries.
+        assert!(g.host_ok(Some("192.168.64.1:8830")));
+        assert!(g.host_ok(Some("127.0.0.1:8830")));
+        // Any other address, public or private, is not this proxy.
         for bad in [
             "192.168.64.2:8830",
             "10.0.0.1:8830",
@@ -179,9 +189,19 @@ mod tests {
             "192.168.64.1:1",
             "192.168.64.1",
         ] {
+            assert!(!g.host_ok(Some(bad)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn host_mode_refuses_every_origin() {
+        let g = Guard::with_host(8830, "192.168.64.1".parse().unwrap());
         for bad in [
             "http://localhost:8791",
             "http://127.0.0.1:8080",
             "https://localhost",
         ] {
+            assert!(!g.origin_ok(bad), "{bad}");
+        }
+    }
 }
