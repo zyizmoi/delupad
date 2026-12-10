@@ -1815,9 +1815,9 @@ mod tests {
                 .map(|i| COMMANDS[i].title)
                 .collect()
         };
-        assert_eq!(found("graph"), ["Open graph", "Tensions — in Graph"]);
+        assert_eq!(found("graph"), ["Open graph", "Tensions in Graph"]);
         assert_eq!(found("connections"), ["Connections of this note"]);
-        assert_eq!(found("tension"), ["Tensions — in Graph"]);
+        assert_eq!(found("tension"), ["Tensions in Graph"]);
         assert_eq!(found("proposed"), ["Proposed relations"]);
     }
 
@@ -1926,7 +1926,7 @@ mod tests {
             "Page width: Wide",
             "Page width: Full",
             "Move to folder",
-            "Pin this note",
+            "Pin or unpin this note",
             "Duplicate this note",
             "New child note",
             "Copy as Markdown",
@@ -1958,7 +1958,7 @@ mod tests {
             "Page width: Full",
             "Keep window on top",
             "Move to folder",
-            "Pin this note",
+            "Pin or unpin this note",
             "Duplicate this note",
             "New child note",
             "Open in new window",
@@ -1970,7 +1970,7 @@ mod tests {
         // the rest stay reachable everywhere (QA 47's Graph and Trash commands)
         for t in [
             "Open graph",
-            "Tensions — in Graph",
+            "Tensions in Graph",
             "Trash",
             "Open settings",
             "New note",
@@ -2053,7 +2053,7 @@ mod tests {
         };
         for t in [
             "Move to folder",
-            "Pin this note",
+            "Pin or unpin this note",
             "Duplicate this note",
             "New child note",
             "Copy as Markdown",
@@ -2092,7 +2092,7 @@ mod tests {
         };
         for t in [
             "Move to folder",
-            "Pin this note",
+            "Pin or unpin this note",
             "Duplicate this note",
             "New child note",
             "Open in new window",
