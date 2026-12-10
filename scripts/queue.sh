@@ -2,14 +2,17 @@
 # Run a command through the system-wide pueue queue (docs/development/build-queue.md).
 #
 #   scripts/queue.sh <command…>
-#   scripts/queue.sh --print-group    (prints the group and the environment it would set, then exits)
+#   scripts/queue.sh --print-group [<command…>]   (prints the group and caps for that command, then exits)
 #
-# The command becomes one task in the `rust` group, or in `gate` when it runs in the coordinator's
-# pre-merge gate checkout or the main CI checkout (DELU_QUEUE_GROUP overrides the group), and runs
-# with the caller's working directory and environment. A `rust` task is capped at 6 build jobs and 6
-# test threads unless the caller set those; a `gate` task is uncapped. Its output is streamed back
-# here with `pueue follow`, and this script exits with the task's own exit code. Ctrl-C, SIGTERM or
-# SIGHUP kills the queued task before this exits, so a stopped agent does not leave a build running.
+# The command becomes one task in a worker lane (`heavy`, one slot, or `light`, two slots), chosen by
+# what the command is (`lane_for` below), or in `gate` when it runs in the coordinator's pre-merge
+# gate checkout or the main CI checkout. DELU_QUEUE_GROUP overrides the group (`rust` is the legacy
+# name for the lane choice, `unit` resolves to `light`) and DELU_QUEUE_LANE=heavy|light overrides the
+# lane. It runs with the caller's working directory and environment. A `heavy` task is capped at 6
+# build jobs and 6 test threads unless the caller set those; a `light` task is capped at 3 and 3 (a
+# larger caller value is clamped, because cargo-cache.sh exports 6); a `gate` task is uncapped. Its
+# output is streamed back here with `pueue follow`, and this script exits with the task's own exit code.
+# Ctrl-C, SIGTERM or SIGHUP kills the queued task before this exits, so a stopped agent does not leave a build running.
 #
 # It runs the command directly, without the queue, when:
 #   - DELU_QUEUED=1, set inside a queued task (a nested call would wait on itself), or
@@ -48,47 +51,226 @@ in_pueue_task() {
   return 1
 }
 
-# The group a command joins: the coordinator's pre-merge gate checkout and the main CI checkout get
-# their own `gate` slot, so a worker build never waits behind a gate or CI run; every other checkout
-# is `rust`. DELU_QUEUE_GROUP overrides both. Matches on the repository root, which for those two
-# worktrees ends in /internal-worktrees/gate or /internal-worktrees/main-ci (a checkout under one still
-# matches); no extra git call.
-queue_group() {
-  if [ -n "${DELU_QUEUE_GROUP:-}" ]; then
-    printf '%s\n' "$DELU_QUEUE_GROUP"
-    return
+# Which worker lane a command belongs to, by what the command is (docs/development/build-queue.md).
+# Prints `heavy` or `light`; anything not recognised is `heavy`, so a new or opaque command (a script,
+# `sh -c …`, an unknown cargo subcommand) serialises on the one heavy slot instead of slipping into a
+# light slot uncounted. A leading `nice [-n N]` and a leading shell (`zsh script.sh …`, the web
+# build's shape) are skipped to reach the real command. The rules, from the 48 h history to 11 Dec
+# 2026 (filtered delu-pad tests: median 23 s, p90 58 s; plain delu-pad clippy: max 39 s; delu-pad
+# clippy --all-targets, full delu-pad tests, release builds, web and APK builds: minutes):
+#   - release (`--release`/`--profile release`) anything, cargo install, cargo xtask (core-wasm
+#     build/clippy): heavy
+#   - cargo build: heavy for delu-pad, the default members or --workspace, light for a small crate
+#   - cargo check (any package) and cargo fmt: light
+#   - cargo clippy: heavy only for delu-pad/default/--workspace with --all-targets, else light
+#   - cargo test: heavy for an unfiltered delu-pad/default/--workspace run, light for a filtered run
+#     or a small crate. A filtered run whose binary is not built yet compiles the crate (p99 about
+#     3 min in the history); it stays light on purpose: capped at 3 jobs it occupies one of two light
+#     slots, while the heavy slot would queue it behind web/APK builds for longer.
+#   - the web, Android, Linux and mac-hot scripts: heavy; android-check.sh: light (a check)
+# No package on the command line is read from the working directory's path (crates/<name>,
+# apps/<name>), which is how a cargo run inside a crate directory names its crate.
+lane_for() {
+  [ "$#" -gt 0 ] || { printf '%s\n' heavy; return; }
+  lf_guard=0
+  while [ "$#" -gt 0 ] && [ "$lf_guard" -lt 4 ]; do
+    lf_guard=$((lf_guard + 1))
+    case ${1##*/} in
+      nice)
+        shift
+        if [ "$#" -ge 1 ] && [ "$1" = -n ]; then
+          if [ "$#" -ge 3 ]; then shift 2; else shift; fi
+        fi
+        ;;
+      sh | bash | zsh)
+        shift
+        if [ "$#" -eq 0 ] || [ "$1" = -c ]; then
+          printf '%s\n' heavy
+          return
+        fi
+        ;;
+      *) break ;;
+    esac
+  done
+  [ "$#" -gt 0 ] || { printf '%s\n' heavy; return; }
+  lf_cmd=$1
+  lf_base=${lf_cmd##*/}
+  case $lf_cmd in
+    */platforms/web/build.sh) printf '%s\n' heavy; return ;;
+  esac
+  case $lf_base in
+    android-check.sh) printf '%s\n' light; return ;;
+    android-build.sh | linux-build.sh | linux-personal.sh | linux-flatpak.sh | linux-distro-matrix.sh | \
+      web-build.sh | mac-hot.sh | ci-local.sh | dagu.sh) printf '%s\n' heavy; return ;;
+  esac
+  [ "$lf_base" = cargo ] || { printf '%s\n' heavy; return; }
+  shift
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --config | --color | -Z)
+        if [ "$#" -ge 2 ]; then shift 2; else shift; fi
+        ;;
+      -*) shift ;;
+      +*) shift ;;
+      *) break ;;
+    esac
+  done
+  [ "$#" -gt 0 ] || { printf '%s\n' heavy; return; }
+  lf_sub=$1
+  shift
+  case $lf_sub in
+    fmt) printf '%s\n' light; return ;;
+    build | check | clippy | test) ;;
+    *) printf '%s\n' heavy; return ;;
+  esac
+  lf_pkgs=
+  lf_big=0
+  lf_filtered=0
+  lf_release=0
+  lf_all=0
+  lf_after=0
+  while [ "$#" -gt 0 ]; do
+    lf_a=$1
+    shift
+    if [ "$lf_after" -eq 1 ]; then
+      case $lf_a in -*) ;; *) lf_filtered=1 ;; esac
+      continue
+    fi
+    case $lf_a in
+      --) lf_after=1 ;;
+      --release) lf_release=1 ;;
+      --all-targets) lf_all=1 ;;
+      --workspace | --all) lf_big=1 ;;
+      -p | --package)
+        if [ "$#" -gt 0 ]; then lf_pkgs="$lf_pkgs $1"; shift; fi
+        ;;
+      --package=*) lf_pkgs="$lf_pkgs ${lf_a#*=}" ;;
+      -p*) lf_pkgs="$lf_pkgs ${lf_a#-p}" ;;
+      --profile)
+        if [ "$#" -gt 0 ]; then
+          if [ "$1" = release ]; then lf_release=1; fi
+          shift
+        fi
+        ;;
+      --profile=*)
+        if [ "${lf_a#*=}" = release ]; then lf_release=1; fi
+        ;;
+      --jobs | -j | --target | --target-dir | --manifest-path | --color | --config | --features | \
+        --bin | --test | --bench | --example)
+        if [ "$#" -gt 0 ]; then shift; fi
+        ;;
+      -*) ;;
+      *)
+        if [ "$lf_sub" = test ]; then lf_filtered=1; fi
+        ;;
+    esac
+  done
+  if [ -z "$lf_pkgs" ]; then
+    case $PWD in
+      */crates/*) lf_rest=${PWD##*/crates/}; lf_pkgs=" ${lf_rest%%/*}" ;;
+      */apps/*) lf_rest=${PWD##*/apps/}; lf_pkgs=" ${lf_rest%%/*}" ;;
+      */xtask | */xtask/*) lf_pkgs=' xtask' ;;
+    esac
   fi
-  case $1 in
-    */internal-worktrees/gate | */internal-worktrees/gate/* | */internal-worktrees/main-ci | */internal-worktrees/main-ci/*)
-      printf '%s\n' gate
+  case " $lf_pkgs " in *" delu-pad "*) lf_big=1 ;; esac
+  if [ -z "$lf_pkgs" ]; then lf_big=1; fi
+  if [ "$lf_release" -eq 1 ]; then printf '%s\n' heavy; return; fi
+  case $lf_sub in
+    check) printf '%s\n' light ;;
+    build)
+      if [ "$lf_big" -eq 1 ]; then printf '%s\n' heavy; else printf '%s\n' light; fi
       ;;
-    *)
-      printf '%s\n' rust
+    clippy)
+      if [ "$lf_big" -eq 1 ] && [ "$lf_all" -eq 1 ]; then printf '%s\n' heavy; else printf '%s\n' light; fi
+      ;;
+    test)
+      if [ "$lf_filtered" -eq 1 ]; then printf '%s\n' light;
+      elif [ "$lf_big" -eq 1 ]; then printf '%s\n' heavy;
+      else printf '%s\n' light; fi
       ;;
   esac
 }
 
-# The worker slot's thread cap: a `rust` task runs with 6 build jobs and 6 test threads unless the
-# caller set them, so one worker check and one gate or CI run stay about 24 threads together on the
-# 18-core reference Mac. A `gate` task is uncapped (CI sets its own 3 per Dagu step). `worker_cap`
-# prints the assignments the dry run reports; `apply_worker_cap` exports the same ones.
+# The group a command joins. Precedence: DELU_QUEUE_GROUP (with the legacy names resolved: `unit` is
+# the old other-project group and is now `light`; `rust` was the one worker group and now falls
+# through to the lane choice, so a checkout still pinning it gets the lane its command belongs to),
+# then DELU_QUEUE_LANE=heavy|light (an unrecognised value is ignored), then the coordinator's gate
+# and main CI checkouts, which keep their own `gate` slot, then the command's lane (`lane_for`).
+# Matches on the repository root, which for those two worktrees ends in /internal-worktrees/gate or
+# /internal-worktrees/main-ci (a checkout under one still matches); no extra git call.
+queue_group() {
+  qg_repo=$1
+  shift
+  if [ -n "${DELU_QUEUE_GROUP:-}" ]; then
+    case $DELU_QUEUE_GROUP in
+      unit) printf '%s\n' light; return ;;
+      rust) ;;
+      *) printf '%s\n' "$DELU_QUEUE_GROUP"; return ;;
+    esac
+  fi
+  case ${DELU_QUEUE_LANE:-} in
+    heavy | light) printf '%s\n' "$DELU_QUEUE_LANE"; return ;;
+  esac
+  case $qg_repo in
+    */internal-worktrees/gate | */internal-worktrees/gate/* | */internal-worktrees/main-ci | */internal-worktrees/main-ci/*)
+      printf '%s\n' gate
+      return
+      ;;
+  esac
+  lane_for "$@"
+}
+
+# Slots a group is created with when it does not exist yet: the two worker lanes are heavy (1) and
+# light (2, docs/development/build-queue.md); gate and any other group get one.
+group_parallel() {
+  case $1 in light) printf '2\n' ;; *) printf '1\n' ;; esac
+}
+
+# The value a lane sets for one cap variable (CARGO_BUILD_JOBS or RUST_TEST_THREADS), or nothing when
+# the caller's value stands. `heavy` fills an unset cap with 6 and keeps a set one. `light` is a
+# ceiling of 3: it fills an unset cap and clamps a larger one, because scripts/cargo-cache.sh exports
+# CARGO_BUILD_JOBS=6 in every repo shell, so without the clamp a light task would run at 6. A `gate`
+# or custom group is uncapped (CI sets its own 3 per Dagu step).
+lane_cap_value() {
+  case $1 in
+    heavy)
+      if [ -z "${2:-}" ]; then printf '6\n'; fi
+      ;;
+    light)
+      case $2 in
+        '' | *[!0-9]*) printf '3\n' ;;
+        *) if [ "$2" -gt 3 ]; then printf '3\n'; fi ;;
+      esac
+      ;;
+  esac
+}
+
+# `worker_cap` prints the assignments the dry run reports; `apply_worker_cap` exports the same ones.
+# Together the worker lanes stay at about 12 threads (heavy 6 + light 3 + light 3) on the 18-core
+# reference Mac, as the old two `rust` slots at 6 each did.
 worker_cap() {
-  [ "$1" = rust ] || return 0
-  [ -n "${CARGO_BUILD_JOBS:-}" ] || printf '%s\n' CARGO_BUILD_JOBS=6
-  [ -n "${RUST_TEST_THREADS:-}" ] || printf '%s\n' RUST_TEST_THREADS=6
+  wc_jobs=$(lane_cap_value "$1" "${CARGO_BUILD_JOBS:-}")
+  if [ -n "$wc_jobs" ]; then printf '%s\n' "CARGO_BUILD_JOBS=$wc_jobs"; fi
+  wc_jobs=$(lane_cap_value "$1" "${RUST_TEST_THREADS:-}")
+  if [ -n "$wc_jobs" ]; then printf '%s\n' "RUST_TEST_THREADS=$wc_jobs"; fi
+  return 0
 }
 
 apply_worker_cap() {
-  [ "$1" = rust ] || return 0
-  [ -n "${CARGO_BUILD_JOBS:-}" ] || CARGO_BUILD_JOBS=6
-  [ -n "${RUST_TEST_THREADS:-}" ] || RUST_TEST_THREADS=6
-  export CARGO_BUILD_JOBS RUST_TEST_THREADS
+  wc_jobs=$(lane_cap_value "$1" "${CARGO_BUILD_JOBS:-}")
+  if [ -n "$wc_jobs" ]; then CARGO_BUILD_JOBS=$wc_jobs; fi
+  wc_jobs=$(lane_cap_value "$1" "${RUST_TEST_THREADS:-}")
+  if [ -n "$wc_jobs" ]; then RUST_TEST_THREADS=$wc_jobs; fi
+  case $1 in
+    heavy | light) export CARGO_BUILD_JOBS RUST_TEST_THREADS ;;
+  esac
 }
 
-if [ "$#" -eq 1 ] && [ "$1" = --print-group ]; then
+if [ "${1:-}" = --print-group ]; then
+  shift
   repo=$(git rev-parse --show-toplevel 2> /dev/null || true)
   [ -n "$repo" ] || repo=$PWD
-  group=$(queue_group "$repo")
+  group=$(queue_group "$repo" "$@")
   printf '%s\n' "$group"
   worker_cap "$group"
   exit 0
@@ -99,7 +281,7 @@ if [ "${DELU_QUEUED:-0}" = 1 ] || [ "${DELU_NO_QUEUE:-0}" = 1 ]; then
 fi
 if [ "$#" -eq 0 ]; then
   echo "usage: scripts/queue.sh <command…>" >&2
-  echo "       scripts/queue.sh --print-group" >&2
+  echo "       scripts/queue.sh --print-group [<command…>]" >&2
   exit 2
 fi
 if in_pueue_task; then
@@ -109,7 +291,7 @@ fi
 repo=$(git rev-parse --show-toplevel 2> /dev/null || true)
 [ -n "$repo" ] || repo=$PWD
 cwd=$PWD
-group=$(queue_group "$repo")
+group=$(queue_group "$repo" "$@")
 apply_worker_cap "$group"
 
 # Wait for a worktree warm in progress. The marker holds the warming script's pid; a marker whose
@@ -139,8 +321,8 @@ if [ -f "$marker" ]; then
   done
 fi
 
-# One daemon call for reachability and the group list; a missing group is created once with the one
-# slot both groups use (rust and gate, docs/development/build-queue.md).
+# One daemon call for reachability and the group list; a missing group is created once with its lane's
+# slot count (heavy and gate one, light two, docs/development/build-queue.md).
 if ! groups=$(pueue --color never group 2> /dev/null); then
   echo "queue: pueued is not reachable; running directly (no queue)" >&2
   run_direct "$@"
@@ -148,7 +330,7 @@ fi
 case $groups in
   *"Group \"$group\""*) ;;
   *)
-    if ! pueue group add "$group" --parallel 1 > /dev/null 2>&1; then
+    if ! pueue group add "$group" --parallel "$(group_parallel "$group")" > /dev/null 2>&1; then
       # Something else may have created it between the two calls.
       groups=$(pueue --color never group 2> /dev/null || true)
       case $groups in

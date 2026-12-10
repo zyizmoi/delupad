@@ -9,15 +9,20 @@
 #      the slot the outer task holds.
 #   2. A separate command (another worktree, another cwd) must wait when its group is full, not run
 #      beside the tasks that fill it (the 5 Dec 2026 incident).
-#   3. A group that does not exist yet is created with one slot, the 8 Dec 2026 decision
-#      (docs/development/build-queue.md).
-# And the group choice: --print-group picks `gate` for the coordinator's gate and main CI worktrees
-# (and anything under them) and `rust` for every other checkout, with DELU_QUEUE_GROUP overriding both.
+#   3. A group that does not exist yet is created with one slot; the worker lanes get their slot counts
+#      instead (`heavy` 1, `light` 2, docs/development/build-queue.md).
+# And the lane choice, checked with --print-group before any daemon call: `gate` for the coordinator's
+# gate and main CI worktrees (and anything under them), otherwise the lane the command belongs to
+# (`heavy` for release builds, full delu-pad tests and clippy-all-targets, the web/Android/Linux
+# scripts and anything unrecognised; `light` for checks, fmt, filtered tests, small crates and plain
+# delu-pad clippy), with DELU_QUEUE_LANE and DELU_QUEUE_GROUP (`rust` = the lane choice, `unit` =
+# `light`) overriding both above the gate. The same section proves the fallbacks that need no daemon:
+# DELU_NO_QUEUE runs directly, and a pueue that cannot be reached (a stub that always fails) does too.
 #
 # It uses throwaway groups, so no repo's or project's tasks are touched. It skips (exit 0) when pueued
 # is unreachable, when pueue/python3 is missing, or when it itself runs inside a pueue task: there every
 # queue call runs directly by design (the ancestor check), so the check would measure nothing. That is
-# also why it is not a CI step. The --print-group checks need no daemon and run before that skip.
+# also why it is not a CI step. The --print-group and fallback checks need no daemon and run before that skip.
 
 set -u
 
@@ -48,12 +53,14 @@ qg_tmp=$(mktemp -d "${TMPDIR:-/tmp}/delu-queue-group.XXXXXX") || {
   echo "test-queue: cannot create a temp dir" >&2
   exit 1
 }
-mkdir -p "$qg_tmp/plain" "$qg_tmp/internal-worktrees/gate" "$qg_tmp/internal-worktrees/main-ci" \
-  "$qg_tmp/internal-worktrees/gatekeeper" "$qg_tmp/nogit/internal-worktrees/gate/sub"
+mkdir -p "$qg_tmp/plain" "$qg_tmp/plain/crates/delu-md" "$qg_tmp/internal-worktrees/gate" \
+  "$qg_tmp/internal-worktrees/main-ci" "$qg_tmp/internal-worktrees/gatekeeper" \
+  "$qg_tmp/nogit/internal-worktrees/gate/sub"
 for qg_repo in plain internal-worktrees/gate internal-worktrees/main-ci internal-worktrees/gatekeeper; do
   git -C "$qg_tmp/$qg_repo" init -q
 done
-qg_rust=$(printf 'rust\nCARGO_BUILD_JOBS=6\nRUST_TEST_THREADS=6')
+qg_heavy=$(printf 'heavy\nCARGO_BUILD_JOBS=6\nRUST_TEST_THREADS=6')
+qg_light=$(printf 'light\nCARGO_BUILD_JOBS=3\nRUST_TEST_THREADS=3')
 
 # expect_print <what> <checkout> <expected output> [NAME=value…]: runs the dry run in a checkout path
 # with a clean queue environment, then with the given assignments.
@@ -62,20 +69,102 @@ expect_print() {
   qg_expected=$2
   qg_dir=$3
   shift 3
-  qg_printed=$(cd "$qg_tmp/$qg_dir" && env -u DELU_QUEUE_GROUP -u DELU_QUEUED -u DELU_NO_QUEUE \
-    -u CARGO_BUILD_JOBS -u RUST_TEST_THREADS "$@" "$root/scripts/queue.sh" --print-group 2>&1) \
+  qg_printed=$(cd "$qg_tmp/$qg_dir" && env -u DELU_QUEUE_GROUP -u DELU_QUEUE_LANE -u DELU_QUEUED \
+    -u DELU_NO_QUEUE -u CARGO_BUILD_JOBS -u RUST_TEST_THREADS "$@" "$root/scripts/queue.sh" --print-group 2>&1) \
     || qg_printed=failed
   if [ "$qg_printed" = "$qg_expected" ]; then qg_rc=0; else qg_rc=1; fi
   check "--print-group $qg_what prints '$(printf '%s' "$qg_expected" | tr '\n' ' ')' (got '$(printf '%s' "$qg_printed" | tr '\n' ' ')')" "$qg_rc"
 }
-expect_print "in a worker checkout" "$qg_rust" plain
+expect_print "in a worker checkout (no command: unknown is heavy)" "$qg_heavy" plain
 expect_print "in the gate worktree" gate internal-worktrees/gate
 expect_print "in the main CI worktree" gate internal-worktrees/main-ci
 expect_print "under the gate worktree" gate nogit/internal-worktrees/gate/sub
-expect_print "in a lookalike checkout" "$qg_rust" internal-worktrees/gatekeeper
-expect_print "with DELU_QUEUE_GROUP=heavy" heavy internal-worktrees/gate DELU_QUEUE_GROUP=heavy
-expect_print "with CARGO_BUILD_JOBS already set" "$(printf 'rust\nRUST_TEST_THREADS=6')" plain \
+expect_print "in a lookalike checkout" "$qg_heavy" internal-worktrees/gatekeeper
+expect_print "with DELU_QUEUE_GROUP=heavy" "$qg_heavy" internal-worktrees/gate DELU_QUEUE_GROUP=heavy
+expect_print "with DELU_QUEUE_GROUP=rust (legacy: the lane choice, no command is heavy)" "$qg_heavy" plain \
+  DELU_QUEUE_GROUP=rust
+expect_print "with DELU_QUEUE_GROUP=unit (legacy: light)" "$qg_light" plain DELU_QUEUE_GROUP=unit
+expect_print "with DELU_QUEUE_LANE=light" "$qg_light" plain DELU_QUEUE_LANE=light
+expect_print "with DELU_QUEUE_LANE=bogus (ignored)" "$qg_heavy" plain DELU_QUEUE_LANE=bogus
+expect_print "with CARGO_BUILD_JOBS already set" "$(printf 'heavy\nRUST_TEST_THREADS=6')" plain \
   CARGO_BUILD_JOBS=2
+
+# expect_lane <what> <checkout> <expected output> [NAME=value … ::] <command…>: the dry run for a
+# command, with a clean queue environment plus the given assignments before the :: separator.
+expect_lane() {
+  qg_what=$1
+  qg_dir=$2
+  qg_expected=$3
+  shift 3
+  qg_env=
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      *=*) qg_env="$qg_env $1"; shift ;;
+      *) break ;;
+    esac
+  done
+  if [ "$#" -gt 0 ] && [ "$1" = :: ]; then shift; fi
+  # shellcheck disable=SC2086 # qg_env is a list of NAME=value assignments on purpose
+  qg_printed=$(cd "$qg_tmp/$qg_dir" && env -u DELU_QUEUE_GROUP -u DELU_QUEUE_LANE -u DELU_QUEUED \
+    -u DELU_NO_QUEUE -u CARGO_BUILD_JOBS -u RUST_TEST_THREADS $qg_env \
+    "$root/scripts/queue.sh" --print-group "$@" 2>&1) || qg_printed=failed
+  if [ "$qg_printed" = "$qg_expected" ]; then qg_rc=0; else qg_rc=1; fi
+  check "--print-group $qg_what prints '$(printf '%s' "$qg_expected" | tr '\n' ' ')' (got '$(printf '%s' "$qg_printed" | tr '\n' ' ')')" "$qg_rc"
+}
+expect_lane "cargo check -p delu-pad" plain "$qg_light" cargo check -p delu-pad
+expect_lane "cargo check (no package)" plain "$qg_light" cargo check
+expect_lane "cargo fmt" plain "$qg_light" cargo fmt --all
+expect_lane "cargo build --release -p delu-pad" plain "$qg_heavy" cargo build --release -p delu-pad
+expect_lane "cargo build -p delu-pad" plain "$qg_heavy" cargo build -p delu-pad
+expect_lane "cargo build (no package: the default members)" plain "$qg_heavy" cargo build
+expect_lane "cargo build -p delu-md" plain "$qg_light" cargo build -p delu-md
+expect_lane "cargo test -p delu-pad (full)" plain "$qg_heavy" cargo test -p delu-pad
+expect_lane "cargo test -p delu-pad <filter>" plain "$qg_light" cargo test -p delu-pad some_filter
+expect_lane "cargo test -p delu-pad --bin delu-pad <filter> -- --nocapture" plain "$qg_light" \
+  cargo test -p delu-pad --bin delu-pad some_filter -- --nocapture
+expect_lane "cargo test -p delu-pad --release <filter>" plain "$qg_heavy" \
+  cargo test -p delu-pad --release some_filter
+expect_lane "cargo test -p delu-md (small crate, full)" plain "$qg_light" cargo test -p delu-md
+expect_lane "cargo test --workspace" plain "$qg_heavy" cargo test --workspace
+expect_lane "cargo test in crates/delu-md (package from the path)" plain/crates/delu-md "$qg_light" cargo test
+expect_lane "cargo clippy -p delu-pad --all-targets" plain "$qg_heavy" cargo clippy -p delu-pad --all-targets
+expect_lane "cargo clippy --all-targets (no package)" plain "$qg_heavy" cargo clippy --all-targets
+expect_lane "cargo clippy -p delu-pad (plain)" plain "$qg_light" cargo clippy -p delu-pad
+expect_lane "cargo clippy -p delu-md --all-targets" plain "$qg_light" cargo clippy -p delu-md --all-targets
+expect_lane "cargo xtask core-wasm clippy" plain "$qg_heavy" cargo xtask core-wasm clippy
+expect_lane "cargo install x" plain "$qg_heavy" cargo install x
+expect_lane "cargo doc -p delu-md (unrecognised subcommand is heavy)" plain "$qg_heavy" cargo doc -p delu-md
+expect_lane "android-build.sh" plain "$qg_heavy" "$qg_tmp/plain/scripts/android-build.sh" --personal
+expect_lane "android-check.sh" plain "$qg_light" "$qg_tmp/plain/scripts/android-check.sh"
+expect_lane "the web build (zsh …/platforms/web/build.sh)" plain "$qg_heavy" zsh "$qg_tmp/plain/platforms/web/build.sh"
+expect_lane "linux-build.sh" plain "$qg_heavy" "$qg_tmp/plain/scripts/linux-build.sh"
+expect_lane "an opaque sh -c" plain "$qg_heavy" sh -c 'cargo check -p delu-md'
+expect_lane "an unknown command" plain "$qg_heavy" /usr/bin/some-tool run
+expect_lane "cargo check in the gate worktree (gate wins over the lane)" internal-worktrees/gate gate \
+  cargo check -p delu-md
+expect_lane "DELU_QUEUE_LANE=light over a release build" plain "$qg_light" \
+  DELU_QUEUE_LANE=light :: cargo build --release -p delu-pad
+expect_lane "DELU_QUEUE_GROUP=rust over cargo check (the alias classifies)" plain "$qg_light" \
+  DELU_QUEUE_GROUP=rust :: cargo check -p delu-md
+expect_lane "a light cap clamps CARGO_BUILD_JOBS=6 (the cargo-cache.sh default)" plain "$qg_light" \
+  CARGO_BUILD_JOBS=6 :: cargo check -p delu-md
+expect_lane "a light cap keeps CARGO_BUILD_JOBS=2" plain "$(printf 'light\nRUST_TEST_THREADS=3')" \
+  CARGO_BUILD_JOBS=2 :: cargo check -p delu-md
+
+# The fallbacks, with no daemon: DELU_NO_QUEUE runs the command directly, and so does an unreachable
+# pueued (a stub first on PATH that always fails; queue.sh must never break a build on the queue).
+mkdir -p "$qg_tmp/fakebin"
+printf '#!/bin/sh\nexit 1\n' > "$qg_tmp/fakebin/pueue"
+chmod +x "$qg_tmp/fakebin/pueue"
+qg_direct=$(cd "$qg_tmp/plain" && env -u DELU_QUEUE_GROUP -u DELU_QUEUE_LANE -u DELU_QUEUED \
+  DELU_NO_QUEUE=1 "$root/scripts/queue.sh" sh -c 'echo direct-ran' 2>&1) || qg_direct=failed
+case $qg_direct in *direct-ran*) qg_rc=0 ;; *) qg_rc=1 ;; esac
+check "DELU_NO_QUEUE=1 runs directly (got '$qg_direct')" "$qg_rc"
+qg_direct=$(cd "$qg_tmp/plain" && env -u DELU_QUEUE_GROUP -u DELU_QUEUE_LANE -u DELU_QUEUED \
+  -u DELU_NO_QUEUE PATH="$qg_tmp/fakebin:$PATH" "$root/scripts/queue.sh" sh -c 'echo fallback-ran' 2>&1) \
+  || qg_direct=failed
+case $qg_direct in *fallback-ran*) qg_rc=0 ;; *) qg_rc=1 ;; esac
+check "an unreachable pueued runs directly (got '$qg_direct')" "$qg_rc"
 rm -rf "$qg_tmp"
 if [ "$fail" -ne 0 ]; then
   echo "test-queue: FAILED" >&2
@@ -234,8 +323,8 @@ overlap_rc=$?
 check "the separate command did not start before the outer task ended" "$overlap_rc"
 
 # A group that does not exist yet is created the way a new machine gets it. The first call goes through
-# queue.sh's own creation path, and the finished task's group must have the single slot of the owner's
-# 8 Dec 2026 decision (docs/development/build-queue.md).
+# queue.sh's own creation path, and a custom group must get one slot; the worker lanes get theirs by
+# name (`heavy` 1, `light` 2), which the live flip sets explicitly (docs/development/build-queue.md).
 auto_rc=0
 DELU_QUEUE_GROUP=$auto_group "$root/scripts/queue.sh" true > /dev/null 2>&1 || auto_rc=1
 check "queue.sh runs a task in a group it creates" "$auto_rc"
