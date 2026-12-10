@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd_s, kg_plum, mono, num, sample};
 use super::compass;
 use super::scene::Filter;
-use super::{ExpandedRow, Mode, PanelFilter, PanelPreview, UndoToast, day_month};
+use super::{ExpandedRow, PanelFilter, PanelPreview, UndoToast, day_month};
 use crate::app::Workspace;
 use crate::delu_graph::core::ProposalCard;
 use crate::delu_theme::Token;

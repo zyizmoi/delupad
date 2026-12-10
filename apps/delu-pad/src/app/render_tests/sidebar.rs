@@ -12,8 +12,8 @@ use crate::app::View;
 use crate::delu_graph::ui::Mode;
 use gpui::{TestAppContext, VisualTestContext, point, px};
 
-/// The sheet's Graph control leaves the note; a transient sheet does not come back when the note
-/// does. Tensions inherits no note layer either.
+/// The sheet's Show in graph control leaves the note; a transient sheet does not come back when the
+/// note does. Tensions inherits no note layer either.
 #[gpui::test]
 fn opening_the_graph_from_the_connections_sheet_clears_the_note_sheet(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -21,8 +21,8 @@ fn opening_the_graph_from_the_connections_sheet_clears_the_note_sheet(cx: &mut T
     ws.update(cx, |w, cx| w.gx_show_connections(cx));
     draw(cx, &ws, (390., 844.));
     let b = cx
-        .debug_bounds("cx-open-graph")
-        .expect("the Connections sheet's Graph control");
+        .debug_bounds("cx-show-in-graph")
+        .expect("the Connections sheet's Show in graph control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     draw_until_view(
         cx,
