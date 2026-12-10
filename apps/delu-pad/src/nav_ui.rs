@@ -335,8 +335,6 @@ impl Workspace {
                 }
                 Place::Trash => ("bin", String::new()),
                 Place::Settings => ("settings-gear", String::new()),
-                Place::Today => ("today", String::new()),
-                Place::Inbox => ("inbox", String::new()),
                 Place::Pinned => ("pin-tack", String::new()),
             };
             let title = self.place_title(place);

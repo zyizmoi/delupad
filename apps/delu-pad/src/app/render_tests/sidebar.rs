@@ -1,4 +1,4 @@
-//! Sidebar slide, page measure, crumbs, connections sheet/pill and Today pages.
+//! Sidebar slide, page measure, crumbs, connections sheet/pill and the Today/Inbox sections.
 //!
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
@@ -557,7 +557,7 @@ fn the_bar_glides_with_the_pane_and_hands_the_toggle_over_in_place(cx: &mut Test
 /// The owner's native close (6 Dec 2026): the sidebar's grey room stayed at full width while its
 /// contents slid off and were clipped, the page's title and table printed on that grey, and the
 /// page's bar (the pair and the title) slid into the traffic lights. Frame by frame at 1440 and
-/// 1000, on the Today page and on a note, opening and closing in 16 ms steps:
+/// 1000, on the Pinned page and on a note, opening and closing in 16 ms steps:
 /// - the panel's painted right edge is the drawer's edge: it moves with the move's progress, and
 ///   the panel's background is that box (not a surface left behind);
 /// - the page's paper starts at or left of that edge and ends at the window's right (the freed
@@ -569,8 +569,8 @@ fn the_bar_glides_with_the_pane_and_hands_the_toggle_over_in_place(cx: &mut Test
 #[gpui::test]
 fn the_sidebar_panel_and_the_page_move_as_one_surface(cx: &mut TestAppContext) {
     for width in [1440., 1000.] {
-        for quick in [true, false] {
-            sidebar_frames_keep_their_edge(cx, width, quick);
+        for pinned in [true, false] {
+            sidebar_frames_keep_their_edge(cx, width, pinned);
         }
     }
 }
@@ -919,18 +919,22 @@ fn the_touch_sidebar_answers_where_it_paints_through_its_slide(cx: &mut TestAppC
         cx.debug_bounds("sb-settings").is_none(),
         "the sidebar starts hidden"
     );
-    // the row the tap will take: a note that is not the open one
-    let (id, before) = ws.read_with(cx, |w, _| {
-        (
-            w.entries
-                .iter()
-                .find(|e| Some(&e.id) != w.current.as_ref())
-                .map(|e| e.id.clone())
-                .expect("another note"),
-            w.current.clone(),
-        )
+    // the row the tap will take: a Today section note that is not the open one (the tree's
+    // own rows sit below the sections, under the fold at this height)
+    let (id, before) = ws.update(cx, |w, cx| {
+        let single = w.store.shown_tops().len() <= 1;
+        w.sync_sidebar_model(single);
+        let id = w.sidebar_model.quick[0]
+            .iter()
+            .filter_map(|ix| w.entries.get(*ix))
+            .find(|e| Some(&e.id) != w.current.as_ref())
+            .map(|e| e.id.clone())
+            .expect("another Today note");
+        let before = w.current.clone();
+        let _ = cx;
+        (id, before)
     });
-    let sel: &'static str = Box::leak(format!("tr-doc-{id}").into_boxed_str());
+    let sel: &'static str = Box::leak(format!("tr-today-note-{id}").into_boxed_str());
     // open it: the first frame of the move, then a frozen moment a fifth of the way in
     ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
     draw(cx, &ws, (1100., 800.));
@@ -1099,4 +1103,149 @@ fn the_phone_links_button_toggles_connections(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.gx.note_connections),
         "the click opened Connections"
     );
+}
+
+/// Ux-simplify slice 9: Today and Inbox are capped sections in the desktop sidebar — a
+/// header (title + count), five note rows, then "Show all" expanding in place. A section
+/// note row opens its note; no page is involved.
+#[gpui::test]
+fn today_and_inbox_are_capped_sidebar_sections(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..7)
+        .map(|i| (format!("Note {i}"), format!("# Note {i}\n\nWords {i}.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let (today, last_today) = ws.read_with(cx, |w, _| {
+        let today = w.sidebar_model.quick[0].clone();
+        let last = today
+            .get(6)
+            .and_then(|ix| w.entries.get(*ix))
+            .map(|e| e.id.clone())
+            .expect("a seventh Today note");
+        assert_eq!(today.len(), 7, "all seven notes were edited today");
+        assert_eq!(
+            w.sidebar_model.quick[1].len(),
+            7,
+            "loose notes are the Inbox"
+        );
+        (today, last)
+    });
+    let _ = today;
+    for ix in 0..5 {
+        assert!(
+            cx.update(|window, _| window.debug_bounds(&format!("dl-quick-today-note-{ix}")))
+                .is_some(),
+            "Today note {ix} under the cap"
+        );
+        assert!(
+            cx.update(|window, _| window.debug_bounds(&format!("dl-quick-inbox-note-{ix}")))
+                .is_some(),
+            "Inbox note {ix} under the cap"
+        );
+    }
+    assert!(
+        cx.debug_bounds("dl-quick-today-note-5").is_none(),
+        "the sixth Today note waits for Show all"
+    );
+    assert!(cx.debug_bounds("dl-quick-show-all-Today").is_some());
+    assert!(cx.debug_bounds("dl-quick-show-all-Inbox").is_some());
+    // Show all expands the section in place: the note stays open, no page opens
+    let show_all = cx
+        .debug_bounds("dl-quick-show-all-Today")
+        .expect("Show all");
+    cx.simulate_click(show_all.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("dl-quick-today-note-5").is_some(),
+        "expanded past the cap"
+    );
+    assert!(cx.debug_bounds("dl-quick-today-note-6").is_some());
+    assert!(cx.debug_bounds("dl-quick-show-all-Today").is_none());
+    assert!(ws.read_with(cx, |w, _| w.shell.quick_expanded[0]));
+    // a section note row opens its note
+    let row = cx
+        .debug_bounds("dl-quick-today-note-6")
+        .expect("the seventh Today note row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.current.as_deref(), Some(last_today.as_str()));
+    });
+}
+
+/// Ux-simplify slice 9: the Inbox section is absent at 0 (it teaches filing by vanishing);
+/// Today stays drawn. Filing the last loose note makes Inbox go.
+#[gpui::test]
+fn the_inbox_section_is_absent_at_zero(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = ["Alpha", "Beta"]
+        .into_iter()
+        .map(|n| (format!("Essays/{n}"), format!("# {n}\n\nWords.\n")))
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert!(w.sidebar_model.quick[1].is_empty(), "nothing is unfiled");
+        assert!(!w.sidebar_model.quick[0].is_empty(), "Today has the notes");
+    });
+    assert!(
+        cx.debug_bounds("dl-quick-Inbox").is_none(),
+        "no Inbox section at zero"
+    );
+    assert!(
+        cx.debug_bounds("dl-quick-Today").is_some(),
+        "the Today section stays"
+    );
+}
+
+/// Ux-simplify slice 9 (F02 regression): Pinned keeps its page — the sidebar row opens it,
+/// its note rows open notes, and Back returns to it.
+#[gpui::test]
+fn the_pinned_page_still_opens_from_the_sidebar(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    let note = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    ws.update(cx, |w, cx| w.toggle_pin(&note, cx));
+    draw(cx, &ws, (1440., 900.));
+    let row = cx.debug_bounds("dl-quick-Pinned").expect("the Pinned row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| assert_eq!(w.view, View::Pinned));
+    assert!(
+        cx.debug_bounds("pinned-heading").is_some(),
+        "the Pinned page"
+    );
+    let note_row = cx
+        .debug_bounds("pinned-row")
+        .expect("the pinned note's row");
+    cx.simulate_click(note_row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Doc);
+        assert_eq!(w.current.as_deref(), Some(note.as_str()));
+    });
+    cx.simulate_keystrokes("cmd-[");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, View::Pinned, "Back returns to Pinned")
+    });
 }
