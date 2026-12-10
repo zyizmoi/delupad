@@ -1443,6 +1443,7 @@ fn live_group_states(cx: &mut TestAppContext) {
             score: 0.9,
             quote: "Cities copy the same parking quota.".to_owned(),
             hit_text: "Cities copy the same parking quota.".to_owned(),
+            cut: false,
         }];
         cx.notify();
         w.sync.embed = crate::delu_sync::EmbedPhase::Ready;
@@ -1551,6 +1552,7 @@ fn live_not_related_removes_the_hit(cx: &mut TestAppContext) {
             score: 0.9,
             quote: hit_text.to_owned(),
             hit_text: hit_text.to_owned(),
+            cut: false,
         }];
         cx.notify();
     });
@@ -2372,4 +2374,137 @@ fn tension_compare_in_panel(cx: &mut TestAppContext) {
         text.contains("Pick the dull tool and keep it for ten years."),
         "the note's own words are untouched: {text}"
     );
+}
+
+/// Slice E follow-up: a quoted passage cut at the cap is shown as an excerpt — marked
+/// with an ellipsis where it is cut — while the quote itself stays verbatim, so Open
+/// still selects exactly the quoted words (no ellipsis in the needle).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_cut_passage_quote_shows_an_ellipsis_but_opens_verbatim(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::{LiveHit, LiveQuery};
+    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    set_for_test(Some(MeaningSearch::Ready));
+    let full = "Cities copy the same parking quota into every street and every suburb \
+until the streets themselves repeat the same rule back to anyone who reads them \
+closely enough to notice the pattern holding across the whole map and beyond it \
+into the next valley where the same quota returns again unchanged by anything \
+the valley does differently at all.";
+    let cut_at = full[..240].rfind(' ').expect("a word boundary");
+    let quote = full[..cut_at].to_owned();
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Essays/Parking".to_owned(),
+                "# Parking\n\nCities copy the same parking quota.\n".to_owned(),
+            ),
+            (
+                "Essays/Newsletter".to_owned(),
+                format!("# Newsletter\n\n{full}\n"),
+            ),
+        ],
+    );
+    // Settle the startup listing parsed, as the slice A navigation tests do: left
+    // alone it can land back on the folder page after a later draw.
+    ws.update(cx, |w, cx| {
+        #[cfg(not(target_family = "wasm"))]
+        w.store.end_loading(Vec::new());
+        let listed = w.store.list();
+        w.entries.set(listed);
+        w.sort();
+        cx.notify();
+    });
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == "Essays/Parking.md")
+            .map(|e| e.id.clone())
+            .expect("Parking is listed")
+    });
+    let newsletter = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.rel == "Essays/Newsletter.md")
+            .map(|e| e.id.clone())
+            .expect("Newsletter is listed")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    let (note, other) = ws.read_with(cx, |w, _| {
+        let note = w.reader.path.clone().expect("a note is open");
+        let other = w
+            .entries
+            .iter()
+            .find(|e| e.meta.rel == "Essays/Newsletter.md")
+            .map(|e| e.meta.rel.clone())
+            .expect("a second note");
+        (note, other)
+    });
+    ws.update(cx, |w, cx| {
+        w.gx.live_for = Some(LiveQuery {
+            note_rel: note.clone(),
+            block: 0,
+            hash: delu_graph::content_hash("Cities copy the same parking quota."),
+            text: "Cities copy the same parking quota.".to_owned(),
+            due_ms: 0,
+            done: true,
+            finished: false,
+        });
+        w.gx.live_hits = vec![LiveHit {
+            key: delu_graph::NoteKey::new(&other).expect("a note key"),
+            block: 1,
+            bytes: 0..10,
+            score: 0.9,
+            quote: quote.clone(),
+            hit_text: full.to_owned(),
+            cut: true,
+        }];
+        cx.notify();
+        w.sync.embed = crate::delu_sync::EmbedPhase::Ready;
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("gx-live-quote-0").is_some(),
+        "the cut passage is quoted at 1440"
+    );
+    assert_inside(cx, "gx-panel", "gx-live-quote-0");
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("gx-live-quote-0").is_some(),
+        "the cut passage is quoted at 390"
+    );
+    draw(cx, &ws, (1440., 900.));
+    let row = cx
+        .debug_bounds("gx-live-hit-0")
+        .expect("the hit row previews in place");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let open = cx
+        .debug_bounds("gx-preview-open")
+        .expect("the preview's Open button");
+    cx.simulate_click(open.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert_eq!(w.current.as_deref(), Some(newsletter.as_str()));
+        let ed = w.editor.clone().expect("the opened note's editor");
+        let e = ed.read(cx);
+        let (a, h) = (e.core.sel.anchor, e.core.sel.head);
+        let text = e
+            .core
+            .text_of(a.block)
+            .map(|t| t.text.clone())
+            .expect("the block's text");
+        assert_eq!(
+            text.get(a.offset..h.offset).unwrap_or(""),
+            quote,
+            "Open selects the verbatim quote: the ellipsis is display only"
+        );
+    });
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    set_for_test(None);
 }
