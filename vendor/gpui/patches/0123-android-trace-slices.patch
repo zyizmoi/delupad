@@ -1,0 +1,458 @@
+A frame's phases as ATrace sections on Android (delu 0123)
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
+index 6fe0ef32f87ef1ebdd70ab1e5685d01965b9c119..c66b07ff00e4f7332e02752358a311123683365b 100644
+--- a/crates/gpui/Cargo.toml
++++ b/crates/gpui/Cargo.toml
+@@ -37,6 +37,10 @@ leak-detection = []
+ # delu: per-view render and cache-reuse counters for the perf harness (render_counts.rs). Only the
+ # app's `devtools` feature turns it on.
+ render-counts = []
++# delu: named sections for a frame's phases on the platform's trace (trace_slice.rs, vendor patch
++# 0123). On Android they become ATrace slices, which Perfetto records. Only the app's `perf-hud`
++# and `trace-slices` features turn it on, so a release build has none of the calls.
++trace-slices = []
+ # delu: record debug-selector bounds and hit tests in the last frame, without debug assertions.
+ # Only the app's `debug-api` feature (quick web builds) turns it on.
+ debug-selectors = []
+diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+index f288a0209c8974f75af07ff0f7274d2ac0149068..d0e226d3a3af03be20385e327f3d2e1d126b5d5f 100644
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -63,6 +63,8 @@ mod util;
+ mod view;
+ #[cfg(feature = "render-counts")]
+ pub mod render_counts;
++#[cfg(feature = "trace-slices")]
++pub mod trace_slice;
+ mod window;
+ 
+ #[cfg(feature = "profiler")]
+diff --git a/crates/gpui/src/trace_slice.rs b/crates/gpui/src/trace_slice.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..93d6421db5df4c498ba07c0e59ffa4d3db77709c
+--- /dev/null
++++ b/crates/gpui/src/trace_slice.rs
+@@ -0,0 +1,84 @@
++//! delu 0123: named sections on the platform's tracing timeline, so a trace shows what a frame
++//! spends its time on.
++//!
++//! The Perf HUD's ring (vendor patch 0099) times a frame's phases, but only the app can read it:
++//! the phone trace of a 120 fps scroll held 1,355 presents and not one slice from `android_main`,
++//! so the stretch that fell to 62 fps could not be told apart from layout, paint or the GPU. A
++//! [`Scope`] becomes an ATrace section on Android (`gpui_android/atrace.rs`), which Perfetto
++//! records on the drawing thread's track beside the Vulkan and BufferQueue slices Android already
++//! emits.
++//!
++//! What keeps it free when nothing is recording:
++//!
++//! - [`frame_begin`] asks the sink once per frame (`ATrace_isEnabled`, a flag read) and remembers
++//!   the answer for the thread, so one section costs a thread-local read and a branch.
++//! - With no sink installed, or nothing recording, no call reaches the platform.
++//! - The module is behind the `trace-slices` feature, which only the app's `perf-hud` and
++//!   `trace-slices` features turn on, so a release build has none of these calls at all.
++//!
++//! Names are `&'static CStr` literals: the platform copies the name at `begin`, so a name built per
++//! frame would only add work for nothing.
++
++use std::cell::Cell;
++use std::ffi::CStr;
++use std::sync::OnceLock;
++
++/// What a platform's tracing backend does with one section.
++pub trait TraceSink: Send + Sync {
++    /// Whether the platform is recording sections right now.
++    fn is_enabled(&self) -> bool;
++    /// Opens a section named `name` on the calling thread.
++    fn begin(&self, name: &'static CStr);
++    /// Closes the innermost section on the calling thread.
++    fn end(&self);
++}
++
++static SINK: OnceLock<&'static dyn TraceSink> = OnceLock::new();
++
++thread_local! {
++    /// The sink this thread's frame records to, or `None`. Set once per frame by [`frame_begin`].
++    static FRAME_SINK: Cell<Option<&'static dyn TraceSink>> = const { Cell::new(None) };
++}
++
++/// Installs a platform's sink. The first call wins and later ones are ignored, so a platform
++/// installs it from whichever entry point comes first.
++pub fn install(sink: &'static dyn TraceSink) {
++    let _ = SINK.set(sink);
++}
++
++/// Starts a traced frame: asks the sink whether it is recording, once, and remembers the answer on
++/// this thread. Called at the top of a draw; the present that follows the draw is part of the same
++/// frame, so its sections are recorded too.
++pub fn frame_begin() {
++    let sink = SINK.get().copied().filter(|sink| sink.is_enabled());
++    FRAME_SINK.with(|cell| cell.set(sink));
++}
++
++/// A section open on the calling thread until it is dropped.
++pub struct Scope {
++    sink: Option<&'static dyn TraceSink>,
++}
++
++impl Scope {
++    /// Opens `name` when this frame is traced; otherwise this is an empty value.
++    fn new(name: &'static CStr) -> Self {
++        let sink = FRAME_SINK.with(Cell::get);
++        if let Some(sink) = sink {
++            sink.begin(name);
++        }
++        Self { sink }
++    }
++}
++
++impl Drop for Scope {
++    fn drop(&mut self) {
++        if let Some(sink) = self.sink {
++            sink.end();
++        }
++    }
++}
++
++/// Opens a section; see [`Scope`].
++pub fn scope(name: &'static CStr) -> Scope {
++    Scope::new(name)
++}
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 62555b483a30dd690b4c77dc4fdac36acd616438..28bd0707a9b1b9f002fa30316f06549007fa826c 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -4282,6 +4282,10 @@ impl Window {
+     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+         #[cfg(feature = "render-counts")]
+         crate::render_counts::draw(); // delu:
++        // delu: one `ATrace_isEnabled` for this frame; every section below and in the present that
++        // follows reads the answer the thread remembered (vendor patch 0123).
++        #[cfg(feature = "trace-slices")]
++        crate::trace_slice::frame_begin();
+         // Drain every draw in profiler builds so a previous frame's
+         // first-invalidation timestamp can't be attributed to this one.
+         #[cfg(feature = "profiler")]
+@@ -4508,11 +4512,17 @@ impl Window {
+         };
+         #[cfg(feature = "profiler")]
+         let present_start = Instant::now();
++        // delu: the platform draw (scene walk, submissions, compositor hand-off) as one section;
++        // the renderer's own sections nest inside it (vendor patch 0123).
++        #[cfg(feature = "trace-slices")]
++        let present_scope = crate::trace_slice::scope(c"gpui.present");
+         if self.present_in_transaction.take() {
+             self.platform_window.draw_in_transaction(&self.rendered_frame.scene);
+         } else {
+             self.platform_window.draw(&self.rendered_frame.scene);
+         }
++        #[cfg(feature = "trace-slices")]
++        drop(present_scope);
+         #[cfg(feature = "render-counts")]
+         crate::render_counts::frame_presented(draw_started.elapsed(), scene);
+         #[cfg(feature = "profiler")]
+@@ -4581,6 +4591,9 @@ impl Window {
+     fn draw_roots(&mut self, cx: &mut App) {
+         #[cfg(feature = "render-counts")]
+         let frame_start = crate::render_counts::frame_begin(); // delu: Perf HUD
++        // delu: the three phases the Perf HUD times, as trace sections (vendor patch 0123).
++        #[cfg(feature = "trace-slices")]
++        let frame_scope = crate::trace_slice::scope(c"gpui.frame");
+         self.invalidator.set_phase(DrawPhase::Prepaint);
+         self.tooltip_bounds.take();
+ 
+@@ -4613,10 +4626,16 @@ impl Window {
+         let scale_factor = self.scale_factor();
+         #[cfg(any(feature = "profiler", feature = "render-counts"))]
+         let request_layout_start = Instant::now();
++        #[cfg(feature = "trace-slices")]
++        let roots_scope = crate::trace_slice::scope(c"gpui.roots");
+         let mut root_element = self.root.as_ref().unwrap().clone().into_any_element();
+         let root_layout_id = root_element.request_layout(self, cx);
++        #[cfg(feature = "trace-slices")]
++        drop(roots_scope);
+         #[cfg(any(feature = "profiler", feature = "render-counts"))]
+         let prepaint_start = Instant::now();
++        #[cfg(feature = "trace-slices")]
++        let prepaint_scope = crate::trace_slice::scope(c"gpui.prepaint");
+         self.layout_engine
+             .as_mut()
+             .unwrap()
+@@ -4654,8 +4673,12 @@ impl Window {
+         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+ 
+         // Now actually paint the elements.
++        #[cfg(feature = "trace-slices")]
++        drop(prepaint_scope);
+         #[cfg(any(feature = "profiler", feature = "render-counts"))]
+         let paint_start = Instant::now();
++        #[cfg(feature = "trace-slices")]
++        let paint_scope = crate::trace_slice::scope(c"gpui.paint");
+         self.invalidator.set_phase(DrawPhase::Paint);
+         root_element.paint(self, cx);
+ 
+@@ -4682,6 +4705,10 @@ impl Window {
+                 prepaint: paint_start.duration_since(prepaint_start),
+                 paint: Instant::now().duration_since(paint_start),
+             });
++        #[cfg(feature = "trace-slices")]
++        drop(paint_scope);
++        #[cfg(feature = "trace-slices")]
++        drop(frame_scope);
+         #[cfg(feature = "render-counts")]
+         if let Some(frame_start) = frame_start {
+             crate::render_counts::frame_painted(
+diff --git a/crates/gpui_platform_android/Cargo.toml b/crates/gpui_platform_android/Cargo.toml
+index 6bbd7882582a68a71f7b68e6996f35ac4a2463c5..c8c3b2272962c18d26ced988f6daef97b6b3aa2a 100644
+--- a/crates/gpui_platform_android/Cargo.toml
++++ b/crates/gpui_platform_android/Cargo.toml
+@@ -15,6 +15,9 @@ doctest = false
+ [features]
+ default = []
+ test-support = ["gpui/test-support"]
++# delu: ATrace sections for the frame's phases (vendor patch 0123). The platform installs the sink
++# and `gpui`/`gpui_wgpu` open the sections; only the app's `trace-slices` feature turns it on.
++trace-slices = ["gpui/trace-slices", "gpui_renderer_wgpu/trace-slices"]
+ 
+ [target.'cfg(target_os = "android")'.dependencies]
+ gpui.workspace = true
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+index 838324639ddfc050f2da2a85ebb2dbb740159be2..b8301eaadfa83185f0ef8ac171504d8dcb809dd2 100644
+--- a/crates/gpui_platform_android/src/android.rs
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -3,6 +3,8 @@
+ // them under `crate::android::*` so the `Platform` impl in `platform.rs` can
+ // say `super::AndroidWindow` etc.
+ mod app;
++#[cfg(feature = "trace-slices")]
++mod atrace;
+ mod bell;
+ mod clipboard;
+ mod dispatcher;
+diff --git a/crates/gpui_platform_android/src/android/atrace.rs b/crates/gpui_platform_android/src/android/atrace.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..eeeb8194762659661adc964554669dcfae96f99f
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/atrace.rs
+@@ -0,0 +1,97 @@
++//! delu 0123: ATrace sections for a frame's phases.
++//!
++//! `ATrace_beginSection` and `ATrace_endSection` (NDK `android/trace.h`, API 23+, in
++//! `libandroid.so`) are what Android's tracing records: a begin/end pair becomes a slice named
++//! after the section on the calling thread's track, beside the Vulkan, BufferQueue and input
++//! slices the platform already emits. This is the sink `gpui::trace_slice` calls; the sections
++//! themselves are opened by `gpui` (the draw phases) and `gpui_wgpu` (acquire, scene, upload,
++//! encode, submit, present), so the phone's Perfetto trace can name what a slow frame spent its
++//! time on instead of showing one anonymous gap on `android_main`.
++//!
++//! The entry points are `dlsym`-ed, like ADPF in `performance_hint.rs`, so the app needs no
++//! tracing header and a build without them installs nothing. `ATrace_isEnabled` is asked once per
++//! frame by `gpui::trace_slice::frame_begin`; with tracing off, no section is opened and the calls
++//! below never run.
++
++use std::ffi::{CStr, c_char, c_int, c_void};
++use std::sync::OnceLock;
++
++type IsEnabled = unsafe extern "C" fn() -> bool;
++type Begin = unsafe extern "C" fn(*const c_char);
++type End = unsafe extern "C" fn();
++
++const RTLD_NOW: c_int = 2;
++
++#[link(name = "dl")]
++unsafe extern "C" {
++    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
++    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
++}
++
++struct Symbols {
++    is_enabled: IsEnabled,
++    begin: Begin,
++    end: End,
++}
++
++/// Resolves the trace entry points once.
++fn symbols() -> Option<&'static Symbols> {
++    static SYMBOLS: OnceLock<Option<Symbols>> = OnceLock::new();
++    SYMBOLS
++        .get_or_init(|| {
++            // SAFETY: libandroid.so is loaded in every Android process, the literals outlive the
++            // calls, and the handle stays open for the process's life. Each cast only runs for a
++            // symbol dlsym found, whose signature is the NDK's android/trace.h.
++            unsafe {
++                let handle = dlopen(c"libandroid.so".as_ptr(), RTLD_NOW);
++                if handle.is_null() {
++                    return None;
++                }
++                let get = |name: &CStr| dlsym(handle, name.as_ptr());
++                let is_enabled = get(c"ATrace_isEnabled");
++                let begin = get(c"ATrace_beginSection");
++                let end = get(c"ATrace_endSection");
++                if is_enabled.is_null() || begin.is_null() || end.is_null() {
++                    return None;
++                }
++                Some(Symbols {
++                    is_enabled: std::mem::transmute::<*mut c_void, IsEnabled>(is_enabled),
++                    begin: std::mem::transmute::<*mut c_void, Begin>(begin),
++                    end: std::mem::transmute::<*mut c_void, End>(end),
++                })
++            }
++        })
++        .as_ref()
++}
++
++/// One ATrace section per scope `gpui::trace_slice` opens.
++struct AtraceSink;
++
++impl gpui::trace_slice::TraceSink for AtraceSink {
++    fn is_enabled(&self) -> bool {
++        // SAFETY: ATrace_isEnabled takes no arguments and only reads the process's trace flag.
++        symbols().is_some_and(|symbols| unsafe { (symbols.is_enabled)() })
++    }
++
++    fn begin(&self, name: &'static CStr) {
++        if let Some(symbols) = symbols() {
++            // SAFETY: the name is a static, NUL-terminated C string and ATrace copies it before
++            // returning; sections on one thread nest, which is how they are opened.
++            unsafe { (symbols.begin)(name.as_ptr()) }
++        }
++    }
++
++    fn end(&self) {
++        if let Some(symbols) = symbols() {
++            // SAFETY: closes the innermost section this thread opened; `Scope` drops in order.
++            unsafe { (symbols.end)() }
++        }
++    }
++}
++
++static SINK: AtraceSink = AtraceSink;
++
++/// Gives `gpui::trace_slice` this platform's sink. Called once, before the frame loop starts.
++pub(crate) fn install() {
++    gpui::trace_slice::install(&SINK);
++}
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index cd1df78e4b7795da3bd7b83a2e20a100a9f5cdf2..03866936f3c5d171f4525c1e611f6a07fa8cdb14 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -306,6 +306,12 @@ impl Platform for AndroidPlatform {
+         // the loop can block indefinitely when nothing is happening.
+         self.main_mailbox.set_waker(app.create_waker());
+ 
++        // delu 0123: ATrace becomes `gpui::trace_slice`'s sink, so the sections `gpui` and
++        // `gpui_wgpu` open around a frame's phases reach Perfetto. Nothing is recorded unless the
++        // device is tracing, which `frame_begin` asks once per frame.
++        #[cfg(feature = "trace-slices")]
++        super::atrace::install();
++
+         // The display's frame clock (delu 0109). While GPUI has a frame to draw, the clock asks
+         // the compositor for the next vsync and the loop draws when it arrives, so frames land on
+         // the display's own grid at whatever rate the panel is running. Nothing is drawn on a
+diff --git a/crates/gpui_renderer_wgpu/Cargo.toml b/crates/gpui_renderer_wgpu/Cargo.toml
+index c90095c51160280c2dfb7f63dfd526484f82f75a..ba40d3c5963ea16184d77efe148840351e6201f0 100644
+--- a/crates/gpui_renderer_wgpu/Cargo.toml
++++ b/crates/gpui_renderer_wgpu/Cargo.toml
+@@ -19,6 +19,10 @@ default = []
+ bench-support = ["gpui/bench-support", "dep:image"]
+ font-kit = ["dep:font-kit"]
+ test-support = ["gpui/test-support", "dep:image"]
++# delu: named sections for the renderer's work inside a frame (vendor patch 0123): the acquire,
++# the scene walk and instance upload, encoding, submission and the present. Only the app's
++# `trace-slices` feature turns it on.
++trace-slices = ["gpui/trace-slices"]
+ 
+ [dependencies]
+ gpui.workspace = true
+diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index 0555112a1e44241be742c39992392e0a6fa2f08c..adc2509c0870a93e6a83fc2433d0c5f65681139a 100644
+--- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -1168,6 +1168,8 @@ impl WgpuRenderer {
+             self.failed_frame_count = 0;
+         }
+ 
++        #[cfg(feature = "trace-slices")]
++        let acquire_scope = gpui::trace_slice::scope(c"wgpu.acquire");
+         let frame = match surface.get_current_texture() {
+             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+@@ -1189,6 +1191,8 @@ impl WgpuRenderer {
+             }
+         };
+ 
++        #[cfg(feature = "trace-slices")]
++        drop(acquire_scope);
+         // The acquired texture is the authority on frame dimensions; the surface
+         // configuration is only a request.
+         let size = Size {
+@@ -1205,7 +1209,11 @@ impl WgpuRenderer {
+             return false;
+         }
+ 
++        #[cfg(feature = "trace-slices")]
++        let present_scope = gpui::trace_slice::scope(c"wgpu.present");
+         core.resources.queue.present(frame);
++        #[cfg(feature = "trace-slices")]
++        drop(present_scope);
+         #[cfg(not(target_family = "wasm"))]
+         if core.atlas.take_dropped_textures() {
+             core.atlas.schedule_reclaim_poll();
+@@ -1423,6 +1431,8 @@ impl WgpuRendererCore {
+         mut queries: Option<&mut (dyn FrameQueries + 'static)>,
+     ) -> Result<()> {
+         let mut instance_offset = 0;
++        #[cfg(feature = "trace-slices")]
++        let instances_scope = gpui::trace_slice::scope(c"wgpu.scene");
+         let instance_bindings = self
+             .write_instances(scene, &mut instance_offset)
+             .with_context(|| {
+@@ -1437,6 +1447,8 @@ impl WgpuRendererCore {
+                     scene.polychrome_sprites.len(),
+                 )
+             })?;
++        #[cfg(feature = "trace-slices")]
++        drop(instances_scope);
+         let depth_scale = quad_depth_scale(scene.quads.len());
+         let globals = GlobalParams {
+             viewport_size: [size.width.0 as f32, size.height.0 as f32],
+@@ -1464,6 +1476,8 @@ impl WgpuRendererCore {
+         // rely on.
+         debug_assert_eq!(instance_bindings.quads.first_instance, 0);
+ 
++        #[cfg(feature = "trace-slices")]
++        let encode_scope = gpui::trace_slice::scope(c"wgpu.encode");
+         let mut encoder =
+             self.resources()
+                 .device
+@@ -1609,9 +1623,15 @@ impl WgpuRendererCore {
+             }
+         }
+ 
++        #[cfg(feature = "trace-slices")]
++        drop(encode_scope);
++        #[cfg(feature = "trace-slices")]
++        let submit_scope = gpui::trace_slice::scope(c"wgpu.submit");
+         self.resources()
+             .queue
+             .submit(std::iter::once(encoder.finish()));
++        #[cfg(feature = "trace-slices")]
++        drop(submit_scope);
+         Ok(())
+     }
+ 
+@@ -1935,9 +1955,13 @@ impl WgpuRendererCore {
+         if staged.is_empty() {
+             return;
+         }
++        #[cfg(feature = "trace-slices")]
++        let upload_scope = gpui::trace_slice::scope(c"wgpu.upload");
+         if let InstanceData::Storage(buffer) = &self.resources().instance_data {
+             self.resources().queue.write_buffer(buffer, base, &staged);
+         }
++        #[cfg(feature = "trace-slices")]
++        drop(upload_scope);
+         // Hand the allocation back to the frame's scratch: `take` moved it out above.
+         let mut scratch = staged;
+         scratch.clear();

@@ -1,0 +1,134 @@
+Record the hint probe's face, glyph id and paint tag in GPUI. The app cannot observe which face the text system actually painted or scope a tag around a subtree from outside the element paint path, so a picture-level hint test would pass on the wrong glyphs.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 4d728315dc0f25406b9742552794839057407104..30158f88f346173d9f941a1121b7164a80c2a4e5 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -930,6 +930,18 @@ pub trait InteractiveElement: Sized {
+         self
+     }
+ 
++    /// Test-only: tag the glyphs painted by this element's subtree in the paint probe.
++    #[cfg(debug_assertions)]
++    fn glyph_probe_tag(mut self, tag: u64) -> Self {
++        self.interactivity().glyph_probe_tag = Some(tag);
++        self
++    }
++
++    /// No-op outside debug builds.
++    #[cfg(not(debug_assertions))]
++    fn glyph_probe_tag(self, _: u64) -> Self {
++        self
++    }
+     /// Bind the given callback to the mouse down event for any button, during the capture phase.
+     /// The fluent API equivalent to [`Interactivity::capture_any_mouse_down`].
+     ///
+@@ -2311,6 +2323,10 @@ pub struct Interactivity {
+ 
+     #[cfg(any(test, all(debug_assertions, feature = "test-support"), feature = "debug-selectors"))]
+     pub(crate) debug_selector: Option<String>,
++
++    /// Test-only: tag glyphs painted by this element's subtree in the paint probe.
++    #[cfg(debug_assertions)]
++    pub(crate) glyph_probe_tag: Option<u64>,
+ }
+ 
+ impl Interactivity {
+@@ -2757,7 +2773,17 @@ impl Interactivity {
+                                             }
+                                         }
+ 
++                                        #[cfg(debug_assertions)]
++                                        let previous_tag = crate::glyph_probe_tag();
++                                        #[cfg(debug_assertions)]
++                                        if let Some(tag) = self.glyph_probe_tag {
++                                            crate::set_glyph_probe_tag(tag);
++                                        }
+                                         f(&style, window, cx);
++                                        #[cfg(debug_assertions)]
++                                        if self.glyph_probe_tag.is_some() {
++                                            crate::set_glyph_probe_tag(previous_tag);
++                                        }
+ 
+                                         if let Some(_hitbox) = hitbox {
+                                             #[cfg(any(feature = "inspector", debug_assertions))]
+diff --git a/crates/gpui/src/text_system/line.rs b/crates/gpui/src/text_system/line.rs
+index f419654ce9eafa49e35ce10f03e4e269efbeb8a1..a7d13525da221a320405a82f3a848d98152266c3 100644
+--- a/crates/gpui/src/text_system/line.rs
++++ b/crates/gpui/src/text_system/line.rs
+@@ -1,6 +1,7 @@
+ use crate::{
+-    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
+-    SharedString, Size, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
++    App, Bounds, DevicePixels, FontId, GlyphId, Half, Hsla, LineLayout, Pixels, Point,
++    RenderGlyphParams, Result, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle,
++    Window, WrapBoundary,
+     WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
+ };
+ use derive_more::{Deref, DerefMut};
+@@ -28,10 +29,13 @@ pub struct RowSlice<'a> {
+     pub tops: &'a [Pixels],
+ }
+ 
++/// What the paint-time probe records for one drawn glyph.
++#[cfg(debug_assertions)]
++pub type GlyphProbeEntry = (u64, FontId, GlyphId, Pixels, usize, Point<Pixels>, Pixels, Pixels);
+ #[cfg(debug_assertions)]
+ thread_local! {
+     /// Test-only paint probe: every visible glyph painted since `start_glyph_probe`.
+-    static GLYPH_PROBE: RefCell<Option<Vec<(u64, usize, Point<Pixels>, Size<Pixels>)>>> = const { RefCell::new(None) };
++    static GLYPH_PROBE: RefCell<Option<Vec<GlyphProbeEntry>>> = const { RefCell::new(None) };
+     static GLYPH_PROBE_TAG: Cell<u64> = const { Cell::new(0) };
+ }
+ 
+@@ -41,15 +45,22 @@ pub fn start_glyph_probe() {
+     GLYPH_PROBE.with(|p| *p.borrow_mut() = Some(Vec::new()));
+ }
+ 
+-/// Test-only: tag the glyphs painted for one block.
++/// Test-only: tag the glyphs painted by one element.
+ #[cfg(debug_assertions)]
+ pub fn set_glyph_probe_tag(tag: u64) {
+     GLYPH_PROBE_TAG.with(|t| t.set(tag));
+ }
+ 
+-/// Test-only: stop recording and return `(tag, byte index, origin, size)`.
++/// Test-only: read the current glyph tag, so an element can restore it after painting.
++#[cfg(debug_assertions)]
++pub fn glyph_probe_tag() -> u64 {
++    GLYPH_PROBE_TAG.with(|t| t.get())
++}
++
++/// Test-only: stop recording and return
++/// `(tag, font id, glyph id, font size, byte index, origin, advance, line height)`.
+ #[cfg(debug_assertions)]
+-pub fn take_glyph_probe() -> Vec<(u64, usize, Point<Pixels>, Size<Pixels>)> {
++pub fn take_glyph_probe() -> Vec<GlyphProbeEntry> {
+     GLYPH_PROBE.with(|p| p.borrow_mut().take().unwrap_or_default())
+ }
+ 
+@@ -1169,9 +1180,13 @@ fn paint_line(
+                                             .map_or(px(0.), |next| next.position.x - glyph.position.x);
+                                         v.push((
+                                             tag,
++                                            run.font_id,
++                                            glyph.id,
++                                            layout.font_size,
+                                             glyph.index,
+                                             at + baseline_offset + vertical_offset,
+-                                            size(advance, max_glyph_size.height),
++                                            advance,
++                                            max_glyph_size.height,
+                                         ));
+                                     }
+                                 }
+@@ -1744,7 +1759,7 @@ mod tests {
+             #[cfg(debug_assertions)]
+             {
+                 let indices: Vec<usize> =
+-                    take_glyph_probe().into_iter().map(|(_, index, _, _)| index).collect();
++                    take_glyph_probe().into_iter().map(|(_, _, _, _, index, _, _, _)| index).collect();
+                 assert!(
+                     !indices.is_empty() && indices.iter().all(|i| *i >= 2),
+                     "row 0's glyphs were walked: {indices:?}"

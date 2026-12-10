@@ -1,0 +1,185 @@
+gpui_web: take the logical size from the CSS box, not the device box divided by the ratio
+
+The resize observer took the logical size as the device-pixel box divided by the live `devicePixelRatio`. When the box and the ratio disagree (Orca's phone emulation reports the 1x box at ratio 2 or 3, and a ratio that changes without a new layout does too) the whole UI came out 2 to 3 times too big and clipped. The logical size is now the CSS content box; the device-pixel box is used only while it agrees with the ratio. `surface::surface_size` holds the rule and its tests (DPR 1, 2, 3 across the width matrix).
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+
+
+diff --git a/crates/gpui_platform_web/src/gpui_platform_web.rs b/crates/gpui_platform_web/src/gpui_platform_web.rs
+index f74cc3d3a509f4adf9cef73a765781267068c320..a2578f2c3df256e6e6d531a339b418bf1b75282e 100644
+--- a/crates/gpui_platform_web/src/gpui_platform_web.rs
++++ b/crates/gpui_platform_web/src/gpui_platform_web.rs
+@@ -29,6 +29,8 @@ mod logging;
+ mod platform;
+ #[cfg(any(target_family = "wasm", test))]
+ mod run_replacements;
++#[cfg(any(target_family = "wasm", test))]
++mod surface;
+ #[cfg(target_family = "wasm")]
+ mod text_system;
+ #[cfg(target_family = "wasm")]
+diff --git a/crates/gpui_platform_web/src/surface.rs b/crates/gpui_platform_web/src/surface.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff082e66b3e35de521fb91d2384d36030461d78d
+--- /dev/null
++++ b/crates/gpui_platform_web/src/surface.rs
+@@ -0,0 +1,110 @@
++//! How a canvas's observed size becomes GPUI's logical size and the backing-store size.
++//!
++//! GPUI's logical size is the canvas's CSS size and its scale factor is `devicePixelRatio`, so
++//! `physical = logical * dpr`. The device-pixel box of a ResizeObserver entry gives the exact
++//! physical size (it snaps at fractional zoom), but it is only trustworthy while it agrees with the
++//! CSS box and the live ratio. Orca's phone emulation (and a ratio that changes without a new
++//! layout) reports the 1x device box next to a ratio of 2 or 3: dividing that by the ratio makes the
++//! whole UI 2 to 3 times too big and clipped. `surface_size` falls back to the CSS box then.
++
++/// The canvas size GPUI works with.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub(crate) struct SurfaceSize {
++    /// Backing-store width in device pixels.
++    pub physical_width: u32,
++    /// Backing-store height in device pixels.
++    pub physical_height: u32,
++    /// Window width in logical pixels (CSS pixels).
++    pub logical_width: f32,
++    /// Window height in logical pixels (CSS pixels).
++    pub logical_height: f32,
++}
++
++/// Half a device pixel of slack: the browser rounds the device box to whole pixels.
++fn agrees(device: u32, css: f64, dpr: f64) -> bool {
++    (f64::from(device) - css * dpr).abs() <= 1.0
++}
++
++/// Combines the CSS content box, the optional device-pixel box and the live `devicePixelRatio`.
++///
++/// `device` is `None` where the browser has no device-pixel box (Safari). A non-positive or
++/// non-finite ratio counts as 1.
++pub(crate) fn surface_size(css: (f64, f64), device: Option<(u32, u32)>, dpr: f64) -> SurfaceSize {
++    let dpr = if dpr.is_finite() && dpr > 0.0 { dpr } else { 1.0 };
++    match device {
++        Some((pw, ph)) if agrees(pw, css.0, dpr) && agrees(ph, css.1, dpr) => SurfaceSize {
++            physical_width: pw,
++            physical_height: ph,
++            logical_width: (f64::from(pw) / dpr) as f32,
++            logical_height: (f64::from(ph) / dpr) as f32,
++        },
++        _ => SurfaceSize {
++            physical_width: (css.0 * dpr).round() as u32,
++            physical_height: (css.1 * dpr).round() as u32,
++            logical_width: css.0 as f32,
++            logical_height: css.1 as f32,
++        },
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Phone, tablet, desktop and the boundaries of the app's size classes.
++    const WIDTHS: [f64; 12] = [
++        320.0, 360.0, 375.0, 390.0, 430.0, 599.0, 600.0, 820.0, 999.0, 1000.0, 1323.0, 1324.0,
++    ];
++
++    #[test]
++    fn a_consistent_device_box_is_kept_exactly() {
++        for dpr in [1.0, 2.0, 3.0] {
++            for w in WIDTHS {
++                let (pw, ph) = ((w * dpr) as u32, (667.0 * dpr) as u32);
++                let s = surface_size((w, 667.0), Some((pw, ph)), dpr);
++                assert_eq!((s.physical_width, s.physical_height), (pw, ph));
++                assert_eq!(s.logical_width, w as f32, "w {w} dpr {dpr}");
++                assert_eq!(s.logical_height, 667.0);
++            }
++        }
++    }
++
++    #[test]
++    fn a_stale_one_x_device_box_does_not_inflate_the_ui() {
++        // The Orca emulation case: 375 device px next to dpr 3.
++        for dpr in [2.0, 3.0] {
++            for w in WIDTHS {
++                let s = surface_size((w, 667.0), Some((w as u32, 667)), dpr);
++                assert_eq!(s.logical_width, w as f32, "w {w} dpr {dpr}");
++                assert_eq!(s.physical_width, (w * dpr).round() as u32);
++                assert_eq!(s.physical_height, (667.0 * dpr).round() as u32);
++            }
++        }
++    }
++
++    #[test]
++    fn without_a_device_box_the_css_box_rules() {
++        for dpr in [1.0, 2.0, 3.0, 1.25] {
++            for w in WIDTHS {
++                let s = surface_size((w, 844.0), None, dpr);
++                assert_eq!(s.logical_width, w as f32);
++                assert_eq!(s.physical_width, (w * dpr).round() as u32);
++            }
++        }
++    }
++
++    #[test]
++    fn fractional_zoom_keeps_the_snapped_device_box() {
++        let s = surface_size((800.0, 600.0), Some((1000, 750)), 1.25);
++        assert_eq!((s.physical_width, s.physical_height), (1000, 750));
++        assert_eq!(s.logical_width, 800.0);
++    }
++
++    #[test]
++    fn a_bad_ratio_counts_as_one() {
++        for dpr in [0.0, -2.0, f64::NAN, f64::INFINITY] {
++            let s = surface_size((390.0, 844.0), None, dpr);
++            assert_eq!((s.physical_width, s.logical_width), (390, 390.0));
++        }
++    }
++}
+diff --git a/crates/gpui_platform_web/src/window.rs b/crates/gpui_platform_web/src/window.rs
+index 73b5e90aa4b58613b64af97f95413bb1660349b9..7e0bc7e60ae5f3f52bb61cb177459295c4ce58c8 100644
+--- a/crates/gpui_platform_web/src/window.rs
++++ b/crates/gpui_platform_web/src/window.rs
+@@ -291,26 +291,24 @@ impl WebWindow {
+             let dpr = inner.browser_window.device_pixel_ratio();
+             let dpr_f32 = dpr as f32;
+ 
+-            let (physical_width, physical_height, logical_width, logical_height) =
+-                if inner.has_device_pixel_support {
+-                    let size: web_sys::ResizeObserverSize = entry
+-                        .device_pixel_content_box_size()
+-                        .get(0)
+-                        .unchecked_into();
+-                    let pw = size.inline_size() as u32;
+-                    let ph = size.block_size() as u32;
+-                    let lw = pw as f64 / dpr;
+-                    let lh = ph as f64 / dpr;
+-                    (pw, ph, lw as f32, lh as f32)
+-                } else {
+-                    // Safari fallback: use contentRect (always CSS px).
+-                    let rect = entry.content_rect();
+-                    let lw = rect.width() as f32;
+-                    let lh = rect.height() as f32;
+-                    let pw = (lw as f64 * dpr).round() as u32;
+-                    let ph = (lh as f64 * dpr).round() as u32;
+-                    (pw, ph, lw, lh)
+-                };
++            // Logical size is the CSS box; the device-pixel box only refines the physical size,
++            // and only while it agrees with the live dpr (patch 0102 web-dpr-consistent).
++            let rect = entry.content_rect();
++            let device = if inner.has_device_pixel_support {
++                let size: web_sys::ResizeObserverSize = entry
++                    .device_pixel_content_box_size()
++                    .get(0)
++                    .unchecked_into();
++                Some((size.inline_size() as u32, size.block_size() as u32))
++            } else {
++                None
++            };
++            let crate::surface::SurfaceSize {
++                physical_width,
++                physical_height,
++                logical_width,
++                logical_height,
++            } = crate::surface::surface_size((rect.width(), rect.height()), device, dpr);
+ 
+             let scale_changed = inner.notify_scale.replace(false);
+             let prev = inner.last_physical_size.get();

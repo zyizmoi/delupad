@@ -1,0 +1,146 @@
+One instance upload per frame instead of one per batch
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index e3a34818a77dcc47057fd22651e2f05c83beddd0..3db1015b57016ae8eefd4e86da39ff650202dea6 100644
+--- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -136,6 +136,21 @@ struct WgpuPipelines {
+     premultiplied_alpha: bool,
+ }
+ 
++/// One frame's instance bytes, staged for a single upload.
++///
++/// A frame writes seven instance batches (quads, shadows, path tiles, underlines, monochrome,
++/// subpixel and polychrome sprites) into one buffer. Uploading each batch on its own was seven
++/// `Queue::write_buffer` calls a frame, each a staging copy and a copy command in the driver; the
++/// batches are contiguous in that buffer, so the frame stages them into this one span and uploads
++/// it once. The span is reused between frames, so a steady scene does not allocate.
++#[derive(Default)]
++struct InstanceUpload {
++    /// Buffer offset of `bytes[0]`.
++    base: u64,
++    /// The staged span: every allocation of the frame, with the padding between them.
++    bytes: Vec<u8>,
++}
++
+ /// A bind group from an earlier frame and the offset it was built for. The binding runs to the
+ /// end of the instance buffer, so the batch's length is not part of its identity.
+ struct CachedInstanceBindGroup {
+@@ -236,6 +251,8 @@ struct WgpuRendererCore {
+     /// seven `create_bind_group` calls a frame on a text-heavy scene, each a descriptor-set
+     /// allocation in the driver. Cleared whenever the instance buffer or texture is replaced.
+     instance_bind_groups: FxHashMap<&'static str, CachedInstanceBindGroup>,
++    /// The frame's instance bytes, waiting for the one upload (storage-buffer path).
++    instance_upload: InstanceUpload,
+     adapter_info: wgpu::AdapterInfo,
+     depth_texture: Option<DepthTexture>,
+     /// Read by the headless renderer to create its render target.
+@@ -1315,6 +1332,7 @@ impl WgpuRendererCore {
+             instance_data_alignment,
+             uses_texture_instance_data,
+             instance_bind_groups: FxHashMap::default(),
++            instance_upload: InstanceUpload::default(),
+             rendering_params,
+             is_bgr: false,
+             dual_source_blending,
+@@ -1625,7 +1643,7 @@ impl WgpuRendererCore {
+         scene: &Scene,
+         instance_offset: &mut u64,
+     ) -> Result<InstanceBindings> {
+-        Ok(InstanceBindings {
++        let bindings = InstanceBindings {
+             quads: self.write_instance_binding(
+                 "quads_bind_group",
+                 instance_offset,
+@@ -1657,7 +1675,10 @@ impl WgpuRendererCore {
+                 instance_offset,
+                 &scene.polychrome_sprites,
+             )?,
+-        })
++        };
++        // Every batch of the frame is staged: one upload instead of one per batch.
++        self.flush_instance_upload();
++        Ok(bindings)
+     }
+ 
+     fn create_texture_bind_group(
+@@ -1818,6 +1839,8 @@ impl WgpuRendererCore {
+     /// allocations that follow land in the same buffer or texture.
+     fn reserve_instance_data(&mut self, instance_offset: &mut u64, size: u64) -> Result<()> {
+         if *instance_offset + size > self.instance_data_capacity {
++            // The staged bytes belong to the buffer being replaced.
++            self.flush_instance_upload();
+             self.grow_instance_data(size)?;
+             *instance_offset = 0;
+         }
+@@ -1845,6 +1868,8 @@ impl WgpuRendererCore {
+             self.instance_allocation_layout(stride, data.len() as u64);
+         let mut offset = (*instance_offset).next_multiple_of(alignment);
+         if offset + allocation_size > self.instance_data_capacity {
++            // The staged bytes belong to the buffer being replaced.
++            self.flush_instance_upload();
+             self.grow_instance_data(allocation_size)?;
+             offset = 0;
+         }
+@@ -1856,13 +1881,13 @@ impl WgpuRendererCore {
+             0
+         };
+ 
+-        let resources = self.resources();
+         if !data.is_empty() {
+-            match &resources.instance_data {
+-                InstanceData::Storage(buffer) => resources.queue.write_buffer(buffer, offset, data),
+-                InstanceData::Texture { .. } => {
+-                    Self::write_instance_texture(resources, offset, data)
+-                }
++            if self.uses_texture_instance_data {
++                // The texture transport pads each record to a texel row, so its writes stay
++                // per batch; every platform with storage buffers takes the staged span below.
++                Self::write_instance_texture(self.resources(), offset, data);
++            } else {
++                self.stage_instance_bytes(offset, data);
+             }
+         }
+         Ok(InstanceAllocation {
+@@ -1872,6 +1897,40 @@ impl WgpuRendererCore {
+         })
+     }
+ 
++    /// Copies one batch's bytes into the frame's staged span.
++    fn stage_instance_bytes(&mut self, offset: u64, data: &[u8]) {
++        let upload = &mut self.instance_upload;
++        if upload.bytes.is_empty() {
++            upload.base = offset;
++        }
++        // Allocations only move forward within a frame, and a grow flushes first, so the offset
++        // is never before the span's base.
++        let start = usize::try_from(offset.saturating_sub(upload.base)).unwrap_or(0);
++        let end = start + data.len();
++        if end > upload.bytes.len() {
++            upload.bytes.resize(end, 0);
++        }
++        upload.bytes[start..end].copy_from_slice(data);
++    }
++
++    /// Uploads the frame's staged instance bytes in one copy. Called once the frame's batches are
++    /// written, and before the instance buffer is replaced (a grow), whose old buffer owns the
++    /// bytes staged so far.
++    fn flush_instance_upload(&mut self) {
++        let base = self.instance_upload.base;
++        let staged = std::mem::take(&mut self.instance_upload.bytes);
++        if staged.is_empty() {
++            return;
++        }
++        if let InstanceData::Storage(buffer) = &self.resources().instance_data {
++            self.resources().queue.write_buffer(buffer, base, &staged);
++        }
++        // Hand the allocation back to the frame's scratch: `take` moved it out above.
++        let mut scratch = staged;
++        scratch.clear();
++        self.instance_upload.bytes = scratch;
++    }
++
+     fn instance_binding_resource(
+         &self,
+         allocation: &InstanceAllocation,
