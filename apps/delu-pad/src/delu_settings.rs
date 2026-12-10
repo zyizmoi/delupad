@@ -1294,7 +1294,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         f.mono = true;
         f.size = 12.5;
         f.line_height = 18.;
-        f.placeholder_color = ink(Token::Ink4);
+        f.placeholder_color = ink(Token::Ink3);
         f
     });
     let sub = cx.subscribe(&field, |w, f, ev: &TextFieldEvent, cx| match ev {
@@ -1534,6 +1534,57 @@ fn input_face(id: &'static str) -> Stateful<Div> {
         .text_color(ink(Token::Ink))
 }
 
+/// A provider tile's descriptor (under its name) and state (at its right): the copy pass's
+/// four states. Sample notes needs no network, so it says so as a fact in the fixed
+/// vocabulary ("On this device, no network"), never as a fault; a ChatGPT sign-in is not a
+/// key, so it never reads "No key yet" (F08).
+fn provider_tile_copy(
+    q: Provider,
+    keyed: bool,
+    signed_in: bool,
+    on: bool,
+    model: &str,
+) -> (String, &'static str) {
+    let first = q.models().first().copied().unwrap_or("");
+    let sub: String = match q {
+        Provider::Mock => "On this device, no network".into(),
+        Provider::LocalFake => "Fake server on 127.0.0.1:8819".into(),
+        #[cfg(feature = "dev-proxy")]
+        p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
+        Provider::Ollama => format!("Local \u{b7} {}", q.address()),
+        Provider::LmStudio => format!("Local \u{b7} {}", q.address()),
+        Provider::ChatGpt if signed_in => {
+            if on {
+                model.to_owned()
+            } else {
+                first.to_owned()
+            }
+        }
+        Provider::ChatGpt => "Sign in with ChatGPT".into(),
+        _ if keyed && !first.is_empty() => {
+            if on {
+                model.to_owned()
+            } else {
+                first.to_owned()
+            }
+        }
+        _ if keyed => "Saved, not tested".into(),
+        _ => "No key yet".into(),
+    };
+    let state: &'static str = match q {
+        Provider::Mock => "",
+        Provider::LocalFake => "Not running",
+        #[cfg(feature = "dev-proxy")]
+        p if p.is_dev_proxy() => "Saved, not tested",
+        Provider::Ollama | Provider::LmStudio => "Not running",
+        Provider::ChatGpt if signed_in => "Saved, not tested",
+        Provider::ChatGpt => "Sign in",
+        _ if builtin::present(q) => "Saved, not tested",
+        _ if keyed => "Saved, not tested",
+        _ => "No key yet",
+    };
+    (sub, state)
+}
 impl Workspace {
     /// Esc inside Settings, one layer at a time: a page on a phone goes to the page list, and the
     /// tablet portrait's section list closes. False when nothing is above Settings, so Esc then
@@ -2071,10 +2122,18 @@ impl Workspace {
         let when = self.when_it_reads(&prefs, held, keyed, cx);
         let caps = advanced.then(|| self.reader_caps(&prefs, cx));
         let looks = advanced.then(|| self.what_it_looks_for(&prefs, held, keyed, cx));
+        let reader_scroll = crate::design::scroll::handle("reader-page");
         let page = div()
             .id("reader-page")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&reader_scroll)
+            .child(crate::design::scroll::bar_corners_sticky(
+                "reader-page",
+                &reader_scroll,
+                0.,
+                crate::design::scroll::WINDOW_R,
+            ))
             .font_family(theme::UI_FONT)
             .text_color(ink(Token::Ink));
         if compact {
@@ -2313,44 +2372,8 @@ impl Workspace {
     ) -> AnyElement {
         let on = q == prefs.provider;
         let keyed = has_key(secrets, q) || builtin::present(q);
-        let first = q.models().first().copied().unwrap_or("");
-        let sub: String = match q {
-            Provider::Mock => "No network".into(),
-            Provider::LocalFake => "Fake server on 127.0.0.1:8819".into(),
-            #[cfg(feature = "dev-proxy")]
-            p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
-            Provider::Ollama => format!("Local \u{b7} {}", q.address()),
-            Provider::LmStudio => format!("Local \u{b7} {}", q.address()),
-            Provider::ChatGpt if signed_in => {
-                if on {
-                    prefs.model().to_owned()
-                } else {
-                    first.to_owned()
-                }
-            }
-            Provider::ChatGpt => "Sign in with ChatGPT".into(),
-            _ if keyed && !first.is_empty() => {
-                if on {
-                    prefs.model().to_owned()
-                } else {
-                    first.to_owned()
-                }
-            }
-            _ if keyed => "Saved, not tested".into(),
-            _ => "No key yet".into(),
-        };
-        let state: AnyElement = match q {
-            Provider::Mock => div().child("").into_any_element(),
-            Provider::LocalFake => div().child("Not running").into_any_element(),
-            #[cfg(feature = "dev-proxy")]
-            p if p.is_dev_proxy() => div().child("Saved, not tested").into_any_element(),
-            Provider::Ollama | Provider::LmStudio => div().child("Not running").into_any_element(),
-            Provider::ChatGpt if signed_in => div().child("Saved, not tested").into_any_element(),
-            Provider::ChatGpt => div().child("No key yet").into_any_element(),
-            _ if builtin::present(q) => div().child("Saved, not tested").into_any_element(),
-            _ if keyed => div().child("Saved, not tested").into_any_element(),
-            _ => div().child("No key yet").into_any_element(),
-        };
+        let (sub, state_text) = provider_tile_copy(q, keyed, signed_in, on, prefs.model());
+        let state: AnyElement = div().child(state_text).into_any_element();
         let t = td();
         let tile_mode = delu_mobile::metrics::current() == Layout::Compact;
         let on_pick = cx.listener(move |w, _, _, cx| {
@@ -2422,7 +2445,7 @@ impl Workspace {
                                 .text_color(ink(Token::Ink3))
                                 .whitespace_nowrap()
                                 .child(if q == Provider::Mock {
-                                    div().child("No network").into_any_element()
+                                    div().child(sub.clone()).into_any_element()
                                 } else {
                                     state
                                 }),
@@ -2514,9 +2537,10 @@ impl Workspace {
             Auth::SignIn => p.name().to_owned(),
             Auth::ApiKey => format!("{} API key", p.name()),
         };
+        let signed_in = signin_account(secrets).is_some();
         let keyed = has_key(secrets, p)
             || builtin::present(p)
-            || (p.caps().auth == Auth::SignIn && p == Provider::ChatGpt);
+            || (p.caps().auth == Auth::SignIn && signed_in);
         // A fact about the key, never a mood: no "Key works" without a live call.
         let (line, good): (Option<&'static str>, bool) = match test {
             Some(Test::Mock) => (
@@ -2535,6 +2559,9 @@ impl Workspace {
             None if p.is_local() => (Some("Not running. Start it, then test again."), false),
             None if builtin::present(p) && !has_key(secrets, p) => {
                 (Some("Built in \u{b7} not tested."), false)
+            }
+            None if p.caps().auth == Auth::SignIn && !signed_in => {
+                (Some("Sign in with ChatGPT to use this provider."), false)
             }
             None if keyed => (Some("Saved, not tested."), false),
             None => (Some("No key yet. Paste one, then test it."), false),
@@ -2726,7 +2753,7 @@ impl Workspace {
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(match shown {
                     Some(s) => div().child(s),
-                    None => div().text_color(ink(Token::Ink4)).child("Paste your key"),
+                    None => div().text_color(ink(Token::Ink3)).child("Paste your key"),
                 })
                 .on_click(cx.listener(|_, _, window, cx| {
                     let f = {
@@ -3956,5 +3983,24 @@ mod tests {
                 "{p:?}"
             );
         }
+    }
+
+    /// F08: Sample notes says it needs no network, as a fact in the fixed vocabulary, and
+    /// a ChatGPT sign-in never reads "No key yet".
+    #[test]
+    fn provider_tiles_say_no_network_as_a_fact_and_sign_in_never_key() {
+        let (sub, state) = provider_tile_copy(Provider::Mock, false, false, true, "mock");
+        assert_eq!(sub, "On this device, no network");
+        assert_eq!(state, "");
+        let (sub, state) = provider_tile_copy(Provider::ChatGpt, false, false, false, "gpt");
+        assert_eq!(sub, "Sign in with ChatGPT");
+        assert_eq!(state, "Sign in");
+        let (_, state) = provider_tile_copy(Provider::ChatGpt, false, true, true, "gpt-x");
+        assert_eq!(state, "Saved, not tested");
+        let (_, state) = provider_tile_copy(Provider::Ollama, false, false, false, "");
+        assert_eq!(state, "Not running");
+        let (sub, state) = provider_tile_copy(Provider::Anthropic, false, false, false, "c");
+        assert_eq!(sub, "No key yet");
+        assert_eq!(state, "No key yet");
     }
 }
