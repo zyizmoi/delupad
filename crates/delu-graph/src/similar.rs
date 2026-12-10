@@ -1265,7 +1265,8 @@ pub fn passage_evidence(
 ) -> Option<Evidence> {
     let block_text = text.get(bytes.clone())?;
     let start_char = text.get(..bytes.start)?.chars().count();
-    let mut len = block_text.chars().count();
+    let total = block_text.chars().count();
+    let mut len = total;
     if len > max_chars {
         let cut: String = block_text.chars().take(max_chars).collect();
         let at = cut.rfind(char::is_whitespace).unwrap_or(cut.len());
@@ -1279,6 +1280,7 @@ pub fn passage_evidence(
         note: key.clone(),
         block,
         anchor,
+        cut: len < total,
     })
 }
 
@@ -1416,6 +1418,29 @@ mod query_passage_tests {
         assert_eq!(ev.note, hit.key);
         assert_eq!(ev.block, hit.block);
         assert_eq!(ev.anchor.exact, A_PASSAGE, "the quote is word-for-word");
+    }
+
+    #[test]
+    fn passage_evidence_flags_a_quote_cut_at_the_cap() {
+        // A block longer than the cap: the quote is its verbatim start, flagged cut
+        // so the panel can mark the excerpt instead of presenting it as whole.
+        let long = "word ".repeat(120);
+        let text = format!("# T\n\n{long}\n");
+        let start = text.find("word").expect("the block starts");
+        let ev = passage_evidence(&key("t.md"), &text, &(start..start + long.len()), 1, 240)
+            .expect("grounds");
+        assert!(ev.cut, "a capped quote is flagged cut");
+        assert!(
+            long.starts_with(&ev.anchor.exact),
+            "the quote stays verbatim"
+        );
+        assert!(ev.anchor.exact.chars().count() <= 240);
+        // A block within the cap is whole.
+        let short = "# T\n\nShort block.\n";
+        let s = short.find("Short").expect("the block starts");
+        let ev = passage_evidence(&key("t.md"), short, &(s..s + 12), 1, 240).expect("grounds");
+        assert!(!ev.cut, "a whole block is not cut");
+        assert_eq!(ev.anchor.exact, "Short block.");
     }
 
     #[test]

@@ -208,6 +208,10 @@ pub struct Evidence {
     pub block: u32,
     /// The quote and where it sits (char offsets in the note text).
     pub anchor: Anchor,
+    /// True when the quote is the capped start of its block: an excerpt, not the
+    /// whole passage. Display only — the quote stays verbatim either way.
+    #[serde(default)]
+    pub cut: bool,
 }
 
 impl Evidence {
