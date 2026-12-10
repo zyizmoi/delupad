@@ -4027,6 +4027,9 @@ impl Editor {
                 self.core.sel.head = Pos::new(pos.block, r.end);
                 self.toolbar_hidden = false;
                 self.long_press = true;
+                // a long press selects; it never follows the link under the finger (UI audit
+                // F09): the press remembered it, so forget it before the release can act
+                self.link_ui.click = None;
                 window.prevent_default();
                 cx.stop_propagation();
                 self.restart_blink(window, cx);
