@@ -13,6 +13,9 @@ description: The CI. The cheap gates run first, so the slow builds start only af
 # still run) and are recorded as skipped. Everything else runs in both modes. The release web build, its size gate
 # and the built release wasm's dev-proxy scan are no longer here: they run nightly (cicd/nightly.yaml) and in
 # cicd/release-web.yaml before a web deploy. CI only resolves the default feature set (no-dev-proxy-default).
+# The perf probes and the optional Pixel step run in both modes (steps at the end of ci.yaml): the
+# release web build and its size budgets stay nightly, but the FAST wasm app-web builds is gated
+# there by web.wasm_fast_raw, and the release binary by macos.binary.
 params: DELU_CI_MODE=full
 # Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 14 days.
 log_output: merged
@@ -310,13 +313,68 @@ steps:
       rm -rf "target/ci-web/$sha"
       mv "target/ci-web/.$sha.tmp" "target/ci-web/$sha"
       ls -dt target/ci-web/*/ 2>/dev/null | tail -n +4 | while IFS= read -r old; do rm -rf "$old"; done
+  # The perf probes (owner, 10 Dec 2026): every run, both modes. perf-build makes the plain release
+  # binary the idle probe measures; the release profile dependencies come from the shared sccache,
+  # so this is the delu-pad crate and a link, not a second full build of the tree. perf-idle depends
+  # on every other compile-heavy step, so it never measures beside cargo from this DAG (external
+  # builds on this shared Mac cannot inflate its rusage-based numbers the way they inflate
+  # wall-clock frame times, which is why the frame bench below is nightly-only). perf-sizes gates
+  # the release binary and the FAST wasm app-web just built (web.wasm_fast_raw); the release web
+  # build and its size budgets stay nightly.
+  # The Mac frame/latency bench (perf_run.py bench: typing, scroll, open, search, graph canvas,
+  # shell) is NOT here: its p95s are wall-clock and inflated 2-3x beside sibling builds on this
+  # shared Mac (typing 5.42 ms standalone vs 15.8 ms in the 10 Dec 2026 post-gate, budget 8 ms), so
+  # an every-run gate would be flaky-red for other agents' load. It runs nightly in cicd/perf.yaml
+  # on an idle Mac (which also keeps the shell scene, whose `clickrow Areas` step no longer matches
+  # the sidebar). perf-report here therefore requires only the idle metrics (--required).
+  # pixel-frames is the exception: it depends only on xtask-build and runs in parallel, and it
+  # prints `pixel: skipped (<reason>)` and passes when the Pixel is absent, locked or busy
+  # (scripts/pixel-perf.sh, scripts/pixel-lock.sh). Its frame numbers are rendered on the phone,
+  # so Mac load does not inflate them the way it inflates the Mac bench.
+  - name: pixel-frames
+    description: optional Pixel 7 navigation frames and idle check (scripts/pixel-perf.sh); skips green when the phone is unavailable, locked or the pixel lock is held
+    depends: xtask-build
+    timeout_sec: 5400
+    run: 'zsh scripts/pixel-perf.sh'
+
+  - name: perf-build
+    description: plain release binary for the idle probe, copied to target/perf/delu-pad-release
+    depends: clippy
+    timeout_sec: 5400
+    run: |
+      cargo build --release --locked -p delu-pad --bin delu-pad
+      mkdir -p target/perf
+      cp target/release/delu-pad target/perf/delu-pad-release
+
+  - name: perf-sizes
+    description: release binary and FAST wasm against their size budgets (scripts/size-gate.py binary and wasm)
+    depends: [perf-build, app-web]
+    run: |
+      python3 scripts/size-gate.py binary target/perf/delu-pad-release
+      python3 scripts/size-gate.py wasm target/web-ci/delu_pad_bg.wasm
+
+  - name: perf-idle
+    description: idle CPU, footprint and wake-ups on scratch 2,000- and 15,000-note libraries (tools/perf/perf_run.py idle; temporary DELU_HOME, stops only its own pid)
+    depends: [perf-build, app-build, app-build-dev-keys, app-web, app-check-android, app-clippy, app-clippy-wasm, app-clippy-wasm-dev, app-test, test, wasm32, wasm32-clippy, watch-live, evals, evals-graph, token-report, no-dev-keys, no-perf-hud]
+    timeout_sec: 1800
+    run: |
+      export PERF_OUT="$PWD/target/perf-results/$DAG_RUN_ID"
+      python3 tools/perf/perf_run.py idle --binary target/perf/delu-pad-release
+
+
+  - name: perf-report
+    description: judge the idle metrics against cicd/budgets.json and fail when a budget is over (tools/perf/perf_run.py report --required idle)
+    depends: perf-idle
+    run: |
+      export PERF_OUT="$PWD/target/perf-results/$DAG_RUN_ID"
+      python3 tools/perf/perf_run.py report --required idle.cpu_pct.2k,idle.cpu_pct.15k
 
   # Last: rustc's codegen objects and the incremental caches are dead once a link is done, and this run wrote
   # gigabytes of them (docs/development/disk-usage.md). --trim-only never removes a worktree; every target with a
   # live build is skipped, so other agents are safe. The object sweep covers every worktree of this repo.
   - name: trim
     description: delete the dead rustc objects and incremental caches this run wrote (clean-agents --trim-only)
-    depends: [token-report, app-build-dev-keys, app-check-android, app-clippy, app-clippy-wasm, app-clippy-wasm-dev, app-test, app-web]
+    depends: [token-report, app-build-dev-keys, app-check-android, app-clippy, app-clippy-wasm, app-clippy-wasm-dev, app-test, app-web, perf-sizes, perf-report]
     timeout_sec: 900
     run: 'scripts/clean-agents.sh --apply --trim-only --trim-ci'
 

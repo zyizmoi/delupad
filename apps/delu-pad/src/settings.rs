@@ -411,15 +411,11 @@ fn path() -> std::path::PathBuf {
 /// this page's memory. Within the page, only answers given since its first load survive: a second
 /// `load` at startup must not bring an old answer back from disk. Native tests drive this helper.
 #[cfg(any(test, target_family = "wasm"))]
-fn page_consent(
-    cleared: &AtomicBool,
-    page: Vec<crate::delu_settings::Provider>,
-    loaded: &mut Vec<crate::delu_settings::Provider>,
-) {
+fn page_consent(cleared: &AtomicBool, page: bool, loaded: &mut bool) {
     if cleared.swap(true, Ordering::Relaxed) {
         *loaded = page;
     } else {
-        loaded.clear();
+        *loaded = false;
     }
 }
 
@@ -438,10 +434,14 @@ pub fn load() {
         p.doc_family = look.doc_family.unwrap_or(d.doc_family);
         p.doc_size = look.doc_size.unwrap_or(d.doc_size);
     }
+    // The consent migration (ux-simplify slice 13) runs first, in the same save: any
+    // per-provider answer in the file becomes the once-ever answer and the legacy list
+    // never reaches disk again.
+    let consent_migrated = p.reader.migrate_consent();
     // A file from before the schemas gets its written-out defaults moved, and is stamped at once.
     // This runs before the page-only web state below: a consent answer and a dev proxy pick belong
     // to this page, not to the saved file. A failed write re-runs next launch, which is harmless.
-    if migrate_prefs(&mut p)
+    if (migrate_prefs(&mut p) || consent_migrated)
         && let Err(e) = write_prefs(&p)
     {
         log::warn!("settings: migrating preferences: {e:#}");
@@ -457,9 +457,9 @@ pub fn load() {
             .read()
             .unwrap()
             .as_ref()
-            .map(|q| q.reader.confirmed.clone())
+            .map(|q| q.reader.consent_once)
             .unwrap_or_default();
-        page_consent(&CLEARED, page, &mut p.reader.confirmed);
+        page_consent(&CLEARED, page, &mut p.reader.consent_once);
     }
     #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
     crate::delu_settings::preselect_dev_proxy(&mut p.reader);
@@ -3911,7 +3911,6 @@ pub(crate) fn localize(text: &str) -> &str {
         "添加到“置顶”" => "Pin",
         "下载为" => "Download as",
         "打印" => "Print",
-        "显示引用列表" => "Show references",
         "复制为 Markdown" => "Copy as Markdown",
         "粘贴为纯文本" => "Paste as plain text",
         "插入链接" => "Insert link",
@@ -4009,30 +4008,12 @@ pub(crate) fn localize(text: &str) -> &str {
         "彻底删除后，该页面及其子页面将无法恢复" => {
             "This note and the notes inside it cannot be recovered after you delete them for good."
         }
-        "是否隐藏引用列表？" => "Hide references?",
-        "选择隐藏后，协作者将无法查看本文的引用列表。如需重新显示，可点击文档右上角的更多按钮“...”，打开“显示引用列表”开关。" => {
-            "The reference list will be hidden. To show it again, open the note’s More menu and turn on Show references."
-        }
-        "隐藏" => "Hide",
-        "是否显示引用列表？" => "Show references?",
-        "选择显示后，协作者可再次查看本文的引用列表。" => {
-            "The note’s reference list will be visible again."
-        }
-        "显示" => "Show",
         "文档保存失败" => "Could not save note",
         "重试" => "Retry",
-        "不再提示" => "Do not ask again",
         "放弃修改" => "Discard changes",
         "Delu Pad · 快速笔记" => "Delu Pad · Quick note",
         "没有匹配结果，换个关键词试试吧" => "No results. Try another search term.",
-        "本文被以下文档所引用" => "Referenced by these notes",
-        "隐藏引用列表" => "Hide references",
-        "反向引用" => "Backlinks",
-        "本文引用" => "Links from this note",
         "此文档已被删除" => "This note was deleted",
-        "本文暂未被其它文档引用" => "No backlinks yet",
-        "本文暂未引用其它文档" => "No linked notes yet",
-        "查看更多" => "Show more",
         "表情符号" => "Emoji",
         "动物" => "Animals",
         "食物" => "Food",
@@ -5199,31 +5180,42 @@ mod prefs_tests {
     /// The first load of a web page forgets a stored answer; a second startup load cannot bring it
     /// back; an answer given in this page survives; a new page starts clear.
     #[test]
-    fn the_web_consent_is_per_page() {
-        use crate::delu_settings::Provider;
+    fn the_web_consent_is_once_per_page() {
         let flag = AtomicBool::new(false);
-        let mut loaded = vec![Provider::Anthropic];
-        page_consent(&flag, Vec::new(), &mut loaded);
-        assert!(
-            loaded.is_empty(),
-            "the first load forgets the stored answer"
-        );
+        let mut loaded = true;
+        page_consent(&flag, false, &mut loaded);
+        assert!(!loaded, "the first load forgets the stored answer");
 
         // A second load before the person answers still sees nothing from disk.
-        page_consent(&flag, Vec::new(), &mut loaded);
-        assert!(loaded.is_empty(), "the stored answer stays out");
+        page_consent(&flag, false, &mut loaded);
+        assert!(!loaded, "the stored answer stays out");
 
         // Once this page answers, later loads keep the page's answer.
-        page_consent(&flag, vec![Provider::Anthropic], &mut loaded);
-        assert_eq!(
-            loaded,
-            vec![Provider::Anthropic],
-            "the page's answer survives a reload"
-        );
+        page_consent(&flag, true, &mut loaded);
+        assert!(loaded, "the page's answer survives a reload");
 
         let fresh = AtomicBool::new(false);
-        page_consent(&fresh, Vec::new(), &mut loaded);
-        assert!(loaded.is_empty(), "a new page starts clear");
+        page_consent(&fresh, false, &mut loaded);
+        assert!(!loaded, "a new page starts clear");
+    }
+
+    /// Slice 13 at the load boundary: an old file's per-provider answers become the
+    /// once-ever answer, and no legacy list reaches the next save.
+    #[test]
+    fn a_stored_per_provider_answer_migrates_to_once_ever() {
+        let mut p: Preferences = serde_json::from_str(
+            r#"{"reader":{"provider":"anthropic","confirmed":["anthropic","google"]}}"#,
+        )
+        .unwrap();
+        assert!(p.reader.migrate_consent());
+        assert!(p.reader.consent_once);
+        assert!(p.reader.confirmed.is_empty());
+        let saved = serde_json::to_string(&p).unwrap();
+        assert!(
+            !saved.contains("\"confirmed\""),
+            "the legacy list is dropped on save"
+        );
+        assert!(saved.contains("\"consent_once\":true"), "{saved}");
     }
 }
 

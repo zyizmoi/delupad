@@ -282,6 +282,95 @@ fn the_hold_sends_nothing_and_confirming_releases_the_request(cx: &mut TestAppCo
     assert!(mock.calls() > 0, "Turn on Delu releases the held Check me");
 }
 
+/// Slice 13: consent is asked once ever. Turn on Delu for one provider covers the next:
+/// a switch to another keyed remote sends without the sheet, and the mock never shows it
+/// even with no answer recorded.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn consent_is_asked_once_even_after_a_provider_switch(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(consent_open(&ws, cx), "the first live check asks");
+    assert_eq!(mock.calls(), 0, "the hold sent nothing");
+    ws.update(cx, |w, cx| w.consent_confirm(cx));
+    cx.run_until_parked();
+    assert!(!consent_open(&ws, cx));
+    assert!(mock.calls() > 0, "Turn on Delu releases the held Check me");
+
+    // Another remote provider with a key saved: the once-ever answer covers it, so the
+    // next Check me sends with no sheet. The switch rebuilds the real client on the next
+    // draw, so put the counting fake back over that choice first.
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(
+            app,
+            crate::delu_settings::Provider::Google,
+            "sk-test-000000000000",
+        );
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = crate::delu_settings::Provider::Google;
+                p.reader.model.clear();
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        !ws.update(cx, |_, cx| crate::delu_consent::live_held(cx)),
+        "switching provider does not re-hold"
+    );
+    let http = delu_ports::ReplayHttp::new();
+    let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+    let client = crate::delu_egress::Egress::with_fake_llm_http(shared, http, true);
+    let hold = client.test_hold();
+    hold.set(false);
+    let built = crate::delu_egress::Built {
+        client: delu_reader::SharedLlm::new(client),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "claude-haiku-5-5".into(),
+        },
+        mock: false,
+        refusal: None,
+        hold: hold.clone(),
+    };
+    ws.update(cx, |w, _| {
+        let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
+        bridge.set_client(&built);
+        w.reader.mock = false;
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
+    });
+    let before = mock.calls();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    assert!(!consent_open(&ws, cx), "switching provider never re-asks");
+    assert!(
+        mock.calls() > before,
+        "the second Check me sends without the sheet"
+    );
+
+    // The mock never asks, even with no answer recorded.
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = crate::delu_settings::Provider::Mock;
+                p.reader.consent_once = false;
+            },
+            cx,
+        );
+    });
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    assert!(!consent_open(&ws, cx), "the mock never shows the sheet");
+}
+
 /// `Not now` is no consent: the held Check me is dropped, nothing is sent, and automatic work never
 /// reopens the sheet on its own.
 #[cfg(not(target_family = "wasm"))]
@@ -499,7 +588,7 @@ async fn each_window_has_its_own_sheet_and_pending_request(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn the_sheet_confirms_the_provider_it_described(cx: &mut TestAppContext) {
+fn the_sheet_confirms_once_for_whichever_provider_follows(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     ready_remote(&ws, cx);
@@ -513,15 +602,10 @@ fn the_sheet_confirms_the_provider_it_described(cx: &mut TestAppContext) {
         )
     });
     ws.update(cx, |w, cx| w.consent_confirm(cx));
-    let (anthropic, google) = ws.read_with(cx, |_, _| {
-        let p = crate::settings::prefs().reader;
-        (
-            p.is_confirmed(crate::delu_settings::Provider::Anthropic),
-            p.is_confirmed(crate::delu_settings::Provider::Google),
-        )
-    });
-    assert!(anthropic, "the sheet's provider is confirmed");
-    assert!(!google, "the provider changed behind the sheet is not");
+    assert!(
+        ws.read_with(cx, |_, _| crate::settings::prefs().reader.is_confirmed()),
+        "the once-ever answer covers the provider the sheet named and the one behind it"
+    );
 }
 
 /// Every automatic path after one `Not now`: each is called in turn and both the LLM double and

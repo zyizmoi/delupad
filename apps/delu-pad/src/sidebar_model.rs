@@ -91,14 +91,11 @@ impl Default for SidebarModel {
 }
 
 /// The list's items: the tree's rows, then the refused files' label and rows (when there
-/// are any), then "Linked here" with its label (when there are links) and the "Show all
-/// connections" row.
+/// are any).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Layout {
     tree: usize,
     refused: usize,
-    linked: usize,
-    show_all: bool,
 }
 
 /// What item `i` of a [`Layout`] shows.
@@ -108,41 +105,22 @@ pub(crate) enum Item {
     /// "Not UTF-8 — left untouched", with the count at the end of the list.
     RefusedLabel,
     Refused(usize),
-    Label,
-    Linked(usize),
-    ShowAll,
-    /// Blank room under the last row, where the shifted Linked rows spill (see [`LINKED_SHIFT`]).
+    /// Blank room under the last row, where the shifted refused rows spill (see [`LABEL_SHIFT`]).
     Pad,
 }
 
 /// The mockup's `.sb-label` is 18 / 16 / 6 px (about 39 px above the first row); a list row is
 /// only 29 px, so the label and the rows under it are painted this much lower than their slot
 /// (the list clips only at its own bounds) and one blank item at the end makes room.
-pub(crate) const LINKED_SHIFT: f32 = 10.;
+pub(crate) const LABEL_SHIFT: f32 = 10.;
 
 impl Layout {
-    pub(crate) fn new(tree: usize, linked: usize, show_all: bool, refused: usize) -> Self {
-        Layout {
-            tree,
-            refused,
-            linked,
-            show_all,
-        }
+    pub(crate) fn new(tree: usize, refused: usize) -> Self {
+        Layout { tree, refused }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.tree
-            + self.refused_shown()
-            + self.refused
-            + self.label()
-            + self.linked
-            + usize::from(self.show_all)
-            + self.pad()
-    }
-
-    /// The index of the first row under the "Linked here" label.
-    pub(crate) fn first_linked(&self) -> usize {
-        self.tree + self.refused_shown() + self.refused + self.label()
+        self.tree + self.refused_shown() + self.refused + self.pad()
     }
 
     /// The index of the refused group's label: what `Show` scrolls to the top.
@@ -150,20 +128,9 @@ impl Layout {
         self.tree
     }
 
-    /// The first item drawn `LINKED_SHIFT` lower than its slot: under the refused group's
-    /// label, else under "Linked here".
+    /// The first item drawn `LABEL_SHIFT` lower than its slot: the refused group's label.
     pub(crate) fn shifted_from(&self) -> Option<usize> {
-        if self.refused > 0 {
-            Some(self.tree)
-        } else if self.linked > 0 {
-            Some(self.first_linked())
-        } else {
-            None
-        }
-    }
-
-    fn label(&self) -> usize {
-        usize::from(self.linked > 0)
+        (self.refused > 0).then_some(self.tree)
     }
 
     fn refused_shown(&self) -> usize {
@@ -171,7 +138,7 @@ impl Layout {
     }
 
     fn pad(&self) -> usize {
-        usize::from(self.refused > 0 || self.linked > 0)
+        usize::from(self.refused > 0)
     }
 
     pub(crate) fn at(&self, i: usize) -> Item {
@@ -189,20 +156,7 @@ impl Layout {
         if j < self.refused {
             return Item::Refused(j);
         }
-        j -= self.refused;
-        if self.label() == 1 {
-            if j == 0 {
-                return Item::Label;
-            }
-            j -= 1;
-        }
-        if j < self.linked {
-            Item::Linked(j)
-        } else if self.show_all && j == self.linked {
-            Item::ShowAll
-        } else {
-            Item::Pad
-        }
+        Item::Pad
     }
 }
 
@@ -386,40 +340,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn layout_places_the_tree_then_linked_then_show_all() {
-        let l = Layout::new(3, 2, true, 0);
-        assert_eq!(l.len(), 3 + 1 + 2 + 1 + 1);
-        let items: Vec<Item> = (0..l.len()).map(|i| l.at(i)).collect();
-        assert_eq!(
-            items,
-            [
-                Item::Tree(0),
-                Item::Tree(1),
-                Item::Tree(2),
-                Item::Label,
-                Item::Linked(0),
-                Item::Linked(1),
-                Item::ShowAll,
-                Item::Pad
-            ]
-        );
-    }
-
-    #[test]
-    fn layout_has_no_label_without_links() {
-        let l = Layout::new(2, 0, true, 0);
-        assert_eq!(l.len(), 3);
-        assert_eq!(l.at(2), Item::ShowAll);
-        assert_eq!(Layout::new(0, 0, false, 0).len(), 0);
-    }
-
-    /// The refused files are a group after the tree and before "Linked here" (`Layout`'s
-    /// order), never interleaved with notes: `tree, refused_label, refused, linked_label,
-    /// linked, show_all, pad`.
-    #[test]
-    fn layout_places_the_refused_group_before_linked() {
-        let l = Layout::new(3, 2, true, 2);
-        assert_eq!(l.len(), 3 + 1 + 2 + 1 + 2 + 1 + 1);
+    fn layout_places_the_tree_then_the_refused_group() {
+        let l = Layout::new(3, 2);
+        assert_eq!(l.len(), 3 + 1 + 2 + 1);
         let items: Vec<Item> = (0..l.len()).map(|i| l.at(i)).collect();
         assert_eq!(
             items,
@@ -430,29 +353,20 @@ mod tests {
                 Item::RefusedLabel,
                 Item::Refused(0),
                 Item::Refused(1),
-                Item::Label,
-                Item::Linked(0),
-                Item::Linked(1),
-                Item::ShowAll,
                 Item::Pad
             ]
         );
         assert_eq!(l.refused_label(), 3);
         assert_eq!(l.shifted_from(), Some(3));
-        // No links: the group is the last thing before the pad, and nothing is shown without it.
-        let l = Layout::new(2, 0, false, 1);
-        assert_eq!(
-            (0..l.len()).map(|i| l.at(i)).collect::<Vec<_>>(),
-            [
-                Item::Tree(0),
-                Item::Tree(1),
-                Item::RefusedLabel,
-                Item::Refused(0),
-                Item::Pad
-            ]
-        );
-        assert_eq!(Layout::new(2, 3, false, 0).shifted_from(), Some(3));
-        assert_eq!(Layout::new(2, 0, false, 0).shifted_from(), None);
+    }
+
+    #[test]
+    fn layout_has_no_label_without_refused_files() {
+        let l = Layout::new(2, 0);
+        assert_eq!(l.len(), 2);
+        assert_eq!(l.at(2), Item::Pad);
+        assert_eq!(Layout::new(0, 0).len(), 0);
+        assert_eq!(l.shifted_from(), None);
     }
 
     #[test]
