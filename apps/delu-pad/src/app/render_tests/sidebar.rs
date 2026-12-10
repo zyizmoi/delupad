@@ -6,7 +6,7 @@ use super::settings::draw_until_view;
 use super::{
     assert_inside, crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready, open_files,
     open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text, phone_touch,
-    select_text, sidebar_frames_keep_their_edge,
+    select_text, sidebar_frames_keep_their_edge, text_blocks,
 };
 use crate::app::View;
 use crate::delu_graph::ui::Mode;
@@ -105,6 +105,132 @@ fn the_page_keeps_its_measure_beside_the_panel(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-panel-sheet").is_some(),
         "the sheet at 1000"
     );
+}
+
+/// The block handle ("+" and grip) sits in the editor pane's left gutter, its left edge
+/// 48 px left of the text column's edge (`handle_dx`), centred on the block's first line,
+/// never over the sidebar: at 1440 the text starts 98 px inside the pane with the sidebar
+/// open (214 px with it closed), so a handle anchored to the pane's edge instead of the
+/// text's lands on the sidebar's right edge with the sidebar open and snaps to the window
+/// edge with it closed, and one anchored to the row top instead of the content top
+/// floats in the margin above the block by its collapsed top gap.
+#[gpui::test]
+fn the_block_handle_sits_in_the_panes_gutter_beside_the_text(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# T\n\n## N\n\none two three\n\nsix seven eight\n");
+    let (first, _) = text_blocks(&ws, cx)[0];
+    let heading = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .find(|u| {
+                matches!(
+                    e.core.kind_of(u.id),
+                    Some(crate::model::BlockKind::Heading { level: 2, .. })
+                )
+            })
+            .map(|u| u.id)
+            .expect("an H2")
+    });
+    for (width, open, panel) in [
+        (1440., true, false),
+        (1440., false, false),
+        (1440., true, true),
+        (1024., true, false),
+        (1024., false, false),
+    ] {
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = open;
+            w.sidebar_auto_hidden = false;
+            w.sidebar_user = true;
+            w.gx.note_connections = panel;
+            cx.notify();
+        });
+        draw(cx, &ws, (width, 900.));
+        // a hovered paragraph, as a pointer resting on it leaves it
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.update(cx, |e, cx| {
+                e.hover = Some(first);
+                e.hover_clipped = false;
+                e.typing = false;
+                cx.notify();
+            });
+        });
+        draw(cx, &ws, (width, 900.));
+        let pane = cx.debug_bounds("page").expect("the editor pane");
+        let text = cx.debug_bounds("page-text").expect("the text column");
+        let handle = cx
+            .debug_bounds("block-handle")
+            .expect("the handle is drawn");
+        let dims = || {
+            format!(
+                "at {width} sidebar_open={open} panel={panel}: pane={pane:?} text={text:?} handle={handle:?}"
+            )
+        };
+        assert!(
+            f32::from(handle.left()) >= f32::from(pane.left()) - 0.5,
+            "the handle starts inside the pane, {}",
+            dims()
+        );
+        assert!(
+            f32::from(handle.right()) <= f32::from(pane.right()) + 0.5,
+            "the handle ends inside the pane, {}",
+            dims()
+        );
+        assert!(
+            f32::from(handle.right()) <= f32::from(text.left()) + 0.5,
+            "the handle sits left of the text, {}",
+            dims()
+        );
+        assert!(
+            (f32::from(text.left()) - f32::from(handle.left()) - 48.).abs() <= 1.,
+            "the handle's left edge is 48 px left of the text edge, {}",
+            dims()
+        );
+        let centre = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&first).expect("the paragraph was laid out");
+            f32::from(l.position_for(0).y) + f32::from(l.line_height) / 2.
+        });
+        assert!(
+            (f32::from(handle.top()) + 13. - centre).abs() <= 2.,
+            "the paragraph handle centres on its first line (want centre {centre}), {}",
+            dims()
+        );
+        // the H2: centred on its first line too, and inside the pane
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            ed.update(cx, |e, cx| {
+                e.hover = Some(heading);
+                e.hover_clipped = false;
+                e.typing = false;
+                cx.notify();
+            });
+        });
+        draw(cx, &ws, (width, 900.));
+        let handle = cx
+            .debug_bounds("block-handle")
+            .expect("the heading handle is drawn");
+        let centre = ws.read_with(cx, |w, cx| {
+            let e = w.editor.as_ref().expect("the note is open").read(cx);
+            let cache = e.cache.borrow();
+            let l = cache.get(&heading).expect("the heading was laid out");
+            f32::from(l.position_for(0).y) + f32::from(l.line_height) / 2.
+        });
+        assert!(
+            f32::from(handle.left()) >= f32::from(pane.left()) - 0.5
+                && f32::from(handle.right()) <= f32::from(text.left()) + 0.5,
+            "the heading handle sits in the pane gutter left of the text, \
+             at {width} sidebar_open={open} panel={panel}: pane={pane:?} text={text:?} handle={handle:?}"
+        );
+        assert!(
+            (f32::from(handle.top()) + 13. - centre).abs() <= 2.,
+            "the heading handle centres on its first line (want centre {centre}), \
+             at {width} sidebar_open={open} panel={panel}: handle={handle:?}"
+        );
+    }
 }
 
 /// Motion v2 step 3: the note's room changes once, when the sidebar's move lands. Until then the
@@ -818,55 +944,153 @@ fn a_narrow_bar_shows_links_whole_or_not_at_all(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tb-conn-count").is_none(), "no count shape");
 }
 
-/// The cadence picked from the margin header's menu is saved, and the bridge follows the
-/// saved setting; a reload reads it back. The button lives in the margin column now, not
-/// the top bar.
+/// The margin has no schedule row at any width (Option A: the schedule's home is Settings
+/// › Delu, with the palette commands; the margin returns to no panel background, no divider).
 #[gpui::test]
-fn the_cadence_menu_saves_its_choice(cx: &mut TestAppContext) {
+fn the_margin_has_no_cadence_row_at_any_width(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for (w, h) in [(1440., 900.), (1024., 900.), (390., 844.)] {
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        assert!(
+            cx.debug_bounds("margin-cadence-header").is_none(),
+            "no When it reads header at {w} px wide"
+        );
+        assert!(
+            cx.debug_bounds("reader-mode").is_none(),
+            "no cadence button at {w} px wide"
+        );
+    }
+}
+
+/// The palette commands set the schedule: each is saved like Settings does, the bridge
+/// follows, a reload reads it back, and the current choice is ticked (a checked menu row's
+/// mark, at the palette row's right).
+#[gpui::test]
+fn the_palette_cadence_commands_change_the_setting(cx: &mut TestAppContext) {
     use crate::delu_settings::Cadence;
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
-    draw(cx, &ws, (1440., 900.));
-    let header = cx
-        .debug_bounds("margin-cadence-header")
-        .expect("the margin column's When it reads header");
-    let mode_btn = cx
-        .debug_bounds("reader-mode")
-        .expect("the cadence button in the margin header");
-    assert_inside(cx, "margin-cadence-header", "reader-mode");
-    assert!(
-        mode_btn.origin.x > header.origin.x,
-        "the button sits in the margin column: {mode_btn:?} in {header:?}"
-    );
-    cx.simulate_click(mode_btn.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        ws.read_with(cx, |w, _| w.shell.cadence_open),
-        "the margin header's button opens the cadence popover"
-    );
-    ws.update(cx, |w, cx| w.select_cadence(Cadence::OnAsk, cx));
-    cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
-        assert!(!w.shell.cadence_open, "the menu closes");
-        assert_eq!(
-            crate::settings::prefs().reader.cadence,
-            Cadence::OnAsk,
-            "the choice is saved"
-        );
-        if let Some(b) = &w.reader.bridge {
-            assert_eq!(b.mode(), delu_ai::Mode::Manual, "the live bridge follows");
-        }
-        assert_eq!(
-            w.shell_mode_label(),
-            Cadence::OnAsk.label(),
-            "the button reads it"
-        );
+    let tick_y = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text(">Read", cx));
+                cx.notify();
+            })
+        });
+        draw(cx, &ws, (1440., 900.));
+        let tick = cx
+            .debug_bounds("pal-cadence-now")
+            .expect("the current schedule choice is ticked");
+        cx.update(|window, cx| ws.update(cx, |w, cx| w.close_search(window, cx)));
+        f32::from(tick.origin.y)
+    };
+    // at the default, the tick sits on "Read after each paragraph"
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::Paragraph, cx)
     });
-    // a reload: the same saved settings
+    let y_default = tick_y(cx);
+    let run = |cx: &mut VisualTestContext, title: &str| {
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                w.open_search(window, cx);
+                w.search.update(cx, |f, cx| f.set_text(title, cx));
+                let ix = w
+                    .palette_rows(cx)
+                    .iter()
+                    .position(|r| {
+                        matches!(r, crate::delu_palette::Row::Command(c)
+                            if crate::delu_palette::COMMANDS[*c].title == title)
+                    })
+                    .expect("the cadence command is listed");
+                w.run_palette_row(ix, window, cx);
+            })
+        });
+        cx.run_until_parked();
+    };
+    for (title, cadence, mode) in [
+        (
+            "Read only when I ask",
+            Cadence::OnAsk,
+            delu_ai::Mode::Manual,
+        ),
+        (
+            "Read every 5 minutes",
+            Cadence::FiveMinutes,
+            delu_ai::Mode::Every5Min,
+        ),
+        (
+            "Read after each paragraph",
+            Cadence::Paragraph,
+            delu_ai::Mode::AfterParagraph,
+        ),
+    ] {
+        run(cx, title);
+        ws.read_with(cx, |w, _| {
+            assert_eq!(
+                crate::settings::prefs().reader.cadence,
+                cadence,
+                "{title} saved the choice"
+            );
+            if let Some(b) = &w.reader.bridge {
+                assert_eq!(b.mode(), mode, "{title}: the live bridge follows");
+            }
+        });
+    }
+    // a reload reads the saved choice back, and the tick moved with it
+    run(cx, "Read only when I ask");
     crate::settings::load();
     assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
-    // back to the demo's cadence
-    ws.update(cx, |w, cx| w.select_cadence(Cadence::Paragraph, cx));
+    let y_ask = tick_y(cx);
+    assert!(
+        (y_ask - y_default).abs() > 20.,
+        "the tick moved from the default row to Only when I ask: {y_default} -> {y_ask}"
+    );
+    // back to the default
+    run(cx, "Read after each paragraph");
+}
+
+/// The status carries the schedule only off the default ("Delu · … · reads only when you
+/// ask"), and the words fold to the counter rather than push the bar at 1024 or 390.
+#[gpui::test]
+fn the_status_names_only_a_non_default_schedule_and_fits_the_bar(cx: &mut TestAppContext) {
+    use crate::delu_settings::Cadence;
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::Paragraph, cx)
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let status = ws.read_with(cx, |w, _| w.reader.status_text());
+    assert!(
+        !status.contains("reads only") && !status.contains("reads every"),
+        "the default says nothing extra: {status}"
+    );
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::OnAsk, cx)
+    });
+    cx.run_until_parked();
+    for (w, h) in [(1440., 900.), (1024., 900.), (390., 844.)] {
+        draw(cx, &ws, (w, h));
+        let status = ws.read_with(cx, |w, _| w.reader.status_text());
+        assert!(
+            status.contains("reads only when you ask"),
+            "the non-default choice rides the status at {w} px: {status}"
+        );
+        if cx.debug_bounds("top-bar").is_some() && cx.debug_bounds("reader-status").is_some() {
+            assert_inside(cx, "top-bar", "reader-status");
+        }
+        if let Some(bar) = cx.debug_bounds("top-bar") {
+            assert!(
+                bar.right() <= px(w) + px(0.5),
+                "the top bar fits the window at {w} px: {bar:?}"
+            );
+        }
+    }
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.cadence = Cadence::Paragraph, cx)
+    });
 }
 
 /// The status bar keeps path, saved, words and format, and no longer repeats the reader's

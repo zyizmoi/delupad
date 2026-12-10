@@ -12,6 +12,7 @@ use super::bridge::Bridge;
 use super::kinds;
 use crate::app::Workspace;
 use crate::delu_mobile::metrics::MarginShape;
+use crate::delu_settings::Cadence;
 use crate::input::TextField;
 
 /// Width of the card column, px (design/mockup.html: 340 less what the open card overhangs).
@@ -294,7 +295,7 @@ impl Card {
 
     /// The open card's meta line: "read 2 min ago · model-id" (DESIGN.md, margin cards). The time is
     /// the reader's latest word (a reply it just sent counts), the model is the one that ran; the
-    /// provider prefix is left off ("mock" for the offline model).
+    /// provider prefix is left off ("sample notes" for the offline model).
     pub(crate) fn meta(&self, now: i64) -> String {
         let when = ago(now, self.read_at());
         // The model that spoke last: an Argue back answer may come from another model than the note did.
@@ -309,6 +310,7 @@ impl Card {
             _ => self.model.as_str(),
         };
         match model.rsplit('/').next().filter(|m| !m.is_empty()) {
+            Some("mock") => format!("read {when} \u{b7} sample notes"),
             Some(m) => format!("read {when} \u{b7} {m}"),
             None => format!("read {when}"),
         }
@@ -743,7 +745,12 @@ impl DeluReader {
         let pts = self.open_points();
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
         if n == 0 {
-            return "idle".into();
+            let mut s = "idle".to_owned();
+            if let Some(suffix) = self.cadence_suffix() {
+                s.push_str(" \u{b7} ");
+                s.push_str(suffix);
+            }
+            return s;
         }
         let mut parts = Vec::new();
         if let Some(p) = self.read_to {
@@ -753,7 +760,22 @@ impl DeluReader {
         if pts > 0 {
             parts.push(plural(pts, "open point"));
         }
+        if let Some(suffix) = self.cadence_suffix() {
+            parts.push(suffix.to_owned());
+        }
         parts.join(" \u{b7} ")
+    }
+
+    /// The schedule fact the status carries only off the default, short enough to fold away
+    /// rather than push the bar (the top bar measures these words and folds to the counter):
+    /// "reads only when you ask" / "reads every 5 minutes". At the default nothing is said, so
+    /// the absence means the default. From the bridge's live mode, by the one cadence table.
+    fn cadence_suffix(&self) -> Option<&'static str> {
+        match Cadence::from_mode(self.bridge.as_ref()?.mode()) {
+            Cadence::Paragraph => None,
+            Cadence::FiveMinutes => Some("reads every 5 minutes"),
+            Cadence::OnAsk => Some("reads only when you ask"),
+        }
     }
 
     /// The status line is saying that something Delu tried went wrong (a failed read, a model that
@@ -898,7 +920,7 @@ mod tests {
         );
         a.created_at = 0;
         let c = Card::from_annotation(&a, &|_| None);
-        assert_eq!(c.meta(2 * 3_600_000), "read 2 h ago \u{b7} mock");
+        assert_eq!(c.meta(2 * 3_600_000), "read 2 h ago \u{b7} sample notes");
         a.replies.push(delu_annot::Reply {
             id: delu_annot::ReplyId::new("r1"),
             author: Author::Ai {
@@ -908,7 +930,7 @@ mod tests {
             at: 2 * 3_600_000 - 5_000,
         });
         let c = Card::from_annotation(&a, &|_| None);
-        assert_eq!(c.meta(2 * 3_600_000), "read just now \u{b7} mock");
+        assert_eq!(c.meta(2 * 3_600_000), "read just now \u{b7} sample notes");
         a.author = Author::User;
         assert_eq!(
             Card::from_annotation(&a, &|_| None).meta(0),

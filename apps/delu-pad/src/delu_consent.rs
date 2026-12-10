@@ -556,11 +556,8 @@ impl Workspace {
             (provider == Provider::ChatGpt).then(|| "Signing in uses auth.openai.com.".to_owned());
         let path = provider.delivery_path(model);
         let voice_on = crate::settings::prefs().voice.ai_routing;
-        let what_sent = if phone {
-            "The paragraphs Delu reads. For contradictions, up to five short passages (800 characters each) from earlier notes.".to_owned()
-        } else {
-            "The paragraphs Delu reads. When it looks for contradictions, up to five short passages (800 characters each) from earlier notes.".to_owned()
-        };
+        let what_sent =
+            "The paragraphs Delu reads. For contradictions: up to five passages from earlier notes, 800 characters each.".to_owned();
         let key_line = provider.key_line();
         let pad = if phone {
             18.
@@ -604,7 +601,7 @@ impl Workspace {
                             .line_height(px(if phone { 22.2 } else { 20.25 }))
                             .text_color(c(Token::Ink2))
                             .child(format!(
-                                "Delu sends part of your draft to {name} when it reads. Nothing is sent until you choose."
+                                "Part of your draft goes to {name}. Nothing leaves until you choose."
                             )),
                     ),
             );
@@ -629,23 +626,23 @@ impl Workspace {
                 phone,
                 "Goes to",
                 {
-                    let mut d = div().flex().items_baseline().gap(px(6.)).flex_wrap();
+                    let mut d = div().flex().flex_col().gap(px(2.));
                     d = d.child(
                         div()
+                            .debug_selector(|| "consent-goes-to-name".into())
                             .text_size(px(13.5))
                             .font_weight(FontWeight(650.))
                             .child(name),
                     );
                     if !host.is_empty() {
-                        d = d
-                            .child(div().text_color(c(Token::Ink3)).child("\u{b7}"))
-                            .child(
-                                div()
-                                    .font_family(crate::theme::MONO_FONT)
-                                    .text_size(px(11.5))
-                                    .text_color(c(Token::Ink2))
-                                    .child(host),
-                            );
+                        d = d.child(
+                            div()
+                                .debug_selector(|| "consent-goes-to-host".into())
+                                .font_family(crate::theme::MONO_FONT)
+                                .text_size(px(11.5))
+                                .text_color(c(Token::Ink2))
+                                .child(host),
+                        );
                     }
                     d.children(upstream.into_iter().chain(extra).map(|u| {
                         div()
@@ -675,13 +672,14 @@ impl Workspace {
                         .text_size(px(if phone { 15. } else { 13. }))
                         .line_height(px(if phone { 21.75 } else { 18.85 }))
                         .text_color(c(Token::Ink2))
-                        .child("When you file a voice note with Ask your model which note on, it sends the words and up to eight note titles."),
+                        .child("Voice notes filed with \u{201c}Ask your model which note\u{201d} send your words and up to eight note titles."),
                 )
             }))
             .child(fact(
                 phone,
                 "Your key",
                 div()
+                    .debug_selector(|| "consent-your-key".into())
                     .text_size(px(if phone { 15. } else { 13. }))
                     .line_height(px(if phone { 21.75 } else { 18.85 }))
                     .text_color(c(Token::Ink2))
@@ -741,7 +739,7 @@ impl Workspace {
             .text_size(px(11.))
             .line_height(px(15.4))
             .text_color(c(Token::Ink3))
-            .child("Nothing is sent until you choose. Delu never writes in your text. Asked once: another provider or note never re-asks.");
+            .child("Delu never writes in your text. Asked once only: a new provider or note does not ask again.");
         let content = div()
             .flex()
             .flex_col()
@@ -985,11 +983,7 @@ impl Workspace {
             return None;
         }
         let phone = delu_mobile::metrics::current() == Layout::Compact;
-        let text = if phone {
-            "Automatic reads are held. No draft is sent yet."
-        } else {
-            "Automatic reads are held. No draft leaves this device until you choose where it goes."
-        };
+        let text = "Automatic reads are held. No draft leaves this device until you choose.";
         Some(
             div()
                 .id("consent-banner")

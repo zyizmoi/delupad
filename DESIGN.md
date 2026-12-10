@@ -39,10 +39,20 @@ Three rules carry the visual system ([design-notes §1](design/design-notes.md))
 
 **Tone.** Plain, short and factual. Soft on the surface, exact underneath. The app sounds like a well-made tool, not a coach. The fun comes from stationery words (*Fair point*, *Argue back*, *Check me*), not from exclamation marks.
 
+**Voice in five lines.**
+
+| Do | Don't |
+|---|---|
+| Let the button, switch, preview or state say it. Delete the words under it. | Write a helper line that restates the title above it. |
+| One well-worded title: "Dim other paragraphs", "Ask again before sending". | A short title plus a paragraph that explains the title back to you. |
+| Facts, numbers, consequences: "30 MB once · stays here", "800 characters each". | Adjectives: lightweight, powerful, seamless, "simply", "just". |
+| Warm and a little playful in empty states and first run: "Nothing close yet." | Cute in errors, consent, deletion or costs. There, be clear and exact. |
+| One word per thing, everywhere: Delu, Check me, note, library, Not now. | Synonyms for variety: canned/mock, Live/Similar, page/note, Later/Not now. |
+
 **Rules for UI strings**
 
 - British spelling: *defence*, *colour*, *kerb*, *generalisation*, *metres*, *licence* (noun).
-- Sentence case everywhere: "Bring your own key", "When it reads", "Strongest opposing view". No title case, no all caps.
+- Sentence case everywhere: "Bring your own key", "When Delu reads", "Strongest opposing view". No title case, no all caps.
 - No full stop on labels, buttons and row titles. Full stops on sentences in help text.
 - State facts, not feelings: "read to ¶5 · 4 notes · 1 open point", "saved", "266 words".
 - Status is lower case and set in mono: "reader idle · reads again when you finish a paragraph", "edited 2 min ago".
@@ -229,7 +239,7 @@ Phone and tablet sizes are in §10. The page type itself is set by the "Delu" do
 | Part | Size | Surface | Notes |
 |---|---|---|---|
 | Sidebar | 248 wide (`theme::SIDEBAR_WIDTH`) | `--paper-2`, right hairline `--rule` | Library name, search field, Today and Inbox sections (header with count and fold chevron, five notes, then "Show all"; Inbox hidden at zero), Pinned (its page), Notes tree, footer in mono 11. Rows 28 high, radius 6, 1 px apart. |
-| Top bar | 44 high (`app::HEADER_H`) | `--paper`, bottom hairline | Left: Back and Forward (§10b), then folder › title. Right: reader status, cadence, *Check me*, more. |
+| Top bar | 44 high (`app::HEADER_H`) | `--paper`, bottom hairline | Left: Back and Forward (§10b), then folder › title. Right: reader status, *Check me*, more. |
 | Block handle gutter | 64 | `--paper` | "+" and grip show on hover or on the caret's block. |
 | Page measure | 620 | `--paper` | Never shrinks for chrome. |
 | Gap | 52 (`COLUMN_GAP`) | | The leader crosses it. |
@@ -390,7 +400,7 @@ Anatomy: 680 wide (640 on tablet portrait), 132 from the top on desktop (72 on t
 - Section label: 12/600 `--ink-3` ("Commands", "Notes").
 - Row: min 40 high, radius 6, icon 24 column, title, sub-label 12.5 `--ink-3`, right-aligned key caps or date. Matched letters are 750 on `--hl-mark`. Body snippets are serif 15.5.
 - Footer: `--paper-2`, 12 `--ink-3`: "↑ ↓ move", "↵ run", "> commands", "# tags", "esc close".
-- States: selected row `--paper-3`. Empty: "Nothing matches. Try fewer letters."
+- States: selected row `--paper-3`. A command that sets a choice ticks the current one: the schedule commands ("Read after each paragraph", "Read every 5 minutes", "Read only when I ask") show the check at the right in place of the key caps. Empty: "Nothing matches. Try fewer letters."
 - Do: show the shortcut on every command. Don't: add tabs, avatars or a preview pane.
 
 <a href="design/desktop-palette.png"><img src="design/desktop-palette.png" width="420" alt="Command palette"></a>
@@ -609,7 +619,7 @@ the width-driven jump between them is gone. See
 | | Phone 390 | Tablet portrait 820 | Tablet landscape 1180 |
 |---|---|---|---|
 | Columns | handle 32, text 326, glyphs 32 | text 620 centred, glyphs 44 | text 620, gap 44, margin 340 |
-| Top bar | 48: a chevron with the name of the place it goes back to (§10b), reader pill, more | 56: sidebar, Back and Forward, title, reader status (its counter alone in portrait), cadence, Check me, more | Same, plus folder crumb |
+| Top bar | 48: a chevron with the name of the place it goes back to (§10b), reader pill, more | 56: sidebar, Back and Forward, title, reader status (its counter alone in portrait), Check me, more | Same, plus folder crumb |
 | Bottom | Dock: search, notes pill, Check me (48 controls) | Status strip 28 | Status strip 28 |
 | Prose | 17.5 / 1.52 | 19 / 1.55 | 19 / 1.55 |
 | H2, title | 21, 29 | 23, 34 | 23, 34 |

@@ -210,7 +210,7 @@ pub const SLASH_ITEMS: &[SlashItem] = &[
     },
     SlashItem {
         kind: SlashKind::Todo,
-        label: "To-do",
+        label: "To-do list",
         icon: "todo",
         color: INDIGO,
         group: 1,
