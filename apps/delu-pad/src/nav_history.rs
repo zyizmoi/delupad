@@ -1133,7 +1133,6 @@ pub(crate) fn settings_slug(p: crate::settings::Page) -> &'static str {
     use crate::settings::Page;
     match p {
         Page::General => "general",
-        Page::Editor => "editor",
         Page::Appearance => "appearance",
         Page::Reader => "delu",
         Page::Graph => "graph",
@@ -1141,7 +1140,6 @@ pub(crate) fn settings_slug(p: crate::settings::Page) -> &'static str {
         Page::Shortcuts => "shortcuts",
         #[cfg(feature = "perf-hud")]
         Page::Developer => "developer",
-        Page::Library => "library",
         Page::About => "about",
     }
 }
@@ -1190,7 +1188,9 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
     let page = match parts.next() {
         None | Some("") => return Some(None),
         Some("general") => Page::General,
-        Some("editor") => Page::Editor,
+        // The Editor and Vault and files pages are General groups now
+        // (ux-simplify slice 10): their old addresses land on General.
+        Some("editor" | "library") => Page::General,
         Some("appearance") => Page::Appearance,
         Some("delu") => Page::Reader,
         Some("graph") => Page::Graph,
@@ -1198,7 +1198,7 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
         Some("shortcuts") => Page::Shortcuts,
         #[cfg(feature = "perf-hud")]
         Some("developer") => Page::Developer,
-        Some("library") => Page::Library,
+        Some("about") => Page::About,
         Some(_) => Page::General,
     };
     Some(Some(page))
@@ -1966,9 +1966,19 @@ mod tests {
     #[test]
     fn a_settings_address_names_a_page_or_the_list() {
         use crate::settings::Page;
+        // Editor and Vault and files are General groups now (ux-simplify
+        // slice 10): their old addresses land on General, About stays a page.
         assert_eq!(
             super::settings_page_from_hash("#/settings/editor"),
-            Some(Some(Page::Editor))
+            Some(Some(Page::General))
+        );
+        assert_eq!(
+            super::settings_page_from_hash("#/settings/library"),
+            Some(Some(Page::General))
+        );
+        assert_eq!(
+            super::settings_page_from_hash("#/settings/about"),
+            Some(Some(Page::About))
         );
         assert_eq!(
             super::settings_page_from_hash("#/settings/delu"),
@@ -1977,7 +1987,7 @@ mod tests {
         assert_eq!(super::settings_page_from_hash("#/settings"), Some(None));
         assert_eq!(super::settings_page_from_hash("#/settings/"), Some(None));
         assert_eq!(super::settings_page_from_hash("#/n/abc"), None);
-        assert_eq!(hash_for(&Place::Settings, "editor"), "#/settings/editor");
+        assert_eq!(hash_for(&Place::Settings, "general"), "#/settings/general");
         assert_eq!(hash_for(&Place::Settings, ""), "#/settings");
         assert_eq!(
             route_from_hash("#/", |_| false),

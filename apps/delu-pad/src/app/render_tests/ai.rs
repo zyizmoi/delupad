@@ -1751,6 +1751,12 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
     assert_still_held(cx, "sheet Not now");
+    // The caps and battery rows live behind Advanced now (slice 10).
+    click(
+        cx,
+        "reader-advanced",
+        "Advanced disclosure on the Delu page",
+    );
 
     // Limits, kinds, battery, the privacy block's Review and guide: settings, never consent.
     for (name, at) in [
