@@ -805,6 +805,12 @@ pub struct Workspace {
     pub doc_menu: bool,
     /// The "…" menu was just shut: when the focus falls off, the caret goes back to the note.
     pub(crate) doc_menu_refocus: bool,
+    /// The phone's outline sheet (Compact only): the catalogue entries from the ⋯ menu.
+    pub(crate) outline_sheet: bool,
+    /// The outline sheet was just shut: when focus falls off, the caret goes back to the note.
+    pub(crate) outline_refocus: bool,
+    /// The sheet's row list scroll.
+    pub(crate) outline_scroll: ScrollHandle,
     pub doc_sub: Option<DocSub>,
     /// 窗口保持在最前 (the "…" menu): this window floats above other apps'; not remembered.
     pub on_top: bool,
@@ -1138,7 +1144,9 @@ impl Workspace {
             // else the nearest thing around it, else the window's own keys (`sidebar_keys`).
             cx.on_focus_lost(window, |this, window, cx| {
                 // the "…" menu shut (Esc, a click outside, an item run): the caret is the note's again
-                let to_note = std::mem::take(&mut this.doc_menu_refocus) && this.view == View::Doc;
+                let to_note = (std::mem::take(&mut this.doc_menu_refocus)
+                    || std::mem::take(&mut this.outline_refocus))
+                    && this.view == View::Doc;
                 if to_note && let Some(e) = &this.editor {
                     let h = e.read(cx).focus.clone();
                     window.focus(&h, cx);
@@ -1396,6 +1404,9 @@ impl Workspace {
             more_bounds: Default::default(),
             doc_menu: false,
             doc_menu_refocus: false,
+            outline_sheet: false,
+            outline_refocus: false,
+            outline_scroll: ScrollHandle::new(),
             on_top: false,
             focus_mode: Default::default(),
             doc_sub: None,
@@ -2477,6 +2488,7 @@ impl Workspace {
         self.doc_menu = false;
         self.doc_sub = None;
         self.mode_menu = false;
+        self.outline_sheet = false;
         cx.notify();
         true
     }
@@ -2955,6 +2967,7 @@ impl Workspace {
         // with ⌘H or Trash also counts as remembering the reading position.
         if view != View::Doc {
             self.gx.note_connections = false;
+            self.outline_sheet = false;
             self.remember_scroll(cx);
         }
         if view == View::Trash {
@@ -4486,6 +4499,7 @@ impl Workspace {
         let crumb_menu = self.render_crumb_menu(window, cx);
         let search = Some(self.cached_palette(cx));
         let doc_menu = self.render_doc_menu(window, cx);
+        let outline_sheet = self.render_outline_sheet(window, cx);
         let nav_menu = self.render_nav_menu(window, cx);
         let doc_info = self.render_doc_info(cx);
         let doc_props = self.render_doc_props(cx);
@@ -5078,6 +5092,11 @@ impl Workspace {
                         cx.stop_propagation();
                         return;
                     }
+                    if w.outline_sheet {
+                        w.close_outline_sheet(cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     if w.view == View::Doc
                         && w.reader.selected.is_some()
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
@@ -5217,6 +5236,11 @@ impl Workspace {
                     // the Connections panel, the sheet on a phone and the margin's place at 1440
                     // (QA 52 F4, QA 54 F)
                     if w.close_connections(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if w.outline_sheet {
+                        w.close_outline_sheet(cx);
                         cx.stop_propagation();
                         return;
                     }
@@ -5450,6 +5474,7 @@ impl Workspace {
             .children(create_menu)
             .children(crumb_menu)
             .children(mobile_layer)
+            .children(outline_sheet)
             .children(toast)
             // the theme blink (design/motion.md): a flat veil for 240 ms after a theme change, then nothing
             .children(crate::design::motion::veil(window))
