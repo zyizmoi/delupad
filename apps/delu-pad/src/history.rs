@@ -832,9 +832,9 @@ impl Workspace {
         };
         let list = if visible.is_empty() {
             if h.versions.is_empty() {
-                empty(crate::settings::tr("还没有历史版本", "No versions yet"), crate::settings::tr("编辑时每 5 分钟自动保存一份；保留的份数在 设置 › 文档库 里调。", "A version is kept every 5 minutes as you edit. How many are kept is in Settings › Library."))
+                empty(crate::settings::tr("还没有历史版本", "No versions yet"), crate::settings::tr("编辑时每 5 分钟自动保存一份。保留份数：设置 › 通用 › 版本历史。", "A version is kept every 5 minutes as you edit. How many are kept: Settings › General › Version history."))
             } else {
-                empty(crate::settings::tr("还没有命名版本", "Nothing named yet"), crate::settings::tr("把鼠标移到某一版上，点铅笔给它起个名字。", "Hover a version and click the pencil to name it."))
+                empty(crate::settings::tr("还没有命名版本", "No named versions"), crate::settings::tr("点某一版上的铅笔给它起个名字。", "Tap the pencil on a version to name it."))
             }.into_any_element()
         } else {
             crate::design::scroll::make_room(
