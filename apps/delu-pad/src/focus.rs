@@ -336,10 +336,11 @@ impl Workspace {
                         .child(
                             div()
                                 .id("focus-exit")
+                                .debug_selector(|| "focus-exit".into())
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .h(px(36.))
+                                .h(px(48.))
                                 .pl(px(12.))
                                 .pr(px(if phone { 6. } else { 12. }))
                                 .rounded_full()
