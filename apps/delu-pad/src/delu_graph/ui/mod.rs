@@ -258,6 +258,9 @@ pub(crate) struct GraphUi {
     /// The focus is the open note, put there by opening the Graph, not something picked: one Esc
     /// leaves, it does not first clear it.
     pub(crate) focus_auto: bool,
+    /// Neighbour depth of the Graph page's canvas (the `[` and `]` keys), unrelated
+    /// to the Connections panel.
+    pub(crate) depth: u8,
     pub(crate) path: Option<PathState>,
     pub(crate) show_all: bool,
     pub(crate) notice_dismissed: bool,
@@ -337,6 +340,7 @@ impl Default for GraphUi {
             note_connections: false,
             panel_filter: PanelFilter::All,
             focus_edge: None,
+            expanded: None,
             mask: ALL_ON,
             selected: None,
             focus_auto: false,

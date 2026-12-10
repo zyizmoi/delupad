@@ -995,9 +995,19 @@ fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestApp
         cx.debug_bounds("gx-compass-node-0").is_none(),
         "no mini-graph compass in the panel"
     );
+    let chips_found = [
+        "cx-filter-All",
+        "cx-filter-Live",
+        "cx-filter-Tensions",
+        "cx-filter-Related",
+        "cx-filter-Links",
+    ]
+    .iter()
+    .map(|c| (c.to_owned(), cx.debug_bounds(c).is_some()))
+    .collect::<Vec<_>>();
     assert!(
-        cx.debug_bounds("gx-filter-All").is_some(),
-        "the All chip first"
+        cx.debug_bounds("cx-filter-All").is_some(),
+        "the All chip first (chips: {chips_found:?})"
     );
     assert!(
         cx.debug_bounds("gx-group-tensions").is_some(),
@@ -1280,14 +1290,22 @@ fn back_restores_panel_state(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 900.));
     let parking_place = ws.read_with(cx, note_place);
+    // Slice B moved Linked here into the Links group, down the list: bring its first
+    // line into the pane before clicking it (debug bounds are window coordinates).
+    ws.update(cx, |w, cx| {
+        w.gx.scroll.set_offset(point(px(0.), px(-1200.)));
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
     let line = cx
         .debug_bounds("gx-linked-line-0-0")
         .expect("the linking note's quoted line");
     cx.simulate_click(line.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
+    let expanded_now = ws.read_with(cx, |w, _| w.gx.expanded.is_some());
     assert!(
         cx.debug_bounds("gx-preview").is_some(),
-        "the line previews in place"
+        "the line previews in place (expanded: {expanded_now}, line at {line:?})"
     );
     // the panel scrolled a little before Open: Back must bring that scroll back. Draw
     // after scrolling so the Open button's bounds are the scrolled ones.
@@ -1517,7 +1535,7 @@ fn open_with_tensions_and_a_similar(
         ),
         (
             "Essays/Heavy boots".to_owned(),
-            format!("---\nid: 01QA48SRC2\ncreated: 2026-09-20\n---\n# Heavy boots\n\nI sold the boots after a week.\n\n{shared}\n"),
+            format!("---\nid: 01QA48SRC2\ncreated: 2026-09-20\n---\n# Heavy boots\n\nI sold the boots after a week.\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"),
         ),
         (
             ".delu/annotations/01QA48SELF.jsonl".to_owned(),
@@ -1617,7 +1635,7 @@ fn show_in_graph_from_preview_highlights_edge(cx: &mut TestAppContext) {
         .expect("the preview's Show in graph");
     cx.simulate_click(show.center(), gpui::Modifiers::none());
     draw_graph_until_ready(cx, &ws, (1440., 900.));
-    ws.read_with(cx, |w, cx| {
+    ws.update(cx, |w, cx| {
         assert_eq!(w.view, View::Graph, "the Graph page opened");
         assert_eq!(
             w.gx.selected.as_deref(),
@@ -1687,6 +1705,14 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_tensions_and_a_similar(cx);
     seed_hashing_embedder(&ws, cx);
     draw_graph_until_ready(cx, &ws, (1440., 900.));
+    // the seeded embedder's rebuild may lag the first ready: wait for its index
+    for _ in 0..2000 {
+        if ws.read_with(cx, |w, cx| w.graph.read(cx).similar_ready()) {
+            break;
+        }
+        draw(cx, &ws, (1440., 900.));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
     ws.update(cx, |w, cx| {
         w.gx.note_connections = true;
@@ -1701,15 +1727,26 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-compass-node-0").is_none(),
         "no mini-graph compass in the panel"
     );
-    for chip in ["All", "Live", "Tensions", "Related", "Links"] {
-        assert!(
-            cx.debug_bounds(&format!("cx-filter-{chip}")).is_some(),
-            "the {chip} filter chip"
-        );
+    for chip in [
+        "cx-filter-All",
+        "cx-filter-Live",
+        "cx-filter-Tensions",
+        "cx-filter-Related",
+        "cx-filter-Links",
+    ] {
+        assert!(cx.debug_bounds(chip).is_some(), "the {chip} filter chip");
     }
+    let sim_hops = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx_connections(&me, cx)
+            .iter()
+            .filter(|(t, _)| *t == delu_graph::EdgeType::SimilarTo)
+            .map(|(_, hs)| hs.len())
+            .sum::<usize>()
+    });
     assert!(
         cx.debug_bounds("gx-similar-bar-0").is_some(),
-        "the similar row shows its bar (and no numeric score beside it)"
+        "the similar row shows its bar (similar hops: {sim_hops})"
     );
     let tensions = cx
         .debug_bounds("gx-group-tensions")
