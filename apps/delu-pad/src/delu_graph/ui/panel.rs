@@ -9,7 +9,7 @@ use std::rc::Rc;
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd_s, kg_plum, mono, num, sample};
 use super::compass;
 use super::scene::Filter;
-use super::{Mode, PanelTab, UndoToast, day_month};
+use super::{ExpandedRow, Mode, PanelPreview, PanelTab, UndoToast, day_month};
 use crate::app::Workspace;
 use crate::delu_graph::core::ProposalCard;
 use crate::delu_theme::Token;
@@ -131,6 +131,23 @@ pub(crate) fn gx_reader_line(
         )
 }
 
+/// What a preview card shows and where its Open lands, resolved from an [`ExpandedRow`]
+/// against the open note: the other note's path and title, its quoted passage (when the
+/// graph has one on device), the block that passage stands in and the words to select
+/// there. `needle` is the quote verbatim; when the passage was edited since, Open
+/// scrolls only.
+struct PreviewData {
+    rel: String,
+    title: String,
+    quote: String,
+    block: Option<usize>,
+    needle: String,
+    edge: Option<delu_graph::EdgeId>,
+    similar: bool,
+    live: Option<usize>,
+    meta: String,
+}
+
 impl Workspace {
     /// Opens a note by its library-relative path (case-insensitive).
     pub(crate) fn gx_open_note(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,6 +158,380 @@ impl Workspace {
             .map(|e| e.id.clone());
         if let Some(id) = id {
             self.open(&id, window, cx);
+        }
+    }
+
+    /// The preview's Open: open `rel` at its `block_ordinal`th block with `needle`
+    /// selected, so the quoted words the preview showed are highlighted in the note
+    /// it lands on. Mirrors `open_at` (the block walk and the scroll); the selection
+    /// is the highlight and dies with the next caret move — nothing is written or
+    /// persisted. A needle no longer in its block scrolls only. The preview that
+    /// opened it is dropped here: leaving this note already captured it into the
+    /// history entry (`try_open` -> `remember_scroll` -> `nav_capture`), so Back
+    /// restores it from there.
+    pub(crate) fn gx_open_at_quote(
+        &mut self,
+        rel: &str,
+        block_ordinal: usize,
+        needle: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self
+            .entries
+            .iter()
+            .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
+            .map(|e| e.id.clone());
+        let Some(id) = id else {
+            return;
+        };
+        if !self.try_open(&id, window, cx) {
+            return;
+        }
+        self.gx.expanded = None;
+        let Some(ed) = self.editor.clone() else {
+            return;
+        };
+        ed.update(cx, |e, cx| {
+            let mut n = 0;
+            let mut target = None;
+            e.core.doc.for_each_block(|b| {
+                if n == block_ordinal {
+                    target = Some(b.id);
+                }
+                n += 1;
+            });
+            if let Some(b) = target {
+                e.scroll_to_block(b, cx);
+            }
+            let _ = e.select_exact_in_block(block_ordinal, needle);
+            cx.notify();
+        });
+    }
+
+    /// The line linking `me` and `other` in whichever direction it runs, as
+    /// (block ordinal, joined line text): outgoing from this note's saved links,
+    /// incoming from the panel's Linked here lines. `None` for an embed with no line.
+    fn gx_link_line(&mut self, me: &str, other_rel: &str) -> Option<(usize, String)> {
+        let join = |line: &[(String, Option<String>)]| -> String {
+            line.iter()
+                .map(|(seg, _)| seg.as_str())
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        };
+        let entry = |rel: &str| {
+            self.entries
+                .iter()
+                .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
+                .map(|e| (e.id.clone(), e.title.clone()))
+        };
+        let (other_id, _) = entry(other_rel)?;
+        if let Some((me_id, _)) = entry(me) {
+            let outgoing = self
+                .entries
+                .iter()
+                .find(|e| e.id == me_id)
+                .and_then(|e| e.links.iter().find(|l| l.target == other_id))
+                .map(|l| (l.block, join(&l.line)))
+                .filter(|(_, text)| !text.is_empty());
+            if outgoing.is_some() {
+                return outgoing;
+            }
+        }
+        self.gx_linked_lines()
+            .iter()
+            .find(|b| b.id == other_id)
+            .and_then(|b| b.lines.first())
+            .map(|l| (l.block, join(&l.line)))
+            .filter(|(_, text)| !text.is_empty())
+    }
+
+    /// Resolve one expanded row against the open note (see [`PreviewData`]). Quotes
+    /// come from the memoised `gx_why` (stored quotes, or the Similar evidence pair),
+    /// then the hop's stored quotes; link rows prefer the whole linking line. All of
+    /// it is already on device — a preview never reads a file per tap beyond what
+    /// `gx_why` memoises and Linked here caches.
+    fn gx_preview_data(
+        &mut self,
+        row: &ExpandedRow,
+        cx: &mut Context<Self>,
+    ) -> Option<PreviewData> {
+        let me = self.reader.path.clone()?;
+        let title_for = |entries: &crate::entries::Entries, rel: &str| {
+            entries
+                .iter()
+                .find(|e| e.meta.rel.eq_ignore_ascii_case(rel))
+                .map(|e| e.title.clone())
+                .unwrap_or_else(|| {
+                    rel.rsplit('/')
+                        .next()
+                        .unwrap_or(rel)
+                        .trim_end_matches(".md")
+                        .to_owned()
+                })
+        };
+        let meta_for = |block: Option<usize>, rel: &str, at: Option<i64>| {
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(b) = block {
+                parts.push(format!("\u{b6}{}", b + 1));
+            }
+            let folder = folder_of(rel);
+            if !folder.is_empty() {
+                parts.push(folder);
+            }
+            if let Some(at) = at {
+                parts.push(day_month(at));
+            }
+            parts.join(" \u{b7} ")
+        };
+        match row {
+            ExpandedRow::Edge { edge, other } => {
+                let hop = self
+                    .gx_connections(&me, cx)
+                    .iter()
+                    .flat_map(|(_, hs)| hs.iter())
+                    .find(|h| {
+                        &h.edge.id == edge
+                            || h.other
+                                .note()
+                                .is_some_and(|k| k.as_str().eq_ignore_ascii_case(other))
+                    })
+                    .cloned();
+                let theirs = self
+                    .gx_why(edge, cx)
+                    .iter()
+                    .find(|q| q.note.as_str() != me)
+                    .cloned()
+                    .or_else(|| {
+                        hop.as_ref().and_then(|h| {
+                            h.edge
+                                .quotes
+                                .iter()
+                                .find(|q| q.note.as_str() != me)
+                                .cloned()
+                        })
+                    })
+                    .or_else(|| {
+                        hop.as_ref().and_then(|h| {
+                            self.gx_why(&h.edge.id, cx)
+                                .iter()
+                                .find(|q| q.note.as_str() != me)
+                                .cloned()
+                        })
+                    });
+                let ty = hop.as_ref().map(|h| h.edge.ty);
+                let link_line = matches!(
+                    ty,
+                    Some(EdgeType::LinksTo | EdgeType::Embeds | EdgeType::RelatesTo)
+                )
+                .then(|| self.gx_link_line(&me, other))
+                .flatten();
+                let (quote, block) = match (link_line, theirs) {
+                    (Some((b, line)), _) => (line, Some(b)),
+                    (None, Some(q)) => (q.exact.clone(), Some(q.block as usize)),
+                    (None, None) => (String::new(), None),
+                };
+                Some(PreviewData {
+                    rel: other.clone(),
+                    title: title_for(&self.entries, other),
+                    needle: quote.clone(),
+                    quote,
+                    block,
+                    edge: Some(
+                        hop.as_ref()
+                            .map_or_else(|| edge.clone(), |h| h.edge.id.clone()),
+                    ),
+                    similar: ty == Some(EdgeType::SimilarTo),
+                    live: None,
+                    meta: meta_for(block, other, hop.as_ref().map(|h| h.edge.at)),
+                })
+            }
+            ExpandedRow::Linked { from, block } => {
+                let entry = self.entries.iter().find(|e| &e.id == from)?;
+                let rel = entry.meta.rel.clone();
+                let quote = self
+                    .gx_linked_lines()
+                    .iter()
+                    .find(|b| &b.id == from)
+                    .and_then(|b| b.lines.iter().find(|l| l.block as u32 == *block))
+                    .map(|l| {
+                        l.line
+                            .iter()
+                            .map(|(seg, _)| seg.as_str())
+                            .collect::<String>()
+                            .trim()
+                            .to_owned()
+                    })
+                    .unwrap_or_default();
+                let block = Some(*block as usize);
+                Some(PreviewData {
+                    rel: rel.clone(),
+                    title: title_for(&self.entries, &rel),
+                    needle: quote.clone(),
+                    quote,
+                    block,
+                    edge: None,
+                    similar: false,
+                    live: None,
+                    meta: meta_for(block, &rel, None),
+                })
+            }
+            ExpandedRow::Live { note, block, basis } => {
+                let idx = self.gx.live_hits.iter().position(|h| {
+                    h.key.as_str() == note
+                        && h.block == *block
+                        && delu_graph::content_hash(&h.hit_text) == *basis
+                })?;
+                let hit = &self.gx.live_hits[idx];
+                Some(PreviewData {
+                    rel: note.clone(),
+                    title: title_for(&self.entries, note),
+                    needle: hit.quote.clone(),
+                    quote: hit.quote.clone(),
+                    block: Some(*block as usize),
+                    edge: None,
+                    similar: false,
+                    live: Some(idx),
+                    meta: meta_for(Some(*block as usize), note, None),
+                })
+            }
+        }
+    }
+
+    /// The preview card for one expanded row: the other note's passage in serif, its
+    /// context line, and the explicit actions — Open note (the only way a preview
+    /// navigates), Not related on a Similar row, and Close preview. A sibling under
+    /// its row, never a child of the clickable row element.
+    pub(crate) fn gx_preview_card(
+        &mut self,
+        row: &ExpandedRow,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(d) = self.gx_preview_data(row, cx) else {
+            return div().into_any_element();
+        };
+        let (rel, block, needle) = (d.rel.clone(), d.block.unwrap_or(0), d.needle.clone());
+        let dismiss = d.edge.clone().filter(|_| d.similar);
+        div()
+            .id("gx-preview-card")
+            .debug_selector(|| "gx-preview".into())
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .mx(px(-4.))
+            .mt(px(2.))
+            .mb(px(8.))
+            .p(px(12.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .bg(c(Token::Raised))
+            .child(
+                div()
+                    .font_family(mono())
+                    .font_weight(FontWeight(650.))
+                    .text_size(px(10.5))
+                    .text_color(c(Token::Ink3))
+                    .child("PREVIEW \u{b7} IN THIS NOTE"),
+            )
+            .child(
+                div()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight(650.))
+                    .text_color(c(Token::Ink))
+                    .child(d.title.clone()),
+            )
+            .child(if d.quote.is_empty() {
+                div()
+                    .text_size(px(13.))
+                    .text_color(c(Token::Ink3))
+                    .child("No passage is saved for this connection yet.")
+                    .into_any_element()
+            } else {
+                quote("Theirs", &d.quote, 3).into_any_element()
+            })
+            .when(!d.meta.is_empty(), |x| {
+                x.child(
+                    div()
+                        .font_family(mono())
+                        .text_size(px(11.))
+                        .text_color(c(Token::Ink3))
+                        .child(d.meta.clone()),
+                )
+            })
+            .child(
+                div()
+                    .mt(px(4.))
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(
+                        btn_primary("gx-preview-open", "Open note")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-preview-open".into())
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.gx_open_at_quote(&rel, block, &needle, window, cx)
+                            })),
+                    )
+                    .when(dismiss.is_some(), |x| {
+                        let edge = dismiss.clone().expect("similar preview has its edge");
+                        x.child(
+                            btn("gx-preview-no", "Not related")
+                                .h(px(28.))
+                                .px(px(10.))
+                                .text_size(px(12.5))
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    w.gx.expanded = None;
+                                    w.gx_dismiss(&edge, cx);
+                                })),
+                        )
+                    })
+                    .when(d.live.is_some(), |x| {
+                        let idx = d.live.expect("live preview has its hit");
+                        x.child(
+                            btn("gx-preview-no", "Not related")
+                                .h(px(28.))
+                                .px(px(10.))
+                                .text_size(px(12.5))
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    w.gx.expanded = None;
+                                    w.gx_live_dismiss(idx, cx);
+                                })),
+                        )
+                    })
+                    .child(
+                        btn("gx-preview-close", "Close preview")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.gx.expanded = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The preview card under `row` when it is the expanded one, else `None`. Never on
+    /// the Graph surface: there a row tap selects (the Graph branch of
+    /// `gx_pick_or_open`), and a preview left over from the editor panel must not
+    /// sprout a card in the side panel.
+    pub(crate) fn gx_preview_under(
+        &mut self,
+        row: &ExpandedRow,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.view == crate::app::View::Graph {
+            return None;
+        }
+        if self.gx.expanded.as_ref().is_some_and(|p| &p.row == row) {
+            Some(self.gx_preview_card(row, cx))
+        } else {
+            None
         }
     }
 
@@ -534,15 +925,21 @@ impl Workspace {
                     } else {
                         p.left_title.clone()
                     };
+                    let row_ref = ExpandedRow::Edge {
+                        edge: p.edge.clone(),
+                        other: rel.clone(),
+                    };
                     out.push(self.gx_row(
                         &format!("pr-{i}"),
                         if left { "\u{2192}" } else { "\u{2190}" },
                         &t,
                         &format!("{} \u{b7} proposed", p.label),
-                        &rel,
-                        false,
+                        &row_ref,
                         cx,
                     ));
+                    if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                        out.push(preview);
+                    }
                 }
             }
         }
@@ -559,9 +956,15 @@ impl Workspace {
                     .map(|k| k.as_str().to_owned())
                     .unwrap_or_default();
                 let (mine, theirs) = quotes_of(h, me);
+                let row_ref = ExpandedRow::Edge {
+                    edge: h.edge.id.clone(),
+                    other: rel.clone(),
+                };
+                let pick = row_ref.clone();
                 out.push(
                     div()
                         .id(SharedString::from(format!("tc-{i}")))
+                        .debug_selector(move || format!("gx-tension-row-{i}"))
                         .flex()
                         .flex_col()
                         .p(px(12.))
@@ -593,13 +996,14 @@ impl Workspace {
                         .child(quote("This note", &mine, 2))
                         .child(div().h(px(6.)))
                         .child(quote("Theirs", &theirs, 2))
-                        .on_click(
-                            cx.listener(move |w, _, window, cx| {
-                                w.gx_pick_or_open(&rel, window, cx)
-                            }),
-                        )
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.gx_pick_or_open(pick.clone(), window, cx)
+                        }))
                         .into_any_element(),
                 );
+                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                    out.push(preview);
+                }
             }
         }
         let qs = hops(&[EdgeType::SameQuestion]);
@@ -615,10 +1019,15 @@ impl Workspace {
                     .map(|k| k.as_str().to_owned())
                     .unwrap_or_default();
                 let (mine, theirs) = quotes_of(h, me);
-                let r2 = rel.clone();
+                let row_ref = ExpandedRow::Edge {
+                    edge: h.edge.id.clone(),
+                    other: rel.clone(),
+                };
+                let pick = row_ref.clone();
                 out.push(
                     div()
                         .id(SharedString::from(format!("sq-{i}")))
+                        .debug_selector(move || format!("gx-sq-row-{i}"))
                         .flex()
                         .flex_col()
                         .pb(px(6.))
@@ -649,11 +1058,14 @@ impl Workspace {
                         )
                         .child(q2(&mine, "this note"))
                         .child(q2(&theirs, "theirs"))
-                        .on_click(
-                            cx.listener(move |w, _, window, cx| w.gx_pick_or_open(&r2, window, cx)),
-                        )
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.gx_pick_or_open(pick.clone(), window, cx)
+                        }))
                         .into_any_element(),
                 );
+                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                    out.push(preview);
+                }
             }
         }
         let agree = hops(&[EdgeType::Supports, EdgeType::ExpandsOn]);
@@ -679,15 +1091,21 @@ impl Workspace {
                 } else {
                     "\u{2190}"
                 };
+                let row_ref = ExpandedRow::Edge {
+                    edge: h.edge.id.clone(),
+                    other: rel.clone(),
+                };
                 out.push(self.gx_row(
                     &format!("ag-{i}"),
                     arrow,
                     &title_of(h),
                     h.edge.ty.label(),
-                    &rel,
-                    false,
+                    &row_ref,
                     cx,
                 ));
+                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                    out.push(preview);
+                }
             }
         }
         let links = hops(&[EdgeType::LinksTo, EdgeType::Embeds, EdgeType::RelatesTo]);
@@ -707,15 +1125,21 @@ impl Workspace {
                 } else {
                     "\u{2190}"
                 };
+                let row_ref = ExpandedRow::Edge {
+                    edge: h.edge.id.clone(),
+                    other: rel.clone(),
+                };
                 out.push(self.gx_row(
                     &format!("ln-{i}"),
                     arrow,
                     &title_of(h),
                     &folder_of(&rel),
-                    &rel,
-                    false,
+                    &row_ref,
                     cx,
                 ));
+                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                    out.push(preview);
+                }
             }
         }
         let sims = hops(&[EdgeType::SimilarTo]);
@@ -736,19 +1160,21 @@ impl Workspace {
                     .note()
                     .map(|k| k.as_str().to_owned())
                     .unwrap_or_default();
-                let sel = i == 0;
-                let (mine, theirs) = quotes_of(h, me);
+                let row_ref = ExpandedRow::Edge {
+                    edge: h.edge.id.clone(),
+                    other: rel.clone(),
+                };
+                let sel = self.gx.expanded.as_ref().is_some_and(|p| p.row == row_ref);
                 let w = h.edge.weight;
-                let r2 = rel.clone();
-                let r3 = rel.clone();
-                let edge_id = h.edge.id.clone();
+                let pick = row_ref.clone();
                 let row = div()
                     .id(SharedString::from(format!("sm-{i}")))
+                    .debug_selector(move || format!("gx-similar-row-{i}"))
                     .flex()
                     .flex_col()
+                    .cursor_pointer()
                     .child(
                         div()
-                            .id(SharedString::from(format!("sm-head-{i}")))
                             .h(px(36.))
                             .mx(px(-8.))
                             .px(px(8.))
@@ -791,49 +1217,15 @@ impl Workspace {
                                     .text_size(px(11.))
                                     .text_color(c(Token::Ink3))
                                     .child(format!("{w:.2}")),
-                            )
-                            .on_click(cx.listener(move |w, _, window, cx| {
-                                w.gx_pick_or_open(&r2, window, cx)
-                            })),
+                            ),
                     )
-                    .when(sel && !mine.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .pl(px(14.))
-                                .pb(px(4.))
-                                .child(quote("This note", &mine, 1))
-                                .child(quote("Theirs", &theirs, 1))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap(px(6.))
-                                        .mt(px(8.))
-                                        .child(
-                                            btn("sm-open", "Open")
-                                                .h(px(24.))
-                                                .px(px(7.))
-                                                .text_size(px(11.5))
-                                                .debug_selector(|| "sm-open".into())
-                                                .child(kbd_s("\u{21b5}", c(Token::Ink3)))
-                                                .on_click(cx.listener(move |w, _, window, cx| {
-                                                    w.gx_pick_or_open(&r3, window, cx)
-                                                })),
-                                        )
-                                        .child(
-                                            btn("sm-no", "Not related")
-                                                .h(px(24.))
-                                                .px(px(7.))
-                                                .text_size(px(11.5))
-                                                .debug_selector(|| "sm-no".into())
-                                                .child(kbd_s("D", c(Token::Ink3)))
-                                                .on_click(cx.listener(move |w, _, _, cx| {
-                                                    w.gx_dismiss(&edge_id, cx)
-                                                })),
-                                        ),
-                                ),
-                        )
-                    });
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        w.gx_pick_or_open(pick.clone(), window, cx)
+                    }));
                 out.push(row.into_any_element());
+                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                    out.push(preview);
+                }
             }
         }
         let cites = hops(&[EdgeType::Cites]);
@@ -915,20 +1307,25 @@ impl Workspace {
         out
     }
 
-    /// A 36 px row: arrow, title, a meta line at the right.
+    /// A 36 px row: arrow, title, a meta line at the right. Its tap goes through
+    /// [`Self::gx_pick_or_open`] with the row it names: a preview in the editor
+    /// panel and sheet, a selection on the Graph. The expanded row stands shaded.
     fn gx_row(
         &self,
         id: &str,
         arrow: &str,
         title: &str,
         meta: &str,
-        rel: &str,
-        sel: bool,
+        row: &ExpandedRow,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rel = rel.to_owned();
+        let row = row.clone();
+        let sel = self.gx.expanded.as_ref().is_some_and(|p| p.row == row);
+        let name = id.to_owned();
+        let pick = row.clone();
         div()
             .id(SharedString::from(id.to_owned()))
+            .debug_selector(move || name.clone())
             .h(px(36.))
             .mx(px(-8.))
             .px(px(8.))
@@ -968,21 +1365,56 @@ impl Workspace {
                     .text_color(c(Token::Ink3))
                     .child(meta.to_owned()),
             )
-            .on_click(cx.listener(move |w, _, window, cx| w.gx_pick_or_open(&rel, window, cx)))
+            .on_click(
+                cx.listener(move |w, _, window, cx| w.gx_pick_or_open(pick.clone(), window, cx)),
+            )
             .into_any_element()
     }
 
-    /// In the Graph a row selects the note; in the editor it opens it.
+    /// The other note's library path for a row, for the Graph branch's selection: an
+    /// edge row carries it, a Linked row's is its entry's path.
+    fn gx_row_rel(&self, row: &ExpandedRow) -> Option<String> {
+        match row {
+            ExpandedRow::Edge { other, .. } => (!other.is_empty()).then(|| other.clone()),
+            ExpandedRow::Linked { from, .. } => self
+                .entries
+                .iter()
+                .find(|e| &e.id == from)
+                .map(|e| e.meta.rel.clone()),
+            ExpandedRow::Live { note, .. } => Some(note.clone()),
+        }
+    }
+
+    /// Preview a row in place (the editor surface): expand it under its row, or
+    /// collapse it when it is the one already open. Never navigates.
+    pub(crate) fn gx_preview_row(&mut self, row: ExpandedRow, cx: &mut Context<Self>) {
+        let open = self.gx.expanded.as_ref().is_some_and(|p| p.row == row);
+        self.gx.expanded = if open {
+            None
+        } else {
+            Some(PanelPreview {
+                row,
+                compare: false,
+            })
+        };
+        cx.notify();
+    }
+
+    /// One gesture model by surface: in the Graph a row (or mini-graph node) selects
+    /// its note, as the canvas does; in the editor panel and phone sheet it previews
+    /// in place and never opens. Only the preview's own Open button navigates.
     pub(crate) fn gx_pick_or_open(
         &mut self,
-        rel: &str,
-        window: &mut Window,
+        row: ExpandedRow,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.view == crate::app::View::Graph {
-            self.gx_select(Some(rel.to_owned()), cx);
+            if let Some(rel) = self.gx_row_rel(&row) {
+                self.gx_select(Some(rel), cx);
+            }
         } else {
-            self.gx_open_note(rel, window, cx);
+            self.gx_preview_row(row, cx);
         }
     }
 
@@ -1099,8 +1531,9 @@ impl Workspace {
     }
 
     /// The Linked here section at the top of the panel's List: the notes linking to this one
-    /// (`gx_linked_lines`), each quoted line opening that note at its block. `None`
-    /// when nothing links here.
+    /// (`gx_linked_lines`). A quoted line previews in place like every other row; only
+    /// the preview's Open opens its note, at that block with the line highlighted.
+    /// `None` when nothing links here.
     fn gx_linked_here_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let here = self.gx_linked_lines();
         if here.is_empty() {
@@ -1133,7 +1566,11 @@ impl Workspace {
                 if text.is_empty() {
                     continue;
                 }
-                let (target, ordinal) = (b.id.clone(), d.block);
+                let row_ref = ExpandedRow::Linked {
+                    from: b.id.clone(),
+                    block: u32::try_from(d.block).unwrap_or(u32::MAX),
+                };
+                let pick = row_ref.clone();
                 out.push(
                     div()
                         .id(SharedString::from(format!("lh-{bi}-{li}")))
@@ -1166,10 +1603,13 @@ impl Workspace {
                                 .child(text),
                         )
                         .on_click(cx.listener(move |w, _, window, cx| {
-                            w.open_at(&target, ordinal, window, cx)
+                            w.gx_pick_or_open(pick.clone(), window, cx)
                         }))
                         .into_any_element(),
                 );
+                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                    out.push(preview);
+                }
             }
         }
         Some(
@@ -1263,17 +1703,41 @@ impl Workspace {
             .child(compass::element(nodes, w, h, axis, false));
         for (i, n) in hits.into_iter().enumerate().filter(|(_, n)| n.fold == 0) {
             let rel = n.path.clone();
+            // The neighbour's first edge names its preview row; a node with no edge
+            // (a folded centre is filtered out above) selects on the Graph and does
+            // nothing in the editor, but never navigates from the panel either way.
+            let rel_for_edge = rel.clone();
+            let edge_id = hops
+                .iter()
+                .find(|h| {
+                    h.other
+                        .note()
+                        .is_some_and(|k| k.as_str().eq_ignore_ascii_case(&rel_for_edge))
+                })
+                .map(|h| h.edge.id.clone());
             host = host.child(
                 div()
                     .id(SharedString::from(format!("cn-{i}")))
+                    .debug_selector(move || format!("gx-compass-node-{i}"))
                     .absolute()
                     .left(px(w / 2. + n.p[0] - 12.))
                     .top(px(h / 2. - 4. + n.p[1] - 12.))
                     .size(px(24.))
                     .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |ws, _, window, cx| ws.gx_pick_or_open(&rel, window, cx)),
-                    ),
+                    .on_click(cx.listener(move |ws, _, window, cx| match &edge_id {
+                        Some(id) => ws.gx_pick_or_open(
+                            ExpandedRow::Edge {
+                                edge: id.clone(),
+                                other: rel.clone(),
+                            },
+                            window,
+                            cx,
+                        ),
+                        None if ws.view == crate::app::View::Graph => {
+                            ws.gx_select(Some(rel.clone()), cx)
+                        }
+                        None => {}
+                    })),
             );
         }
         host
@@ -1484,6 +1948,25 @@ impl Workspace {
         layout == crate::delu_mobile::Layout::Compact || pane_w - PANEL_W < PANEL_MIN_PANE
     }
 
+    /// The Esc ladder over the panel (slice A): a compare card, then a preview,
+    /// closes before the panel or sheet itself does. True when it closed one layer.
+    /// Both close paths below and their callers (desktop Esc, `nav_close_layer` for
+    /// the phone sheet and Android Back) inherit it with no new wiring.
+    fn gx_esc_preview(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(p) = self.gx.expanded.as_mut()
+            && p.compare
+        {
+            p.compare = false;
+            cx.notify();
+            return true;
+        }
+        if self.gx.expanded.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
     /// Esc closes the Connections sheet before the note behind it: the sheet is the top layer, so a
     /// block selection is cleared only on the next Esc (QA 52 F4). True when it closed one.
     #[cfg(any(target_family = "wasm", target_os = "android", test))]
@@ -1497,6 +1980,9 @@ impl Workspace {
             && self.reader.path.is_some()
             && self.gx_panel_is_sheet(window)
         {
+            if self.gx_esc_preview(cx) {
+                return true;
+            }
             self.gx.note_connections = false;
             cx.notify();
             return true;
@@ -1513,6 +1999,9 @@ impl Workspace {
             && self.gx.note_connections
             && self.reader.path.is_some()
         {
+            if self.gx_esc_preview(cx) {
+                return true;
+            }
             self.gx.note_connections = false;
             cx.notify();
             return true;
@@ -1979,8 +2468,14 @@ impl Workspace {
             .find(|e| e.meta.rel.eq_ignore_ascii_case(&rel))
             .map(|e| e.title.clone())
             .unwrap_or_else(|| hit.key.title_hint().to_owned());
+        let row_ref = ExpandedRow::Live {
+            note: rel.clone(),
+            block: hit.block,
+            basis: delu_graph::content_hash(&hit.hit_text),
+        };
         let open_rel = rel.clone();
-        let btn_rel = rel.clone();
+        let quote = hit.quote.clone();
+        let block = hit.block as usize;
         div()
             .id(SharedString::from(format!("gx-live-row-{i}")))
             .debug_selector(move || format!("gx-live-hit-{i}"))
@@ -1994,7 +2489,7 @@ impl Workspace {
                     .flex_col()
                     .cursor_pointer()
                     .on_click(cx.listener(move |w, _, window, cx| {
-                        w.gx_pick_or_open(&open_rel, window, cx);
+                        w.gx_pick_or_open(row_ref.clone(), window, cx);
                     }))
                     .child(
                         div()
@@ -2076,7 +2571,7 @@ impl Workspace {
                             .text_size(px(12.))
                             .debug_selector(move || format!("gx-live-open-{i}"))
                             .on_click(cx.listener(move |w, _, window, cx| {
-                                w.gx_pick_or_open(&btn_rel, window, cx);
+                                w.gx_open_at_quote(&open_rel, block, &quote, window, cx);
                             })),
                     )
                     .child(
@@ -2296,8 +2791,15 @@ impl Workspace {
             }
             LiveState::Hits => {
                 for (i, hit) in hits.iter().enumerate() {
-                    let row = self.gx_live_hit_row(i, hit, cx);
-                    out.push(row);
+                    let row_ref = ExpandedRow::Live {
+                        note: hit.key.as_str().to_owned(),
+                        block: hit.block,
+                        basis: delu_graph::content_hash(&hit.hit_text),
+                    };
+                    out.push(self.gx_live_hit_row(i, hit, cx));
+                    if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                        out.push(preview);
+                    }
                 }
             }
         }

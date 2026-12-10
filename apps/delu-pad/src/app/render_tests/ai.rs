@@ -1751,6 +1751,12 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
     assert_still_held(cx, "sheet Not now");
+    // The caps and battery rows live behind Advanced now (slice 10).
+    click(
+        cx,
+        "reader-advanced",
+        "Advanced disclosure on the Delu page",
+    );
 
     // Limits, kinds, battery, the privacy block's Review and guide: settings, never consent.
     for (name, at) in [
@@ -1822,6 +1828,12 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         if cmd.ctx() == crate::delu_palette::CmdCtx::Note
             && ws.read_with(cx, |w, _| w.current.is_none())
         {
+            continue;
+        }
+        // Print note (slice 8) opens the system print panel over WebKit, which the test
+        // platform cannot host (the process aborts); printing the user's own note never
+        // touches the hold, so this loop skips it.
+        if cmd.act == crate::delu_palette::Act::Print {
             continue;
         }
         ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));

@@ -90,7 +90,10 @@ fn the_palette_defaults_to_notes_with_the_frequent_eight_tail(cx: &mut TestAppCo
     let rows = ws.read_with(cx, |w, cx| w.palette_rows(cx).to_vec());
     assert_eq!(
         rows.len(),
-        COMMANDS.len() - usize::from(!crate::on_top::SUPPORTED),
+        COMMANDS.len()
+            - usize::from(!crate::on_top::SUPPORTED)
+            - usize::from(!crate::printing::SUPPORTED)
+            - usize::from(!crate::quick_note::NEW_WINDOWS),
         "'>' lists every command this platform offers"
     );
     assert!(rows.iter().all(|r| matches!(r, Row::Command(_))));
@@ -132,6 +135,55 @@ fn find_in_note_runs_from_the_palette(cx: &mut TestAppContext) {
                 .is_some_and(|ed| ed.read(cx).find.is_some()),
             "the note's find bar opened"
         );
+    });
+}
+
+/// UX slice 8 (B1): rows the ⋯ menu lost run from the palette — Pin this note pins
+/// the open note, Keyboard shortcuts opens the shortcuts page.
+#[gpui::test]
+fn pin_and_shortcuts_run_from_the_palette(cx: &mut TestAppContext) {
+    use crate::delu_palette::{COMMANDS, Row};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text("Pin this note", cx));
+            let ix = w
+                .palette_rows(cx)
+                .iter()
+                .position(|r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Pin this note"))
+                .expect("Pin this note is listed");
+            w.run_palette_row(ix, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let pinned = ws.read_with(cx, |w, _| {
+        w.current
+            .as_ref()
+            .and_then(|id| w.entries.iter().find(|e| &e.id == id))
+            .is_some_and(|e| e.meta.pinned)
+    });
+    assert!(pinned, "Pin this note pinned the open note");
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search
+                .update(cx, |f, cx| f.set_text("Keyboard shortcuts", cx));
+            let ix = w
+                .palette_rows(cx)
+                .iter()
+                .position(
+                    |r| matches!(r, Row::Command(c) if COMMANDS[*c].title == "Keyboard shortcuts"),
+                )
+                .expect("Keyboard shortcuts is listed");
+            w.run_palette_row(ix, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(w.shortcuts, "Keyboard shortcuts opened the shortcuts page");
     });
 }
 
