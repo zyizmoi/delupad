@@ -24,6 +24,17 @@ pub(crate) const PANEL_W: f32 = 340.;
 /// sheet, as on a phone (B2-12).
 pub(crate) const PANEL_MIN_PANE: f32 = 848.;
 
+/// The writing pause (slice D): the live query runs 1.5 s after the caret paragraph
+/// last changed, and only then. Never per keystroke, never at idle (spec §1.6).
+pub(crate) const LIVE_PAUSE_MS: u64 = 1_500;
+
+/// The paragraph gate for a live query: at least this many words, mirroring the
+/// reader's retrieval floor (`retrieve::MIN_WORDS`).
+pub(crate) const LIVE_MIN_WORDS: usize = 5;
+
+/// How much of a hit block is quoted, as `passage_evidence` in the engine cuts it.
+const LIVE_PASSAGE_CHARS: usize = 240;
+
 fn serif() -> &'static str {
     "Newsreader"
 }
@@ -55,6 +66,17 @@ pub(crate) fn quote(who: &str, text: &str, lines: usize) -> Div {
                 .line_clamp(lines)
                 .child(text.to_owned()),
         )
+}
+
+/// A quote as shown: verbatim, with an ellipsis where the passage was cut at the
+/// cap, so an excerpt never reads as a whole passage. Display only — a preview's
+/// needle (what Open selects) always stays the verbatim quote.
+pub(crate) fn shown_quote(quote: &str, cut: bool) -> String {
+    if cut && !quote.ends_with('\u{2026}') {
+        format!("{quote}\u{2026}")
+    } else {
+        quote.to_owned()
+    }
 }
 
 pub(crate) fn title_of(h: &Hop) -> String {
@@ -135,6 +157,7 @@ struct PreviewData {
     needle: String,
     edge: Option<delu_graph::EdgeId>,
     similar: bool,
+    live: Option<usize>,
     tension: bool,
     meta: String,
 }
@@ -318,22 +341,23 @@ impl Workspace {
                 )
                 .then(|| self.gx_link_line(&me, other))
                 .flatten();
-                let (quote, block) = match (link_line, theirs) {
-                    (Some((b, line)), _) => (line, Some(b)),
-                    (None, Some(q)) => (q.exact.clone(), Some(q.block as usize)),
-                    (None, None) => (String::new(), None),
+                let (quote, block, cut) = match (link_line, theirs) {
+                    (Some((b, line)), _) => (line, Some(b), false),
+                    (None, Some(q)) => (q.exact.clone(), Some(q.block as usize), q.cut),
+                    (None, None) => (String::new(), None, false),
                 };
                 Some(PreviewData {
                     rel: other.clone(),
                     title: title_for(&self.entries, other),
                     needle: quote.clone(),
-                    quote,
+                    quote: shown_quote(&quote, cut),
                     block,
                     edge: Some(
                         hop.as_ref()
                             .map_or_else(|| edge.clone(), |h| h.edge.id.clone()),
                     ),
                     similar: ty == Some(EdgeType::SimilarTo),
+                    live: None,
                     tension: ty == Some(EdgeType::PullsAgainst),
                     meta: meta_for(block, other, hop.as_ref().map(|h| h.edge.at)),
                 })
@@ -364,8 +388,29 @@ impl Workspace {
                     block,
                     edge: None,
                     similar: false,
+                    live: None,
                     tension: false,
                     meta: meta_for(block, &rel, None),
+                })
+            }
+            ExpandedRow::Live { note, block, basis } => {
+                let idx = self.gx.live_hits.iter().position(|h| {
+                    h.key.as_str() == note
+                        && h.block == *block
+                        && delu_graph::content_hash(&h.hit_text) == *basis
+                })?;
+                let hit = &self.gx.live_hits[idx];
+                Some(PreviewData {
+                    rel: note.clone(),
+                    title: title_for(&self.entries, note),
+                    needle: hit.quote.clone(),
+                    quote: shown_quote(&hit.quote, hit.cut),
+                    block: Some(*block as usize),
+                    edge: None,
+                    similar: false,
+                    live: Some(idx),
+                    tension: false,
+                    meta: meta_for(Some(*block as usize), note, None),
                 })
             }
         }
@@ -487,6 +532,19 @@ impl Workspace {
                                 .on_click(cx.listener(move |w, _, _, cx| {
                                     w.gx.expanded = None;
                                     w.gx_dismiss(&edge, cx);
+                                })),
+                        )
+                    })
+                    .when(d.live.is_some(), |x| {
+                        let idx = d.live.expect("live preview has its hit");
+                        x.child(
+                            btn("gx-preview-no", "Not related")
+                                .h(px(28.))
+                                .px(px(10.))
+                                .text_size(px(12.5))
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    w.gx.expanded = None;
+                                    w.gx_live_dismiss(idx, cx);
                                 })),
                         )
                     })
@@ -1082,6 +1140,15 @@ impl Workspace {
         } else {
             sample(kind, false, 28., c(Token::Paper)).into_any_element()
         };
+        let meta_el = div()
+            .ml_auto()
+            .flex()
+            .gap(px(6.))
+            .font_family(mono())
+            .font_weight(FontWeight::NORMAL)
+            .text_size(px(11.))
+            .children(meta.map(str::to_owned))
+            .child(count.to_string());
         let slug = slug.to_owned();
         div()
             .debug_selector(move || format!("gx-group-{slug}"))
@@ -1094,24 +1161,7 @@ impl Workspace {
             .text_color(c(Token::Ink3))
             .child(lead)
             .child(text.to_owned())
-            .child(
-                div()
-                    .ml_auto()
-                    .flex()
-                    .gap(px(6.))
-                    .font_family(mono())
-                    .font_weight(FontWeight::NORMAL)
-                    .text_size(px(11.))
-                    .children(meta.map(str::to_owned))
-                    .child(count.to_string()),
-            )
-    }
-
-    /// The Similar while you write group (slice D): its slot at the head of the list,
-    /// rendered only under All and the Live chip. Slice B reserves the slot and the
-    /// chip; slice D fills it with the debounced live results and their empty states.
-    fn gx_live_group(&mut self, _cx: &mut Context<Self>) -> Vec<AnyElement> {
-        Vec::new()
+            .child(meta_el)
     }
 
     /// The groups of one note's connections, as the panel and the Graph's side panel show them.
@@ -1134,10 +1184,9 @@ impl Workspace {
         };
         let show = |f: PanelFilter| filter == PanelFilter::All || filter == f;
         let mut out: Vec<AnyElement> = Vec::new();
-        // Slice B reserves the head slot for slice D's Similar while you write group;
-        // the stub renders nothing until the live trigger lands.
+        // Slice D's Similar while you write group heads the list (spec §1.2 order), under All and the Live chip.
         if show(PanelFilter::Live) {
-            out.extend(self.gx_live_group(cx));
+            out.push(self.gx_live_group(me, cx));
         }
         let pulls = hops(&[EdgeType::PullsAgainst]);
         if show(PanelFilter::Tensions) && !pulls.is_empty() {
@@ -1525,9 +1574,18 @@ impl Workspace {
                     .gx_why(&h.edge.id, cx)
                     .iter()
                     .find(|q| q.note.as_str() != me)
-                    .map(|q| q.exact.clone())
+                    .map(|q| shown_quote(&q.exact, q.cut))
                     .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| quotes_of(h, me).1);
+                    .unwrap_or_else(|| {
+                        shown_quote(
+                            &quotes_of(h, me).1,
+                            h.edge
+                                .quotes
+                                .iter()
+                                .find(|q| q.note.as_str() != me)
+                                .is_some_and(|q| q.cut),
+                        )
+                    });
                 let pick = row_ref.clone();
                 let row = div()
                     .id(SharedString::from(format!("sm-{i}")))
@@ -1545,7 +1603,9 @@ impl Workspace {
                             .gap(px(8.))
                             .rounded(px(6.))
                             .text_size(px(13.))
+                            .cursor_pointer()
                             .when(sel, |d| d.bg(c(Token::Paper3)))
+                            .hover(|s| s.bg(c(Token::Paper3)))
                             .child(
                                 div()
                                     .font_weight(FontWeight(600.))
@@ -1769,6 +1829,7 @@ impl Workspace {
                 .iter()
                 .find(|e| &e.id == from)
                 .map(|e| e.meta.rel.clone()),
+            ExpandedRow::Live { note, .. } => Some(note.clone()),
         }
     }
 
@@ -2117,6 +2178,23 @@ impl Workspace {
                                     )),
                             ),
                     )
+                    .when(self.gx_live_dot(), |d| {
+                        let n = self.gx.live_hits.len();
+                        d.child(
+                            div()
+                                .debug_selector(|| "gx-live-subline".into())
+                                .px(px(16.))
+                                .pb(px(6.))
+                                .font_family(mono())
+                                .text_size(px(11.))
+                                .text_color(c(Token::Ink3))
+                                .child(if n == 1 {
+                                    "1 related passage while writing".to_owned()
+                                } else {
+                                    format!("{n} related passages while writing")
+                                }),
+                        )
+                    })
                     .child(div().px(px(16.)).pb(px(8.)).child(chips)),
             )
             .child(
@@ -2304,4 +2382,783 @@ fn q2(text: &str, who: &str) -> Div {
                 .text_color(c(Token::Ink3))
                 .child(who.to_owned()),
         )
+}
+
+/// Which state the "Similar while you write" group is in (slice D): a pure read of
+/// the build's capability, the saved preference, the model phase, whether the
+/// similarity index exists yet, and whether hits stand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LiveState {
+    DesktopOnly,
+    Off,
+    Consent,
+    Downloading,
+    Failed(String),
+    Indexing,
+    Empty,
+    Hits,
+}
+
+/// The group's state from its inputs. The preference is the same one Settings
+/// drives (`delu_sync` prefs, off by default); there is no second switch.
+pub(crate) fn live_state(
+    cap: crate::delu_sync::capability::MeaningSearch,
+    pref_on: bool,
+    consent_open: bool,
+    phase: &crate::delu_sync::EmbedPhase,
+    similar_ready: bool,
+    hits: usize,
+) -> LiveState {
+    use crate::delu_sync::EmbedPhase;
+    use crate::delu_sync::capability::MeaningSearch;
+    if cap == MeaningSearch::DesktopOnly {
+        return LiveState::DesktopOnly;
+    }
+    if !pref_on {
+        return if consent_open {
+            LiveState::Consent
+        } else {
+            LiveState::Off
+        };
+    }
+    match phase {
+        EmbedPhase::Downloading => return LiveState::Downloading,
+        EmbedPhase::Failed(e) => return LiveState::Failed(e.clone()),
+        _ => {}
+    }
+    if hits > 0 {
+        return LiveState::Hits;
+    }
+    if cap != MeaningSearch::Ready || !similar_ready {
+        return LiveState::Indexing;
+    }
+    LiveState::Empty
+}
+
+/// Was this passage pair dismissed ("Not related", slice D)? The stored event is on
+/// the derived SimilarTo edge with the passage basis the dismisser computed; the
+/// basis matches in either order, because `(query, hit)` and `(hit, query)` name the
+/// same pair of passages. A changed passage changes its hash, hence the basis, hence
+/// the dismissal lapses — and only that.
+pub(crate) fn live_hit_dismissed(
+    me: &NoteKey,
+    hit_key: &NoteKey,
+    query_text: &str,
+    hit_text: &str,
+    dismissals: &[(delu_graph::EdgeId, String)],
+) -> bool {
+    let edge = delu_graph::EdgeId::derive(EdgeType::SimilarTo, me.as_str(), hit_key.as_str(), "");
+    let (q, h) = (
+        delu_graph::content_hash(query_text),
+        delu_graph::content_hash(hit_text),
+    );
+    let now = [
+        crate::delu_graph::build::basis(q, h),
+        crate::delu_graph::build::basis(h, q),
+    ];
+    dismissals
+        .iter()
+        .any(|(e, b)| *e == edge && now.contains(b))
+}
+
+impl Workspace {
+    /// The ordinal of one editor block (document order), for arming a live query.
+    pub(crate) fn gx_live_ordinal(&self, block_id: u64, cx: &gpui::App) -> Option<u32> {
+        let ed = self.editor.as_ref()?.read(cx);
+        let mut ord = 0_u32;
+        let mut found = None;
+        ed.core.doc.for_each_block(|b| {
+            if b.id.0 == block_id {
+                found = Some(ord);
+            }
+            ord = ord.saturating_add(1);
+        });
+        found
+    }
+
+    /// Arm the live query for the caret paragraph (slice D), called from the reader's
+    /// evaluate point: the one edit-driven clock the app already has. O(1) on the
+    /// typing path — a hash and one wake replacement. Nothing arms while meaning
+    /// search is off, with no note open, or for a paragraph already armed.
+    pub(crate) fn gx_live_arm(&mut self, cx: &mut Context<Self>) {
+        if !crate::delu_sync::prefs::get().meaning_search {
+            return;
+        }
+        let Some(note) = self.reader.path.clone() else {
+            return;
+        };
+        let Some(ed) = self.editor.as_ref() else {
+            return;
+        };
+        let (ord, text) = {
+            let ed = ed.read(cx);
+            let id = ed.core.sel.head.block;
+            let mut ord = 0_u32;
+            let mut found = None;
+            ed.core.doc.for_each_block(|b| {
+                if b.id == id {
+                    found = Some((ord, b.text.plain_text()));
+                }
+                ord = ord.saturating_add(1);
+            });
+            match found {
+                Some(v) => v,
+                None => return,
+            }
+        };
+        let now = crate::delu_reader::clock::now_ms();
+        self.gx_live_arm_text(now, LIVE_PAUSE_MS, &note, ord, &text, cx);
+    }
+
+    /// Every gate that must hold before a live query is armed, not just before it
+    /// runs: the note is on screen, meaning search is on and ready, the window is
+    /// focused and no power hold applies. Checking here too means an edit in the
+    /// background schedules no wake at all; opening the gates arms the next edit.
+    fn gx_live_gate(&self) -> bool {
+        use crate::delu_sync::capability::{MeaningSearch, meaning_search};
+        if !crate::delu_sync::prefs::get().meaning_search
+            || self.view != crate::app::View::Doc
+            || self.reader.path.is_none()
+            || meaning_search(self) != MeaningSearch::Ready
+        {
+            return false;
+        }
+        let sensed = self.reader_sense();
+        !(!sensed.focused
+            || sensed.low_power == Some(true)
+            || (crate::settings::prefs().reader.battery_on_ask && sensed.on_battery == Some(true)))
+    }
+
+    /// Arm one paragraph's query for `now + delay_ms`: store it, replace the one
+    /// pending wake with a timer for the pause, and report whether anything armed.
+    /// A note switch discards the hits (the dot state is per-note). Pref off arms
+    /// nothing, ever.
+    pub(crate) fn gx_live_arm_text(
+        &mut self,
+        now_ms: u64,
+        delay_ms: u64,
+        note_rel: &str,
+        block: u32,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.gx_live_gate() || self.reader.path.as_deref() != Some(note_rel) {
+            return false;
+        }
+        let hash = delu_graph::content_hash(text);
+        // Never query twice for the same context text (owner, CPU first): the hash
+        // of the last paragraph that actually ran gates every later arm.
+        if self
+            .gx
+            .live_queried
+            .as_ref()
+            .is_some_and(|(n, h)| n == note_rel && *h == hash)
+        {
+            return false;
+        }
+        if let Some(for_) = &self.gx.live_for {
+            if for_.note_rel == note_rel && for_.hash == hash {
+                return false;
+            }
+            if for_.note_rel != note_rel {
+                self.gx.live_hits.clear();
+            }
+        }
+        self.gx.live_for = Some(super::LiveQuery {
+            note_rel: note_rel.to_owned(),
+            block,
+            hash,
+            text: text.to_owned(),
+            due_ms: now_ms.saturating_add(delay_ms),
+            done: false,
+            finished: false,
+        });
+        self.gx.live_wake = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(delay_ms))
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                w.gx_live_evaluate(crate::delu_reader::clock::now_ms(), cx);
+            });
+        }));
+        true
+    }
+
+    /// Arm a finished paragraph (the caret left it) with no pause, through the same
+    /// gates and the same last-queried hash: only the `finished` flag differs, so a
+    /// query already run for these words is still never run twice.
+    pub(crate) fn gx_live_arm_finished(
+        &mut self,
+        now_ms: u64,
+        note_rel: &str,
+        block: u32,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.gx_live_arm_text(now_ms, 0, note_rel, block, text, cx) {
+            if let Some(for_) = &mut self.gx.live_for {
+                for_.finished = true;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Typing resumed (owner, CPU first): drop a pending pause-armed query outright
+    /// and cancel its wake, so nothing runs for stale text and nothing wakes while
+    /// the user types. A finished paragraph's query stands (that paragraph is done),
+    /// and the settle after this edit re-arms the new text.
+    pub(crate) fn gx_live_typing_resumed(&mut self) {
+        if self
+            .gx
+            .live_for
+            .as_ref()
+            .is_some_and(|f| !f.finished && !f.done)
+        {
+            self.gx.live_wake = None;
+            self.gx_live_drop();
+        }
+    }
+
+    /// The wake fired (or a test drove the clock): run only when due and not already
+    /// done for this hash. Split from the timer so tests drive it with a fake `now`.
+    pub(crate) fn gx_live_evaluate(&mut self, now_ms: u64, cx: &mut Context<Self>) {
+        let Some(for_) = self.gx.live_for.clone() else {
+            return;
+        };
+        if for_.done || now_ms < for_.due_ms {
+            return;
+        }
+        // The one-shot timer has fired: keep no task handle at rest.
+        self.gx.live_wake = None;
+        self.gx_live_run(&for_, cx);
+    }
+
+    /// Drop the armed query without running it: the next edit re-arms. Nothing
+    /// reschedules, so idle stays at zero wake-ups.
+    fn gx_live_drop(&mut self) {
+        if let Some(for_) = &mut self.gx.live_for {
+            for_.done = true;
+        }
+    }
+
+    /// Run the armed query behind every gate (slice D): the note view, meaning
+    /// search ready, window focused, not low-power, not on battery when the reader
+    /// pref asks, and a paragraph of at least `LIVE_MIN_WORDS` words. Then query the
+    /// retained block table, ground each hit against a fresh parse of its note
+    /// (a stale index drops silently), filter the passage-dismissed, cap at five.
+    /// No model call exists on this path, so no reader token cap applies.
+    fn gx_live_run(&mut self, for_: &super::LiveQuery, cx: &mut Context<Self>) {
+        use crate::delu_sync::capability::{MeaningSearch, meaning_search};
+        if self.view != crate::app::View::Doc
+            || self.reader.path.as_deref() != Some(for_.note_rel.as_str())
+            || !crate::delu_sync::prefs::get().meaning_search
+            || meaning_search(self) != MeaningSearch::Ready
+        {
+            self.gx_live_drop();
+            return;
+        }
+        let sensed = self.reader_sense();
+        let battery_held =
+            crate::settings::prefs().reader.battery_on_ask && sensed.on_battery == Some(true);
+        if !sensed.focused || sensed.low_power == Some(true) || battery_held {
+            self.gx_live_drop();
+            return;
+        }
+        if for_.text.split_whitespace().count() < LIVE_MIN_WORDS {
+            self.gx_live_drop();
+            return;
+        }
+        let Ok(me) = NoteKey::new(&for_.note_rel) else {
+            self.gx_live_drop();
+            return;
+        };
+        let raw = self.graph.read(cx).live_query(&for_.text, &for_.note_rel);
+        let mut keys: Vec<NoteKey> = Vec::new();
+        for h in &raw {
+            if !keys.contains(&h.key) {
+                keys.push(h.key.clone());
+            }
+        }
+        let key_refs: Vec<&NoteKey> = keys.iter().collect();
+        let texts = self.graph.read(cx).live_texts(&key_refs);
+        let dismissals = self.graph.update(cx, |g, _cx| g.passage_dismissals());
+        let mut hits = Vec::new();
+        for h in raw {
+            let Some(text) = texts.get(&h.key) else {
+                continue;
+            };
+            let valid = delu_md::parse(text)
+                .blocks()
+                .iter()
+                .any(|b| b.index == h.block as usize && b.range == h.bytes);
+            if !valid {
+                continue;
+            }
+            let (Some(ev), Some(hit_text)) = (
+                delu_graph::passage_evidence(&h.key, text, &h.bytes, h.block, LIVE_PASSAGE_CHARS),
+                text.get(h.bytes.clone()),
+            ) else {
+                continue;
+            };
+            if live_hit_dismissed(&me, &h.key, &for_.text, hit_text, &dismissals) {
+                continue;
+            }
+            hits.push(super::LiveHit {
+                key: h.key,
+                block: h.block,
+                bytes: h.bytes,
+                score: h.score,
+                quote: ev.anchor.exact,
+                hit_text: hit_text.to_owned(),
+                cut: ev.cut,
+            });
+            if hits.len() >= 5 {
+                break;
+            }
+        }
+        self.gx.live_hits = hits;
+        self.gx.live_queries_run = self.gx.live_queries_run.saturating_add(1);
+        self.gx.live_queried = Some((for_.note_rel.clone(), for_.hash));
+        self.gx_live_drop();
+        cx.notify();
+    }
+
+    /// Switch-off cleanup: cancel the wake, empty the hits and the armed query.
+    /// Called from `sync_set_meaning_search` when turning off, so the 0 MB state is
+    /// also a silent one.
+    pub(crate) fn gx_live_clear(&mut self) {
+        self.gx.live_wake = None;
+        self.gx.live_hits.clear();
+        self.gx.live_for = None;
+        self.gx.live_queried = None;
+    }
+
+    /// The silent signal's condition: hits for the note on screen. A typographic
+    /// dot, no badge colour, count-up, toast or sound.
+    /// No paragraph-gutter dot alongside: the editor's per-block mark pass paints
+    /// range highlights only (`editor/text.rs`), with no gutter slot; adding one is
+    /// new paint plumbing on the typing path for a second signal the Links dot
+    /// already carries (spec section 1.6 fallback, spike preference 1).
+    pub(crate) fn gx_live_dot(&self) -> bool {
+        !self.gx.live_hits.is_empty()
+            && self
+                .gx
+                .live_for
+                .as_ref()
+                .is_some_and(|f| self.reader.path.as_deref() == Some(f.note_rel.as_str()))
+    }
+
+    /// "Not related" on a live hit (slice D): log the passage-basis dismissal (the
+    /// only write, to `.delu/graph/relations.jsonl`; no note is touched) and drop the
+    /// hit. It sticks until a passage changes, which the query-time filter decides.
+    pub(crate) fn gx_live_dismiss(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let (Some(for_), Some(hit)) = (
+            self.gx.live_for.clone(),
+            self.gx.live_hits.get(idx).cloned(),
+        ) else {
+            return;
+        };
+        let Ok(a) = NoteKey::new(&for_.note_rel) else {
+            return;
+        };
+        let basis_now = crate::delu_graph::build::basis(
+            delu_graph::content_hash(&for_.text),
+            delu_graph::content_hash(&hit.hit_text),
+        );
+        match self.graph_dismiss_passage(&a, &hit.key, basis_now, cx) {
+            Ok(()) => {
+                if self.gx.live_hits.get(idx).is_some_and(|h| h.key == hit.key) {
+                    self.gx.live_hits.remove(idx);
+                }
+            }
+            Err(e) => {
+                self.gx.toast = Some(UndoToast {
+                    text: e.to_string(),
+                    edge: None,
+                });
+                self.gx_toast_timer(cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+impl Workspace {
+    /// One live hit row (slice D): azure verb and a bar with no number, the other
+    /// note's title, its passage quoted word for word, and Open / Not related.
+    fn gx_live_hit_row(
+        &self,
+        i: usize,
+        hit: &super::LiveHit,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let azure = crate::delu_reader::kinds::style(delu_annot::Kind::Counterpoint)
+            .hue()
+            .ink;
+        let rel = hit.key.as_str().to_owned();
+        let title = self
+            .entries
+            .iter()
+            .find(|e| e.meta.rel.eq_ignore_ascii_case(&rel))
+            .map(|e| e.title.clone())
+            .unwrap_or_else(|| hit.key.title_hint().to_owned());
+        let row_ref = ExpandedRow::Live {
+            note: rel.clone(),
+            block: hit.block,
+            basis: delu_graph::content_hash(&hit.hit_text),
+        };
+        let open_rel = rel.clone();
+        let quote = hit.quote.clone();
+        let block = hit.block as usize;
+        div()
+            .id(SharedString::from(format!("gx-live-row-{i}")))
+            .debug_selector(move || format!("gx-live-hit-{i}"))
+            .flex()
+            .flex_col()
+            .pb(px(10.))
+            .child(
+                div()
+                    .id(SharedString::from(format!("gx-live-head-{i}")))
+                    .flex()
+                    .flex_col()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        w.gx_pick_or_open(row_ref.clone(), window, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .font_family(mono())
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight(600.))
+                                    .text_color(azure)
+                                    .child("Similar passage"),
+                            )
+                            .child(
+                                div()
+                                    .w(px(40.))
+                                    .h(px(3.))
+                                    .rounded(px(2.))
+                                    .bg(c(Token::Rule))
+                                    .flex_none()
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(hit.score.clamp(0., 1.)))
+                                            .rounded(px(2.))
+                                            .bg(c(Token::Ink3)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .ml_auto()
+                                    .font_family(mono())
+                                    .text_size(px(11.))
+                                    .text_color(c(Token::Ink3))
+                                    .child(format!("\u{b6}{}", hit.block + 1)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt(px(3.))
+                            .text_size(px(13.))
+                            .font_weight(FontWeight(600.))
+                            .text_color(c(Token::Ink))
+                            .child(title.clone()),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(move || format!("gx-live-quote-{i}"))
+                            .mt(px(2.))
+                            .font_family(serif())
+                            .text_size(px(15.))
+                            .line_height(px(20.4))
+                            .font_weight(prose_weight())
+                            .text_color(c(Token::Ink))
+                            .child(format!(
+                                "\u{201c}{}\u{201d}",
+                                shown_quote(&hit.quote, hit.cut)
+                            )),
+                    )
+                    .child(
+                        div()
+                            .mt(px(2.))
+                            .font_family(mono())
+                            .text_size(px(11.))
+                            .text_color(c(Token::Ink3))
+                            .child(format!(
+                                "\u{b6}{} \u{b7} {title} \u{b7} found on this device",
+                                hit.block + 1
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .mt(px(8.))
+                    .child(
+                        btn(SharedString::from(format!("gx-live-open-{i}")), "Open")
+                            .h(px(26.))
+                            .px(px(8.))
+                            .text_size(px(12.))
+                            .debug_selector(move || format!("gx-live-open-{i}"))
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.gx_open_at_quote(&open_rel, block, &quote, window, cx);
+                            })),
+                    )
+                    .child(
+                        btn(SharedString::from(format!("gx-live-no-{i}")), "Not related")
+                            .h(px(26.))
+                            .px(px(8.))
+                            .text_size(px(12.))
+                            .debug_selector(move || format!("gx-live-no-{i}"))
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx_live_dismiss(i, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The "Similar while you write" group (slice D), pinned at the top of the
+    /// Connections list: its designed states (off, consent, downloading, failed,
+    /// indexing, empty), or the hits quoted word for word, each with Open and
+    /// Not related beneath a bar that carries no number.
+    pub(crate) fn gx_live_group(&mut self, me: &str, cx: &mut Context<Self>) -> AnyElement {
+        use crate::delu_sync::capability::meaning_search;
+        let hits: Vec<super::LiveHit> =
+            if self.gx.live_for.as_ref().is_some_and(|f| f.note_rel == me) {
+                self.gx.live_hits.clone()
+            } else {
+                Vec::new()
+            };
+        let state = live_state(
+            meaning_search(self),
+            crate::delu_sync::prefs::get().meaning_search,
+            self.gx.live_consent,
+            &self.sync.embed.clone(),
+            self.graph.read(cx).similar_ready(),
+            hits.len(),
+        );
+        let count = match state {
+            LiveState::Hits => hits.len(),
+            _ => 0,
+        };
+        // The meta rides its own line under the head: inline after the title it
+        // ran past the panel edge at phone and desktop widths (owner, screenshots;
+        // `live_group_states` asserts it stays inside at 390 and 1440).
+        let mut out: Vec<AnyElement> = vec![
+            self.gx_group_head(
+                Filter::Similar,
+                "live",
+                "Similar while you write",
+                false,
+                count,
+                None,
+            )
+            .into_any_element(),
+            div()
+                .debug_selector(|| "gx-live-head-meta".into())
+                .font_family(mono())
+                .text_size(px(11.))
+                .text_color(c(Token::Ink3))
+                .pb(px(4.))
+                .child("this paragraph \u{b7} on this device")
+                .into_any_element(),
+        ];
+        let note = |sel: &'static str, text: String, mono_line: Option<&str>| {
+            let mut d = div()
+                .debug_selector(move || sel.to_owned())
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .pb(px(10.))
+                .text_size(px(13.))
+                .line_height(px(18.))
+                .text_color(c(Token::Ink2))
+                .child(text);
+            if let Some(m) = mono_line {
+                d = d.child(
+                    div()
+                        .font_family(mono())
+                        .text_size(px(11.))
+                        .text_color(c(Token::Ink3))
+                        .child(m.to_owned()),
+                );
+            }
+            d.into_any_element()
+        };
+        match state {
+            LiveState::DesktopOnly => {
+                out.push(note(
+                    "gx-live-desktop-only",
+                    "Similar while you write is in the desktop app. The browser build does not download the search model.".to_owned(),
+                    None,
+                ));
+            }
+            LiveState::Off => {
+                out.push(
+                    div()
+                        .debug_selector(|| "gx-live-off".into())
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .pb(px(10.))
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .text_color(c(Token::Ink2))
+                        .child("Search by meaning is off. While you write, Delu can silently compare this paragraph with your other notes on this device and list the closest passages here \u{2014} quoted, never rewritten.")
+                        .child(
+                            div()
+                                .font_family(mono())
+                                .text_size(px(11.))
+                                .text_color(c(Token::Ink3))
+                                .child("0 MB while off \u{b7} under a millisecond per check at 5,000 notes \u{b7} silent at idle"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .mt(px(2.))
+                                .child(
+                                    btn("gx-live-turn-on", "Turn on")
+                                        .h(px(26.))
+                                        .px(px(8.))
+                                        .text_size(px(12.))
+                                        .debug_selector(|| "gx-live-turn-on".into())
+                                        .on_click(cx.listener(|w, _, _, cx| {
+                                            w.gx.live_consent = true;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            }
+            LiveState::Consent => {
+                out.push(
+                    div()
+                        .debug_selector(|| "gx-live-consent".into())
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .mb(px(10.))
+                        .p(px(12.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(c(Token::Rule2))
+                        .bg(c(Token::Well))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .line_height(px(18.))
+                                .text_color(c(Token::Ink2))
+                                .child("On this device only. A 30 MB model downloads once and stays here; your paragraphs never leave the device. You can turn this off whenever you like."),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .child(
+                                    btn_primary("gx-live-enable", "Turn on")
+                                        .h(px(26.))
+                                        .px(px(8.))
+                                        .text_size(px(12.))
+                                        .debug_selector(|| "gx-live-enable".into())
+                                        .on_click(cx.listener(|w, _, _, cx| {
+                                            w.gx.live_consent = false;
+                                            w.sync_set_meaning_search(true, cx);
+                                        })),
+                                )
+                                .child(
+                                    btn("gx-live-not-now", "Not now")
+                                        .h(px(26.))
+                                        .px(px(8.))
+                                        .text_size(px(12.))
+                                        .debug_selector(|| "gx-live-not-now".into())
+                                        .on_click(cx.listener(|w, _, _, cx| {
+                                            w.gx.live_consent = false;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .into_any_element(),
+                );
+            }
+            LiveState::Downloading => {
+                out.push(note(
+                    "gx-live-downloading",
+                    "Downloading the search model on this device\u{2026}".to_owned(),
+                    Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
+                ));
+            }
+            LiveState::Failed(e) => {
+                out.push(
+                    div()
+                        .debug_selector(|| "gx-live-failed".into())
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .pb(px(10.))
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .text_color(c(Token::Ink2))
+                        .child(format!("Could not download the search model. {e}"))
+                        .child(
+                            div().flex().gap(px(6.)).mt(px(2.)).child(
+                                btn("gx-live-retry", "Try again")
+                                    .h(px(26.))
+                                    .px(px(8.))
+                                    .text_size(px(12.))
+                                    .debug_selector(|| "gx-live-retry".into())
+                                    .on_click(cx.listener(|w, _, _, cx| {
+                                        w.sync_set_meaning_search(true, cx);
+                                    })),
+                            ),
+                        )
+                        .into_any_element(),
+                );
+            }
+            LiveState::Indexing => {
+                out.push(note(
+                    "gx-live-indexing",
+                    "Indexing your notes on this device\u{2026}".to_owned(),
+                    Some("sliced across idle moments \u{b7} typing never waits"),
+                ));
+            }
+            LiveState::Empty => {
+                out.push(note(
+                    "gx-live-empty",
+                    "Nothing close yet. Write a paragraph and pause \u{2014} related passages from your own notes will be listed here, word for word.".to_owned(),
+                    Some("checked on a pause, never per keystroke \u{b7} nothing shows when nothing is close"),
+                ));
+            }
+            LiveState::Hits => {
+                for (i, hit) in hits.iter().enumerate() {
+                    let row_ref = ExpandedRow::Live {
+                        note: hit.key.as_str().to_owned(),
+                        block: hit.block,
+                        basis: delu_graph::content_hash(&hit.hit_text),
+                    };
+                    out.push(self.gx_live_hit_row(i, hit, cx));
+                    if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                        out.push(preview);
+                    }
+                }
+            }
+        }
+        div()
+            .debug_selector(|| "gx-live-group".into())
+            .flex()
+            .flex_col()
+            .children(out)
+            .into_any_element()
+    }
 }

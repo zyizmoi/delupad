@@ -83,6 +83,9 @@ pub struct QuoteView {
     pub block: u32,
     /// The quoted text, exactly as the note has it.
     pub exact: String,
+    /// True when the quote is the capped start of its block (an excerpt).
+    #[serde(default)]
+    pub cut: bool,
 }
 
 /// An edge as the UI and the tools see it.

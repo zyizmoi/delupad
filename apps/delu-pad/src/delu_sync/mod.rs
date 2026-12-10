@@ -1,9 +1,11 @@
 //! Built-in git sync, the folder watcher and earlier-note search by meaning, wired into the app
 //! (BRIEF 4.4, docs/spec/sync-protocol.md, docs/architecture/embeddings.md).
 //!
-//! * `model`, `prefs`: pure and shared with the web build. Settings are saved in their own file.
-//! * `engine`, `scan`, `watch`, `embed`, `native`: native only. On the web the same entry points
-//!   exist (`stub`) and Settings says honestly that sync is not available in the browser.
+//! * `model`, `prefs`, `embed`: pure and shared with the web build. Settings are saved in their own file.
+//!   `embed`'s fetch-and-check loop is one code path; only where the files live differs
+//!   (the app cache natively, the browser's private storage on the web).
+//! * `engine`, `scan`, `watch`, `native`: native only. On the web the same entry points
+//!   exist (`stub`) and Settings says git sync is not available in the browser.
 //! * `ui`: the Settings section, the status line, the conflict banner and the merge view.
 #![cfg_attr(
     target_arch = "wasm32",
@@ -17,8 +19,7 @@ pub(crate) mod capability;
 pub(crate) mod model;
 pub(crate) mod prefs;
 
-#[cfg(not(target_family = "wasm"))]
-mod embed;
+pub(crate) mod embed;
 #[cfg(not(target_family = "wasm"))]
 mod engine;
 #[cfg(not(target_family = "wasm"))]
@@ -79,6 +80,10 @@ pub(crate) struct SyncState {
     pub(crate) banner_hidden: bool,
     pub(crate) merge: Option<MergeView>,
     pub(crate) embed: EmbedPhase,
+    /// The web build's model embedder, once the OPFS load lands (slice E). Dropped
+    /// with the switch, so the model costs 0 MB while off, as on desktop.
+    #[cfg(target_family = "wasm")]
+    pub(crate) web_embedder: Option<std::sync::Arc<delu_embed::LazyEmbedder>>,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) native: native::Native,
 }

@@ -5,6 +5,7 @@
 //! `minishlab/potion-base-8M` (MIT), pinned to one revision, and every file is checked against
 //! its SHA-256 before it is kept.
 
+#[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -38,7 +39,10 @@ pub(crate) const MODEL_FILES: [ModelFile; 2] = [
     },
 ];
 
-/// The app's cache folder for the model.
+/// The app's cache folder for the model (native; the web build keeps the model in
+/// the browser's private storage instead — `cache_dir()` on wasm32 resolves to the
+/// in-memory temp fallback, where no real file can live).
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn cache_dir() -> PathBuf {
     delu_doc::app_dirs::cache_dir()
         .join("models")
@@ -51,11 +55,14 @@ pub(crate) trait Fetch {
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String>;
 }
 
-/// The real network: the reqwest client of `delu-llm` (rustls), on a short-lived runtime of its
+/// The real network (native): the reqwest client of `delu-llm` (rustls), on a short-lived runtime of its
 /// own, run from a background thread. Redirects are followed over HTTPS only (the model host
-/// redirects to its CDN). No subprocess.
+/// redirects to its CDN). No subprocess. The web build fetches through the page instead
+/// (slice E, `web/storage.rs`); the pins and checks are the same.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) struct HttpFetch;
 
+#[cfg(not(target_family = "wasm"))]
 impl Fetch for HttpFetch {
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
         use delu_ports::{HttpMethod, HttpRequest};
@@ -72,6 +79,7 @@ impl Fetch for HttpFetch {
 }
 
 /// A download is kept only if the server said yes and it is no bigger than the pinned size.
+#[cfg(not(target_family = "wasm"))]
 fn check_response(status: u16, len: u64, max_bytes: u64) -> Result<(), String> {
     if !(200..300).contains(&status) {
         return Err(format!("the server answered {status}"));
@@ -93,24 +101,29 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
         })
 }
 
-fn verified(f: &ModelFile, bytes: &[u8]) -> bool {
+pub(crate) fn verified(f: &ModelFile, bytes: &[u8]) -> bool {
     bytes.len() as u64 == f.bytes && sha256_hex(bytes) == f.sha256
 }
 
-/// True if every file is in `dir` and checks out.
-pub(crate) fn present(dir: &Path, files: &[ModelFile]) -> bool {
-    files
-        .iter()
-        .all(|f| std::fs::read(dir.join(f.name)).is_ok_and(|b| verified(f, &b)))
+/// Where model files are kept, by name: a folder on disk natively, the browser's
+/// private storage (OPFS) on the web. One loop serves both: a file that checks out
+/// stays, the others are fetched, checked and stored — a bad download is never kept.
+pub(crate) trait ModelStore {
+    /// The bytes kept under `name`, if any.
+    fn read(&self, name: &str) -> Option<Vec<u8>>;
+    /// Keeps `bytes` under `name`.
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
 }
 
-/// Makes sure the model is in `dir`: files that check out stay, the others are fetched, checked
-/// and then moved into place (a bad download is never kept).
-pub(crate) fn ensure(dir: &Path, files: &[ModelFile], net: &dyn Fetch) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+/// Makes sure the model is in `store`: files that check out stay, the others are
+/// fetched, checked and stored (a bad download is never kept).
+pub(crate) fn ensure_in(
+    store: &dyn ModelStore,
+    files: &[ModelFile],
+    net: &dyn Fetch,
+) -> Result<(), String> {
     for f in files {
-        let path = dir.join(f.name);
-        if std::fs::read(&path).is_ok_and(|b| verified(f, &b)) {
+        if store.read(f.name).is_some_and(|b| verified(f, &b)) {
             continue;
         }
         let bytes = net
@@ -122,14 +135,47 @@ pub(crate) fn ensure(dir: &Path, files: &[ModelFile], net: &dyn Fetch) -> Result
                 f.name
             ));
         }
-        let part = dir.join(format!("{}.{}.part", f.name, delu_doc::vfs::process_id()));
-        std::fs::write(&part, &bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&part, &path).map_err(|e| {
-            let _ = std::fs::remove_file(&part);
-            e.to_string()
-        })?;
+        store.write(f.name, &bytes)?;
     }
     Ok(())
+}
+
+/// True if every file is in `dir` and checks out.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn present(dir: &Path, files: &[ModelFile]) -> bool {
+    files
+        .iter()
+        .all(|f| std::fs::read(dir.join(f.name)).is_ok_and(|b| verified(f, &b)))
+}
+
+/// The disk store: writes go through a `.part` file moved into place, so a torn
+/// write never stands where a checked file was.
+#[cfg(not(target_family = "wasm"))]
+struct FolderStore<'a>(&'a Path);
+
+#[cfg(not(target_family = "wasm"))]
+impl ModelStore for FolderStore<'_> {
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.0.join(name)).ok()
+    }
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let part = self
+            .0
+            .join(format!("{name}.{}.part", delu_doc::vfs::process_id()));
+        std::fs::write(&part, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&part, self.0.join(name)).map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            e.to_string()
+        })
+    }
+}
+
+/// Makes sure the model is in `dir`: files that check out stay, the others are fetched, checked
+/// and then moved into place (a bad download is never kept).
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn ensure(dir: &Path, files: &[ModelFile], net: &dyn Fetch) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    ensure_in(&FolderStore(dir), files, net)
 }
 
 #[cfg(test)]
@@ -150,6 +196,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn temp() -> PathBuf {
         std::env::temp_dir().join(format!("delu-model-{}", uuid::Uuid::new_v4()))
     }
@@ -178,6 +225,7 @@ mod tests {
         assert_eq!(MODEL_FILES[0].bytes, 30_236_760);
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_good_download_is_kept_and_not_fetched_twice() {
         let dir = temp();
@@ -194,6 +242,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_download_with_the_wrong_hash_is_thrown_away() {
         let dir = temp();
@@ -212,6 +261,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_damaged_cached_file_is_fetched_again() {
         let dir = temp();
@@ -227,6 +277,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_network_failure_is_reported() {
         struct Down;
@@ -241,6 +292,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_failed_or_oversized_response_is_refused() {
         assert!(check_response(200, 10, 10).is_ok());
@@ -254,5 +306,88 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    /// The store the browser build keeps the model in (OPFS), as a test double:
+    /// file name to bytes, nothing else.
+    struct MemoryStore {
+        files: RefCell<std::collections::HashMap<String, Vec<u8>>>,
+    }
+
+    impl MemoryStore {
+        fn seeded(name: &str, bytes: &[u8]) -> Self {
+            let mut files = std::collections::HashMap::new();
+            files.insert(name.to_owned(), bytes.to_vec());
+            Self {
+                files: RefCell::new(files),
+            }
+        }
+        fn get(&self, name: &str) -> Option<Vec<u8>> {
+            self.files.borrow().get(name).cloned()
+        }
+    }
+
+    impl ModelStore for MemoryStore {
+        fn read(&self, name: &str) -> Option<Vec<u8>> {
+            self.get(name)
+        }
+        fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+            self.files
+                .borrow_mut()
+                .insert(name.to_owned(), bytes.to_vec());
+            Ok(())
+        }
+    }
+
+    fn good_net(body: &[u8]) -> Fake {
+        Fake {
+            body: body.to_vec(),
+            asked: RefCell::default(),
+        }
+    }
+
+    #[test]
+    fn a_present_model_in_the_store_is_not_fetched() {
+        let f = file_for(b"[PAD]\n[UNK]\n");
+        let store = MemoryStore::seeded(f.name, b"[PAD]\n[UNK]\n");
+        let net = good_net(b"[PAD]\n[UNK]\n");
+        ensure_in(&store, &[f], &net).unwrap();
+        assert_eq!(net.asked.borrow().len(), 0, "checked files stay unfetched");
+    }
+
+    #[test]
+    fn an_absent_model_is_fetched_checked_and_stored() {
+        let f = file_for(b"[PAD]\n[UNK]\n");
+        let store = MemoryStore {
+            files: RefCell::default(),
+        };
+        let net = good_net(b"[PAD]\n[UNK]\n");
+        ensure_in(&store, &[f], &net).unwrap();
+        assert_eq!(net.asked.borrow().len(), 1);
+        assert_eq!(
+            store.get(f.name).as_deref(),
+            Some(b"[PAD]\n[UNK]\n".as_slice())
+        );
+    }
+
+    #[test]
+    fn a_corrupt_stored_model_is_fetched_again() {
+        let f = file_for(b"right");
+        let store = MemoryStore::seeded(f.name, b"damaged");
+        let net = good_net(b"right");
+        ensure_in(&store, &[f], &net).unwrap();
+        assert_eq!(store.get(f.name).as_deref(), Some(b"right".as_slice()));
+    }
+
+    #[test]
+    fn a_bad_download_is_never_stored() {
+        let f = file_for(b"right");
+        let store = MemoryStore {
+            files: RefCell::default(),
+        };
+        let net = good_net(b"wrong");
+        let e = ensure_in(&store, &[f], &net).unwrap_err();
+        assert!(e.contains("did not match"), "{e}");
+        assert_eq!(store.get(f.name), None, "nothing unverified is kept");
     }
 }

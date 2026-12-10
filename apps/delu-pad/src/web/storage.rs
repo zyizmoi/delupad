@@ -49,6 +49,12 @@ extern "C" {
         skip: &str,
         real: bool,
     ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_name = readModelFile, catch)]
+    async fn opfs_read_model_file(name: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_name = writeModelFile, catch)]
+    async fn opfs_write_model_file(name: &str, bytes: &Uint8Array) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_name = fetchModelFile, catch)]
+    async fn opfs_fetch_model_file(url: &str, max_bytes: f64) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = folderIsEmpty, catch)]
     async fn folder_is_empty(handle: &JsValue) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = pickFolder, catch)]
@@ -62,6 +68,31 @@ extern "C" {
     #[wasm_bindgen(js_name = handleName)]
     fn handle_name(handle: &JsValue) -> String;
     async fn permission(handle: &JsValue, ask: bool) -> JsValue;
+}
+
+/// One file of the embedding model from the browser's private storage, if kept.
+/// The caller checks size and SHA-256 against the pin before trusting the bytes.
+pub(crate) async fn read_model_file(name: &str) -> Result<Option<Vec<u8>>, StorageError> {
+    let v = opfs_read_model_file(name).await?;
+    if v.is_null() || v.is_undefined() {
+        return Ok(None);
+    }
+    Ok(Some(Uint8Array::new(&v).to_vec()))
+}
+
+/// Keeps verified model bytes in the browser's private storage. Only bytes that
+/// already checked against their pin are ever written, so an interrupted write
+/// is caught by the next read's check and fetched again.
+pub(crate) async fn write_model_file(name: &str, bytes: &[u8]) -> Result<(), StorageError> {
+    opfs_write_model_file(name, &Uint8Array::from(bytes)).await?;
+    Ok(())
+}
+
+/// Fetches one pinned model file through the page. The bytes come back unverified;
+/// the caller checks size and SHA-256 before keeping any of them.
+pub(crate) async fn fetch_model_file(url: &str, max_bytes: u64) -> Result<Vec<u8>, StorageError> {
+    let v = opfs_fetch_model_file(url, max_bytes as f64).await?;
+    Ok(Uint8Array::new(&v).to_vec())
 }
 
 /// Wait this long after the last edit before saving.

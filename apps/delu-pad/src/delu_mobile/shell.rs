@@ -2420,32 +2420,55 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .flex_none()
-                    .children(self.gx_chip(cx).filter(|(n, t, p)| n + t + p > 0).map(|_| {
-                        // The same Links button as the desktop bar's, icon only at this
-                        // width: a 48 px touch target, no count and no tension tile.
-                        div()
-                            .id("phone-conn")
-                            .when(cfg!(test), |d| d.debug_selector(|| "phone-conn".into()))
-                            .no_drag()
-                            .w(px(48.))
-                            .h(px(48.))
-                            .flex_none()
-                            .mr(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(if self.gx.note_connections {
-                                c(Token::Rule2)
-                            } else {
-                                c(Token::Paper3)
-                            })
-                            .text_color(ink)
-                            .cursor_pointer()
-                            .tip("Links", None)
-                            .child(icon("dl-graph", 18., ink))
-                            .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
-                    }))
+                    .children(
+                        self.gx_chip(cx)
+                            .filter(|(n, t, p)| *n + *t + *p > 0 || self.gx_live_dot())
+                            .map(|_| {
+                                // The same Links button as the desktop bar's, icon only at this
+                                // width: a 48 px touch target, no count and no tension tile.
+                                div()
+                                    .id("phone-conn")
+                                    .when(cfg!(test), |d| d.debug_selector(|| "phone-conn".into()))
+                                    .no_drag()
+                                    .w(px(48.))
+                                    .h(px(48.))
+                                    .flex_none()
+                                    .mr(px(6.))
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(if self.gx.note_connections {
+                                        c(Token::Rule2)
+                                    } else {
+                                        c(Token::Paper3)
+                                    })
+                                    .text_color(ink)
+                                    .cursor_pointer()
+                                    .tip("Links", None)
+                                    .child(icon("dl-graph", 18., ink))
+                                    .when(self.gx_live_dot(), |d| {
+                                        // Slice D: the silent signal — a 6 px ink dot, no badge.
+                                        d.child(
+                                            div()
+                                                .when(cfg!(test), |d| {
+                                                    d.debug_selector(|| {
+                                                        "phone-conn-live-dot".into()
+                                                    })
+                                                })
+                                                .absolute()
+                                                .top(px(7.))
+                                                .right(px(7.))
+                                                .w(px(6.))
+                                                .h(px(6.))
+                                                .rounded_full()
+                                                .bg(ink),
+                                        )
+                                    })
+                                    .on_click(cx.listener(|w, _, _, cx| w.gx_toggle_panel(cx)))
+                            }),
+                    )
                     .children(
                         (self.current.is_some()
                             && self.reader.path.is_some()

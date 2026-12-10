@@ -96,6 +96,10 @@ impl View for AnyView {
         Some(self.entity.entity_id())
     }
 
+    fn clone_for_rerender(&self) -> Option<Self> {
+        Some(self.clone()) // delu: partial redraw
+    }
+
     #[cfg(not(gpui_hot_reload))]
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         (self.render)(&self, window, cx)
@@ -220,6 +224,14 @@ pub trait View: 'static + Sized {
 
     /// Render this view into an element tree, consuming `self`.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement;
+
+    /// A fresh handle to this same view (delu: partial redraw). A paint-only
+    /// leaf view is repainted standalone from a clone like this when the
+    /// whole frame around it is reused; views that cannot offer one are
+    /// simply never partial-redrawn.
+    fn clone_for_rerender(&self) -> Option<Self> {
+        None
+    }
 }
 
 /// A stateless component (`RenderOnce`) is a `View` with no identity.
@@ -238,6 +250,10 @@ impl<T: RenderOnce> View for T {
 impl<T: Render> View for Entity<T> {
     fn entity_id(&self) -> Option<EntityId> {
         Some(Entity::entity_id(self))
+    }
+
+    fn clone_for_rerender(&self) -> Option<Self> {
+        Some(self.clone()) // delu: partial redraw
     }
 
     #[inline]
@@ -269,6 +285,11 @@ impl<T: Render> Entity<T> {
 #[doc(hidden)]
 pub struct ViewElement<V: View> {
     view: Option<V>,
+    /// delu: a second handle to the same view, kept so the view can be
+    /// repainted standalone by a partial redraw after this element (and its
+    /// `view`, consumed by rendering) is gone. `None` when the view cannot
+    /// offer one (`View::clone_for_rerender`).
+    backup: Option<V>,
     entity_id: Option<EntityId>,
     cached_style: Option<StyleRefinement>,
     #[cfg(feature = "profiler")]
@@ -290,8 +311,10 @@ impl<V: View> ViewElement<V> {
     #[cfg_attr(not(feature = "profiler"), expect(unused_variables))]
     pub(crate) fn with_type_name(view: V, view_type_name: &'static str) -> Self {
         let entity_id = view.entity_id();
+        let backup = view.clone_for_rerender(); // delu: partial redraw
         ViewElement {
             entity_id,
+            backup,
             cached_style: None,
             #[cfg(feature = "profiler")]
             view_type_name,
@@ -316,7 +339,7 @@ impl<V: View> ViewElement<V> {
     }
 }
 
-struct ViewElementState {
+pub(crate) struct ViewElementState {
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
@@ -324,6 +347,31 @@ struct ViewElementState {
     /// restored when its prepaint is reused so the window stays subscribed.
     accessed_entities: FxHashSet<EntityId>,
 }
+
+impl ViewElementState {
+    /// delu: partial redraw rebases recorded paint ranges across a splice.
+    pub(crate) fn rebase_paint_range(
+        &mut self,
+        leaf_old: &Range<PaintIndex>,
+        fresh_end: &PaintIndex,
+    ) {
+        Window::rebase_paint_index_range(&mut self.paint_range, leaf_old, fresh_end);
+    }
+
+    /// delu: the entities this view accessed when last drawn (partial
+    /// redraw restores the window's subscriptions from these).
+    pub(crate) fn accessed(&self) -> &FxHashSet<EntityId> {
+        &self.accessed_entities
+    }
+}
+
+/// delu: prepare one leaf view's repaint at its previous bounds, for a
+/// partial redraw (see `Window::try_partial_redraw`): render it fresh from
+/// a cloned handle, lay it out at `bounds` and prepaint it under `mask`,
+/// returning the element ready to paint in the paint phase.
+pub(crate) type RerenderLeaf = std::rc::Rc<
+    dyn Fn(&mut Window, &mut App, Bounds<Pixels>, ContentMask<Pixels>) -> Option<AnyElement>,
+>;
 
 struct ViewElementCacheKey {
     bounds: Bounds<Pixels>,
@@ -413,6 +461,36 @@ impl<V: View> Element for ViewElement<V> {
             // Stateful path.
             #[cfg(feature = "profiler")]
             let start = window.window_profiler.begin_view();
+            // delu: an uncached entity view keeps a way to repaint itself
+            // standalone at its previous bounds (partial redraw); cached
+            // views replay whole ranges and never need one.
+            let rerender: Option<RerenderLeaf> = if self.cached_style.is_none() {
+                self.backup.as_ref().and_then(|backup| {
+                    let backup = backup.clone_for_rerender()?;
+                    Some(std::rc::Rc::new(
+                        move |window: &mut Window,
+                              cx: &mut App,
+                              bounds: Bounds<Pixels>,
+                              mask: ContentMask<Pixels>| {
+                            if let Some(view) = backup.clone_for_rerender() {
+                                let mut element = render_view(view, window, cx);
+                                window.with_content_mask(Some(mask), |window| {
+                                    element.layout_as_root(
+                                        Size::<AvailableSpace>::from(bounds.size),
+                                        window,
+                                        cx,
+                                    );
+                                    element.prepaint_at(bounds.origin, window, cx);
+                                });
+                                return Some(element);
+                            }
+                            None
+                        },
+                    ) as RerenderLeaf)
+                })
+            } else {
+                None
+            };
             let prepainted = prepaint_view(
                 entity_id,
                 global_id,
@@ -421,6 +499,7 @@ impl<V: View> Element for ViewElement<V> {
                 window,
                 cx,
                 &mut |window, cx| render_view(self.view.take().unwrap(), window, cx),
+                rerender,
             );
             #[cfg(feature = "profiler")]
             window.window_profiler.end_view(
@@ -528,11 +607,21 @@ fn prepaint_view(
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
+    mut rerender: Option<RerenderLeaf>, // delu: partial redraw
 ) -> Option<AnyElement> {
     window.set_view_id(entity_id);
     window.with_rendered_view(entity_id, |window| {
         if let Some(mut element) = element.take() {
+            let prepaint_start = window.prepaint_index();
             element.prepaint(window, cx);
+            let prepaint_end = window.prepaint_index();
+            window.record_view_prepaint( // delu: partial redraw
+                entity_id,
+                prepaint_start..prepaint_end,
+                bounds,
+                window.content_mask(),
+                rerender,
+            );
             return Some(element);
         }
 
@@ -561,6 +650,13 @@ fn prepaint_view(
                         .extend_accessed(element_state.accessed_entities.iter().copied());
                     let prepaint_end = window.prepaint_index();
                     element_state.prepaint_range = prepaint_start..prepaint_end;
+                    window.record_view_prepaint( // delu: partial redraw
+                        entity_id,
+                        element_state.prepaint_range.clone(),
+                        element_state.cache_key.bounds,
+                        element_state.cache_key.content_mask.clone(),
+                        rerender.take(),
+                    );
 
                     return (None, element_state);
                 }
@@ -576,6 +672,13 @@ fn prepaint_view(
 
                 let prepaint_end = window.prepaint_index();
                 window.refreshing = refreshing;
+                window.record_view_prepaint( // delu: partial redraw
+                    entity_id,
+                    prepaint_start.clone()..prepaint_end.clone(),
+                    bounds,
+                    content_mask.clone(),
+                    rerender.take(),
+                );
 
                 (
                     Some(element),
@@ -618,6 +721,7 @@ fn paint_view(
     window: &mut Window,
     cx: &mut App,
 ) {
+    window.note_view_paint_enter(entity_id); // delu: partial redraw
     window.with_rendered_view(entity_id, |window| {
         let caching_disabled = window.is_inspector_picking(cx);
         if cached && !caching_disabled {
@@ -650,14 +754,29 @@ fn paint_view(
 
                     let paint_end = window.paint_index();
                     element_state.paint_range = paint_start..paint_end;
+                    window.record_view_paint( // delu: partial redraw
+                        entity_id,
+                        element_state.paint_range.clone(),
+                        element_state.cache_key.opacity,
+                        true,
+                    );
 
                     ((), element_state)
                 },
             )
         } else {
+            let paint_start = window.paint_index();
             element.as_mut().unwrap().paint(window, cx);
+            let paint_end = window.paint_index();
+            window.record_view_paint( // delu: partial redraw
+                entity_id,
+                paint_start..paint_end,
+                window.element_opacity(),
+                false,
+            );
         }
     });
+    window.note_view_paint_exit(entity_id); // delu: partial redraw
 }
 
 #[inline(never)]

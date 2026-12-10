@@ -112,6 +112,7 @@ pub fn add_same_question_edges(
                     note: p.key.clone(),
                     block: q.block,
                     anchor: q.anchor.clone(),
+                    cut: false,
                 })
         });
         let [Some(ea), Some(eb)] = evidence else {

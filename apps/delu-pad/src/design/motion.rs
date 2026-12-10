@@ -340,6 +340,19 @@ pub fn ink_fade(y: f32, y_old: f32, y_new: f32, row: f32) -> f32 {
     let gone = (4. * off / row).min(1.);
     0.05 + 0.95 * (1. - gone)
 }
+/// The ink a *streaming* glyph gets while it changes line (slice 1b, glyph-flow §3a):
+/// full on its old or its new row, falling linearly to a 0.40 floor ¼ row from the
+/// nearer row and flat beyond. The glyph travels in the leading between the rows,
+/// where tight leading makes its ink box touch the rows it passes; the light floor
+/// is the only ink it may carry while crossing resting text (limit L9), and it
+/// returns to full as it settles into its own slot. Word-table glides keep
+/// [`ink_fade`]'s 0.05 floor.
+pub fn stream_ink(y: f32, y_old: f32, y_new: f32, row: f32) -> f32 {
+    let row = row.max(1.);
+    let off = (y - y_old).abs().min((y - y_new).abs());
+    let gone = (4. * off / row).min(1.);
+    0.40 + 0.60 * (1. - gone)
+}
 /// A word leg's progress `q` in `[0, 1]`: 1 minus the travel still remaining, projected on the
 /// travel direction. One shared clock per word leg, no per-letter delay anywhere.
 pub(crate) fn flow_q(remaining: (f32, f32), delta: (f32, f32)) -> f32 {
@@ -350,51 +363,74 @@ pub(crate) fn flow_q(remaining: (f32, f32), delta: (f32, f32)) -> f32 {
     1. - ((remaining.0 * delta.0 + remaining.1 * delta.1) / len2).clamp(0., 1.)
 }
 
-/// Variant G ("stream through the wrap"): a line-changing cluster's painted place at progress
-/// `q` (derived from the word leg's `remaining` offset, shared clock — no per-letter delay).
-/// The cluster runs along its old row to that row's end (`edge_from` when moving down, the
-/// column start 0 when moving up), around the line edge, and back along its new row from the
-/// far edge (`edge_to` / 0) to its destination — the text path, like liquid through a bend.
-/// Position is by arc length along that path at fraction `q`, so each glyph's speed differs
-/// with its own path length and letters stream through the wrap point one after another.
-/// Paint clipping at the column edges (the element bounds) keeps the edge leg from spilling
-/// into the margin. At `q = 0` this is `from`, at `q = 1` it is `to`.
+/// Variant G ("stream through the wrap"), slice 1b corridor path (glyph-flow §3a): a
+/// line-changing cluster's painted place at progress `q` (derived from the word leg's
+/// `remaining` offset, shared clock — no per-letter delay). The cluster dips from its
+/// old row into the leading below it at its own `x` (`dip = row / 2` toward the target
+/// row), travels in the gap past the line end (`edge_from` when moving down, the column
+/// start 0 when moving up), runs the corner leg in the gap, returns in the gap on the
+/// target row's side, and settles vertically into its slot at `to.x`. Adjacent rows
+/// share the one corridor midway between them; multi-row travel hugs each row by
+/// `dip` and crosses intermediate rows at the edge `x`, past the line ends. No leg
+/// runs along an ink row, so no letter passes over still-placed words at full ink.
+/// Position is by arc length along that path at fraction `q`, so each glyph's speed
+/// differs with its own path length and letters stream through the wrap point one
+/// after another. Paint clipping at the column edges (the element bounds) keeps the
+/// corner leg from spilling into the margin. At `q = 0` this is `from`, at `q = 1` it
+/// is `to`.
 pub fn stream_point(
     from: (f32, f32),
     to: (f32, f32),
     remaining: (f32, f32),
     edge_from: f32,
     edge_to: f32,
+    row: f32,
 ) -> (f32, f32) {
     let delta = (from.0 - to.0, from.1 - to.1);
     let q = flow_q(remaining, delta);
     if (to.1 - from.1).abs() < 0.5 {
         return (from.0 + (to.0 - from.0) * q, from.1 + (to.1 - from.1) * q);
     }
-    let (e1, e2) = if to.1 > from.1 {
-        (edge_from, edge_to)
+    let row = row.max(1.);
+    let dip = (row * 0.5).min((to.1 - from.1).abs() * 0.5);
+    let pts = if to.1 > from.1 {
+        [
+            from,
+            (from.0, from.1 + dip),
+            (edge_from, from.1 + dip),
+            (edge_to, to.1 - dip),
+            (to.0, to.1 - dip),
+            to,
+        ]
     } else {
-        (0., 0.)
+        [
+            from,
+            (from.0, from.1 - dip),
+            (0., from.1 - dip),
+            (0., to.1 + dip),
+            (to.0, to.1 + dip),
+            to,
+        ]
     };
-    let pts = [from, (e1, from.1), (e2, to.1), to];
     let seg = |a: (f32, f32), b: (f32, f32)| (b.0 - a.0).abs() + (b.1 - a.1).abs();
     let lens = [
         seg(pts[0], pts[1]),
         seg(pts[1], pts[2]),
         seg(pts[2], pts[3]),
+        seg(pts[3], pts[4]),
+        seg(pts[4], pts[5]),
     ];
     let total: f32 = lens.iter().sum();
     if total < 0.25 {
         return (from.0 + (to.0 - from.0) * q, from.1 + (to.1 - from.1) * q);
     }
     let mut s = q * total;
-    for i in 0..3 {
-        if s <= lens[i] || i == 2 {
-            let t = if lens[i] < 0.25 {
-                1.
-            } else {
-                (s / lens[i]).clamp(0., 1.)
-            };
+    for i in 0..5 {
+        if lens[i] < 0.25 {
+            continue;
+        }
+        if s <= lens[i] {
+            let t = (s / lens[i]).clamp(0., 1.);
             return (
                 pts[i].0 + (pts[i + 1].0 - pts[i].0) * t,
                 pts[i].1 + (pts[i + 1].1 - pts[i].1) * t,
@@ -2523,14 +2559,19 @@ mod tests {
         assert!(bend(0.2) < peak && bend(0.5) < peak && bend(0.6) > 0.);
     }
 
-    /// G ("stream through the wrap"): a down-moving glyph runs off its row's end, around
-    /// the edge, and back along its new row; an up-moving glyph runs off the column start.
-    /// Endpoints exact, the path visits the edge, positions stay inside the column, and
-    /// glyphs with different path lengths stream through the wrap at different times
-    /// under one shared clock (no start delay: progress is the leg's q for every glyph).
+    /// G ("stream through the wrap", slice 1b corridor): a down-moving glyph dips into
+    /// the leading below its line at its own `x`, travels in the gap past the line end,
+    /// returns in the gap, and settles into its slot; an up-moving glyph rises into the
+    /// corridor and travels to the column start. Endpoints exact, the path visits the
+    /// corridor corners, no leg runs along an ink row, positions stay inside the
+    /// column, and glyphs with different path lengths stream through the wrap at
+    /// different times under one shared clock (no start delay: progress is the leg's q
+    /// for every glyph). `stream_ink` is full on the rows and 0.40 in the corridor.
     #[test]
     fn a_stream_path_goes_around_the_edge_and_lands() {
         let right = 600.;
+        let row = 31.;
+        let dip = row / 2.;
         let from = (520., 0.);
         let to = (40., 31.);
         let delta = (from.0 - to.0, from.1 - to.1);
@@ -2541,15 +2582,27 @@ mod tests {
                 (delta.0 * (1. - q), delta.1 * (1. - q)),
                 right,
                 right,
+                row,
             )
         };
         assert_eq!(at(0.), from);
         assert_eq!(at(1.), to);
-        let edge_q = 80. / 671.;
+        // Legs: dip 15.5, corridor-out 80, corner 0, return 560, settle 15.5 (total 671).
+        let pdip = at(dip / 671.);
+        assert!(
+            (pdip.0 - from.0).abs() < 1. && (pdip.1 - dip).abs() < 1.,
+            "dipped at its own x: {pdip:?}"
+        );
+        let edge_q = (dip + 80.) / 671.;
         let p = at(edge_q);
         assert!(
-            (p.0 - right).abs() < 1. && p.1.abs() < 1.,
-            "at the edge: {p:?}"
+            (p.0 - right).abs() < 1. && (p.1 - dip).abs() < 1.,
+            "past the line end in the gap: {p:?}"
+        );
+        let psettle = at((671. - dip) / 671.);
+        assert!(
+            (psettle.0 - to.0).abs() < 1. && (psettle.1 - (31. - dip)).abs() < 1.,
+            "above its slot before settling: {psettle:?}"
         );
         for step in 0..=40 {
             let p = at(step as f32 / 40.);
@@ -2558,14 +2611,30 @@ mod tests {
                 "inside the column: {p:?}"
             );
             assert!(p.1 >= -0.01 && p.1 <= 31.01, "between the rows: {p:?}");
+            // No along-row leg: near either ink row the glyph is at its own slot's x
+            // (the vertical dip/settle), never travelling along the row.
+            if p.1 < dip - 1. {
+                assert!((p.0 - from.0).abs() < 1., "on the old row off-slot: {p:?}");
+            }
+            if p.1 > 31. - dip + 1. {
+                assert!((p.0 - to.0).abs() < 1., "on the new row off-slot: {p:?}");
+            }
         }
         let from2 = (560., 0.);
         let to2 = (80., 31.);
         let d2 = (from2.0 - to2.0, from2.1 - to2.1);
-        let at2 =
-            |q: f32| stream_point(from2, to2, (d2.0 * (1. - q), d2.1 * (1. - q)), right, right);
-        let e1 = 80. / 671.;
-        let e2 = 40. / ((right - 560.) + 31. + (right - 80.));
+        let at2 = |q: f32| {
+            stream_point(
+                from2,
+                to2,
+                (d2.0 * (1. - q), d2.1 * (1. - q)),
+                right,
+                right,
+                row,
+            )
+        };
+        let e1 = (dip + 80.) / 671.;
+        let e2 = (dip + 40.) / (dip + 40. + (right - 80.) + dip);
         assert!(e2 < e1, "later glyph wraps first: {e2} < {e1}");
         assert!((at(e1).0 - right).abs() < 1.);
         assert!((at2(e2).0 - right).abs() < 1.);
@@ -2574,16 +2643,35 @@ mod tests {
         let d3 = (from3.0 - to3.0, from3.1 - to3.1);
         for step in 0..=40 {
             let q = step as f32 / 40.;
-            let p = stream_point(from3, to3, (d3.0 * (1. - q), d3.1 * (1. - q)), right, right);
+            let p = stream_point(
+                from3,
+                to3,
+                (d3.0 * (1. - q), d3.1 * (1. - q)),
+                right,
+                right,
+                row,
+            );
             assert!(
                 p.0 >= -0.01 && p.0 <= right + 0.01,
                 "up inside column: {p:?}"
             );
             assert!(p.1 >= -0.01 && p.1 <= 31.01, "up between rows: {p:?}");
+            if p.1 > 31. - dip + 1. {
+                assert!(
+                    (p.0 - from3.0).abs() < 1.,
+                    "up on the old row off-slot: {p:?}"
+                );
+            }
+            if p.1 < dip - 1. {
+                assert!(
+                    (p.0 - to3.0).abs() < 1.,
+                    "up on the new row off-slot: {p:?}"
+                );
+            }
         }
-        assert_eq!(stream_point(from3, to3, d3, right, right), from3);
-        assert_eq!(stream_point(from3, to3, (0., 0.), right, right), to3);
-        let p = stream_point((100., 0.), (300., 0.), (-100., 0.), right, right);
+        assert_eq!(stream_point(from3, to3, d3, right, right, row), from3);
+        assert_eq!(stream_point(from3, to3, (0., 0.), right, right, row), to3);
+        let p = stream_point((100., 0.), (300., 0.), (-100., 0.), right, right, row);
         assert!(
             (p.0 - 200.).abs() < 1e-3 && p.1.abs() < 1e-3,
             "same row mid: {p:?}"
@@ -2598,12 +2686,14 @@ mod tests {
                 (delta.0 * (1. - q), delta.1 * (1. - q)),
                 wide,
                 narrow,
+                row,
             );
             assert!(p.0 >= -0.01 && p.0 <= wide + 0.01, "shrink bounds: {p:?}");
             assert!(p.1 >= -0.01 && p.1 <= 31.01, "shrink rows: {p:?}");
         }
-        // Leg lengths with distinct edges: run-off 380, corner leg |500-900|+31, return 460.
-        let total = (wide - 520.) + ((wide - narrow) + 31.) + (narrow - 40.);
+        // Leg lengths with distinct edges: dip 15.5, corridor-out 380, corner 400,
+        // return 460, settle 15.5.
+        let total = dip + (wide - 520.) + (wide - narrow) + (narrow - 40.) + dip;
         let atq = |frac: f32| {
             stream_point(
                 from,
@@ -2611,17 +2701,18 @@ mod tests {
                 (delta.0 * (1. - frac), delta.1 * (1. - frac)),
                 wide,
                 narrow,
+                row,
             )
         };
-        let pe = atq((wide - 520.) / total);
+        let pe = atq((dip + (wide - 520.)) / total);
         assert!(
-            (pe.0 - wide).abs() < 1. && pe.1.abs() < 1.,
-            "shrink edge: {pe:?}"
+            (pe.0 - wide).abs() < 1. && (pe.1 - dip).abs() < 1.,
+            "shrink past the line end in the gap: {pe:?}"
         );
-        let pe2 = atq((wide - 520. + (wide - narrow) + 31.) / total);
+        let pe2 = atq((dip + (wide - 520.) + (wide - narrow)) / total);
         assert!(
-            (pe2.0 - narrow).abs() < 1. && (pe2.1 - 31.).abs() < 1.,
-            "re-enter: {pe2:?}"
+            (pe2.0 - narrow).abs() < 1. && (pe2.1 - (31. - dip)).abs() < 1.,
+            "re-enter in the gap: {pe2:?}"
         );
         assert_eq!(atq(1.), (40., 31.));
         let mfrom = (520., 0.);
@@ -2629,24 +2720,45 @@ mod tests {
         let md = (mfrom.0 - mto.0, mfrom.1 - mto.1);
         for step in 0..=40 {
             let q = step as f32 / 40.;
-            let p = stream_point(mfrom, mto, (md.0 * (1. - q), md.1 * (1. - q)), right, right);
+            let p = stream_point(
+                mfrom,
+                mto,
+                (md.0 * (1. - q), md.1 * (1. - q)),
+                right,
+                right,
+                row,
+            );
             assert!(p.1 >= -0.01 && p.1 <= 93.01, "multi-row bounds: {p:?}");
             assert!(
                 p.0 >= -0.01 && p.0 <= right + 0.01,
                 "multi-row column: {p:?}"
             );
         }
-        assert_eq!(stream_point(mfrom, mto, md, right, right), mfrom);
-        assert_eq!(stream_point(mfrom, mto, (0., 0.), right, right), mto);
+        assert_eq!(stream_point(mfrom, mto, md, right, right, row), mfrom);
+        assert_eq!(stream_point(mfrom, mto, (0., 0.), right, right, row), mto);
         assert_eq!(flow_q(delta, delta), 0.);
         assert_eq!(flow_q((0., 0.), delta), 1.);
         let q = flow_q((delta.0 * 0.5, delta.1 * 0.5 + 40.), delta);
         assert!((0. ..=1.).contains(&q), "projected q {q}");
-        let pr = stream_point(from, to, (delta.0 * 0.5, delta.1 * 0.5 + 40.), right, right);
+        let pr = stream_point(
+            from,
+            to,
+            (delta.0 * 0.5, delta.1 * 0.5 + 40.),
+            right,
+            right,
+            row,
+        );
         assert!(
             pr.0 >= -0.01 && pr.0 <= right + 0.01,
             "retarget bounds: {pr:?}"
         );
-        assert_eq!(stream_point(from, to, delta, right, right), from);
+        assert_eq!(stream_point(from, to, delta, right, right, row), from);
+        // Stream ink: full on either row, the 0.40 floor in the corridor.
+        assert_eq!(stream_ink(0., 0., 31., row), 1., "full on the old row");
+        assert_eq!(stream_ink(31., 0., 31., row), 1., "full on the new row");
+        assert_eq!(stream_ink(dip, 0., 31., row), 0.40, "corridor floor");
+        assert_eq!(stream_ink(8., 0., 31., row), 0.40, "floor from ¼ row");
+        let near = stream_ink(4., 0., 31., row);
+        assert!((0.40..1.).contains(&near), "falling near the row: {near}");
     }
 }

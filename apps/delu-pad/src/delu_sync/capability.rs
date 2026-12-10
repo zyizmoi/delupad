@@ -36,19 +36,27 @@ pub(crate) fn contradiction_copy() -> &'static str {
     }
 }
 
-/// What this build can actually do with earlier-note search.
-pub(crate) fn meaning_search(ws: &Workspace) -> MeaningSearch {
-    if let Some(forced) = TEST_CAPABILITY.with(|c| c.get()) {
+/// The capability from its two inputs: a forced test answer otherwise whether an
+/// embedder stands ready. No build is forced desktop-only any more (slice E): with
+/// no embedder every build needs the download — on the web the model lands in the
+/// browser's private storage instead of the app cache.
+pub(crate) fn resolve(forced: Option<MeaningSearch>, has_embedder: bool) -> MeaningSearch {
+    if let Some(forced) = forced {
         return forced;
     }
-    if ws.graph_embedder().is_some() {
-        return MeaningSearch::Ready;
-    }
-    if cfg!(target_family = "wasm") {
-        MeaningSearch::DesktopOnly
+    if has_embedder {
+        MeaningSearch::Ready
     } else {
         MeaningSearch::NeedsDownload
     }
+}
+
+/// What this build can actually do with earlier-note search.
+pub(crate) fn meaning_search(ws: &Workspace) -> MeaningSearch {
+    resolve(
+        TEST_CAPABILITY.with(|c| c.get()),
+        ws.graph_embedder().is_some(),
+    )
 }
 
 #[cfg(test)]
@@ -64,5 +72,22 @@ mod tests {
         );
         set_for_test(None);
         assert_eq!(TEST_CAPABILITY.with(|c| c.get()), None);
+    }
+
+    #[test]
+    fn no_embedder_is_needs_download_on_every_build() {
+        // Slice E: the browser build is no longer forced desktop-only; without an
+        // embedder every build answers the same.
+        assert_eq!(
+            resolve(None, false),
+            MeaningSearch::NeedsDownload,
+            "no embedder: needs download, on the web too"
+        );
+        assert_eq!(resolve(None, true), MeaningSearch::Ready);
+        assert_eq!(
+            resolve(Some(MeaningSearch::DesktopOnly), true),
+            MeaningSearch::DesktopOnly,
+            "the test hook still draws the browser-only state"
+        );
     }
 }
