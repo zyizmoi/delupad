@@ -442,6 +442,15 @@ impl GraphCanvas {
         self.moving = false;
     }
 
+    /// Tells the Workspace `out` at the end of the effect cycle, never during this update: the
+    /// Workspace answers some outs by updating this canvas (an area tap eases the camera here),
+    /// and GPUI refuses an update on an entity already being updated. The Guard paint below told
+    /// the same way; every out does now.
+    fn tell(&self, out: Out, cx: &mut Context<Self>) {
+        let sink = self.sink.clone();
+        cx.defer(move |cx| sink(out, cx));
+    }
+
     pub(crate) fn pointer_down(&mut self, at: [f32; 2]) {
         if self.cam_move.take().is_some() {
             // a click takes the camera where it is; the next drag is direct
@@ -495,7 +504,7 @@ impl GraphCanvas {
         }
         if hit != self.hover_edge {
             self.hover_edge = hit;
-            (self.sink)(Out::Peek(hit), cx);
+            self.tell(Out::Peek(hit), cx);
         }
     }
 
@@ -517,7 +526,7 @@ impl GraphCanvas {
                 edge: hit_edge(f, l, 6.),
             }
         };
-        (self.sink)(out, cx);
+        self.tell(out, cx);
     }
 
     fn paint(&mut self, b: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -658,8 +667,7 @@ impl GraphCanvas {
             if self.guard != frame.guard {
                 self.guard = frame.guard;
                 // the strip reads it; told after this paint, not during it
-                let sink = self.sink.clone();
-                cx.defer(move |cx| sink(Out::Guard, cx));
+                self.tell(Out::Guard, cx);
             }
         }
         #[cfg(test)]
