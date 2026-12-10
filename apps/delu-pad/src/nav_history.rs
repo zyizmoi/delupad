@@ -1052,8 +1052,11 @@ impl Workspace {
             self.nav_menu = None;
         } else if self.search_open {
             self.close_search(window, cx);
+        } else if self.doc_menu && self.doc_sub_back(cx) {
+            // Back on a phone's drilled-in submenu steps back one level first
         } else if self.doc_menu {
             self.doc_menu = false;
+            self.doc_sub = None;
         } else if self.outline_sheet {
             self.outline_sheet = false;
             self.outline_refocus = true;
