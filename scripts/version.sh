@@ -16,7 +16,7 @@
 #                                       the file name of a build output, without its directory:
 #                                       apk --abi arm64|x86_64 --variant debug|release [--personal] [--unsigned]
 #                                       aab --abi ...
-#                                       linux --format tar|appimage [--arch arm64|x86_64] [--personal]
+#                                       linux --format tar|appimage [--arch arm64|x86_64] [--profile test] [--personal]
 #                                       macos --arch arm64|x86_64 --format zip|dmg|dsym [--unsigned]
 #                                       alias --format apk|aab --variant debug|release [--personal] [--unsigned]
 #   scripts/version.sh validate V       refuse a version a release cannot take
@@ -199,7 +199,7 @@ build_number() {
 
 # The file name of a build output, from the stamp (docs/development/versioning.md). No directory.
 artifact() {
-  local kind=${1:-} abi='' variant='' format='' arch='' personal=0 unsigned=0 symbols=0
+  local kind=${1:-} abi='' variant='' format='' arch='' profile=dist personal=0 unsigned=0 symbols=0
   [ -n "$kind" ] || die "usage: version.sh artifact KIND [options]"
   shift
   while (( $# )); do
@@ -208,6 +208,7 @@ artifact() {
       --variant) variant=${2:?--variant needs a value}; shift ;;
       --format) format=${2:?--format needs a value}; shift ;;
       --arch) arch=${2:?--arch needs a value}; shift ;;
+      --profile) profile=${2:?--profile needs a value}; shift ;;
       --personal) personal=1 ;;
       --unsigned) unsigned=1 ;;
       --symbols) symbols=1 ;;
@@ -217,7 +218,7 @@ artifact() {
   done
   # The APK's ABI is Gradle's (arm64-v8a); file names use the short form.
   case $abi in arm64-v8a) abi=arm64 ;; esac
-  local stamp marker='' dead='' debug=''; stamp=$(build_stamp)
+  local stamp marker='' profile_marker='' dead='' debug=''; stamp=$(build_stamp)
   (( personal )) && marker=personal-
   (( unsigned )) && dead=-unsigned
   # A profiling build keeps the symbol table (scripts/android-build.sh --symbols).
@@ -238,9 +239,15 @@ artifact() {
         arm64 | aarch64) arch=aarch64 ;;
         *) die "linux: --arch arm64 (or aarch64) or x86_64, got '$arch'" ;;
       esac
+      # A test build carries its profile in the name; a release has no marker.
+      case $profile in
+        dist | '') ;;
+        test) profile_marker='test-' ;;
+        *) die "linux: --profile dist or test, got '$profile'" ;;
+      esac
       case $format in
-        tar) printf 'delu-pad-%s-%s%s.tar.gz\n' "$stamp" "$marker" "$arch" ;;
-        appimage) printf 'delu-pad-%s-%s%s.AppImage\n' "$stamp" "$marker" "$arch" ;;
+        tar) printf 'delu-pad-%s-%s%s%s.tar.gz\n' "$stamp" "$marker" "$profile_marker" "$arch" ;;
+        appimage) printf 'delu-pad-%s-%s%s%s.AppImage\n' "$stamp" "$marker" "$profile_marker" "$arch" ;;
         *) die "linux: --format tar or appimage, got '${format:-}'" ;;
       esac ;;
     macos)

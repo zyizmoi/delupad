@@ -167,6 +167,15 @@ strip = "symbols"
 debug = "line-tables-only"
 split-debuginfo = "packed"
 
+# Fast Linux iteration profile (scripts/linux-build.sh --profile test): release optimisations without
+# the fat-LTO link, so a one-line app change relinks in minutes instead of 14. Its artefacts carry
+# -test in the name and in their desktop metadata; never ship them as release.
+[profile.linux-test]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
 # The Android build (scripts/android-build.sh): optimized enough to scroll smoothly on an
 # emulator, no debug info, parallel codegen so it links in about a minute.
 [profile.android]
