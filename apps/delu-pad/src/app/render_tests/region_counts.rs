@@ -96,6 +96,11 @@ fn a_caret_blink_renders_only_the_caret_overlay(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let d = gpui::render_counts::snapshot().since(&before);
         assert_eq!(
+            count(&d.renders, "Editor"),
+            0,
+            "blink rebuilt editor: {d:?}"
+        );
+        assert_eq!(
             count(&d.renders, "Workspace"),
             0,
             "a caret blink re-rendered the Workspace root: {d:?}"
