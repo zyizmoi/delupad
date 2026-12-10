@@ -103,6 +103,18 @@
     "source": "CONSTITUTION Article 2 timers and wake-ups while idle (target 0 recurring; one notify watcher costs about 2/s while calm). Measured 10 Dec 2026: max 2.42/s over the visible and hidden samples of the 2k and 15k idle scenes (tools/perf/idle_probe.py rusage wake-ups); guardrail at about twice that",
     "measured": 2.42
   },
+  "idle.settle_seconds.2k": {
+    "max": 75,
+    "status": "proposed",
+    "source": "tools/perf/idle_probe.py: wait until CPU stays under 0.5% for 5 consecutive 1 s samples, minimum 30 s warm-up on the visible window (perf_run.py idle default), maximum of the visible and hidden waits per scene. Before this wait existed, a fixed 30 s warm-up leaked the tail of unfinished startup/indexing work into the first hidden samples on 10 Dec 2026 (48.9%, 10.2%, then about 0.02%; load average 35-40), failing idle.cpu_pct.hidden at 3.99% against 0.1. Slow settling now fails here instead of inside the CPU window; the probe also fails outright past a 180 s settle cap. Measured 11 Dec 2026: 30.182 s (visible window at its 30 s minimum; hidden wait 5.025 s), with settled CPU 0.031% visible and 0.027% hidden, comparable with the settled tail of pre-fix runs.",
+    "measured": 30.182
+  },
+  "idle.settle_seconds.15k": {
+    "max": 150,
+    "status": "proposed",
+    "source": "Same settle wait as idle.settle_seconds.2k, on the 15,000-note stress scene. The 10 Dec 2026 incident tail puts a loaded-machine settle near 92 s (30 s warm-up + 60 s visible window + about 2 s into the hidden window), so the guardrail leaves headroom over that while still failing a settle that reaches the probe's own 180 s cap first in the report. Measured 11 Dec 2026 (perf_run.py idle at 82611a63 plus the settle fix, machine load average 20-58 across the comparison runs): visible settle 30.19 s (at the 30 s minimum because CPU is already under 0.5%), hidden settle 9.05 s (the tail of the probe's own external add/rename indexing, which the probe now waits out instead of measuring through); at 5dc8f692 the hidden settle was 5.04-6.04 s and the visible settle identical, so the initial 15,000-note build did not get slower; only the post-indexing tail grew by a few seconds, with settled hidden CPU unchanged.",
+    "measured": 30.191
+  },
   "latency.typing_p95_ms": {
     "max": 8,
     "status": "stated",
