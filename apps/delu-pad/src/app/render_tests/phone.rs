@@ -594,7 +594,7 @@ fn picking_a_note_in_the_drawer_opens_it_after_the_closing_frame(cx: &mut TestAp
             .map(|e| e.id.clone())
             .expect("another note")
     });
-    ws.update(cx, |w, cx| w.toggle_drawer(cx));
+    ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
     std::thread::sleep(std::time::Duration::from_millis(450));
     draw(cx, &ws, (390., 844.));
     assert!(
@@ -2186,6 +2186,7 @@ fn phone_palette_opens_with_an_empty_query(cx: &mut TestAppContext) {
     let query = ws.read_with(cx, |w, cx| w.search.read(cx).text.clone());
     assert_eq!(query, "", "the palette query starts empty");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
 /// The phone outline (spec §7): a note with headings opens at 390 with no catalogue pin anywhere
 /// in the frame, whatever the stored pin says; the ⋯ menu carries the Outline row, the sheet's
 /// rows are 48 px, tapping one jumps, Back closes the sheet first, and a note switch clears it.
