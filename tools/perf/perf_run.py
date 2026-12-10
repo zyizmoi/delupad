@@ -76,7 +76,10 @@ def idle(a):
     plan = [("large", a.warmup, a.seconds), ("stress", a.warmup, max(a.seconds, 60))]
     for scene, warmup, seconds in plan:
         cmd = [sys.executable, os.path.join(HERE, "idle_probe.py"), os.path.abspath(a.binary), scene,
-               "--warmup", str(warmup), "--seconds", str(seconds), "--hidden-seconds", str(a.hidden_seconds)]
+               "--warmup", str(warmup), "--seconds", str(seconds), "--hidden-seconds", str(a.hidden_seconds),
+               "--settle-threshold-pct", str(a.settle_threshold_pct),
+               "--settle-consecutive-seconds", str(a.settle_consecutive_seconds),
+               "--settle-timeout-seconds", str(a.settle_timeout_seconds)]
         print("+", " ".join(cmd), flush=True)
         # stderr is inherited (it streams into the Dagu step log); stdout is the JSON rows, echoed as they arrive.
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
@@ -95,7 +98,11 @@ def idle(a):
             else:
                 rows.setdefault(scene, {}).update(row)
     save("idle.json", {"scenes": rows, "binary": os.path.abspath(a.binary),
-                       "warmup_s": a.warmup, "note": "large = 2,000 notes, stress = 15,000; CPU 100 % is one core; footprint is the macOS physical footprint"})
+                       "warmup_s": a.warmup,
+                       "settle": {"threshold_pct": a.settle_threshold_pct,
+                                  "consecutive_seconds": a.settle_consecutive_seconds,
+                                  "timeout_seconds": a.settle_timeout_seconds},
+                       "note": "large = 2,000 notes, stress = 15,000; CPU 100 % is one core; footprint is the macOS physical footprint; each window is measured only after CPU stays under the settle threshold for the consecutive window (see idle_probe.py), and settle_seconds is that wait"})
 
 
 def run_script(binary, script, lib, work):
@@ -233,6 +240,10 @@ def metrics(idle_j, bench_j):
         if v:
             m["idle.cpu_pct." + tag] = v["cpu"]
             m["idle.footprint_mib." + tag] = v["footprint_mib"]
+        settles = [row["settle_seconds"] for row in scenes.get(scene, {}).values()
+                   if isinstance(row, dict) and "settle_seconds" in row]
+        if settles:
+            m["idle.settle_seconds." + tag] = max(settles)
     hidden = [s["hidden"]["cpu"] for s in scenes.values() if "hidden" in s]
     if hidden:
         m["idle.cpu_pct.hidden"] = max(hidden)
@@ -300,7 +311,8 @@ def report(_a):
         failed |= verdict == "OVER"
         rows.append({"metric": key, "value": value, "max": limit, "status": b["status"] if b else None, "verdict": verdict})
     required = [k for k in _a.required.split(",") if k] if _a.required else \
-        ["idle.cpu_pct.2k", "idle.cpu_pct.15k", "latency.typing_p95_ms", "latency.typing_step_p95_ms", "latency.open_note_ms", "latency.search_keystroke_ms"]
+        ["idle.cpu_pct.2k", "idle.cpu_pct.15k", "idle.settle_seconds.2k", "idle.settle_seconds.15k",
+         "latency.typing_p95_ms", "latency.typing_step_p95_ms", "latency.open_note_ms", "latency.search_keystroke_ms"]
     missing = [k for k in required if k not in m]
     failed |= bool(missing)
     graph_j, web_j = load("graph.json"), load("web.json")
@@ -357,6 +369,9 @@ def main():
     p.add_argument("--warmup", type=int, default=30)
     p.add_argument("--seconds", type=int, default=60)
     p.add_argument("--hidden-seconds", type=int, default=15)
+    p.add_argument("--settle-threshold-pct", type=float, default=0.5)
+    p.add_argument("--settle-consecutive-seconds", type=int, default=5)
+    p.add_argument("--settle-timeout-seconds", type=int, default=180)
     p.set_defaults(fn=idle)
     p = sub.add_parser("bench")
     p.add_argument("--binary", required=True)
