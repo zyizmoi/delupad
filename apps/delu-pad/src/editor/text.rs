@@ -833,6 +833,37 @@ pub struct UnitShift {
     pub opacity: f32,
 }
 
+/// One shaped glyph cluster painted on its own stream path (variant G, docs/plans/glyph-flow.md
+/// §1.1): its byte range, its word unit, and where that cluster starts and ends in paragraph
+/// coordinates. `by`/`opacity` are rewritten each frame from the word leg's progress; the rest
+/// is registration data. Empty table means the word units paint, exactly as before G.
+#[derive(Clone, Debug)]
+pub struct GlyphPaint {
+    pub range: Range<usize>,
+    /// Index into [`ReflowPaint::units`] of the word this cluster belongs to.
+    pub unit: usize,
+    /// x from the unit's first glyph in the shaped line, px.
+    #[allow(
+        dead_code,
+        reason = "shaped cluster offset, read by painted-glyph tests"
+    )]
+    pub dx: Pixels,
+    /// The cluster's old place in the paragraph (its word's painted place plus `dx`).
+    pub from_at: Point<Pixels>,
+    /// The cluster's new (laid) place.
+    pub to_at: Point<Pixels>,
+    /// The cluster's laid place in the paragraph: `by` is measured from here. Equals `to_at`
+    /// for a re-wrap and a held preview; the drag's speculative layouts lay glyphs at their
+    /// base place and glide them to `to_at`.
+    pub laid_at: Point<Pixels>,
+    pub by: Point<Pixels>,
+    pub opacity: f32,
+    /// Column right edges (px, paragraph coordinates) for the stream path: the old
+    /// layout's edge glyphs run off, the new layout's edge they re-enter at.
+    pub edge_from: f32,
+    pub edge_to: f32,
+}
+
 /// The live reflow of one block for this frame: the offsets of its units and
 /// the range the lifted run hides. The drag updates `units` in place; painting
 /// borrows it, so there is no allocation per frame.
@@ -840,6 +871,9 @@ pub struct UnitShift {
 pub struct ReflowPaint {
     pub block: BlockId,
     pub units: Rc<RefCell<Vec<UnitShift>>>,
+    /// Per-cluster stream entries, parallel to `units` by byte range; empty unless the
+    /// re-wrap/drag writer built them (the B fallback paints the word units then).
+    pub glyphs: Rc<RefCell<Vec<GlyphPaint>>>,
 }
 
 /// One caret quad a block's paint measured, in window coordinates: the blink
@@ -2204,22 +2238,16 @@ impl RichTextElement {
             return out;
         };
         let units = rf.units.borrow();
+        let glyphs = rf.glyphs.borrow();
         let first = units.partition_point(|u| u.range.end <= range.start);
         let mut out: Vec<PaintedRect> = Vec::new();
-        for u in units.iter().skip(first) {
-            if u.range.start >= range.end {
-                break;
-            }
-            let sub = u.range.start.max(range.start)..u.range.end.min(range.end);
-            if sub.is_empty() {
-                continue;
-            }
+        // One piece at `by`/`ink`: merge a segment that abuts the previous one at the same
+        // ink, as a range whose words move together was one quad before the glide.
+        let emit = |sub: &Range<usize>, by: Point<Pixels>, ink: f32, out: &mut Vec<PaintedRect>| {
             for r in layout.rects_for(sub.clone()) {
-                let b = Bounds::new(r.origin + u.by + row, r.size);
-                // One row of a range whose words move together is one quad, as it was before
-                // the glide: merge a segment that abuts the previous one at the same ink.
+                let b = Bounds::new(r.origin + by + row, r.size);
                 if let Some(prev) = out.last_mut()
-                    && (prev.ink - u.opacity).abs() < 1e-4
+                    && (prev.ink - ink).abs() < 1e-4
                     && (prev.bounds.top() - b.top()).abs() < px(0.01)
                     && (prev.bounds.bottom() - b.bottom()).abs() < px(0.01)
                     && (prev.bounds.right() - b.left()).abs() < px(0.51)
@@ -2231,8 +2259,40 @@ impl RichTextElement {
                 out.push(PaintedRect {
                     range: sub.clone(),
                     bounds: b,
-                    ink: u.opacity,
+                    ink,
                 });
+            }
+        };
+        for (wi, u) in units.iter().enumerate().skip(first) {
+            if u.range.start >= range.end {
+                break;
+            }
+            let sub = u.range.start.max(range.start)..u.range.end.min(range.end);
+            if sub.is_empty() {
+                continue;
+            }
+            // Glyph entries split the word's piece where they fly separately; bytes no
+            // glyph covers (a skipped cluster) keep the word's offset and ink.
+            let mut cursor = sub.start;
+            if !glyphs.is_empty() {
+                let g0 = glyphs.partition_point(|g| g.range.end <= sub.start);
+                for g in glyphs.iter().skip(g0) {
+                    if g.range.start >= sub.end || g.unit != wi {
+                        break;
+                    }
+                    if g.range.start > cursor {
+                        let gap = cursor..g.range.start.min(sub.end);
+                        emit(&gap, u.by, u.opacity, &mut out);
+                    }
+                    let piece = g.range.start.max(sub.start)..g.range.end.min(sub.end);
+                    if !piece.is_empty() {
+                        emit(&piece, g.by, g.opacity, &mut out);
+                        cursor = cursor.max(piece.end);
+                    }
+                }
+            }
+            if cursor < sub.end {
+                emit(&(cursor..sub.end), u.by, u.opacity, &mut out);
             }
         }
         out
@@ -2250,6 +2310,13 @@ impl RichTextElement {
         let Some(rf) = reflow else {
             return p + row;
         };
+        let glyphs = rf.glyphs.borrow();
+        if !glyphs.is_empty() {
+            let i = glyphs.partition_point(|g| g.range.end <= at);
+            if let Some(g) = glyphs.get(i).filter(|g| g.range.contains(&at)) {
+                return p + g.by + row;
+            }
+        }
         let units = rf.units.borrow();
         let i = units.partition_point(|u| u.range.end <= at);
         match units.get(i).filter(|u| u.range.contains(&at)) {
@@ -3163,6 +3230,14 @@ impl Element for RichTextElement {
                     for seg in self.painted_range(layout, reflow, part) {
                         // The selection follows its words but keeps its fill: a fading word must
                         // not take the selection or the caret out of sight with it.
+                        #[cfg(test)]
+                        deco_probe::record(
+                            self.id,
+                            "selection",
+                            seg.range.clone(),
+                            seg.bounds,
+                            seg.ink,
+                        );
                         window.paint_quad(fill(seg.bounds, Theme::selection()));
                     }
                 }
@@ -3232,9 +3307,16 @@ impl Element for RichTextElement {
             let rows = &tops[at..at + count];
             if let Some(reflow) = reflow {
                 let units = reflow.units.borrow();
+                let glyphs = reflow.glyphs.borrow();
                 let base = *start;
                 let by = |byte: usize| {
                     let abs = base + byte;
+                    if !glyphs.is_empty() {
+                        let i = glyphs.partition_point(|g| g.range.end <= abs);
+                        if let Some(g) = glyphs.get(i).filter(|g| g.range.contains(&abs)) {
+                            return g.by;
+                        }
+                    }
                     let i = units.partition_point(|u| u.range.end <= abs);
                     units
                         .get(i)
@@ -3243,6 +3325,12 @@ impl Element for RichTextElement {
                 };
                 let opacity = |byte: usize| {
                     let abs = base + byte;
+                    if !glyphs.is_empty() {
+                        let i = glyphs.partition_point(|g| g.range.end <= abs);
+                        if let Some(g) = glyphs.get(i).filter(|g| g.range.contains(&abs)) {
+                            return g.opacity;
+                        }
+                    }
                     let i = units.partition_point(|u| u.range.end <= abs);
                     units
                         .get(i)

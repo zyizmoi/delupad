@@ -1093,7 +1093,13 @@ impl Workspace {
             .as_ref()
             .and_then(|p| scene.by_path.get(p).copied());
         self.gx.revealing.set(false);
-        let path = self.gx_path_mark(&scene, cx);
+        // a path being made wins the one mark; otherwise the edge Show in graph borrowed
+        let path = self.gx_path_mark(&scene, cx).or_else(|| {
+            self.gx
+                .focus_edge
+                .as_ref()
+                .and_then(|e| self.gx_edge_mark(&scene, e))
+        });
         // frames only while something moves: a path being drawn, a confirmed line drawing in (the canvas asks for its
         // own: a layout settling, a hover fading)
         let draw = self.gx.drawn.as_ref().and_then(|(id, at)| {

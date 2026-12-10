@@ -340,6 +340,70 @@ pub fn ink_fade(y: f32, y_old: f32, y_new: f32, row: f32) -> f32 {
     let gone = (4. * off / row).min(1.);
     0.05 + 0.95 * (1. - gone)
 }
+/// A word leg's progress `q` in `[0, 1]`: 1 minus the travel still remaining, projected on the
+/// travel direction. One shared clock per word leg, no per-letter delay anywhere.
+pub(crate) fn flow_q(remaining: (f32, f32), delta: (f32, f32)) -> f32 {
+    let len2 = delta.0 * delta.0 + delta.1 * delta.1;
+    if len2 < 0.25 {
+        return 1.;
+    }
+    1. - ((remaining.0 * delta.0 + remaining.1 * delta.1) / len2).clamp(0., 1.)
+}
+
+/// Variant G ("stream through the wrap"): a line-changing cluster's painted place at progress
+/// `q` (derived from the word leg's `remaining` offset, shared clock — no per-letter delay).
+/// The cluster runs along its old row to that row's end (`edge_from` when moving down, the
+/// column start 0 when moving up), around the line edge, and back along its new row from the
+/// far edge (`edge_to` / 0) to its destination — the text path, like liquid through a bend.
+/// Position is by arc length along that path at fraction `q`, so each glyph's speed differs
+/// with its own path length and letters stream through the wrap point one after another.
+/// Paint clipping at the column edges (the element bounds) keeps the edge leg from spilling
+/// into the margin. At `q = 0` this is `from`, at `q = 1` it is `to`.
+pub fn stream_point(
+    from: (f32, f32),
+    to: (f32, f32),
+    remaining: (f32, f32),
+    edge_from: f32,
+    edge_to: f32,
+) -> (f32, f32) {
+    let delta = (from.0 - to.0, from.1 - to.1);
+    let q = flow_q(remaining, delta);
+    if (to.1 - from.1).abs() < 0.5 {
+        return (from.0 + (to.0 - from.0) * q, from.1 + (to.1 - from.1) * q);
+    }
+    let (e1, e2) = if to.1 > from.1 {
+        (edge_from, edge_to)
+    } else {
+        (0., 0.)
+    };
+    let pts = [from, (e1, from.1), (e2, to.1), to];
+    let seg = |a: (f32, f32), b: (f32, f32)| (b.0 - a.0).abs() + (b.1 - a.1).abs();
+    let lens = [
+        seg(pts[0], pts[1]),
+        seg(pts[1], pts[2]),
+        seg(pts[2], pts[3]),
+    ];
+    let total: f32 = lens.iter().sum();
+    if total < 0.25 {
+        return (from.0 + (to.0 - from.0) * q, from.1 + (to.1 - from.1) * q);
+    }
+    let mut s = q * total;
+    for i in 0..3 {
+        if s <= lens[i] || i == 2 {
+            let t = if lens[i] < 0.25 {
+                1.
+            } else {
+                (s / lens[i]).clamp(0., 1.)
+            };
+            return (
+                pts[i].0 + (pts[i + 1].0 - pts[i].0) * t,
+                pts[i].1 + (pts[i + 1].1 - pts[i].1) * t,
+            );
+        }
+        s -= lens[i];
+    }
+    to
+}
 
 /// How much motion plays (design/motion.md, "Levels").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2457,5 +2521,132 @@ mod tests {
         let peak = (0..=100).map(|i| bend(i as f32 / 100.)).fold(0., f32::max);
         assert!((peak - BEND).abs() < 0.1, "{peak}");
         assert!(bend(0.2) < peak && bend(0.5) < peak && bend(0.6) > 0.);
+    }
+
+    /// G ("stream through the wrap"): a down-moving glyph runs off its row's end, around
+    /// the edge, and back along its new row; an up-moving glyph runs off the column start.
+    /// Endpoints exact, the path visits the edge, positions stay inside the column, and
+    /// glyphs with different path lengths stream through the wrap at different times
+    /// under one shared clock (no start delay: progress is the leg's q for every glyph).
+    #[test]
+    fn a_stream_path_goes_around_the_edge_and_lands() {
+        let right = 600.;
+        let from = (520., 0.);
+        let to = (40., 31.);
+        let delta = (from.0 - to.0, from.1 - to.1);
+        let at = |q: f32| {
+            stream_point(
+                from,
+                to,
+                (delta.0 * (1. - q), delta.1 * (1. - q)),
+                right,
+                right,
+            )
+        };
+        assert_eq!(at(0.), from);
+        assert_eq!(at(1.), to);
+        let edge_q = 80. / 671.;
+        let p = at(edge_q);
+        assert!(
+            (p.0 - right).abs() < 1. && p.1.abs() < 1.,
+            "at the edge: {p:?}"
+        );
+        for step in 0..=40 {
+            let p = at(step as f32 / 40.);
+            assert!(
+                p.0 >= -0.01 && p.0 <= right + 0.01,
+                "inside the column: {p:?}"
+            );
+            assert!(p.1 >= -0.01 && p.1 <= 31.01, "between the rows: {p:?}");
+        }
+        let from2 = (560., 0.);
+        let to2 = (80., 31.);
+        let d2 = (from2.0 - to2.0, from2.1 - to2.1);
+        let at2 =
+            |q: f32| stream_point(from2, to2, (d2.0 * (1. - q), d2.1 * (1. - q)), right, right);
+        let e1 = 80. / 671.;
+        let e2 = 40. / ((right - 560.) + 31. + (right - 80.));
+        assert!(e2 < e1, "later glyph wraps first: {e2} < {e1}");
+        assert!((at(e1).0 - right).abs() < 1.);
+        assert!((at2(e2).0 - right).abs() < 1.);
+        let from3 = (80., 31.);
+        let to3 = (520., 0.);
+        let d3 = (from3.0 - to3.0, from3.1 - to3.1);
+        for step in 0..=40 {
+            let q = step as f32 / 40.;
+            let p = stream_point(from3, to3, (d3.0 * (1. - q), d3.1 * (1. - q)), right, right);
+            assert!(
+                p.0 >= -0.01 && p.0 <= right + 0.01,
+                "up inside column: {p:?}"
+            );
+            assert!(p.1 >= -0.01 && p.1 <= 31.01, "up between rows: {p:?}");
+        }
+        assert_eq!(stream_point(from3, to3, d3, right, right), from3);
+        assert_eq!(stream_point(from3, to3, (0., 0.), right, right), to3);
+        let p = stream_point((100., 0.), (300., 0.), (-100., 0.), right, right);
+        assert!(
+            (p.0 - 200.).abs() < 1e-3 && p.1.abs() < 1e-3,
+            "same row mid: {p:?}"
+        );
+        let wide = 900.;
+        let narrow = 500.;
+        for step in 0..=40 {
+            let q = step as f32 / 40.;
+            let p = stream_point(
+                from,
+                (40., 31.),
+                (delta.0 * (1. - q), delta.1 * (1. - q)),
+                wide,
+                narrow,
+            );
+            assert!(p.0 >= -0.01 && p.0 <= wide + 0.01, "shrink bounds: {p:?}");
+            assert!(p.1 >= -0.01 && p.1 <= 31.01, "shrink rows: {p:?}");
+        }
+        // Leg lengths with distinct edges: run-off 380, corner leg |500-900|+31, return 460.
+        let total = (wide - 520.) + ((wide - narrow) + 31.) + (narrow - 40.);
+        let atq = |frac: f32| {
+            stream_point(
+                from,
+                (40., 31.),
+                (delta.0 * (1. - frac), delta.1 * (1. - frac)),
+                wide,
+                narrow,
+            )
+        };
+        let pe = atq((wide - 520.) / total);
+        assert!(
+            (pe.0 - wide).abs() < 1. && pe.1.abs() < 1.,
+            "shrink edge: {pe:?}"
+        );
+        let pe2 = atq((wide - 520. + (wide - narrow) + 31.) / total);
+        assert!(
+            (pe2.0 - narrow).abs() < 1. && (pe2.1 - 31.).abs() < 1.,
+            "re-enter: {pe2:?}"
+        );
+        assert_eq!(atq(1.), (40., 31.));
+        let mfrom = (520., 0.);
+        let mto = (40., 93.);
+        let md = (mfrom.0 - mto.0, mfrom.1 - mto.1);
+        for step in 0..=40 {
+            let q = step as f32 / 40.;
+            let p = stream_point(mfrom, mto, (md.0 * (1. - q), md.1 * (1. - q)), right, right);
+            assert!(p.1 >= -0.01 && p.1 <= 93.01, "multi-row bounds: {p:?}");
+            assert!(
+                p.0 >= -0.01 && p.0 <= right + 0.01,
+                "multi-row column: {p:?}"
+            );
+        }
+        assert_eq!(stream_point(mfrom, mto, md, right, right), mfrom);
+        assert_eq!(stream_point(mfrom, mto, (0., 0.), right, right), mto);
+        assert_eq!(flow_q(delta, delta), 0.);
+        assert_eq!(flow_q((0., 0.), delta), 1.);
+        let q = flow_q((delta.0 * 0.5, delta.1 * 0.5 + 40.), delta);
+        assert!((0. ..=1.).contains(&q), "projected q {q}");
+        let pr = stream_point(from, to, (delta.0 * 0.5, delta.1 * 0.5 + 40.), right, right);
+        assert!(
+            pr.0 >= -0.01 && pr.0 <= right + 0.01,
+            "retarget bounds: {pr:?}"
+        );
+        assert_eq!(stream_point(from, to, delta, right, right), from);
     }
 }
