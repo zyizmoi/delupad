@@ -118,10 +118,11 @@ pub(crate) fn take_stream_reg_times() -> Vec<std::time::Duration> {
 /// from the word's laid place): same-row glyphs slide with their word; line-changing glyphs
 /// take the corridor path ([`motion::stream_point`], glyph-flow §3a: dip into the
 /// leading, travel in the gap past the line end, settle into the slot), and their ink
-/// is [`motion::stream_ink`] on the path's y (0.40 floor in the corridor). The leg's
-/// progress is projected from the painted word place against the glyph's own start and
-/// target, so a table whose laid place differs from its target (the drag's speculative
-/// layouts) expands correctly too.
+/// is [`motion::stream_ink`] on the path's y (0.40 floor in the corridor). The glyph inherits
+/// the word leg's progress fraction — the word's remaining travel projected on its own
+/// seed-to-target delta — applied to the glyph's own delta, so at the seed frame the glyph
+/// paints exactly at `from_at` (its own last painted place, §1.5 rule 4) and at landing
+/// exactly at `to_at`, for any table whose laid place differs from its target too.
 pub(crate) fn flow_glyph_by(
     g: &GlyphPaint,
     by_word: Point<Pixels>,
@@ -133,10 +134,23 @@ pub(crate) fn flow_glyph_by(
     if (to.1 - from.1).abs() < 0.5 {
         return (by_word, 1.);
     }
-    let remaining = (
+    let dx = f32::from(g.dx);
+    let word_to = (to.0 - dx, to.1);
+    let word_delta = (
+        f32::from(g.from_word.x) - word_to.0,
+        f32::from(g.from_word.y) - word_to.1,
+    );
+    let word_remaining = (
         laid.0 + f32::from(by_word.x) - to.0,
         laid.1 + f32::from(by_word.y) - to.1,
     );
+    let len2 = word_delta.0 * word_delta.0 + word_delta.1 * word_delta.1;
+    let frac = if len2 < 0.25 {
+        0.
+    } else {
+        ((word_remaining.0 * word_delta.0 + word_remaining.1 * word_delta.1) / len2).clamp(0., 1.)
+    };
+    let remaining = ((from.0 - to.0) * frac, (from.1 - to.1) * frac);
     let (x, y) = motion::stream_point(from, to, remaining, g.edge_from, g.edge_to, lh);
     (
         point(px(x - laid.0), px(y - laid.1)),
@@ -178,6 +192,7 @@ pub(crate) fn build_flow_glyphs(
     units: &[text_reflow::Unit],
     edge_from: f32,
     edge_to: f32,
+    word_from_of: &dyn Fn(usize) -> Point<Pixels>,
     from_of: &dyn Fn(usize, Pixels, &std::ops::Range<usize>) -> Point<Pixels>,
     to_of: &dyn Fn(usize, Pixels, &std::ops::Range<usize>) -> Point<Pixels>,
 ) -> Vec<GlyphPaint> {
@@ -200,6 +215,7 @@ pub(crate) fn build_flow_glyphs(
                 from_at,
                 to_at,
                 laid_at: to_at,
+                from_word: word_from_of(c.unit),
                 by: from_at - to_at,
                 opacity: 1.,
                 edge_from,
@@ -882,8 +898,17 @@ impl ReflowAnim {
             };
             #[cfg(test)]
             let reg_started = std::time::Instant::now();
-            let mut glyphs =
-                build_flow_glyphs(p.text, p.line, &units, old_w, new_w, &from_of, &to_of);
+            let word_from_of = |unit: usize| word_froms.get(unit).copied().unwrap_or_default();
+            let mut glyphs = build_flow_glyphs(
+                p.text,
+                p.line,
+                &units,
+                old_w,
+                new_w,
+                &word_from_of,
+                &from_of,
+                &to_of,
+            );
             expand_flow(&mut glyphs, &table, f32::from(lh));
             #[cfg(test)]
             STREAM_REG_TIMES.with(|times| times.borrow_mut().push(reg_started.elapsed()));
@@ -1149,6 +1174,7 @@ mod tests {
                     from_at: point(px(100. + k as f32 * 9.), px(0.)),
                     to_at: point(px(60. + k as f32 * 9.), px(31.)),
                     laid_at: point(px(60. + k as f32 * 9.), px(31.)),
+                    from_word: point(px(100.), px(0.)),
                     by: point(px(40.), px(-31.)),
                     opacity: 1.,
                     edge_from: 600.,

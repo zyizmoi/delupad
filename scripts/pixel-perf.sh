@@ -38,6 +38,7 @@ activity=app.delu.pad/.MainActivity
 source "$root/scripts/pixel-lock.sh"
 lock_dir=$(pixel_lock_dir)
 started=0
+hb_pid=0
 
 skip() {
   print -r -- "pixel: skipped ($1)"
@@ -47,6 +48,7 @@ skip() {
 cleanup() {
   # Force-stop and release the lock, but only when this run got past the lock.
   if (( started )); then
+    (( hb_pid )) && kill "$hb_pid" 2>/dev/null
     adb -s "$serial" shell am force-stop "$package" >/dev/null 2>&1 || true
     pixel_lock_release
   fi
@@ -62,6 +64,12 @@ adb devices 2>/dev/null | awk -v s="$serial" '$1 == s && $2 == "device" { found=
 # Free? Take the lock for the whole step (released by the cleanup trap).
 pixel_lock_acquire || skip "pixel lock held by another worker ($lock_dir)"
 started=1
+export PIXEL_HOLDER_PID=$$  # the probe's taps guard on this (pixel_input)
+( while true; do pixel_lock_heartbeat; sleep 60; done ) & hb_pid=$!
+# Heartbeat the lock dir while the step runs (build + probe + idle take
+# minutes): a pid in another namespace looks dead to kill -0, so without
+# this the lock looks stale after 300 s and can be stolen live (see
+# scripts/pixel-lock.sh header).
 
 # Unlocked? KEYCODE_WAKEUP is the only keyevent allowed; then poll the
 # read-only dumpsys state briefly (a just-woken screen is not instant).
@@ -178,9 +186,9 @@ if (( idle_rc == 0 )); then
     sleep 0.2
   done
   sleep 5
-  adb -s "$serial" shell input tap "${DELU_PROBE_TOGGLE_X:-58}" "${DELU_PROBE_TOGGLE_Y:-203}" >/dev/null 2>&1 || true
+  pixel_input "$serial" "$package" tap "${DELU_PROBE_TOGGLE_X:-58}" "${DELU_PROBE_TOGGLE_Y:-203}" >/dev/null 2>&1 || true
   sleep 1.5
-  adb -s "$serial" shell input tap "${DELU_PROBE_SCRIM_X:-950}" "${DELU_PROBE_SCRIM_Y:-1200}" >/dev/null 2>&1 || true
+  pixel_input "$serial" "$package" tap "${DELU_PROBE_SCRIM_X:-950}" "${DELU_PROBE_SCRIM_Y:-1200}" >/dev/null 2>&1 || true
   sleep 2
   idle_out=$(adb -s "$serial" shell sh -s <<'SH' 2>/dev/null || true
 pid=$(pidof app.delu.pad)
