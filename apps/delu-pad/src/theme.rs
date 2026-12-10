@@ -949,8 +949,8 @@ mod linux_tests {
     #[test]
     fn system_font_is_fontconfigs_sans() {
         use gpui::PlatformTextSystem;
-        let family = gpui_linux::system_ui_font_family();
-        let ts = gpui_wgpu::CosmicTextSystem::new(&family);
+        let family = gpui_platform_linux::system_ui_font_family();
+        let ts = gpui_renderer_wgpu::CosmicTextSystem::new(&family);
         // The two names load the face twice, under separate ids: compare the faces.
         let face = |name: &str| {
             let id = ts

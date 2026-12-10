@@ -1,0 +1,57 @@
+delu: a missing web font degrades to the app's own face instead of panicking (QA 56, entries 48/54)
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_web/src/text_system.rs b/crates/gpui_platform_web/src/text_system.rs
+index c16d7febafce69623557c7af8dfa1f227fb27caa..bf7802e41ae7ba43764af4c0962dc0c4f70fc6b8 100644
+--- a/crates/gpui_platform_web/src/text_system.rs
++++ b/crates/gpui_platform_web/src/text_system.rs
+@@ -21,6 +21,10 @@ pub(crate) struct WebTextSystem {
+     native: CosmicTextSystem,
+     state: RwLock<State>,
+     canvas_font_fallback: CanvasFontFallback,
++    /// delu: the family `.SystemUIFont` stands for, which the app loads. A missing family
++    /// degrades to it instead of reaching TextSystem's panic (the browser has no OS fonts, and
++    /// gpui's fallback stack names faces the web build never loads).
++    system_font_fallback: String,
+ }
+ 
+ #[derive(Default)]
+@@ -63,6 +67,7 @@ impl WebTextSystem {
+             native: CosmicTextSystem::new_without_system_fonts(system_font_fallback),
+             state: RwLock::new(State::default()),
+             canvas_font_fallback,
++            system_font_fallback: system_font_fallback.to_owned(),
+         }
+     }
+ 
+@@ -273,12 +278,28 @@ impl PlatformTextSystem for WebTextSystem {
+     }
+ 
+     fn font_id(&self, font: &Font) -> Result<FontId> {
+-        let font_id = self.native.font_id(font)?;
++        let (font_id, descriptor_font) = match self.native.font_id(font) {
++            Ok(font_id) => (font_id, font.clone()),
++            Err(error) => {
++                // delu: never panic on a family the build did not load (a saved name from
++                // another machine, a browser cache from an older build). The fallback is the
++                // app's own face, added with `add_fonts` before the first frame; its descriptor
++                // is kept too, so a Canvas fallback for a missing glyph names a family the
++                // browser has.
++                log::warn!(
++                    "font '{}' is not loaded ({error:#}); using '{}'",
++                    font.family,
++                    self.system_font_fallback
++                );
++                let fallback = gpui::font(self.system_font_fallback.clone());
++                (self.native.font_id(&fallback)?, fallback)
++            }
++        };
+         ensure!(
+             font_id.0 & CANVAS_FONT_BIT == 0,
+             "native font ID space exhausted"
+         );
+-        let mut descriptor = font.clone();
++        let mut descriptor = descriptor_font;
+         (descriptor.weight, descriptor.style) = self.native.font_weight_and_style(font_id)?;
+         self.state
+             .write()

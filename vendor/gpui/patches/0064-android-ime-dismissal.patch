@@ -1,0 +1,214 @@
+gpui_android: keep a keyboard the system hid dismissed
+
+The Android window tracked only whether it had asked for the soft keyboard, and a hide the system performed itself (the Back gesture) never cleared that flag. Every later frame believed the keyboard was shown, so a tap in the still-focused editor moved the caret but left the keyboard hidden; only leaving and reopening the note brought it back, and not reliably, because the flag was a lie.
+
+The IME inset is the ground truth. After the keyboard has been seen above zero, two zero readings in a row mark it hidden by the system and record a dismissal; reconciliation then wants the keyboard hidden until an editing gesture calls Window::request_virtual_keyboard, which clears the dismissal and shows it. The window's own hide_soft_keyboard records a dismissal the same way instead of leaving the flag set.
+
+The gesture's editor-state push (text and selection) is deferred to the next reconcile, after the frame has installed the focused input handler: pushing at gesture time could send an empty state, which became the IME's whole buffer and came back as an insertion. Gboard's reset to an empty state when the connection closes is ignored while the IME inset is zero. The first text state of a connection is adopted as the baseline rather than diffed against nothing, so a reconnect never inserts the whole focused block at the start.
+
+Verified on emulator-5554: ten fast Back-and-tap cycles reopen the keyboard 10 of 10 times, typing reaches the note, and the note text is byte-identical afterwards. GPUI's EntityInputHandler contract already said repainting must not undo a dismissal (crates/gpui/src/input.rs), and the web backend re-arms a dismissed keyboard on an editable tap for the same reason (gpui_web events.rs, keyboard_likely_dismissed). Zed's Android PR 61057 was a closed draft with no implementation to reuse.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index 37de76bbae8157521cbee0659e5942649b6601bd..3bae5a7612fe544b93163672f2622589ef793695 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -98,13 +98,34 @@ struct WindowState {
+     /// echo: when we apply an edit and Android re-broadcasts the resulting
+     /// state, the broadcast matches `last_ime_state` and we drop it.
+     last_ime_state: Option<TextInputStateSnapshot>,
+-    /// Whether we've asked Android to display the soft keyboard. Compared
+-    /// against `input_handler.is_some()` once per run-loop iteration in
+-    /// [`AndroidWindow::reconcile_keyboard`] so the keyboard doesn't
+-    /// flicker on every frame — GPUI's render cycle calls
++    /// Whether we've asked Android to display the soft keyboard and no
++    /// dismissal has been seen since. Compared against a frame's want
++    /// (`input_handler.is_some() && !keyboard_dismissed`) once per run-loop
++    /// iteration in [`AndroidWindow::reconcile_keyboard`] so the keyboard
++    /// doesn't flicker on every frame — GPUI's render cycle calls
+     /// `take_input_handler` followed by `set_input_handler` for every
+     /// paint, which would otherwise toggle the IME ~60 times per second.
+     keyboard_visible: bool,
++    /// The system took the keyboard away (the Back gesture, or an IME that
++    /// hides itself) while the editor stayed focused. A dismissal is not a
++    /// reason to reopen: only an editing gesture's
++    /// `Window::request_virtual_keyboard` clears this, as
++    /// `gpui::EntityInputHandler` says ("repainting alone should not undo a
++    /// dismissal").
++    keyboard_dismissed: bool,
++    /// The IME inset has been seen above zero since the keyboard was asked
++    /// for. The inset is the only ground truth for "the system hid the
++    /// keyboard"; before the first positive reading, a zero is the slide-up
++    /// animation, not a dismissal.
++    ime_inset_seen: bool,
++    /// Run-loop iterations in a row with a zero IME inset after it was seen:
++    /// two is a hide (the slide-down animation has ended).
++    ime_hidden_ticks: u8,
++    /// A gesture asked for the keyboard; the editor's text and selection are pushed to the
++    /// IME after the next painted frame, when the focused input handler is real. Pushing from
++    /// the gesture itself could send an empty state (the handler is still being installed),
++    /// which the IME took as the new buffer and later re-sent as an insertion.
++    ime_needs_push: bool,
+     /// Whether the app would handle the system Back action (navigation depth > 0).
+     back_enabled: bool,
+     /// Whether frames drawn now are shown (a surface is alive).
+@@ -240,6 +261,10 @@ impl AndroidWindow {
+                 gpu_specs: None,
+                 last_ime_state: None,
+                 keyboard_visible: false,
++                keyboard_dismissed: false,
++                ime_inset_seen: false,
++                ime_hidden_ticks: 0,
++                ime_needs_push: false,
+                 focused_field_bottom_y: None,
+                 insets: WindowInsets::default(),
+                 back_enabled: false,
+@@ -512,10 +537,32 @@ impl AndroidWindow {
+             self.state.borrow_mut().last_ime_state = Some(snapshot);
+             return;
+         };
++        // The first state of a connection is the IME's view of what the editor already holds (the
++        // app pushed it, or the IME read it from `getEditable`), not an edit. Diffing it against
++        // nothing inserted the whole focused block at the start on every launch and every
++        // reconnect whose push the IME missed, duplicating the paragraph.
++        let Some(previous) = previous else {
++            self.state.borrow_mut().input_handler = handler;
++            self.state.borrow_mut().last_ime_state = Some(snapshot);
++            return;
++        };
+ 
+-        let prev_text = previous.as_ref().map(|s| s.text.as_str()).unwrap_or("");
+-        let prev_compose = previous.as_ref().and_then(|s| s.compose_range());
++        let prev_text = previous.text.as_str();
++        let prev_compose = previous.compose_range();
+         let new_text = state.text.as_str();
++        // Gboard resets its state to empty when the input connection closes (the keyboard hidden
++        // by Back). That reset is not an edit: it can arrive right after the next tap, when the
++        // editor already holds the old text, and applying it deletes the focused block; the
++        // reconnect then inserts the IME's copy at the start, duplicating it. A real select-all
++        // and delete happens with the keyboard up, where the IME inset is above zero.
++        if new_text.is_empty()
++            && !prev_text.is_empty()
++            && super::ime::keyboard_bottom_inset() <= px(0.)
++        {
++            log::info!("dispatch_text_event: empty state with the keyboard down; connection reset ignored");
++            self.state.borrow_mut().input_handler = handler;
++            return;
++        }
+         let new_compose = state
+             .compose_region
+             .as_ref()
+@@ -679,6 +726,34 @@ impl AndroidWindow {
+         self.state.borrow_mut().input_handler.take()
+     }
+ 
++    /// Mark a keyboard the system hid as dismissed, from the IME inset.
++    ///
++    /// The IME inset is zero during the slide-up animation too, so a dismissal
++    /// needs one positive reading first and then two zero readings in a row
++    /// (about one frame at the animation's end). Until the first positive
++    /// reading this does nothing, which also keeps devices whose inset query
++    /// is unavailable (pre-API-30) on the old behaviour.
++    fn note_system_keyboard(&self) {
++        let inset = super::ime::keyboard_bottom_inset();
++        let mut state = self.state.borrow_mut();
++        if !state.keyboard_visible {
++            return;
++        }
++        if inset > px(0.) {
++            state.ime_inset_seen = true;
++            state.ime_hidden_ticks = 0;
++        } else if state.ime_inset_seen {
++            state.ime_hidden_ticks = state.ime_hidden_ticks.saturating_add(1);
++            if state.ime_hidden_ticks >= 2 {
++                state.keyboard_visible = false;
++                state.keyboard_dismissed = true;
++                state.last_ime_state = None;
++                state.ime_inset_seen = false;
++                state.ime_hidden_ticks = 0;
++            }
++        }
++    }
++
+     /// Sync the soft-keyboard visibility with whatever input handler the
+     /// last fully-drawn frame ended up registering. Called once per
+     /// run-loop iteration from `AndroidPlatform::run`, *after*
+@@ -686,8 +761,6 @@ impl AndroidWindow {
+     /// `take → draw → set` cycle. Without this debouncer the IME would
+     /// pop and dismiss on every frame.
+     pub(crate) fn reconcile_keyboard(&self) {
+-        let want_visible = self.state.borrow().input_handler.is_some();
+-        let already_visible = self.state.borrow().keyboard_visible;
+         // Drain the widget-supplied IME descriptor every iteration so that
+         // focus-switching between e.g. a text field and a number field
+         // updates the keyboard layout even when the IME was already up
+@@ -695,6 +768,23 @@ impl AndroidWindow {
+         let Some(app) = super::android_app() else {
+             return;
+         };
++        // The system can hide the keyboard without GPUI's knowledge (the Back
++        // gesture); the IME inset is the ground truth. Record that dismissal
++        // before deciding what the frame wants, so a still-focused editor does
++        // not reopen the keyboard the user just closed.
++        self.note_system_keyboard();
++        // A gesture asked for the keyboard; now that the frame has painted, the
++        // focused input handler is the one to give the IME.
++        if self.state.borrow().ime_needs_push
++            && !self.state.borrow().keyboard_dismissed
++            && self.state.borrow().input_handler.is_some()
++        {
++            self.state.borrow_mut().ime_needs_push = false;
++            self.push_editor_state_to_ime(&app);
++        }
++        let want_visible = self.state.borrow().input_handler.is_some()
++            && !self.state.borrow().keyboard_dismissed;
++        let already_visible = self.state.borrow().keyboard_visible;
+         let requested = self
+             .state
+             .borrow_mut()
+@@ -723,6 +813,12 @@ impl AndroidWindow {
+                 app.set_ime_editor_info(input_type, action, options);
+             }
+             app.show_soft_input(false);
++            {
++                let mut state = self.state.borrow_mut();
++                state.ime_inset_seen = false;
++                state.ime_hidden_ticks = 0;
++                state.ime_needs_push = false;
++            }
+             // Sync the IME's view of the editor with what the input handler
+             // thinks is current. Without this the IME starts with an empty
+             // buffer and the first delta would replace position 0 — even if
+@@ -1093,12 +1189,32 @@ impl PlatformWindow for AndroidWindow {
+ 
+     fn show_soft_keyboard(&self) {
+         if let Some(app) = super::android_app() {
++            {
++                let mut state = self.state.borrow_mut();
++                state.keyboard_dismissed = false;
++                state.keyboard_visible = true;
++                state.ime_inset_seen = false;
++                state.ime_hidden_ticks = 0;
++            }
+             app.show_soft_input(false);
++            // The IME's text and selection are pushed by the next reconcile, after the frame
++            // has installed the focused input handler; at gesture time it may still be absent
++            // or empty, and an empty push became the IME's whole buffer.
++            self.state.borrow_mut().ime_needs_push = true;
+         }
+     }
+ 
+     fn hide_soft_keyboard(&self) {
+         if let Some(app) = super::android_app() {
++            {
++                let mut state = self.state.borrow_mut();
++                state.keyboard_visible = false;
++                state.keyboard_dismissed = true;
++                state.last_ime_state = None;
++                state.ime_inset_seen = false;
++                state.ime_hidden_ticks = 0;
++                state.ime_needs_push = false;
++            }
+             app.hide_soft_input(false);
+         }
+     }

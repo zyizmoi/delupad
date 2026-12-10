@@ -1,0 +1,4977 @@
+Android platform backend (`gpui_android`) from Zed PR 61057, with window insets
+
+The new `gpui_android` crate is the Android backend: Zed PR 61057 (monzeromer-lab, Apache-2.0) ported to this snapshot's `Platform`/`PlatformWindow` traits (touch, IME through GameTextInput, insets, back handler, keyboard show/hide, lifecycle), over android-activity 0.6 (GameActivity) and gpui_renderer_wgpu. This patch is only the crate; the four edits it needs in the other crates (`gpui` queue module and font fallbacks, `gpui_platform` Android branch and dependency) are patch 0062. Not taken from the PR: its 800-line gpui TextInput widget and its other gpui core edits. See the crate's `src/gpui_platform_android.rs` for the port notes.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/Cargo.toml b/crates/gpui_platform_android/Cargo.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..6bbd7882582a68a71f7b68e6996f35ac4a2463c5
+--- /dev/null
++++ b/crates/gpui_platform_android/Cargo.toml
+@@ -0,0 +1,31 @@
++[package]
++name = "gpui_platform_android"
++version = "0.1.0"
++edition.workspace = true
++publish.workspace = true
++license = "Apache-2.0"
++
++[lints]
++workspace = true
++
++[lib]
++path = "src/gpui_platform_android.rs"
++doctest = false
++
++[features]
++default = []
++test-support = ["gpui/test-support"]
++
++[target.'cfg(target_os = "android")'.dependencies]
++gpui.workspace = true
++gpui_renderer_wgpu.workspace = true
++anyhow.workspace = true
++futures.workspace = true
++log.workspace = true
++parking_lot.workspace = true
++uuid.workspace = true
++raw-window-handle.workspace = true
++ndk = "0.9"
++android-activity = { version = "0.6", features = ["game-activity"] }
++# Matches the version android-activity uses, so the JNI types are shared.
++jni = "0.22"
+diff --git a/crates/gpui_platform_android/NOTICE b/crates/gpui_platform_android/NOTICE
+new file mode 100644
+index 0000000000000000000000000000000000000000..083c003f0b2cdffb197ecee518417ec6ed0bb000
+--- /dev/null
++++ b/crates/gpui_platform_android/NOTICE
+@@ -0,0 +1,6 @@
++gpui_android is derived from the crate of the same name in Zed pull request
++#61057 "Add Android platform support and integration for GPUI"
++(https://github.com/zed-industries/zed/pull/61057, author monzeromer-lab,
++head ea735461433242558ce5ca585451ec4c3c974b4d), licensed under the Apache License 2.0
++(see ../../LICENSE-APACHE). It is ported to this snapshot's Platform and
++PlatformWindow traits; see vendor/PATCHES.md (patch 0061) for what changed.
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4531da7d6004baad918d305f2d6c39301c774227
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -0,0 +1,60 @@
++// Module layout mirrors `gpui_platform_linux::linux::*` for muscle memory: each piece
++// of the platform owns its own file, the `pub use` re-exports below collapse
++// them under `crate::android::*` so the `Platform` impl in `platform.rs` can
++// say `super::AndroidWindow` etc.
++mod app;
++mod bell;
++mod clipboard;
++mod dispatcher;
++mod display;
++pub mod ime;
++mod input;
++mod insets;
++mod intents;
++mod jni_glue;
++mod keyboard;
++mod keystore;
++mod pickers;
++mod platform;
++mod window;
++
++pub use app::{android_app, set_android_app};
++pub(crate) use dispatcher::*;
++pub(crate) use display::*;
++pub use ime::{keyboard_bottom_inset, request_ime_input_type};
++pub(crate) use insets::ime_bottom_inset_logical;
++pub(crate) use keyboard::*;
++pub use pickers::{pick_directory, pick_files, pick_images};
++pub use jni_glue::{java_string_to_rust, with_activity};
++pub use platform::AndroidPlatform;
++pub(crate) use window::*;
++
++use std::rc::Rc;
++
++/// Build the default GPUI `Platform` for Android.
++///
++/// This is what [`gpui_platform::current_platform`] hands back when running
++/// on `target_os = "android"`. You normally do **not** call it directly —
++/// instead use [`gpui_platform::application`] inside `android_main`.
++///
++/// # Parameters
++///
++/// - `headless` is forwarded to [`AndroidPlatform::new`]. When `true`,
++///   `open_window` returns an error so consumers can run executors / text
++///   systems without trying to allocate a `wgpu::Surface`. The Android port
++///   does not have a separate headless backend; the flag is just stashed on
++///   the platform struct.
++///
++/// # Threading
++///
++/// Returns an [`Rc<dyn Platform>`] (so it must be held on the same thread
++/// that constructed it). The returned platform's [`Platform::run`] method
++/// blocks the calling thread; that thread becomes GPUI's "main" thread for
++/// the rest of the process's life.
++///
++/// [`gpui_platform::current_platform`]: https://docs.rs/gpui_platform/latest/gpui_platform/fn.current_platform.html
++/// [`gpui_platform::application`]: https://docs.rs/gpui_platform/latest/gpui_platform/fn.application.html
++/// [`Platform::run`]: gpui::Platform::run
++pub fn current_platform(headless: bool) -> Rc<dyn gpui::Platform> {
++    Rc::new(AndroidPlatform::new(headless))
++}
+diff --git a/crates/gpui_platform_android/src/android/app.rs b/crates/gpui_platform_android/src/android/app.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..264925c891a6b4d67d4f4d15a62c552558fb8a90
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/app.rs
+@@ -0,0 +1,33 @@
++//! Holds the [`AndroidApp`] handle the JNI side passes into [`android_main`].
++//! Cloning an `AndroidApp` is cheap (it's a refcounted handle), so we copy it
++//! into the global slot and hand clones out to anyone that needs to interact
++//! with the activity (the platform's run loop, the window for surface access,
++//! and so on).
++
++use android_activity::AndroidApp;
++use parking_lot::RwLock;
++use std::sync::OnceLock;
++
++static ANDROID_APP: OnceLock<RwLock<Option<AndroidApp>>> = OnceLock::new();
++
++fn slot() -> &'static RwLock<Option<AndroidApp>> {
++    ANDROID_APP.get_or_init(|| RwLock::new(None))
++}
++
++/// Register the `AndroidApp` instance for this process. Must be called from
++/// `#[no_mangle] fn android_main(app: AndroidApp)` before constructing the
++/// GPUI [`AndroidPlatform`](super::AndroidPlatform).
++pub fn set_android_app(app: AndroidApp) {
++    *slot().write() = Some(app);
++}
++
++/// Borrow a clone of the registered `AndroidApp`. Returns `None` if
++/// [`set_android_app`] was never called (e.g. a non-Android-bootstrap test).
++///
++/// Public so that GPUI applications can inspect the running activity's
++/// [`android_activity::ConfigurationRef`], current `NativeWindow`, asset
++/// manager, etc., or issue ad-hoc JNI calls without re-implementing the
++/// global-state plumbing.
++pub fn android_app() -> Option<AndroidApp> {
++    slot().read().clone()
++}
+diff --git a/crates/gpui_platform_android/src/android/bell.rs b/crates/gpui_platform_android/src/android/bell.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0ef4ccfee92832e3055d16212a4e0cab92c0ed11
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/bell.rs
+@@ -0,0 +1,35 @@
++//! Plays the system "bell" sound (UI haptic + tone). Wraps
++//! `AudioManager.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)` —
++//! standard for cross-platform GUI bells on Android.
++
++use anyhow::{Context as _, Result};
++use android_activity::AndroidApp;
++use jni::{
++    Env, jni_sig, jni_str,
++    objects::{JObject, JValue},
++};
++
++use super::{clipboard::system_service, jni_glue::with_activity};
++
++/// Best-effort `play_system_bell` — failures are logged.
++pub(crate) fn ring(app: &AndroidApp) {
++    if let Err(error) = with_activity(app, |env, activity| ring_inner(env, activity)) {
++        log::warn!("play_system_bell failed: {error:#}");
++    }
++}
++
++fn ring_inner<'local>(env: &mut Env<'local>, activity: &JObject<'local>) -> Result<()> {
++    let audio = system_service(env, activity, "audio")?;
++    if audio.is_null() {
++        return Ok(());
++    }
++    // AudioManager.FX_KEYPRESS_STANDARD = 5
++    env.call_method(
++        &audio,
++        jni_str!("playSoundEffect"),
++        jni_sig!((effect: jint) -> void),
++        &[JValue::Int(5)],
++    )
++    .context("AudioManager.playSoundEffect")?;
++    Ok(())
++}
+diff --git a/crates/gpui_platform_android/src/android/clipboard.rs b/crates/gpui_platform_android/src/android/clipboard.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..225cc7d011bf07b146ba4f15a4bf768f99ad40c0
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/clipboard.rs
+@@ -0,0 +1,187 @@
++//! Read/write the Android clipboard via JNI.
++//!
++//! We don't go through `androidx`/`Kotlin` — we issue raw JNI calls into the
++//! framework `android.content.ClipboardManager`. This keeps GPUI free of any
++//! Java/Kotlin-side glue: the only thing the host activity has to do is exist.
++//!
++//! All errors are logged and turned into `None` / no-op so failures here can
++//! never crash the UI thread.
++
++use anyhow::{Context as _, Result, anyhow};
++use android_activity::AndroidApp;
++use gpui::{ClipboardEntry, ClipboardItem};
++use jni::{
++    Env, jni_sig, jni_str,
++    objects::{JObject, JValue},
++};
++
++use super::jni_glue::{java_string_to_rust, with_activity};
++
++/// Read the system clipboard as a single plain-text [`ClipboardItem`], or
++/// `None` if the clipboard is empty / not text / unavailable.
++pub(crate) fn read(app: &AndroidApp) -> Option<ClipboardItem> {
++    match with_activity(app, do_read) {
++        Ok(item) => item,
++        Err(error) => {
++            log::warn!("clipboard read failed: {error:#}");
++            None
++        }
++    }
++}
++
++/// Write a `ClipboardItem` to the system clipboard. Multi-entry clipboards
++/// are flattened to the concatenated string content.
++pub(crate) fn write(app: &AndroidApp, item: ClipboardItem) {
++    let text = item
++        .entries
++        .iter()
++        .filter_map(|entry| match entry {
++            ClipboardEntry::String(s) => Some(s.text().clone()),
++            _ => None,
++        })
++        .collect::<Vec<_>>()
++        .join("");
++    if let Err(error) = with_activity(app, |env, activity| do_write(env, activity, &text)) {
++        log::warn!("clipboard write failed: {error:#}");
++    }
++}
++
++fn do_read<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++) -> Result<Option<ClipboardItem>> {
++    let clipboard = system_service(env, activity, "clipboard")?;
++    if clipboard.is_null() {
++        return Ok(None);
++    }
++
++    let primary = env
++        .call_method(
++            &clipboard,
++            jni_str!("getPrimaryClip"),
++            jni_sig!(() -> "android.content.ClipData"),
++            &[],
++        )
++        .context("ClipboardManager.getPrimaryClip")?
++        .l()
++        .context("ClipboardManager.getPrimaryClip returned non-object")?;
++    if primary.is_null() {
++        return Ok(None);
++    }
++
++    let count = env
++        .call_method(&primary, jni_str!("getItemCount"), jni_sig!(() -> jint), &[])
++        .context("ClipData.getItemCount")?
++        .i()
++        .context("ClipData.getItemCount returned non-int")?;
++    if count <= 0 {
++        return Ok(None);
++    }
++
++    let item = env
++        .call_method(
++            &primary,
++            jni_str!("getItemAt"),
++            jni_sig!((index: jint) -> "android.content.ClipData$Item"),
++            &[JValue::Int(0)],
++        )
++        .context("ClipData.getItemAt")?
++        .l()
++        .context("ClipData.getItemAt returned non-object")?;
++    if item.is_null() {
++        return Ok(None);
++    }
++
++    let text_obj = env
++        .call_method(
++            &item,
++            jni_str!("getText"),
++            jni_sig!(() -> "java.lang.CharSequence"),
++            &[],
++        )
++        .context("ClipData.Item.getText")?
++        .l()
++        .context("ClipData.Item.getText returned non-object")?;
++    if text_obj.is_null() {
++        return Ok(None);
++    }
++
++    let text_str = env
++        .call_method(
++            &text_obj,
++            jni_str!("toString"),
++            jni_sig!(() -> "java.lang.String"),
++            &[],
++        )
++        .context("CharSequence.toString")?
++        .l()
++        .context("CharSequence.toString returned non-object")?;
++    if text_str.is_null() {
++        return Ok(None);
++    }
++
++    let text = java_string_to_rust(env, text_str)?;
++    if text.is_empty() {
++        return Ok(None);
++    }
++    Ok(Some(ClipboardItem::new_string(text)))
++}
++
++fn do_write<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++    text: &str,
++) -> Result<()> {
++    let clipboard = system_service(env, activity, "clipboard")?;
++    if clipboard.is_null() {
++        return Err(anyhow!("getSystemService(\"clipboard\") returned null"));
++    }
++
++    let label = env.new_string("gpui").context("alloc clipboard label")?;
++    let value = env.new_string(text).context("alloc clipboard text")?;
++    let clip_data_class = env
++        .find_class(jni_str!("android/content/ClipData"))
++        .context("FindClass android.content.ClipData")?;
++    let clip = env
++        .call_static_method(
++            &clip_data_class,
++            jni_str!("newPlainText"),
++            jni_sig!(
++                (label: "java.lang.CharSequence", text: "java.lang.CharSequence")
++                    -> "android.content.ClipData"
++            ),
++            &[JValue::Object(&label), JValue::Object(&value)],
++        )
++        .context("ClipData.newPlainText")?
++        .l()
++        .context("ClipData.newPlainText returned non-object")?;
++
++    env.call_method(
++        &clipboard,
++        jni_str!("setPrimaryClip"),
++        jni_sig!((clip: "android.content.ClipData") -> void),
++        &[JValue::Object(&clip)],
++    )
++    .context("ClipboardManager.setPrimaryClip")?;
++    Ok(())
++}
++
++/// `(Activity)context.getSystemService(name)`.
++pub(crate) fn system_service<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++    name: &str,
++) -> Result<JObject<'local>> {
++    let name_str = env.new_string(name).context("alloc system-service name")?;
++    let service = env
++        .call_method(
++            activity,
++            jni_str!("getSystemService"),
++            jni_sig!((name: "java.lang.String") -> "java.lang.Object"),
++            &[JValue::Object(&name_str)],
++        )
++        .context("Context.getSystemService")?
++        .l()
++        .context("Context.getSystemService returned non-object")?;
++    Ok(service)
++}
+diff --git a/crates/gpui_platform_android/src/android/dispatcher.rs b/crates/gpui_platform_android/src/android/dispatcher.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5616bb66b35294f12809bead8f9aa93b53ab65f8
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/dispatcher.rs
+@@ -0,0 +1,253 @@
++use std::{
++    sync::{
++        Arc, Condvar, Mutex, OnceLock,
++        atomic::{AtomicBool, Ordering},
++    },
++    thread,
++    time::{Duration, Instant},
++};
++
++use gpui::{
++    PlatformDispatcher, Priority, PriorityQueueReceiver, PriorityQueueSender, RunnableVariant,
++    profiler,
++};
++use parking_lot::Mutex as PlMutex;
++
++static MAIN_THREAD_ID: OnceLock<thread::ThreadId> = OnceLock::new();
++
++/// Records the calling thread as the GPUI main thread. Idempotent — only the
++/// first call wins. Should be invoked early in `android_main` (or whichever
++/// thread will pump the foreground executor).
++pub(crate) fn record_main_thread_id() {
++    // `set` returns `Err` when the cell was already initialised, which
++    // is the documented idempotent case — explicitly accept it.
++    match MAIN_THREAD_ID.set(thread::current().id()) {
++        Ok(()) => {}
++        Err(_already_set) => {}
++    }
++}
++
++const MIN_BACKGROUND_THREADS: usize = 2;
++
++struct TimerEntry {
++    deadline: Instant,
++    runnable: RunnableVariant,
++}
++
++/// Mailbox of runnables destined for the main (UI) thread. The Android
++/// foreground executor drains this mailbox each time the JNI side wakes us
++/// (typically via an `ALooper` callback). For the initial scaffold we expose a
++/// blocking `drain_blocking` helper so a basic `Platform::run` implementation
++/// can pump tasks even before the JNI bridge is wired up.
++pub(crate) struct MainThreadMailbox {
++    sender: PriorityQueueSender<RunnableVariant>,
++    receiver: PlMutex<PriorityQueueReceiver<RunnableVariant>>,
++    cv: Condvar,
++    cv_mutex: Mutex<()>,
++    /// Set to `true` to ask the main loop to exit.
++    stop: AtomicBool,
++}
++
++impl MainThreadMailbox {
++    fn new() -> Arc<Self> {
++        let (sender, receiver) = PriorityQueueReceiver::new();
++        Arc::new(Self {
++            sender,
++            receiver: PlMutex::new(receiver),
++            cv: Condvar::new(),
++            cv_mutex: Mutex::new(()),
++            stop: AtomicBool::new(false),
++        })
++    }
++
++    fn send(&self, priority: Priority, runnable: RunnableVariant) {
++        if self.sender.send(priority, runnable).is_err() {
++            log::warn!("MainThreadMailbox::send failed: receiver disconnected");
++        }
++        self.notify();
++    }
++
++    fn notify(&self) {
++        let _guard = self.cv_mutex.lock().unwrap_or_else(|e| e.into_inner());
++        self.cv.notify_one();
++    }
++
++    /// Drain all currently queued runnables, executing them on the calling
++    /// (main) thread. Returns the number drained.
++    pub(crate) fn drain(&self) -> usize {
++        let receiver = self.receiver.lock().clone();
++        let mut count = 0;
++        for runnable in receiver.try_iter().flatten() {
++            run_with_timing(runnable);
++            count += 1;
++        }
++        count
++    }
++
++    /// Block until at least one runnable is available, then drain. Returns
++    /// `false` once `stop` has been signalled.
++    pub(crate) fn drain_blocking(&self) -> bool {
++        if self.stop.load(Ordering::Acquire) {
++            return false;
++        }
++        if self.drain() > 0 {
++            return true;
++        }
++        let mut guard = self.cv_mutex.lock().unwrap_or_else(|e| e.into_inner());
++        while !self.stop.load(Ordering::Acquire) {
++            let (next_guard, _timeout) = self
++                .cv
++                .wait_timeout(guard, Duration::from_millis(100))
++                .unwrap_or_else(|e| {
++                    let (g, t) = e.into_inner();
++                    (g, t)
++                });
++            guard = next_guard;
++            if self.drain() > 0 {
++                return true;
++            }
++        }
++        false
++    }
++
++    pub(crate) fn signal_stop(&self) {
++        self.stop.store(true, Ordering::Release);
++        self.notify();
++    }
++
++    pub(crate) fn is_stopped(&self) -> bool {
++        self.stop.load(Ordering::Acquire)
++    }
++}
++
++fn run_with_timing(runnable: RunnableVariant) {
++    let location = runnable.metadata().location;
++    let spawned = runnable.metadata().spawned;
++    profiler::update_running_task(spawned, location);
++    runnable.run();
++    profiler::save_task_timing();
++}
++
++pub(crate) struct AndroidDispatcher {
++    main_mailbox: Arc<MainThreadMailbox>,
++    background_sender: PriorityQueueSender<RunnableVariant>,
++    // `std::sync::mpsc::Sender` is `Send` but `!Sync`, while `PlatformDispatcher`
++    // is `Sync`. Wrapping in a `Mutex` makes shared-`&self` sends legal.
++    timer_sender: PlMutex<std::sync::mpsc::Sender<TimerEntry>>,
++    _background_threads: Vec<thread::JoinHandle<()>>,
++}
++
++impl AndroidDispatcher {
++    pub(crate) fn new() -> (Arc<Self>, Arc<MainThreadMailbox>) {
++        record_main_thread_id();
++
++        let main_mailbox = MainThreadMailbox::new();
++
++        let (background_sender, background_receiver) = PriorityQueueReceiver::new();
++        let thread_count = thread::available_parallelism()
++            .map_or(MIN_BACKGROUND_THREADS, |n| n.get().max(MIN_BACKGROUND_THREADS));
++
++        let mut background_threads: Vec<_> = (0..thread_count)
++            .map(|i| {
++                let receiver: PriorityQueueReceiver<RunnableVariant> = background_receiver.clone();
++                thread::Builder::new()
++                    .name(format!("gpui-android-worker-{i}"))
++                    .spawn(move || {
++                        for runnable in receiver.iter() {
++                            run_with_timing(runnable);
++                        }
++                    })
++                    .expect("failed to spawn android background worker")
++            })
++            .collect();
++
++        let (timer_sender, timer_receiver) = std::sync::mpsc::channel::<TimerEntry>();
++        let main_for_timer = main_mailbox.clone();
++        let timer_thread = thread::Builder::new()
++            .name("gpui-android-timer".to_owned())
++            .spawn(move || timer_loop(timer_receiver, main_for_timer))
++            .expect("failed to spawn android timer thread");
++        background_threads.push(timer_thread);
++
++        let dispatcher = Arc::new(Self {
++            main_mailbox: main_mailbox.clone(),
++            background_sender,
++            timer_sender: PlMutex::new(timer_sender),
++            _background_threads: background_threads,
++        });
++
++        (dispatcher, main_mailbox)
++    }
++}
++
++fn timer_loop(
++    rx: std::sync::mpsc::Receiver<TimerEntry>,
++    main_mailbox: Arc<MainThreadMailbox>,
++) {
++    let mut pending: Vec<TimerEntry> = Vec::new();
++    loop {
++        let now = Instant::now();
++        let mut i = 0;
++        while i < pending.len() {
++            if pending[i].deadline <= now {
++                let entry = pending.swap_remove(i);
++                main_mailbox.send(Priority::Medium, entry.runnable);
++            } else {
++                i += 1;
++            }
++        }
++
++        let next_deadline = pending.iter().map(|e| e.deadline).min();
++        let recv_result = match next_deadline {
++            Some(deadline) => rx.recv_timeout(deadline.saturating_duration_since(now)),
++            None => match rx.recv() {
++                Ok(entry) => Ok(entry),
++                Err(_) => return,
++            },
++        };
++
++        match recv_result {
++            Ok(entry) => pending.push(entry),
++            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
++            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
++        }
++    }
++}
++
++impl PlatformDispatcher for AndroidDispatcher {
++    fn is_main_thread(&self) -> bool {
++        match MAIN_THREAD_ID.get() {
++            Some(id) => *id == thread::current().id(),
++            None => false,
++        }
++    }
++
++    fn dispatch(&self, runnable: RunnableVariant, priority: Priority) {
++        if self.background_sender.send(priority, runnable).is_err() {
++            log::warn!("AndroidDispatcher::dispatch: background queue disconnected");
++        }
++    }
++
++    fn dispatch_on_main_thread(&self, runnable: RunnableVariant, priority: Priority) {
++        self.main_mailbox.send(priority, runnable);
++    }
++
++    fn dispatch_after(&self, duration: Duration, runnable: RunnableVariant) {
++        let entry = TimerEntry {
++            deadline: Instant::now() + duration,
++            runnable,
++        };
++        if self.timer_sender.lock().send(entry).is_err() {
++            log::warn!("AndroidDispatcher::dispatch_after: timer thread is gone");
++        }
++    }
++
++    fn spawn_realtime(&self, f: Box<dyn FnOnce() + Send>) {
++        // Android does not expose realtime scheduling to apps without root,
++        // so we spawn a normal high-priority thread.
++        thread::Builder::new()
++            .name("gpui-android-realtime".to_owned())
++            .spawn(move || f())
++            .expect("failed to spawn android realtime thread");
++    }
++}
+diff --git a/crates/gpui_platform_android/src/android/display.rs b/crates/gpui_platform_android/src/android/display.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..74fbfb13b733049760d9a9fd4ed3c6a942b8f89d
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/display.rs
+@@ -0,0 +1,62 @@
++use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, Point, Size, px};
++use parking_lot::RwLock;
++
++/// Default fallback bounds when no real display metrics have been published
++/// from the JNI side. Roughly a 1080p phone in portrait at scale 1.
++const FALLBACK_BOUNDS: Bounds<Pixels> = Bounds {
++    origin: Point {
++        x: px(0.),
++        y: px(0.),
++    },
++    size: Size {
++        width: px(1080.),
++        height: px(2400.),
++    },
++};
++
++#[derive(Debug)]
++pub(crate) struct AndroidDisplay {
++    id: DisplayId,
++    uuid: uuid::Uuid,
++    bounds: RwLock<Bounds<Pixels>>,
++    refresh_hz: RwLock<f32>,
++}
++
++impl AndroidDisplay {
++    pub(crate) fn new() -> Self {
++        Self {
++            id: DisplayId::new(1),
++            // Android does not have a stable cross-process display UUID, so we
++            // generate one per-process. Display identity within a process is
++            // stable; that's all GPUI relies on today.
++            uuid: uuid::Uuid::new_v4(),
++            bounds: RwLock::new(FALLBACK_BOUNDS),
++            refresh_hz: RwLock::new(60.0),
++        }
++    }
++
++    /// Update the cached display bounds. Wired up to the JNI surface-changed
++    /// callback once the bridge is in place.
++    #[allow(dead_code)]
++    pub(crate) fn set_bounds(&self, bounds: Bounds<Pixels>) {
++        *self.bounds.write() = bounds;
++    }
++}
++
++impl PlatformDisplay for AndroidDisplay {
++    fn id(&self) -> DisplayId {
++        self.id
++    }
++
++    fn uuid(&self) -> anyhow::Result<uuid::Uuid> {
++        Ok(self.uuid)
++    }
++
++    fn bounds(&self) -> Bounds<Pixels> {
++        *self.bounds.read()
++    }
++
++    fn refresh_interval(&self) -> Option<std::time::Duration> {
++        gpui::refresh_interval_from_hz(f64::from(*self.refresh_hz.read()))
++    }
++}
+diff --git a/crates/gpui_platform_android/src/android/ime.rs b/crates/gpui_platform_android/src/android/ime.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..30f23f2b76cf259031a9da0f3d0249a78f13e9fb
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/ime.rs
+@@ -0,0 +1,184 @@
++//! Android-specific knobs for working with GPUI's standard input bridge.
++//!
++//! GPUI already has a complete IME story — apps register their input
++//! widgets via [`Window::handle_input`] (see `crates/gpui/examples/input.rs`
++//! for the canonical pattern), and platform backends route the OS's IME
++//! events through [`PlatformInputHandler`]. This module exposes only the
++//! pieces of Android's input model that GPUI proper doesn't speak:
++//!
++//! - [`request_ime_input_type`] — choose the soft keyboard layout (text vs
++//!   numeric vs phone vs date/time) for the focused field. Without this
++//!   every focused input gets the default text keyboard.
++//! - [`keyboard_bottom_inset`] — query the current IME bottom inset in
++//!   logical pixels, so apps can pad their layouts or scroll focused fields
++//!   into view above the keyboard.
++//!
++//! Everything else (focus, selection, composition, paste, autocorrect)
++//! flows through GPUI's normal `EntityInputHandler` path with no extra
++//! per-platform code.
++//!
++//! [`Window::handle_input`]: gpui::Window::handle_input
++//! [`PlatformInputHandler`]: gpui::PlatformInputHandler
++
++use std::cell::Cell;
++
++use android_activity::AndroidApp;
++use android_activity::input::{ImeOptions, InputType, TextInputAction};
++use anyhow::{Context as _, Result};
++use gpui::{Pixels, px};
++use jni::{jni_sig, jni_str, objects::JValue};
++
++use super::jni_glue::with_activity;
++
++thread_local! {
++    /// Pending IME descriptor stashed by the most recently focused input
++    /// widget; consumed by the platform's `reconcile_keyboard` once per
++    /// run-loop iteration. Thread-local because GPUI's foreground-only
++    /// execution model guarantees focus-handlers and the run loop share a
++    /// thread, so a `Cell` is enough.
++    static REQUESTED_IME_TYPE: Cell<Option<(InputType, TextInputAction)>> = const { Cell::new(None) };
++}
++
++/// Stash a custom IME [`InputType`] / [`TextInputAction`] for the platform
++/// to apply on the next run-loop iteration. Call this from your input
++/// widget's focus path (e.g. `on_mouse_down` after `window.focus(...)`)
++/// when you want a non-default keyboard layout — most commonly a numeric
++/// pad for an amount field, a phone pad, or a URL keyboard.
++///
++/// The default — applied when no widget has called this for the current
++/// focus — is multi-line plain text with autocorrect off, which matches
++/// the prior behaviour of the IME bridge.
++///
++/// Pair the call with `gpui_platform_android::ime::restart_pending()` if you want
++/// the change to take effect on a keyboard that's already visible — the
++/// editor-info update alone is silently ignored by Samsung's IME (and
++/// some others) until `InputMethodManager.restartInput` runs.
++pub fn request_ime_input_type(input_type: InputType, action: TextInputAction) {
++    REQUESTED_IME_TYPE.with(|cell| cell.set(Some((input_type, action))));
++}
++
++/// Drain the pending IME descriptor, returning the value the platform
++/// should apply (or `None` if no widget claimed the focus).
++pub(crate) fn take_requested_ime_type() -> Option<(InputType, TextInputAction)> {
++    REQUESTED_IME_TYPE.with(|cell| cell.take())
++}
++
++/// Default editor info applied when no widget claimed the focus —
++/// multi-line plain text, no autocorrect, no fullscreen IME.
++pub(crate) fn default_descriptor() -> (InputType, TextInputAction, ImeOptions) {
++    (
++        InputType::TYPE_CLASS_TEXT
++            | InputType::TYPE_TEXT_FLAG_MULTI_LINE
++            | InputType::TYPE_TEXT_FLAG_NO_SUGGESTIONS,
++        TextInputAction::None,
++        ImeOptions::IME_FLAG_NO_FULLSCREEN,
++    )
++}
++
++/// Bottom inset (in logical pixels) currently occupied by the soft
++/// keyboard, or `0` if it's hidden / pre-API-30.
++///
++/// Apps that lay out their UI relative to the visible viewport can use
++/// this to pad / shift / scroll their content so the focused input stays
++/// above the keyboard. Re-read it on every render — the value updates
++/// during the slide-up / slide-down animation.
++pub fn keyboard_bottom_inset() -> Pixels {
++    super::android_app()
++        .map(|app| {
++            let scale_factor = app
++                .config()
++                .density()
++                .map(|d| d as f32 / 160.0)
++                .unwrap_or(1.0);
++            super::ime_bottom_inset_logical(&app, scale_factor)
++        })
++        .map(px)
++        .unwrap_or(px(0.0))
++}
++
++/// Force the system IME to re-read the editor info we last pushed via
++/// [`AndroidApp::set_ime_editor_info`]. Most IMEs ignore mid-focus editor
++/// info changes unless `InputMethodManager.restartInput(view)` is called
++/// — which is why switching from a text field to a number field while
++/// the keyboard is up doesn't change the keyboard layout without this.
++///
++/// Best-effort: failures (e.g. no focused view yet) are logged at
++/// `debug` and otherwise ignored. The next visibility transition will
++/// re-apply the editor info anyway.
++pub(crate) fn restart_input(app: &AndroidApp) {
++    if let Err(error) = restart_input_inner(app) {
++        log::debug!("restart_input: {error:#}");
++    }
++}
++
++fn restart_input_inner(app: &AndroidApp) -> Result<()> {
++    with_activity(app, |env, activity| {
++        // View view = activity.getCurrentFocus();
++        // (For our GameActivity surface this returns the
++        // `InputEnabledSurfaceView` once it's the IME target; null before
++        // the first soft-input show, in which case we fall back to the
++        // window's decor view.)
++        let view = env
++            .call_method(
++                activity,
++                jni_str!("getCurrentFocus"),
++                jni_sig!(() -> "android.view.View"),
++                &[],
++            )
++            .context("Activity.getCurrentFocus")?
++            .l()
++            .context("getCurrentFocus returned non-object")?;
++        let view = if view.is_null() {
++            let window = env
++                .call_method(
++                    activity,
++                    jni_str!("getWindow"),
++                    jni_sig!(() -> "android.view.Window"),
++                    &[],
++                )
++                .context("Activity.getWindow")?
++                .l()
++                .context("getWindow returned non-object")?;
++            env.call_method(
++                &window,
++                jni_str!("getDecorView"),
++                jni_sig!(() -> "android.view.View"),
++                &[],
++            )
++            .context("Window.getDecorView")?
++            .l()
++            .context("getDecorView returned non-object")?
++        } else {
++            view
++        };
++
++        // Object imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE);
++        // INPUT_METHOD_SERVICE is the literal string "input_method".
++        let service_name = env
++            .new_string("input_method")
++            .context("alloc service name")?;
++        let imm = env
++            .call_method(
++                activity,
++                jni_str!("getSystemService"),
++                jni_sig!((s: "java.lang.String") -> "java.lang.Object"),
++                &[JValue::Object(&service_name)],
++            )
++            .context("Context.getSystemService(INPUT_METHOD_SERVICE)")?
++            .l()
++            .context("getSystemService returned non-object")?;
++        if imm.is_null() {
++            return Ok(());
++        }
++
++        // imm.restartInput(view);
++        env.call_method(
++            &imm,
++            jni_str!("restartInput"),
++            jni_sig!((v: "android.view.View") -> void),
++            &[JValue::Object(&view)],
++        )
++        .context("InputMethodManager.restartInput")?;
++        Ok(())
++    })
++}
+diff --git a/crates/gpui_platform_android/src/android/input.rs b/crates/gpui_platform_android/src/android/input.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..17043cae578955dd17e7d9c13f54a3e43625192f
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/input.rs
+@@ -0,0 +1,343 @@
++//! Conversion from `android-activity` input events to GPUI's [`PlatformInput`].
++//!
++//! Fingers and styluses become raw [`PlatformInput::Touch`] events: GPUI recognizes taps,
++//! pans (with momentum), long presses and pinches from them itself. A pointing device
++//! (an attached mouse) becomes mouse events. Hardware keys become key events.
++
++use std::collections::HashMap;
++
++use android_activity::input::{
++    InputEvent, KeyAction, KeyEvent, Keycode, MotionAction, MotionEvent, ToolType,
++};
++use gpui::{
++    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
++    MouseUpEvent, PlatformInput, Point, TouchEvent, TouchId, TouchPhase, px,
++};
++
++/// Gives every finger contact a [`TouchId`] that is never reused (GPUI requires it): Android
++/// reuses small pointer ids for later contacts.
++#[derive(Default)]
++pub(crate) struct TouchTracker {
++    next: u64,
++    active: HashMap<i32, TouchId>,
++}
++
++impl TouchTracker {
++    fn begin(&mut self, pointer_id: i32) -> TouchId {
++        self.next += 1;
++        let id = TouchId(self.next);
++        self.active.insert(pointer_id, id);
++        id
++    }
++}
++
++/// Outcome of translating one android-activity input event.
++pub(crate) enum Translated {
++    /// Touch or mouse events from one `MotionEvent`, in order.
++    Motion(Vec<PlatformInput>),
++    /// Hardware keyboard input.
++    Key(PlatformInput),
++    /// The system Back key or gesture (`true` on press).
++    Back(bool),
++    /// IME state delivered via `MainEvent::InputAvailable` + `TextEvent`.
++    /// Routed to `PlatformInputHandler` instead of the input callback.
++    TextState(android_activity::input::TextInputState),
++    /// No-op event (text-action button, unrecognized variants, etc.).
++    None,
++}
++
++/// Translates a single android-activity input event for routing.
++///
++/// `scale_factor` is the window's logical-pixel scale. Android delivers
++/// motion-event coordinates in *physical* pixels; GPUI works in logical
++/// `Pixels`, so we divide by the scale factor here.
++pub(crate) fn translate(
++    event: &InputEvent,
++    scale_factor: f32,
++    touches: &mut TouchTracker,
++) -> Translated {
++    match event {
++        InputEvent::MotionEvent(motion) => {
++            Translated::Motion(translate_motion(motion, scale_factor, touches))
++        }
++        InputEvent::KeyEvent(key) if key.key_code() == Keycode::Back => {
++            Translated::Back(key.action() == KeyAction::Down)
++        }
++        InputEvent::KeyEvent(key) => match translate_key(key) {
++            Some(input) => Translated::Key(input),
++            None => Translated::None,
++        },
++        InputEvent::TextEvent(state) => Translated::TextState(state.clone()),
++        // android-activity adds new variants over time; fall back to no-op.
++        _ => Translated::None,
++    }
++}
++
++fn logical(pointer: &android_activity::input::Pointer<'_>, scale_factor: f32) -> Point<gpui::Pixels> {
++    Point { x: px(pointer.x() / scale_factor), y: px(pointer.y() / scale_factor) }
++}
++
++fn translate_motion(
++    event: &MotionEvent,
++    scale_factor: f32,
++    touches: &mut TouchTracker,
++) -> Vec<PlatformInput> {
++    let action = event.action();
++    // The pointer an action names (down/up of one finger among several).
++    let index = event.pointer_index();
++    let Some(first) = event.pointers().nth(index.min(event.pointer_count().saturating_sub(1))) else {
++        return Vec::new();
++    };
++    if matches!(first.tool_type(), ToolType::Mouse) {
++        return translate_mouse(event, &first, scale_factor);
++    }
++    let touch = |id: TouchId, phase: TouchPhase, position: Point<gpui::Pixels>, force: f32| {
++        PlatformInput::Touch(TouchEvent {
++            id,
++            phase,
++            position,
++            predicted_position: None,
++            force: (force > 0.0).then_some(force.min(1.0)),
++        })
++    };
++    match action {
++        MotionAction::Down | MotionAction::PointerDown => {
++            let id = touches.begin(first.pointer_id());
++            vec![touch(id, TouchPhase::Started, logical(&first, scale_factor), first.pressure())]
++        }
++        MotionAction::Up | MotionAction::PointerUp => {
++            let Some(id) = touches.active.remove(&first.pointer_id()) else { return Vec::new() };
++            vec![touch(id, TouchPhase::Ended, logical(&first, scale_factor), 0.0)]
++        }
++        MotionAction::Move => event
++            .pointers()
++            .filter_map(|p| {
++                let id = *touches.active.get(&p.pointer_id())?;
++                Some(touch(id, TouchPhase::Moved, logical(&p, scale_factor), p.pressure()))
++            })
++            .collect(),
++        MotionAction::Cancel => {
++            let ended: Vec<_> = touches.active.drain().collect();
++            event
++                .pointers()
++                .filter_map(|p| {
++                    let (_, id) = ended.iter().find(|(pid, _)| *pid == p.pointer_id())?;
++                    Some(touch(*id, TouchPhase::Cancelled, logical(&p, scale_factor), 0.0))
++                })
++                .collect()
++        }
++        _ => Vec::new(),
++    }
++}
++
++fn translate_mouse(
++    event: &MotionEvent,
++    pointer: &android_activity::input::Pointer<'_>,
++    scale_factor: f32,
++) -> Vec<PlatformInput> {
++    let position = logical(pointer, scale_factor);
++    let modifiers = Modifiers::default();
++    match event.action() {
++        MotionAction::Down => vec![PlatformInput::MouseDown(MouseDownEvent {
++            button: MouseButton::Left,
++            position,
++            modifiers,
++            click_count: 1,
++            first_mouse: false,
++        })],
++        MotionAction::Up | MotionAction::Cancel => vec![PlatformInput::MouseUp(MouseUpEvent {
++            button: MouseButton::Left,
++            position,
++            modifiers,
++            click_count: 1,
++        })],
++        MotionAction::Move => vec![PlatformInput::MouseMove(MouseMoveEvent {
++            position,
++            pressed_button: Some(MouseButton::Left),
++            modifiers,
++        })],
++        MotionAction::HoverMove => vec![PlatformInput::MouseMove(MouseMoveEvent {
++            position,
++            pressed_button: None,
++            modifiers,
++        })],
++        _ => Vec::new(),
++    }
++}
++
++fn translate_key(event: &KeyEvent) -> Option<PlatformInput> {
++    let keystroke = key_to_keystroke(event)?;
++    match event.action() {
++        KeyAction::Down => Some(PlatformInput::KeyDown(KeyDownEvent {
++            keystroke,
++            is_held: event.repeat_count() > 0,
++            prefer_character_input: false,
++        })),
++        KeyAction::Up => Some(PlatformInput::KeyUp(KeyUpEvent { keystroke })),
++        // android-activity may report multi-key events; ignore them for v0.
++        _ => None,
++    }
++}
++
++fn key_to_keystroke(event: &KeyEvent) -> Option<Keystroke> {
++    let key = key_name(event.key_code())?;
++    let meta_state = event.meta_state();
++    let modifiers = Modifiers {
++        control: meta_state.ctrl_on(),
++        alt: meta_state.alt_on(),
++        shift: meta_state.shift_on(),
++        platform: meta_state.meta_on(),
++        // Android's MetaState has no Fn-key bit; physical fn keys ride
++        // through KEYCODE_FUNCTION instead.
++        function: false,
++    };
++    let key_char = if !modifiers.control && !modifiers.alt && !modifiers.platform {
++        printable_char(event.key_code(), modifiers.shift).map(|c| c.to_string())
++    } else {
++        None
++    };
++    Some(Keystroke {
++        modifiers,
++        key: key.to_owned(),
++        key_char,
++    })
++}
++
++/// Mapping from android `Keycode` to GPUI key name (matching the macOS/Linux
++/// vocabulary so cross-platform keymaps still work).
++fn key_name(code: Keycode) -> Option<&'static str> {
++    Some(match code {
++        Keycode::Keycode0 => "0",
++        Keycode::Keycode1 => "1",
++        Keycode::Keycode2 => "2",
++        Keycode::Keycode3 => "3",
++        Keycode::Keycode4 => "4",
++        Keycode::Keycode5 => "5",
++        Keycode::Keycode6 => "6",
++        Keycode::Keycode7 => "7",
++        Keycode::Keycode8 => "8",
++        Keycode::Keycode9 => "9",
++        Keycode::A => "a",
++        Keycode::B => "b",
++        Keycode::C => "c",
++        Keycode::D => "d",
++        Keycode::E => "e",
++        Keycode::F => "f",
++        Keycode::G => "g",
++        Keycode::H => "h",
++        Keycode::I => "i",
++        Keycode::J => "j",
++        Keycode::K => "k",
++        Keycode::L => "l",
++        Keycode::M => "m",
++        Keycode::N => "n",
++        Keycode::O => "o",
++        Keycode::P => "p",
++        Keycode::Q => "q",
++        Keycode::R => "r",
++        Keycode::S => "s",
++        Keycode::T => "t",
++        Keycode::U => "u",
++        Keycode::V => "v",
++        Keycode::W => "w",
++        Keycode::X => "x",
++        Keycode::Y => "y",
++        Keycode::Z => "z",
++        Keycode::Space => "space",
++        Keycode::Enter => "enter",
++        Keycode::Tab => "tab",
++        Keycode::Del => "backspace",
++        Keycode::ForwardDel => "delete",
++        Keycode::Escape => "escape",
++        Keycode::DpadUp => "up",
++        Keycode::DpadDown => "down",
++        Keycode::DpadLeft => "left",
++        Keycode::DpadRight => "right",
++        Keycode::PageUp => "pageup",
++        Keycode::PageDown => "pagedown",
++        Keycode::MoveHome => "home",
++        Keycode::MoveEnd => "end",
++        Keycode::F1 => "f1",
++        Keycode::F2 => "f2",
++        Keycode::F3 => "f3",
++        Keycode::F4 => "f4",
++        Keycode::F5 => "f5",
++        Keycode::F6 => "f6",
++        Keycode::F7 => "f7",
++        Keycode::F8 => "f8",
++        Keycode::F9 => "f9",
++        Keycode::F10 => "f10",
++        Keycode::F11 => "f11",
++        Keycode::F12 => "f12",
++        Keycode::Comma => ",",
++        Keycode::Period => ".",
++        Keycode::Slash => "/",
++        Keycode::Backslash => "\\",
++        Keycode::Semicolon => ";",
++        Keycode::Apostrophe => "'",
++        Keycode::Grave => "`",
++        Keycode::LeftBracket => "[",
++        Keycode::RightBracket => "]",
++        Keycode::Equals => "=",
++        Keycode::Minus => "-",
++        Keycode::Plus => "+",
++        Keycode::ShiftLeft | Keycode::ShiftRight => "shift",
++        Keycode::AltLeft | Keycode::AltRight => "alt",
++        Keycode::CtrlLeft | Keycode::CtrlRight => "control",
++        Keycode::MetaLeft | Keycode::MetaRight => "platform",
++        _ => return None,
++    })
++}
++
++/// A best-effort character mapping for keys that produce one. Android's IME
++/// usually handles printable-character input for soft keyboards; this only
++/// matters for hardware keyboards in edge cases (e.g. shortcut handlers that
++/// inspect `key_char`).
++fn printable_char(code: Keycode, shift: bool) -> Option<char> {
++    let lower = match code {
++        Keycode::A => 'a',
++        Keycode::B => 'b',
++        Keycode::C => 'c',
++        Keycode::D => 'd',
++        Keycode::E => 'e',
++        Keycode::F => 'f',
++        Keycode::G => 'g',
++        Keycode::H => 'h',
++        Keycode::I => 'i',
++        Keycode::J => 'j',
++        Keycode::K => 'k',
++        Keycode::L => 'l',
++        Keycode::M => 'm',
++        Keycode::N => 'n',
++        Keycode::O => 'o',
++        Keycode::P => 'p',
++        Keycode::Q => 'q',
++        Keycode::R => 'r',
++        Keycode::S => 's',
++        Keycode::T => 't',
++        Keycode::U => 'u',
++        Keycode::V => 'v',
++        Keycode::W => 'w',
++        Keycode::X => 'x',
++        Keycode::Y => 'y',
++        Keycode::Z => 'z',
++        Keycode::Space => ' ',
++        Keycode::Keycode0 => '0',
++        Keycode::Keycode1 => '1',
++        Keycode::Keycode2 => '2',
++        Keycode::Keycode3 => '3',
++        Keycode::Keycode4 => '4',
++        Keycode::Keycode5 => '5',
++        Keycode::Keycode6 => '6',
++        Keycode::Keycode7 => '7',
++        Keycode::Keycode8 => '8',
++        Keycode::Keycode9 => '9',
++        _ => return None,
++    };
++    if shift {
++        Some(lower.to_ascii_uppercase())
++    } else {
++        Some(lower)
++    }
++}
++
+diff --git a/crates/gpui_platform_android/src/android/insets.rs b/crates/gpui_platform_android/src/android/insets.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..80311e7b4a431a22d292a05eb82acc12263fbf0f
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/insets.rs
+@@ -0,0 +1,268 @@
++//! IME inset query.
++//!
++//! With `windowSoftInputMode="adjustResize"` and edge-to-edge enabled, modern
++//! Android no longer auto-resizes the GameActivity surface when the IME
++//! shows — apps are expected to inspect `WindowInsets.Type.ime()` and adapt
++//! their layout. This module exposes that bottom inset (in logical pixels)
++//! so [`AndroidWindow`](super::window::AndroidWindow) can shrink its
++//! reported bounds while the soft keyboard is visible, which keeps the
++//! focused input visible above the keyboard instead of behind it.
++//!
++//! Pre-API-30 devices don't have the typed `WindowInsets.Type.ime()` API.
++//! We detect the runtime SDK with `Build.VERSION.SDK_INT` and fall back to
++//! `0` for older devices — the IME will overlap content there, but that's
++//! the documented Android behaviour and most users are on API 30+ in
++//! practice.
++
++use android_activity::AndroidApp;
++use anyhow::{Context as _, Result};
++use jni::{Env, jni_sig, jni_str, objects::JObject};
++
++use super::jni_glue::with_activity;
++
++/// Bottom inset (in logical pixels) currently occupied by the soft keyboard.
++/// Returns `0.0` when the IME is hidden, when the view tree hasn't laid out
++/// yet, or on pre-API-30 devices that don't expose the typed inset.
++///
++/// `scale_factor` converts the platform's physical-pixel inset to GPUI's
++/// logical pixels — pass [`AndroidWindow::scale_factor`].
++pub(crate) fn ime_bottom_inset_logical(app: &AndroidApp, scale_factor: f32) -> f32 {
++    match query(app, scale_factor) {
++        Ok(inset) => inset,
++        Err(error) => {
++            // Don't spam the log on every InsetsChanged event — the IME
++            // inset query frequently races with view-tree teardown during
++            // surface transitions, which throws benign exceptions.
++            log::debug!("ime_bottom_inset_logical: {error:#}");
++            0.0
++        }
++    }
++}
++
++fn query(app: &AndroidApp, scale_factor: f32) -> Result<f32> {
++    if scale_factor <= 0.0 {
++        return Ok(0.0);
++    }
++    with_activity(app, |env, activity| {
++        if sdk_int(env)? < 30 {
++            return Ok(0.0);
++        }
++        let bottom_px = ime_bottom_pixels(env, activity)?;
++        Ok(bottom_px as f32 / scale_factor)
++    })
++}
++
++fn sdk_int<'local>(env: &mut Env<'local>) -> Result<i32> {
++    let class = env
++        .find_class(jni_str!("android/os/Build$VERSION"))
++        .context("FindClass Build$VERSION")?;
++    let value = env
++        .get_static_field(&class, jni_str!("SDK_INT"), jni_sig!(jint))
++        .context("Build.VERSION.SDK_INT")?
++        .i()
++        .context("SDK_INT not int")?;
++    Ok(value)
++}
++
++fn ime_bottom_pixels<'local>(env: &mut Env<'local>, activity: &JObject<'local>) -> Result<i32> {
++    let window = env
++        .call_method(
++            activity,
++            jni_str!("getWindow"),
++            jni_sig!(() -> "android.view.Window"),
++            &[],
++        )
++        .context("Activity.getWindow")?
++        .l()
++        .context("getWindow returned non-object")?;
++    let decor = env
++        .call_method(
++            &window,
++            jni_str!("getDecorView"),
++            jni_sig!(() -> "android.view.View"),
++            &[],
++        )
++        .context("Window.getDecorView")?
++        .l()
++        .context("getDecorView returned non-object")?;
++    let insets = env
++        .call_method(
++            &decor,
++            jni_str!("getRootWindowInsets"),
++            jni_sig!(() -> "android.view.WindowInsets"),
++            &[],
++        )
++        .context("View.getRootWindowInsets")?
++        .l()
++        .context("getRootWindowInsets returned non-object")?;
++    if insets.is_null() {
++        return Ok(0);
++    }
++
++    let type_class = env
++        .find_class(jni_str!("android/view/WindowInsets$Type"))
++        .context("FindClass WindowInsets$Type")?;
++    let ime_type = env
++        .call_static_method(
++            &type_class,
++            jni_str!("ime"),
++            jni_sig!(() -> jint),
++            &[],
++        )
++        .context("WindowInsets$Type.ime()")?
++        .i()
++        .context("ime() returned non-int")?;
++
++    let ime_insets = env
++        .call_method(
++            &insets,
++            jni_str!("getInsets"),
++            jni_sig!((mask: jint) -> "android.graphics.Insets"),
++            &[jni::objects::JValue::Int(ime_type)],
++        )
++        .context("WindowInsets.getInsets(ime)")?
++        .l()
++        .context("getInsets returned non-object")?;
++    if ime_insets.is_null() {
++        return Ok(0);
++    }
++
++    let bottom = env
++        .get_field(&ime_insets, jni_str!("bottom"), jni_sig!(jint))
++        .context("Insets.bottom")?
++        .i()
++        .context("bottom not int")?;
++    Ok(bottom.max(0))
++}
++
++/// What the system covers, in logical pixels: the status and navigation bars and the display
++/// cutout (`safe_area`), and the soft keyboard (`ime`).
++///
++/// The activity is edge to edge, so the surface lies under all of these and the app pads
++/// itself. From API 30 the typed insets are read; before that the deprecated
++/// `getSystemWindowInset*` (bars and cutout, no keyboard) are used. All zero when the view tree
++/// has no insets yet.
++pub(crate) fn window_insets(app: &AndroidApp, scale_factor: f32) -> gpui::WindowInsets {
++    match query_window_insets(app, scale_factor) {
++        Ok(insets) => insets,
++        Err(error) => {
++            log::debug!("window_insets: {error:#}");
++            gpui::WindowInsets::default()
++        }
++    }
++}
++
++fn query_window_insets(app: &AndroidApp, scale_factor: f32) -> Result<gpui::WindowInsets> {
++    if scale_factor <= 0.0 {
++        return Ok(gpui::WindowInsets::default());
++    }
++    with_activity(app, |env, activity| {
++        let root = root_window_insets(env, activity)?;
++        if root.is_null() {
++            return Ok(gpui::WindowInsets::default());
++        }
++        let (safe, ime) = if sdk_int(env)? >= 30 {
++            let type_class = env
++                .find_class(jni_str!("android/view/WindowInsets$Type"))
++                .context("FindClass WindowInsets$Type")?;
++            let mut mask = |name: &jni::strings::JNIStr| -> Result<i32> {
++                env.call_static_method(&type_class, name, jni_sig!(() -> jint), &[])
++                    .with_context(|| "WindowInsets$Type mask")?
++                    .i()
++                    .context("mask not int")
++            };
++            let bars = mask(jni_str!("systemBars"))?;
++            let cutout = mask(jni_str!("displayCutout"))?;
++            let ime_mask = mask(jni_str!("ime"))?;
++            (
++                typed_insets(env, &root, bars | cutout)?,
++                typed_insets(env, &root, ime_mask)?,
++            )
++        } else {
++            let mut side = |name: &jni::strings::JNIStr| -> Result<i32> {
++                env.call_method(&root, name, jni_sig!(() -> jint), &[])
++                    .with_context(|| "getSystemWindowInset")?
++                    .i()
++                    .context("inset not int")
++            };
++            (
++                [
++                    side(jni_str!("getSystemWindowInsetLeft"))?,
++                    side(jni_str!("getSystemWindowInsetTop"))?,
++                    side(jni_str!("getSystemWindowInsetRight"))?,
++                    side(jni_str!("getSystemWindowInsetBottom"))?,
++                ],
++                [0; 4],
++            )
++        };
++        let edges = |[left, top, right, bottom]: [i32; 4]| gpui::Edges {
++            left: gpui::px(left.max(0) as f32 / scale_factor),
++            top: gpui::px(top.max(0) as f32 / scale_factor),
++            right: gpui::px(right.max(0) as f32 / scale_factor),
++            bottom: gpui::px(bottom.max(0) as f32 / scale_factor),
++        };
++        Ok(gpui::WindowInsets {
++            safe_area: edges(safe),
++            ime: edges(ime),
++            ..Default::default()
++        })
++    })
++}
++
++fn root_window_insets<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++) -> Result<JObject<'local>> {
++    let window = env
++        .call_method(activity, jni_str!("getWindow"), jni_sig!(() -> "android.view.Window"), &[])
++        .context("Activity.getWindow")?
++        .l()
++        .context("getWindow returned non-object")?;
++    let decor = env
++        .call_method(&window, jni_str!("getDecorView"), jni_sig!(() -> "android.view.View"), &[])
++        .context("Window.getDecorView")?
++        .l()
++        .context("getDecorView returned non-object")?;
++    env.call_method(
++        &decor,
++        jni_str!("getRootWindowInsets"),
++        jni_sig!(() -> "android.view.WindowInsets"),
++        &[],
++    )
++    .context("View.getRootWindowInsets")?
++    .l()
++    .context("getRootWindowInsets returned non-object")
++}
++
++/// `[left, top, right, bottom]` of `WindowInsets.getInsets(mask)`, in physical pixels.
++fn typed_insets<'local>(
++    env: &mut Env<'local>,
++    root: &JObject<'local>,
++    mask: i32,
++) -> Result<[i32; 4]> {
++    let insets = env
++        .call_method(
++            root,
++            jni_str!("getInsets"),
++            jni_sig!((mask: jint) -> "android.graphics.Insets"),
++            &[jni::objects::JValue::Int(mask)],
++        )
++        .context("WindowInsets.getInsets")?
++        .l()
++        .context("getInsets returned non-object")?;
++    if insets.is_null() {
++        return Ok([0; 4]);
++    }
++    let mut field = |name: &jni::strings::JNIStr| -> Result<i32> {
++        env.get_field(&insets, name, jni_sig!(jint))
++            .with_context(|| "Insets field")?
++            .i()
++            .context("Insets field not int")
++    };
++    Ok([
++        field(jni_str!("left"))?,
++        field(jni_str!("top"))?,
++        field(jni_str!("right"))?,
++        field(jni_str!("bottom"))?,
++    ])
++}
+diff --git a/crates/gpui_platform_android/src/android/intents.rs b/crates/gpui_platform_android/src/android/intents.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a9bdf6fd21c8b3aa1478870ac849ecb7e37225d
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/intents.rs
+@@ -0,0 +1,103 @@
++//! `Intent`-based system integration: opening URLs, revealing files, asking
++//! Android to open a path with whatever default app handles its MIME type.
++//!
++//! These all desugar to:
++//!
++//! ```java
++//! Intent intent = new Intent(Intent.ACTION_VIEW);
++//! intent.setData(Uri.parse(url));
++//! intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++//! activity.startActivity(intent);
++//! ```
++//!
++//! …but in raw JNI, since GPUI doesn't ship a Java/Kotlin glue layer.
++
++use android_activity::AndroidApp;
++use anyhow::{Context as _, Result};
++use jni::{
++    Env, jni_sig, jni_str,
++    objects::{JObject, JValue},
++};
++
++use super::jni_glue::with_activity;
++
++/// `intent.setData(Uri.parse(url))` + `activity.startActivity(intent)` for a
++/// URL-style string (`https://`, `mailto:`, custom schemes, etc.).
++pub(crate) fn open_url(app: &AndroidApp, url: &str) {
++    if let Err(error) = with_activity(app, |env, activity| start_view_intent(env, activity, url)) {
++        log::warn!("open_url({url}): {error:#}");
++    }
++}
++
++/// Reveal a path-on-disk: roughly `xdg-open` semantics. Wraps the path in a
++/// `file://` URI; for a true content provider you'd build a `content://` URI
++/// via `FileProvider.getUriForFile`, which requires app-side glue.
++pub(crate) fn reveal_path(app: &AndroidApp, path: &std::path::Path) {
++    let url = format!("file://{}", path.display());
++    open_url(app, &url);
++}
++
++/// Same shape as `reveal_path`, kept separate so callers can switch behaviour
++/// later (e.g. preferring `ACTION_OPEN_DOCUMENT` for files vs.
++/// `ACTION_VIEW` for URLs).
++pub(crate) fn open_with_system(app: &AndroidApp, path: &std::path::Path) {
++    let url = format!("file://{}", path.display());
++    open_url(app, &url);
++}
++
++fn start_view_intent<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++    url: &str,
++) -> Result<()> {
++    // android.net.Uri uri = Uri.parse(url);
++    let url_jstr = env.new_string(url).context("alloc URL string")?;
++    let uri_class = env
++        .find_class(jni_str!("android/net/Uri"))
++        .context("FindClass android.net.Uri")?;
++    let uri = env
++        .call_static_method(
++            &uri_class,
++            jni_str!("parse"),
++            jni_sig!((s: "java.lang.String") -> "android.net.Uri"),
++            &[JValue::Object(&url_jstr)],
++        )
++        .context("Uri.parse")?
++        .l()
++        .context("Uri.parse returned non-object")?;
++
++    // Intent intent = new Intent(Intent.ACTION_VIEW, uri);
++    let action = env
++        .new_string("android.intent.action.VIEW")
++        .context("alloc ACTION_VIEW")?;
++    let intent_class = env
++        .find_class(jni_str!("android/content/Intent"))
++        .context("FindClass android.content.Intent")?;
++    let intent = env
++        .new_object(
++            &intent_class,
++            jni_sig!((action: "java.lang.String", uri: "android.net.Uri") -> void),
++            &[JValue::Object(&action), JValue::Object(&uri)],
++        )
++        .context("new Intent(action, uri)")?;
++
++    // intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++    // FLAG_ACTIVITY_NEW_TASK = 0x10000000 — it's a public constant.
++    env.call_method(
++        &intent,
++        jni_str!("addFlags"),
++        jni_sig!((flags: jint) -> "android.content.Intent"),
++        &[JValue::Int(0x1000_0000)],
++    )
++    .context("Intent.addFlags(NEW_TASK)")?;
++
++    // activity.startActivity(intent);
++    env.call_method(
++        activity,
++        jni_str!("startActivity"),
++        jni_sig!((intent: "android.content.Intent") -> void),
++        &[JValue::Object(&intent)],
++    )
++    .context("Activity.startActivity")?;
++    Ok(())
++}
+diff --git a/crates/gpui_platform_android/src/android/jni_glue.rs b/crates/gpui_platform_android/src/android/jni_glue.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..29a58a0170ffc28a0db8747dd6a4748fa3b784e4
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/jni_glue.rs
+@@ -0,0 +1,99 @@
++//! Shared JNI helpers used by every JNI-backed module in this crate.
++//!
++//! `android-activity` already manages the `JavaVM` singleton — we lean on
++//! that and just hand callers an `attach_current_thread` callback context
++//! plus a transient `JObject` view of the activity reference.
++//!
++//! All errors are `anyhow::Result` so call sites can attach context with `?`
++//! and so the high-level `Platform` impl can `log::warn!()` and recover.
++
++use android_activity::AndroidApp;
++use anyhow::{Context as _, Result, anyhow};
++use jni::{
++    Env, JavaVM,
++    objects::{JObject, JString},
++    sys::{JavaVM as RawJavaVM, jobject},
++};
++
++/// Borrows the live `JavaVM` and the `Activity` `jobject` from android-activity.
++pub(crate) fn vm_and_activity(app: &AndroidApp) -> Result<(JavaVM, jobject)> {
++    let vm_ptr = app.vm_as_ptr();
++    if vm_ptr.is_null() {
++        return Err(anyhow!("AndroidApp::vm_as_ptr returned null"));
++    }
++    // SAFETY: android-activity guarantees the pointer is a live `JavaVM*` for
++    // the lifetime of the process. `JavaVM::from_raw` stores the pointer in a
++    // process-wide singleton, so racing with android-activity's own
++    // initialisation is safe.
++    let vm = unsafe { JavaVM::from_raw(vm_ptr as *mut RawJavaVM) };
++
++    let activity_ptr = app.activity_as_ptr();
++    if activity_ptr.is_null() {
++        return Err(anyhow!("AndroidApp::activity_as_ptr returned null"));
++    }
++    Ok((vm, activity_ptr as jobject))
++}
++
++/// Run a JNI callback on the current thread, attaching to the JVM if needed.
++/// `f` receives the `Env<'_>` and the activity's `JObject`.
++pub fn with_activity<R>(
++    app: &AndroidApp,
++    f: impl for<'local> FnOnce(&mut Env<'local>, &JObject<'local>) -> Result<R>,
++) -> Result<R> {
++    let (vm, activity) = vm_and_activity(app)?;
++    vm.attach_current_thread(|env| {
++        // SAFETY: `activity` is the global JNI ref kept alive by
++        // android-activity for the whole process; we wrap it in a transient
++        // `JObject` to use `Env`'s call_method machinery without taking
++        // ownership.
++        let activity_obj = unsafe { JObject::from_raw(env, activity) };
++        f(env, &activity_obj)
++    })
++}
++
++/// Convenience: read a Java `String` out of a `&JObject` whose runtime type is
++/// `java.lang.String`.
++pub fn java_string_to_rust<'local>(
++    env: &mut Env<'local>,
++    obj: JObject<'local>,
++) -> Result<String> {
++    if obj.is_null() {
++        return Ok(String::new());
++    }
++    let jstring: JString<'_> = env
++        .cast_local::<JString>(obj)
++        .context("expected java.lang.String")?;
++    if jstring.is_null() {
++        return Ok(String::new());
++    }
++    let mutf8 = jstring
++        .mutf8_chars(env)
++        .context("MUTF-8 decode of Java String")?;
++    Ok(mutf8.to_str().into_owned())
++}
++
++/// Allocate a Java `byte[]` populated from a Rust slice.
++#[allow(dead_code)]
++pub(crate) fn new_byte_array<'local>(
++    env: &mut Env<'local>,
++    bytes: &[u8],
++) -> Result<jni::objects::JByteArray<'local>> {
++    env.byte_array_from_slice(bytes).context("alloc Java byte[]")
++}
++
++/// Read a Java `byte[]` into a Rust `Vec<u8>`.
++#[allow(dead_code)]
++pub(crate) fn byte_array_to_vec<'local>(
++    env: &Env<'local>,
++    array: &jni::objects::JByteArray<'local>,
++) -> Result<Vec<u8>> {
++    if array.is_null() {
++        return Ok(Vec::new());
++    }
++    let len = array.len(env).context("byte[].length")? as usize;
++    let mut signed = vec![0i8; len];
++    array
++        .get_region(env, 0, &mut signed)
++        .context("byte[] copy out")?;
++    Ok(signed.into_iter().map(|b| b as u8).collect())
++}
+diff --git a/crates/gpui_platform_android/src/android/keyboard.rs b/crates/gpui_platform_android/src/android/keyboard.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ce8a4832444578cfb5910e9acacf39a1a28d58fd
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/keyboard.rs
+@@ -0,0 +1,23 @@
++use gpui::PlatformKeyboardLayout;
++
++pub(crate) struct AndroidKeyboardLayout;
++
++impl AndroidKeyboardLayout {
++    pub(crate) fn new() -> Self {
++        Self
++    }
++}
++
++impl PlatformKeyboardLayout for AndroidKeyboardLayout {
++    fn id(&self) -> &str {
++        // Android does not expose hardware-keyboard layout identifiers in a
++        // way that maps cleanly to the desktop keymap system; soft-keyboard
++        // input goes through the IME. We report a single layout for now so
++        // callers always get a stable answer.
++        "android"
++    }
++
++    fn name(&self) -> &str {
++        "Android"
++    }
++}
+diff --git a/crates/gpui_platform_android/src/android/keystore.rs b/crates/gpui_platform_android/src/android/keystore.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..33c8f34dbbb49965e33e7d01498b74f203111b71
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/keystore.rs
+@@ -0,0 +1,459 @@
++//! Credentials backed by `AndroidKeyStore` + on-disk encrypted blobs.
++//!
++//! Approach (deliberately minimal, no `androidx.security` dependency):
++//!
++//! 1. Generate (or fetch) an `AndroidKeyStore`-backed AES-256-GCM key whose
++//!    alias is derived from the credential URL. The key never leaves the
++//!    TEE, so the on-disk blob is useless without the device.
++//! 2. Encrypt `{ username\0password }` with that key. AES-GCM emits an IV
++//!    that we serialise alongside the ciphertext.
++//! 3. Store the blob at `<filesDir>/zed-credentials/<sanitized-url>.bin`.
++//!
++//! All errors propagate up via `anyhow`; the `Platform` impl turns them into
++//! `Task<Result<...>>` errors so the calling UI gets a real failure message.
++
++use anyhow::{Context as _, Result, anyhow};
++use android_activity::AndroidApp;
++use jni::{
++    Env, jni_sig, jni_str,
++    objects::{JObject, JValue},
++};
++
++use super::jni_glue::{byte_array_to_vec, java_string_to_rust, new_byte_array, with_activity};
++
++const ALIAS_PREFIX: &str = "zed.credentials.";
++const STORAGE_DIR: &str = "zed-credentials";
++const SEPARATOR: u8 = 0;
++
++pub(crate) fn write(
++    app: &AndroidApp,
++    url: &str,
++    username: &str,
++    password: &[u8],
++) -> Result<()> {
++    let alias = make_alias(url);
++    let storage_path = storage_path_for(app, url)?;
++    if let Some(parent) = storage_path.parent() {
++        // `AlreadyExists` is the no-op case (idempotent mkdir); anything
++        // else is a real problem worth surfacing in the log even though
++        // the subsequent `fs::write` will report it too.
++        if let Err(error) = std::fs::create_dir_all(parent) {
++            if error.kind() != std::io::ErrorKind::AlreadyExists {
++                log::warn!("create credential dir {}: {error}", parent.display());
++            }
++        }
++    }
++
++    let mut plaintext = Vec::with_capacity(username.len() + 1 + password.len());
++    plaintext.extend_from_slice(username.as_bytes());
++    plaintext.push(SEPARATOR);
++    plaintext.extend_from_slice(password);
++
++    let (iv, ciphertext) = with_activity(app, |env, _| {
++        ensure_key(env, &alias)?;
++        encrypt(env, &alias, &plaintext)
++    })?;
++
++    let mut blob = Vec::with_capacity(4 + iv.len() + ciphertext.len());
++    blob.extend_from_slice(&(iv.len() as u32).to_le_bytes());
++    blob.extend_from_slice(&iv);
++    blob.extend_from_slice(&ciphertext);
++    std::fs::write(storage_path, blob).context("writing credential blob")?;
++    Ok(())
++}
++
++pub(crate) fn read(app: &AndroidApp, url: &str) -> Result<Option<(String, Vec<u8>)>> {
++    let alias = make_alias(url);
++    let storage_path = storage_path_for(app, url)?;
++    if !storage_path.exists() {
++        return Ok(None);
++    }
++    let blob = std::fs::read(&storage_path).context("reading credential blob")?;
++    let Some(len_bytes) = blob.get(..4).and_then(|s| <[u8; 4]>::try_from(s).ok()) else {
++        return Ok(None);
++    };
++    let iv_len = u32::from_le_bytes(len_bytes) as usize;
++    let Some(iv_slice) = blob.get(4..4 + iv_len) else {
++        return Ok(None);
++    };
++    let iv = iv_slice.to_vec();
++    let ciphertext = blob.get(4 + iv_len..).unwrap_or(&[]).to_vec();
++
++    let plaintext = with_activity(app, |env, _| decrypt(env, &alias, &iv, &ciphertext))?;
++    let mut split = plaintext.splitn(2, |b| *b == SEPARATOR);
++    let username = match split.next() {
++        Some(u) => String::from_utf8_lossy(u).into_owned(),
++        None => return Ok(None),
++    };
++    let password = split.next().map(|p| p.to_vec()).unwrap_or_default();
++    Ok(Some((username, password)))
++}
++
++pub(crate) fn delete(app: &AndroidApp, url: &str) -> Result<()> {
++    let alias = make_alias(url);
++    let storage_path = storage_path_for(app, url)?;
++    // `NotFound` here means there was nothing to delete in the first
++    // place — same end state as a successful delete, no need to log.
++    if let Err(error) = std::fs::remove_file(&storage_path) {
++        if error.kind() != std::io::ErrorKind::NotFound {
++            log::warn!("delete credential file {}: {error}", storage_path.display());
++        }
++    }
++    if let Err(error) = with_activity(app, |env, _| delete_key(env, &alias)) {
++        log::warn!("delete keystore alias {alias}: {error:#}");
++    }
++    Ok(())
++}
++
++fn make_alias(url: &str) -> String {
++    let sanitized: String = url
++        .chars()
++        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' })
++        .collect();
++    format!("{ALIAS_PREFIX}{sanitized}")
++}
++
++fn storage_path_for(app: &AndroidApp, url: &str) -> Result<std::path::PathBuf> {
++    let files_dir = with_activity(app, |env, activity| {
++        let dir = env
++            .call_method(
++                activity,
++                jni_str!("getFilesDir"),
++                jni_sig!(() -> "java.io.File"),
++                &[],
++            )
++            .context("Context.getFilesDir")?
++            .l()
++            .context("getFilesDir returned non-object")?;
++        let path = env
++            .call_method(
++                &dir,
++                jni_str!("getAbsolutePath"),
++                jni_sig!(() -> "java.lang.String"),
++                &[],
++            )
++            .context("File.getAbsolutePath")?
++            .l()
++            .context("getAbsolutePath returned non-object")?;
++        java_string_to_rust(env, path)
++    })?;
++
++    let mut path = std::path::PathBuf::from(files_dir);
++    path.push(STORAGE_DIR);
++    let alias = make_alias(url);
++    path.push(format!("{}.bin", &alias[ALIAS_PREFIX.len()..]));
++    Ok(path)
++}
++
++fn ensure_key<'local>(env: &mut Env<'local>, alias: &str) -> Result<()> {
++    let keystore = open_keystore(env)?;
++    let alias_jstr = env.new_string(alias).context("alloc alias")?;
++    let exists = env
++        .call_method(
++            &keystore,
++            jni_str!("containsAlias"),
++            jni_sig!((alias: "java.lang.String") -> bool),
++            &[JValue::Object(&alias_jstr)],
++        )
++        .context("KeyStore.containsAlias")?
++        .z()
++        .context("containsAlias returned non-bool")?;
++    if exists {
++        return Ok(());
++    }
++    generate_key(env, alias)
++}
++
++fn open_keystore<'local>(env: &mut Env<'local>) -> Result<JObject<'local>> {
++    let provider = env
++        .new_string("AndroidKeyStore")
++        .context("alloc provider")?;
++    let class = env
++        .find_class(jni_str!("java/security/KeyStore"))
++        .context("FindClass KeyStore")?;
++    let store = env
++        .call_static_method(
++            &class,
++            jni_str!("getInstance"),
++            jni_sig!((provider: "java.lang.String") -> "java.security.KeyStore"),
++            &[JValue::Object(&provider)],
++        )
++        .context("KeyStore.getInstance")?
++        .l()
++        .context("KeyStore.getInstance returned non-object")?;
++    env.call_method(
++        &store,
++        jni_str!("load"),
++        jni_sig!((param: "java.security.KeyStore$LoadStoreParameter") -> void),
++        &[JValue::Object(&JObject::null())],
++    )
++    .context("KeyStore.load(null)")?;
++    Ok(store)
++}
++
++fn generate_key<'local>(env: &mut Env<'local>, alias: &str) -> Result<()> {
++    // KeyGenParameterSpec.Builder builder =
++    //     new KeyGenParameterSpec.Builder(alias, ENCRYPT|DECRYPT);
++    let alias_jstr = env.new_string(alias).context("alloc alias")?;
++    let builder_class = env
++        .find_class(jni_str!("android/security/keystore/KeyGenParameterSpec$Builder"))
++        .context("FindClass KeyGenParameterSpec.Builder")?;
++    // KeyProperties.PURPOSE_ENCRYPT (1) | KeyProperties.PURPOSE_DECRYPT (2) = 3
++    let builder = env
++        .new_object(
++            &builder_class,
++            jni_sig!((alias: "java.lang.String", purposes: jint) -> void),
++            &[JValue::Object(&alias_jstr), JValue::Int(3)],
++        )
++        .context("new KeyGenParameterSpec.Builder")?;
++
++    let block_modes = env
++        .new_string("GCM")
++        .context("alloc GCM mode")?;
++    let block_modes_array = env
++        .new_object_array(1, jni_str!("java/lang/String"), &block_modes)
++        .context("alloc String[] for block modes")?;
++    env.call_method(
++        &builder,
++        jni_str!("setBlockModes"),
++        jni_sig!(
++            (modes: ["java.lang.String"]) -> "android.security.keystore.KeyGenParameterSpec$Builder"
++        ),
++        &[JValue::Object(&block_modes_array)],
++    )
++    .context("Builder.setBlockModes")?;
++
++    let padding = env
++        .new_string("NoPadding")
++        .context("alloc NoPadding")?;
++    let padding_array = env
++        .new_object_array(1, jni_str!("java/lang/String"), &padding)
++        .context("alloc String[] for padding")?;
++    env.call_method(
++        &builder,
++        jni_str!("setEncryptionPaddings"),
++        jni_sig!(
++            (paddings: ["java.lang.String"])
++                -> "android.security.keystore.KeyGenParameterSpec$Builder"
++        ),
++        &[JValue::Object(&padding_array)],
++    )
++    .context("Builder.setEncryptionPaddings")?;
++
++    env.call_method(
++        &builder,
++        jni_str!("setKeySize"),
++        jni_sig!(
++            (size: jint) -> "android.security.keystore.KeyGenParameterSpec$Builder"
++        ),
++        &[JValue::Int(256)],
++    )
++    .context("Builder.setKeySize(256)")?;
++
++    let spec = env
++        .call_method(
++            &builder,
++            jni_str!("build"),
++            jni_sig!(() -> "android.security.keystore.KeyGenParameterSpec"),
++            &[],
++        )
++        .context("Builder.build")?
++        .l()
++        .context("Builder.build returned non-object")?;
++
++    // KeyGenerator gen = KeyGenerator.getInstance("AES", "AndroidKeyStore");
++    let aes = env.new_string("AES").context("alloc AES")?;
++    let provider = env
++        .new_string("AndroidKeyStore")
++        .context("alloc provider")?;
++    let gen_class = env
++        .find_class(jni_str!("javax/crypto/KeyGenerator"))
++        .context("FindClass KeyGenerator")?;
++    let generator = env
++        .call_static_method(
++            &gen_class,
++            jni_str!("getInstance"),
++            jni_sig!(
++                (algorithm: "java.lang.String", provider: "java.lang.String")
++                    -> "javax.crypto.KeyGenerator"
++            ),
++            &[JValue::Object(&aes), JValue::Object(&provider)],
++        )
++        .context("KeyGenerator.getInstance(AES, AndroidKeyStore)")?
++        .l()
++        .context("KeyGenerator.getInstance returned non-object")?;
++
++    env.call_method(
++        &generator,
++        jni_str!("init"),
++        jni_sig!((spec: "java.security.spec.AlgorithmParameterSpec") -> void),
++        &[JValue::Object(&spec)],
++    )
++    .context("KeyGenerator.init(spec)")?;
++
++    env.call_method(
++        &generator,
++        jni_str!("generateKey"),
++        jni_sig!(() -> "javax.crypto.SecretKey"),
++        &[],
++    )
++    .context("KeyGenerator.generateKey")?;
++    Ok(())
++}
++
++fn delete_key<'local>(env: &mut Env<'local>, alias: &str) -> Result<()> {
++    let keystore = open_keystore(env)?;
++    let alias_jstr = env.new_string(alias).context("alloc alias")?;
++    env.call_method(
++        &keystore,
++        jni_str!("deleteEntry"),
++        jni_sig!((alias: "java.lang.String") -> void),
++        &[JValue::Object(&alias_jstr)],
++    )
++    .context("KeyStore.deleteEntry")?;
++    Ok(())
++}
++
++fn fetch_secret_key<'local>(env: &mut Env<'local>, alias: &str) -> Result<JObject<'local>> {
++    let keystore = open_keystore(env)?;
++    let alias_jstr = env.new_string(alias).context("alloc alias")?;
++    let entry = env
++        .call_method(
++            &keystore,
++            jni_str!("getKey"),
++            jni_sig!(
++                (alias: "java.lang.String", password: [jchar])
++                    -> "java.security.Key"
++            ),
++            &[JValue::Object(&alias_jstr), JValue::Object(&JObject::null())],
++        )
++        .context("KeyStore.getKey")?
++        .l()
++        .context("getKey returned non-object")?;
++    if entry.is_null() {
++        return Err(anyhow!("AndroidKeyStore alias {alias} not found"));
++    }
++    Ok(entry)
++}
++
++fn encrypt<'local>(
++    env: &mut Env<'local>,
++    alias: &str,
++    plaintext: &[u8],
++) -> Result<(Vec<u8>, Vec<u8>)> {
++    let key = fetch_secret_key(env, alias)?;
++    let cipher = init_cipher(env, &key, /* encrypt */ true, None)?;
++    // ciphertext = cipher.doFinal(plaintext)
++    let pt_array = new_byte_array(env, plaintext)?;
++    let ct = env
++        .call_method(
++            &cipher,
++            jni_str!("doFinal"),
++            jni_sig!((bytes: [jbyte]) -> [jbyte]),
++            &[JValue::Object(&pt_array)],
++        )
++        .context("Cipher.doFinal(encrypt)")?
++        .l()
++        .context("doFinal returned non-object")?;
++    let ct_array: jni::objects::JByteArray<'_> = env
++        .cast_local::<jni::objects::JByteArray>(ct)
++        .context("doFinal output not byte[]")?;
++    let ciphertext = byte_array_to_vec(env, &ct_array)?;
++
++    // iv = cipher.getIV()
++    let iv = env
++        .call_method(&cipher, jni_str!("getIV"), jni_sig!(() -> [jbyte]), &[])
++        .context("Cipher.getIV")?
++        .l()
++        .context("getIV returned non-object")?;
++    let iv_array: jni::objects::JByteArray<'_> = env
++        .cast_local::<jni::objects::JByteArray>(iv)
++        .context("getIV not byte[]")?;
++    let iv_bytes = byte_array_to_vec(env, &iv_array)?;
++    Ok((iv_bytes, ciphertext))
++}
++
++fn decrypt<'local>(
++    env: &mut Env<'local>,
++    alias: &str,
++    iv: &[u8],
++    ciphertext: &[u8],
++) -> Result<Vec<u8>> {
++    let key = fetch_secret_key(env, alias)?;
++    let cipher = init_cipher(env, &key, /* encrypt */ false, Some(iv))?;
++    let ct_array = new_byte_array(env, ciphertext)?;
++    let pt = env
++        .call_method(
++            &cipher,
++            jni_str!("doFinal"),
++            jni_sig!((bytes: [jbyte]) -> [jbyte]),
++            &[JValue::Object(&ct_array)],
++        )
++        .context("Cipher.doFinal(decrypt)")?
++        .l()
++        .context("doFinal returned non-object")?;
++    let pt_array: jni::objects::JByteArray<'_> = env
++        .cast_local::<jni::objects::JByteArray>(pt)
++        .context("doFinal output not byte[]")?;
++    byte_array_to_vec(env, &pt_array)
++}
++
++fn init_cipher<'local>(
++    env: &mut Env<'local>,
++    key: &JObject<'local>,
++    encrypt: bool,
++    iv: Option<&[u8]>,
++) -> Result<JObject<'local>> {
++    // Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
++    let transform = env
++        .new_string("AES/GCM/NoPadding")
++        .context("alloc transform")?;
++    let cipher_class = env
++        .find_class(jni_str!("javax/crypto/Cipher"))
++        .context("FindClass Cipher")?;
++    let cipher = env
++        .call_static_method(
++            &cipher_class,
++            jni_str!("getInstance"),
++            jni_sig!((transform: "java.lang.String") -> "javax.crypto.Cipher"),
++            &[JValue::Object(&transform)],
++        )
++        .context("Cipher.getInstance")?
++        .l()
++        .context("Cipher.getInstance returned non-object")?;
++
++    let mode = if encrypt { 1 } else { 2 }; // ENCRYPT_MODE / DECRYPT_MODE
++
++    if let Some(iv_bytes) = iv {
++        let iv_array = new_byte_array(env, iv_bytes)?;
++        let spec_class = env
++            .find_class(jni_str!("javax/crypto/spec/GCMParameterSpec"))
++            .context("FindClass GCMParameterSpec")?;
++        let spec = env
++            .new_object(
++                &spec_class,
++                jni_sig!((tag_len_bits: jint, iv: [jbyte]) -> void),
++                &[JValue::Int(128), JValue::Object(&iv_array)],
++            )
++            .context("new GCMParameterSpec")?;
++        env.call_method(
++            &cipher,
++            jni_str!("init"),
++            jni_sig!(
++                (mode: jint, key: "java.security.Key", spec: "java.security.spec.AlgorithmParameterSpec")
++                    -> void
++            ),
++            &[JValue::Int(mode), JValue::Object(key), JValue::Object(&spec)],
++        )
++        .context("Cipher.init(decrypt)")?;
++    } else {
++        env.call_method(
++            &cipher,
++            jni_str!("init"),
++            jni_sig!((mode: jint, key: "java.security.Key") -> void),
++            &[JValue::Int(mode), JValue::Object(key)],
++        )
++        .context("Cipher.init(encrypt)")?;
++    }
++    Ok(cipher)
++}
+diff --git a/crates/gpui_platform_android/src/android/pickers.rs b/crates/gpui_platform_android/src/android/pickers.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..696a7f8235a4c7a81e88a94b4d46f1b988f079cd
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/pickers.rs
+@@ -0,0 +1,506 @@
++//! Storage Access Framework (file picker) and PhotoPicker (image picker)
++//! integration for [`gpui::Platform::prompt_for_paths`] and the higher-level
++//! [`pick_files`] / [`pick_images`] helpers.
++//!
++//! Android pickers are *Activities*: you build an [`Intent`] and hand it to
++//! [`Activity.startActivityForResult`], the system shows the picker UI, and
++//! the chosen URI(s) come back through the host Activity's
++//! [`onActivityResult`] override — asynchronously, on the JVM's main
++//! thread. This module wires that round-trip:
++//!
++//! 1. [`pick_files`] / [`pick_images`] / [`pick_directory`] mint a fresh
++//!    request code, stash a [`oneshot::Sender`] in a process-wide registry
++//!    keyed by that code, build the right [`Intent`] from Rust via JNI and
++//!    call [`Activity.startActivityForResult`].
++//! 2. The host Activity overrides `onActivityResult(requestCode,
++//!    resultCode, data)` and forwards every call to
++//!    `dev.zed.gpui.NativeBridge.onActivityResult` (the static native
++//!    method this module exposes — see [`Java_dev_zed_gpui_NativeBridge_onActivityResult`]).
++//! 3. The JNI entry point pulls the URIs out of the [`Intent`], looks up
++//!    the matching sender by request code, and resolves the receiver.
++//!
++//! The single Java glue class lives at
++//! `dev.zed.gpui.NativeBridge` (a tiny file each host project must
++//! include — see `crates/gpui/examples/android-host/app/src/main/java/dev/zed/gpui/NativeBridge.java`).
++//! Choosing a fixed package + class lets us export a stable
++//! `Java_dev_zed_gpui_NativeBridge_*` symbol from this crate without
++//! requiring per-app `RegisterNatives` glue.
++//!
++//! ## URI vs path
++//!
++//! Android pickers return `content://` URIs, not filesystem paths. This
++//! module returns those URIs as `PathBuf`s — on Unix `PathBuf` happily
++//! holds arbitrary byte sequences, and stuffing the URI string in there
++//! lets us satisfy the `Platform::prompt_for_paths` signature without a
++//! parallel "URI" type. Callers that need an actual readable file should
++//! use [`crate::android::content::copy_to_cache`] (TODO) to materialise
++//! the URI's bytes into the app's cache dir.
++
++use std::collections::HashMap;
++use std::path::PathBuf;
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicI32, Ordering};
++
++use anyhow::{Context as _, Result, anyhow};
++use futures::channel::oneshot;
++use jni::{
++    Env, EnvUnowned, jni_sig, jni_str,
++    objects::{JClass, JObject, JObjectArray, JValue},
++    sys::{jint, jobject},
++};
++
++use super::android_app;
++use super::jni_glue::{java_string_to_rust, with_activity};
++
++/// Result type shared by all pickers — `Ok(None)` means the user
++/// cancelled, `Ok(Some(_))` is a non-empty list of URIs.
++type PickResult = Result<Option<Vec<PathBuf>>>;
++
++/// Request codes mint above this floor so they're unlikely to collide
++/// with codes the host application is already using for its own
++/// `startActivityForResult` calls.
++const REQUEST_CODE_BASE: i32 = 0x6770_0000;
++
++static REQUEST_CODE_COUNTER: AtomicI32 = AtomicI32::new(REQUEST_CODE_BASE);
++
++static PENDING: Mutex<Option<HashMap<i32, oneshot::Sender<PickResult>>>> = Mutex::new(None);
++
++fn pending() -> std::sync::MutexGuard<'static, Option<HashMap<i32, oneshot::Sender<PickResult>>>> {
++    let mut guard = PENDING.lock().expect("picker registry poisoned");
++    if guard.is_none() {
++        *guard = Some(HashMap::new());
++    }
++    guard
++}
++
++fn register(sender: oneshot::Sender<PickResult>) -> i32 {
++    let code = REQUEST_CODE_COUNTER.fetch_add(1, Ordering::SeqCst);
++    pending()
++        .as_mut()
++        .expect("registry initialised")
++        .insert(code, sender);
++    code
++}
++
++fn complete(code: i32, result: PickResult) {
++    let sender = pending().as_mut().and_then(|map| map.remove(&code));
++    match sender {
++        Some(sender) => match sender.send(result) {
++            Ok(()) => {}
++            // Receiver dropped — caller cancelled the future before the
++            // picker resolved. Benign; nothing to do.
++            Err(_dropped_payload) => {}
++        },
++        None => log::warn!("Activity result for unknown request code {code}"),
++    }
++}
++
++/// Best-effort send of a synchronous error onto a freshly-created
++/// picker channel. The only way `send` can fail here is if the caller
++/// dropped the receiver before we ran (a race that's effectively
++/// impossible from the same task), so we log instead of swallowing.
++fn report_launch_error(sender: oneshot::Sender<PickResult>, error: anyhow::Error) {
++    let message = format!("{error:#}");
++    match sender.send(Err(error)) {
++        Ok(()) => {}
++        Err(_) => log::warn!("picker launch error dropped: {message}"),
++    }
++}
++
++/// Launch a Storage Access Framework file picker
++/// (`Intent.ACTION_OPEN_DOCUMENT`) configured for the given MIME types.
++/// Pass an empty `mime_types` slice to allow any file (`*/*`).
++pub fn pick_files(
++    multiple: bool,
++    mime_types: &[&str],
++) -> oneshot::Receiver<PickResult> {
++    let (tx, rx) = oneshot::channel();
++    let Some(app) = android_app() else {
++        report_launch_error(tx, anyhow!("AndroidApp not registered"));
++        return rx;
++    };
++    let code = register(tx);
++    if let Err(error) = with_activity(&app, |env, activity| {
++        launch_open_document(env, activity, code, multiple, mime_types)
++    }) {
++        complete(code, Err(error));
++    }
++    rx
++}
++
++/// Launch a Storage Access Framework directory picker
++/// (`Intent.ACTION_OPEN_DOCUMENT_TREE`). Returns at most one URI.
++pub fn pick_directory() -> oneshot::Receiver<PickResult> {
++    let (tx, rx) = oneshot::channel();
++    let Some(app) = android_app() else {
++        report_launch_error(tx, anyhow!("AndroidApp not registered"));
++        return rx;
++    };
++    let code = register(tx);
++    if let Err(error) =
++        with_activity(&app, |env, activity| launch_open_document_tree(env, activity, code))
++    {
++        complete(code, Err(error));
++    }
++    rx
++}
++
++/// Launch the system PhotoPicker via `MediaStore.ACTION_PICK_IMAGES`
++/// (Android 13+) or the
++/// [`PickVisualMedia`](https://developer.android.com/reference/androidx/activity/result/contract/ActivityResultContracts.PickVisualMedia)
++/// equivalent shape. On older platforms Android implicitly falls back to a
++/// document picker filtered to images.
++pub fn pick_images(multiple: bool) -> oneshot::Receiver<PickResult> {
++    let (tx, rx) = oneshot::channel();
++    let Some(app) = android_app() else {
++        report_launch_error(tx, anyhow!("AndroidApp not registered"));
++        return rx;
++    };
++    let code = register(tx);
++    if let Err(error) =
++        with_activity(&app, |env, activity| launch_pick_images(env, activity, code, multiple))
++    {
++        complete(code, Err(error));
++    }
++    rx
++}
++
++fn launch_open_document<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++    request_code: i32,
++    multiple: bool,
++    mime_types: &[&str],
++) -> Result<()> {
++    let intent = build_intent(env, "android.intent.action.OPEN_DOCUMENT")?;
++    add_category(env, &intent, "android.intent.category.OPENABLE")?;
++    // Per the SDK docs, EXTRA_MIME_TYPES is honoured only when the
++    // primary type is set to `*/*` — so set it as the wildcard up front
++    // and put the real list (if any) into the array extra.
++    set_intent_type(env, &intent, "*/*")?;
++    if !mime_types.is_empty() {
++        put_extra_string_array(
++            env,
++            &intent,
++            "android.intent.extra.MIME_TYPES",
++            mime_types,
++        )?;
++    }
++    if multiple {
++        put_extra_bool(env, &intent, "android.intent.extra.ALLOW_MULTIPLE", true)?;
++    }
++    start_activity_for_result(env, activity, &intent, request_code)
++}
++
++fn launch_open_document_tree<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++    request_code: i32,
++) -> Result<()> {
++    let intent = build_intent(env, "android.intent.action.OPEN_DOCUMENT_TREE")?;
++    // Read, write, persistable and prefix: the picked folder stays ours across restarts, so the
++    // app can rescan it whenever it opens (the shared-folder vault mode, BRIEF section 4).
++    env.call_method(
++        &intent,
++        jni_str!("addFlags"),
++        jni_sig!((flags: jint) -> "android.content.Intent"),
++        &[JValue::Int(0x1 | 0x2 | 0x40 | 0x80)],
++    )
++    .context("Intent.addFlags")?;
++    start_activity_for_result(env, activity, &intent, request_code)
++}
++
++fn launch_pick_images<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++    request_code: i32,
++    multiple: bool,
++) -> Result<()> {
++    // `MediaStore.ACTION_PICK_IMAGES` was added in Android 13; on older
++    // platforms the resolved Activity is the system picker shim that
++    // routes back through the document UI. The action string is the one
++    // public constant the framework recognises in all places, so passing
++    // it as a literal works without an SDK-version check.
++    let intent = build_intent(env, "android.provider.action.PICK_IMAGES")?;
++    set_intent_type(env, &intent, "image/*")?;
++    if multiple {
++        // `MediaStore.EXTRA_PICK_IMAGES_MAX` caps the count; passing the
++        // platform max (`MediaStore.getPickImagesMaxLimit()`) is what
++        // `PickVisualMedia.PickMultipleVisualMedia()` does. We bake in
++        // the conservative documented maximum (100) instead of an
++        // additional JNI roundtrip.
++        put_extra_int(env, &intent, "android.provider.extra.PICK_IMAGES_MAX", 100)?;
++    }
++    start_activity_for_result(env, activity, &intent, request_code)
++}
++
++fn build_intent<'local>(env: &mut Env<'local>, action: &str) -> Result<JObject<'local>> {
++    let action_jstr = env.new_string(action).context("alloc Intent action")?;
++    let intent_class = env
++        .find_class(jni_str!("android/content/Intent"))
++        .context("FindClass android.content.Intent")?;
++    env.new_object(
++        &intent_class,
++        jni_sig!((action: "java.lang.String") -> void),
++        &[JValue::Object(&action_jstr)],
++    )
++    .context("new Intent(action)")
++}
++
++fn add_category<'local>(
++    env: &mut Env<'local>,
++    intent: &JObject<'local>,
++    category: &str,
++) -> Result<()> {
++    let cat_jstr = env.new_string(category).context("alloc Intent category")?;
++    env.call_method(
++        intent,
++        jni_str!("addCategory"),
++        jni_sig!((category: "java.lang.String") -> "android.content.Intent"),
++        &[JValue::Object(&cat_jstr)],
++    )
++    .context("Intent.addCategory")?;
++    Ok(())
++}
++
++fn set_intent_type<'local>(
++    env: &mut Env<'local>,
++    intent: &JObject<'local>,
++    mime_type: &str,
++) -> Result<()> {
++    let type_jstr = env.new_string(mime_type).context("alloc Intent type")?;
++    env.call_method(
++        intent,
++        jni_str!("setType"),
++        jni_sig!((mime: "java.lang.String") -> "android.content.Intent"),
++        &[JValue::Object(&type_jstr)],
++    )
++    .context("Intent.setType")?;
++    Ok(())
++}
++
++fn put_extra_bool<'local>(
++    env: &mut Env<'local>,
++    intent: &JObject<'local>,
++    name: &str,
++    value: bool,
++) -> Result<()> {
++    let name_jstr = env.new_string(name).context("alloc extra name")?;
++    env.call_method(
++        intent,
++        jni_str!("putExtra"),
++        jni_sig!((name: "java.lang.String", value: bool) -> "android.content.Intent"),
++        &[JValue::Object(&name_jstr), JValue::Bool(value)],
++    )
++    .context("Intent.putExtra(boolean)")?;
++    Ok(())
++}
++
++fn put_extra_int<'local>(
++    env: &mut Env<'local>,
++    intent: &JObject<'local>,
++    name: &str,
++    value: i32,
++) -> Result<()> {
++    let name_jstr = env.new_string(name).context("alloc extra name")?;
++    env.call_method(
++        intent,
++        jni_str!("putExtra"),
++        jni_sig!((name: "java.lang.String", value: jint) -> "android.content.Intent"),
++        &[JValue::Object(&name_jstr), JValue::Int(value)],
++    )
++    .context("Intent.putExtra(int)")?;
++    Ok(())
++}
++
++fn put_extra_string_array<'local>(
++    env: &mut Env<'local>,
++    intent: &JObject<'local>,
++    name: &str,
++    values: &[&str],
++) -> Result<()> {
++    let name_jstr = env.new_string(name).context("alloc extra name")?;
++    let array = string_array(env, values)?;
++    // Picks the `(String, String[])` overload via the explicit
++    // `[Ljava/lang/String;` parameter type — without it JNI tries to
++    // resolve to `(String, Serializable)` and `EXTRA_MIME_TYPES` reads
++    // back as `null`.
++    env.call_method(
++        intent,
++        jni_str!("putExtra"),
++        jni_sig!(
++            (name: "java.lang.String", values: ["java.lang.String"])
++                -> "android.content.Intent"
++        ),
++        &[JValue::Object(&name_jstr), JValue::Object(&array)],
++    )
++    .context("Intent.putExtra(String, String[])")?;
++    Ok(())
++}
++
++fn string_array<'local>(
++    env: &mut Env<'local>,
++    items: &[&str],
++) -> Result<JObjectArray<'local>> {
++    let initial = env.new_string("").context("alloc empty initial string")?;
++    let array = env
++        .new_object_array(items.len() as jint, jni_str!("java/lang/String"), &initial)
++        .context("alloc String[]")?;
++    for (i, item) in items.iter().enumerate() {
++        let jstr = env.new_string(item).context("alloc array element")?;
++        array
++            .set_element(env, i, &jstr)
++            .context("String[i] = …")?;
++    }
++    Ok(array)
++}
++
++fn start_activity_for_result<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++    intent: &JObject<'local>,
++    request_code: i32,
++) -> Result<()> {
++    env.call_method(
++        activity,
++        jni_str!("startActivityForResult"),
++        jni_sig!((intent: "android.content.Intent", code: jint) -> void),
++        &[JValue::Object(intent), JValue::Int(request_code)],
++    )
++    .context("Activity.startActivityForResult")?;
++    Ok(())
++}
++
++/// Decode an `Intent` returned via `onActivityResult` into the list of
++/// URIs the user picked. Handles three cases:
++///
++/// - Single-pick: the URI is in `intent.getData()`.
++/// - Multi-pick: each URI is an `intent.getClipData().getItemAt(i).getUri()`.
++/// - Cancelled / null intent: returns `Ok(None)`.
++fn collect_uris<'local>(env: &mut Env<'local>, intent: &JObject<'local>) -> Result<Vec<String>> {
++    let mut uris = Vec::new();
++
++    // ClipData first — when the picker returned multiple items it sets
++    // ClipData and `getData()` is null. (The system picker emits both
++    // for backwards compat sometimes; if so, prefer ClipData.)
++    let clip_data = env
++        .call_method(
++            intent,
++            jni_str!("getClipData"),
++            jni_sig!(() -> "android.content.ClipData"),
++            &[],
++        )
++        .context("Intent.getClipData")?
++        .l()
++        .context("getClipData returned non-object")?;
++    if !clip_data.is_null() {
++        let count = env
++            .call_method(&clip_data, jni_str!("getItemCount"), jni_sig!(() -> jint), &[])
++            .context("ClipData.getItemCount")?
++            .i()
++            .context("getItemCount returned non-int")?;
++        for i in 0..count {
++            let item = env
++                .call_method(
++                    &clip_data,
++                    jni_str!("getItemAt"),
++                    jni_sig!((index: jint) -> "android.content.ClipData$Item"),
++                    &[JValue::Int(i)],
++                )
++                .context("ClipData.getItemAt")?
++                .l()
++                .context("getItemAt returned non-object")?;
++            let uri = env
++                .call_method(&item, jni_str!("getUri"), jni_sig!(() -> "android.net.Uri"), &[])
++                .context("ClipData.Item.getUri")?
++                .l()
++                .context("getUri returned non-object")?;
++            if !uri.is_null() {
++                uris.push(uri_to_string(env, uri)?);
++            }
++        }
++        if !uris.is_empty() {
++            return Ok(uris);
++        }
++    }
++
++    let data = env
++        .call_method(intent, jni_str!("getData"), jni_sig!(() -> "android.net.Uri"), &[])
++        .context("Intent.getData")?
++        .l()
++        .context("getData returned non-object")?;
++    if !data.is_null() {
++        uris.push(uri_to_string(env, data)?);
++    }
++
++    Ok(uris)
++}
++
++fn uri_to_string<'local>(env: &mut Env<'local>, uri: JObject<'local>) -> Result<String> {
++    let s = env
++        .call_method(&uri, jni_str!("toString"), jni_sig!(() -> "java.lang.String"), &[])
++        .context("Uri.toString")?
++        .l()
++        .context("toString returned non-object")?;
++    java_string_to_rust(env, s)
++}
++
++fn handle_result<'local>(
++    env: &mut Env<'local>,
++    request_code: i32,
++    result_code: i32,
++    data: &JObject<'local>,
++) {
++    // Activity.RESULT_OK = -1; RESULT_CANCELED = 0.
++    const RESULT_OK: i32 = -1;
++    if result_code != RESULT_OK || data.is_null() {
++        complete(request_code, Ok(None));
++        return;
++    }
++    match collect_uris(env, data) {
++        Ok(uris) if uris.is_empty() => complete(request_code, Ok(None)),
++        Ok(uris) => {
++            let paths = uris.into_iter().map(PathBuf::from).collect();
++            complete(request_code, Ok(Some(paths)));
++        }
++        Err(error) => complete(request_code, Err(error)),
++    }
++}
++
++/// JNI entry point invoked by the host Activity's `onActivityResult`
++/// override.
++///
++/// The fixed `Java_dev_zed_gpui_NativeBridge_*` symbol name lets us bind
++/// without per-app `RegisterNatives` glue — every host project just needs
++/// to ship the matching `dev/zed/gpui/NativeBridge.java` shim.
++///
++/// # Safety
++///
++/// This function is only ever called by the JVM through the matching
++/// `native` declaration in `dev.zed.gpui.NativeBridge`. The JVM is
++/// responsible for passing a valid `JNIEnv` and a `data` `jobject` that
++/// is either null or a local reference owned by the calling Java frame.
++/// `EnvUnowned::with_env` re-acquires the frame's lifetime and
++/// `JObject::from_raw` (used inside the closure) wraps the raw `jobject`
++/// without taking ownership.
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_dev_zed_gpui_NativeBridge_onActivityResult<'caller>(
++    mut unowned_env: EnvUnowned<'caller>,
++    _class: JClass<'caller>,
++    request_code: jint,
++    result_code: jint,
++    data: jobject,
++) {
++    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
++        // Wrap the raw Intent jobject in a transient JObject so we can use
++        // jni-rs's safe call machinery. The local ref's lifetime is tied
++        // to this native frame, so we don't need to delete it.
++        // SAFETY: `data` is a local reference owned by the caller's JNI
++        // frame; android-activity's JVM guarantees the frame outlives our
++        // `with_env` closure.
++        let intent = unsafe { JObject::from_raw(env, data) };
++        handle_result(env, request_code as i32, result_code as i32, &intent);
++        Ok(())
++    });
++    outcome.resolve::<jni::errors::ThrowRuntimeExAndDefault>();
++}
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb35fe986b8eacf5f4e03564378da58d93d1d562
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -0,0 +1,971 @@
++use std::{
++    cell::RefCell,
++    path::{Path, PathBuf},
++    rc::Rc,
++    sync::Arc,
++    time::Duration,
++};
++
++use anyhow::Result;
++use android_activity::{AndroidApp, MainEvent, PollEvent};
++use futures::channel::oneshot;
++use gpui::{
++    Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, OperatingSystem, PlatformInfo, PlatformTarget, BackgroundExecutor, ClipboardItem, CursorStyle, DevicePixels,
++    DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
++    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
++    PlatformWindow, RequestFrameOptions, Size, Task, ThermalState, WindowAppearance, WindowParams,
++};
++use gpui_renderer_wgpu::GpuContext;
++
++use super::{
++    AndroidDispatcher, AndroidDisplay, AndroidKeyboardLayout, AndroidWindow, MainThreadMailbox,
++    android_app, clipboard, intents, keystore, pickers,
++};
++
++#[derive(Default)]
++struct PlatformCallbacks {
++    open_urls: Option<Box<dyn FnMut(Vec<String>)>>,
++    quit: Option<Box<dyn FnMut() -> bool>>,
++    lifecycle: Option<Box<dyn FnMut(AppLifecyclePhase)>>,
++    memory_warning: Option<Box<dyn FnMut()>>,
++    displays_changed: Option<Box<dyn FnMut()>>,
++    sleep: Option<Box<dyn FnMut()>>,
++    wake: Option<Box<dyn FnMut()>>,
++    reopen: Option<Box<dyn FnMut()>>,
++    app_menu_action: Option<Box<dyn FnMut(&dyn Action)>>,
++    will_open_app_menu: Option<Box<dyn FnMut()>>,
++    validate_app_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
++    keyboard_layout_change: Option<Box<dyn FnMut()>>,
++    thermal_state_change: Option<Box<dyn FnMut()>>,
++}
++
++/// GPUI [`Platform`] implementation for Android.
++///
++/// `AndroidPlatform` is the type-erased return value of
++/// [`current_platform`](super::current_platform). It owns:
++///
++/// - A two-thread executor pair ([`BackgroundExecutor`] backed by an
++///   [`AndroidDispatcher`] thread pool, [`ForegroundExecutor`] backed by a
++///   [`MainThreadMailbox`] drained from the activity's poll loop).
++/// - A `cosmic-text`-backed [`PlatformTextSystem`] pre-loaded with every
++///   font from `/system/fonts`, `/data/fonts` and `/product/fonts`.
++/// - The GPU context shared by every window's [`gpui_renderer_wgpu::WgpuRenderer`].
++/// - A live handle to the (currently single) GPUI window.
++///
++/// # Lifecycle
++///
++/// [`Platform::run`] takes ownership of the calling thread:
++///
++/// 1. Waits for `MainEvent::InitWindow` (so the user's `cx.open_window` call
++///    sees a real `NativeWindow`).
++/// 2. Invokes the user's launch closure.
++/// 3. Enters the activity poll loop, dispatching input events / lifecycle
++///    events / mailbox runnables until `MainEvent::Destroy` arrives or
++///    [`Platform::quit`] is called.
++///
++/// # Singleton-by-convention
++///
++/// `AndroidPlatform` doesn't enforce uniqueness, but `android-activity` only
++/// spawns one `android_main` thread per process and the Android system only
++/// gives you one Activity at a time. Treat it as a singleton.
++pub struct AndroidPlatform {
++    background_executor: BackgroundExecutor,
++    foreground_executor: ForegroundExecutor,
++    text_system: Arc<dyn PlatformTextSystem>,
++    main_mailbox: Arc<MainThreadMailbox>,
++    active_display: Rc<AndroidDisplay>,
++    active_window: RefCell<Option<AnyWindowHandle>>,
++    /// Strong handle to the live window, kept here so the activity-event
++    /// pump can route lifecycle/input events without going through the
++    /// trait-object indirection.
++    window: RefCell<Option<Rc<AndroidWindow>>>,
++    callbacks: RefCell<PlatformCallbacks>,
++    menus: RefCell<Vec<OwnedMenu>>,
++    gpu_context: GpuContext,
++    headless: bool,
++}
++
++impl AndroidPlatform {
++    /// Allocate executors, a text system populated from `/system/fonts`, a
++    /// GPU context and the placeholder display. Cheap — no Vulkan device is
++    /// created until a window is opened.
++    ///
++    /// Pass `headless = true` if you want a usable [`Platform`] without
++    /// actually rendering (executors + text system still work). The Android
++    /// port has no separate headless backend; `headless` just gates
++    /// [`Platform::open_window`] from creating a wgpu surface.
++    ///
++    /// You almost never construct this directly — call
++    /// [`gpui_platform::application`] (or [`current_platform`](super::current_platform))
++    /// instead.
++    ///
++    /// [`gpui_platform::application`]: https://docs.rs/gpui_platform/latest/gpui_platform/fn.application.html
++    pub fn new(headless: bool) -> Self {
++        let (dispatcher, main_mailbox) = AndroidDispatcher::new();
++        let background_executor = BackgroundExecutor::new(dispatcher.clone());
++        let foreground_executor = ForegroundExecutor::new(dispatcher);
++
++        // Roboto is bundled with every Android system image. We use
++        // `new_without_system_fonts` because `fontdb` 0.23's
++        // `load_system_fonts()` has no Android branch — its cfg gates skip
++        // `target_os = "android"` entirely, leaving the database empty.
++        // Below we load `/system/fonts/` manually.
++        let text_system_concrete =
++            gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Roboto");
++        load_android_system_fonts(&text_system_concrete);
++        let text_system: Arc<dyn PlatformTextSystem> = Arc::new(text_system_concrete);
++
++        let active_display = Rc::new(AndroidDisplay::new());
++
++        Self {
++            background_executor,
++            foreground_executor,
++            text_system,
++            main_mailbox,
++            active_display,
++            active_window: RefCell::new(None),
++            window: RefCell::new(None),
++            callbacks: RefCell::new(PlatformCallbacks::default()),
++            menus: RefCell::new(Vec::new()),
++            gpu_context: Rc::new(std::cell::RefCell::new(None)),
++            headless,
++        }
++    }
++
++    /// Reads the native window's size and the density, updates the display and
++    /// (re)attaches or resizes the window's surface.
++    fn sync_surface(&self, app: &AndroidApp, attach: bool) {
++        let Some(native_window) = app.native_window() else { return };
++        let physical_size = Size {
++            width: DevicePixels(native_window.width()),
++            height: DevicePixels(native_window.height()),
++        };
++        let scale_factor = scale_factor_from_app(app);
++        self.active_display.set_bounds(logical_bounds(physical_size, scale_factor));
++        let window = self.window.borrow().clone();
++        let Some(window) = window else { return };
++        if attach {
++            if let Err(error) = window.attach_surface(native_window, physical_size) {
++                log::error!("Failed to attach Android surface: {error:#}");
++            }
++        }
++        window.update_size(physical_size, scale_factor);
++        window.update_insets(super::insets::window_insets(app, scale_factor));
++    }
++
++    fn lifecycle(&self, phase: AppLifecyclePhase) {
++        if let Some(callback) = self.callbacks.borrow_mut().lifecycle.as_mut() {
++            callback(phase);
++        }
++    }
++
++    fn handle_main_event(&self, app: &AndroidApp, event: MainEvent<'_>) {
++        match event {
++            MainEvent::InitWindow { .. } => self.sync_surface(app, true),
++            MainEvent::WindowResized { .. }
++            | MainEvent::ContentRectChanged { .. }
++            | MainEvent::InsetsChanged { .. } => self.sync_surface(app, false),
++            MainEvent::TerminateWindow { .. } => {
++                if let Some(window) = self.window.borrow().as_ref() {
++                    window.detach_surface();
++                }
++            }
++            MainEvent::GainedFocus | MainEvent::Resume { .. } => {
++                if let Some(window) = self.window.borrow().as_ref() {
++                    window.dispatch_active_status(true);
++                }
++                self.lifecycle(if matches!(event, MainEvent::Resume { .. }) {
++                    AppLifecyclePhase::Foreground
++                } else {
++                    AppLifecyclePhase::Active
++                });
++            }
++            MainEvent::LostFocus | MainEvent::Pause => {
++                if let Some(window) = self.window.borrow().as_ref() {
++                    window.dispatch_active_status(false);
++                }
++                self.lifecycle(if matches!(event, MainEvent::Pause) {
++                    AppLifecyclePhase::Background
++                } else {
++                    AppLifecyclePhase::Inactive
++                });
++            }
++            MainEvent::LowMemory => {
++                if let Some(callback) = self.callbacks.borrow_mut().memory_warning.as_mut() {
++                    callback();
++                }
++            }
++            MainEvent::ConfigChanged { .. } => {
++                self.sync_surface(app, false);
++                if let Some(window) = self.window.borrow().as_ref() {
++                    window.set_appearance(appearance_from_app(app));
++                }
++            }
++            MainEvent::RedrawNeeded { .. } => {
++                if let Some(window) = self.window.borrow().as_ref() {
++                    window.dispatch_request_frame(RequestFrameOptions::default());
++                }
++            }
++            _ => {}
++        }
++    }
++
++    fn pump_input(&self, app: &AndroidApp) {
++        let window = self.window.borrow().clone();
++        let Some(window) = window else {
++            // No window to take the events: drain them so the queue does not grow.
++            if let Ok(mut iter) = app.input_events_iter() {
++                while iter.next(|_| android_activity::InputStatus::Handled) {}
++            }
++            return;
++        };
++        let mut iter = match app.input_events_iter() {
++            Ok(iter) => iter,
++            Err(error) => {
++                log::warn!("input_events_iter failed: {error:?}");
++                return;
++            }
++        };
++        while iter.next(|event| {
++            if window.handle_android_input(event) {
++                android_activity::InputStatus::Handled
++            } else {
++                android_activity::InputStatus::Unhandled
++            }
++        }) {}
++    }
++}
++
++/// Convert physical window metrics + scale factor into a logical bounds tuple
++/// for `PlatformDisplay`.
++fn logical_bounds(
++    physical: Size<DevicePixels>,
++    scale_factor: f32,
++) -> gpui::Bounds<gpui::Pixels> {
++    use gpui::px;
++    gpui::Bounds {
++        origin: gpui::Point::default(),
++        size: Size {
++            width: px(physical.width.0 as f32 / scale_factor),
++            height: px(physical.height.0 as f32 / scale_factor),
++        },
++    }
++}
++
++fn scale_factor_from_app(app: &AndroidApp) -> f32 {
++    app.config()
++        .density()
++        .map(|d| d as f32 / 160.0)
++        .unwrap_or(1.0)
++}
++
++fn appearance_from_app(app: &AndroidApp) -> WindowAppearance {
++    // android-activity exposes the runtime ndk::Configuration; tracking
++    // night-mode here lets us switch GPUI's appearance without going through
++    // a full JNI round-trip on every frame.
++    match app.config().ui_mode_night() {
++        ndk::configuration::UiModeNight::Yes => WindowAppearance::Dark,
++        _ => WindowAppearance::Light,
++    }
++}
++
++impl Platform for AndroidPlatform {
++    fn background_executor(&self) -> BackgroundExecutor {
++        self.background_executor.clone()
++    }
++
++    fn foreground_executor(&self) -> ForegroundExecutor {
++        self.foreground_executor.clone()
++    }
++
++    fn text_system(&self) -> Arc<dyn PlatformTextSystem> {
++        self.text_system.clone()
++    }
++
++    fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
++        let Some(app) = android_app() else {
++            log::warn!(
++                "AndroidPlatform::run called without a registered AndroidApp; \
++                 calling on_finish_launching directly and falling back to a \
++                 mailbox-only loop"
++            );
++            on_finish_launching();
++            while self.main_mailbox.drain_blocking() {}
++            return;
++        };
++
++        // Hold on to `on_finish_launching` until a `NativeWindow` is alive.
++        // GPUI's `Application::run -> on_finish_launching -> cx.open_window`
++        // chain assumes the window's `sprite_atlas` and renderer are usable
++        // immediately, which on Android is only true once
++        // `MainEvent::InitWindow` has been delivered.
++        let mut on_finish_launching: Option<Box<dyn 'static + FnOnce()>> =
++            Some(on_finish_launching);
++        let mut launched = false;
++
++        loop {
++            // Drain anything queued via dispatch_on_main_thread before yielding
++            // to android-activity, so user code that wraps blocking work in
++            // `cx.spawn(...)` makes progress promptly.
++            self.main_mailbox.drain();
++
++            let mut should_quit = false;
++            app.poll_events(Some(Duration::from_millis(16)), |event| match event {
++                PollEvent::Wake => {}
++                PollEvent::Timeout => {}
++                PollEvent::Main(main_event) => {
++                    if matches!(main_event, MainEvent::Destroy) {
++                        should_quit = true;
++                    } else if matches!(main_event, MainEvent::InputAvailable) {
++                        self.pump_input(&app);
++                    } else {
++                        self.handle_main_event(&app, main_event);
++                    }
++                }
++                _ => {}
++            });
++
++            // Surface is alive — safe to run the user's launch closure now.
++            if !launched && app.native_window().is_some() {
++                if let Some(callback) = on_finish_launching.take() {
++                    callback();
++                }
++                launched = true;
++            }
++
++            // Drive `request_frame` continuously so GPUI's internal dirty
++            // tracker can re-render after `cx.notify()`. GPUI is smart
++            // enough to skip the actual draw when nothing has changed, so
++            // calling this every ~16ms is the same shape every other GPUI
++            // backend uses (`requestAnimationFrame` on web, surface frame
++            // callbacks on wayland) — without it, click handlers fire but
++            // the screen never updates, which looks for all the world like
++            // touch is broken.
++            if launched {
++                if let Some(window) = self.window.borrow().as_ref() {
++                    window.dispatch_request_frame(RequestFrameOptions::default());
++                    // After the frame has settled, reconcile the soft keyboard with whatever
++                    // input handler GPUI ended up wanting registered (it takes and sets the
++                    // handler on every paint; only the post-frame state is real focus).
++                    window.reconcile_keyboard();
++                }
++            }
++
++            if should_quit || self.main_mailbox.is_stopped() {
++                break;
++            }
++        }
++
++        if let Some(mut quit) = self.callbacks.borrow_mut().quit.take() {
++            quit();
++        }
++    }
++
++    fn quit(&self) {
++        self.main_mailbox.signal_stop();
++    }
++
++    fn restart(&self, _binary_path: Option<PathBuf>, _arguments: Vec<std::ffi::OsString>) {
++        log::warn!("AndroidPlatform::restart is a no-op on Android");
++    }
++
++    fn activate(&self, _ignoring_other_apps: bool) {}
++    fn hide(&self) {}
++    fn hide_other_apps(&self) {}
++    fn unhide_other_apps(&self) {}
++
++    fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
++        vec![self.active_display.clone()]
++    }
++
++    fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
++        Some(self.active_display.clone())
++    }
++
++    fn active_window(&self) -> Option<AnyWindowHandle> {
++        *self.active_window.borrow()
++    }
++
++    fn open_window(
++        &self,
++        handle: AnyWindowHandle,
++        params: WindowParams,
++    ) -> anyhow::Result<Box<dyn PlatformWindow>> {
++        if self.headless {
++            anyhow::bail!("AndroidPlatform::open_window: cannot open a window in headless mode");
++        }
++        let app = android_app().context_for(
++            "AndroidPlatform::open_window: no AndroidApp registered \
++             (did you forget to call gpui_platform_android::set_android_app from android_main?)",
++        )?;
++
++        let scale_factor = scale_factor_from_app(&app);
++        // The window is the whole surface the system gave the activity, whatever size was asked for.
++        let mut params = params;
++        if let Some(native_window) = app.native_window() {
++            let physical = Size {
++                width: DevicePixels(native_window.width()),
++                height: DevicePixels(native_window.height()),
++            };
++            params.bounds = logical_bounds(physical, scale_factor);
++        }
++        let window = Rc::new(AndroidWindow::new(
++            handle,
++            params,
++            self.active_display.clone(),
++            scale_factor,
++            self.gpu_context.clone(),
++        ));
++
++        // If a surface is already alive (e.g. open_window called after the
++        // first MainEvent::InitWindow), wire it up immediately.
++        if let Some(native_window) = app.native_window() {
++            let physical_size = Size {
++                width: DevicePixels(native_window.width()),
++                height: DevicePixels(native_window.height()),
++            };
++            self.active_display
++                .set_bounds(logical_bounds(physical_size, scale_factor));
++            window
++                .attach_surface(native_window, physical_size)
++                .map_err(|error| {
++                    anyhow::anyhow!("failed to attach initial Android surface: {error:#}")
++                })?;
++        }
++
++        *self.window.borrow_mut() = Some(window.clone());
++        *self.active_window.borrow_mut() = Some(handle);
++        Ok(Box::new(AndroidWindowHandle(window)))
++    }
++
++    fn window_appearance(&self) -> WindowAppearance {
++        android_app()
++            .map(|app| appearance_from_app(&app))
++            .unwrap_or(WindowAppearance::Light)
++    }
++
++    fn open_url(&self, url: &str) {
++        if let Some(app) = android_app() {
++            intents::open_url(&app, url);
++        }
++    }
++
++    fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {
++        self.callbacks.borrow_mut().open_urls = Some(callback);
++    }
++
++    fn register_url_scheme(&self, _url: &str) -> Task<Result<()>> {
++        Task::ready(Err(anyhow::anyhow!(
++            "register_url_scheme is not implemented on Android (declare schemes in AndroidManifest.xml)"
++        )))
++    }
++
++    fn prompt_for_paths(
++        &self,
++        options: PathPromptOptions,
++    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
++        // SAF gives us either a file picker (`ACTION_OPEN_DOCUMENT`) or a
++        // directory picker (`ACTION_OPEN_DOCUMENT_TREE`); there's no
++        // single intent that yields both. When the caller asks for the
++        // mixed case we honour the file picker (and document the
++        // limitation via [`Self::can_select_mixed_files_and_dirs`] which
++        // returns `false`).
++        if options.directories && !options.files {
++            pickers::pick_directory()
++        } else {
++            pickers::pick_files(options.multiple, &[])
++        }
++    }
++
++    fn prompt_for_new_path(
++        &self,
++        _directory: &Path,
++        _suggested_name: Option<&str>,
++    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
++        // `ACTION_CREATE_DOCUMENT` would land here, but its return value
++        // is a `content://` URI we'd have to map back into a single
++        // `PathBuf`, the suggested name has to be threaded through as
++        // `EXTRA_TITLE`, and the activity-result plumbing differs from
++        // the read pickers in subtle ways. Wire that up alongside the
++        // first feature that actually needs to *write* a picked file.
++        let (tx, rx) = oneshot::channel();
++        let error = anyhow::anyhow!(
++            "prompt_for_new_path is not implemented on Android (CREATE_DOCUMENT not yet wired up)"
++        );
++        // The receiver was just constructed and is returned below, so the
++        // only way `send` can fail is if the caller dropped `rx` between
++        // construction and our send — effectively impossible from a
++        // single task — log instead of swallowing.
++        match tx.send(Err(error)) {
++            Ok(()) => {}
++            Err(_) => log::warn!("prompt_for_new_path: receiver dropped before send"),
++        }
++        rx
++    }
++
++    fn can_select_mixed_files_and_dirs(&self) -> bool {
++        false
++    }
++
++    fn reveal_path(&self, path: &Path) {
++        if let Some(app) = android_app() {
++            intents::reveal_path(&app, path);
++        }
++    }
++
++    fn open_with_system(&self, path: &Path) {
++        if let Some(app) = android_app() {
++            intents::open_with_system(&app, path);
++        }
++    }
++
++    fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
++        self.callbacks.borrow_mut().quit = Some(callback);
++    }
++
++    fn on_reopen(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().reopen = Some(callback);
++    }
++
++    fn set_menus(&self, menus: Vec<Menu>, _keymap: &Keymap) {
++        *self.menus.borrow_mut() = menus.into_iter().map(|menu| menu.owned()).collect();
++    }
++
++    fn get_menus(&self) -> Option<Vec<OwnedMenu>> {
++        Some(self.menus.borrow().clone())
++    }
++
++    fn set_dock_menu(&self, _menu: Vec<MenuItem>, _keymap: &Keymap) {}
++
++    fn on_app_menu_action(&self, callback: Box<dyn FnMut(&dyn Action)>) {
++        self.callbacks.borrow_mut().app_menu_action = Some(callback);
++    }
++
++    fn on_will_open_app_menu(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().will_open_app_menu = Some(callback);
++    }
++
++    fn on_validate_app_menu_command(&self, callback: Box<dyn FnMut(&dyn Action) -> bool>) {
++        self.callbacks.borrow_mut().validate_app_menu_command = Some(callback);
++    }
++
++    fn thermal_state(&self) -> ThermalState {
++        ThermalState::Nominal
++    }
++
++    fn on_thermal_state_change(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().thermal_state_change = Some(callback);
++    }
++
++    fn platform_info(&self) -> PlatformInfo {
++        PlatformInfo { os: OperatingSystem::Android, target: PlatformTarget::Native }
++    }
++
++    fn on_displays_changed(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().displays_changed = Some(callback);
++    }
++
++    fn on_system_sleep(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().sleep = Some(callback);
++    }
++
++    fn on_system_wake(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().wake = Some(callback);
++    }
++
++    fn on_app_lifecycle(&self, callback: Box<dyn FnMut(AppLifecyclePhase)>) {
++        self.callbacks.borrow_mut().lifecycle = Some(callback);
++    }
++
++    fn on_memory_warning(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().memory_warning = Some(callback);
++    }
++
++    fn prevent_idle_sleep(&self, _reason: &str) -> Task<Result<ActivityGuard>> {
++        Task::ready(Ok(ActivityGuard::noop()))
++    }
++
++    fn hide_cursor_until_mouse_moves(&self) {}
++
++    fn is_cursor_visible(&self) -> bool {
++        false
++    }
++
++    fn compositor_name(&self) -> &'static str {
++        "android"
++    }
++
++    fn app_path(&self) -> Result<PathBuf> {
++        Ok(std::env::current_exe()?)
++    }
++
++    fn path_for_auxiliary_executable(&self, name: &str) -> Result<PathBuf> {
++        let app = android_app().ok_or_else(|| anyhow::anyhow!("AndroidApp not registered"))?;
++        let dir = native_library_dir(&app)?;
++        let candidate = std::path::Path::new(&dir).join(format!("lib{name}.so"));
++        if candidate.exists() {
++            Ok(candidate)
++        } else {
++            Err(anyhow::anyhow!(
++                "auxiliary executable {name} not found in nativeLibraryDir ({dir})"
++            ))
++        }
++    }
++
++    fn set_cursor_style(&self, _style: CursorStyle) {}
++
++    fn should_auto_hide_scrollbars(&self) -> bool {
++        true
++    }
++
++    fn read_from_clipboard(&self) -> Option<ClipboardItem> {
++        let app = android_app()?;
++        clipboard::read(&app)
++    }
++
++    fn write_to_clipboard(&self, item: ClipboardItem) {
++        if let Some(app) = android_app() {
++            clipboard::write(&app, item);
++        }
++    }
++
++    fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
++        let url = url.to_owned();
++        let username = username.to_owned();
++        let password = password.to_vec();
++        self.background_executor.spawn(async move {
++            let app = android_app()
++                .ok_or_else(|| anyhow::anyhow!("AndroidApp not registered"))?;
++            keystore::write(&app, &url, &username, &password)
++        })
++    }
++
++    fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
++        let url = url.to_owned();
++        self.background_executor.spawn(async move {
++            let Some(app) = android_app() else {
++                return Ok(None);
++            };
++            keystore::read(&app, &url)
++        })
++    }
++
++    fn delete_credentials(&self, url: &str) -> Task<Result<()>> {
++        let url = url.to_owned();
++        self.background_executor.spawn(async move {
++            let app = android_app()
++                .ok_or_else(|| anyhow::anyhow!("AndroidApp not registered"))?;
++            keystore::delete(&app, &url)
++        })
++    }
++
++    fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
++        Box::new(AndroidKeyboardLayout::new())
++    }
++
++    fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
++        Rc::new(DummyKeyboardMapper)
++    }
++
++    fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().keyboard_layout_change = Some(callback);
++    }
++}
++
++/// Adapter so we can return a `Box<dyn PlatformWindow>` from `open_window`
++/// while the platform itself keeps an `Rc<AndroidWindow>` for event routing.
++struct AndroidWindowHandle(Rc<AndroidWindow>);
++
++impl raw_window_handle::HasWindowHandle for AndroidWindowHandle {
++    fn window_handle(
++        &self,
++    ) -> std::result::Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError>
++    {
++        self.0.window_handle()
++    }
++}
++
++impl raw_window_handle::HasDisplayHandle for AndroidWindowHandle {
++    fn display_handle(
++        &self,
++    ) -> std::result::Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError>
++    {
++        self.0.display_handle()
++    }
++}
++
++impl PlatformWindow for AndroidWindowHandle {
++    fn bounds(&self) -> gpui::Bounds<gpui::Pixels> {
++        self.0.bounds()
++    }
++    fn is_maximized(&self) -> bool {
++        self.0.is_maximized()
++    }
++    fn window_bounds(&self) -> gpui::WindowBounds {
++        self.0.window_bounds()
++    }
++    fn content_size(&self) -> gpui::Size<gpui::Pixels> {
++        self.0.content_size()
++    }
++    fn resize(&mut self, size: gpui::Size<gpui::Pixels>) {
++        if let Some(window) = Rc::get_mut(&mut self.0) {
++            window.resize(size);
++        }
++    }
++    fn scale_factor(&self) -> f32 {
++        self.0.scale_factor()
++    }
++    fn appearance(&self) -> WindowAppearance {
++        self.0.appearance()
++    }
++    fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
++        self.0.display()
++    }
++    fn mouse_position(&self) -> gpui::Point<gpui::Pixels> {
++        self.0.mouse_position()
++    }
++    fn modifiers(&self) -> gpui::Modifiers {
++        self.0.modifiers()
++    }
++    fn capslock(&self) -> gpui::Capslock {
++        self.0.capslock()
++    }
++    fn set_input_handler(&mut self, handler: gpui::PlatformInputHandler) {
++        // Skip `Rc::get_mut` here — we know the platform keeps a parallel
++        // strong handle to the same `AndroidWindow`, so `get_mut` always
++        // returns `None` and the call would be a silent no-op (which is
++        // exactly what was happening before: the IME never popped). The
++        // `_inner` helper takes `&self` and uses interior mutability,
++        // which is sound for the same reason.
++        self.0.set_input_handler_inner(handler);
++    }
++    fn take_input_handler(&mut self) -> Option<gpui::PlatformInputHandler> {
++        self.0.take_input_handler_inner()
++    }
++    fn prompt(
++        &self,
++        level: gpui::PromptLevel,
++        msg: &str,
++        detail: Option<&str>,
++        answers: &[gpui::PromptButton],
++    ) -> Option<oneshot::Receiver<usize>> {
++        self.0.prompt(level, msg, detail, answers)
++    }
++    fn activate(&self) {
++        self.0.activate()
++    }
++    fn is_active(&self) -> bool {
++        self.0.is_active()
++    }
++    fn is_hovered(&self) -> bool {
++        self.0.is_hovered()
++    }
++    fn background_appearance(&self) -> gpui::WindowBackgroundAppearance {
++        self.0.background_appearance()
++    }
++    fn set_title(&mut self, title: &str) {
++        if let Some(window) = Rc::get_mut(&mut self.0) {
++            window.set_title(title);
++        }
++    }
++    fn set_background_appearance(&self, b: gpui::WindowBackgroundAppearance) {
++        self.0.set_background_appearance(b)
++    }
++    fn minimize(&self) {
++        self.0.minimize()
++    }
++    fn zoom(&self) {
++        self.0.zoom()
++    }
++    fn toggle_fullscreen(&self) {
++        self.0.toggle_fullscreen()
++    }
++    fn is_fullscreen(&self) -> bool {
++        self.0.is_fullscreen()
++    }
++    fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
++        self.0.on_request_frame(callback)
++    }
++    fn on_input(
++        &self,
++        callback: Box<dyn FnMut(gpui::PlatformInput) -> gpui::DispatchEventResult>,
++    ) {
++        self.0.on_input(callback)
++    }
++    fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
++        self.0.on_active_status_change(callback)
++    }
++    fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>) {
++        self.0.on_hover_status_change(callback)
++    }
++    fn on_resize(&self, callback: Box<dyn FnMut(gpui::Size<gpui::Pixels>, f32)>) {
++        self.0.on_resize(callback)
++    }
++    fn on_moved(&self, callback: Box<dyn FnMut()>) {
++        self.0.on_moved(callback)
++    }
++    fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>) {
++        self.0.on_should_close(callback)
++    }
++    fn on_hit_test_window_control(
++        &self,
++        callback: Box<dyn FnMut() -> Option<gpui::WindowControlArea>>,
++    ) {
++        self.0.on_hit_test_window_control(callback)
++    }
++    fn on_close(&self, callback: Box<dyn FnOnce()>) {
++        self.0.on_close(callback)
++    }
++    fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
++        self.0.on_appearance_changed(callback)
++    }
++    fn draw(&self, scene: &gpui::Scene) {
++        self.0.draw(scene)
++    }
++    fn sprite_atlas(&self) -> Arc<dyn gpui::PlatformAtlas> {
++        self.0.sprite_atlas()
++    }
++    fn is_subpixel_rendering_supported(&self) -> bool {
++        self.0.is_subpixel_rendering_supported()
++    }
++    fn gpu_specs(&self) -> Option<gpui::GpuSpecs> {
++        self.0.gpu_specs()
++    }
++    fn update_ime_position(&self, bounds: gpui::Bounds<gpui::Pixels>) {
++        self.0.update_ime_position(bounds)
++    }
++    fn set_text_input_configuration(&mut self, configuration: gpui::TextInputConfiguration) {
++        self.0.set_text_input_configuration_inner(&configuration)
++    }
++    fn visibility(&self) -> gpui::WindowVisibility {
++        self.0.visibility()
++    }
++    fn on_visibility_change(&self, callback: Box<dyn FnMut(gpui::WindowVisibility)>) {
++        self.0.on_visibility_change(callback)
++    }
++    fn on_display_changed(&self, callback: Box<dyn FnMut()>) {
++        self.0.on_display_changed(callback)
++    }
++    fn insets(&self) -> gpui::WindowInsets {
++        self.0.insets()
++    }
++    fn on_insets_changed(&self, callback: Box<dyn FnMut(gpui::WindowInsets)>) {
++        self.0.on_insets_changed(callback)
++    }
++    fn set_back_handler(&self, callback: Box<dyn FnMut()>) {
++        self.0.set_back_handler(callback)
++    }
++    fn set_back_enabled(&self, enabled: bool) {
++        self.0.set_back_enabled(enabled)
++    }
++    fn show_soft_keyboard(&self) {
++        self.0.show_soft_keyboard()
++    }
++    fn hide_soft_keyboard(&self) {
++        self.0.hide_soft_keyboard()
++    }
++    fn play_system_bell(&self) {
++        self.0.play_system_bell()
++    }
++}
++
++/// The system fonts worth loading: the default sans (what the fallback stack asks for), the
++/// color emoji and the symbol fonts. Not the other 200: the CJK collections alone are 58 MB read
++/// at every start, and an app that needs a script bundles its own font (Delu Pad bundles its
++/// families in `delu_fonts.rs`).
++const SYSTEM_FONT_ALLOWLIST: &[&str] = &[
++    "Roboto-Regular.ttf",
++    "NotoColorEmoji.ttf",
++    "NotoSansSymbols-Regular-Subsetted.ttf",
++    "NotoSansSymbols-Regular-Subsetted2.ttf",
++    "DroidSansMono.ttf",
++];
++
++/// Feed the allowlisted TrueType files of Android's font directories into cosmic-text. Required
++/// because `fontdb` 0.23's `load_system_fonts()` has no Android cfg branch: without this the
++/// database is empty and even `Roboto` can't be resolved.
++fn load_android_system_fonts(text_system: &gpui_renderer_wgpu::CosmicTextSystem) {
++    use std::borrow::Cow;
++    use gpui::PlatformTextSystem;
++
++    const FONT_DIRS: &[&str] = &["/system/fonts", "/system/font", "/data/fonts", "/product/fonts"];
++
++    let mut bytes = Vec::new();
++    for dir in FONT_DIRS {
++        let Ok(entries) = std::fs::read_dir(dir) else {
++            continue;
++        };
++        for entry in entries.flatten() {
++            let path = entry.path();
++            let ext = path
++                .extension()
++                .and_then(|e| e.to_str())
++                .map(|e| e.to_ascii_lowercase());
++            if !matches!(ext.as_deref(), Some("ttf") | Some("ttc") | Some("otf") | Some("otc")) {
++                continue;
++            }
++            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
++            if !SYSTEM_FONT_ALLOWLIST.contains(&name) {
++                continue;
++            }
++            match std::fs::read(&path) {
++                Ok(data) => bytes.push(Cow::Owned(data)),
++                Err(error) => log::warn!(
++                    "Failed to read system font {}: {error}",
++                    path.display()
++                ),
++            }
++        }
++    }
++
++    if bytes.is_empty() {
++        log::warn!(
++            "No fonts found in {}; text rendering will fail until fonts are added manually",
++            FONT_DIRS.join(", ")
++        );
++        return;
++    }
++    let count = bytes.len();
++    if let Err(error) = text_system.add_fonts(bytes) {
++        log::error!("Failed to register Android system fonts: {error:#}");
++    } else {
++        log::info!("Loaded {count} Android system fonts");
++    }
++}
++
++/// `Context.getApplicationInfo().nativeLibraryDir` — used to resolve auxiliary
++/// `.so` plugins.
++fn native_library_dir(app: &AndroidApp) -> Result<String> {
++    use jni::{jni_sig, jni_str};
++    use super::jni_glue::{java_string_to_rust, with_activity};
++    with_activity(app, |env, activity| {
++        let info = env
++            .call_method(
++                activity,
++                jni_str!("getApplicationInfo"),
++                jni_sig!(() -> "android.content.pm.ApplicationInfo"),
++                &[],
++            )?
++            .l()?;
++        let dir_obj = env
++            .get_field(
++                &info,
++                jni_str!("nativeLibraryDir"),
++                jni_sig!("java.lang.String"),
++            )?
++            .l()?;
++        java_string_to_rust(env, dir_obj)
++    })
++}
++
++/// Helper that turns `Option<T>` into `anyhow::Result<T>` with a fixed message
++/// without dragging the full `anyhow::Context` extension into scope.
++trait ContextFor<T> {
++    fn context_for(self, msg: &'static str) -> anyhow::Result<T>;
++}
++
++impl<T> ContextFor<T> for Option<T> {
++    fn context_for(self, msg: &'static str) -> anyhow::Result<T> {
++        self.ok_or_else(|| anyhow::anyhow!(msg))
++    }
++}
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3cc300224bcae2b8132a5aa463d9aca1c0ecb573
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -0,0 +1,1115 @@
++use std::{
++    cell::{Cell, RefCell},
++    ops::Range,
++    rc::Rc,
++    sync::Arc,
++};
++
++use android_activity::input::{ImeOptions, TextInputState, TextSpan};
++use anyhow::{Context as _, Result};
++use gpui::{
++    AnyWindowHandle, AtlasKey, AtlasTextureId, AtlasTile, Bounds, Capslock, DevicePixels,
++    DispatchEventResult,
++    GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
++    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
++    Scene, Size, TextInputConfiguration, WindowAppearance, WindowBackgroundAppearance,
++    WindowBounds, WindowControlArea, WindowInsets, WindowParams, WindowVisibility, px,
++};
++
++/// Stand-in atlas returned by [`AndroidWindow::sprite_atlas`] when no surface
++/// is alive — i.e. before `attach_surface`. GPUI calls `sprite_atlas` very
++/// early in window setup (synchronously, on the foreground thread, before
++/// the activity loop has had a chance to deliver `MainEvent::InitWindow`),
++/// so we MUST hand back something. Real glyph uploads will only succeed once
++/// the wgpu surface is up and the renderer's atlas takes over.
++struct NoopAtlas;
++
++impl PlatformAtlas for NoopAtlas {
++    fn get_or_insert_with<'a>(
++        &self,
++        _key: AtlasKey,
++        _build: &mut dyn FnMut() -> anyhow::Result<
++            Option<(Size<DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
++        >,
++    ) -> anyhow::Result<Option<AtlasTile>> {
++        Ok(None)
++    }
++
++    fn remove(&self, _key: &AtlasKey) {}
++
++    fn remove_where(&self, _predicate: &mut dyn FnMut(&AtlasKey) -> bool) {}
++
++    fn texture_bytes(&self, _texture_id: AtlasTextureId) -> usize {
++        0
++    }
++
++    fn take_glyphs_invalidated(&self) -> bool {
++        false
++    }
++}
++use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
++use ndk::native_window::NativeWindow;
++use parking_lot::Mutex;
++use raw_window_handle::{
++    AndroidDisplayHandle, AndroidNdkWindowHandle, DisplayHandle, HasDisplayHandle, HasWindowHandle,
++    HandleError, RawDisplayHandle, RawWindowHandle, WindowHandle,
++};
++
++use super::AndroidDisplay;
++
++#[derive(Default)]
++struct WindowCallbacks {
++    request_frame: Option<Box<dyn FnMut(RequestFrameOptions)>>,
++    input: Option<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>,
++    active_status_change: Option<Box<dyn FnMut(bool)>>,
++    hover_status_change: Option<Box<dyn FnMut(bool)>>,
++    resize: Option<Box<dyn FnMut(Size<Pixels>, f32)>>,
++    moved: Option<Box<dyn FnMut()>>,
++    should_close: Option<Box<dyn FnMut() -> bool>>,
++    close: Option<Box<dyn FnOnce()>>,
++    appearance_changed: Option<Box<dyn FnMut()>>,
++    hit_test_window_control: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
++    visibility_change: Option<Box<dyn FnMut(WindowVisibility)>>,
++    display_changed: Option<Box<dyn FnMut()>>,
++    insets_changed: Option<Box<dyn FnMut(WindowInsets)>>,
++    back: Option<Box<dyn FnMut()>>,
++}
++
++struct WindowState {
++    bounds: Bounds<Pixels>,
++    physical_size: Size<DevicePixels>,
++    scale_factor: f32,
++    title: String,
++    input_handler: Option<PlatformInputHandler>,
++    is_active: bool,
++    is_hovered: bool,
++    mouse_position: Point<Pixels>,
++    modifiers: Modifiers,
++    capslock: Capslock,
++    appearance: WindowAppearance,
++    /// `Some` only while a surface is alive. Recreated on `MainEvent::InitWindow`,
++    /// dropped synchronously on `MainEvent::TerminateWindow` (the makepad pattern
++    /// — see `crates/gpui_platform_android/src/android/platform.rs`).
++    renderer: Option<WgpuRenderer>,
++    /// Atlas exposed via [`PlatformWindow::sprite_atlas`]. Cached separately so
++    /// we can return `Arc<dyn PlatformAtlas>` even when the renderer's been
++    /// torn down between window cycles (callers may keep handles around).
++    sprite_atlas: Option<Arc<dyn PlatformAtlas>>,
++    /// Most-recent `GpuSpecs` reported by wgpu, captured the first time the
++    /// renderer initialised.
++    gpu_specs: Option<GpuSpecs>,
++    /// Last `TextInputState` we *received* from the IME. Used to suppress
++    /// echo: when we apply an edit and Android re-broadcasts the resulting
++    /// state, the broadcast matches `last_ime_state` and we drop it.
++    last_ime_state: Option<TextInputStateSnapshot>,
++    /// Whether we've asked Android to display the soft keyboard. Compared
++    /// against `input_handler.is_some()` once per run-loop iteration in
++    /// [`AndroidWindow::reconcile_keyboard`] so the keyboard doesn't
++    /// flicker on every frame — GPUI's render cycle calls
++    /// `take_input_handler` followed by `set_input_handler` for every
++    /// paint, which would otherwise toggle the IME ~60 times per second.
++    keyboard_visible: bool,
++    /// Whether the app would handle the system Back action (navigation depth > 0).
++    back_enabled: bool,
++    /// Whether frames drawn now are shown (a surface is alive).
++    visibility: WindowVisibility,
++    /// The IME descriptor the focused text region asked for, applied by
++    /// [`AndroidWindow::reconcile_keyboard`].
++    pending_editor_info: Option<(android_activity::input::InputType, android_activity::input::TextInputAction)>,
++    /// Y in window-space (logical pixels) of the focused input's cursor /
++    /// selection bottom edge, captured the last time `update_ime_position`
++    /// fired (driven by `Window::invalidate_character_coordinates`). Read
++    /// by [`Self::focused_field_bottom`] so the platform can decide whether
++    /// the cursor is hidden behind the keyboard and needs to be scrolled
++    /// into view.
++    focused_field_bottom_y: Option<Pixels>,
++    /// What the system covers (bars, cutout, keyboard): the surface lies under all of it.
++    insets: WindowInsets,
++}
++
++#[derive(Clone, PartialEq, Eq)]
++struct TextInputStateSnapshot {
++    text: String,
++    selection_start: usize,
++    selection_end: usize,
++    compose_start: Option<usize>,
++    compose_end: Option<usize>,
++}
++
++impl TextInputStateSnapshot {
++    fn compose_range(&self) -> Option<Range<usize>> {
++        match (self.compose_start, self.compose_end) {
++            (Some(start), Some(end)) => Some(start..end),
++            _ => None,
++        }
++    }
++}
++
++impl From<&TextInputState> for TextInputStateSnapshot {
++    fn from(state: &TextInputState) -> Self {
++        Self {
++            text: state.text.clone(),
++            selection_start: state.selection.start,
++            selection_end: state.selection.end,
++            compose_start: state.compose_region.as_ref().map(|s| s.start),
++            compose_end: state.compose_region.as_ref().map(|s| s.end),
++        }
++    }
++}
++
++/// Cheap clone-able handle to a `NativeWindow` that satisfies wgpu's
++/// `HasWindowHandle + HasDisplayHandle + Send + Sync + Clone + Debug`
++/// requirements. Wrapping `NativeWindow` directly works (NDK 0.9 already
++/// provides the impls), but going through this struct lets us decouple the
++/// window from its surface lifetime: when Android destroys the surface we
++/// just drop our `Renderer`, the held `NativeWindow` is released by `Drop`,
++/// and the next `InitWindow` event hands us a fresh one.
++#[derive(Clone, Debug)]
++struct WindowSurface(NativeWindow);
++
++impl HasWindowHandle for WindowSurface {
++    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
++        let handle = AndroidNdkWindowHandle::new(self.0.ptr().cast());
++        // SAFETY: the underlying ANativeWindow is kept alive for the
++        // lifetime of `self` via the refcounted `NativeWindow` handle.
++        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::AndroidNdk(handle)) })
++    }
++}
++
++impl HasDisplayHandle for WindowSurface {
++    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
++        // SAFETY: Android exposes a single global display via the
++        // zero-sized `AndroidDisplayHandle`; no per-process resource is
++        // attached, so the borrow lifetime is trivially valid.
++        Ok(unsafe {
++            DisplayHandle::borrow_raw(RawDisplayHandle::Android(AndroidDisplayHandle::new()))
++        })
++    }
++}
++
++pub(crate) struct AndroidWindow {
++    handle: AnyWindowHandle,
++    display: Rc<dyn PlatformDisplay>,
++    state: RefCell<WindowState>,
++    callbacks: RefCell<WindowCallbacks>,
++    /// Shared GPU context across all GPUI windows (we only ever have one on
++    /// Android today, but the renderer API expects this shape).
++    gpu_context: GpuContext,
++    /// Lock-protected handle to the live native window. Held in a `Mutex` so
++    /// the JNI-driven event-thread can swap it in/out without `RefCell`'s
++    /// thread-locality complaints.
++    surface: Mutex<Option<WindowSurface>>,
++    /// Gives each finger contact a never-reused id (`input::TouchTracker`).
++    touches: RefCell<super::input::TouchTracker>,
++    /// Mirrors whether the surface is currently alive. Read by `draw` to skip
++    /// frames that arrive after `surfaceDestroyed`.
++    surface_alive: Cell<bool>,
++}
++
++impl AndroidWindow {
++    pub(crate) fn new(
++        handle: AnyWindowHandle,
++        params: WindowParams,
++        display: Rc<dyn PlatformDisplay>,
++        scale_factor: f32,
++        gpu_context: GpuContext,
++    ) -> Self {
++        let bounds = params.bounds;
++        let physical_size = Size {
++            width: DevicePixels((f32::from(bounds.size.width) * scale_factor) as i32),
++            height: DevicePixels((f32::from(bounds.size.height) * scale_factor) as i32),
++        };
++
++        Self {
++            handle,
++            display,
++            state: RefCell::new(WindowState {
++                bounds,
++                physical_size,
++                scale_factor,
++                title: String::new(),
++                input_handler: None,
++                is_active: true,
++                is_hovered: false,
++                mouse_position: Point::default(),
++                modifiers: Modifiers::default(),
++                capslock: Capslock::default(),
++                appearance: WindowAppearance::Light,
++                renderer: None,
++                // Hand callers a NoopAtlas until `attach_surface` swaps in
++                // the real wgpu-backed atlas. This avoids the panic that
++                // happens when GPUI's window setup queries the atlas before
++                // the activity loop has delivered `MainEvent::InitWindow`.
++                sprite_atlas: Some(Arc::new(NoopAtlas) as Arc<dyn PlatformAtlas>),
++                gpu_specs: None,
++                last_ime_state: None,
++                keyboard_visible: false,
++                focused_field_bottom_y: None,
++                insets: WindowInsets::default(),
++                back_enabled: false,
++                visibility: WindowVisibility::Hidden,
++                pending_editor_info: None,
++            }),
++            callbacks: RefCell::new(WindowCallbacks::default()),
++            gpu_context,
++            surface: Mutex::new(None),
++            surface_alive: Cell::new(false),
++            touches: RefCell::new(super::input::TouchTracker::default()),
++        }
++    }
++
++    /// Construct from an `AndroidDisplay` handle; convenience for callers that
++    /// know they are using GPUI's stock display type.
++    #[allow(dead_code)]
++    pub(crate) fn from_display(
++        handle: AnyWindowHandle,
++        params: WindowParams,
++        display: Rc<AndroidDisplay>,
++        scale_factor: f32,
++        gpu_context: GpuContext,
++    ) -> Self {
++        Self::new(handle, params, display, scale_factor, gpu_context)
++    }
++
++    /// Returns the handle this window was opened with. Useful for tests.
++    #[allow(dead_code)]
++    pub(crate) fn handle(&self) -> AnyWindowHandle {
++        self.handle
++    }
++
++    /// Called from [`super::AndroidPlatform`] when Android publishes a new
++    /// surface (`MainEvent::InitWindow` or `MainEvent::Resume` with a
++    /// non-null window). Initialises a [`WgpuRenderer`] tied to the new
++    /// surface, or — if a renderer already exists from a previous
++    /// `attach_surface` cycle — *re-binds* the existing one to the new
++    /// surface via [`WgpuRenderer::replace_surface`].
++    ///
++    /// **Why re-bind instead of recreate.** Returning from a child
++    /// Activity (file picker, photo picker, Settings, …) tears down the
++    /// `ANativeWindow` and gives us a fresh one. Dropping the renderer
++    /// in that path is fatal: GPUI's Scene caches `AtlasTextureId`s into
++    /// the *old* atlas, and the next paint after re-attach asks the new
++    /// atlas about texture indices it doesn't have, which panics with
++    /// "index out of bounds" inside [`WgpuAtlas::get_texture_info`].
++    /// `replace_surface` keeps the device, queue, atlas and pipelines —
++    /// only the surface itself swaps out, so the cached IDs stay valid.
++    pub(crate) fn attach_surface(
++        &self,
++        native_window: NativeWindow,
++        physical_size: Size<DevicePixels>,
++    ) -> Result<()> {
++        let surface = WindowSurface(native_window);
++        *self.surface.lock() = Some(surface.clone());
++        self.surface_alive.set(true);
++
++        let config = WgpuSurfaceConfig {
++            size: physical_size,
++            transparent: false,
++            preferred_present_mode: Some(gpui_renderer_wgpu::wgpu::PresentMode::Mailbox),
++        };
++
++        let mut state = self.state.borrow_mut();
++        state.physical_size = physical_size;
++        if let Some(renderer) = state.renderer.as_mut() {
++            // Same renderer / device / atlas, fresh surface. Pull the
++            // wgpu instance out of the shared `GpuContext`; it's the
++            // same one the renderer was built with, so the device
++            // recognises it.
++            let context_borrow = self.gpu_context.borrow();
++            let context = context_borrow
++                .as_ref()
++                .context("WgpuContext not initialised on attach_surface re-bind")?;
++            renderer
++                .replace_surface(&surface, config, &context.instance)
++                .context("failed to re-bind Android surface on resume")?;
++        } else {
++            // First attach in the window's lifetime — build the renderer.
++            let renderer = WgpuRenderer::new(self.gpu_context.clone(), &surface, config, None)
++                .context("failed to initialise WgpuRenderer for the Android surface")?;
++            let gpu_specs = renderer.gpu_specs();
++            let sprite_atlas: Arc<dyn PlatformAtlas> = renderer.sprite_atlas().clone();
++            state.renderer = Some(renderer);
++            state.sprite_atlas = Some(sprite_atlas);
++            state.gpu_specs = gpu_specs;
++        }
++        drop(state);
++        self.set_visibility(WindowVisibility::Visible);
++        Ok(())
++    }
++
++    /// Records a visibility change and tells GPUI (outside any state borrow).
++    fn set_visibility(&self, visibility: WindowVisibility) {
++        if std::mem::replace(&mut self.state.borrow_mut().visibility, visibility) == visibility {
++            return;
++        }
++        invoke_callback(self, |callbacks| {
++            if let Some(callback) = callbacks.visibility_change.as_mut() {
++                callback(visibility);
++            }
++        });
++    }
++
++    /// Called from [`super::AndroidPlatform`] on `MainEvent::TerminateWindow`
++    /// or `MainEvent::Pause` to release surface-bound GPU resources before
++    /// the JVM destroys the `ANativeWindow`.
++    ///
++    /// **Keeps the renderer alive** — only the surface-bound state inside
++    /// it is unconfigured. The atlas, device, queue and pipelines all
++    /// survive the trip, so when [`Self::attach_surface`] runs next
++    /// (after the picker / Settings activity returns), GPUI's cached
++    /// scene sprites resolve to the same atlas they were uploaded to.
++    pub(crate) fn detach_surface(&self) {
++        self.surface_alive.set(false);
++        let mut state = self.state.borrow_mut();
++        if let Some(renderer) = state.renderer.as_mut() {
++            // Just unconfigure — `destroy()` would drop the GPU
++            // resources, and `replace_surface` on next attach would
++            // panic without them. The wgpu `Surface` inside the
++            // renderer still holds an internal refcount on the
++            // `ANativeWindow` until `replace_surface` swaps it out, so
++            // dropping our own `WindowSurface` reference here is safe.
++            renderer.unconfigure_surface();
++        }
++        drop(state);
++        *self.surface.lock() = None;
++        self.set_visibility(WindowVisibility::Hidden);
++    }
++
++    /// Update the window's logical bounds + physical pixel size from a
++    /// configuration change (rotation, fold, font-scale).
++    pub(crate) fn update_size(&self, new_size: Size<DevicePixels>, scale_factor: f32) {
++        {
++            let state = self.state.borrow();
++            if state.physical_size == new_size && state.scale_factor == scale_factor {
++                return;
++            }
++        }
++        let logical = Size {
++            width: px(new_size.width.0 as f32 / scale_factor),
++            height: px(new_size.height.0 as f32 / scale_factor),
++        };
++        let resize_payload = {
++            let mut state = self.state.borrow_mut();
++            state.physical_size = new_size;
++            state.scale_factor = scale_factor;
++            state.bounds = Bounds {
++                origin: Point::default(),
++                size: logical,
++            };
++            if let Some(renderer) = state.renderer.as_mut() {
++                renderer.update_drawable_size(new_size);
++            }
++            logical
++        };
++        invoke_callback(self, |callbacks| {
++            if let Some(resize) = callbacks.resize.as_mut() {
++                resize(resize_payload, scale_factor);
++            }
++        });
++    }
++
++    /// Stores the system insets the activity reported and tells GPUI when they changed.
++    pub(crate) fn update_insets(&self, insets: WindowInsets) {
++        {
++            let mut state = self.state.borrow_mut();
++            if state.insets == insets {
++                return;
++            }
++            state.insets = insets.clone();
++        }
++        invoke_callback(self, |callbacks| {
++            if let Some(changed) = callbacks.insets_changed.as_mut() {
++                changed(insets.clone());
++            }
++        });
++    }
++
++    /// Forwards one input event to GPUI's input callback and returns what it did with it.
++    pub(crate) fn dispatch_input(&self, event: PlatformInput) -> DispatchEventResult {
++        if let PlatformInput::MouseMove(ev) = &event {
++            self.state.borrow_mut().mouse_position = ev.position;
++        }
++        let mut callbacks = self.callbacks.borrow_mut();
++        match callbacks.input.as_mut() {
++            Some(handler) => handler(event),
++            None => DispatchEventResult::default(),
++        }
++    }
++
++    /// Translates one Android input event into GPUI input and delivers it.
++    /// Returns `false` for an unhandled Back, so the system closes the activity.
++    pub(crate) fn handle_android_input(&self, event: &android_activity::input::InputEvent<'_>) -> bool {
++        let scale = self.state.borrow().scale_factor;
++        let translated = super::input::translate(event, scale, &mut self.touches.borrow_mut());
++        match translated {
++            super::input::Translated::Motion(events) => {
++                for event in events {
++                    self.dispatch_input(event);
++                }
++            }
++            super::input::Translated::Key(event) => {
++                self.dispatch_input(event);
++            }
++            super::input::Translated::Back(pressed) => return self.dispatch_back(pressed),
++            super::input::Translated::TextState(state) => self.dispatch_text_event(state),
++            super::input::Translated::None => {}
++        }
++        true
++    }
++
++    /// The system Back action: the app's back handler when it declared one is enabled
++    /// (acted on at press), else not handled.
++    fn dispatch_back(&self, pressed: bool) -> bool {
++        if !self.state.borrow().back_enabled {
++            return false;
++        }
++        if pressed {
++            invoke_callback(self, |callbacks| {
++                if let Some(back) = callbacks.back.as_mut() {
++                    back();
++                }
++            });
++        }
++        true
++    }
++
++    /// Translate an android-activity `TextInputState` (the IME's view of the
++    /// editor's text) into GPUI's `PlatformInputHandler` calls.
++    ///
++    /// We diff the new state against the last one we observed and apply only
++    /// the delta — passing `state.text` whole-cloth would mean re-inserting
++    /// the entire IME buffer at the cursor on every keystroke (because the
++    /// generic `EntityInputHandler::replace_text_in_range` impl falls back
++    /// to inserting at the selection when the range is `None`). Composing
++    /// edits go through `replace_and_mark_text_in_range` so the IME's
++    /// preedit shows up underlined; finalised edits go through
++    /// `replace_text_in_range`; transitions out of compose state call
++    /// `unmark_text`.
++    ///
++    /// **Echo prevention.** The IME re-broadcasts `TextInputState` every
++    /// time a side updates it — including after our own `set_text_input_state`
++    /// pushes. We snapshot the state we apply and ignore re-deliveries that
++    /// match it bit-for-bit, mirroring the makepad pattern.
++    pub(crate) fn dispatch_text_event(&self, state: TextInputState) {
++        log::info!(
++            "dispatch_text_event: text={:?} compose={:?} selection={:?}",
++            state.text,
++            state.compose_region,
++            state.selection,
++        );
++        let snapshot = TextInputStateSnapshot::from(&state);
++        // Take a snapshot of the last state and the handler so the
++        // PlatformInputHandler (which re-enters `state.borrow*` via the
++        // foreground executor) doesn't deadlock on our outer borrow.
++        let (previous, mut handler) = {
++            let mut state_borrow = self.state.borrow_mut();
++            if state_borrow.last_ime_state.as_ref() == Some(&snapshot) {
++                return;
++            }
++            let previous = state_borrow.last_ime_state.clone();
++            (previous, state_borrow.input_handler.take())
++        };
++        let Some(handler_ref) = handler.as_mut() else {
++            log::warn!("dispatch_text_event: no input handler bound — text dropped");
++            // Stash the snapshot so we don't keep re-warning for the same
++            // delivery on every echo.
++            self.state.borrow_mut().last_ime_state = Some(snapshot);
++            return;
++        };
++
++        let prev_text = previous.as_ref().map(|s| s.text.as_str()).unwrap_or("");
++        let prev_compose = previous.as_ref().and_then(|s| s.compose_range());
++        let new_text = state.text.as_str();
++        let new_compose = state
++            .compose_region
++            .as_ref()
++            .map(|span| span.start..span.end);
++
++        let (diff_range, inserted) = utf16_diff(prev_text, new_text);
++        let text_changed = !inserted.is_empty() || diff_range.start != diff_range.end;
++        let compose_changed = prev_compose != new_compose;
++
++        log::info!(
++            "dispatch_text_event: diff range={:?} inserted={:?} compose_changed={}",
++            diff_range,
++            inserted,
++            compose_changed,
++        );
++
++        let edited = if text_changed {
++            let inserted_utf16_len = utf16_len(&inserted);
++            let inserted_end_utf16 = diff_range.start + inserted_utf16_len;
++            // Mark the just-inserted span if the IME's compose region
++            // exactly covers it. Otherwise fall back to plain replace, then
++            // (below) handle compose_changed separately so the marked
++            // region transitions cleanly.
++            let mark_inserted = matches!(
++                &new_compose,
++                Some(c) if c.start == diff_range.start && c.end == inserted_end_utf16
++            );
++            if mark_inserted {
++                handler_ref.replace_and_mark_text_in_range(
++                    Some(diff_range),
++                    &inserted,
++                    Some(inserted_utf16_len..inserted_utf16_len),
++                );
++            } else {
++                handler_ref.replace_text_in_range(Some(diff_range), &inserted);
++                // If compose appeared but doesn't match the insertion, give
++                // up on marking — falling through here is better than
++                // mis-aligning the marked region with the document.
++            }
++            true
++        } else if compose_changed && new_compose.is_none() {
++            // Pure compose-region clear (e.g. IME finalised without text
++            // change). Drop any existing marked range so subsequent edits
++            // don't keep underlining stale text.
++            handler_ref.unmark_text();
++            true
++        } else {
++            false
++        };
++
++        // After applying the IME's delta, check whether the editor's
++        // post-edit text actually matches what the IME sent us. If it
++        // does (the common case — normal typing), do nothing: the IME's
++        // view and the editor's view are already in sync, and pushing
++        // anything back would cancel the IME's composing state mid-word
++        // and make Samsung's keyboard re-commit its in-progress word as
++        // fresh text (random duplicate letters).
++        //
++        // If they differ — number-field filtering, max-length truncation,
++        // regex validation, etc. — push the editor's authoritative state
++        // so the next IME delta diffs against the editor's view, not the
++        // IME's stale buffer. Composition has to be cancelled in this
++        // path because the editor's post-filter content can't be a valid
++        // continuation of the IME's pre-filter compose region anyway.
++        let edited_state = if edited {
++            let mut adjusted: Option<Range<usize>> = None;
++            let editor_text = handler_ref
++                .text_for_range(0..usize::MAX, &mut adjusted)
++                .unwrap_or_default();
++            if editor_text == new_text {
++                None
++            } else {
++                let selection = handler_ref
++                    .selected_text_range(true)
++                    .map(|s| s.range)
++                    .unwrap_or(0..0);
++                let utf16_total = utf16_len(&editor_text);
++                let sel_start = selection.start.min(utf16_total);
++                let sel_end = selection.end.min(utf16_total);
++                Some(TextInputState {
++                    text: editor_text,
++                    selection: TextSpan {
++                        start: sel_start,
++                        end: sel_end,
++                    },
++                    compose_region: None,
++                })
++            }
++        } else {
++            None
++        };
++
++        // Restore the handler so the IME push (which can echo a TextEvent
++        // synchronously on some Android versions) can re-enter
++        // dispatch_text_event without panicking.
++        {
++            let mut state_borrow = self.state.borrow_mut();
++            state_borrow.input_handler = handler;
++            state_borrow.last_ime_state = Some(snapshot);
++        }
++
++        if let Some(authoritative) = edited_state
++            && let Some(app) = super::android_app()
++        {
++            let our_snapshot = TextInputStateSnapshot::from(&authoritative);
++            app.set_text_input_state(authoritative);
++            // Treat our push as the new "last delivery" so the IME's echo
++            // diffs to a no-op instead of replaying the same edit.
++            self.state.borrow_mut().last_ime_state = Some(our_snapshot);
++        }
++    }
++
++    pub(crate) fn dispatch_request_frame(&self, options: RequestFrameOptions) {
++        invoke_callback(self, |callbacks| {
++            if let Some(handler) = callbacks.request_frame.as_mut() {
++                handler(options);
++            }
++        });
++    }
++
++    pub(crate) fn dispatch_active_status(&self, active: bool) {
++        self.state.borrow_mut().is_active = active;
++        invoke_callback(self, |callbacks| {
++            if let Some(handler) = callbacks.active_status_change.as_mut() {
++                handler(active);
++            }
++        });
++    }
++
++    pub(crate) fn set_appearance(&self, appearance: WindowAppearance) {
++        self.state.borrow_mut().appearance = appearance;
++        invoke_callback(self, |callbacks| {
++            if let Some(handler) = callbacks.appearance_changed.as_mut() {
++                handler();
++            }
++        });
++    }
++
++    /// Mutates `self.state` through the existing `RefCell` rather than
++    /// requiring `&mut self`, because [`AndroidWindowHandle`] (the
++    /// `Box<dyn PlatformWindow>` GPUI receives) wraps an `Rc<Self>` and
++    /// `Rc::get_mut` would refuse — the platform also keeps a strong
++    /// handle so it can route lifecycle events. The `&mut self` trait
++    /// methods that delegate here exist only to satisfy
++    /// [`PlatformWindow`].
++    ///
++    /// Only updates the stored handler — the actual `show_soft_input` /
++    /// `hide_soft_input` JNI calls are deferred to
++    /// [`Self::reconcile_keyboard`] so the per-frame `take_input_handler`
++    /// → `set_input_handler` cycle GPUI runs doesn't flicker the IME.
++    pub(crate) fn set_input_handler_inner(&self, input_handler: PlatformInputHandler) {
++        self.state.borrow_mut().input_handler = Some(input_handler);
++    }
++
++    pub(crate) fn take_input_handler_inner(&self) -> Option<PlatformInputHandler> {
++        // Don't clear `last_ime_state` here — GPUI runs a take/set cycle on
++        // every paint, so resetting per-frame would defeat diff-based delta
++        // application in `dispatch_text_event`. The state is reset instead
++        // when the soft keyboard transitions hidden in
++        // [`Self::reconcile_keyboard`].
++        self.state.borrow_mut().input_handler.take()
++    }
++
++    /// Sync the soft-keyboard visibility with whatever input handler the
++    /// last fully-drawn frame ended up registering. Called once per
++    /// run-loop iteration from `AndroidPlatform::run`, *after*
++    /// `dispatch_request_frame` has had a chance to push GPUI through its
++    /// `take → draw → set` cycle. Without this debouncer the IME would
++    /// pop and dismiss on every frame.
++    pub(crate) fn reconcile_keyboard(&self) {
++        let want_visible = self.state.borrow().input_handler.is_some();
++        let already_visible = self.state.borrow().keyboard_visible;
++        // Drain the widget-supplied IME descriptor every iteration so that
++        // focus-switching between e.g. a text field and a number field
++        // updates the keyboard layout even when the IME was already up
++        // (which short-circuits the visibility-transition branch below).
++        let Some(app) = super::android_app() else {
++            return;
++        };
++        let requested = self
++            .state
++            .borrow_mut()
++            .pending_editor_info
++            .take()
++            .or_else(super::ime::take_requested_ime_type);
++        if let Some((input_type, action)) = requested {
++            app.set_ime_editor_info(input_type, action, ImeOptions::IME_FLAG_NO_FULLSCREEN);
++            // Editor-info changes alone are silently ignored by Samsung's
++            // IME (and others) until `InputMethodManager.restartInput`
++            // runs — without this call, switching from a text field to a
++            // number field while the keyboard is up wouldn't change the
++            // keyboard layout. Cheap to call always; restartInput on a
++            // visible IME is what natively-built EditTexts do too.
++            super::ime::restart_input(&app);
++        }
++        if want_visible == already_visible {
++            if want_visible {
++                self.resync_ime(&app);
++            }
++            return;
++        }
++        if want_visible {
++            if requested.is_none() {
++                let (input_type, action, options) = super::ime::default_descriptor();
++                app.set_ime_editor_info(input_type, action, options);
++            }
++            app.show_soft_input(false);
++            // Sync the IME's view of the editor with what the input handler
++            // thinks is current. Without this the IME starts with an empty
++            // buffer and the first delta would replace position 0 — even if
++            // the editor's cursor is somewhere else entirely.
++            self.push_editor_state_to_ime(&app);
++        } else {
++            app.hide_soft_input(false);
++            // Forget the IME's last state so the next time the keyboard
++            // pops we re-baseline against the editor's *then-current* text
++            // rather than diffing against a stale buffer.
++            self.state.borrow_mut().last_ime_state = None;
++        }
++        self.state.borrow_mut().keyboard_visible = want_visible;
++    }
++
++    /// The editor's text and selection as the IME's `TextInputState`, read from the input handler.
++    fn editor_state(&self) -> Option<TextInputState> {
++        // Move the handler out while asking it: its foreground-executor re-entry can borrow
++        // `state`.
++        let mut handler = self.state.borrow_mut().input_handler.take();
++        let handler_ref = handler.as_mut()?;
++        let selection = handler_ref.selected_text_range(true).map(|s| s.range).unwrap_or(0..0);
++        let mut adjusted: Option<Range<usize>> = None;
++        let text = handler_ref.text_for_range(0..usize::MAX, &mut adjusted).unwrap_or_default();
++        self.state.borrow_mut().input_handler = handler;
++        let utf16_total = utf16_len(&text);
++        Some(TextInputState {
++            text,
++            selection: TextSpan {
++                start: selection.start.min(utf16_total),
++                end: selection.end.min(utf16_total),
++            },
++            compose_region: None,
++        })
++    }
++
++    /// Send the editor's current text + selection to the IME so subsequent `TextInputState`
++    /// deliveries diff against a known baseline.
++    fn push_editor_state_to_ime(&self, app: &android_activity::AndroidApp) {
++        let Some(pushed) = self.editor_state() else { return };
++        let snapshot = TextInputStateSnapshot::from(&pushed);
++        app.set_text_input_state(pushed);
++        // Our own push is the new "last delivery", so the IME's echo diffs to a no-op.
++        self.state.borrow_mut().last_ime_state = Some(snapshot);
++    }
++
++    /// While the keyboard is up, the editor may move under the IME: a tap moves the caret, the
++    /// focus moves to another block. Typing then diffs against the IME's stale buffer and lands
++    /// in the wrong place, so when the editor's text or selection differs from the last state the
++    /// IME and the editor agreed on (and nothing is being composed), push the editor's.
++    fn resync_ime(&self, app: &android_activity::AndroidApp) {
++        let Some(last) = self.state.borrow().last_ime_state.clone() else { return };
++        if last.compose_range().is_some() {
++            return;
++        }
++        let Some(now) = self.editor_state() else { return };
++        if TextInputStateSnapshot::from(&now) != last {
++            let snapshot = TextInputStateSnapshot::from(&now);
++            app.set_text_input_state(now);
++            self.state.borrow_mut().last_ime_state = Some(snapshot);
++        }
++    }
++}
++
++impl AndroidWindow {
++    /// Maps the focused text region's configuration onto an Android `InputType` and IME
++    /// action; `reconcile_keyboard` applies it (and restarts the IME connection).
++    pub(crate) fn set_text_input_configuration_inner(&self, configuration: &TextInputConfiguration) {
++        use android_activity::input::{InputType, TextInputAction};
++        use gpui::{Autocapitalize, TextInputAction as Action};
++        let mut input_type = InputType::TYPE_CLASS_TEXT | InputType::TYPE_TEXT_FLAG_MULTI_LINE;
++        if configuration.autocorrect {
++            input_type |= InputType::TYPE_TEXT_FLAG_AUTO_CORRECT;
++        }
++        if !configuration.suggestions {
++            input_type |= InputType::TYPE_TEXT_FLAG_NO_SUGGESTIONS;
++        }
++        input_type |= match configuration.autocapitalize {
++            Autocapitalize::None => InputType::empty(),
++            Autocapitalize::Words => InputType::TYPE_TEXT_FLAG_CAP_WORDS,
++            Autocapitalize::Sentences => InputType::TYPE_TEXT_FLAG_CAP_SENTENCES,
++            Autocapitalize::Characters => InputType::TYPE_TEXT_FLAG_CAP_CHARACTERS,
++        };
++        let action = match configuration.input_action {
++            Action::Done => TextInputAction::Done,
++            Action::Go => TextInputAction::Go,
++            Action::Next => TextInputAction::Next,
++            Action::Previous => TextInputAction::Previous,
++            Action::Search => TextInputAction::Search,
++            Action::Send => TextInputAction::Send,
++            _ => TextInputAction::None,
++        };
++        self.state.borrow_mut().pending_editor_info = Some((input_type, action));
++    }
++}
++
++/// Compute the UTF-16 range in `old` and the replacement text such that
++/// applying `replace_text_in_range(diff_range, inserted)` to a document
++/// equal to `old` produces `new`. Operates in UTF-16 code units because
++/// that's the unit `PlatformInputHandler` ranges are documented in (matches
++/// macOS's `NSTextInputClient` and the Android `CharSequence` surface that
++/// android-activity's `TextSpan` indexes into).
++fn utf16_diff(old: &str, new: &str) -> (Range<usize>, String) {
++    let old_u16: Vec<u16> = old.encode_utf16().collect();
++    let new_u16: Vec<u16> = new.encode_utf16().collect();
++    let prefix = old_u16
++        .iter()
++        .zip(new_u16.iter())
++        .take_while(|(a, b)| a == b)
++        .count();
++    let suffix = old_u16[prefix..]
++        .iter()
++        .rev()
++        .zip(new_u16[prefix..].iter().rev())
++        .take_while(|(a, b)| a == b)
++        .count();
++    let old_end = old_u16.len() - suffix;
++    let new_end = new_u16.len() - suffix;
++    let inserted = String::from_utf16(&new_u16[prefix..new_end]).unwrap_or_default();
++    (prefix..old_end, inserted)
++}
++
++fn utf16_len(text: &str) -> usize {
++    text.encode_utf16().count()
++}
++
++/// Invoke a callback on the window's `WindowCallbacks` while making sure no
++/// `state` borrow is live. The user-supplied callback may re-enter the
++/// window's `PlatformWindow` methods, which all read `self.state`; without
++/// this scoping pattern those re-entries would panic with
++/// "RefCell already mutably borrowed".
++fn invoke_callback(window: &AndroidWindow, f: impl FnOnce(&mut WindowCallbacks)) {
++    debug_assert!(window.state.try_borrow().is_ok());
++    let mut callbacks = window.callbacks.borrow_mut();
++    f(&mut callbacks);
++}
++
++impl HasWindowHandle for AndroidWindow {
++    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
++        // We cannot return a borrowed handle that survives across the lock
++        // guard's drop; for the common cases (wgpu builds the surface inside
++        // `attach_surface`) callers don't need this. Return `Unavailable` so
++        // misuse fails loudly instead of silently dangling.
++        Err(HandleError::Unavailable)
++    }
++}
++
++impl HasDisplayHandle for AndroidWindow {
++    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
++        // SAFETY: same as `impl HasDisplayHandle for WindowSurface` —
++        // Android's display handle is a zero-sized marker with no
++        // resource attached, so the borrow lifetime is trivially valid.
++        Ok(unsafe {
++            DisplayHandle::borrow_raw(RawDisplayHandle::Android(AndroidDisplayHandle::new()))
++        })
++    }
++}
++
++impl PlatformWindow for AndroidWindow {
++    fn bounds(&self) -> Bounds<Pixels> {
++        self.state.borrow().bounds
++    }
++
++    fn is_maximized(&self) -> bool {
++        true
++    }
++
++    fn window_bounds(&self) -> WindowBounds {
++        WindowBounds::Fullscreen(self.bounds())
++    }
++
++    fn content_size(&self) -> Size<Pixels> {
++        self.bounds().size
++    }
++
++    fn resize(&mut self, _size: Size<Pixels>) {
++        // Android decides window size — we cannot resize on demand. Recorded
++        // for symmetry with the trait but otherwise a no-op.
++    }
++
++    fn scale_factor(&self) -> f32 {
++        self.state.borrow().scale_factor
++    }
++
++    fn appearance(&self) -> WindowAppearance {
++        self.state.borrow().appearance
++    }
++
++    fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
++        Some(self.display.clone())
++    }
++
++    fn mouse_position(&self) -> Point<Pixels> {
++        self.state.borrow().mouse_position
++    }
++
++    fn modifiers(&self) -> Modifiers {
++        self.state.borrow().modifiers
++    }
++
++    fn capslock(&self) -> Capslock {
++        self.state.borrow().capslock
++    }
++
++    fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
++        self.set_input_handler_inner(input_handler);
++    }
++
++    fn take_input_handler(&mut self) -> Option<PlatformInputHandler> {
++        self.take_input_handler_inner()
++    }
++
++    fn prompt(
++        &self,
++        _level: PromptLevel,
++        _msg: &str,
++        _detail: Option<&str>,
++        _answers: &[PromptButton],
++    ) -> Option<futures::channel::oneshot::Receiver<usize>> {
++        None
++    }
++
++    fn activate(&self) {
++        self.state.borrow_mut().is_active = true;
++    }
++
++    fn is_active(&self) -> bool {
++        self.state.borrow().is_active
++    }
++
++    fn is_hovered(&self) -> bool {
++        self.state.borrow().is_hovered
++    }
++
++    fn background_appearance(&self) -> WindowBackgroundAppearance {
++        WindowBackgroundAppearance::Opaque
++    }
++
++    fn set_title(&mut self, title: &str) {
++        self.state.borrow_mut().title = title.to_owned();
++    }
++
++    fn set_background_appearance(&self, _background_appearance: WindowBackgroundAppearance) {}
++
++    fn minimize(&self) {}
++
++    fn zoom(&self) {}
++
++    fn toggle_fullscreen(&self) {}
++
++    fn is_fullscreen(&self) -> bool {
++        true
++    }
++
++    fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
++        self.callbacks.borrow_mut().request_frame = Some(callback);
++    }
++
++    fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
++        self.callbacks.borrow_mut().input = Some(callback);
++    }
++
++    fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
++        self.callbacks.borrow_mut().active_status_change = Some(callback);
++    }
++
++    fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>) {
++        self.callbacks.borrow_mut().hover_status_change = Some(callback);
++    }
++
++    fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>) {
++        self.callbacks.borrow_mut().resize = Some(callback);
++    }
++
++    fn on_moved(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().moved = Some(callback);
++    }
++
++    fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>) {
++        self.callbacks.borrow_mut().should_close = Some(callback);
++    }
++
++    fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
++        self.callbacks.borrow_mut().hit_test_window_control = Some(callback);
++    }
++
++    fn on_close(&self, callback: Box<dyn FnOnce()>) {
++        self.callbacks.borrow_mut().close = Some(callback);
++    }
++
++    fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().appearance_changed = Some(callback);
++    }
++
++    fn draw(&self, scene: &Scene) {
++        if !self.surface_alive.get() {
++            return;
++        }
++        if let Some(renderer) = self.state.borrow_mut().renderer.as_mut() {
++            renderer.draw(scene);
++        }
++    }
++
++    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
++        // `sprite_atlas` is initialised in the `WindowState` constructor with
++        // a `NoopAtlas`, so this `unwrap_or_else` arm should never fire.
++        // Keep it as a safety net — a panic here would tear down the JVM
++        // process during early window bring-up.
++        self.state
++            .borrow()
++            .sprite_atlas
++            .clone()
++            .unwrap_or_else(|| Arc::new(NoopAtlas) as Arc<dyn PlatformAtlas>)
++    }
++
++    fn is_subpixel_rendering_supported(&self) -> bool {
++        self.state
++            .borrow()
++            .renderer
++            .as_ref()
++            .map(|r| r.supports_dual_source_blending())
++            .unwrap_or(false)
++    }
++
++    fn gpu_specs(&self) -> Option<GpuSpecs> {
++        self.state.borrow().gpu_specs.clone()
++    }
++
++    fn update_ime_position(&self, bounds: Bounds<Pixels>) {
++        // We can't push a cursor-anchor rect to the IME (GameActivity has
++        // no Rust-visible View handle), but we *can* use this to remember
++        // where the focused field sits so the run loop can keep it visible
++        // when the keyboard appears.
++        self.state.borrow_mut().focused_field_bottom_y = Some(bounds.bottom());
++    }
++
++    fn set_text_input_configuration(&mut self, configuration: TextInputConfiguration) {
++        self.set_text_input_configuration_inner(&configuration);
++    }
++
++    fn visibility(&self) -> WindowVisibility {
++        self.state.borrow().visibility
++    }
++
++    fn on_visibility_change(&self, callback: Box<dyn FnMut(WindowVisibility)>) {
++        self.callbacks.borrow_mut().visibility_change = Some(callback);
++    }
++
++    fn on_display_changed(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().display_changed = Some(callback);
++    }
++
++    fn insets(&self) -> WindowInsets {
++        self.state.borrow().insets.clone()
++    }
++
++    fn on_insets_changed(&self, callback: Box<dyn FnMut(WindowInsets)>) {
++        self.callbacks.borrow_mut().insets_changed = Some(callback);
++    }
++
++    fn set_back_handler(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().back = Some(callback);
++    }
++
++    fn set_back_enabled(&self, enabled: bool) {
++        self.state.borrow_mut().back_enabled = enabled;
++    }
++
++    fn show_soft_keyboard(&self) {
++        if let Some(app) = super::android_app() {
++            app.show_soft_input(false);
++        }
++    }
++
++    fn hide_soft_keyboard(&self) {
++        if let Some(app) = super::android_app() {
++            app.hide_soft_input(false);
++        }
++    }
++
++    fn play_system_bell(&self) {
++        if let Some(app) = super::android_app() {
++            super::bell::ring(&app);
++        }
++    }
++}
+diff --git a/crates/gpui_platform_android/src/gpui_platform_android.rs b/crates/gpui_platform_android/src/gpui_platform_android.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..414fda31900706c5a975d2e4f97c2ea982170fcb
+--- /dev/null
++++ b/crates/gpui_platform_android/src/gpui_platform_android.rs
+@@ -0,0 +1,120 @@
++//! GPUI platform implementation for Android.
++//!
++//! `gpui_android` is the Android equivalent of [`gpui_macos`], [`gpui_linux`]
++//! and [`gpui_windows`]: it implements GPUI's [`Platform`], [`PlatformWindow`],
++//! [`PlatformDispatcher`], [`PlatformDisplay`], [`PlatformAtlas`],
++//! [`PlatformKeyboardLayout`] and [`PlatformTextSystem`] traits on top of
++//! [`android-activity`](https://crates.io/crates/android-activity)'s
++//! `GameActivity` backend, [`wgpu`] over Vulkan, and `cosmic-text` driven
++//! through `/system/fonts`.
++//!
++//! # Architecture
++//!
++//! - **Bootstrap.** Your app's `cdylib` exposes
++//!   `#[unsafe(no_mangle)] fn android_main(app: AndroidApp)` (the symbol the
++//!   `android-activity` `GameActivity` glue spawns once the JVM thread is
++//!   ready). Inside it you call [`set_android_app`] to register the activity
++//!   handle, then run [`gpui_platform::application`] as on every other
++//!   platform.
++//! - **Surface lifecycle.** Android can revoke the underlying
++//!   `ANativeWindow` at any time (rotation, fold, app switch). The platform
++//!   listens for `MainEvent::InitWindow` / `TerminateWindow`, attaches /
++//!   detaches the [`gpui_renderer_wgpu::WgpuRenderer`] synchronously, and gates every
++//!   `draw` call on a `surface_alive` flag so a redraw arriving after the
++//!   surface is gone cannot crash the GPU.
++//! - **Input routing.** Touch events are mapped to
++//!   [`PlatformInput::MouseDown`], [`MouseMove`] and [`MouseUp`] with
++//!   [`MouseButton::Left`], so any GPUI element that already responds to a
++//!   click handler responds to a finger tap. Hardware keys translate via a
++//!   keycode table; soft-keyboard input flows through the IME's
++//!   `TextInputState` straight into the focused [`PlatformInputHandler`].
++//! - **Fonts.** `fontdb` 0.23 has no Android branch in
++//!   `load_system_fonts()`, so [`AndroidPlatform`] manually walks
++//!   `/system/fonts/`, `/data/fonts/` and `/product/fonts/` at startup and
++//!   registers every TrueType/OpenType file with `cosmic-text`.
++//! - **JNI.** Clipboard, system intents (`open_url`, `reveal_path`,
++//!   credentials in `AndroidKeyStore`) all go through raw JNI calls, no
++//!   Java/Kotlin shim required beyond a 10-line `GameActivity` subclass that
++//!   `loadLibrary("…")`s your `.so`.
++//!
++//! # Crate is empty on non-Android targets
++//!
++//! The crate body is gated behind `cfg(target_os = "android")`, so on macOS,
++//! Linux, Windows and wasm builds it produces an empty rlib. That keeps the
++//! workspace buildable everywhere without conditional dependencies in
++//! consumers.
++//!
++//! # Quick start (in your app's `lib.rs`)
++//!
++//! ```ignore
++//! #[unsafe(no_mangle)]
++//! fn android_main(app: gpui_platform_android::AndroidApp) {
++//!     android_logger::init_once(
++//!         android_logger::Config::default()
++//!             .with_max_level(log::LevelFilter::Info),
++//!     );
++//!     gpui_platform_android::set_android_app(app);
++//!
++//!     gpui_platform::application().run(|cx: &mut gpui::App| {
++//!         cx.open_window(
++//!             gpui::WindowOptions::default(),
++//!             |_, cx| cx.new(|_| MyRoot::new()),
++//!         )
++//!         .unwrap();
++//!         cx.activate(true);
++//!     });
++//! }
++//! ```
++//!
++//! Pair that with `crate-type = ["cdylib"]` in `Cargo.toml`, a tiny
++//! `GameActivity` subclass that runs `System.loadLibrary("your_lib")`, and
++//! the manifest entries described in `crates/gpui_platform_android/SETUP.md`.
++//!
++//! [`Platform`]: gpui::Platform
++//! [`PlatformWindow`]: gpui::PlatformWindow
++//! [`PlatformDispatcher`]: gpui::PlatformDispatcher
++//! [`PlatformDisplay`]: gpui::PlatformDisplay
++//! [`PlatformAtlas`]: gpui::PlatformAtlas
++//! [`PlatformKeyboardLayout`]: gpui::PlatformKeyboardLayout
++//! [`PlatformTextSystem`]: gpui::PlatformTextSystem
++//! [`PlatformInputHandler`]: gpui::PlatformInputHandler
++//! [`PlatformInput::MouseDown`]: gpui::PlatformInput::MouseDown
++//! [`MouseButton::Left`]: gpui::MouseButton::Left
++//! [`MouseMove`]: gpui::PlatformInput::MouseMove
++//! [`MouseUp`]: gpui::PlatformInput::MouseUp
++//! [`gpui_macos`]: https://docs.rs/gpui_macos
++//! [`gpui_linux`]: https://docs.rs/gpui_linux
++//! [`gpui_windows`]: https://docs.rs/gpui_windows
++//! [`gpui_platform::application`]: https://docs.rs/gpui_platform/latest/gpui_platform/fn.application.html
++#![cfg(target_os = "android")]
++#![warn(missing_docs)]
++
++mod android;
++
++pub use android::{
++    AndroidPlatform, android_app, current_platform, ime, keyboard_bottom_inset, pick_directory,
++    pick_files, pick_images, request_ime_input_type, set_android_app,
++};
++
++/// Run JNI code on the current thread with the activity (the app's own bridges: power state,
++/// the Storage Access Framework tree walker). Not part of Zed's PR; see vendor patch 0061.
++pub use android::{java_string_to_rust, with_activity};
++
++/// The `jni` crate this backend is built with, so the app's JNI calls use the same types.
++pub use jni;
++
++/// Re-exported from [`android_activity::input`] so consumers can pass an
++/// `InputType` to [`request_ime_input_type`] without having to add
++/// `android-activity` to their own `Cargo.toml`.
++pub use android_activity::input::{ImeOptions, InputType, TextInputAction};
++
++/// Re-export of [`android_activity::AndroidApp`] so applications don't have
++/// to add `android-activity` to their `Cargo.toml` directly when wiring up
++/// `android_main`.
++///
++/// `AndroidApp` is a cheaply-clonable handle to the activity's native
++/// state: lifecycle events, input queue, clipboard interop, IME state and
++/// (most importantly) the `NativeWindow` to render into. After
++/// [`set_android_app`] has been called, [`android_app`] hands you a clone
++/// from anywhere in the process.
++pub use android_activity::AndroidApp;
