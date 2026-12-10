@@ -1,0 +1,385 @@
+Android asks the panel for its top rate while it animates and releases it at rest
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/src/display_rate.rs b/crates/gpui/src/display_rate.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..01fea7815f87552462f1bb0d43a7c708549b5b62
+--- /dev/null
++++ b/crates/gpui/src/display_rate.rs
+@@ -0,0 +1,27 @@
++//! delu: the refresh rate the display is *actually* running at.
++//!
++//! A platform knows both numbers and they are not the same one: a 120 Hz phone can sit at 60,
++//! because the system picked the mode, the panel's LTPO governor idled down, or an OEM layer
++//! ignored the app's vote. The app's frame budget and its animations want the top rate (that is
++//! `PlatformDisplay::refresh_interval`); the diagnosis wants the active one, so the Perf HUD can
++//! show both. The platform publishes it, nothing else writes it.
++//!
++//! Stored as millihertz in one atomic, `0` for "not reported yet".
++
++use std::sync::atomic::{AtomicU32, Ordering};
++
++static PANEL_MHZ: AtomicU32 = AtomicU32::new(0);
++
++/// Publishes the display's active rate (`None` when the platform cannot tell).
++pub fn set_panel_refresh_hz(hz: Option<f32>) {
++    let millihertz = hz
++        .filter(|hz| hz.is_finite() && (1.0..=1000.0).contains(hz))
++        .map_or(0, |hz| (hz * 1000.0) as u32);
++    PANEL_MHZ.store(millihertz, Ordering::Relaxed);
++}
++
++/// The display's active rate, once a platform has published one.
++pub fn panel_refresh_hz() -> Option<f32> {
++    let millihertz = PANEL_MHZ.load(Ordering::Relaxed);
++    (millihertz > 0).then(|| millihertz as f32 / 1000.0)
++}
+diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+index a67a603915b629ae2475545d59e716a1904a0772..0c089347c7108b257a81073bfc9e74256ebbe794 100644
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -32,6 +32,8 @@ mod asset_cache;
+ mod assets;
+ mod bounds_tree;
+ mod color;
++/// delu: the display's active refresh rate, published by the platform (see the module docs).
++pub mod display_rate;
+ mod element;
+ mod elements;
+ mod executor;
+diff --git a/crates/gpui_platform_android/src/android/display.rs b/crates/gpui_platform_android/src/android/display.rs
+index 97a1992b8ded47960ed225d52363b4e3301b3a3e..2b0434f789ccc5908abec71270b632e26de73e6a 100644
+--- a/crates/gpui_platform_android/src/android/display.rs
++++ b/crates/gpui_platform_android/src/android/display.rs
+@@ -48,14 +48,34 @@ pub extern "system" fn Java_dev_zed_gpui_NativeBridge_setDisplayMaxRefreshRate(
+     set_max_refresh_hz(hz);
+ }
+ 
+-/// `ANativeWindow_setFrameRate` is API 30. The symbol is absent on older phones, where a direct
+-/// reference would keep the app from loading at all, so it is looked up on first use.
++/// The Java side's `dev.zed.gpui.NativeBridge.setPanelRefreshRate(float)`: the rate the display is
++/// running at, pushed once a second by the activity.
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_dev_zed_gpui_NativeBridge_setPanelRefreshRate(
++    _env: jni::sys::JNIEnv,
++    _class: jni::sys::jclass,
++    hz: jni::sys::jfloat,
++) {
++    set_panel_refresh_hz(hz);
++}
++
++/// `ANativeWindow_setFrameRate` is API 30 and `ANativeWindow_setFrameRateWithChangeStrategy` is
++/// API 31. Either symbol is absent on older phones, where a direct reference would keep the app
++/// from loading at all, so both are looked up on first use.
+ type SetFrameRate = unsafe extern "C" fn(*mut c_void, f32, i8) -> i32;
++type SetFrameRateWithStrategy = unsafe extern "C" fn(*mut c_void, f32, i8, i8) -> i32;
+ 
+ const RTLD_NOW: i32 = 2;
+-/// `ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT`: UI content, and the system may choose a
+-/// different rate to save power.
++/// `ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT`: the system may choose a different rate.
+ const FRAME_RATE_COMPATIBILITY_DEFAULT: i8 = 0;
++/// `ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_AT_LEAST`: the NDK's value for "UIs, animations,
++/// scrolling and anything that is not a game or video". `FIXED_SOURCE` is documented for video,
++/// where the content cannot be pulled down to another rate.
++const FRAME_RATE_COMPATIBILITY_AT_LEAST: i8 = 2;
++/// `ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS`: switch even when the transition is not seamless.
++/// Sitting at 60 Hz on a 120 Hz panel is a visible smoothness loss, so a switch is worth one
++/// transient flicker.
++const CHANGE_FRAME_RATE_ALWAYS: i8 = 1;
+ 
+ #[link(name = "dl")]
+ unsafe extern "C" {
+@@ -63,6 +83,26 @@ unsafe extern "C" {
+     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+ }
+ 
++fn set_frame_rate_strategy_symbol() -> Option<SetFrameRateWithStrategy> {
++    static SYMBOL: OnceLock<Option<SetFrameRateWithStrategy>> = OnceLock::new();
++    *SYMBOL.get_or_init(|| {
++        // SAFETY: libandroid.so is loaded in every Android process, the literals outlive the
++        // calls, and the handle stays open for the life of the process. The cast only runs when
++        // dlsym found the symbol, whose signature is the NDK's API 31 entry point.
++        unsafe {
++            let handle = dlopen(c"libandroid.so".as_ptr(), RTLD_NOW);
++            if handle.is_null() {
++                return None;
++            }
++            let symbol =
++                dlsym(handle, c"ANativeWindow_setFrameRateWithChangeStrategy".as_ptr());
++            (!symbol.is_null()).then(|| {
++                std::mem::transmute::<*mut c_void, SetFrameRateWithStrategy>(symbol)
++            })
++        }
++    })
++}
++
+ fn set_frame_rate_symbol() -> Option<SetFrameRate> {
+     static SYMBOL: OnceLock<Option<SetFrameRate>> = OnceLock::new();
+     *SYMBOL.get_or_init(|| {
+@@ -80,28 +120,90 @@ fn set_frame_rate_symbol() -> Option<SetFrameRate> {
+     })
+ }
+ 
+-/// Ask the compositor to run this surface at the display's top rate (API 30 and up). `DEFAULT`
+-/// compatibility is the documented hint for UI content: the system owns the mode switch and may
+-/// still choose a lower rate to save power. Called when a surface attaches; the vote ends with
+-/// the surface, so a paused app holds no high-rate request.
+-pub(crate) fn request_max_frame_rate(native_window: &NativeWindow) {
+-    let Some(hz) = max_refresh_hz() else {
+-        return;
++/// What the app is asking the compositor for.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum FrameRate {
++    /// Frames are being produced (a scroll, a gesture, an animation): run the panel at its top
++    /// rate, even if the display would otherwise stay at 60.
++    Max,
++    /// Nothing is moving: drop the request so the panel can go back to its default rate and the
++    /// LTPO panel can idle down.
++    Idle,
++}
++
++/// Asks the compositor for `request` on this surface and returns what it answered (0 is success;
++/// a negative errno means this device or platform level does not carry frame-rate requests).
++///
++/// `Max` votes for the panel's top rate with `AT_LEAST` compatibility and `ALWAYS` strategy: the
++/// NDK documents `AT_LEAST` for UIs, animations and scrolling, and a non-seamless switch is
++/// preferable to sitting at half the panel's rate. `Idle` clears the vote (rate 0), which the
++/// header documents as "clears the frame rate which is set for this window".
++pub(crate) fn request_frame_rate(native_window: &NativeWindow, request: FrameRate) -> i32 {
++    let hz = match request {
++        FrameRate::Max => max_refresh_hz().unwrap_or(60.0),
++        FrameRate::Idle => 0.0,
+     };
++    let window = native_window.ptr().as_ptr().cast();
++    if let Some(set_frame_rate) = set_frame_rate_strategy_symbol() {
++        // SAFETY: the window is alive for the call (the caller holds it), and the signature is
++        // ANativeWindow_setFrameRateWithChangeStrategy's from API 31.
++        return unsafe {
++            set_frame_rate(
++                window,
++                hz,
++                FRAME_RATE_COMPATIBILITY_AT_LEAST,
++                CHANGE_FRAME_RATE_ALWAYS,
++            )
++        };
++    }
+     let Some(set_frame_rate) = set_frame_rate_symbol() else {
+-        return;
++        return -1;
+     };
+-    // SAFETY: the window is alive for the call (the caller holds it), and the signature is
+-    // ANativeWindow_setFrameRate's from API 30.
+-    let status = unsafe {
+-        set_frame_rate(
+-            native_window.ptr().as_ptr().cast(),
+-            hz,
+-            FRAME_RATE_COMPATIBILITY_DEFAULT,
+-        )
++    // SAFETY: as above, with ANativeWindow_setFrameRate's API 30 signature.
++    unsafe { set_frame_rate(window, hz, FRAME_RATE_COMPATIBILITY_AT_LEAST) }
++}
++
++/// The rate the display is *running* at, in millihertz, reported once a second by the activity
++/// (`NativeBridge.setPanelRefreshRate`). `0` until the first report. `max_refresh_hz` above is
++/// what the panel *can* do; this is what it is doing, which is what a smoothness problem is about.
++static PANEL_REFRESH_MHZ: AtomicU32 = AtomicU32::new(0);
++
++pub(crate) fn set_panel_refresh_hz(hz: f32) {
++    if hz.is_finite() && (1.0..=1000.0).contains(&hz) {
++        let millihertz = (hz * 1000.0) as u32;
++        let changed = PANEL_REFRESH_MHZ.swap(millihertz, Ordering::Relaxed) != millihertz;
++        // The Perf HUD reads this through GPUI; publishing it here keeps the Java-to-Rust hop the
++        // only place a display rate crosses threads.
++        gpui::display_rate::set_panel_refresh_hz(Some(hz));
++        if changed {
++            log::info!("panel refresh rate: {hz} Hz (max {:.0} Hz)", max_refresh_hz().unwrap_or(0.0));
++        }
++    }
++}
++
++/// The display's active rate in Hz, once the activity has reported one.
++pub(crate) fn panel_refresh_hz() -> Option<f32> {
++    let millihertz = PANEL_REFRESH_MHZ.load(Ordering::Relaxed);
++    (millihertz > 0).then(|| millihertz as f32 / 1000.0)
++}
++
++/// Asks the activity to prefer the display mode with the panel's top rate (`true`) or to give the
++/// preference back to the system (`false`). Some OEM layers (ColorOS among them) act only on the
++/// window's `preferredDisplayModeId`, not on the surface vote, so both are sent together.
++pub(crate) fn set_preferred_mode(fast: bool) {
++    let Some(app) = super::android_app() else {
++        return;
+     };
+-    if status != 0 {
+-        log::debug!("ANativeWindow_setFrameRate({hz}) failed: {status}");
++    if let Err(error) = super::with_activity(&app, |env, activity| {
++        env.call_method(
++            activity,
++            jni::jni_str!("setPreferredRefresh"),
++            jni::jni_sig!((boolean) -> void),
++            &[jni::objects::JValue::Bool(fast)],
++        )?;
++        Ok(())
++    }) {
++        log::debug!("setPreferredRefresh({fast}) failed: {error:#}");
+     }
+ }
+ 
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index ec7aa04e8c4b04ad74455365869056e472e82d18..701d5c5713ad1f40be1bd220ef3c3e6826da669e 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -3,7 +3,7 @@ use std::{
+     path::{Path, PathBuf},
+     rc::Rc,
+     sync::Arc,
+-    time::Duration,
++    time::{Duration, Instant},
+ };
+ 
+ use anyhow::Result;
+@@ -311,6 +311,12 @@ impl Platform for AndroidPlatform {
+         // 120 Hz phone at about 46 presents a second under a 2.9 ms frame. With no frame to draw,
+         // the loop blocks in the looper and no callback is posted at all.
+         let vsync = VsyncClock::new(app.create_waker());
++        // The frame-rate vote (delu 0114). While frames are being produced the compositor is asked
++        // for the panel's top rate and the activity for the top display mode; a second after the
++        // last of them the request is cleared so the panel can go back to its default rate and an
++        // LTPO panel can idle down. This is what a 60 Hz lock on a 120 Hz phone needs: the panel
++        // only goes to 120 when the app asks, and asking once at surface attach is not enough.
++        let mut fast_until: Option<Instant> = None;
+         // Whether a frame was drawn since the display last ticked. Input that arrives between
+         // ticks is drawn at once (once per tick), the way `gpui_macos`'s `draw_after_input`
+         // does: waiting for the callback would hold a keystroke or a finger's movement for a
+@@ -352,9 +358,19 @@ impl Platform for AndroidPlatform {
+             // a mailbox runnable or the frame callback, whichever comes first.
+             let mut due = launched && vsync.take_due();
+             drew_since_vsync &= !due;
++            // While a top-rate request is in force, wake once when it expires to release it; at
++            // rest afterwards the loop blocks with no timeout again (one wake-up per release, no
++            // heartbeat).
++            let mut timeout = if due { Some(Duration::ZERO) } else { None };
++            if let Some(until) = fast_until {
++                let wait = until
++                    .saturating_duration_since(Instant::now())
++                    .max(Duration::from_millis(1));
++                timeout = Some(timeout.map_or(wait, |timeout| timeout.min(wait)));
++            }
+             let mut should_quit = false;
+             let mut had_input = false;
+-            app.poll_events(if due { Some(Duration::ZERO) } else { None }, |event| match event {
++            app.poll_events(timeout, |event| match event {
+                 PollEvent::Wake => {}
+                 PollEvent::Timeout => {}
+                 PollEvent::Main(main_event) => {
+@@ -392,6 +408,26 @@ impl Platform for AndroidPlatform {
+                 window.reconcile_keyboard();
+                 drew_since_vsync = true;
+             }
++
++            // The display rate follows the work, with a second of slack so a gesture that pauses
++            // between moves does not flip the panel down and back up. Demand and input are this
++            // iteration's facts, not "a frame was drawn at some point": at rest both are false and
++            // the expired deadline is dropped, so the loop blocks again instead of spinning on it.
++            if launched && let Some(window) = self.window.borrow().as_ref() {
++                let now = Instant::now();
++                if window.has_frame_demand() || had_input {
++                    fast_until = Some(now + Duration::from_secs(1));
++                }
++                let fast = fast_until.is_some_and(|until| now < until);
++                if !fast {
++                    fast_until = None;
++                }
++                window.set_frame_rate(if fast {
++                    super::display::FrameRate::Max
++                } else {
++                    super::display::FrameRate::Idle
++                });
++            }
+         }
+ 
+         if let Some(mut quit) = self.callbacks.borrow_mut().quit.take() {
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index e2b0d5238426b21e7b9ef37465acd50c8f61be02..bc5c59734556ecdb675958a7c7a9ce342b93e261 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -239,6 +239,12 @@ pub(crate) struct AndroidWindow {
+     /// Wakes the app thread's looper when GPUI invalidates or presents outside a frame, so the
+     /// sleeping loop in `AndroidPlatform::run` is not left waiting for an unrelated event.
+     waker: Option<AndroidAppWaker>,
++    /// The frame-rate vote the app wants on the compositor: `Max` while frames are being
++    /// produced, `Idle` at rest. The platform loop drives it; a new surface starts at `Idle`
++    /// because the vote ends with the surface, then takes `desired` again on attach.
++    frame_rate: Cell<super::display::FrameRate>,
++    /// What was last sent to the *current* surface; `None` after an attach so it is re-sent.
++    frame_rate_sent: Cell<Option<super::display::FrameRate>>,
+ }
+ 
+ impl AndroidWindow {
+@@ -296,6 +302,8 @@ impl AndroidWindow {
+             surface: Mutex::new(None),
+             surface_alive: Cell::new(false),
+             frame_demand: Arc::new(AtomicBool::new(false)),
++            frame_rate: Cell::new(super::display::FrameRate::Idle),
++            frame_rate_sent: Cell::new(None),
+             waker: super::android_app().map(|app| app.create_waker()),
+             touches: RefCell::new(super::input::TouchTracker::default()),
+         }
+@@ -341,9 +349,10 @@ impl AndroidWindow {
+         native_window: NativeWindow,
+         physical_size: Size<DevicePixels>,
+     ) -> Result<()> {
+-        // delu 0107: ask the compositor for the panel's top rate, so a 120 Hz phone presents at
+-        // 120 while the app animates. No-op before Java reports the rate or below API 30.
+-        super::request_max_frame_rate(&native_window);
++        // delu 0114: the vote dies with the surface, so a new one starts by taking the app's
++        // current request again; the platform loop then raises it to the top rate while frames
++        // are produced and clears it at rest.
++        self.frame_rate_sent.set(None);
+         let surface = WindowSurface(native_window);
+         *self.surface.lock() = Some(surface.clone());
+         self.surface_alive.set(true);
+@@ -379,10 +388,42 @@ impl AndroidWindow {
+             state.gpu_specs = gpu_specs;
+         }
+         drop(state);
++        let request = self.frame_rate.get();
++        self.send_frame_rate(&surface, request);
+         self.set_visibility(WindowVisibility::Visible);
+         Ok(())
+     }
+ 
++    /// Asks the compositor for the display's top rate (`Max`) or clears the request (`Idle`), and
++    /// tells the activity to prefer the top display mode, which some OEM layers honour when they
++    /// ignore the surface vote. Idempotent: nothing is sent twice, and nothing at all while no
++    /// surface is alive.
++    pub(crate) fn set_frame_rate(&self, request: super::display::FrameRate) {
++        if self.frame_rate.get() == request {
++            return;
++        }
++        self.frame_rate.set(request);
++        let surface = self.surface.lock().clone();
++        if let Some(surface) = surface {
++            self.send_frame_rate(&surface, request);
++        }
++        // The window attribute is independent of the surface, so it follows the request even
++        // when no surface is attached.
++        super::display::set_preferred_mode(matches!(request, super::display::FrameRate::Max));
++    }
++
++    fn send_frame_rate(&self, surface: &WindowSurface, request: super::display::FrameRate) {
++        if self.frame_rate_sent.get() == Some(request) {
++            return;
++        }
++        self.frame_rate_sent.set(Some(request));
++        let status = super::display::request_frame_rate(&surface.0, request);
++        // One line per change, with the answer: a negative status is the signal that this device
++        // or platform level does not carry frame-rate requests, which is what a 60 Hz lock on a
++        // 120 Hz panel looks like from here.
++        log::info!("frame-rate vote {request:?}: status {status}");
++    }
++
+     /// Records a visibility change and tells GPUI (outside any state borrow).
+     fn set_visibility(&self, visibility: WindowVisibility) {
+         if std::mem::replace(&mut self.state.borrow_mut().visibility, visibility) == visibility {

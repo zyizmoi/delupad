@@ -1,0 +1,45 @@
+Windows: offscreen render_to_image outside tests
+
+The release self-test (src/selftest.rs) checks that the window draws and saves a
+PNG of a failing scenario through Window::render_offscreen. The D3D11 renderer (`gpui_renderer_d3d11`) already implements it; only the test-support gate kept it out of
+shipped builds, as on macOS before. Trial B: reimplemented against gpui_renderer_d3d11 + gpui_platform_windows (the old gpui_windows/directx_renderer.rs is gone), including the no-d3d11 stub.
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_windows/src/graphics.rs b/crates/gpui_platform_windows/src/graphics.rs
+index 8051572aa29ec7dbde6d4ff9d81c7d521b1b4d20..c17f5a02c3423ac42f672949660db9de573ed91d 100644
+--- a/crates/gpui_platform_windows/src/graphics.rs
++++ b/crates/gpui_platform_windows/src/graphics.rs
+@@ -61,7 +61,6 @@ mod unavailable {
+             match *self {}
+         }
+ 
+-        #[cfg(feature = "test-support")]
+         pub(crate) fn render_to_image(
+             &mut self,
+             _scene: &Scene,
+diff --git a/crates/gpui_platform_windows/src/window.rs b/crates/gpui_platform_windows/src/window.rs
+index 6d94c180ac68229d0d0dda55fbe472e0434d09c4..4d02655e45350a450e42ee279a80fc95879ab7e2 100644
+--- a/crates/gpui_platform_windows/src/window.rs
++++ b/crates/gpui_platform_windows/src/window.rs
+@@ -1054,7 +1054,7 @@ impl PlatformWindow for WindowsWindow {
+             .log_err();
+     }
+ 
+-    #[cfg(feature = "test-support")]
++    // delu: also outside tests, for the release self-test and scripted captures.
+     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+         self.state
+             .renderer
+diff --git a/crates/gpui_renderer_d3d11/src/directx_renderer.rs b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
+index 1d53a33f49d554ce92c2ba0f7d5c0d9027c9abce..3928b363baadaecc56ddfebafbc94f5b3abc9647 100644
+--- a/crates/gpui_renderer_d3d11/src/directx_renderer.rs
++++ b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
+@@ -530,7 +530,7 @@ impl D3D11Renderer {
+     /// goes through MetalRenderer; this is the Windows analogue). Draws into
+     /// the existing render target, copies it into a `D3D11_USAGE_STAGING`
+     /// texture, maps it, and converts BGRA to RGBA.
+-    #[cfg(feature = "test-support")]
++    // delu: also outside tests, for the release self-test and scripted captures.
+     pub fn render_to_image(
+         &mut self,
+         scene: &Scene,

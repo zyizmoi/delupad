@@ -1,0 +1,561 @@
+Android draws frames on the display's vsync, not on input events and a timer
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+index fc3089b083934882fa5ca3805b75cd0ddba49f13..f5db9f48651e73f2e570784d97bdbc683c8cf0a9 100644
+--- a/crates/gpui_platform_android/src/android.rs
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -18,6 +18,7 @@ mod keystore;
+ mod pickers;
+ mod platform;
+ mod text_system;
++mod vsync;
+ mod window;
+ 
+ pub use app::{android_app, set_android_app};
+@@ -27,6 +28,7 @@ pub use ime::{keyboard_bottom_inset, request_ime_input_type};
+ pub(crate) use insets::ime_bottom_inset_logical;
+ pub(crate) use text_system::AndroidTextSystem;
+ pub(crate) use keyboard::*;
++pub(crate) use vsync::VsyncClock;
+ pub use pickers::{pick_directory, pick_files, pick_images};
+ pub use jni_glue::{java_string_to_rust, with_activity};
+ pub use platform::AndroidPlatform;
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index 411f97f9c1b49b4ebe4a38380356320ae9b0d3ac..ec7aa04e8c4b04ad74455365869056e472e82d18 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -3,7 +3,7 @@ use std::{
+     path::{Path, PathBuf},
+     rc::Rc,
+     sync::Arc,
+-    time::{Duration, Instant},
++    time::Duration,
+ };
+ 
+ use anyhow::Result;
+@@ -19,7 +19,7 @@ use gpui_renderer_wgpu::GpuContext;
+ 
+ use super::{
+     AndroidDispatcher, AndroidDisplay, AndroidKeyboardLayout, AndroidWindow, MainThreadMailbox,
+-    android_app, clipboard, intents, keystore, pickers,
++    VsyncClock, android_app, clipboard, intents, keystore, pickers,
+ };
+ 
+ #[derive(Default)]
+@@ -303,12 +303,19 @@ impl Platform for AndroidPlatform {
+         // the loop can block indefinitely when nothing is happening.
+         self.main_mailbox.set_waker(app.create_waker());
+ 
+-        // Frame pacing (delu 0107). While GPUI keeps asking for frames (an animation or
+-        // next-frame callbacks), dispatch on a grid of the display's interval, so a 120 Hz phone
+-        // draws at 120. The grid advances by exactly one interval per frame, which keeps the
+-        // average rate right even though ALooper's timeout is whole milliseconds. No run means
+-        // no timeout at all: the loop sleeps in the looper until real work arrives (delu 0108).
+-        let mut next_frame: Option<Instant> = None;
++        // The display's frame clock (delu 0109). While GPUI has a frame to draw, the clock asks
++        // the compositor for the next vsync and the loop draws when it arrives, so frames land on
++        // the display's own grid at whatever rate the panel is running. Nothing is drawn on a
++        // timer and no deadline is computed from how long the last frame took: a frame that
++        // overruns loses its own slot instead of pushing the next one later, which is what kept a
++        // 120 Hz phone at about 46 presents a second under a 2.9 ms frame. With no frame to draw,
++        // the loop blocks in the looper and no callback is posted at all.
++        let vsync = VsyncClock::new(app.create_waker());
++        // Whether a frame was drawn since the display last ticked. Input that arrives between
++        // ticks is drawn at once (once per tick), the way `gpui_macos`'s `draw_after_input`
++        // does: waiting for the callback would hold a keystroke or a finger's movement for a
++        // whole refresh, and the frame is latched at the next vsync either way.
++        let mut drew_since_vsync = false;
+ 
+         loop {
+             // Drain anything queued via dispatch_on_main_thread before yielding
+@@ -325,46 +332,36 @@ impl Platform for AndroidPlatform {
+                 launched = true;
+             }
+ 
+-            // A window in the background follows GPUI's 33 ms inactive cap, not the panel's
+-            // rate: it must not hold 120 wake-ups a second while the user is elsewhere.
+-            let window_active = self
+-                .window
+-                .borrow()
+-                .as_ref()
+-                .is_none_or(|window| window.is_active());
+-            let frame_interval = self
+-                .active_display
+-                .refresh_interval()
+-                .unwrap_or(Duration::from_millis(16))
+-                .clamp(Duration::from_millis(4), Duration::from_millis(50));
+-            let frame_interval = if window_active {
+-                frame_interval
+-            } else {
+-                frame_interval.max(Duration::from_millis(33))
+-            };
+-            let pending_demand = self
+-                .window
+-                .borrow()
+-                .as_ref()
+-                .is_some_and(|window| window.has_frame_demand());
+-            // The display grid owns the wait while a run is under way; a demand that arrived
+-            // outside a frame (a pending effect) is served at once; otherwise nothing is due,
+-            // so block in the looper (`ALooper_pollOnce(-1)`) with no timeout. At idle that is
+-            // zero wake-ups: the app sleeps until input, a lifecycle event or the mailbox waker.
+-            let timeout = match next_frame {
+-                Some(due) => Some(poll_timeout(due.saturating_duration_since(Instant::now()))),
+-                None if pending_demand => Some(Duration::ZERO),
+-                None => None,
+-            };
++            // Ask for the next display frame while GPUI still has one to draw. `arm` is
++            // idempotent while a request is in flight, so an animation gets one callback per
++            // vsync and an idle window posts none. A window that is not focused asks on GPUI's
++            // 33 ms inactive cap instead of the panel's rate: it would otherwise wake the CPU
++            // sixty (or a hundred and twenty) times a second for draws GPUI then declines.
++            if launched
++                && let Some(window) = self.window.borrow().as_ref()
++                && window.has_frame_demand()
++            {
++                vsync.arm(
++                    (!window.is_active()).then_some(Duration::from_millis(33)),
++                );
++            }
+ 
++            // A frame the display already scheduled is drawn now, after a last non-blocking poll
++            // so this frame's input (which Android dispatches before the frame callback) is in
++            // it. With nothing scheduled the wait is the looper's own: input, a lifecycle event,
++            // a mailbox runnable or the frame callback, whichever comes first.
++            let mut due = launched && vsync.take_due();
++            drew_since_vsync &= !due;
+             let mut should_quit = false;
+-            app.poll_events(timeout, |event| match event {
++            let mut had_input = false;
++            app.poll_events(if due { Some(Duration::ZERO) } else { None }, |event| match event {
+                 PollEvent::Wake => {}
+                 PollEvent::Timeout => {}
+                 PollEvent::Main(main_event) => {
+                     if matches!(main_event, MainEvent::Destroy) {
+                         should_quit = true;
+                     } else if matches!(main_event, MainEvent::InputAvailable) {
++                        had_input = true;
+                         self.pump_input(&app);
+                     } else {
+                         self.handle_main_event(&app, main_event);
+@@ -372,40 +369,29 @@ impl Platform for AndroidPlatform {
+                 }
+                 _ => {}
+             });
+-
+-            // Drive `request_frame` so GPUI's internal dirty tracker can re-render after
+-            // `cx.notify()`. GPUI skips the actual draw when nothing has changed, and asks for
+-            // another frame through `schedule_frame` only while one is needed; the timeout above
+-            // turns that into the display's cadence.
+-            if launched {
+-                if let Some(window) = self.window.borrow().as_ref() {
+-                    let now = Instant::now();
+-                    if next_frame.is_none_or(|due| now >= due) {
+-                        window.dispatch_request_frame(RequestFrameOptions::default());
+-                        if window.take_frame_demand() {
+-                            // A run of frames (an animation): the next one is one display
+-                            // interval on the grid. A long frame skips its missed slots instead
+-                            // of presenting a burst to catch up.
+-                            let mut due = next_frame.unwrap_or(now) + frame_interval;
+-                            while due <= now {
+-                                due += frame_interval;
+-                            }
+-                            next_frame = Some(due);
+-                        } else {
+-                            // A lone frame is not paced, so the next input paints at once.
+-                            next_frame = None;
+-                        }
+-                    }
+-                    // After the frame has settled, reconcile the soft keyboard with whatever
+-                    // input handler GPUI ended up wanting registered (it takes and sets the
+-                    // handler on every paint; only the post-frame state is real focus).
+-                    window.reconcile_keyboard();
+-                }
++            if launched && vsync.take_due() {
++                due = true;
++                drew_since_vsync = false;
+             }
+ 
+             if should_quit || self.main_mailbox.is_stopped() {
+                 break;
+             }
++
++            let draw = due || (had_input && !drew_since_vsync);
++            if draw && let Some(window) = self.window.borrow().as_ref() {
++                // One frame per display frame. GPUI skips the draw when nothing is dirty, and
++                // asks for the next frame through `schedule_frame` only while one is needed.
++                // The demand belongs to this frame: clear it first, so whatever the draw asks
++                // for (the next frame of an animation) survives.
++                window.clear_frame_demand();
++                window.dispatch_request_frame(RequestFrameOptions::default());
++                // After the frame has settled, reconcile the soft keyboard with whatever input
++                // handler GPUI ended up wanting registered (it takes and sets the handler on
++                // every paint; only the post-frame state is real focus).
++                window.reconcile_keyboard();
++                drew_since_vsync = true;
++            }
+         }
+ 
+         if let Some(mut quit) = self.callbacks.borrow_mut().quit.take() {
+@@ -838,6 +824,16 @@ impl PlatformWindow for AndroidWindowHandle {
+     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
+         self.0.on_request_frame(callback)
+     }
++    // delu 0109: these two were not forwarded, so the trait defaults silently swallowed them and
++    // the platform never learned that a window needed a frame. `schedule_frame` left 0107's
++    // pacing grid with nothing to pace, and `frame_waker` left 0108's sleeping loop unwoken by
++    // an invalidation; frames could only follow input events.
++    fn schedule_frame(&self) {
++        self.0.schedule_frame()
++    }
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        self.0.frame_waker()
++    }
+     fn on_input(
+         &self,
+         callback: Box<dyn FnMut(gpui::PlatformInput) -> gpui::DispatchEventResult>,
+@@ -957,12 +953,3 @@ impl<T> ContextFor<T> for Option<T> {
+         self.ok_or_else(|| anyhow::anyhow!(msg))
+     }
+ }
+-
+-/// ALooper takes a whole-millisecond timeout. Round a wait up, so a sub-millisecond remainder
+-/// waits once instead of spinning at zero, and a 120 Hz grid (8.333 ms) alternates 9 and 8 ms
+-/// without drifting.
+-fn poll_timeout(wait: Duration) -> Duration {
+-    let millis = wait.as_millis() as u64;
+-    let rounded = (u128::from(millis) * 1_000_000 < wait.as_nanos()) as u64;
+-    Duration::from_millis(millis + rounded)
+-}
+diff --git a/crates/gpui_platform_android/src/android/vsync.rs b/crates/gpui_platform_android/src/android/vsync.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4df0d93e38782e46937987717d36b27f6432d12d
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/vsync.rs
+@@ -0,0 +1,255 @@
++//! delu 0109: the display's frame clock.
++//!
++//! One helper thread owns an [`ALooper`] and an `AChoreographer`, and wakes the app thread from
++//! the vsync callback. The run loop then draws the frame the compositor scheduled, once per
++//! display frame, instead of drawing on input events and guessing the next deadline from a timer.
++//!
++//! # Why a helper thread
++//!
++//! `AChoreographer` dispatches its callback through the *calling* thread's looper, and a source
++//! dispatched inside `ALooper_pollOnce` comes back to the caller as `ALOOPER_POLL_CALLBACK`.
++//! `android-activity` treats that as a spurious result and logs it at error level, so posting from
++//! the app thread would write a line per frame. The app thread's looper belongs to
++//! `android-activity` (its `poll_events` is the only way to pump the activity's events), so the
++//! clock gets a looper of its own. Flutter and Skia call Choreographer on a looper they own; this
++//! is the same arrangement with the looper one thread over.
++//!
++//! # Cost
++//!
++//! A callback is posted only while GPUI has a frame to draw, one at a time: an idle window posts
++//! nothing and the helper stays parked in `poll_once`, so it costs no wake-ups. While a run is
++//! under way it is one callback and one `wake()` of the app thread per display frame, at whatever
++//! rate the panel is actually running (60, 90 or 120 Hz), which the compositor decides.
++//!
++//! The callback arrives at the start of the frame (the NDK documents it as "when the application
++//! should begin rendering the next frame"); the frame drawn there is latched at the following
++//! vsync. A frame that overruns loses its own slot instead of pushing the next frame later,
++//! because the next deadline comes from the display, not from the end of the last draw.
++
++use std::{
++    ffi::c_void,
++    os::raw::c_long,
++    sync::{
++        Arc, OnceLock,
++        atomic::{AtomicBool, AtomicU32, Ordering},
++        mpsc,
++    },
++    thread::{self, JoinHandle},
++    time::Duration,
++};
++
++use android_activity::AndroidAppWaker;
++use ndk::looper::{ForeignLooper, ThreadLooper};
++
++/// `AChoreographer` is opaque to callers; the pointee is never touched.
++#[repr(C)]
++struct AChoreographer {
++    _private: [u8; 0],
++}
++
++/// `AChoreographer_frameCallback`: the frame's vsync time in `CLOCK_MONOTONIC` nanoseconds. The
++/// loop keeps its own `Instant`, so the value is unused (and `long` wraps on 32-bit builds).
++type FrameCallback = unsafe extern "C" fn(c_long, *mut c_void);
++
++// SAFETY: `libandroid.so` is loaded in every Android process, and both symbols are API 24 while
++// the app's minSdk is 26. `Choreographer` is only ever used on the helper thread below.
++#[link(name = "android")]
++unsafe extern "C" {
++    fn AChoreographer_getInstance() -> *mut AChoreographer;
++    fn AChoreographer_postFrameCallback(
++        choreographer: *mut AChoreographer,
++        callback: FrameCallback,
++        data: *mut c_void,
++    );
++    fn AChoreographer_postFrameCallbackDelayed(
++        choreographer: *mut AChoreographer,
++        callback: FrameCallback,
++        data: *mut c_void,
++        delay_millis: c_long,
++    );
++}
++
++struct Shared {
++    /// Wakes the app thread's `ALooper`; `None` only in the degraded clock.
++    waker: Option<AndroidAppWaker>,
++    /// The helper's looper, for waking it from the app thread. Set before `VsyncClock::new`
++    /// returns, so `arm` never sees a clock it cannot reach.
++    looper: OnceLock<ForeignLooper>,
++    /// The app thread asked for the next display frame.
++    requested: AtomicBool,
++    /// How long after the request the next frame callback is due, in milliseconds; `0` is the
++    /// next vsync. Written by `arm` before it wakes the helper, read by the helper.
++    delay_millis: AtomicU32,
++    /// A callback is in flight for that request.
++    armed: AtomicBool,
++    /// The display scheduled a frame since the app thread last looked.
++    due: AtomicBool,
++    /// Stop the helper.
++    stopped: AtomicBool,
++    /// No clock (no `AChoreographer`): `take_due` answers true so a draw still follows every
++    /// event that wakes the loop, as it did before delu 0109.
++    degraded: bool,
++}
++
++/// The display's frame clock. Dropping it stops the helper thread.
++pub(crate) struct VsyncClock {
++    shared: Arc<Shared>,
++    thread: Option<JoinHandle<()>>,
++}
++
++impl VsyncClock {
++    /// Starts the helper. `waker` is the app thread's looper waker, called once per frame.
++    pub(crate) fn new(waker: AndroidAppWaker) -> Self {
++        let shared = Arc::new(Shared {
++            waker: Some(waker),
++            looper: OnceLock::new(),
++            requested: AtomicBool::new(false),
++            delay_millis: AtomicU32::new(0),
++            armed: AtomicBool::new(false),
++            due: AtomicBool::new(false),
++            stopped: AtomicBool::new(false),
++            degraded: false,
++        });
++        let (ready_tx, ready_rx) = mpsc::sync_channel::<bool>(1);
++        let thread_shared = Arc::clone(&shared);
++        let thread = thread::Builder::new()
++            .name("gpui-vsync".to_owned())
++            .stack_size(64 * 1024)
++            .spawn(move || run(thread_shared, ready_tx));
++        match thread {
++            // The helper prepares its looper and asks for the Choreographer before replying, so
++            // the app thread never arms a clock that has nowhere to post.
++            Ok(thread) if ready_rx.recv().unwrap_or(false) => Self {
++                shared,
++                thread: Some(thread),
++            },
++            Ok(thread) => {
++                let _ = thread.join();
++                log::warn!("gpui: no AChoreographer on this platform; drawing on input events");
++                Self::degraded()
++            }
++            Err(error) => {
++                log::warn!("gpui: cannot start the vsync thread ({error}); drawing on input events");
++                Self::degraded()
++            }
++        }
++    }
++
++    /// A clock with no frame source: `take_due` is always true and `arm` does nothing.
++    fn degraded() -> Self {
++        Self {
++            shared: Arc::new(Shared {
++                waker: None,
++                looper: OnceLock::new(),
++                requested: AtomicBool::new(false),
++                delay_millis: AtomicU32::new(0),
++                armed: AtomicBool::new(false),
++                due: AtomicBool::new(true),
++                stopped: AtomicBool::new(true),
++                degraded: true,
++            }),
++            thread: None,
++        }
++    }
++
++    /// Asks for the next display frame. Idempotent while a request is in flight, so an animation
++    /// gets exactly one callback per vsync. `delay` postpones it, which the loop uses for a
++    /// window that is not focused: GPUI caps such a window at 30 fps, so holding the display's
++    /// full rate would only wake the CPU for draws it declines.
++    pub(crate) fn arm(&self, delay: Option<Duration>) {
++        let Some(looper) = self.shared.looper.get() else {
++            return;
++        };
++        let millis = delay.map_or(0, |delay| {
++            u32::try_from(delay.as_millis()).unwrap_or(u32::MAX)
++        });
++        // Write both before the wake, so a wake that arrives first still finds the request.
++        self.shared.delay_millis.store(millis, Ordering::Relaxed);
++        self.shared.requested.store(true, Ordering::Release);
++        looper.wake();
++    }
++
++    /// Whether the display scheduled a frame since the last call.
++    pub(crate) fn take_due(&self) -> bool {
++        if self.shared.degraded {
++            return true;
++        }
++        self.shared.due.swap(false, Ordering::AcqRel)
++    }
++}
++
++impl Drop for VsyncClock {
++    fn drop(&mut self) {
++        self.shared.stopped.store(true, Ordering::Release);
++        if let Some(looper) = self.shared.looper.get() {
++            looper.wake();
++        }
++        if let Some(thread) = self.thread.take() {
++            // The helper returns on the wake above. A callback still queued when it stops is
++            // never dispatched, and `Shared` outlives this join either way.
++            let _ = thread.join();
++        }
++    }
++}
++
++/// The helper thread: wait for a request, post one frame callback, block.
++fn run(shared: Arc<Shared>, ready: mpsc::SyncSender<bool>) {
++    let looper = ThreadLooper::prepare();
++    let foreign = ForeignLooper::for_thread();
++    // SAFETY: the looper belongs to this thread for the whole of `run`, and Choreographer binds to
++    // the calling thread's looper. A null pointer is the NDK's "this thread has no looper".
++    let choreographer = unsafe { AChoreographer_getInstance() };
++    let Some(foreign) = foreign.filter(|_| !choreographer.is_null()) else {
++        let _ = ready.send(false);
++        return;
++    };
++    if shared.looper.set(foreign).is_err() || ready.send(true).is_err() {
++        return;
++    }
++    loop {
++        if shared.stopped.load(Ordering::Acquire) {
++            break;
++        }
++        let requested = shared.requested.swap(false, Ordering::AcqRel);
++        if requested && !shared.armed.swap(true, Ordering::AcqRel) {
++            let delay = shared.delay_millis.load(Ordering::Relaxed);
++            // SAFETY: the choreographer belongs to this thread's looper, the callback has the
++            // NDK's signature, and the pointer is the `Arc` that owns this thread's `Shared` for
++            // as long as the thread runs (the callback only ever runs from `poll_once` here).
++            unsafe {
++                if delay == 0 {
++                    AChoreographer_postFrameCallback(
++                        choreographer,
++                        on_vsync,
++                        Arc::as_ptr(&shared) as *mut c_void,
++                    );
++                } else {
++                    AChoreographer_postFrameCallbackDelayed(
++                        choreographer,
++                        on_vsync,
++                        Arc::as_ptr(&shared) as *mut c_void,
++                        c_long::from(delay),
++                    );
++                }
++            }
++        }
++        // Blocks until the frame callback, a request from the app thread, or the stop flag.
++        // `Poll::Callback` is the vsync source, which is what this thread exists for.
++        if let Err(error) = looper.poll_once() {
++            log::debug!("gpui: the vsync looper failed: {error}");
++            break;
++        }
++    }
++}
++
++/// The vsync callback: marks a frame due and wakes the app thread's looper.
++unsafe extern "C" fn on_vsync(_frame_time_nanos: c_long, data: *mut c_void) {
++    // SAFETY: `data` is the `Arc<Shared>` pointer the pending callback was posted with; the
++    // allocation outlives this thread's loop (see `VsyncClock::drop`).
++    let shared = unsafe { &*(data as *const Shared) };
++    shared.armed.store(false, Ordering::Release);
++    shared.due.store(true, Ordering::Release);
++    if let Some(waker) = &shared.waker {
++        waker.wake();
++    }
++}
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index 9babb55cebca4e665e06389fe1dffec6fb941db6..d11eb6681fb13f8d8e7f64302598a4aba727eeb5 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -223,8 +223,8 @@ pub(crate) struct AndroidWindow {
+     /// Mirrors whether the surface is currently alive. Read by `draw` to skip
+     /// frames that arrive after `surfaceDestroyed`.
+     surface_alive: Cell<bool>,
+-    /// Set by `schedule_frame` when GPUI has another frame to draw. The platform loop reads it
+-    /// to pace at the display's interval; idle windows never set it.
++    /// Set by `schedule_frame` when GPUI has another frame to draw. The platform loop arms the
++    /// display's frame clock while it is set; idle windows never set it.
+     frame_demand: Arc<AtomicBool>,
+     /// Wakes the app thread's looper when GPUI invalidates or presents outside a frame, so the
+     /// sleeping loop in `AndroidPlatform::run` is not left waiting for an unrelated event.
+@@ -693,15 +693,20 @@ impl AndroidWindow {
+         }
+     }
+ 
+-    /// Whether GPUI has asked for another frame since the last check.
++    /// Whether GPUI has another frame to draw. The platform loop arms the display's frame clock
++    /// while it is true; `schedule_frame` and the platform waker set it.
+     pub(crate) fn has_frame_demand(&self) -> bool {
+         self.frame_demand.load(Ordering::Acquire)
+     }
+ 
+-    /// Takes the demand flag: the platform loop uses it to decide how long to wait before the
+-    /// next dispatch. Only `schedule_frame` sets it.
+-    pub(crate) fn take_frame_demand(&self) -> bool {
+-        self.frame_demand.swap(false, Ordering::AcqRel)
++    /// Consumes the demand for the frame the loop is about to draw. Anything asked for during
++    /// that draw sets it again, so an animation keeps its clock and an idle window posts none.
++    pub(crate) fn clear_frame_demand(&self) {
++        self.frame_demand.store(false, Ordering::Release);
++    }
++
++    pub(crate) fn surface_is_alive(&self) -> bool {
++        self.surface_alive.get()
+     }
+ 
+     pub(crate) fn dispatch_request_frame(&self, options: RequestFrameOptions) {
+@@ -1107,17 +1112,25 @@ impl PlatformWindow for AndroidWindow {
+     }
+ 
+     fn schedule_frame(&self) {
+-        // delu 0107: GPUI has another frame to draw (an animation, next-frame callbacks or a
+-        // pending effect). The platform loop reads this and waits the display's interval, so
+-        // animations run at 120 Hz on a 120 Hz panel.
++        // delu 0109: GPUI has another frame to draw (an animation, next-frame callbacks or a
++        // pending effect). The platform loop arms the display's frame clock while this is set,
++        // so a run of frames lands once per vsync at the panel's own rate.
+         self.frame_demand.store(true, Ordering::Release);
+     }
+ 
+     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+         // delu 0108: the loop sleeps in the looper at idle, so an invalidation outside a frame
+         // must interrupt it instead of relying on a polling heartbeat.
++        // delu 0109: the waker fires when the window becomes dirty, which is a frame request in
++        // its own right: scrolling and typing reach the screen through `Window::refresh` and not
++        // only through `schedule_frame` (the platform used to redraw on every loop turn, so
++        // nothing needed to say so). The loop consumes the flag when it serves the frame.
+         let waker = self.waker.clone()?;
+-        Some(Rc::new(move || waker.wake()))
++        let demand = self.frame_demand.clone();
++        Some(Rc::new(move || {
++            demand.store(true, Ordering::Release);
++            waker.wake();
++        }))
+     }
+ 
+     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {

@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn vendor_lock_and_binary_paths_are_skipped() {
-        assert!(skipped("vendor/zed/crates/x/tests/key.pem"));
+        assert!(skipped("vendor/gpui/crates/x/tests/key.pem"));
         assert!(skipped("Cargo.lock"));
         assert!(skipped("a/b.png"));
         assert!(!skipped("crates/delu-ai/src/lib.rs"));

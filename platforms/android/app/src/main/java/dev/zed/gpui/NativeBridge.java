@@ -1,6 +1,6 @@
-// Java-side counterpart to the JNI symbols in `gpui_android::android::pickers`.
+// Java-side counterpart to the JNI symbols in `gpui_platform_android::android::pickers`.
 //
-// `gpui_android` calls `Activity.startActivityForResult` from Rust to launch
+// `gpui_platform_android` calls `Activity.startActivityForResult` from Rust to launch
 // SAF / PhotoPicker dialogs, and the result comes back through the host
 // Activity's `onActivityResult` override. Forwarding that callback into
 // native code requires a JNI symbol whose name is fixed at link time
@@ -23,7 +23,7 @@ public final class NativeBridge {
 
     /**
      * Forwarded from the host Activity's onActivityResult override. The
-     * native implementation lives in the `gpui_android` Rust crate and
+     * native implementation lives in the `gpui_platform_android` Rust crate and
      * dispatches the result to whichever Rust caller launched the
      * picker (SAF file/folder picker, PhotoPicker, etc.).
      */
@@ -32,7 +32,7 @@ public final class NativeBridge {
     /**
      * Reports the display's maximum supported refresh rate in Hz (from
      * `Display.getSupportedModes()`). The native implementation lives in
-     * `gpui_android` (`delu` patch 0107): it paces frames at that rate while
+     * `gpui_platform_android` (`delu` patch 0107): it paces frames at that rate while
      * the app animates and asks the compositor for it through
      * `ANativeWindow_setFrameRate`. Calling it more than once is harmless;
      * an implausible value is ignored.

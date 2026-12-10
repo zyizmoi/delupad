@@ -1,0 +1,218 @@
+gpui: a debug-selectors feature records selector bounds and hit test names without debug assertions, for the web debug API's paint/hit probes (dev builds only)
+Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
+
+diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
+index a5d1177a24c51d95de67fa9ba287b34760f92515..1cc18b9ee0c6fc54173acf368187bb1ebf0b03d4 100644
+--- a/crates/gpui/Cargo.toml
++++ b/crates/gpui/Cargo.toml
+@@ -38,6 +38,9 @@ leak-detection = []
+ # delu: per-view render and cache-reuse counters for the perf harness (render_counts.rs). Only the
+ # app's `devtools` feature turns it on.
+ render-counts = []
++# delu: record debug-selector bounds and hit tests in the last frame, without debug assertions.
++# Only the app's `debug-api` feature (quick web builds) turns it on.
++debug-selectors = []
+ font-kit = []
+ wayland = []
+ x11 = [
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 5fa2ef806f66cf218ecc20059506e17b26eb0664..f01dfa66a9ca911dddcaf326e07ad16443095648 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -904,7 +904,7 @@ pub trait InteractiveElement: Sized {
+     /// Selectors are only recorded in debug builds with the `test-support`
+     /// feature. Elsewhere this is a no-op, so `test-support` can stay enabled
+     /// in release builds without the per-frame cost.
+-    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
++    #[cfg(any(test, all(debug_assertions, feature = "test-support"), feature = "debug-selectors"))]
+     fn debug_selector(mut self, f: impl FnOnce() -> String) -> Self {
+         self.interactivity().debug_selector = Some(f());
+         self
+@@ -916,7 +916,7 @@ pub trait InteractiveElement: Sized {
+     /// Selectors are only recorded in debug builds with the `test-support`
+     /// feature. Elsewhere this is a no-op, so `test-support` can stay enabled
+     /// in release builds without the per-frame cost.
+-    #[cfg(not(any(test, all(debug_assertions, feature = "test-support"))))]
++    #[cfg(not(any(test, all(debug_assertions, feature = "test-support"), feature = "debug-selectors")))]
+     #[inline]
+     fn debug_selector(self, _: impl FnOnce() -> String) -> Self {
+         self
+@@ -2290,7 +2290,7 @@ pub struct Interactivity {
+     #[cfg(any(feature = "inspector", debug_assertions))]
+     pub(crate) source_location: Option<&'static core::panic::Location<'static>>,
+ 
+-    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
++    #[cfg(any(test, all(debug_assertions, feature = "test-support"), feature = "debug-selectors"))]
+     pub(crate) debug_selector: Option<String>,
+ }
+ 
+@@ -2478,7 +2478,15 @@ impl Interactivity {
+                         style.overflow_mask(bounds, window.rem_size()),
+                         |window| {
+                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
+-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
++                                let hitbox = window.insert_hitbox(bounds, self.hitbox_behavior);
++                                #[cfg(feature = "debug-selectors")]
++                                if let Some(debug_selector) = &self.debug_selector {
++                                    window.set_hitbox_debug_selector(
++                                        hitbox.id,
++                                        debug_selector.clone(),
++                                    );
++                                }
++                                Some(hitbox)
+                             } else {
+                                 None
+                             };
+@@ -2637,7 +2645,7 @@ impl Interactivity {
+ 
+                 let style = self.compute_style_internal(hitbox, element_state.as_mut(), window, cx);
+ 
+-                #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
++                #[cfg(any(test, all(debug_assertions, feature = "test-support"), feature = "debug-selectors"))]
+                 if let Some(debug_selector) = &self.debug_selector {
+                     window
+                         .next_frame
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index b58818dc7d2598e54892fbc7ee09e3460b7f0360..615818c0ca4f3b483bec94dd5f315256638c6be9 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -857,6 +857,10 @@ pub struct Hitbox {
+     pub content_mask: ContentMask<Pixels>,
+     /// Flags that specify hitbox behavior.
+     pub behavior: HitboxBehavior,
++    /// delu: the debug selector of the element that inserted it (`debug-selectors` builds only),
++    /// so a debug API can say what a tap at a point would hit.
++    #[cfg(feature = "debug-selectors")]
++    pub debug_selector: Option<String>,
+ }
+ 
+ impl Hitbox {
+@@ -1066,9 +1070,9 @@ pub(crate) struct Frame {
+     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
+     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
+     pub(crate) painted_images: Vec<RenderImageParams>,
+-    #[cfg(any(test, feature = "test-support"))]
++    #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
+-    #[cfg(any(test, feature = "test-support"))]
++    #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
+     #[cfg(any(feature = "inspector", debug_assertions))]
+     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
+@@ -1090,7 +1094,7 @@ pub(crate) struct PrepaintStateIndex {
+ #[derive(Clone, Default)]
+ pub(crate) struct PaintIndex {
+     scene_index: usize,
+-    #[cfg(any(test, feature = "test-support"))]
++    #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+     debug_bounds_index: usize,
+     mouse_listeners_index: usize,
+     input_handlers_index: usize,
+@@ -1102,7 +1106,7 @@ pub(crate) struct PaintIndex {
+ }
+ 
+ impl Frame {
+-    #[cfg(any(test, feature = "test-support"))]
++    #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+     pub(crate) fn record_debug_bounds(&mut self, selector: String, bounds: Bounds<Pixels>) {
+         self.debug_bounds.insert(selector.clone(), bounds);
+         self.debug_bounds_records.push((selector, bounds));
+@@ -1125,9 +1129,9 @@ impl Frame {
+             cursor_styles: Vec::new(),
+             painted_images: Vec::new(),
+ 
+-            #[cfg(any(test, feature = "test-support"))]
++            #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+             debug_bounds: FxHashMap::default(),
+-            #[cfg(any(test, feature = "test-support"))]
++            #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+             debug_bounds_records: Vec::new(),
+ 
+             #[cfg(any(feature = "inspector", debug_assertions))]
+@@ -1155,7 +1159,7 @@ impl Frame {
+         self.tab_stops.clear();
+         self.focus = None;
+ 
+-        #[cfg(any(test, feature = "test-support"))]
++        #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+         {
+             self.debug_bounds.clear();
+             self.debug_bounds_records.clear();
+@@ -3541,6 +3545,31 @@ impl Window {
+         self.rendered_frame.scene.quads.clone()
+     }
+ 
++    /// delu: the bounds an element with this debug selector had in the last rendered frame.
++    /// The browser's `__delu.bounds` probe reads it to compare the frame the hit test came from
++    /// with the pixels on the canvas (`debug-selectors` builds only).
++    #[cfg(feature = "debug-selectors")]
++    pub fn debug_bounds(&self, selector: &str) -> Option<Bounds<Pixels>> {
++        self.rendered_frame.debug_bounds.get(selector).copied()
++    }
++
++    /// delu: the debug selectors under `position` in the last rendered frame's hit test, nearest
++    /// first, so a probe can say what a tap there would reach (`debug-selectors` builds only).
++    #[cfg(feature = "debug-selectors")]
++    pub fn debug_hit(&self, position: Point<Pixels>) -> Vec<String> {
++        let hit = self.rendered_frame.hit_test(position);
++        hit.ids
++            .iter()
++            .filter_map(|id| {
++                self.rendered_frame
++                    .hitboxes
++                    .iter()
++                    .find(|hitbox| hitbox.id == *id)
++                    .and_then(|hitbox| hitbox.debug_selector.clone())
++            })
++            .collect()
++    }
++
+     /// Returns the underlines in the most recently rendered frame's scene.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn painted_underlines(&self) -> Vec<Underline> {
+@@ -4849,7 +4878,7 @@ impl Window {
+     pub(crate) fn paint_index(&self) -> PaintIndex {
+         PaintIndex {
+             scene_index: self.next_frame.scene.len(),
+-            #[cfg(any(test, feature = "test-support"))]
++            #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
+             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
+             input_handlers_index: self.next_frame.input_handlers.len(),
+@@ -4863,7 +4892,7 @@ impl Window {
+ 
+     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+         // Cached elements still exist in the frame even when their paint methods don't run.
+-        #[cfg(any(test, feature = "test-support"))]
++        #[cfg(any(test, feature = "test-support", feature = "debug-selectors"))]
+         for (selector, bounds) in &self.rendered_frame.debug_bounds_records
+             [range.start.debug_bounds_index..range.end.debug_bounds_index]
+         {
+@@ -6383,11 +6412,27 @@ impl Window {
+             bounds,
+             content_mask,
+             behavior,
++            #[cfg(feature = "debug-selectors")]
++            debug_selector: None,
+         };
+         self.next_frame.hitboxes.push(hitbox.clone());
+         hitbox
+     }
+ 
++    /// delu: names the hitbox `id` inserted by the current element, for `debug-selectors` builds.
++    #[cfg(feature = "debug-selectors")]
++    pub fn set_hitbox_debug_selector(&mut self, id: HitboxId, selector: String) {
++        if let Some(hitbox) = self
++            .next_frame
++            .hitboxes
++            .iter_mut()
++            .rev()
++            .find(|hitbox| hitbox.id == id)
++        {
++            hitbox.debug_selector = Some(selector);
++        }
++    }
++
+     /// Set a hitbox which will act as a control area of the platform window.
+     ///
+     /// This method should only be called as part of the paint phase of element drawing.

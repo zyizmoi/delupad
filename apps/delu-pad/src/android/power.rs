@@ -2,7 +2,7 @@
 //! `BatteryManager.isCharging()` and `PowerManager.isPowerSaveMode()`. Each is one cheap binder
 //! call, and `env::power` caches the pair for 20 seconds. Anything that cannot be read is `None`.
 
-use gpui_android::{android_app, with_activity};
+use gpui_platform_android::{android_app, with_activity};
 use jni::{
     Env, jni_sig, jni_str,
     objects::{JObject, JValue},
