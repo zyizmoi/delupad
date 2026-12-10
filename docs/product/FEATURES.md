@@ -250,7 +250,7 @@ Phones and tablets get the whole app; only the layout moves.
 
 ## Specced, not built
 
-Short list from [BRIEF](spec/BRIEF.md), [DESIGN](DESIGN.md) and [design-notes](design/design-notes.md) with no code path yet:
+Short list from [BRIEF](../spec/BRIEF.md), [DESIGN](../../DESIGN.md) and [design-notes](../../design/design-notes.md) with no code path yet:
 
 - **Delu Sync** — optional encrypted cloud sync with QR pairing (`sync.cloud`). Specced in BRIEF §4.4; no server or client code.
 - **relate graph adapter** — optional Cypher graph engine behind the same trait. No crate in the workspace.
