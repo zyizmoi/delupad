@@ -766,6 +766,7 @@ impl PreviewGlide {
     /// kept for the next retarget only when the text still maps.
     fn clear_plain(&mut self) {
         self.paint.units.borrow_mut().clear();
+        self.paint.glyphs.borrow_mut().clear();
         self.cur.clear();
         self.landing_prev.clear();
         self.shift = reflow_anim::Leg::default();
@@ -968,9 +969,37 @@ impl PreviewGlide {
                 }
             }
         }
+        // The previous slot's glyphs, by stable word identity: a retarget
+        // re-seeds each glyph from its own painted place (spec §1.5 rule 4),
+        // matched by GlideKey + ordinal inside the word — never by
+        // (range, unit), whose meaning changes with every slot's text and
+        // unit cuts (the owner's "either" frame). Words with no previous
+        // glyph (first prepare, a new unit cut) fall back to their own
+        // word's painted place below.
+        let prev_glyphs = std::mem::take(&mut *self.paint.glyphs.borrow_mut());
+        let prev_units: &[GlideUnit] = if !self.cur.is_empty() {
+            &self.cur
+        } else {
+            &self.landing_prev
+        };
+        let mut prev_painted: std::collections::HashMap<(GlideKey, usize), Point<Pixels>> =
+            std::collections::HashMap::new();
+        {
+            let mut ordinals: std::collections::HashMap<usize, usize> =
+                std::collections::HashMap::new();
+            for g in &prev_glyphs {
+                let Some(u) = prev_units.get(g.unit) else {
+                    continue;
+                };
+                let ordinal = ordinals.entry(g.unit).or_insert(0);
+                prev_painted.insert((u.id, *ordinal), g.laid_at + g.by);
+                *ordinal += 1;
+            }
+        }
         let mut table = self.paint.units.borrow_mut();
         table.clear();
         let mut cur = Vec::with_capacity(units.len());
+        let mut painted_words: Vec<Point<Pixels>> = Vec::with_capacity(units.len());
         let mut started = false;
         for (i, u) in units.iter().enumerate() {
             let id = GlideKey {
@@ -1012,6 +1041,7 @@ impl PreviewGlide {
                 started = true;
             }
             let by = leg.value(over);
+            painted_words.push(laid + by);
             table.push(UnitShift {
                 range: u.range.clone(),
                 by,
@@ -1027,6 +1057,51 @@ impl PreviewGlide {
                 y_old,
                 y_new,
             });
+        }
+        // Stream glyphs for this slot: seeded from each glyph's own previous
+        // painted place by stable identity (above), else from its word's
+        // painted place; targets are this layout's laid places. Ineligible
+        // paragraphs (RTL, caps, hard breaks, Off) build nothing and the
+        // word table paints. The `same` early-return above keeps a repeated
+        // prepare at unchanged places from rebuilding any of this.
+        {
+            let width = f32::from(layout.bounds.size.width);
+            let ordinals = RefCell::new(vec![0usize; units.len()]);
+            let from_of = |unit: usize, dx: Pixels, _: &Range<usize>| {
+                let ordinal = ordinals.borrow_mut().get_mut(unit).map_or(0, |n| {
+                    let c = *n;
+                    *n += 1;
+                    c
+                });
+                let id = GlideKey {
+                    word: ids
+                        .get(unit)
+                        .copied()
+                        .flatten()
+                        .unwrap_or(GlideWord::Stable(u32::MAX)),
+                    space: spaces.get(unit).copied().unwrap_or(false),
+                };
+                if let Some(p) = prev_painted.get(&(id, ordinal)) {
+                    return *p;
+                }
+                painted_words.get(unit).copied().unwrap_or_default() + point(dx, px(0.))
+            };
+            let to_of = |unit: usize, dx: Pixels, _: &Range<usize>| {
+                new_laid.get(unit).copied().unwrap_or_default() + point(dx, px(0.))
+            };
+            let word_from_of = |unit: usize| painted_words.get(unit).copied().unwrap_or_default();
+            let mut glyphs = reflow_anim::build_flow_glyphs(
+                text,
+                line,
+                &units,
+                width,
+                width,
+                &word_from_of,
+                &from_of,
+                &to_of,
+            );
+            reflow_anim::expand_flow(&mut glyphs, &table, f32::from(lh));
+            *self.paint.glyphs.borrow_mut() = glyphs;
         }
         // A new slot or look: the rows after the block start at the place the
         // last layout's height put them, and glide to this layout's height.
@@ -1063,6 +1138,7 @@ impl PreviewGlide {
     /// the glide cannot map.
     fn snap_units(&mut self) {
         self.paint.units.borrow_mut().clear();
+        self.paint.glyphs.borrow_mut().clear();
         self.cur.clear();
         self.landing_prev.clear();
         self.shift = reflow_anim::Leg::default();
@@ -1121,6 +1197,11 @@ impl PreviewGlide {
                 }
             }
         }
+        if !self.paint.glyphs.borrow().is_empty() {
+            let words = self.paint.units.borrow();
+            let mut glyphs = self.paint.glyphs.borrow_mut();
+            reflow_anim::expand_flow(&mut glyphs, &words, f32::from(self.line_height));
+        }
         if self.shift.carries() {
             if self.shift.at.is_none() {
                 self.shift.at = Some(now);
@@ -1133,6 +1214,7 @@ impl PreviewGlide {
             // Landed: paint the plain layout at the target, and keep the
             // prepared words only as the next retarget's start places.
             self.paint.units.borrow_mut().clear();
+            self.paint.glyphs.borrow_mut().clear();
             // Landed: every word paints at its own place, so the next
             // retarget starts at `laid`, not at a stale offset.
             for u in &mut self.cur {
@@ -1454,6 +1536,16 @@ impl Reflow {
             )),
             glyphs: Rc::new(RefCell::new(Vec::new())),
         });
+        *paint.glyphs.borrow_mut() = reflow_anim::build_flow_glyphs(
+            &text,
+            &line.unwrapped_layout,
+            &units,
+            f32::from(width),
+            f32::from(width),
+            &|u| units.get(u).map_or(Point::default(), |x| x.at),
+            &|u, dx, _| units.get(u).map_or(Point::default(), |x| x.at) + point(dx, px(0.)),
+            &|u, dx, _| units.get(u).map_or(Point::default(), |x| x.at) + point(dx, px(0.)),
+        );
         let n = units.len();
         let mut r = Reflow {
             block,
@@ -1548,6 +1640,7 @@ impl Reflow {
             self.delay[i] = (dist * 0.004).min(0.060);
             self.opacity[i] = if self.run_unit(i) { 0. } else { 1. };
         }
+        flow_retarget(&self.paint, &self.units, &self.from, &self.to);
         self.shift_to =
             (f32::from(self.target_rows) - f32::from(self.old_rows)) * f32::from(self.line_height);
         self.started = motion::now();
@@ -1605,6 +1698,8 @@ impl Reflow {
             s.by = self.from[i];
             s.opacity = if self.run_unit(i) { 0. } else { 1. };
         }
+        drop(paint);
+        flow_expand(&self.paint, f32::from(self.line_height));
     }
 
     /// Step the springs and write the eased offsets into the paint table.
@@ -1664,6 +1759,8 @@ impl Reflow {
             Some(run),
         );
         moving |= step_shift(shift, shift_vel, shift_to, dt);
+        drop(shifts);
+        flow_expand(paint, f32::from(line_height));
         *settled = !moving;
         moving
     }
@@ -1705,7 +1802,7 @@ struct GapReflow {
 
 impl GapReflow {
     fn start(ed: &Editor, block: BlockId, gap_rows: Vec<Pixels>) -> Option<Self> {
-        let (text, units, bounds, lh, glyph_dy) = {
+        let (text, units, bounds, lh, glyph_dy, glyphs) = {
             let cache = ed.cache.borrow();
             let l = cache.get(&block)?;
             if l.lines.len() != 1 {
@@ -1714,8 +1811,18 @@ impl GapReflow {
             let text = ed.core.text_of(block)?.text.clone();
             let line = &l.lines[0].1.unwrapped_layout;
             let units = text_reflow::units_painted(&text, line, l, 0..0);
+            let glyphs = reflow_anim::build_flow_glyphs(
+                &text,
+                line,
+                &units,
+                f32::from(l.bounds.size.width),
+                f32::from(l.bounds.size.width),
+                &|u| units.get(u).map_or(Point::default(), |x| x.at),
+                &|u, dx, _| units.get(u).map_or(Point::default(), |x| x.at) + point(dx, px(0.)),
+                &|u, dx, _| units.get(u).map_or(Point::default(), |x| x.at) + point(dx, px(0.)),
+            );
             let base = (l.line_height - line.ascent - line.descent) / 2. + line.ascent;
-            (text, units, l.bounds, l.line_height, base)
+            (text, units, l.bounds, l.line_height, base, glyphs)
         };
         if text.contains('\n') || text.contains('\u{fffc}') {
             return None;
@@ -1739,6 +1846,7 @@ impl GapReflow {
             )),
             glyphs: Rc::new(RefCell::new(Vec::new())),
         });
+        *paint.glyphs.borrow_mut() = glyphs;
         let n = units.len();
         let mut g = GapReflow {
             block,
@@ -1812,6 +1920,7 @@ impl GapReflow {
             self.delay[i] = (dist * 0.004).min(0.060);
             self.opacity[i] = 1.;
         }
+        flow_retarget(&self.paint, &self.units, &self.from, &self.to);
         self.shift_to =
             (f32::from(self.target_rows) - f32::from(self.old_rows)) * f32::from(self.line_height);
         self.started = motion::now();
@@ -1834,6 +1943,7 @@ impl GapReflow {
         for i in 0..self.units.len() {
             self.to[i] = Point::default();
         }
+        flow_retarget(&self.paint, &self.units, &self.from, &self.to);
         self.shift_to = 0.;
         self.started = motion::now();
         self.age = Duration::ZERO;
@@ -1858,6 +1968,8 @@ impl GapReflow {
             s.by = self.from[i];
             s.opacity = 1.;
         }
+        drop(paint);
+        flow_expand(&self.paint, f32::from(self.line_height));
     }
 
     fn frame(&mut self) -> bool {
@@ -1914,6 +2026,8 @@ impl GapReflow {
             None,
         );
         moving |= step_shift(shift, shift_vel, shift_to, dt);
+        drop(shifts);
+        flow_expand(paint, f32::from(line_height));
         *settled = !moving;
         moving
     }
@@ -1942,6 +2056,40 @@ fn nearest_word_edge(text: &str, at: usize) -> usize {
 }
 
 const SPRING_K: f32 = 260.;
+
+/// Point the speculative tables' stream glyphs at a spring retarget: each
+/// cluster starts where its word's spring currently paints it and ends where
+/// the spring is heading, laid at its word's base place. Static data only;
+/// `flow_expand` rewrites the offsets after every spring write. An empty
+/// table (ineligible at build) stays empty: the word table paints.
+fn flow_retarget(
+    paint: &ReflowPaint,
+    units: &[text_reflow::Unit],
+    from: &[Point<Pixels>],
+    to: &[Point<Pixels>],
+) {
+    let mut glyphs = paint.glyphs.borrow_mut();
+    for g in glyphs.iter_mut() {
+        if let (Some(u), Some(f), Some(t)) = (units.get(g.unit), from.get(g.unit), to.get(g.unit)) {
+            g.from_at = u.at + *f + point(g.dx, px(0.));
+            g.from_word = u.at + *f;
+            g.to_at = u.at + *t + point(g.dx, px(0.));
+            g.laid_at = u.at + point(g.dx, px(0.));
+            g.by = g.from_at - g.laid_at;
+        }
+    }
+}
+
+/// Expand the speculative tables' stream glyphs from the word table just
+/// written. Hidden run units hide their glyphs through the word ink.
+fn flow_expand(paint: &ReflowPaint, lh: f32) {
+    if paint.glyphs.borrow().is_empty() {
+        return;
+    }
+    let words = paint.units.borrow();
+    let mut glyphs = paint.glyphs.borrow_mut();
+    reflow_anim::expand_flow(&mut glyphs, &words, lh);
+}
 
 /// One spring step shared by the source-closed layout and the target gap.
 /// The paint table is output only: nothing here feeds a hit test.
@@ -2087,6 +2235,147 @@ impl Editor {
         let table = g.paint.units.borrow();
         Some(table.iter().map(|u| (u.range.clone(), u.opacity)).collect())
     }
+    /// Test-only: the held (or landing) preview glide's glyph-stream table for
+    /// `id` (empty when no glide paints it or the word table paints).
+    #[cfg(test)]
+    pub(crate) fn text_drag_flow_glyphs_debug(
+        &self,
+        id: BlockId,
+    ) -> Vec<crate::editor::text::GlyphPaint> {
+        let g = self
+            .text_drag_preview_glide(id)
+            .or_else(|| self.text_landing_glide(id));
+        let Some(g) = g else { return Vec::new() };
+        g.borrow().paint.glyphs.borrow().clone()
+    }
+
+    /// Test-only: the held (or landing) preview glide's word table as painted:
+    /// (range, offset, ink, row left, row arrived on, row height, laid y) —
+    /// the same shape the re-wrap's `debug_units` gives, so stream assertions
+    /// read both writers alike. Empty when no glide paints the block.
+    #[cfg(test)]
+    pub(crate) fn text_drag_preview_units_debug(
+        &self,
+        id: BlockId,
+    ) -> Vec<(Range<usize>, Point<Pixels>, f32, f32, f32, f32, f32)> {
+        let g = self
+            .text_drag_preview_glide(id)
+            .or_else(|| self.text_landing_glide(id));
+        let Some(g) = g else { return Vec::new() };
+        let g = g.borrow();
+        let table = g.paint.units.borrow();
+        if g.cur.is_empty() {
+            return table
+                .iter()
+                .map(|u| {
+                    (
+                        u.range.clone(),
+                        u.by,
+                        u.opacity,
+                        0.,
+                        0.,
+                        f32::from(g.line_height),
+                        0.,
+                    )
+                })
+                .collect();
+        }
+        g.cur
+            .iter()
+            .zip(table.iter())
+            .map(|(u, s)| {
+                (
+                    s.range.clone(),
+                    s.by,
+                    s.opacity,
+                    u.y_old,
+                    u.y_new,
+                    f32::from(g.line_height),
+                    f32::from(u.laid.y),
+                )
+            })
+            .collect()
+    }
+
+    /// Test-only: the speculative reflow/gap paint table's glyph entries for
+    /// `id` (the source `Reflow`, the target `GapReflow` or its closing gap).
+    #[cfg(test)]
+    pub(crate) fn text_drag_reflow_glyphs_debug(
+        &self,
+        id: BlockId,
+    ) -> Vec<crate::editor::text::GlyphPaint> {
+        self.text_reflow_paint(id)
+            .map_or_else(Vec::new, |p| p.glyphs.borrow().clone())
+    }
+
+    /// Test-only: open a target gap in `id` at the unit holding byte `at`,
+    /// through the real `GapReflow` constructor and retarget.
+    #[cfg(test)]
+    pub(crate) fn text_drag_gap_for_test(&mut self, id: BlockId, at: usize) -> bool {
+        let Some(mut g) = GapReflow::start(self, id, vec![px(48.)]) else {
+            return false;
+        };
+        let insert = g.units.partition_point(|u| u.range.end <= at);
+        g.retarget(insert);
+        let d = self.text_drag.get_or_insert_with(|| {
+            TextDrag::new(
+                Selection::caret(Pos::new(id, 0)),
+                Point::default(),
+                Point::default(),
+            )
+        });
+        d.gap_reflow = Some(g);
+        d.layout_width = self.layout.content;
+        d.window_size = self.page.viewport_bounds().size;
+        true
+    }
+
+    /// Test-only: close the test gap, moving it to the closing slot through
+    /// the real `close` path.
+    #[cfg(test)]
+    pub(crate) fn text_drag_gap_close_for_test(&mut self, id: BlockId) -> bool {
+        let Some(d) = self.text_drag.as_mut() else {
+            return false;
+        };
+        let Some(mut g) = d.gap_reflow.take() else {
+            return false;
+        };
+        if g.block != id {
+            d.gap_reflow = Some(g);
+            return false;
+        }
+        g.close();
+        d.closing_gap = Some(g);
+        true
+    }
+
+    /// Test-only: start the source-block speculative reflow for `run` and
+    /// retarget it to the base slot holding byte `at`, through the real
+    /// `Reflow` constructor and retarget.
+    #[cfg(test)]
+    pub(crate) fn text_drag_reflow_for_test(
+        &mut self,
+        id: BlockId,
+        run: Range<usize>,
+        at: usize,
+    ) -> bool {
+        let source = Selection {
+            anchor: Pos::new(id, run.start),
+            head: Pos::new(id, run.end),
+        };
+        let Some(mut r) = Reflow::start(self, id, source, Point::default()) else {
+            return false;
+        };
+        let insert = r.base.partition_point(|u| u.range.end <= at);
+        r.retarget(Some(insert), None);
+        let d = self
+            .text_drag
+            .get_or_insert_with(|| TextDrag::new(source, Point::default(), Point::default()));
+        d.reflow = Some(r);
+        d.layout_width = self.layout.content;
+        d.window_size = self.page.viewport_bounds().size;
+        true
+    }
 
     /// Test-only: the landing glide's paint table for `id` (range, ink).
     #[cfg(test)]
@@ -2218,34 +2507,32 @@ impl Editor {
             .iter()
             .enumerate()
             .map(|(i, u)| {
-                let (base, to) = if d.inline {
-                    d.reflow
-                        .as_ref()
-                        .filter(|r| r.block == id)
-                        .map_or((px(0.), px(0.)), |r| {
+                let (base, to, lh) = if d.reflow.as_ref().is_some_and(|r| r.block == id)
+                    && (d.inline || d.gap_reflow.as_ref().is_none_or(|g| g.block != id))
+                {
+                    d.reflow.as_ref().filter(|r| r.block == id).map_or(
+                        (px(0.), px(0.), px(0.)),
+                        |r| {
                             (
                                 r.units.get(i).map_or(px(0.), |s| s.at.y),
                                 r.to.get(i).map_or(px(0.), |t| t.y),
+                                r.line_height,
                             )
-                        })
-                } else if let Some(g) = d.gap_reflow.as_ref().filter(|g| g.block == id) {
+                        },
+                    )
+                } else if let Some(g) = d
+                    .gap_reflow
+                    .as_ref()
+                    .filter(|g| g.block == id)
+                    .or_else(|| d.closing_gap.as_ref().filter(|g| g.block == id))
+                {
                     (
                         g.units.get(i).map_or(px(0.), |s| s.at.y),
                         g.to.get(i).map_or(px(0.), |t| t.y),
+                        g.line_height,
                     )
                 } else {
-                    (px(0.), px(0.))
-                };
-                let lh = if d.inline {
-                    d.reflow
-                        .as_ref()
-                        .filter(|r| r.block == id)
-                        .map_or(px(0.), |r| r.line_height)
-                } else {
-                    d.gap_reflow
-                        .as_ref()
-                        .filter(|g| g.block == id)
-                        .map_or(px(0.), |g| g.line_height)
+                    (px(0.), px(0.), px(0.))
                 };
                 (
                     u.range.clone(),
