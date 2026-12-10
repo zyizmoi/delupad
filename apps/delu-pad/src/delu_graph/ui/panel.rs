@@ -1,5 +1,7 @@
-//! The Connections panel (spec 6.2, mockup frames 1 to 4): the typed relationships of one note as a grouped list, with
-//! the compass on top in Graph mode, the proposal card, and Confirm, Not related and Undo.
+//! The Connections panel (spec 6.2, connections redesign slice B): the typed relationships of one note as one
+//! filtered list in group order — Similar while you write, Tensions (with an in-panel compare), Proposed,
+//! Related, Links and Similar passages — each row previewing in place, with Show in graph as the exit to
+//! the whole-library Graph page (the panel's mini-graph is gone). Proposal Confirm, Not related and Undo too.
 
 use delu_graph::{EdgeType, Endpoint, Hop, NoteKey, Status};
 use gpui::prelude::FluentBuilder;
@@ -9,7 +11,7 @@ use std::rc::Rc;
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd_s, kg_plum, mono, num, sample};
 use super::compass;
 use super::scene::Filter;
-use super::{ExpandedRow, Mode, PanelPreview, PanelTab, UndoToast, day_month};
+use super::{ExpandedRow, PanelFilter, PanelPreview, UndoToast, day_month};
 use crate::app::Workspace;
 use crate::delu_graph::core::ProposalCard;
 use crate::delu_theme::Token;
@@ -145,6 +147,7 @@ struct PreviewData {
     edge: Option<delu_graph::EdgeId>,
     similar: bool,
     live: Option<usize>,
+    tension: bool,
     meta: String,
 }
 
@@ -344,6 +347,7 @@ impl Workspace {
                     ),
                     similar: ty == Some(EdgeType::SimilarTo),
                     live: None,
+                    tension: ty == Some(EdgeType::PullsAgainst),
                     meta: meta_for(block, other, hop.as_ref().map(|h| h.edge.at)),
                 })
             }
@@ -374,6 +378,7 @@ impl Workspace {
                     edge: None,
                     similar: false,
                     live: None,
+                    tension: false,
                     meta: meta_for(block, &rel, None),
                 })
             }
@@ -393,6 +398,7 @@ impl Workspace {
                     edge: None,
                     similar: false,
                     live: Some(idx),
+                    tension: false,
                     meta: meta_for(Some(*block as usize), note, None),
                 })
             }
@@ -413,6 +419,7 @@ impl Workspace {
         };
         let (rel, block, needle) = (d.rel.clone(), d.block.unwrap_or(0), d.needle.clone());
         let dismiss = d.edge.clone().filter(|_| d.similar);
+        let (show_rel, show_edge) = (d.rel.clone(), d.edge.clone());
         div()
             .id("gx-preview-card")
             .debug_selector(|| "gx-preview".into())
@@ -476,6 +483,34 @@ impl Workspace {
                                 w.gx_open_at_quote(&rel, block, &needle, window, cx)
                             })),
                     )
+                    .child(
+                        btn("gx-preview-show-graph", "Show in graph")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-preview-show-graph".into())
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx_show_in_graph(Some(show_rel.clone()), show_edge.clone(), cx)
+                            })),
+                    )
+                    .when(d.tension, |x| {
+                        let pick = row.clone();
+                        x.child(
+                            btn("gx-preview-compare", "Compare \u{2260}")
+                                .h(px(28.))
+                                .px(px(10.))
+                                .text_size(px(12.5))
+                                .debug_selector(|| "gx-preview-compare".into())
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    if let Some(p) = w.gx.expanded.as_mut()
+                                        && p.row == pick
+                                    {
+                                        p.compare = true;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .when(dismiss.is_some(), |x| {
                         let edge = dismiss.clone().expect("similar preview has its edge");
                         x.child(
@@ -533,6 +568,234 @@ impl Workspace {
         } else {
             None
         }
+    }
+
+    /// The compare card under `row` when its preview asked for it, else `None`. Never
+    /// on the Graph surface, whose own compare page stands instead.
+    pub(crate) fn gx_compare_under(
+        &mut self,
+        row: &ExpandedRow,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.view == crate::app::View::Graph {
+            return None;
+        }
+        let ExpandedRow::Edge { edge, .. } = row else {
+            return None;
+        };
+        if self
+            .gx
+            .expanded
+            .as_ref()
+            .is_some_and(|p| p.compare && &p.row == row)
+        {
+            Some(self.gx_compare_card(edge, cx))
+        } else {
+            None
+        }
+    }
+
+    /// The tension compare card (slice B): both quoted sides, the reader's one-line
+    /// reason between them, and the decisions — Open this note / Open the other note
+    /// (highlighting each side's quote), Show in graph, Keep both (the frontmatter key
+    /// only) and Not a contradiction. Two columns where the panel is wide, stacked past
+    /// the wrap otherwise, with the ≠ divider either way. No contested span is marked:
+    /// no stored span distinguishes the contested words, and inventing one would fake
+    /// precision.
+    pub(crate) fn gx_compare_card(
+        &mut self,
+        edge: &delu_graph::EdgeId,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(me) = self.reader.path.clone() else {
+            return div().into_any_element();
+        };
+        let Some(h) = self
+            .gx_connections(&me, cx)
+            .iter()
+            .flat_map(|(_, hs)| hs.iter())
+            .find(|h| &h.edge.id == edge)
+            .cloned()
+        else {
+            return div().into_any_element();
+        };
+        let other_rel = h
+            .other
+            .note()
+            .map(|k| k.as_str().to_owned())
+            .unwrap_or_default();
+        let (mine, theirs) = quotes_of(&h, &me);
+        let mine_q = h.edge.quotes.iter().find(|q| q.note.as_str() == me);
+        let theirs_q = h.edge.quotes.iter().find(|q| q.note.as_str() != me);
+        let mine_block = mine_q.map_or(0, |q| q.block as usize);
+        let theirs_block = theirs_q.map_or(0, |q| q.block as usize);
+        let me_title = self
+            .entries
+            .iter()
+            .find(|e| e.meta.rel.eq_ignore_ascii_case(&me))
+            .map_or_else(|| me.clone(), |e| e.title.clone());
+        let this_who = match self.note_date(&me) {
+            d if d.is_empty() => format!("This note \u{b7} {me_title}"),
+            d => format!("This note \u{b7} {d}"),
+        };
+        let other_who = match self.note_date(&other_rel) {
+            d if d.is_empty() => format!("Theirs \u{b7} {}", title_of(&h)),
+            d => format!("Theirs \u{b7} {d}"),
+        };
+        let reason = h.edge.reason.clone();
+        let at = h.edge.at;
+        let edge_open = edge.clone();
+        let (edge_keep, edge_no) = (edge.clone(), edge.clone());
+        let (me_open, other_open) = (me.clone(), other_rel.clone());
+        let (me_keep, other_show) = (me.clone(), other_rel.clone());
+        let (mine_needle, theirs_needle) = (mine.clone(), theirs.clone());
+        div()
+            .id("gx-compare-card")
+            .debug_selector(|| "gx-compare-card".into())
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .mx(px(-4.))
+            .mt(px(2.))
+            .mb(px(8.))
+            .p(px(12.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .bg(c(Token::Raised))
+            .child(
+                div()
+                    .font_family(mono())
+                    .font_weight(FontWeight(650.))
+                    .text_size(px(10.5))
+                    .text_color(c(Token::Ink3))
+                    .child("COMPARE \u{2260} \u{b7} PULLS AGAINST"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .debug_selector(|| "gx-compare-side-this".into())
+                            .flex_1()
+                            .min_w(px(230.))
+                            .child(quote(&this_who, &mine, 3)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(18.))
+                            .text_size(px(20.))
+                            .text_color(c(Token::Ink3))
+                            .child("\u{2260}"),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "gx-compare-side-other".into())
+                            .flex_1()
+                            .min_w(px(230.))
+                            .child(quote(&other_who, &theirs, 3)),
+                    ),
+            )
+            .children(reason.map(|r| {
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(10.))
+                    .text_size(px(13.5))
+                    .text_color(c(Token::Ink2))
+                    .child(icon("delu-mark", 16., c(Token::Ink3)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .debug_selector(|| "gx-compare-reason".into())
+                            .child(r),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(mono())
+                            .text_size(px(12.))
+                            .text_color(c(Token::Ink3))
+                            .child(format!("Delu \u{b7} noticed {}", ago(at))),
+                    )
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(
+                        btn("gx-compare-open-this", "Open this note")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-compare-open-this".into())
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.gx_open_at_quote(&me_open, mine_block, &mine_needle, window, cx)
+                            })),
+                    )
+                    .child(
+                        btn("gx-compare-open-other", "Open the other note")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-compare-open-other".into())
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.gx_open_at_quote(
+                                    &other_open,
+                                    theirs_block,
+                                    &theirs_needle,
+                                    window,
+                                    cx,
+                                )
+                            })),
+                    )
+                    .child(
+                        btn("gx-compare-show-graph", "Show in graph")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-compare-show-graph".into())
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx_show_in_graph(
+                                    Some(other_show.clone()),
+                                    Some(edge_open.clone()),
+                                    cx,
+                                )
+                            })),
+                    )
+                    .child(
+                        btn(
+                            "gx-compare-keep-both",
+                            "Keep both \u{b7} link as pulls-against",
+                        )
+                        .h(px(28.))
+                        .px(px(10.))
+                        .text_size(px(12.5))
+                        .debug_selector(|| "gx-compare-keep-both".into())
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.gx.expanded = None;
+                            w.gx_confirm_id(&edge_keep, Some(&me_keep), window, cx);
+                        })),
+                    )
+                    .child(
+                        btn("gx-compare-not-contradiction", "Not a contradiction")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .text_size(px(12.5))
+                            .debug_selector(|| "gx-compare-not-contradiction".into())
+                            .on_click(cx.listener(move |w, _, _, cx| {
+                                w.gx.expanded = None;
+                                w.gx_dismiss(&edge_no, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// Confirm: the key goes into the note's frontmatter, and one toast offers Undo for 8 seconds.
@@ -850,6 +1113,7 @@ impl Workspace {
     fn gx_group_head(
         &self,
         kind: Filter,
+        slug: &str,
         text: &str,
         plum_tile: bool,
         count: usize,
@@ -871,7 +1135,9 @@ impl Workspace {
             .text_size(px(11.))
             .children(meta.map(str::to_owned))
             .child(count.to_string());
+        let slug = slug.to_owned();
         div()
+            .debug_selector(move || format!("gx-group-{slug}"))
             .h(px(30.))
             .flex()
             .items_center()
@@ -896,57 +1162,30 @@ impl Workspace {
                 .filter(|h| h.edge.status != Status::Proposed)
                 .collect()
         };
+        // The Graph inspector shows every group; the panel and sheet obey the chip.
+        let filter = if self.view == crate::app::View::Graph {
+            PanelFilter::All
+        } else {
+            self.gx.panel_filter
+        };
+        let show = |f: PanelFilter| filter == PanelFilter::All || filter == f;
         let mut out: Vec<AnyElement> = Vec::new();
-        if !props.is_empty() {
-            out.push(
-                self.gx_group_head(
-                    Filter::Backs,
-                    "Proposed",
-                    false,
-                    props.len(),
-                    Some("by Delu \u{b7}"),
-                )
-                .into_any_element(),
-            );
-            for (i, p) in props.iter().enumerate() {
-                if i == 0 {
-                    out.push(self.gx_proposal_card(p, Some(me), false, &format!("pc-{i}"), cx));
-                } else {
-                    let left = p.left.as_str() == me;
-                    let rel = if left {
-                        p.right.as_str()
-                    } else {
-                        p.left.as_str()
-                    }
-                    .to_owned();
-                    let t = if left {
-                        p.right_title.clone()
-                    } else {
-                        p.left_title.clone()
-                    };
-                    let row_ref = ExpandedRow::Edge {
-                        edge: p.edge.clone(),
-                        other: rel.clone(),
-                    };
-                    out.push(self.gx_row(
-                        &format!("pr-{i}"),
-                        if left { "\u{2192}" } else { "\u{2190}" },
-                        &t,
-                        &format!("{} \u{b7} proposed", p.label),
-                        &row_ref,
-                        cx,
-                    ));
-                    if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                        out.push(preview);
-                    }
-                }
-            }
+        // Slice D's Similar while you write group heads the list (spec §1.2 order), under All and the Live chip.
+        if show(PanelFilter::Live) {
+            out.push(self.gx_live_group(&me, cx));
         }
         let pulls = hops(&[EdgeType::PullsAgainst]);
-        if !pulls.is_empty() {
+        if show(PanelFilter::Tensions) && !pulls.is_empty() {
             out.push(
-                self.gx_group_head(Filter::Pulls, "Pulls against", true, pulls.len(), None)
-                    .into_any_element(),
+                self.gx_group_head(
+                    Filter::Pulls,
+                    "tensions",
+                    "Tensions",
+                    true,
+                    pulls.len(),
+                    None,
+                )
+                .into_any_element(),
             );
             for (i, h) in pulls.iter().enumerate() {
                 let rel = h
@@ -1003,13 +1242,76 @@ impl Workspace {
                 if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
                     out.push(preview);
                 }
+                if let Some(compare) = self.gx_compare_under(&row_ref, cx) {
+                    out.push(compare);
+                }
+            }
+        }
+        if filter == PanelFilter::All && !props.is_empty() {
+            out.push(
+                self.gx_group_head(
+                    Filter::Backs,
+                    "proposed",
+                    "Proposed",
+                    false,
+                    props.len(),
+                    Some("by Delu \u{b7}"),
+                )
+                .into_any_element(),
+            );
+            for (i, p) in props.iter().enumerate() {
+                if i == 0 {
+                    out.push(self.gx_proposal_card(p, Some(me), false, &format!("pc-{i}"), cx));
+                } else {
+                    let left = p.left.as_str() == me;
+                    let rel = if left {
+                        p.right.as_str()
+                    } else {
+                        p.left.as_str()
+                    }
+                    .to_owned();
+                    let t = if left {
+                        p.right_title.clone()
+                    } else {
+                        p.left_title.clone()
+                    };
+                    let evidence = if left {
+                        p.right_quote.clone()
+                    } else {
+                        p.left_quote.clone()
+                    };
+                    let row_ref = ExpandedRow::Edge {
+                        edge: p.edge.clone(),
+                        other: rel.clone(),
+                    };
+                    out.push(self.gx_row(
+                        &format!("pr-{i}"),
+                        if left { "\u{2192}" } else { "\u{2190}" },
+                        &t,
+                        &format!("{} \u{b7} proposed", p.label),
+                        &evidence,
+                        &row_ref,
+                        cx,
+                    ));
+                    if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                        out.push(preview);
+                    }
+                }
             }
         }
         let qs = hops(&[EdgeType::SameQuestion]);
-        if !qs.is_empty() {
+        let agree = hops(&[EdgeType::Supports, EdgeType::ExpandsOn]);
+        if show(PanelFilter::Related) && (!qs.is_empty() || !agree.is_empty()) {
             out.push(
-                self.gx_group_head(Filter::SameQuestion, "Same question", false, qs.len(), None)
-                    .into_any_element(),
+                self.gx_group_head(
+                    Filter::SameQuestion,
+                    "related",
+                    "Related",
+                    false,
+                    qs.len() + agree.len(),
+                    None,
+                )
+                .into_any_element(),
             );
             for (i, h) in qs.iter().enumerate() {
                 let rel = h
@@ -1066,19 +1368,6 @@ impl Workspace {
                     out.push(preview);
                 }
             }
-        }
-        let agree = hops(&[EdgeType::Supports, EdgeType::ExpandsOn]);
-        if !agree.is_empty() {
-            out.push(
-                self.gx_group_head(
-                    Filter::Backs,
-                    "Backs up \u{b7} Expands on",
-                    false,
-                    agree.len(),
-                    Some("from your keys \u{b7}"),
-                )
-                .into_any_element(),
-            );
             for (i, h) in agree.iter().enumerate() {
                 let rel = h
                     .other
@@ -1090,6 +1379,7 @@ impl Workspace {
                 } else {
                     "\u{2190}"
                 };
+                let (_, theirs) = quotes_of(h, me);
                 let row_ref = ExpandedRow::Edge {
                     edge: h.edge.id.clone(),
                     other: rel.clone(),
@@ -1098,7 +1388,8 @@ impl Workspace {
                     &format!("ag-{i}"),
                     arrow,
                     &title_of(h),
-                    h.edge.ty.label(),
+                    &format!("{} \u{b7} {}", h.edge.ty.label(), day_month(h.edge.at)),
+                    &theirs,
                     &row_ref,
                     cx,
                 ));
@@ -1108,10 +1399,23 @@ impl Workspace {
             }
         }
         let links = hops(&[EdgeType::LinksTo, EdgeType::Embeds, EdgeType::RelatesTo]);
-        if !links.is_empty() {
+        let linked: std::rc::Rc<Vec<crate::editor::links::Backlink>> =
+            if self.view == crate::app::View::Graph {
+                std::rc::Rc::new(Vec::new())
+            } else {
+                self.gx_linked_lines()
+            };
+        if show(PanelFilter::Links) && (!links.is_empty() || !linked.is_empty()) {
             out.push(
-                self.gx_group_head(Filter::Links, "Links", false, links.len(), None)
-                    .into_any_element(),
+                self.gx_group_head(
+                    Filter::Links,
+                    "links",
+                    "Links",
+                    false,
+                    links.len() + linked.len(),
+                    None,
+                )
+                .into_any_element(),
             );
             for (i, h) in links.iter().enumerate() {
                 let rel = h
@@ -1119,11 +1423,12 @@ impl Workspace {
                     .note()
                     .map(|k| k.as_str().to_owned())
                     .unwrap_or_default();
-                let arrow = if from_me(h, me) {
-                    "\u{2192}"
-                } else {
-                    "\u{2190}"
-                };
+                let mine = from_me(h, me);
+                let arrow = if mine { "\u{2192}" } else { "\u{2190}" };
+                let evidence = self
+                    .gx_link_line(me, &rel)
+                    .map(|(_, text)| text)
+                    .unwrap_or_else(|| quotes_of(h, me).1);
                 let row_ref = ExpandedRow::Edge {
                     edge: h.edge.id.clone(),
                     other: rel.clone(),
@@ -1132,7 +1437,12 @@ impl Workspace {
                     &format!("ln-{i}"),
                     arrow,
                     &title_of(h),
-                    &folder_of(&rel),
+                    if mine {
+                        "You link to it here"
+                    } else {
+                        "Linked here"
+                    },
+                    &evidence,
                     &row_ref,
                     cx,
                 ));
@@ -1140,13 +1450,94 @@ impl Workspace {
                     out.push(preview);
                 }
             }
+            if !linked.is_empty() {
+                let mut rows: Vec<AnyElement> = Vec::new();
+                for (bi, b) in linked.iter().enumerate() {
+                    let title = self
+                        .entries
+                        .iter()
+                        .find(|e| e.id == b.id)
+                        .map_or_else(String::new, |e| e.title.clone());
+                    rows.push(
+                        div()
+                            .debug_selector(move || format!("gx-linked-title-{bi}"))
+                            .h(px(28.))
+                            .flex()
+                            .items_center()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight(600.))
+                            .child(title)
+                            .into_any_element(),
+                    );
+                    for (li, d) in b.lines.iter().enumerate() {
+                        let text: String = d.line.iter().map(|(seg, _)| seg.as_str()).collect();
+                        let text = text.trim().to_owned();
+                        if text.is_empty() {
+                            continue;
+                        }
+                        let row_ref = ExpandedRow::Linked {
+                            from: b.id.clone(),
+                            block: u32::try_from(d.block).unwrap_or(u32::MAX),
+                        };
+                        let pick = row_ref.clone();
+                        rows.push(
+                            div()
+                                .id(SharedString::from(format!("lh-{bi}-{li}")))
+                                .debug_selector(move || format!("gx-linked-line-{bi}-{li}"))
+                                .flex()
+                                .gap(px(8.))
+                                .mx(px(-8.))
+                                .px(px(8.))
+                                .py(px(3.))
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(c(Token::Paper3)))
+                                .child(
+                                    div()
+                                        .w(px(14.))
+                                        .flex_none()
+                                        .text_center()
+                                        .font_family(mono())
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(c(Token::Ink3))
+                                        .child("\u{2190}"),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(13.))
+                                        .line_height(px(18.))
+                                        .text_color(c(Token::Ink2))
+                                        .child(text),
+                                )
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.gx_pick_or_open(pick.clone(), window, cx)
+                                }))
+                                .into_any_element(),
+                        );
+                        if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
+                            rows.push(preview);
+                        }
+                    }
+                }
+                out.push(
+                    div()
+                        .debug_selector(|| "gx-linked-here".into())
+                        .flex()
+                        .flex_col()
+                        .children(rows)
+                        .into_any_element(),
+                );
+            }
         }
         let sims = hops(&[EdgeType::SimilarTo]);
-        if !sims.is_empty() {
+        if filter == PanelFilter::All && !sims.is_empty() {
             out.push(
                 self.gx_group_head(
                     Filter::Similar,
-                    "Similar",
+                    "similar",
+                    "Similar passages",
                     false,
                     sims.len(),
                     Some("by meaning \u{b7}"),
@@ -1165,6 +1556,13 @@ impl Workspace {
                 };
                 let sel = self.gx.expanded.as_ref().is_some_and(|p| p.row == row_ref);
                 let w = h.edge.weight;
+                let evidence = self
+                    .gx_why(&h.edge.id, cx)
+                    .iter()
+                    .find(|q| q.note.as_str() != me)
+                    .map(|q| q.exact.clone())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| quotes_of(h, me).1);
                 let pick = row_ref.clone();
                 let row = div()
                     .id(SharedString::from(format!("sm-{i}")))
@@ -1197,6 +1595,7 @@ impl Workspace {
                             )
                             .child(
                                 div()
+                                    .debug_selector(move || format!("gx-similar-bar-{i}"))
                                     .w(px(40.))
                                     .h(px(3.))
                                     .rounded(px(2.))
@@ -1209,15 +1608,21 @@ impl Workspace {
                                             .rounded(px(2.))
                                             .bg(c(Token::Ink3)),
                                     ),
-                            )
-                            .child(
-                                div()
-                                    .font_family(mono())
-                                    .text_size(px(11.))
-                                    .text_color(c(Token::Ink3))
-                                    .child(format!("{w:.2}")),
                             ),
                     )
+                    .when(!evidence.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .mx(px(8.))
+                                .pb(px(6.))
+                                .font_family(serif())
+                                .text_size(px(13.5))
+                                .line_height(px(18.))
+                                .text_color(c(Token::Ink2))
+                                .line_clamp(2)
+                                .child(evidence.clone()),
+                        )
+                    })
                     .on_click(cx.listener(move |w, _, window, cx| {
                         w.gx_pick_or_open(pick.clone(), window, cx)
                     }));
@@ -1228,9 +1633,9 @@ impl Workspace {
             }
         }
         let cites = hops(&[EdgeType::Cites]);
-        if !cites.is_empty() {
+        if filter == PanelFilter::All && !cites.is_empty() {
             out.push(
-                self.gx_group_head(Filter::Cites, "Cites", false, cites.len(), None)
+                self.gx_group_head(Filter::Cites, "cites", "Cites", false, cites.len(), None)
                     .into_any_element(),
             );
             for (i, h) in cites.iter().enumerate() {
@@ -1270,9 +1675,9 @@ impl Workspace {
             }
             seen
         };
-        if !tags.is_empty() {
+        if filter == PanelFilter::All && !tags.is_empty() {
             out.push(
-                self.gx_group_head(Filter::Tags, "Shares tags", false, tags.len(), None)
+                self.gx_group_head(Filter::Tags, "tags", "Shares tags", false, tags.len(), None)
                     .into_any_element(),
             );
             out.push(
@@ -1306,15 +1711,18 @@ impl Workspace {
         out
     }
 
-    /// A 36 px row: arrow, title, a meta line at the right. Its tap goes through
-    /// [`Self::gx_pick_or_open`] with the row it names: a preview in the editor
-    /// panel and sheet, a selection on the Graph. The expanded row stands shaded.
+    /// One row of the list: arrow, title and a meta line at the right (the verb, its
+    /// date, or the link's direction), with the other note's quoted passage under it
+    /// when the row has evidence. Its tap goes through [`Self::gx_pick_or_open`] with
+    /// the row it names: a preview in the editor panel and sheet, a selection on the
+    /// Graph. The expanded row stands shaded.
     fn gx_row(
         &self,
         id: &str,
         arrow: &str,
         title: &str,
         meta: &str,
+        evidence: &str,
         row: &ExpandedRow,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1322,48 +1730,66 @@ impl Workspace {
         let sel = self.gx.expanded.as_ref().is_some_and(|p| p.row == row);
         let name = id.to_owned();
         let pick = row.clone();
+        let bare = evidence.is_empty();
         div()
             .id(SharedString::from(id.to_owned()))
             .debug_selector(move || name.clone())
-            .h(px(36.))
             .mx(px(-8.))
             .px(px(8.))
             .flex()
-            .items_center()
-            .gap(px(8.))
+            .flex_col()
             .rounded(px(6.))
-            .text_size(px(13.))
-            .whitespace_nowrap()
             .cursor_pointer()
             .when(sel, |d| d.bg(c(Token::Paper3)))
             .hover(|s| s.bg(c(Token::Paper3)))
             .child(
                 div()
-                    .w(px(14.))
-                    .flex_none()
-                    .text_center()
-                    .font_family(mono())
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c(Token::Ink3))
-                    .child(arrow.to_owned()),
+                    .h(px(if bare { 36. } else { 24. }))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(13.))
+                    .whitespace_nowrap()
+                    .child(
+                        div()
+                            .w(px(14.))
+                            .flex_none()
+                            .text_center()
+                            .font_family(mono())
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(c(Token::Ink3))
+                            .child(arrow.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .font_weight(FontWeight(600.))
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(title.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(mono())
+                            .text_size(px(11.))
+                            .text_color(c(Token::Ink3))
+                            .child(meta.to_owned()),
+                    ),
             )
-            .child(
-                div()
-                    .font_weight(FontWeight(600.))
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(title.to_owned()),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .font_family(mono())
-                    .text_size(px(11.))
-                    .text_color(c(Token::Ink3))
-                    .child(meta.to_owned()),
-            )
+            .when(!bare, |d| {
+                d.child(
+                    div()
+                        .pb(px(5.))
+                        .font_family(serif())
+                        .text_size(px(13.5))
+                        .line_height(px(18.))
+                        .text_color(c(Token::Ink2))
+                        .line_clamp(2)
+                        .child(evidence.to_owned()),
+                )
+            })
             .on_click(
                 cx.listener(move |w, _, window, cx| w.gx_pick_or_open(pick.clone(), window, cx)),
             )
@@ -1415,10 +1841,6 @@ impl Workspace {
         } else {
             self.gx_preview_row(row, cx);
         }
-    }
-
-    fn gx_groups_empty(&self, me: &str, cx: &Context<Self>) -> bool {
-        self.gx_connections(me, cx).is_empty() && self.gx_proposals_of(me, cx).is_empty()
     }
 
     /// The panel's Linked here, both kinds of link: @mentions (`Workspace::linked_here`,
@@ -1529,155 +1951,36 @@ impl Workspace {
         out
     }
 
-    /// The Linked here section at the top of the panel's List: the notes linking to this one
-    /// (`gx_linked_lines`). A quoted line previews in place like every other row; only
-    /// the preview's Open opens its note, at that block with the line highlighted.
-    /// `None` when nothing links here.
-    fn gx_linked_here_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let here = self.gx_linked_lines();
-        if here.is_empty() {
-            return None;
-        }
-        let mut out: Vec<AnyElement> = vec![
-            self.gx_group_head(Filter::Links, "Linked here", false, here.len(), None)
-                .into_any_element(),
-        ];
-        for (bi, b) in here.iter().enumerate() {
-            let title = self
-                .entries
-                .iter()
-                .find(|e| e.id == b.id)
-                .map_or_else(String::new, |e| e.title.clone());
-            out.push(
-                div()
-                    .debug_selector(move || format!("gx-linked-title-{bi}"))
-                    .h(px(28.))
-                    .flex()
-                    .items_center()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight(600.))
-                    .child(title)
-                    .into_any_element(),
-            );
-            for (li, d) in b.lines.iter().enumerate() {
-                let text: String = d.line.iter().map(|(seg, _)| seg.as_str()).collect();
-                let text = text.trim().to_owned();
-                if text.is_empty() {
-                    continue;
-                }
-                let row_ref = ExpandedRow::Linked {
-                    from: b.id.clone(),
-                    block: u32::try_from(d.block).unwrap_or(u32::MAX),
-                };
-                let pick = row_ref.clone();
-                out.push(
-                    div()
-                        .id(SharedString::from(format!("lh-{bi}-{li}")))
-                        .debug_selector(move || format!("gx-linked-line-{bi}-{li}"))
-                        .flex()
-                        .gap(px(8.))
-                        .mx(px(-8.))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(c(Token::Paper3)))
-                        .child(
-                            div()
-                                .w(px(14.))
-                                .flex_none()
-                                .text_center()
-                                .font_family(mono())
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(c(Token::Ink3))
-                                .child("\u{2190}"),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(13.))
-                                .line_height(px(18.))
-                                .text_color(c(Token::Ink2))
-                                .child(text),
-                        )
-                        .on_click(cx.listener(move |w, _, window, cx| {
-                            w.gx_pick_or_open(pick.clone(), window, cx)
-                        }))
-                        .into_any_element(),
-                );
-                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                    out.push(preview);
-                }
-            }
-        }
-        Some(
-            div()
-                .debug_selector(|| "gx-linked-here".into())
-                .flex()
-                .flex_col()
-                .children(out)
-                .into_any_element(),
-        )
-    }
-
-    /// The List / Graph / Tensions switch under the panel header, three equal segments
-    /// across the panel's width (the mockup's `.seg` grid).
-    fn gx_panel_tabs(&self, cx: &mut Context<Self>) -> Div {
-        let tab = self.gx.panel_tab;
-        let one = |label: &'static str, value: PanelTab, cx: &mut Context<Self>| {
-            let on = tab == value;
-            div()
-                .id(SharedString::from(format!("cx-seg-{label}")))
-                .when(cfg!(test), |d| {
-                    let name = format!("cx-seg-{label}");
-                    d.debug_selector(move || name.clone())
-                })
-                .flex_1()
-                .h(px(22.))
-                .px(px(9.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
+    /// The filter chips under the panel header (slice B, the mockup's filter chips):
+    /// All, Similar while you write, Tensions, Related and Links, wrapping at phone
+    /// width. The selected chip stands ink-filled; a tap keeps only its group.
+    fn gx_filter_chips(&self, cx: &mut Context<Self>) -> Div {
+        let filter = self.gx.panel_filter;
+        let one = |value: PanelFilter, name: &'static str, cx: &mut Context<Self>| {
+            let on = filter == value;
+            let chip = if on {
+                btn_primary(SharedString::from(format!("cx-chip-{name}")), value.label())
+            } else {
+                btn(SharedString::from(format!("cx-chip-{name}")), value.label())
+            };
+            chip.h(px(24.))
+                .px(px(10.))
                 .text_size(px(12.))
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .font_weight(if on {
-                    FontWeight(650.)
-                } else {
-                    FontWeight(550.)
-                })
-                .text_color(if on { c(Token::Ink) } else { c(Token::Ink2) })
-                .when(on, |d| {
-                    d.bg(c(Token::Raised)).shadow(vec![BoxShadow {
-                        color: gpui::black().opacity(0.07),
-                        offset: point(px(0.), px(1.)),
-                        blur_radius: px(2.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                })
-                .child(label)
+                .debug_selector(move || format!("cx-filter-{name}"))
                 .on_click(cx.listener(move |w, _, _, cx| {
-                    w.gx.panel_tab = value;
-                    if value == PanelTab::Graph {
-                        w.gx.local_opened = w.gx.local_opened.saturating_add(1);
-                    }
+                    w.gx.panel_filter = value;
                     cx.notify();
                 }))
         };
         div()
             .flex()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(Token::Rule2))
-            .bg(c(Token::Paper2))
-            .child(one("List", PanelTab::List, cx))
-            .child(one("Graph", PanelTab::Graph, cx))
-            .child(one("Tensions", PanelTab::Tensions, cx))
+            .flex_wrap()
+            .gap(px(6.))
+            .child(one(PanelFilter::All, "All", cx))
+            .child(one(PanelFilter::Live, "Live", cx))
+            .child(one(PanelFilter::Tensions, "Tensions", cx))
+            .child(one(PanelFilter::Related, "Related", cx))
+            .child(one(PanelFilter::Links, "Links", cx))
     }
 
     /// The compass of one note at w by h, with a 24 px hit area on each neighbour.
@@ -1742,8 +2045,10 @@ impl Workspace {
         host
     }
 
-    /// The 340 px column beside the note: header, the compass (Graph tab), the List's groups
-    /// under Linked here, or this note's tensions, and the footer.
+    /// The 340 px column beside the note: header (Show in graph, slice B), the filter
+    /// chips, the one grouped list, and the footer. With a tension compare open on
+    /// desktop the column widens to a 640 px overlay at the right edge, absolute over
+    /// the editor, so the note's measure never shrinks for it.
     ///
     /// `pane_w` is the page pane (the window less the sidebar). Where the panel would leave less than
     /// the text measure's side of the pane it is the phone's sheet instead (owner, 5 Dec 2026), so the
@@ -1754,51 +2059,146 @@ impl Workspace {
         }
         let me = self.reader.path.clone()?;
         let count = self.gx_chip(cx).map_or(0, |c| c.0);
-        let tab = self.gx.panel_tab;
-        let section = (tab == PanelTab::List)
-            .then(|| self.gx_linked_here_section(cx))
-            .flatten();
-        let live = (tab == PanelTab::List).then(|| self.gx_live_group(&me, cx));
-        let body = if tab == PanelTab::Tensions {
-            div()
-                .debug_selector(|| "gx-panel-tensions".into())
-                .child(self.gx_tensions_body(Some(&me), true, true, cx))
-                .into_any_element()
-        } else if self.gx_groups_empty(&me, cx) && section.is_none() {
-            div().flex().flex_col().pt(px(20.)).gap(px(10.)).text_size(px(13.)).text_color(c(Token::Ink2))
-                .children(live)
-                .child(div().font_weight(FontWeight(650.)).text_color(c(Token::Ink)).child("No connections yet"))
-                .child(div().child("Link a note with [[ or keep writing. Similar notes appear once earlier-note search is on."))
-                .into_any_element()
-        } else {
-            let groups = self.gx_groups(&me, cx);
-            div()
-                .flex()
-                .flex_col()
-                .children(live)
-                .children(section)
-                .children(groups)
-                .into_any_element()
-        };
-        let axis = self.gx.local_opened <= 3;
-        let compass_el = (tab == PanelTab::Graph).then(|| {
-            self.gx_compass(&me, PANEL_W, 260., axis, cx)
-                .border_b_1()
-                .border_color(c(Token::Rule))
-        });
         // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png),
         // and so it is wherever a column would eat into the measure (B2-12)
         let sheet = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
             || pane_w - PANEL_W < PANEL_MIN_PANE;
-        let seg_el = self.gx_panel_tabs(cx);
-        let live_subline = self.gx_live_dot().then(|| {
-            let n = self.gx.live_hits.len();
-            if n == 1 {
-                "1 related passage while writing".to_owned()
-            } else {
-                format!("{n} related passages while writing")
-            }
-        });
+        let compare_open = !sheet && self.gx.expanded.as_ref().is_some_and(|p| p.compare);
+        let groups = self.gx_groups(&me, cx);
+        let body = if groups.is_empty() {
+            div().flex().flex_col().pt(px(20.)).gap(px(10.)).text_size(px(13.)).text_color(c(Token::Ink2))
+                .child(div().font_weight(FontWeight(650.)).text_color(c(Token::Ink)).child("No connections yet"))
+                .child(div().child("Link a note with [[ or keep writing. Similar notes appear once earlier-note search is on."))
+                .into_any_element()
+        } else {
+            div().flex().flex_col().children(groups).into_any_element()
+        };
+        let me_show = me.clone();
+        let show_el = if sheet {
+            icon_btn("cx-show-in-graph", "dl-graph")
+                .size(px(40.))
+                .debug_selector(|| "cx-show-in-graph".into())
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    w.gx_show_in_graph(Some(me_show.clone()), None, cx)
+                }))
+                .into_any_element()
+        } else {
+            btn("cx-show-in-graph", "Show in graph")
+                .h(px(28.))
+                .px(px(10.))
+                .text_size(px(12.5))
+                .debug_selector(|| "cx-show-in-graph".into())
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    w.gx_show_in_graph(Some(me_show.clone()), None, cx)
+                }))
+                .into_any_element()
+        };
+        let chips = self.gx_filter_chips(cx);
+        let inner = div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .bg(c(Token::Paper))
+            .when(compare_open, |d| {
+                d.debug_selector(|| "gx-panel-wide".into())
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(640.))
+                    .border_l_1()
+                    .border_color(c(Token::Rule))
+                    .shadow(crate::design::shadow::popover())
+                    .occlude()
+            })
+            .when(!compare_open && !sheet, |d| {
+                d.w(px(PANEL_W))
+                    .h_full()
+                    .border_l_1()
+                    .border_color(c(Token::Rule))
+            })
+            .when(sheet, |d| d.h_full())
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .border_b_1()
+                    .border_color(c(Token::Rule))
+                    .child(
+                        div()
+                            .h(px(44.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .pl(px(16.))
+                            .pr(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight(650.))
+                                    .child("Connections"),
+                            )
+                            .child(num(count.to_string()))
+                            .child(
+                                div()
+                                    .ml_auto()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2.))
+                                    .child(show_el)
+                                    .child(icon_btn("cx-close", "dl-x").size(px(40.)).on_click(
+                                        cx.listener(|w, _, _, cx| {
+                                            w.gx.note_connections = false;
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .when(self.gx_live_dot(), |d| {
+                        let n = self.gx.live_hits.len();
+                        d.child(
+                            div()
+                                .debug_selector(|| "gx-live-subline".into())
+                                .px(px(16.))
+                                .pb(px(6.))
+                                .font_family(mono())
+                                .text_size(px(11.))
+                                .text_color(c(Token::Ink3))
+                                .child(if n == 1 {
+                                    "1 related passage while writing".to_owned()
+                                } else {
+                                    format!("{n} related passages while writing")
+                                }),
+                        )
+                    })
+                    .child(div().px(px(16.)).pb(px(8.)).child(chips)),
+            )
+            .child(
+                div()
+                    .id("gx-panel-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.gx.scroll)
+                    .pl(px(16.))
+                    .pr(px(12.))
+                    .child(body),
+            )
+            .child(
+                div()
+                    .h(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px(px(16.))
+                    .border_t_1()
+                    .border_color(c(Token::Rule))
+                    .font_family(mono())
+                    .text_size(px(11.))
+                    .text_color(c(Token::Ink3))
+                    .child("found on this device \u{b7} updated just now"),
+            );
         Some(
             div()
                 .id("gx-panel")
@@ -1806,12 +2206,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .when(!sheet, |d| {
-                    d.w(px(PANEL_W))
-                        .h_full()
-                        .border_l_1()
-                        .border_color(c(Token::Rule))
-                })
+                .when(!sheet, |d| d.relative().w(px(PANEL_W)).h_full())
                 .when(sheet, |d| {
                     d.debug_selector(|| "gx-panel-sheet".into())
                         .absolute()
@@ -1826,110 +2221,7 @@ impl Workspace {
                         .occlude()
                 })
                 .min_h_0()
-                .bg(c(Token::Paper))
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .border_b_1()
-                        .border_color(c(Token::Rule))
-                        .child(
-                            div()
-                                .h(px(44.))
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .pl(px(16.))
-                                .pr(px(8.))
-                                .child(
-                                    div()
-                                        .text_size(px(14.))
-                                        .font_weight(FontWeight(650.))
-                                        .child("Connections"),
-                                )
-                                .child(num(count.to_string()))
-                                .child(
-                                    div()
-                                        .ml_auto()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(2.))
-                                        .child(
-                                            icon_btn("cx-filters", "dl-filter")
-                                                .size(px(40.))
-                                                .when(cfg!(test), |d| {
-                                                    d.debug_selector(|| "cx-filters".into())
-                                                })
-                                                .on_click(cx.listener(|w, _, _, cx| {
-                                                    // the filter glyph opens the Graph's filters (UI audit
-                                                    // F11): the local graph has no sheet of its own, so the
-                                                    // full Graph opens with its filters already up
-                                                    w.gx_open(Mode::Graph, cx);
-                                                    w.gx.filters = true;
-                                                    cx.notify();
-                                                })),
-                                        )
-                                        .child(
-                                            icon_btn("cx-open-graph", "dl-graph")
-                                                .size(px(40.))
-                                                .when(cfg!(test), |d| {
-                                                    d.debug_selector(|| "cx-open-graph".into())
-                                                })
-                                                .on_click(cx.listener(|w, _, _, cx| {
-                                                    w.gx_open(Mode::Graph, cx)
-                                                })),
-                                        )
-                                        .child(
-                                            icon_btn("cx-close", "dl-x").size(px(40.)).on_click(
-                                                cx.listener(|w, _, _, cx| {
-                                                    w.gx.note_connections = false;
-                                                    cx.notify();
-                                                }),
-                                            ),
-                                        ),
-                                ),
-                        )
-                        .when(live_subline.is_some(), |d| {
-                            d.child(
-                                div().px(px(16.)).pb(px(8.)).child(
-                                    div()
-                                        .debug_selector(|| "gx-live-subline".into())
-                                        .font_family(mono())
-                                        .text_size(px(11.))
-                                        .text_color(c(Token::Ink3))
-                                        .child(live_subline.clone().unwrap_or_default()),
-                                ),
-                            )
-                        })
-                        .child(div().px(px(16.)).pb(px(8.)).child(seg_el)),
-                )
-                .children(compass_el)
-                .child(
-                    div()
-                        .id("gx-panel-body")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.gx.scroll)
-                        .pl(px(16.))
-                        .pr(px(12.))
-                        .child(body),
-                )
-                .child(
-                    div()
-                        .h(px(28.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .px(px(16.))
-                        .border_t_1()
-                        .border_color(c(Token::Rule))
-                        .font_family(mono())
-                        .text_size(px(11.))
-                        .text_color(c(Token::Ink3))
-                        .child("found on this device \u{b7} updated just now"),
-                )
+                .child(inner)
                 .into_any_element(),
         )
     }
@@ -2638,6 +2930,7 @@ impl Workspace {
         let mut out: Vec<AnyElement> = vec![
             self.gx_group_head(
                 Filter::Similar,
+                "live",
                 "Similar while you write",
                 false,
                 count,

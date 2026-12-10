@@ -40,20 +40,35 @@ impl Embedder for HashingEmbedder {
     }
 
     fn embed(&self, text: &str) -> Vec<f32> {
-        let mut v = vec![0.0_f32; self.dim];
+        let mut v = Vec::new();
+        self.embed_into(text, &mut v);
+        v
+    }
+
+    fn embed_into(&self, text: &str, out: &mut Vec<f32>) {
+        out.clear();
+        out.resize(self.dim, 0.0);
         for word in text
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| w.chars().count() >= 3)
         {
-            let h = fnv1a(&word.to_lowercase());
+            let h = if word.is_ascii() {
+                // The lowercased bytes, without allocating the lowered word.
+                word.bytes()
+                    .map(|b| b.to_ascii_lowercase())
+                    .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+                    })
+            } else {
+                fnv1a(&word.to_lowercase())
+            };
             // Reason: the modulo keeps the bucket below `dim`, which is a usize.
             #[allow(clippy::cast_possible_truncation)]
             let bucket = (h % self.dim as u64) as usize;
-            if let Some(slot) = v.get_mut(bucket) {
+            if let Some(slot) = out.get_mut(bucket) {
                 *slot += if (h >> 63) == 0 { 1.0 } else { -1.0 };
             }
         }
-        normalise(&mut v);
-        v
+        normalise(out);
     }
 }
