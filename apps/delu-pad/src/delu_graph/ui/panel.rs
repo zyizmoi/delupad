@@ -862,6 +862,15 @@ impl Workspace {
         } else {
             sample(kind, false, 28., c(Token::Paper)).into_any_element()
         };
+        let meta_el = div()
+            .ml_auto()
+            .flex()
+            .gap(px(6.))
+            .font_family(mono())
+            .font_weight(FontWeight::NORMAL)
+            .text_size(px(11.))
+            .children(meta.map(str::to_owned))
+            .child(count.to_string());
         div()
             .h(px(30.))
             .flex()
@@ -872,17 +881,7 @@ impl Workspace {
             .text_color(c(Token::Ink3))
             .child(lead)
             .child(text.to_owned())
-            .child(
-                div()
-                    .ml_auto()
-                    .flex()
-                    .gap(px(6.))
-                    .font_family(mono())
-                    .font_weight(FontWeight::NORMAL)
-                    .text_size(px(11.))
-                    .children(meta.map(str::to_owned))
-                    .child(count.to_string()),
-            )
+            .child(meta_el)
     }
 
     /// The groups of one note's connections, as the panel and the Graph's side panel show them.
@@ -2633,6 +2632,9 @@ impl Workspace {
             LiveState::Hits => hits.len(),
             _ => 0,
         };
+        // The meta rides its own line under the head: inline after the title it
+        // ran past the panel edge at phone and desktop widths (owner, screenshots;
+        // `live_group_states` asserts it stays inside at 390 and 1440).
         let mut out: Vec<AnyElement> = vec![
             self.gx_group_head(
                 Filter::Similar,
@@ -2642,6 +2644,14 @@ impl Workspace {
                 Some("this paragraph \u{b7} on this device \u{b7} "),
             )
             .into_any_element(),
+            div()
+                .debug_selector(|| "gx-live-head-meta".into())
+                .font_family(mono())
+                .text_size(px(11.))
+                .text_color(c(Token::Ink3))
+                .pb(px(4.))
+                .child("this paragraph \u{b7} on this device")
+                .into_any_element(),
         ];
         let note = |sel: &'static str, text: String, mono_line: Option<&str>| {
             let mut d = div()
@@ -2690,7 +2700,7 @@ impl Workspace {
                                 .font_family(mono())
                                 .text_size(px(11.))
                                 .text_color(c(Token::Ink3))
-                                .child("0 MB while off \u{b7} ~4 ms per check at 5,000 notes \u{b7} silent at idle"),
+                                .child("0 MB while off \u{b7} ~1 ms per check at 5,000 notes \u{b7} silent at idle"),
                         )
                         .child(
                             div()

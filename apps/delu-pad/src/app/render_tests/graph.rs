@@ -1391,6 +1391,9 @@ fn live_group_states(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-live-group").is_some(),
         "the live group heads the list at 1440"
     );
+    // The head meta rides its own line under the title and stays inside the panel
+    // at desktop width (inline, it ran past the panel edge: owner, screenshots).
+    assert_inside(cx, "gx-panel", "gx-live-head-meta");
     let (note, other) = ws.read_with(cx, |w, _| {
         let note = w.reader.path.clone().expect("a note is open");
         let other = w
@@ -1446,6 +1449,7 @@ fn live_group_states(cx: &mut TestAppContext) {
         cx.debug_bounds("phone-conn-live-dot").is_some(),
         "phone Links dot"
     );
+    assert_inside(cx, "gx-panel-sheet", "gx-live-head-meta");
     let ran_before = ws.read_with(cx, |w, _| w.gx.live_queries_run);
     ws.update(cx, |w, cx| {
         w.reader.window_active = true;

@@ -103,13 +103,6 @@ impl Workspace {
     }
 
     /// The embedding model appeared or went away.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            dead_code,
-            reason = "native-only: the desktop sync pushes the embedder into the graph"
-        )
-    )]
     pub(crate) fn graph_push_embedder(&mut self, cx: &mut Context<Self>) {
         let embedder = self.graph_embedder();
         self.graph.update(cx, |g, cx| {
