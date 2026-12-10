@@ -1792,9 +1792,11 @@ impl Editor {
         let (ep, elh) = self.point_of(e)?;
         let (hp, _) = self.point_of(sel.head)?;
         // The bar is centred on the selection focus and floats 5px
-        // above the first line box (below the last one when there is no room).
+        // above the first line box (below the last one when there is no room),
+        // placed by the shared selection-bar placement against this pane: the
+        // pane starts under the top bar and ends above the status bar and the
+        // Connections panel, so flipping and clamping cannot cover chrome.
         let viewport = self.page.viewport_bounds();
-        let view_top = viewport.top();
         let pane_left = viewport.left() + px(8.);
         let pane_right = viewport.right() - px(8.);
         // Keep the bar inside the text column: the sidebar is another surface, so a bar centred
@@ -1834,13 +1836,22 @@ impl Editor {
         } else {
             (col_left, (pane_right - px(tw)).max(col_left))
         };
-        let x = (hp.x - px(tw / 2.)).max(min_x).min(max_x);
-        let above = sp.y - px(45.) >= view_top;
-        let pos = if above {
-            point(x, sp.y - px(45.))
-        } else {
-            point(x, ep.y + elh + px(5.))
-        };
+        let place = crate::delu_mobile::selection::place_bar(
+            f32::from(sp.y),
+            f32::from(ep.y + elh),
+            f32::from(hp.y),
+            f32::from(hp.x),
+            tw,
+            TOOLBAR_H,
+            5.,
+            crate::delu_mobile::selection::BarView {
+                left: f32::from(min_x),
+                right: f32::from(max_x + px(tw)),
+                top: f32::from(viewport.top()),
+                bottom: f32::from(viewport.bottom()),
+            },
+        );
+        let pos = point(px(place.x), px(place.y));
 
         let head_kind = self
             .core
