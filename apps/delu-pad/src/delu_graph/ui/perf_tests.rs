@@ -208,6 +208,7 @@ fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::Visua
             scope: None,
             animate: false,
             hold: false,
+            onboarding: false,
         });
     });
     let host = canvas.clone();
@@ -561,6 +562,7 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
             scope: None,
             animate: false,
             hold: false,
+            onboarding: false,
         });
     });
     let side = cx.new(|_| Side);

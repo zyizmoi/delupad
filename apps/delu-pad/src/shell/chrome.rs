@@ -118,7 +118,22 @@ pub(crate) fn sidebar_toggle(
         } else {
             drawer
         });
-    let name = if open { "Hide sidebar" } else { "Show sidebar" };
+    // F07: at overlay widths (a 900 px floating window) this toggle opens Settings' section
+    // list, not the library sidebar — say so, and do not credit it with the sidebar key.
+    let sections = target_kind == Toggle::SettingsSections
+        && layout == crate::delu_mobile::Layout::Overlay
+        && w.view == crate::app::View::Settings;
+    let name = if sections {
+        if open {
+            "Hide settings sections"
+        } else {
+            "Show settings sections"
+        }
+    } else if open {
+        "Hide sidebar"
+    } else {
+        "Show sidebar"
+    };
     let hint = crate::shortcuts::hint("workspace::ToggleSidebar", "\u{2318} + \u{2325} + B");
     let icon_name = if open { "panel-left" } else { "sidebar" };
     div()
@@ -138,7 +153,7 @@ pub(crate) fn sidebar_toggle(
             if size >= 44. { 20. } else { 16. },
             c(Token::Ink2),
         ))
-        .tip(name, Some(hint))
+        .tip(name, if sections { None } else { Some(hint) })
         .on_click(cx.listener(move |w, _, window, cx| {
             match target_kind {
                 Toggle::SettingsSections

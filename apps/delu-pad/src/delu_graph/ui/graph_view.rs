@@ -25,7 +25,7 @@ impl Workspace {
     ) -> Stateful<Div> {
         let on = self.gx.mask & f.bit() != 0;
         let (bg, fg) = if !available {
-            (c(Token::Paper), c(Token::Ink4))
+            (c(Token::Paper), c(Token::Ink3))
         } else if on {
             (c(Token::Paper3), c(Token::Ink))
         } else {
@@ -345,7 +345,7 @@ impl Workspace {
                     .rounded(px(4.))
                     .text_size(px(12.))
                     .font_weight(FontWeight(550.))
-                    .text_color(c(Token::Ink4))
+                    .text_color(c(Token::Ink3))
                     .child("Meaning"),
             )
             .child(
@@ -490,13 +490,9 @@ impl Workspace {
         let only = self.gx.only_tensions();
         let touch = self.gx_touch();
         let scroll = self.gx.page.chips_scroll.clone();
-        let size = self.gx.size.get();
-        let side = usize::from(
-            !self.gx_drawer() && self.gx.scene.as_ref().is_some_and(|s| self.gx_has_side(s)),
-        ) * super::panel::PANEL_W as usize;
-        let avail = (size[0] - side as f32).max(0.);
-        let more =
-            scroll.max_offset().x - (-scroll.offset().x) > px(1.) || (avail > 0. && avail < 1160.);
+        // F04: the pill shows only while chips actually remain to the right (the scroll
+        // handle knows its overflow after the first layout), never as a bare chevron.
+        let more = scroll.max_offset().x - (-scroll.offset().x) > px(1.);
         div()
             .w_full()
             .h(px(super::page::chips_h(touch)))
@@ -533,34 +529,7 @@ impl Workspace {
                             })),
                     )
                     // a chip is never cut without a sign: the edge that has more behind it fades to the row
-                    .child(edge_fades(scroll.clone()))
-                    // The narrow column cuts chips; a visible control says so and pages the row.
-                    .when(more, |d| {
-                        let s = scroll.clone();
-                        d.child(
-                            div()
-                                .id("gx-chip-more")
-                                .debug_selector(|| "gx-chip-more".into())
-                                .absolute()
-                                .right_0()
-                                .top_0()
-                                .h_full()
-                                .w(px(24.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .bg(c(Token::Paper))
-                                .cursor_pointer()
-                                .child(icon("dl-chev-r", 16., c(Token::Ink3)))
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    let at = -s.offset().x;
-                                    let next =
-                                        (f32::from(at) + 220.).min(f32::from(s.max_offset().x));
-                                    s.set_offset(point(px(next), s.offset().y));
-                                    cx.notify();
-                                })),
-                        )
-                    }),
+                    .child(edge_fades(scroll.clone())),
             )
             .child(
                 div()
@@ -1114,6 +1083,9 @@ impl Workspace {
             self.gx.mask,
             super::scope::today(),
         );
+        let onboarding = !self.gx.onboarding_dismissed
+            && !crate::settings::prefs().graph.onboarded
+            && self.graph.read(cx).status().notes >= 12;
         Some(Input {
             scene,
             selected,
@@ -1126,6 +1098,7 @@ impl Workspace {
             scope,
             animate,
             hold: self.mobile.drawer,
+            onboarding,
         })
     }
 

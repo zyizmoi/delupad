@@ -2785,6 +2785,21 @@ impl Workspace {
                 return Some("Select the words the note is about first".into());
             }
         }
+        // A margin note anchors to one passage in one block (F11): across paragraphs there is
+        // no single anchor, and one empty note per paragraph would litter the margin silently.
+        if kind == Kind::Comment {
+            let mut blocks: Vec<u64> = targets
+                .iter()
+                .filter(|(_, r, _)| !r.is_empty())
+                .map(|(b, _, _)| *b)
+                .collect();
+            blocks.dedup();
+            if blocks.len() > 1 {
+                return Some(
+                    "A margin note sits on one passage. Select within one paragraph".into(),
+                );
+            }
+        }
         let portions: Vec<Portion> = targets
             .iter()
             .map(|(b, r, _)| Portion {

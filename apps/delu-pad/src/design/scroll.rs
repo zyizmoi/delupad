@@ -163,6 +163,14 @@ pub fn solid_tone(tone: f32, alpha: f32) -> Hsla {
     )
 }
 
+/// The tone a sticky thumb rests at (F05): clearly there, short of the hover tone.
+pub const STICKY_TONE: f32 = 0.4;
+
+/// A thumb's opacity: the fade's, or full while the bar is sticky (the settings pages).
+pub fn bar_alpha(sticky: bool, fade: f32) -> f32 {
+    if sticky { 1. } else { fade }
+}
+
 /// Draws the window again after `wait` (a paint can't ask for the next one: `refresh` is ignored
 /// while drawing), the view being painted too: a refresh alone reuses a view's last frame where the
 /// view hasn't changed, and the thumb, inside it, never stepped (the countdown's lists).
@@ -297,6 +305,9 @@ pub struct ScrollBar {
     memo: std::cell::RefCell<Option<ElementId>>,
     /// Over a picture, not a surface: the thumb is opaque (`solid_tone`).
     solid: Cell<bool>,
+    /// Always shown (the settings pages, F05): a long page whose last rows clip must say it
+    /// scrolls at rest, not only while the pointer is over it.
+    sticky: Cell<bool>,
 }
 
 impl ScrollBar {
@@ -406,7 +417,11 @@ impl ScrollBar {
                 sb.over.set(over);
                 let on_thumb = hitbox.is_hovered(window) && mouse.y >= top && mouse.y <= top + h;
                 sb.on_thumb.set(on_thumb);
-                let a = sb.fade.step(over || held, f32::from(offset), window, cx);
+                let sticky = sb.sticky.get();
+                let a = bar_alpha(
+                    sticky,
+                    sb.fade.step(over || held, f32::from(offset), window, cx),
+                );
                 let tone = sb.tone.step(
                     if held {
                         HELD
@@ -418,6 +433,7 @@ impl ScrollBar {
                     window,
                     cx,
                 );
+                let tone = if sticky { tone.max(STICKY_TONE) } else { tone };
                 if a > 0. {
                     let thumb = Bounds::new(
                         point(area.right() - inset - px(THUMB), top),
@@ -551,6 +567,19 @@ pub fn bar_corners(
     keyed_corners(key, top, bottom).render(handle)
 }
 
+/// [`bar_corners`] with a thumb that stays: for a long page (Settings) whose clipped last
+/// rows must announce the scroll at rest (F05).
+pub fn bar_corners_sticky(
+    key: &'static str,
+    handle: &ScrollHandle,
+    top: f32,
+    bottom: f32,
+) -> impl IntoElement + use<> {
+    let b = keyed_corners(key, top, bottom);
+    b.sticky.set(true);
+    b.render(handle)
+}
+
 /// The scrollbar of the box `handle` tracks, kept under `key`, in a surface rounded `r` (0: square):
 /// the box's last child (it paints over the box wherever the box is). Its room comes from `room`.
 pub fn bar(key: &'static str, handle: &ScrollHandle, r: f32) -> impl IntoElement + use<> {
@@ -580,4 +609,17 @@ pub fn handle(key: &'static str) -> ScrollHandle {
             .or_insert_with(ScrollHandle::new)
             .clone()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bar_alpha;
+
+    /// F05: a sticky thumb is fully there at rest; a fading one follows the fade.
+    #[test]
+    fn a_sticky_thumb_stays_at_rest() {
+        assert_eq!(bar_alpha(true, 0.), 1.);
+        assert_eq!(bar_alpha(true, 0.3), 1.);
+        assert_eq!(bar_alpha(false, 0.3), 0.3);
+    }
 }
