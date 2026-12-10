@@ -338,10 +338,6 @@ impl Workspace {
                 div()
                     .id("gx-meaning")
                     .debug_selector(|| "gx-meaning-reason".into())
-                    .tip(
-                        "By meaning, in a later version. The graph draws by links, tags and citations now.",
-                        None,
-                    )
                     .h(px(22.))
                     .px(px(9.))
                     .flex()
@@ -1633,7 +1629,7 @@ impl Workspace {
                             })),
                     )
                     .child(
-                        btn("sp-focus", "Focus")
+                        btn("sp-focus", "Focus note")
                             .h(px(26.))
                             .px(px(7.))
                             .text_size(px(12.))
@@ -1799,7 +1795,7 @@ impl Workspace {
                         .text_color(c(Token::Ink))
                         .child("Pick a second note"),
                 )
-                .child("Click a note on the graph, or type its name in the search field.")
+                .child("Click a note, or search above.")
                 .child(
                     btn("pp-cancel", "Cancel").on_click(cx.listener(|w, _, _, cx| {
                         w.gx.path = None;
@@ -1926,7 +1922,7 @@ impl Workspace {
                 }
             }
         }
-        let note = direct.then(|| div().mt(px(12.)).text_size(px(12.5)).text_color(c(Token::Ink3)).child("These two also pull against each other directly. That line is left out here, so the path shows what else joins them."));
+        let note = direct.then(|| div().mt(px(12.)).text_size(px(12.5)).text_color(c(Token::Ink3)).child("They also pull against each other. That line is left out so this path shows the rest."));
         div()
             .id("gx-chain")
             .flex_1()
@@ -2171,7 +2167,7 @@ impl Workspace {
                         .text_color(c(Token::Ink2))
                         .underline()
                         .cursor_pointer()
-                        .child("Show all")
+                        .child("Show all links")
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.gx.show_all = true;
                             cx.notify();
@@ -2305,11 +2301,11 @@ impl Workspace {
         let touch = self.gx_touch();
         let (line, turn_on) = match capability {
             MeaningSearch::DesktopOnly => (
-                "Similar notes and same questions need the desktop app's earlier-note search. This browser build draws links, tags and citations.",
+                "Similar notes need search by meaning (30 MB, on this device). Off in this browser build.",
                 false,
             ),
             MeaningSearch::NeedsDownload => (
-                "Similar notes and same questions need earlier-note search (30 MB, on this device).",
+                "Similar notes need search by meaning (30 MB, on this device).",
                 true,
             ),
             MeaningSearch::Ready => ("", false),
@@ -2394,12 +2390,16 @@ impl Workspace {
         let (heading, body, second) = match loose {
             Some((n, rest)) => (
                 format!("{} notes connect so far", fmt_n(n)),
-                format!("The graph draws the notes that connect. The other {} are loose. They wait in a row at the bottom instead of floating about, and each one joins in the moment you link it with [[.", fmt_n(rest)),
+                format!(
+                    "The other {} are loose, in a row at the bottom. Link one with [[ and it joins the graph.",
+                    fmt_n(rest)
+                ),
                 "Show loose notes",
             ),
             None => (
                 "Your notes, grouped by how they connect".to_owned(),
-                "Areas are named after their folder, or their most connected note. A dashed line is a relation Delu proposes; it counts only if you confirm it.".to_owned(),
+                "A dashed line is a relation Delu proposes; it counts only if you confirm it."
+                    .to_owned(),
                 "Show tensions",
             ),
         };
