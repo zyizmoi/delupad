@@ -2086,9 +2086,7 @@ impl Editor {
         // a note open in the flow (phones, tablets) changes the room under its block
         let inflow = crate::delu_mobile::metrics::inflow()
             .map_or(0, |(b, h)| b.wrapping_mul(31) ^ u64::from(h.to_bits()));
-        let links = self.links_key()
-            ^ (self.below_h.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            ^ inflow;
+        let below = (self.below_h.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ inflow;
         // Rows whose look depends on editor state, not the document.
         let mut nonces = self.grid_overrides();
         nonces.extend(
@@ -2100,7 +2098,7 @@ impl Editor {
         // Walking a long document costs ~1.5ms (1M chars): skip it when
         // nothing the rows depend on changed, as on every scrolling frame.
         let mut fh = FxHasher::default();
-        (self.core.generation, seed, keys[0], links, &nonces).hash(&mut fh);
+        (self.core.generation, seed, keys[0], below, &nonces).hash(&mut fh);
         let frame_key = fh.finish();
         if self.items_key == Some(frame_key) {
             return;
@@ -2174,7 +2172,7 @@ impl Editor {
             items = std::mem::take(&mut self.items);
         }
         self.items_shape = Some(shape);
-        keys.push(links);
+        keys.push(below);
         for (id, nonce) in nonces {
             if let Some(ix) = super::grid::item_containing(&items, &self.core.doc.blocks, id) {
                 keys[ix] ^= nonce;
@@ -2485,7 +2483,6 @@ impl Editor {
             Item::Below => div()
                 .id("below")
                 .w_full()
-                .children(self.refs_list(window, cx))
                 .child(div().h(px(self.below_h)).w_full())
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::on_click_below))
                 .into_any_element(),

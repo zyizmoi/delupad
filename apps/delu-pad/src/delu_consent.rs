@@ -1,9 +1,11 @@
 //! The consent sheet, the hold it leaves, and the banner that says so (audit F6, design
 //! `docs/design/privacy-ux.md` §2 and §3).
 //!
-//! One sheet per remote provider per device. Until it is confirmed, nothing from Delu leaves the
-//! device: automatic reads do not run, relation checks wait, and voice routing keeps its local
-//! answer. The choice is saved with the other local preferences, not in a note or `.delu/`.
+//! One sheet, asked once ever for this library (ux-simplify slice 13). Until it is confirmed,
+//! nothing from Delu leaves the device: automatic reads do not run, relation checks wait, and
+//! voice routing keeps its local answer. The sheet still names the current provider, host and
+//! model; switching provider or note, or crossing the daily cap, never asks again. The choice
+//! is saved with the other local preferences, not in a note or `.delu/`.
 //!
 //! The layer follows the voice card's pattern: a `focus::Scope` holds the keyboard while it is
 //! open, a flat scrim takes the click, and the card is deferred over the window (Zed's dialog).
@@ -57,8 +59,8 @@ struct Sheet {
     pending: Option<Action>,
     /// The choice shown in the sheet; confirming writes it to the saved cadence.
     cadence: Cadence,
-    /// The provider the sheet described when it opened. Confirm binds to this one, not to whatever
-    /// another window may have picked since.
+    /// The provider the sheet described when it opened. The answer is once ever, but the card keeps
+    /// naming these facts even if another window picks a different provider while it is up.
     provider: Provider,
     /// The banner's × hides it for this run; a new launch brings it back while the hold remains.
     banner_hidden: bool,
@@ -245,7 +247,7 @@ fn open_app(
     cx: &mut App,
 ) {
     let prefs = crate::settings::prefs().reader;
-    if !prefs.provider.is_remote() || prefs.is_confirmed(prefs.provider) {
+    if !prefs.provider.is_remote() || prefs.is_confirmed() {
         return;
     }
     ensure(cx);
@@ -269,7 +271,7 @@ fn open_app(
 pub(crate) fn key_saved(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
     let prefs = crate::settings::prefs().reader;
     if prefs.provider.is_remote()
-        && !prefs.is_confirmed(prefs.provider)
+        && !prefs.is_confirmed()
         && crate::delu_settings::provider_ready(cx, prefs.provider)
     {
         // The hold now has a real key behind it, so the client's own gate goes on before any sheet.
@@ -295,11 +297,10 @@ impl Workspace {
         true
     }
 
-    /// Records the sheet's choice for the provider it described, closes it, and runs the request it
-    /// held back, once.
+    /// Records the once-ever answer, closes the sheet, and runs the request it held back, once.
     pub(crate) fn consent_confirm(&mut self, cx: &mut Context<Self>) {
         let id = cx.entity_id();
-        let (pending, cadence, provider) = {
+        let (pending, cadence) = {
             let Some(ui) = cx.try_global::<ConsentUi>() else {
                 return;
             };
@@ -307,14 +308,14 @@ impl Workspace {
             if !sheet.open {
                 return;
             }
-            (sheet.pending.clone(), sheet.cadence, sheet.provider)
+            (sheet.pending.clone(), sheet.cadence)
         };
         // The held request is the person's own send: no automatic read may take its place while
         // the settings change below evaluates the gates.
         self.reader.defer_auto = true;
         self.set_pref(
             move |prefs| {
-                prefs.reader.confirm(provider);
+                prefs.reader.confirm();
                 prefs.reader.cadence = cadence;
             },
             cx,
@@ -740,7 +741,7 @@ impl Workspace {
             .text_size(px(11.))
             .line_height(px(15.4))
             .text_color(c(Token::Ink3))
-            .child("Nothing is sent until you choose. Delu never writes in your text.");
+            .child("Nothing is sent until you choose. Delu never writes in your text. Asked once: another provider or note never re-asks.");
         let content = div()
             .flex()
             .flex_col()

@@ -74,7 +74,7 @@ const TABLET: Rows = Rows {
     radius: 6.,
 };
 
-/// The "Notes" (and "Linked here") label's height at touch density: `touch_label`'s 16 px above,
+/// The "Notes" label's height at touch density: `touch_label`'s 16 px above,
 /// 16 px line and 6 px below. The drawer counts it to scroll the current note into view.
 const NOTE_LABEL_H: f32 = 16. + 16. + 6.;
 
@@ -103,12 +103,6 @@ enum TouchItem {
     Tree(usize),
     RefusedLabel,
     Refused(usize),
-    /// The drawer's "Linked here" label, over the open note's links.
-    LinkedLabel,
-    /// One linked note (the drawer's, over a document).
-    Linked(usize),
-    /// The drawer's "Show all connections" row.
-    GraphChip,
 }
 
 /// One Today/Inbox section's shape in a touch list, from the session state
@@ -149,16 +143,13 @@ impl TouchSection {
 }
 
 /// How a touch list is laid out: the Today and Inbox sections, Pinned, Graph, the label,
-/// the tree, the group of files the library could not read, and (the drawer over a
-/// document) the linked notes.
+/// the tree, and the group of files the library could not read.
 #[derive(Clone, Copy)]
 struct TouchListLayout {
     today: TouchSection,
     inbox: TouchSection,
     rows: usize,
     refused: usize,
-    linked: usize,
-    chip: bool,
 }
 
 impl TouchListLayout {
@@ -175,8 +166,6 @@ impl TouchListLayout {
             } else {
                 0
             }
-            + if self.linked > 0 { 1 + self.linked } else { 0 }
-            + if self.chip { 1 } else { 0 }
     }
 
     fn item(&self, ix: usize) -> TouchItem {
@@ -197,7 +186,6 @@ impl TouchListLayout {
             } else {
                 0
             };
-        let linked_end = refused_end + if self.linked > 0 { 1 + self.linked } else { 0 };
         match ix {
             i if i < head => match i - inbox_end {
                 0 => TouchItem::Pinned,
@@ -212,14 +200,8 @@ impl TouchListLayout {
                     TouchItem::Refused(i - tree_end - 1)
                 }
             }
-            i if i < linked_end => {
-                if i == refused_end {
-                    TouchItem::LinkedLabel
-                } else {
-                    TouchItem::Linked(i - refused_end - 1)
-                }
-            }
-            _ => TouchItem::GraphChip,
+            // Past the end (callers pass ix < len): an out-of-range refused row draws nothing.
+            _ => TouchItem::Refused(usize::MAX),
         }
     }
 }
@@ -1003,7 +985,7 @@ impl Workspace {
             }
             row_y += m.height;
         }
-        // Files the library could not read: a group of their own after the notes, before "Linked here"
+        // Files the library could not read: a group of their own after the notes
         if !self.refused.is_empty() {
             notes = notes.child(Self::touch_refused_label(self.refused.len(), m));
             for f in &self.refused {
@@ -1070,7 +1052,7 @@ impl Workspace {
     /// Scrolls the phone library to the end of its rows (the refused group's `Show`).
     pub(crate) fn phone_library_scroll_to_end(&mut self, cx: &mut Context<Self>) {
         let n = self
-            .touch_layout(self.sidebar_model.rows.len(), self.refused.len(), 0, false)
+            .touch_layout(self.sidebar_model.rows.len(), self.refused.len())
             .len();
         self.mobile
             .library_list
@@ -1097,21 +1079,13 @@ impl Workspace {
     }
 
     /// A touch list's layout: the sections as they stand now, over the caller's counts.
-    fn touch_layout(
-        &self,
-        rows: usize,
-        refused: usize,
-        linked: usize,
-        chip: bool,
-    ) -> TouchListLayout {
+    fn touch_layout(&self, rows: usize, refused: usize) -> TouchListLayout {
         use crate::delu_shell::Quick;
         TouchListLayout {
             today: self.touch_section(Quick::Today),
             inbox: self.touch_section(Quick::Inbox),
             rows,
             refused,
-            linked,
-            chip,
         }
     }
 
@@ -1222,8 +1196,8 @@ impl Workspace {
     /// One item of a touch list: the phone library screen's and the drawer's share this, so
     /// the two surfaces cannot drift apart row by row. `phone` adds the mono sub-line (the
     /// phone's rows); `refused_sub` is the phone library's refused sentence under its path
-    /// (the drawer shows the mono path and the badge instead). `rows`, `linked` and `chip`
-    /// are the list's own snapshot; the refused files are read live.
+    /// (the drawer shows the mono path and the badge instead). `rows` is the list's own
+    /// snapshot; the refused files are read live.
     #[allow(clippy::too_many_arguments)]
     fn touch_item_row(
         &mut self,
@@ -1233,8 +1207,6 @@ impl Workspace {
         refused_sub: bool,
         rows: &[crate::sidebar_model::TreeRow],
         current: Option<&str>,
-        linked: &[(String, String)],
-        chip: Option<(usize, bool)>,
         now_notes: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1427,49 +1399,6 @@ impl Workspace {
                 );
                 div().px(px(8.)).child(row).into_any_element()
             }
-            TouchItem::LinkedLabel => Self::touch_label("Linked here", m),
-            TouchItem::Linked(k) => {
-                let Some((id, title)) = linked.get(k) else {
-                    return div().into_any_element();
-                };
-                div()
-                    .px(px(8.))
-                    .child(self.touch_row(
-                        "link",
-                        id,
-                        title.clone(),
-                        None,
-                        Some(icon("link-chain", 18., c(Token::Ink3)).into_any_element()),
-                        None,
-                        false,
-                        false,
-                        false,
-                        None,
-                        m,
-                        cx,
-                    ))
-                    .into_any_element()
-            }
-            TouchItem::GraphChip => match chip {
-                Some((n, active)) => div()
-                    .px(px(8.))
-                    .child(self.touch_row(
-                        "graph",
-                        "all-connections",
-                        "Show all connections".to_string(),
-                        None,
-                        Some(icon("dl-graph", 18., c(Token::Ink3)).into_any_element()),
-                        Some(n),
-                        false,
-                        active,
-                        false,
-                        None,
-                        m,
-                        cx,
-                    ))
-                    .into_any_element(),
-                None => div().into_any_element(),
-            },
         }
     }
 
@@ -1478,7 +1407,7 @@ impl Workspace {
     /// panel draws its tree this way: `zed:crates/project_panel/src/project_panel.rs:7784`).
     fn phone_library_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.sidebar_model.rows.clone();
-        let layout = self.touch_layout(rows.len(), self.refused.len(), 0, false);
+        let layout = self.touch_layout(rows.len(), self.refused.len());
         let state = self
             .mobile
             .library_list
@@ -1509,8 +1438,6 @@ impl Workspace {
                     true,
                     &rows,
                     current.as_deref(),
-                    &[],
-                    None,
                     now_notes,
                     cx,
                 )
@@ -1523,18 +1450,9 @@ impl Workspace {
     /// The drawer's rows, virtualised like the phone library's: a frame builds only the
     /// rows in view, so the settle's frames (and the cold first open) never rebuild and
     /// shape the whole library — the eager column cost most of a 90-127 ms worst frame.
-    /// `linked` and `chip` are the drawer-over-a-document sections, after the refused group.
-    fn drawer_list(
-        &mut self,
-        m: Rows,
-        compact: bool,
-        linked: Vec<(String, String)>,
-        chip: Option<(usize, bool)>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn drawer_list(&mut self, m: Rows, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.sidebar_model.rows.clone();
-        let layout =
-            self.touch_layout(rows.len(), self.refused.len(), linked.len(), chip.is_some());
+        let layout = self.touch_layout(rows.len(), self.refused.len());
         let state = self
             .mobile
             .drawer_list
@@ -1590,8 +1508,6 @@ impl Workspace {
                     false,
                     &rows,
                     current.as_deref(),
-                    &linked,
-                    chip,
                     now_notes,
                     cx,
                 )
@@ -1839,58 +1755,14 @@ impl Workspace {
         let env = super::env(cx);
         let compact = env.layout == super::Layout::Compact;
         let m = if compact { PHONE } else { TABLET };
-        let linked: Vec<(String, String)> = if self.view == View::Doc {
-            self.shell.linked_notes().to_vec()
-        } else {
-            vec![]
-        };
-        let chip = match self.gx_chip(cx) {
-            Some((n, _, p)) if self.view == View::Doc && n + p > 0 => {
-                Some((n, self.gx.note_connections))
-            }
-            _ => None,
-        };
         let scroll = if drawer {
             div()
                 .id("sb-scroll")
                 .flex_1()
                 .min_h_0()
-                .child(self.drawer_list(m, compact, linked, chip, cx))
+                .child(self.drawer_list(m, compact, cx))
         } else {
             let (quick, notes) = self.touch_list(m, compact, cx);
-            let mut linked_rows = div().flex_none().flex().flex_col().px(px(8.));
-            for (id, title) in &linked {
-                linked_rows = linked_rows.child(self.touch_row(
-                    "link",
-                    id,
-                    title.clone(),
-                    None,
-                    Some(icon("link-chain", 18., ink3).into_any_element()),
-                    None,
-                    false,
-                    false,
-                    false,
-                    None,
-                    m,
-                    cx,
-                ));
-            }
-            if let Some((n, shown)) = chip {
-                linked_rows = linked_rows.child(self.touch_row(
-                    "graph",
-                    "all-connections",
-                    "Show all connections".to_string(),
-                    None,
-                    Some(icon("dl-graph", 18., ink3).into_any_element()),
-                    Some(n),
-                    false,
-                    shown,
-                    false,
-                    None,
-                    m,
-                    cx,
-                ));
-            }
             // One scroller under the search, as the phone's library screen has: the quick
             // rows and the "Notes" label scroll with the notes, so a wheel or a finger
             // anywhere below the search moves the list (QA 60 F2).
@@ -1903,8 +1775,6 @@ impl Workspace {
                 .child(quick)
                 .child(Self::touch_label("Notes", m))
                 .child(notes)
-                .children((!linked.is_empty()).then(|| Self::touch_label("Linked here", m)))
-                .child(linked_rows)
         };
         let vault = div()
             .flex_none()
@@ -2714,8 +2584,7 @@ mod touch_layout_tests {
     }
 
     /// The touch list's item indices: the Today section (capped, with its "Show all" row),
-    /// the Inbox section, Pinned, Graph, the label, the tree, the refused group, then (the
-    /// drawer over a document) the linked notes and the connections chip at the end.
+    /// the Inbox section, Pinned, Graph, the label, the tree, then the refused group.
     #[test]
     fn the_touch_list_items_are_in_order() {
         let layout = TouchListLayout {
@@ -2723,8 +2592,6 @@ mod touch_layout_tests {
             inbox: section(1, false, true),
             rows: 2,
             refused: 1,
-            linked: 2,
-            chip: true,
         };
         let items: Vec<TouchItem> = (0..layout.len()).map(|i| layout.item(i)).collect();
         assert_eq!(
@@ -2743,21 +2610,15 @@ mod touch_layout_tests {
                 TouchItem::Tree(1),
                 TouchItem::RefusedLabel,
                 TouchItem::Refused(0),
-                TouchItem::LinkedLabel,
-                TouchItem::Linked(0),
-                TouchItem::Linked(1),
-                TouchItem::GraphChip,
             ]
         );
         assert_eq!(layout.head(), 9);
-        // No Inbox notes (the section is absent), no refused files, no links: no groups.
+        // No Inbox notes (the section is absent) and no refused files: no groups.
         let layout = TouchListLayout {
             today: section(0, false, true),
             inbox: section(0, false, false),
             rows: 1,
             refused: 0,
-            linked: 0,
-            chip: false,
         };
         assert_eq!(layout.len(), 5);
         assert_eq!(layout.item(0), TouchItem::TodayHeader);

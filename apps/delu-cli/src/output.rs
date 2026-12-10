@@ -364,7 +364,7 @@ pub fn text(op: &str, v: &Value) -> String {
         }
         "props" => {
             o += &format!(
-                "{}\n  icon {}\n  width {}\n  reading {}\n  references {}\n  outline {}\n  info row {}\n",
+                "{}\n  icon {}\n  width {}\n  reading {}\n  outline {}\n  info row {}\n",
                 s(v, "path"),
                 if v["icon"].is_string() {
                     s(v, "icon")
@@ -373,7 +373,6 @@ pub fn text(op: &str, v: &Value) -> String {
                 },
                 s(v, "width"),
                 onoff(&v["reading"]),
-                onoff(&v["refs"]),
                 onoff(&v["outline"]),
                 if v["info_row"].is_string() {
                     s(v, "info_row")

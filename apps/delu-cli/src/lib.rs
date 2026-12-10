@@ -351,7 +351,7 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
         "info" => { with_doc(&mut v, false)?; "info" }
         "props" => {
             with_doc(&mut v, false)?;
-            for (o, k) in [("icon", "icon"), ("width", "width"), ("reading", "reading"), ("refs", "refs"), ("outline", "outline"), ("info-row", "info_row")] { put(&mut v, k, a.get(o)); }
+            for (o, k) in [("icon", "icon"), ("width", "width"), ("reading", "reading"), ("outline", "outline"), ("info-row", "info_row")] { put(&mut v, k, a.get(o)); }
             "props"
         }
         "convert" => {
