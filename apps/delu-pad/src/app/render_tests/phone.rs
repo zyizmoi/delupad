@@ -1010,13 +1010,13 @@ fn the_phone_drawer_scrolls_back_up_from_its_end(cx: &mut TestAppContext) {
     for _ in 0..40 {
         wheel_at(cx, (150., 500.), -3000.);
         draw(cx, &ws, (390., 844.));
-        let y = f32::from(offset(&ws, cx));
+        let y = offset(&ws, cx);
         if y == last {
             break;
         }
         last = y;
     }
-    let end = f32::from(offset(&ws, cx));
+    let end = offset(&ws, cx);
     let max = ws.read_with(cx, |w, _| {
         f32::from(
             w.mobile
