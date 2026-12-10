@@ -2179,6 +2179,58 @@ fn phone_own_note_editor_saves_edits_and_deletes(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// QA3/F03 follow-up: with Gboard up, the peek sheet's Delete sat at the window's bottom
+/// edge behind the keyboard, so three taps landed in the text. The peek sheet now ends
+/// above the keyboard, and a tap at Delete's drawn centre deletes the note.
+#[gpui::test]
+fn phone_own_note_delete_tap_works_with_the_keyboard_up(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(320.);
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five six\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 7);
+    ws.update_in(cx, |w, window, cx| w.reader_margin_note(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let field = ws.read_with(cx, |w, _| w.reader.note_field.clone());
+    field.update(cx, |f, cx| f.set_text("my margin words", cx));
+    ws.update(cx, |w, cx| w.reader_note_submit(cx));
+    draw(cx, &ws, (390., 844.));
+    let own = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.is_own() && c.body == "my margin words")
+            .map(|c| c.id.clone())
+            .expect("Done saved the own note")
+    });
+    // reopen the saved note without editing: the peek sheet, keyboard still up
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(own.clone()), window, cx)
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let delete = cx
+        .debug_bounds("own-delete")
+        .expect("the peek sheet's Delete");
+    assert!(
+        delete.bottom() <= px(844. - 320. + 1.),
+        "Delete ends above the keyboard: {delete:?}"
+    );
+    cx.simulate_click(delete.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            !w.reader.cards.iter().any(|c| c.id == own),
+            "the tap on Delete removed the own note"
+        );
+    });
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// UI audit F08: the margin sheet's glyph tabs are 48 px hit targets and tapping one
 /// moves to that note, even with several notes on the page.
 #[gpui::test]
@@ -2268,8 +2320,11 @@ fn phone_opening_the_drawer_closes_the_margin_sheet(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     assert!(cx.debug_bounds("touch-sheet").is_some(), "the sheet is up");
     ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
-    cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("touch-sheet").is_none(),
+        "no sheet, not even its exit ghost, under the opening drawer (QA3/F14)"
+    );
     ws.read_with(cx, |w, _| {
         assert!(w.mobile.drawer, "the drawer opened");
         assert!(w.reader.selected.is_none(), "the sheet closed under it");
@@ -2279,6 +2334,23 @@ fn phone_opening_the_drawer_closes_the_margin_sheet(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, _| {
         assert!(!w.mobile.drawer, "the drawer shut");
         assert!(w.reader.selected.is_none(), "no stale sheet underneath");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// QA3: Settings opened over a still-open drawer hid behind it (the drawer must be closed
+/// with its toggle first). Opening Settings closes the drawer: one transient layer.
+#[gpui::test]
+fn phone_opening_settings_closes_the_drawer(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, _| w.mobile.drawer = true);
+    ws.update(cx, |w, cx| w.show_view(crate::app::View::Settings, cx));
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.view, crate::app::View::Settings, "Settings is up");
+        assert!(!w.mobile.drawer, "the drawer closed under Settings");
     });
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
@@ -2303,6 +2375,54 @@ fn phone_focus_chip_exits_focus_mode(cx: &mut TestAppContext) {
     ws.read_with(cx, |w, _| {
         assert!(!w.focus_mode.on(), "the chip left focus mode")
     });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// QA3: a late tap at the Moved toast went through it and hit Check me behind it. The
+/// toast's whole bounds take the tap while it is visible: a tap on the card (away from
+/// its Undo button) reaches nothing beneath.
+#[gpui::test]
+fn phone_tap_on_the_toast_does_not_reach_beneath_it(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        w.show_toast_with(
+            crate::design::Toast::new(crate::ui::ToastKind::Success, "Moved")
+                .action(crate::settings::tr("撤销", "Undo"), |_, _| {}),
+            cx,
+        );
+        let _ = window;
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let toast = cx.debug_bounds("toaster").expect("the toast stack");
+    let search = cx
+        .debug_bounds("bb-search")
+        .expect("the dock search button");
+    // a point inside both the toast card and the search button beneath it, away from Undo
+    let point = gpui::point(
+        toast.left().max(search.left()) + px(6.),
+        toast.top().max(search.top()) + px(6.),
+    );
+    assert!(
+        point.x < search.right() && point.y < search.bottom() && point.y < toast.bottom(),
+        "the tap point sits on both: toast {toast:?}, search {search:?}, at {point:?}"
+    );
+    cx.simulate_click(point, gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    ws.read_with(cx, |w, _| {
+        assert!(
+            !w.search_open,
+            "the tap stayed on the toast: the dock search beneath did not open"
+        );
+    });
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles.iter().any(|t| t == "Moved"),
+        "the toast is still up: {titles:?}"
+    );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
