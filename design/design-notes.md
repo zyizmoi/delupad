@@ -103,7 +103,7 @@ Status is not a colour. "Connected" and "Key works" in Settings are ink with the
 - Focus mode (Cmd+.) hides the sidebar, all underlines and all notes except pinned glyphs.
 - On battery the default drops to on-demand only. Each kind can be switched off in settings.
 
-**Room to grow.** Kinds are data: a kind is an id, label, hue triple, underline style and glyph. New kinds, or a different reader persona, slot in without layout changes. The cadence chip in the top bar is the single place for future modes.
+**Room to grow.** Kinds are data: a kind is an id, label, hue triple, underline style and glyph. New kinds, or a different reader persona, slot in without layout changes. The reader's schedule is chosen in Settings › Delu (its one home) and by the palette commands; the top-bar status names a non-default choice and is silent at the default.
 
 ## 6. Motion
 
@@ -199,7 +199,7 @@ above the phone. The tables above remain the per-device design; see
 | --- | --- | --- | --- |
 | Columns | handle 32, text 326, glyphs 32 | pad 50, handle 48, text 620, gap 8, glyphs 44, pad 50 | pad 56, handle 48, text 620, gap 44, margin 340, pad 72 |
 | Fluid rule | text = width − 64 | text = clamp(440, width − 132, 620), centred | text 540 to 620, gap 32 to 52, margin 280 to 340 |
-| Top bar | 48: back, folder, reader chip, more | 56: sidebar, title, reader status, triggers, Check me, more | Same, with the folder crumb and "read to ¶5" |
+| Top bar | 48: back, folder, reader chip, more | 56: sidebar, title, reader status, Check me, more | Same, with the folder crumb and "read to ¶5" |
 | Bottom | Dock: 48 controls, 8 above, safe area below | Status strip 28 plus safe area | Status strip 28 plus safe area |
 | Prose | 17.5 / 1.52 | 19 / 1.55 | 19 / 1.55 |
 | H2, title | 21, 29 | 23, 34 | 23, 34 |
@@ -219,7 +219,7 @@ Other fixed sizes: keyboard toolbar 48; docked slash list 226 (four and a half r
 | Settings gear, new note | Library header and dock | Drawer foot | Sidebar foot |
 | Breadcrumb | Back chevron and folder name | Note title | Folder and title |
 | Reader status text | Reader sheet; the dock pill shows the count and, while it works, "reading ¶6" | Top bar, short form, and status strip | Top bar and status strip |
-| Triggers dropdown | Three-way switch in the reader sheet | Dropdown, 48 px rows | Dropdown |
+| Reader schedule | Settings › Delu and the palette commands; the consent sheet asks once | Same | Same |
 | Check me | Dock; on the toolbar while the keyboard is up | Top bar; on the toolbar while the keyboard is up | Top bar |
 | Margin notes, closed | Glyphs in the gutter | Glyphs in the gutter | Marginalia text |
 | Open note card | Sheet | In-flow card | Margin card |

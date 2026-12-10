@@ -113,23 +113,6 @@ fn cmd_enter_is_check_me_only_on_a_note(cx: &mut TestAppContext) {
     });
 }
 
-/// Esc shuts the open cadence menu before the editor sees it.
-#[gpui::test]
-fn escape_closes_the_cadence_menu_with_the_caret_in_the_note(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (1360., 900.));
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| {
-            w.shell.cadence_open = true;
-            if let Some(ed) = w.editor.clone() {
-                window.focus(&ed.read(cx).focus.clone(), cx);
-            }
-        })
-    });
-    cx.simulate_keystrokes("escape");
-    ws.read_with(cx, |w, _| assert!(!w.shell.cadence_open));
-}
-
 /// "Put it here" on the open note, from inside a handler (the path that froze the app).
 #[gpui::test]
 fn putting_a_voice_note_into_the_open_note_does_not_freeze(cx: &mut TestAppContext) {
