@@ -875,7 +875,10 @@ impl Workspace {
             .child(table_foot_line(n, top.min(n), bottom.min(n), sort_label))
             .child(div().flex_1())
             .when(keys, |d| {
-                d.child("\u{2191}\u{2193} \u{b7} \u{21b5} open \u{b7} \u{2318}\u{21b5}")
+                d.child(format!(
+                    "\u{2191}\u{2193} \u{b7} \u{21b5} open \u{b7} {}",
+                    crate::shortcuts::keys("\u{2318}\u{21b5}")
+                ))
             });
         div()
             .id("gx-table")
