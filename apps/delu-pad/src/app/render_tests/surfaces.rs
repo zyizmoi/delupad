@@ -241,7 +241,7 @@ fn bar_controls_answer_where_they_paint_after_a_move(cx: &mut TestAppContext) {
             let mut seen = 0;
             for sel in controls {
                 let Some(b) = cx.debug_bounds(sel) else {
-                    continue; // this width's bar hides it (the phone has no cadence control)
+                    continue; // this width's margin is the gutter, so no cadence header (the phone's schedule lives in Settings)
                 };
                 seen += 1;
                 assert!(
