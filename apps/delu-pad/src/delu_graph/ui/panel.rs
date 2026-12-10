@@ -4,11 +4,12 @@
 use delu_graph::{EdgeType, Endpoint, Hop, NoteKey, Status};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use std::rc::Rc;
 
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd_s, kg_plum, mono, num, sample};
 use super::compass;
 use super::scene::Filter;
-use super::{Mode, UndoToast, day_month};
+use super::{Mode, PanelTab, UndoToast, day_month};
 use crate::app::Workspace;
 use crate::delu_graph::core::ProposalCard;
 use crate::delu_theme::Token;
@@ -966,16 +967,216 @@ impl Workspace {
         self.gx_connections(me, cx).is_empty() && self.gx_proposals_of(me, cx).is_empty()
     }
 
-    /// The List / Graph switch of the panel header.
-    fn gx_list_graph(&self, cx: &mut Context<Self>) -> Div {
-        let graph = self.gx.panel_graph;
-        let one = |label: &'static str, on: bool, graph_mode: bool, cx: &mut Context<Self>| {
+    /// The panel's Linked here, both kinds of link: @mentions (`Workspace::linked_here`,
+    /// lines included) and `[[wiki]]` links, which parsed docs carry as `delu-wiki:` marks
+    /// rather than DocLinks — the listing named the linking notes
+    /// (`SharedStore::wiki_backlinks`, the sidebar's scan, no file read), and each such note
+    /// is parsed here once for its quoted lines. Cached per note and entries generation in
+    /// the Memo, so a draw never re-reads files.
+    pub(crate) fn gx_linked_lines(&mut self) -> Rc<Vec<crate::editor::links::Backlink>> {
+        let Some(id) = self.current.clone() else {
+            return Rc::new(Vec::new());
+        };
+        let generation = self.entries.generation();
+        if let Some((at, g, list)) = &self.gx.memo.borrow().linked
+            && at == &id
+            && g == &generation
+        {
+            return list.clone();
+        }
+        let stem = self
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| {
+                std::path::Path::new(&e.meta.rel)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_default();
+        let mut wiki_lines: std::collections::HashMap<String, Vec<crate::model::DocLink>> =
+            std::collections::HashMap::new();
+        for linker in self.store.wiki_backlinks(&stem) {
+            if linker == id {
+                continue;
+            }
+            let Ok(doc) = self
+                .store
+                .with(Some(&linker), |s| s.load_for_edit(&linker, true))
+            else {
+                continue;
+            };
+            let mut lines: Vec<crate::model::DocLink> = Vec::new();
+            let mut ord = 0;
+            doc.for_each_block(|b| {
+                let here = ord;
+                ord += 1;
+                let wiki = b.text.spans().any(|(_, m)| {
+                    m.link
+                        .as_deref()
+                        .and_then(|l| l.strip_prefix("delu-wiki:"))
+                        .is_some_and(|raw| delu_doc::markdown::wiki_names_page(raw, &stem))
+                });
+                if !wiki {
+                    return;
+                }
+                let line = b
+                    .text
+                    .spans()
+                    .map(|(r, m)| {
+                        (
+                            b.text.text[r].to_owned(),
+                            m.inline
+                                .as_ref()
+                                .and_then(|i| i.doc_link())
+                                .map(|l| l.id.clone()),
+                        )
+                    })
+                    .collect();
+                lines.push(crate::model::DocLink {
+                    target: id.clone(),
+                    block: here,
+                    line,
+                });
+            });
+            if !lines.is_empty() {
+                wiki_lines.insert(linker, lines);
+            }
+        }
+        let mentions: std::collections::HashMap<String, Vec<crate::model::DocLink>> = self
+            .linked_here(&id)
+            .into_iter()
+            .map(|b| (b.id, b.lines))
+            .collect();
+        let mut out: Vec<crate::editor::links::Backlink> = Vec::new();
+        for e in self.entries.iter() {
+            if e.id == id {
+                continue;
+            }
+            let mut lines = mentions.get(&e.id).cloned().unwrap_or_default();
+            if let Some(w) = wiki_lines.get(&e.id) {
+                for l in w {
+                    if !lines.iter().any(|m| m.block == l.block) {
+                        lines.push(l.clone());
+                    }
+                }
+            }
+            lines.sort_by_key(|l| l.block);
+            if !lines.is_empty() {
+                out.push(crate::editor::links::Backlink {
+                    id: e.id.clone(),
+                    lines,
+                });
+            }
+        }
+        let out = Rc::new(out);
+        self.gx.memo.borrow_mut().linked = Some((id, generation, out.clone()));
+        out
+    }
+
+    /// The Linked here section at the top of the panel's List: the notes linking to this one
+    /// (`gx_linked_lines`), each quoted line opening that note at its block. `None`
+    /// when nothing links here.
+    fn gx_linked_here_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let here = self.gx_linked_lines();
+        if here.is_empty() {
+            return None;
+        }
+        let mut out: Vec<AnyElement> = vec![
+            self.gx_group_head(Filter::Links, "Linked here", false, here.len(), None)
+                .into_any_element(),
+        ];
+        for (bi, b) in here.iter().enumerate() {
+            let title = self
+                .entries
+                .iter()
+                .find(|e| e.id == b.id)
+                .map_or_else(String::new, |e| e.title.clone());
+            out.push(
+                div()
+                    .debug_selector(move || format!("gx-linked-title-{bi}"))
+                    .h(px(28.))
+                    .flex()
+                    .items_center()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight(600.))
+                    .child(title)
+                    .into_any_element(),
+            );
+            for (li, d) in b.lines.iter().enumerate() {
+                let text: String = d.line.iter().map(|(seg, _)| seg.as_str()).collect();
+                let text = text.trim().to_owned();
+                if text.is_empty() {
+                    continue;
+                }
+                let (target, ordinal) = (b.id.clone(), d.block);
+                out.push(
+                    div()
+                        .id(SharedString::from(format!("lh-{bi}-{li}")))
+                        .debug_selector(move || format!("gx-linked-line-{bi}-{li}"))
+                        .flex()
+                        .gap(px(8.))
+                        .mx(px(-8.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(Token::Paper3)))
+                        .child(
+                            div()
+                                .w(px(14.))
+                                .flex_none()
+                                .text_center()
+                                .font_family(mono())
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(c(Token::Ink3))
+                                .child("\u{2190}"),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .line_height(px(18.))
+                                .text_color(c(Token::Ink2))
+                                .child(text),
+                        )
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.open_at(&target, ordinal, window, cx)
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+        Some(
+            div()
+                .debug_selector(|| "gx-linked-here".into())
+                .flex()
+                .flex_col()
+                .children(out)
+                .into_any_element(),
+        )
+    }
+
+    /// The List / Graph / Tensions switch under the panel header, three equal segments
+    /// across the panel's width (the mockup's `.seg` grid).
+    fn gx_panel_tabs(&self, cx: &mut Context<Self>) -> Div {
+        let tab = self.gx.panel_tab;
+        let one = |label: &'static str, value: PanelTab, cx: &mut Context<Self>| {
+            let on = tab == value;
             div()
                 .id(SharedString::from(format!("cx-seg-{label}")))
+                .when(cfg!(test), |d| {
+                    let name = format!("cx-seg-{label}");
+                    d.debug_selector(move || name.clone())
+                })
+                .flex_1()
                 .h(px(22.))
                 .px(px(9.))
                 .flex()
                 .items_center()
+                .justify_center()
                 .rounded(px(4.))
                 .text_size(px(12.))
                 .whitespace_nowrap()
@@ -997,8 +1198,8 @@ impl Workspace {
                 })
                 .child(label)
                 .on_click(cx.listener(move |w, _, _, cx| {
-                    w.gx.panel_graph = graph_mode;
-                    if graph_mode {
+                    w.gx.panel_tab = value;
+                    if value == PanelTab::Graph {
                         w.gx.local_opened = w.gx.local_opened.saturating_add(1);
                     }
                     cx.notify();
@@ -1006,15 +1207,15 @@ impl Workspace {
         };
         div()
             .flex()
-            .flex_none()
             .gap(px(2.))
             .p(px(2.))
             .rounded(px(6.))
             .border_1()
             .border_color(c(Token::Rule2))
             .bg(c(Token::Paper2))
-            .child(one("List", !graph, false, cx))
-            .child(one("Graph", graph, true, cx))
+            .child(one("List", PanelTab::List, cx))
+            .child(one("Graph", PanelTab::Graph, cx))
+            .child(one("Tensions", PanelTab::Tensions, cx))
     }
 
     /// The compass of one note at w by h, with a 24 px hit area on each neighbour.
@@ -1055,7 +1256,8 @@ impl Workspace {
         host
     }
 
-    /// The 340 px column beside the note: header, the compass (Graph mode), groups, footer.
+    /// The 340 px column beside the note: header, the compass (Graph tab), the List's groups
+    /// under Linked here, or this note's tensions, and the footer.
     ///
     /// `pane_w` is the page pane (the window less the sidebar). Where the panel would leave less than
     /// the text measure's side of the pane it is the phone's sheet instead (owner, 5 Dec 2026), so the
@@ -1066,30 +1268,44 @@ impl Workspace {
         }
         let me = self.reader.path.clone()?;
         let count = self.gx_chip(cx).map_or(0, |c| c.0);
-        let graph = self.gx.panel_graph;
-        let body = if self.gx_groups_empty(&me, cx) {
+        let tab = self.gx.panel_tab;
+        let section = (tab == PanelTab::List)
+            .then(|| self.gx_linked_here_section(cx))
+            .flatten();
+        let body = if tab == PanelTab::Tensions {
+            div()
+                .debug_selector(|| "gx-panel-tensions".into())
+                .child(self.gx_tensions_body(Some(&me), true, true, cx))
+                .into_any_element()
+        } else if self.gx_groups_empty(&me, cx) && section.is_none() {
             div().flex().flex_col().pt(px(20.)).gap(px(10.)).text_size(px(13.)).text_color(c(Token::Ink2))
                 .child(div().font_weight(FontWeight(650.)).text_color(c(Token::Ink)).child("No connections yet"))
                 .child(div().child("Link a note with [[ or keep writing. Similar notes appear once earlier-note search is on."))
                 .into_any_element()
         } else {
             let groups = self.gx_groups(&me, cx);
-            div().flex().flex_col().children(groups).into_any_element()
+            div()
+                .flex()
+                .flex_col()
+                .children(section)
+                .children(groups)
+                .into_any_element()
         };
         let axis = self.gx.local_opened <= 3;
-        let compass_el = graph.then(|| {
+        let compass_el = (tab == PanelTab::Graph).then(|| {
             self.gx_compass(&me, PANEL_W, 260., axis, cx)
                 .border_b_1()
                 .border_color(c(Token::Rule))
         });
-        let seg_el = self.gx_list_graph(cx);
         // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png),
         // and so it is wherever a column would eat into the measure (B2-12)
         let sheet = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
             || pane_w - PANEL_W < PANEL_MIN_PANE;
+        let seg_el = self.gx_panel_tabs(cx);
         Some(
             div()
                 .id("gx-panel")
+                .debug_selector(|| "gx-panel".into())
                 .flex()
                 .flex_col()
                 .flex_none()
@@ -1116,62 +1332,68 @@ impl Workspace {
                 .bg(c(Token::Paper))
                 .child(
                     div()
-                        .h(px(44.))
                         .flex_none()
                         .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .pl(px(16.))
-                        .pr(px(8.))
+                        .flex_col()
                         .border_b_1()
                         .border_color(c(Token::Rule))
                         .child(
                             div()
-                                .text_size(px(14.))
-                                .font_weight(FontWeight(650.))
-                                .child("Connections"),
-                        )
-                        .child(num(count.to_string()))
-                        .child(
-                            div()
-                                .ml_auto()
+                                .h(px(44.))
                                 .flex()
                                 .items_center()
-                                .gap(px(2.))
-                                .child(seg_el)
-                                .child(div().w(px(6.)))
+                                .gap(px(8.))
+                                .pl(px(16.))
+                                .pr(px(8.))
                                 .child(
-                                    icon_btn("cx-filters", "dl-filter")
-                                        .size(px(40.))
-                                        .when(cfg!(test), |d| {
-                                            d.debug_selector(|| "cx-filters".into())
-                                        })
-                                        .on_click(cx.listener(|w, _, _, cx| {
-                                            // the filter glyph opens the Graph's filters (UI audit
-                                            // F11): the local graph has no sheet of its own, so the
-                                            // full Graph opens with its filters already up
-                                            w.gx_open(Mode::Graph, cx);
-                                            w.gx.filters = true;
-                                            cx.notify();
-                                        })),
+                                    div()
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight(650.))
+                                        .child("Connections"),
                                 )
+                                .child(num(count.to_string()))
                                 .child(
-                                    icon_btn("cx-open-graph", "dl-graph")
-                                        .size(px(40.))
-                                        .when(cfg!(test), |d| {
-                                            d.debug_selector(|| "cx-open-graph".into())
-                                        })
-                                        .on_click(
-                                            cx.listener(|w, _, _, cx| w.gx_open(Mode::Graph, cx)),
+                                    div()
+                                        .ml_auto()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(2.))
+                                        .child(
+                                            icon_btn("cx-filters", "dl-filter")
+                                                .size(px(40.))
+                                                .when(cfg!(test), |d| {
+                                                    d.debug_selector(|| "cx-filters".into())
+                                                })
+                                                .on_click(cx.listener(|w, _, _, cx| {
+                                                    // the filter glyph opens the Graph's filters (UI audit
+                                                    // F11): the local graph has no sheet of its own, so the
+                                                    // full Graph opens with its filters already up
+                                                    w.gx_open(Mode::Graph, cx);
+                                                    w.gx.filters = true;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            icon_btn("cx-open-graph", "dl-graph")
+                                                .size(px(40.))
+                                                .when(cfg!(test), |d| {
+                                                    d.debug_selector(|| "cx-open-graph".into())
+                                                })
+                                                .on_click(cx.listener(|w, _, _, cx| {
+                                                    w.gx_open(Mode::Graph, cx)
+                                                })),
+                                        )
+                                        .child(
+                                            icon_btn("cx-close", "dl-x").size(px(40.)).on_click(
+                                                cx.listener(|w, _, _, cx| {
+                                                    w.gx.note_connections = false;
+                                                    cx.notify();
+                                                }),
+                                            ),
                                         ),
-                                )
-                                .child(icon_btn("cx-close", "dl-x").size(px(40.)).on_click(
-                                    cx.listener(|w, _, _, cx| {
-                                        w.gx.note_connections = false;
-                                        cx.notify();
-                                    }),
-                                )),
-                        ),
+                                ),
+                        )
+                        .child(div().px(px(16.)).pb(px(8.)).child(seg_el)),
                 )
                 .children(compass_el)
                 .child(

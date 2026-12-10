@@ -3922,18 +3922,7 @@ impl Workspace {
                 opened: e.meta.opened,
             })
             .collect();
-        let backlinks = self
-            .entries
-            .iter()
-            .filter(|e| e.id != id)
-            .filter_map(|e| {
-                let lines: Vec<_> = e.links.iter().filter(|l| l.target == id).cloned().collect();
-                (!lines.is_empty()).then(|| crate::editor::links::Backlink {
-                    id: e.id.clone(),
-                    lines,
-                })
-            })
-            .collect();
+        let backlinks = self.linked_here(&id);
         let hidden = self
             .entries
             .iter()
@@ -3943,8 +3932,30 @@ impl Workspace {
         self.shell_sync_props(cx);
     }
 
+    /// The notes linking to `id`, with the paragraphs that do: the editor's reference list and
+    /// the Connections panel's Linked here section read this one list.
+    pub(crate) fn linked_here(&self, id: &str) -> Vec<crate::editor::links::Backlink> {
+        self.entries
+            .iter()
+            .filter(|e| e.id != id)
+            .filter_map(|e| {
+                let lines: Vec<_> = e.links.iter().filter(|l| l.target == id).cloned().collect();
+                (!lines.is_empty()).then(|| crate::editor::links::Backlink {
+                    id: e.id.clone(),
+                    lines,
+                })
+            })
+            .collect()
+    }
+
     /// A 反向引用 line: open that document at its `ordinal`th block.
-    fn open_at(&mut self, id: &str, ordinal: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_at(
+        &mut self,
+        id: &str,
+        ordinal: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.try_open(id, window, cx) {
             return;
         }
