@@ -275,6 +275,24 @@ fn the_touch_selection_bar_stays_inside_the_viewport(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// The words' block and byte range, for scroll placement in the selection-bar tests.
+fn word_range(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    words: &str,
+) -> (delu_doc::model::BlockId, usize) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let mut at = None;
+        e.core.doc.for_each_block(|b| {
+            if let Some(i) = b.text.text.find(words) {
+                at = Some((b.id, i));
+            }
+        });
+        at.expect("the words are in a block")
+    })
+}
+
 /// The annotations of one kind on the open note, as their stored quotes.
 fn quotes_of_kind(
     ws: &Entity<Workspace>,
