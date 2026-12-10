@@ -73,7 +73,7 @@ pub(super) enum Item {
 
 /// What to bring into view once the frame is laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Reveal {
+pub(crate) enum Reveal {
     /// The caret (or the block-selection head), kept 40px from the edges.
     Caret,
     /// A find hit, centred when it isn't comfortably visible.
