@@ -7,7 +7,9 @@
 #
 # The architecture is the image's own: scripts/linux-build.sh builds linux/arm64 for aarch64 and
 # linux/amd64 for x86_64. Nothing personal or dev-only is enabled here: the release graph is the
-# default feature set (cargo xtask guard no-dev-keys checks the artefacts).
+# default feature set (cargo xtask guard no-dev-keys checks the artefacts). DELU_BUILD_PROFILE
+# (dist or linux-test) and DELU_PROFILE_NAME (dist or test) come from the host; a test build is
+# named -test and never overwrites the release checksum list.
 set -euo pipefail
 set +x
 
@@ -31,7 +33,13 @@ case $(uname -m) in
   *) echo "unsupported build architecture: $(uname -m)" >&2; exit 2 ;;
 esac
 out=${DELU_DIST_DIR:-/out}
-echo "linux-build: $(uname -m), $(rustc --version), $(ldd --version | head -1)"
+profile=${DELU_BUILD_PROFILE:-dist}
+profile_name=${DELU_PROFILE_NAME:-dist}
+case $profile in
+  dist | linux-test) ;;
+  *) echo "unsupported build profile: $profile" >&2; exit 2 ;;
+esac
+echo "linux-build: $(uname -m), profile $profile_name, $(rustc --version), $(ldd --version | head -1)"
 
 if [ "$mode" = check ]; then
   started=$(date +%s)
@@ -44,8 +52,8 @@ fi
 # The host names the build (DELU_STAMP, DELU_BUILD_ID, DELU_BUILD_NUMBER): this container builds a
 # bind-mounted checkout it does not own, so scripts/version.sh must not read the tree's git state.
 : "${DELU_STAMP:?DELU_STAMP is missing: run this through scripts/linux-build.sh}"
-tarball=$(scripts/version.sh artifact linux "${arch_args[@]+"${arch_args[@]}"}" --format tar)
-appimage=$(scripts/version.sh artifact linux "${arch_args[@]+"${arch_args[@]}"}" --format appimage)
+tarball=$(scripts/version.sh artifact linux "${arch_args[@]+"${arch_args[@]}"}" --format tar --profile "$profile_name")
+appimage=$(scripts/version.sh artifact linux "${arch_args[@]+"${arch_args[@]}"}" --format appimage --profile "$profile_name")
 
 if [ "$mode" = build ]; then
   started=$(date +%s)
@@ -55,9 +63,13 @@ if [ "$mode" = build ]; then
   finished=$(date +%s)
   [ -f "$out/$tarball" ] || { echo "missing $out/$tarball" >&2; exit 1; }
   [ -f "$out/$appimage" ] || { echo "missing $out/$appimage" >&2; exit 1; }
-  (cd "$out" && sha256sum "$tarball" "$appimage" > SHA256SUMS)
+  manifest="delu-build-packages-$(uname -m)-$profile_name.txt"
+  cp /etc/delu-build-packages.txt "$out/$manifest"
+  checksums=SHA256SUMS
+  [ "$profile_name" = dist ] || checksums=SHA256SUMS-$profile_name
+  (cd "$out" && sha256sum "$tarball" "$appimage" "$manifest" > "$checksums")
   echo "linux-build: build and tarball $((packed - started))s, AppImage $((finished - packed))s"
-  printf 'linux-build: %s\n' "$out/$tarball" "$out/$appimage" "$out/SHA256SUMS"
+  printf 'linux-build: %s\n' "$out/$tarball" "$out/$appimage" "$out/$manifest" "$out/$checksums"
   exit 0
 fi
 
@@ -72,20 +84,12 @@ bin_dir=$(echo "$work"/delu-pad-*/bin)
 [ -x "$bin_dir/delu" ] || { echo "no delu in $bin_dir" >&2; exit 1; }
 "$bin_dir/delu" version
 [ -x "$bin_dir/delu-pad" ] || { echo "no delu-pad in $bin_dir" >&2; exit 1; }
-export DELU_HOME="$work/home"
-mkdir -p "$DELU_HOME"
-log="$work/delu-pad.log"
-status=0
-timeout 20 xvfb-run -a "$bin_dir/delu-pad" >"$log" 2>&1 || status=$?
-# timeout(1) ends a healthy app with 124; SIGTERM gives 143.
-if [ "$status" -ne 0 ] && [ "$status" -ne 124 ] && [ "$status" -ne 143 ]; then
-  echo "linux-build: delu-pad exited $status in the smoke run" >&2
-  tail -n 40 "$log" >&2
-  exit 1
-fi
-if grep -qi 'panicked at' "$log"; then
-  echo "linux-build: delu-pad panicked in the smoke run" >&2
-  tail -n 40 "$log" >&2
-  exit 1
-fi
-echo "linux-build: smoke ok (delu version and 20 s of delu-pad under Xvfb on $(uname -m))"
+case $(uname -m) in
+  aarch64) machine='AArch64' ;;
+  x86_64) machine='X86-64' ;;
+  *) echo "unsupported arch $(uname -m)" >&2; exit 2 ;;
+esac
+readelf -h "$bin_dir/delu-pad" | grep -q "$machine" \
+  || { echo "delu-pad is not a $(uname -m) binary" >&2; exit 1; }
+bash /work/platforms/linux/smoke-window.sh "$bin_dir/delu-pad" "tarball $(uname -m)"
+echo "linux-build: smoke ok (delu version, mapped window, no panic on $(uname -m))"

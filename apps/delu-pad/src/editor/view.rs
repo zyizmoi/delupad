@@ -242,7 +242,7 @@ pub struct Editor {
     /// Everything `item_keys` was built from, hashed (`sync_items`).
     pub(super) items_key: Option<u64>,
     /// Scroll request applied once this frame's layout is known.
-    pub(super) reveal: Option<(super::render::Reveal, u8)>,
+    pub(crate) reveal: Option<(super::render::Reveal, u8)>,
     pub(super) frame: super::render::Frame,
     /// Wrapped rows per hard line of code blocks (last frame).
     pub(super) code_rows: HashMap<BlockId, Vec<usize>>,

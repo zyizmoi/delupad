@@ -113,6 +113,10 @@ art() { at artifact linux "$@"; }
   || fail "linux aarch64 name: $(art --arch aarch64 --format appimage)"
 [ "$(art --arch arm64 --format tar --personal)" = "delu-pad-1.2.3+$time.$sha-personal-aarch64.tar.gz" ] \
   || fail "linux arm64 personal name: $(art --arch arm64 --format tar --personal)"
+[ "$(art --format tar --profile test)" = "delu-pad-1.2.3+$time.$sha-test-x86_64.tar.gz" ] \
+  || fail "linux test tar name: $(art --format tar --profile test)"
+[ "$(art --arch aarch64 --format appimage --profile test)" = "delu-pad-1.2.3+$time.$sha-test-aarch64.AppImage" ] \
+  || fail "linux test aarch64 name: $(art --arch aarch64 --format appimage --profile test)"
 
 # The versionCode is the base plus the commit count: above every code the retired scheme shipped
 # (0.1.0 was 100099 on the owner's phone; a lower one is refused as a downgrade), and one higher
