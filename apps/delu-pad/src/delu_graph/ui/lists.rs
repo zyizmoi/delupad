@@ -229,7 +229,7 @@ impl Workspace {
         }
         let scope = self.gx_scope();
         let phone = self.gx_touch_phone();
-        let col = self.gx_tensions_body(scope.as_deref(), phone, false, cx);
+        let col = self.gx_tensions_body(scope.as_deref(), phone, cx);
         div()
             .id("gx-tensions")
             .flex_1()
@@ -240,14 +240,13 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The tensions of `scope` as one column: the Graph page scrolls it, the Connections
-    /// panel stacks it phone-style inside its own scroll (`in_panel`: no page padding, and
-    /// Open both goes to the Graph's compare page, which the panel has no room for).
+    /// The tensions of `scope` as one column for the Graph page, which scrolls it.
+    /// (The Connections panel keeps its own tensions group and in-panel compare,
+    /// slice B; this body serves the Graph page only.)
     pub(crate) fn gx_tensions_body(
         &mut self,
         scope: Option<&str>,
         phone: bool,
-        in_panel: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         self.gx.pairs.clear();
@@ -263,14 +262,8 @@ impl Workspace {
         let mut col = div()
             .flex()
             .flex_col()
-            .px(px(if in_panel {
-                0.
-            } else if phone {
-                20.
-            } else {
-                40.
-            }))
-            .pt(px(if in_panel { 12. } else { 26. }))
+            .px(px(if phone { 20. } else { 40. }))
+            .pt(px(26.))
             .pb(px(30.))
             .gap(px(6.));
         // The count under the intro: the chip and the top bar read the same passage-backed list.
@@ -494,10 +487,6 @@ impl Workspace {
                                     .children((!phone).then(|| kbd_s("\u{21b5}", c(Token::Paper3))))
                                     .on_click(cx.listener(
                                         move |w, _, _, cx| {
-                                            if in_panel {
-                                                // the panel has no compare page: the Graph's does
-                                                w.gx_open(Mode::Tensions, cx);
-                                            }
                                             w.gx_compare(side_a.clone(), side_b.clone(), cx)
                                         },
                                     )),
