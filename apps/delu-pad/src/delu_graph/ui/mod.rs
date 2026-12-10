@@ -62,14 +62,30 @@ impl Mode {
     }
 }
 
-/// What the Connections panel shows: the note's groups and neighbours, its small local
-/// graph, or its tensions. List is the panel's home.
+/// What the Connections panel's filter chips keep on screen (slice B): one list, group
+/// headings, and only the matching group under a chip other than All. `Live` is slice
+/// D's Similar while you write group; until it lands the chip shows its (empty) slot.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum PanelTab {
+pub(crate) enum PanelFilter {
     #[default]
-    List,
-    Graph,
+    All,
+    Live,
     Tensions,
+    Related,
+    Links,
+}
+
+impl PanelFilter {
+    /// The chip's label (the mockup's filter chips).
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Live => "Similar while you write",
+            Self::Tensions => "Tensions",
+            Self::Related => "Related",
+            Self::Links => "Links",
+        }
+    }
 }
 
 /// One Connections row that can be previewed in place (slice A of the Connections
@@ -97,14 +113,14 @@ pub(crate) struct PanelPreview {
 }
 
 /// Where the Connections panel was left, taken with the note's `Pos::Text` when the
-/// note is left and put back on Back: the panel or sheet open, its tab, its scroll
+/// note is left and put back on Back: the panel or sheet open, its filter, its scroll
 /// offset and the row previewed in it. Session state only — the web mirror does not
 /// carry it, so a reload restores the note, scroll and caret with `panel: None`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PanelPos {
     pub(crate) open: bool,
     pub(crate) expanded: Option<PanelPreview>,
-    pub(crate) tab: PanelTab,
+    pub(crate) filter: PanelFilter,
     pub(crate) scroll_y: f32,
 }
 
@@ -227,8 +243,8 @@ pub(crate) struct GraphUi {
     pub(crate) mode: Mode,
     /// The note's Connections sheet/column, only while its note is on screen.
     pub(crate) note_connections: bool,
-    /// The panel's List / Graph / Tensions switch.
-    pub(crate) panel_tab: PanelTab,
+    /// The panel's filter chip (`All` shows every group).
+    pub(crate) panel_filter: PanelFilter,
     /// The Connections row previewed in place, if any (slice A): a tap on a row or a
     /// mini-graph node expands it here instead of navigating. Session-only; the panel
     /// snapshot in the navigation history carries it across an Open and back.
@@ -236,10 +252,12 @@ pub(crate) struct GraphUi {
     /// Relation chips on (bit per [Filter]).
     pub(crate) mask: u16,
     pub(crate) selected: Option<String>,
+    /// The edge Show in graph highlighted (slice B): cleared by a manual pick, by Esc
+    /// with the focus, and by a rename (its derived id goes stale).
+    pub(crate) focus_edge: Option<delu_graph::EdgeId>,
     /// The focus is the open note, put there by opening the Graph, not something picked: one Esc
     /// leaves, it does not first clear it.
     pub(crate) focus_auto: bool,
-    pub(crate) depth: u8,
     pub(crate) path: Option<PathState>,
     pub(crate) show_all: bool,
     pub(crate) notice_dismissed: bool,
@@ -271,7 +289,6 @@ pub(crate) struct GraphUi {
     pub(crate) toast: Option<UndoToast>,
     /// The relation just confirmed and when: its line is drawn in over `--dur-medium`.
     pub(crate) drawn: Option<(delu_graph::EdgeId, web_time::Instant)>,
-    pub(crate) local_opened: u8,
     /// The "Find a note" field in the top bar, made on first draw, and its subscription and focus marks.
     pub(crate) find_field: Option<gpui::Entity<crate::input::TextField>>,
     pub(crate) find_subs: Vec<gpui::Subscription>,
@@ -318,8 +335,8 @@ impl Default for GraphUi {
             loose_sel: 0,
             mode: Mode::Graph,
             note_connections: false,
-            panel_tab: PanelTab::List,
-            expanded: None,
+            panel_filter: PanelFilter::All,
+            focus_edge: None,
             mask: ALL_ON,
             selected: None,
             focus_auto: false,
@@ -344,7 +361,6 @@ impl Default for GraphUi {
             revealing: std::cell::Cell::new(false),
             toast: None,
             drawn: None,
-            local_opened: 0,
             find_field: None,
             find_subs: Vec::new(),
             scene: None,
@@ -378,6 +394,9 @@ impl GraphUi {
         if let Some(n) = self.selected.as_ref().and_then(now) {
             self.selected = Some(n);
         }
+        // A derived edge id changes on rename: a stale Show-in-graph highlight is
+        // dropped, not remapped (a wrong highlight is worse than none).
+        self.focus_edge = None;
         if let Some(ps) = self.path.as_mut() {
             for p in [&mut ps.from, &mut ps.to] {
                 if let Some(n) = p.as_ref().and_then(now) {
@@ -471,6 +490,25 @@ impl Workspace {
         self.show_view(View::Graph, cx);
     }
 
+    /// Show in graph (slice B): open the Graph page with `focus` centred (the open
+    /// note from the panel header, the previewed note from a preview) and `edge`
+    /// highlighted when the previewed row has one. `gx_open` only fills the focus
+    /// when none is set, so the pre-set note wins; the Graph page keeps its
+    /// select-then-Open contract from there.
+    pub(crate) fn gx_show_in_graph(
+        &mut self,
+        focus: Option<String>,
+        edge: Option<delu_graph::EdgeId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.gx.selected = focus.or_else(|| self.reader.path.clone());
+        self.gx.focus_edge = edge;
+        self.gx.focus_auto = false;
+        self.gx_open(Mode::Graph, cx);
+        // gx_open clears the marker for a plain open; Show in graph asked for the fit
+        self.gx.fit_next = true;
+    }
+
     /// Switches the Graph's view (Links, Tensions, Proposed, Table). Each is a place in the history, so Back
     /// steps through them in order; the one left keeps its focus and camera.
     pub(crate) fn gx_set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
@@ -510,7 +548,10 @@ impl Workspace {
             // the open note that the Graph centred on, not a pick: leaving is one Esc
             self.gx.focus_auto = false;
         } else {
-            cleared = cleared || self.gx.selected.take().is_some();
+            // the focus and its highlighted edge clear together, on one Esc
+            let had_edge = self.gx.focus_edge.take().is_some();
+            let had_focus = self.gx.selected.take().is_some();
+            cleared = cleared || had_edge || had_focus;
         }
         if cleared {
             cx.notify();
@@ -630,6 +671,8 @@ impl Workspace {
         }
         self.gx.picked = path.is_some();
         self.gx.focus_auto = false;
+        // a manual pick ends any highlight Show in graph borrowed
+        self.gx.focus_edge = None;
         self.gx.selected = path;
         self.gx.peek = None;
         cx.notify();
