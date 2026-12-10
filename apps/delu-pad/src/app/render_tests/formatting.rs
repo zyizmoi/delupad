@@ -129,14 +129,16 @@ fn typing_double_bracket_opens_the_link_picker(cx: &mut TestAppContext) {
     });
 }
 
-/// The selection bar puts Highlight and Note first (DESIGN.md §7), fits at
-/// 1000, and a click on the top bar puts it away while the selection stays.
+/// The selection bar's primary row is Highlight · Note · Copy · Aa; the format
+/// group (marks, turn-into) shows only while Aa is open, fits at 1000, closes
+/// when the selection collapses or changes block, and a click on the top bar
+/// puts the bar away while the selection stays.
 #[gpui::test]
 fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
     use gpui::Modifiers;
     let (ws, cx) = open_with_text(
         cx,
-        "# Parking\n\nCities copy the same parking quota from each other.\n",
+        "# Parking\n\nCities copy the same parking quota from each other.\n\nA second sentence follows here.\n",
     );
     ws.update(cx, |w, _| w.sidebar_open = true);
     draw(cx, &ws, (1440., 900.));
@@ -154,10 +156,37 @@ fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
         hl.origin.x < note.origin.x,
         "Highlight, then Note: {hl:?} {note:?}"
     );
+    let copy = cx.debug_bounds("tb-copy").expect("Copy on the bar");
+    assert!(note.origin.x < copy.origin.x, "then Copy: {copy:?}");
     let text = cx.debug_bounds("page-text").expect("the text column");
     assert!(
         hl.left() >= text.left() && hl.left() >= px(348.),
         "the bar starts in the text column at 1440: {hl:?} vs {text:?}"
+    );
+    // No format keys while Aa is closed; Aa reveals them, again closes them.
+    assert!(
+        cx.debug_bounds("tb-b").is_none(),
+        "no bold while Aa is closed"
+    );
+    assert!(
+        cx.debug_bounds("tb-turn").is_none(),
+        "no turn-into while Aa is closed"
+    );
+    let aa = cx.debug_bounds("tb-format").expect("Aa on the bar");
+    cx.simulate_click(aa.center(), Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("tb-b").is_some(), "Aa reveals the marks");
+    assert!(cx.debug_bounds("tb-turn").is_some(), "Aa reveals turn-into");
+    assert!(
+        cx.debug_bounds("tb-highlight").is_some(),
+        "the primary row stays while Aa is open"
+    );
+    let aa = cx.debug_bounds("tb-format").expect("Aa stays on the bar");
+    cx.simulate_click(aa.center(), Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("tb-b").is_none(),
+        "a second Aa closes the group"
     );
     draw(cx, &ws, (1000., 900.));
     let hl = cx
@@ -168,7 +197,46 @@ fn the_selection_bar_starts_with_highlight_and_note(cx: &mut TestAppContext) {
         hl.left() >= text.left() && hl.right() <= px(1000.),
         "the bar stays in the column and the pane at 1000: {hl:?} vs {text:?}"
     );
+    // Aa closes when the selection collapses, and when it moves to another block.
+    let aa = cx.debug_bounds("tb-format").expect("Aa at 1000");
+    cx.simulate_click(aa.center(), Modifiers::none());
+    draw(cx, &ws, (1000., 900.));
+    assert!(cx.debug_bounds("tb-b").is_some(), "Aa open again");
+    select_words(&ws, cx, "second sentence");
+    draw(cx, &ws, (1000., 900.));
+    assert!(cx.debug_bounds("tb-b").is_none(), "a new block closes Aa");
+    let aa = cx.debug_bounds("tb-format").expect("Aa still on the bar");
+    cx.simulate_click(aa.center(), Modifiers::none());
+    draw(cx, &ws, (1000., 900.));
+    assert!(
+        cx.debug_bounds("tb-b").is_some(),
+        "Aa opens on the new block"
+    );
+    ws.update(cx, |w, cx| {
+        use delu_doc::editor::core::{Pos, Selection};
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            let (id, _) = e
+                .core
+                .doc
+                .blocks
+                .iter()
+                .find_map(|b| b.text.text.find("second sentence").map(|i| (b.id, i)))
+                .expect("the second block");
+            e.core.sel = Selection::caret(Pos::new(id, 0));
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1000., 900.));
+    select_words(&ws, cx, "second sentence");
+    draw(cx, &ws, (1000., 900.));
+    assert!(
+        cx.debug_bounds("tb-b").is_none(),
+        "collapsing the selection closes Aa"
+    );
     // A press on the top bar hides the bar; the words stay selected.
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (1000., 900.));
     let before = ws.read_with(cx, note_place);
     cx.simulate_click(point(px(500.), px(6.)), Modifiers::none());
     draw(cx, &ws, (1000., 900.));
