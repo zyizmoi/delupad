@@ -3118,6 +3118,10 @@ impl Workspace {
         let vim_key = crate::shortcuts::hint("workspace::ToggleVim", "⌘ + Shift + J");
         div().w_full().flex().flex_col().gap(px(SECTION_GAP))
             .child(group("group-editing", Some(tr("编辑", "Editing")), vec![
+                // Typewriter scrolling's home since ux-simplify slice 7: the ⋯ menu row is
+                // gone; ⌘⇧T still turns it, and no View preset touches it.
+                row(tr("打字机模式滚动", "Typewriter scrolling"), desc(tr("正在写的一行停在窗口中间。所有文档都适用。", "Keeps the line you write in the middle. Everywhere, in all notes.")),
+                    switch("pref-typewriter", p.typewriter).on_click(cx.listener(|w, _, _, cx| w.set_typewriter(!crate::settings::typewriter(), false, cx)))).into_any_element(),
                 row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("在正文开头按退格键时回到标题，第一段文字并入标题。关闭后光标留在正文。", "Backspace at the start of the body moves to the title, joining the first paragraph to it. When off the caret stays in the body.")),
                     switch("pref-backspace-title", p.backspace_to_title).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.backspace_to_title = !p.backspace_to_title, cx)))).into_any_element(),
                 row(tr("Vim 编辑模式", "Vim mode"), Some(tr("在正文里使用 Vim 的按键：普通、插入和可视模式，按 Esc 回到普通模式。按 ⌘⇧J 随时开关。", "Use Vim keys in the note: Normal, Insert and Visual modes; Esc returns to Normal. ⌘⇧J turns it on and off.").replace("⌘⇧J", vim_key).into()),

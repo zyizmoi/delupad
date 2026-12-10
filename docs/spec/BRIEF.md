@@ -441,7 +441,7 @@ A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found w
 - Dedupe by kind + quote + block, and, once local embeddings are on, by meaning (similarity above 0.9).
 - A second dismissal of one kind offers "fewer like this". A third in a row in the same note mutes that kind there for 7 days.
 - AI notes arrive closed and silent. No scores, streaks or issue counts.
-- Focus mode hides everything except pinned notes.
+- Focus mode (the Focus preset in ⋯ › View ▸, ⌘.) hides everything except pinned notes. The presets are derived, never stored: Read when the note is in reading mode, else Focus in focus mode, else Write.
 
 ### 5.5 Prompt layout, ordered for caching
 

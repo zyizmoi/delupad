@@ -1,5 +1,7 @@
-//! The header "…" menu: how the document is seen (page width, then the 阅读模式 and 打字机模式
-//! switches, 专注模式, then 显示引用列表 and 窗口保持在最前), find & replace, move, pin, 新建子文档, 在新窗口中打开, duplicate,
+//! The header "…" menu: how the document is seen first (one View ▸ submenu holding the
+//! Write / Read / Focus presets, derived from the note's reading flag and the window's
+//! focus mode, plus Page width, Show references and Keep window on top as secondary rows),
+//! then Outline on a phone, find & replace, move, pin, 新建子文档, 在新窗口中打开, duplicate,
 //! 下载为 PDF / Markdown, 复制为 Markdown, 打印, Note… (document info, properties, version history), delete, 快捷键.
 
 use crate::app::Workspace;
@@ -11,8 +13,33 @@ use gpui::{prelude::FluentBuilder, *};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DocSub {
-    Width,
+    /// The View ▸ submenu itself.
+    View,
+    /// View ▸ is open and its Page width ▸ panel beside it too.
+    ViewWidth,
     Download,
+}
+
+/// How the open note is seen: the three View presets (ux-simplify slice 7). Derived,
+/// never stored: Read when the note's own reading flag is on, else Focus when the window
+/// is in focus mode, else Write. Choosing a preset is the only transition that clears
+/// the others; the old combinations (reading ∧ focus) simply display as Read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ViewPreset {
+    Write,
+    Read,
+    Focus,
+}
+
+/// The preset a (reading, focus) pair shows: reading wins over focus, focus over Write.
+pub(crate) fn view_preset(reading: bool, focus_on: bool) -> ViewPreset {
+    if reading {
+        ViewPreset::Read
+    } else if focus_on {
+        ViewPreset::Focus
+    } else {
+        ViewPreset::Write
+    }
 }
 
 const MENU_W: f32 = crate::design::menu_w::MD;
@@ -26,18 +53,13 @@ thread_local! {
 }
 
 /// What a page's 「…」 holds, by what the page is: each kind its own list, nothing in it that the
-/// page can't do. How the page is seen comes first (页宽, then the 阅读模式, 显示引用列表 and
-/// 窗口保持在最前 switches: the user's order, 2026-11-25; 打字机模式 and 专注模式, a document's only, after 阅读模式),
-/// then what is done to it.
-#[derive(Clone, Copy, PartialEq)]
+/// page can't do. How the page is seen comes first: one View ▸ row (the Write / Read / Focus
+/// presets with Page width, Show references and Keep window on top inside it), then what is
+/// done to it. The phone's Outline row stays here, beside View ▸, never inside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Item {
-    Width,
-    Read,
-    Typewriter,
-    Focus,
-    Refs,
+    View,
     Outline,
-    OnTop,
     Find,
     Move,
     Pin,
@@ -62,20 +84,13 @@ fn items_with(child: bool, windows: bool, outline: bool) -> Vec<Item> {
         &[]
     };
     let child: &[Item] = if child { &[Child] } else { &[] };
-    let top: &[Item] = if crate::on_top::SUPPORTED {
-        &[OnTop]
-    } else {
-        &[]
-    };
-    // The phone's outline (spec §5.2): a Compact-only row in the "how the page is seen"
-    // group, after the view switches, when the note has headings.
+    // The phone's outline (spec §5.2): a Compact-only row after View ▸, when the note has headings.
     let outline: &[Item] = if outline { &[Outline] } else { &[] };
     // 在新窗口中打开 where the sidebar row's menu has it: after 新建子文档, before 创建副本
     let window: &[Item] = if windows { &[Window] } else { &[] };
-    let list: [&[Item]; 9] = [
-        &[Width, Read, Typewriter, Focus, Refs],
+    let list: [&[Item]; 8] = [
+        &[View],
         outline,
-        top,
         &[Rule, Find, Rule, Move, Pin, Rule],
         child,
         window,
@@ -103,6 +118,26 @@ fn record_row(key: &'static str) -> impl IntoElement {
 /// The top of the row `key` as last painted.
 fn row_top(key: &'static str) -> Option<f32> {
     ROWS.with(|m| m.borrow().get(key).map(|b| f32::from(b.top())))
+}
+
+/// The bounds of the element `key` as last painted (a submenu panel's own record, so a
+/// third-level panel can level itself with the panel that holds its row).
+fn row_bounds(key: &'static str) -> Option<Bounds<Pixels>> {
+    ROWS.with(|m| m.borrow().get(key).copied())
+}
+
+/// Records where this element was painted under `key` (a submenu panel's own record).
+fn record_panel(key: &'static str) -> impl IntoElement {
+    canvas(
+        move |b, _, _| {
+            ROWS.with(|m| {
+                m.borrow_mut().insert(key, b);
+            })
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// A row; one whose submenu is open stays lit (`open`).
@@ -173,6 +208,46 @@ impl Workspace {
                 e.page_width = width;
                 cx.notify();
             });
+        }
+        cx.notify();
+    }
+
+    /// The open note's preset, derived: reading wins, then focus, else Write.
+    pub(crate) fn view_preset(&self) -> ViewPreset {
+        view_preset(self.reading(), self.focus_mode.switch())
+    }
+
+    /// Choose a preset: the only transition that clears the others. Write is editable
+    /// with reading and focus off; Read turns reading on (no caret, edits refused,
+    /// select-and-copy still work) and leaves focus; Focus enters focus mode (through
+    /// the menu switch's slide, as before) and turns reading off. Page width is never
+    /// touched, and neither are the global Typewriter / paragraph-fog preferences:
+    /// those live in Settings now, whatever the preset. A locked (non-UTF-8) editor
+    /// keeps its reading flag either way (`set_mode(false)` no-ops there), so the
+    /// derivation simply stays Read.
+    pub fn set_view_preset(
+        &mut self,
+        preset: ViewPreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match preset {
+            ViewPreset::Write => {
+                self.set_mode(false, window, cx);
+                if self.focus_mode.on() {
+                    self.leave_focus(window, cx);
+                }
+            }
+            ViewPreset::Read => {
+                if self.focus_mode.on() {
+                    self.leave_focus(window, cx);
+                }
+                self.set_mode(true, window, cx);
+            }
+            ViewPreset::Focus => {
+                self.set_mode(false, window, cx);
+                self.focus_switch(cx);
+            }
         }
         cx.notify();
     }
@@ -491,10 +566,8 @@ impl Workspace {
         let pinned = entry.is_some_and(|e| e.meta.pinned);
         let width = entry.map(|e| e.meta.width).unwrap_or_default();
         let refs_shown = !entry.is_some_and(|e| e.meta.refs_hidden);
-        let reading = self.reading();
-        let typewriter = crate::settings::typewriter();
+        let preset = self.view_preset();
         let on_top = self.on_top;
-        let focus = self.focus_mode.switch();
         let sub = self.doc_sub;
         let hover_sub = |s: Option<DocSub>| {
             crate::design::sub_hover(cx.listener(
@@ -551,103 +624,17 @@ impl Workspace {
             );
             menu = menu.child(match item {
                 Item::Rule => divider().into_any_element(),
-                Item::Width => menu_item(
-                    "dm-width",
-                    "page-width",
-                    crate::settings::text("页宽设置"),
+                Item::View => menu_item(
+                    "dm-view",
+                    "eye",
+                    crate::settings::tr("视图", "View"),
                     true,
-                    sub == Some(DocSub::Width),
+                    matches!(sub, Some(DocSub::View) | Some(DocSub::ViewWidth)),
                 )
-                .child(record_row("dm-width"))
-                .opens(open_sub(DocSub::Width))
-                .on_hover(hover_sub(Some(DocSub::Width)))
-                .into_any_element(),
-                // switch rows keep the menu open (`MenuItem::switch`): the click flips, nothing else
-                Item::Read => menu_item(
-                    "dm-read",
-                    "eye-open",
-                    crate::settings::text("阅读模式"),
-                    false,
-                    false,
-                )
-                .when(hints, |d| {
-                    d.shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
-                })
-                .switch(reading)
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, window, cx| w.set_mode(!reading, window, cx)))
-                .into_any_element(),
-                Item::Typewriter => menu_item(
-                    "dm-typewriter",
-                    crate::typewriter::ICON,
-                    crate::settings::tr("打字机模式", "Typewriter mode"),
-                    false,
-                    false,
-                )
-                .when(hints, |d| {
-                    d.shortcut(crate::shortcuts::hint(
-                        "workspace::ToggleTypewriter",
-                        "⌘ + Shift + T",
-                    ))
-                })
-                .switch(typewriter)
-                .tip_right(
-                    crate::settings::tr(
-                        "正在写的一行停在窗口中间",
-                        "Keeps the line you write in the middle",
-                    ),
-                    None,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, _, cx| w.set_typewriter(!typewriter, false, cx)))
-                .into_any_element(),
-                Item::Refs => menu_item(
-                    "dm-refs",
-                    "list",
-                    crate::settings::text("显示引用列表"),
-                    false,
-                    false,
-                )
-                .switch(refs_shown)
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, _, cx| w.ask_refs(!refs_shown, cx)))
-                .into_any_element(),
-                Item::OnTop => menu_item(
-                    "dm-on-top",
-                    crate::on_top::ICON,
-                    crate::settings::tr("窗口保持在最前", "Keep window on top"),
-                    false,
-                    false,
-                )
-                .switch(on_top)
-                .tip_right(
-                    crate::settings::tr(
-                        "窗口会一直显示在其他应用的窗口之上",
-                        "Stays above other apps' windows",
-                    ),
-                    None,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(move |w, _, window, cx| w.set_on_top(!on_top, window, cx)))
-                .into_any_element(),
-                Item::Focus => menu_item(
-                    "dm-focus",
-                    crate::focus::ICON,
-                    crate::settings::tr("专注模式", "Focus mode"),
-                    false,
-                    false,
-                )
-                .when(hints, |d| d.shortcut(crate::focus::hint()))
-                .switch(focus)
-                .tip_right(
-                    crate::settings::tr(
-                        "只留正文，鼠标移到顶部可退出",
-                        "Just the page; point at the top to exit",
-                    ),
-                    None,
-                )
-                .on_hover(hover_sub(None))
-                .on_click(cx.listener(|w, _, _, cx| w.focus_switch(cx)))
+                .debug_selector(|| "dm-view".into())
+                .child(record_row("dm-view"))
+                .opens(open_sub(DocSub::View))
+                .on_hover(hover_sub(Some(DocSub::View)))
                 .into_any_element(),
                 Item::Outline => menu_item(
                     "dm-outline",
@@ -890,23 +877,187 @@ impl Workspace {
                 });
             }
         };
-        let sub_el =
-            match sub {
-                // each levels its first item with its row, where the row was last painted
-                Some(DocSub::Width) => row_top("dm-width").map(|top| {
-                    (
-                        top - PAD,
-                        self.width_panel(width, cx)
-                            .submenu()
-                            .keyboard(shut_sub())
-                            .child(recorder())
-                            .into_any_element(),
+        let ws = cx.entity().downgrade();
+        let shut_width = move || {
+            let ws = ws.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = ws.update(cx, |w, cx| {
+                    w.doc_sub = Some(DocSub::View);
+                    cx.notify();
+                });
+            }
+        };
+        // Hover inside the View panel, on the entity's own handle (not `cx.listener`):
+        // `view_panel(cx)` takes `cx` mutably while these handlers are built from it.
+        let hover_to = {
+            let ws = cx.entity().downgrade();
+            move |s: DocSub| {
+                let ws = ws.clone();
+                crate::design::sub_hover(move |hovered: &bool, _: &mut Window, cx: &mut App| {
+                    if *hovered {
+                        let _ = ws.update(cx, |w, cx| {
+                            if w.doc_sub != Some(s) {
+                                w.doc_sub = Some(s);
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+            }
+        };
+        // The View submenu: three checked presets, then the secondary rows (Page width ▸,
+        // Show references until slice 12 removes it, Keep window on top where supported).
+        // Hovering any row here settles the submenu back to View (closing Page width);
+        // the Page width row itself opens the width panel beside this panel.
+        let view_panel = |cx: &mut Context<Self>| {
+            let preset_row = |id: &'static str,
+                              ic: &'static str,
+                              label: &'static str,
+                              on: bool,
+                              pick: ViewPreset| {
+                menu_item(id, ic, label, false, false)
+                    .debug_selector(move || id.into())
+                    .checked(on)
+                    .on_hover(hover_to(DocSub::View))
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        w.set_view_preset(pick, window, cx);
+                        if pick != ViewPreset::Focus {
+                            w.close_doc_menu(cx);
+                        }
+                    }))
+            };
+            Popover::new("dm-view-menu")
+                .menu()
+                .submenu()
+                .keyboard(shut_sub())
+                .w(px(MENU_W))
+                .child(recorder())
+                .child(record_panel("dm-view-panel"))
+                .child(
+                    preset_row(
+                        "dm-view-write",
+                        "pen-line",
+                        crate::settings::tr("写作", "Write"),
+                        preset == ViewPreset::Write,
+                        ViewPreset::Write,
                     )
-                }),
-                // Level the submenu's first item with 下载为.
-                Some(DocSub::Download) => row_top("dm-download").map(|top| {
-                    (top - PAD, {
-                        let pdf = id.clone();
+                    .when(hints, |d| {
+                        d.shortcut(crate::shortcuts::hint("workspace::EditMode", "⌃ + ⌥ + E"))
+                    }),
+                )
+                .child(
+                    preset_row(
+                        "dm-view-read",
+                        "eye-open",
+                        crate::settings::tr("阅读", "Read"),
+                        preset == ViewPreset::Read,
+                        ViewPreset::Read,
+                    )
+                    .when(hints, |d| {
+                        d.shortcut(crate::shortcuts::hint("workspace::ReadMode", "⌃ + ⌥ + V"))
+                    }),
+                )
+                .child(
+                    preset_row(
+                        "dm-view-focus",
+                        crate::focus::ICON,
+                        crate::settings::tr("专注模式", "Focus"),
+                        preset == ViewPreset::Focus,
+                        ViewPreset::Focus,
+                    )
+                    .when(hints, |d| d.shortcut(crate::focus::hint()))
+                    .tip_right(
+                        crate::settings::tr(
+                            "只留正文，鼠标移到顶部可退出",
+                            "Just the page; point at the top to exit",
+                        ),
+                        None,
+                    ),
+                )
+                .child(divider())
+                .child(
+                    menu_item(
+                        "dm-view-width",
+                        "page-width",
+                        crate::settings::text("页宽设置"),
+                        true,
+                        sub == Some(DocSub::ViewWidth),
+                    )
+                    .debug_selector(|| "dm-view-width".into())
+                    .child(record_row("dm-view-width"))
+                    .opens({
+                        let ws = cx.entity().downgrade();
+                        move |_: &mut Window, cx: &mut App| {
+                            let _ = ws.update(cx, |w, cx| {
+                                w.doc_sub = Some(DocSub::ViewWidth);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .on_hover(hover_to(DocSub::ViewWidth)),
+                )
+                .child(
+                    menu_item(
+                        "dm-view-refs",
+                        "list",
+                        crate::settings::text("显示引用列表"),
+                        false,
+                        false,
+                    )
+                    .debug_selector(|| "dm-view-refs".into())
+                    .switch(refs_shown)
+                    .on_hover(hover_to(DocSub::View))
+                    .on_click(cx.listener(move |w, _, _, cx| w.ask_refs(!refs_shown, cx))),
+                )
+                .when(crate::on_top::SUPPORTED, |d| {
+                    d.child(
+                        menu_item(
+                            "dm-view-on-top",
+                            crate::on_top::ICON,
+                            crate::settings::tr("窗口保持在最前", "Keep window on top"),
+                            false,
+                            false,
+                        )
+                        .debug_selector(|| "dm-view-on-top".into())
+                        .switch(on_top)
+                        .tip_right(
+                            crate::settings::tr(
+                                "窗口会一直显示在其他应用的窗口之上",
+                                "Stays above other apps' windows",
+                            ),
+                            None,
+                        )
+                        .on_hover(hover_to(DocSub::View))
+                        .on_click(
+                            cx.listener(move |w, _, window, cx| w.set_on_top(!on_top, window, cx)),
+                        ),
+                    )
+                })
+                .into_any_element()
+        };
+        let mut subs: Vec<(Bounds<Pixels>, AnyElement)> = vec![];
+        match sub {
+            // each levels its first item with its row, where the row was last painted
+            Some(DocSub::View) | Some(DocSub::ViewWidth) => {
+                if let Some(top) = row_top("dm-view") {
+                    subs.push((
+                        Bounds::new(
+                            point(right - px(MENU_W), px(top - PAD)),
+                            size(px(MENU_W), px(0.)),
+                        ),
+                        view_panel(cx),
+                    ));
+                }
+            }
+            // Level the submenu's first item with 下载为.
+            Some(DocSub::Download) => {
+                if let Some(top) = row_top("dm-download") {
+                    let pdf = id.clone();
+                    subs.push((
+                        Bounds::new(
+                            point(right - px(MENU_W), px(top - PAD)),
+                            size(px(MENU_W), px(0.)),
+                        ),
                         Popover::new("dm-download-menu")
                             .menu()
                             .submenu()
@@ -921,20 +1072,42 @@ impl Workspace {
                             .child(sub_item("dm-md", "Markdown").on_click(
                                 cx.listener(move |w, _, _, cx| w.open_export_md(&id, cx)),
                             ))
-                            .into_any_element()
-                    })
-                }),
-                None => None,
-            };
-        if let Some((top, el)) = sub_el {
+                            .into_any_element(),
+                    ));
+                }
+            }
+            None => {}
+        }
+        for (span, el) in subs {
+            out.push(
+                deferred(crate::design::beside(span, 4., true).child(el))
+                    .with_priority(2)
+                    .into_any_element(),
+            );
+        }
+        // Page width ▸: the width cards beside the View panel, level with their row in it
+        // (the panel's own last-painted bounds, as the main menu levels with its rows).
+        if sub == Some(DocSub::ViewWidth)
+            && let (Some(panel), Some(top)) =
+                (row_bounds("dm-view-panel"), row_top("dm-view-width"))
+        {
             out.push(
                 deferred(
                     crate::design::beside(
-                        Bounds::new(point(right - px(MENU_W), px(top)), size(px(MENU_W), px(0.))),
+                        Bounds::new(
+                            point(panel.left(), px(top - PAD)),
+                            size(panel.size.width, px(0.)),
+                        ),
                         4.,
                         true,
                     )
-                    .child(el),
+                    .child(
+                        self.width_panel(width, cx)
+                            .submenu()
+                            .keyboard(shut_width())
+                            .child(recorder())
+                            .into_any_element(),
+                    ),
                 )
                 .with_priority(2)
                 .into_any_element(),
@@ -1109,7 +1282,7 @@ pub(crate) fn loss_label(l: crate::markdown::Loss) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Item, items_with};
+    use super::{Item, ViewPreset, items_with, view_preset};
 
     /// The web is one tab: its menus offer no window the browser cannot make.
     #[test]
@@ -1119,13 +1292,33 @@ mod tests {
         assert!(items_with(false, false, false).contains(&Item::CopyMd));
     }
 
+    /// Slice 7: the five old top-block switches are gone from the ⋯ menu's own list;
+    /// one View row (plus the phone's Outline row beside it) opens them instead.
+    #[test]
+    fn the_top_block_is_one_view_row() {
+        let list = items_with(true, true, true);
+        assert_eq!(list.first(), Some(&Item::View));
+        assert_eq!(list.get(1), Some(&Item::Outline));
+        assert_eq!(items_with(false, false, false).first(), Some(&Item::View));
+    }
+
+    /// The derivation's truth table (slice 7 migration core): every old
+    /// (reading × focus) combination maps without loss; reading ∧ focus shows Read.
+    #[test]
+    fn view_preset_truth_table() {
+        assert_eq!(view_preset(false, false), ViewPreset::Write);
+        assert_eq!(view_preset(true, false), ViewPreset::Read);
+        assert_eq!(view_preset(false, true), ViewPreset::Focus);
+        assert_eq!(view_preset(true, true), ViewPreset::Read);
+    }
+
     /// The menu's own English labels are sentence case (DESIGN.md §2).
     #[test]
     fn menu_labels_are_sentence_case() {
         for label in [
-            crate::settings::tr("打字机模式", "Typewriter mode"),
+            crate::settings::tr("打字机模式滚动", "Typewriter scrolling"),
             crate::settings::tr("窗口保持在最前", "Keep window on top"),
-            crate::settings::tr("专注模式", "Focus mode"),
+            crate::settings::text("页宽设置"),
             crate::settings::tr("新建子文档", "New child note"),
         ] {
             let words: Vec<&str> = label.split_whitespace().collect();

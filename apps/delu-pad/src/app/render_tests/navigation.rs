@@ -1945,3 +1945,203 @@ fn the_trash_header_fits_a_phone_and_opens_the_drawer(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer && w.view == View::Trash));
 }
+
+/// UX slice 7 (A): choosing a preset is the only transition that clears the others;
+/// the legacy reading ∧ focus combination displays as Read until Focus is picked, and
+/// no preset click ever touches the global Typewriter / paragraph-fog preferences.
+#[gpui::test]
+fn view_presets_transition_and_leave_the_global_prefs_alone(cx: &mut TestAppContext) {
+    use crate::docmenu::ViewPreset;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nWords here.\n");
+    draw(cx, &ws, (1440., 900.));
+    let snap = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            (
+                w.reading(),
+                w.focus_mode.on(),
+                w.view_preset(),
+                crate::settings::typewriter(),
+                crate::settings::paragraph_focus(),
+            )
+        })
+    };
+    let (r0, f0, p0, tw0, fog0) = snap(&ws, cx);
+    assert!(
+        !r0 && !f0 && p0 == ViewPreset::Write,
+        "a fresh note is Write"
+    );
+    let pick = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, preset: ViewPreset| {
+        ws.update_in(cx, |w, window, cx| w.set_view_preset(preset, window, cx));
+        // The Focus preset enters through the menu switch's slide (a background
+        // timer): advance past it so focus is actually on.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+        draw(cx, ws, (1440., 900.));
+    };
+    // Read: reading on, focus off.
+    pick(&ws, cx, ViewPreset::Read);
+    let (r, f, p, tw, fog) = snap(&ws, cx);
+    assert!(r && !f && p == ViewPreset::Read, "Read: reading on");
+    assert_eq!((tw, fog), (tw0, fog0), "Read leaves the global prefs alone");
+    // Focus: reading cleared, focus on (the switch's slide parks first).
+    pick(&ws, cx, ViewPreset::Focus);
+    let (r, f, p, tw, fog) = snap(&ws, cx);
+    assert!(!r && f && p == ViewPreset::Focus, "Focus clears reading");
+    assert_eq!(
+        (tw, fog),
+        (tw0, fog0),
+        "Focus leaves the global prefs alone"
+    );
+    // Write: both cleared.
+    pick(&ws, cx, ViewPreset::Write);
+    let (r, f, p, _, _) = snap(&ws, cx);
+    assert!(!r && !f && p == ViewPreset::Write, "Write clears both");
+    // Legacy: the keyboard's set_mode(true) inside focus mode is reading ∧ focus,
+    // which displays as Read; picking Focus then clears reading by design.
+    pick(&ws, cx, ViewPreset::Focus);
+    ws.update_in(cx, |w, window, cx| w.set_mode(true, window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (r, f, p, _, _) = snap(&ws, cx);
+    assert!(
+        r && f && p == ViewPreset::Read,
+        "reading ∧ focus displays as Read"
+    );
+    pick(&ws, cx, ViewPreset::Focus);
+    let (r, f, p, tw, fog) = snap(&ws, cx);
+    assert!(
+        !r && f && p == ViewPreset::Focus,
+        "picking Focus clears reading"
+    );
+    assert_eq!((tw, fog), (tw0, fog0), "the prefs never moved");
+    pick(&ws, cx, ViewPreset::Write);
+}
+
+/// UX slice 7 (A): a locked (non-UTF-8) editor has no editing to switch on, so
+/// `set_mode(false)` no-ops there and the derivation stays Read under Write/Focus.
+#[gpui::test]
+fn a_locked_editor_keeps_its_reading_flag_under_the_presets(cx: &mut TestAppContext) {
+    use crate::docmenu::ViewPreset;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nWords here.\n");
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.set_mode(true, window, cx));
+    cx.run_until_parked();
+    assert!(ws.read_with(cx, |w, _| w.reading()));
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = &w.editor {
+            ed.update(cx, |e, cx| {
+                e.locked = true;
+                cx.notify();
+            });
+        }
+    });
+    for preset in [ViewPreset::Write, ViewPreset::Focus] {
+        ws.update_in(cx, |w, window, cx| w.set_view_preset(preset, window, cx));
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 900.));
+        let (reading, shown) = ws.read_with(cx, |w, _| (w.reading(), w.view_preset()));
+        assert!(
+            reading,
+            "{preset:?} cannot clear reading on a locked editor"
+        );
+        assert_eq!(shown, ViewPreset::Read, "{preset:?} still displays as Read");
+    }
+}
+
+/// UX slice 7 (A): the ⋯ menu's top block is one View ▸ row; its submenu shows the
+/// checked preset and the secondary rows, and picking Write/Read/Focus there works
+/// at phone and desktop widths alike. The old switch rows are gone from the menu.
+#[gpui::test]
+fn the_view_submenu_shows_the_checked_preset_at_both_widths(cx: &mut TestAppContext) {
+    use crate::docmenu::{DocSub, ViewPreset};
+    let (ws, cx) = open_with_text(cx, "# Parking\n\n## Head\n\nWords here.\n");
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+    };
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        ws.update(cx, |w, cx| {
+            w.doc_menu = true;
+            cx.notify();
+        });
+        draw(cx, &ws, (w, h));
+        assert!(
+            cx.debug_bounds("dm-view").is_some(),
+            "{w}: the View row heads the menu"
+        );
+        for gone in [
+            "dm-width",
+            "dm-read",
+            "dm-typewriter",
+            "dm-focus",
+            "dm-refs",
+            "dm-on-top",
+        ] {
+            assert!(
+                cx.debug_bounds(gone).is_none(),
+                "{w}: {gone} left the top block"
+            );
+        }
+        ws.update(cx, |w, cx| {
+            w.doc_sub = Some(DocSub::View);
+            cx.notify();
+        });
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        for row in [
+            "dm-view-write",
+            "dm-view-read",
+            "dm-view-focus",
+            "dm-view-width",
+            "dm-view-refs",
+        ] {
+            assert!(cx.debug_bounds(row).is_some(), "{w}: {row} in View ▸");
+        }
+        if crate::on_top::SUPPORTED {
+            assert!(
+                cx.debug_bounds("dm-view-on-top").is_some(),
+                "{w}: Keep window on top inside View ▸"
+            );
+        }
+        // Pick Read: reading on, menu shut.
+        click(cx, "dm-view-read");
+        cx.run_until_parked();
+        draw(cx, &ws, (w, h));
+        let (reading, shown, menu) =
+            ws.read_with(cx, |x, _| (x.reading(), x.view_preset(), x.doc_menu));
+        assert!(reading && shown == ViewPreset::Read, "{w}: Read picked");
+        assert!(!menu, "{w}: picking Read shuts the menu");
+        // Pick Focus: reading cleared, focus entered, menu shut by the entry.
+        ws.update(cx, |x, cx| {
+            x.doc_menu = true;
+            x.doc_sub = Some(DocSub::View);
+            cx.notify();
+        });
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        click(cx, "dm-view-focus");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+        draw(cx, &ws, (w, h));
+        let (reading, focus, shown) =
+            ws.read_with(cx, |x, _| (x.reading(), x.focus_mode.on(), x.view_preset()));
+        assert!(
+            !reading && focus && shown == ViewPreset::Focus,
+            "{w}: Focus picked"
+        );
+        // Back to Write for the next width (and to leave focus mode cleanly).
+        ws.update_in(cx, |x, window, cx| {
+            x.set_view_preset(ViewPreset::Write, window, cx)
+        });
+        cx.run_until_parked();
+        draw(cx, &ws, (w, h));
+        let (reading, focus) = ws.read_with(cx, |x, _| (x.reading(), x.focus_mode.on()));
+        assert!(!reading && !focus, "{w}: Write picked");
+    }
+}

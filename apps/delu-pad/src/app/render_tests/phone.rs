@@ -2458,3 +2458,81 @@ fn phone_outline_row_gating(cx: &mut TestAppContext) {
     );
     crate::design::motion::freeze(None);
 }
+
+/// UX slice 7 (A) outline regression set, the halves the big outline test does not
+/// cover: a fresh workspace has no sheet open, open/close writes nothing to the
+/// store, a tap outside (the scrim) closes it, and opening a folder clears it.
+#[gpui::test]
+fn the_outline_sheet_is_transient(cx: &mut TestAppContext) {
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Headed".to_owned(),
+                "First words.\n\n## Alpha\n\nWords.\n\n## Beta\n\nLast words.\n".to_owned(),
+            ),
+            ("Sub/Other".to_owned(), "# Other\n\nWords.\n".to_owned()),
+        ],
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.outline_sheet),
+        "a fresh workspace has no outline sheet open"
+    );
+    // Open the headed note itself (the folder's note may be the open one).
+    let headed = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Headed")
+            .map(|e| e.id.clone())
+            .expect("the headed note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&headed, window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let store_before = ws.update(cx, |w, _| format!("{:?}", w.store.list()));
+    ws.update(cx, |w, cx| w.open_outline_sheet(cx));
+    draw(cx, &ws, (390., 844.));
+    let sheet = cx
+        .debug_bounds("outline-sheet")
+        .expect("the sheet is drawn");
+    // A tap outside the sheet, on the scrim above it, closes it.
+    cx.simulate_click(
+        gpui::point(sheet.origin.x + px(8.), sheet.origin.y - px(24.)),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.outline_sheet),
+        "a tap outside closed the sheet"
+    );
+    assert!(
+        cx.debug_bounds("outline-sheet").is_none(),
+        "and it is undrawn"
+    );
+    let store_after = ws.update(cx, |w, _| format!("{:?}", w.store.list()));
+    assert_eq!(
+        store_after, store_before,
+        "opening and closing the sheet wrote nothing to the store"
+    );
+    // Opening a folder clears a sheet left open on the note.
+    let folder = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.meta.folder.is_some())
+            .map(|e| e.id.clone())
+            .expect("the Sub folder")
+    });
+    ws.update(cx, |w, cx| w.open_outline_sheet(cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("outline-sheet").is_some());
+    ws.update_in(cx, |w, window, cx| w.open(&folder, window, cx));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.outline_sheet),
+        "opening the folder cleared the sheet"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Folder);
+    crate::design::motion::freeze(None);
+}

@@ -816,3 +816,36 @@ fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &m
         "the click at the painted segment reached it (held: Review)"
     );
 }
+
+/// UX slice 7 (A): Typewriter scrolling's Settings home (Editor › Editing, first row):
+/// the switch is there at both widths and turns the global preference both ways.
+#[gpui::test]
+fn typewriter_scrolling_has_a_settings_switch(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let before = crate::settings::typewriter();
+    for (w, h) in [(1440., 900.), (390., 844.)] {
+        ws.update(cx, |x, cx| x.open_settings(Page::Editor, cx));
+        draw(cx, &ws, (w, h));
+        draw(cx, &ws, (w, h));
+        let b = cx
+            .debug_bounds("pref-typewriter")
+            .unwrap_or_else(|| panic!("the Typewriter scrolling switch at {w}"));
+        assert!(
+            b.origin.x >= px(0.) && b.right() <= px(w) + px(0.5),
+            "the switch stays in the window at {w}: {b:?}"
+        );
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        cx.run_until_parked();
+        assert_eq!(
+            crate::settings::typewriter(),
+            !before,
+            "the switch at {w} turns typewriter off/on"
+        );
+        let b = cx.debug_bounds("pref-typewriter").expect("still drawn");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (w, h));
+        cx.run_until_parked();
+        assert_eq!(crate::settings::typewriter(), before, "and back at {w}");
+    }
+}

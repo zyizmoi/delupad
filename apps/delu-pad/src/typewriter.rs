@@ -1,6 +1,6 @@
 //! 打字机模式: the caret's line stays in the middle of the page while one
 //! writes, as in iA Writer, Typora and Scrivener (the retired design notes).
-//! A switch in the "…" menu and ⌘⇧T (Ctrl+Shift+T), remembered for every
+//! A switch in Settings › Editor › Editing and ⌘⇧T (Ctrl+Shift+T), remembered for every
 //! document, on by default: every GPU UI idea ships on. The scrolling itself
 //! is the editor's caret reveal (`Editor::apply_reveal`); this holds the switch.
 //!
@@ -13,9 +13,6 @@ use gpui::*;
 
 actions!(workspace, [ToggleTypewriter, ToggleParagraphFocus]);
 
-/// The "…" menu row's glyph: a line held between two arrows.
-pub const ICON: &str = "valign-middle";
-
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-shift-t", ToggleTypewriter, None),
@@ -24,8 +21,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 impl Workspace {
-    /// The "…" menu's switch and ⌘⇧T; the shortcut says what it did, the
-    /// menu shows it on its switch.
+    /// The Settings switch and ⌘⇧T; the shortcut says what it did, the
+    /// Settings row shows it on its switch.
     pub fn set_typewriter(&mut self, on: bool, toast: bool, cx: &mut Context<Self>) {
         self.set_pref(|p| p.typewriter = on, cx);
         if let Some(ed) = &self.editor {
